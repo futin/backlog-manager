@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useJiraContext } from '../../hooks/JiraContext';
 import { useJiraSessionsContext } from '../../hooks/JiraSessionsContext';
 import { useTimeZone } from '../../hooks/TimeZoneContext';
-import { runChipState } from '../../lib/jira-actions';
+import { runChipState, runStatus } from '../../lib/jira-actions';
 import type { DeckEntry } from '../../lib/jira-deck';
 import { parentLiveLine } from '../../lib/jira-parent';
 import { historySummary, type SessionLink } from '../../lib/jira-sessions';
@@ -70,7 +70,7 @@ export function JiraAgentTab({
   onUnlink: (sessionId: string) => void;
   onStop: (sessionId: string) => void;
 }) {
-  const { data } = useJiraContext();
+  const { data, config } = useJiraContext();
   const { data: sessions } = useJiraSessionsContext();
   const { zone } = useTimeZone();
   // History's open state, reset DURING render on a key change (the body's own pattern) rather than by keying this tab: a remount would remount
@@ -92,7 +92,7 @@ export function JiraAgentTab({
   // ended on has nothing to say, so no sub-line is drawn (`null`).
   const lastRun = ended.length > 0 ? pollAge(ended[0].endedAt, now) : null;
   const bandSub = lastRun === null ? null : `last run ${lastRun}`;
-  const gate = data === null ? null : runChipState(issue, data, sessions);
+  const gate = data === null ? null : runChipState(issue, runStatus(data, config), sessions);
   const runLive = live.some((l) => l.how === 'run');
   const nextLine = gate === 'live' ? 'Next Run can start once this one is quiet.' : gate === 'ready' && runLive ? 'Quiet — a new Run can start now.' : null;
   const anyLive = live.length > 0 || starting !== null;

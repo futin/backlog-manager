@@ -19,7 +19,7 @@ import { settle } from '../helpers/settle';
 let picked: Record<string, unknown>;
 
 jest.mock('../../client/src/hooks/usePickedJiraBoard', () => ({ usePickedJiraBoard: () => picked }));
-jest.mock('../../client/src/hooks/JiraContext', () => ({ useJiraContext: () => ({ data: null }) }));
+jest.mock('../../client/src/hooks/JiraContext', () => ({ useJiraContext: () => ({ data: null, config: { state: 'loading' } }) }));
 jest.mock('../../client/src/hooks/useNow', () => ({ useNow: () => Date.now() }));
 jest.mock('../../client/src/components/jira/JiraSessionList', () => ({
   JiraSessionList: ({ unavailable }: { unavailable: unknown }) => <div data-testid="table">{unavailable as never}</div>

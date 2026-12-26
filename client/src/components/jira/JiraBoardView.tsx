@@ -26,6 +26,7 @@ import {
   type JiraPanelFilters
 } from '../../lib/jira-filters';
 import { fetchJiraBoardStatuses, fetchJiraWorktrees } from '../../lib/jira-api';
+import { jiraUnreadLine } from '../../lib/jira-config';
 import { viewParents, laneViews, type JiraChildrenIndex } from '../../lib/jira-lanes';
 import { ticketWorktrees } from '../../lib/jira-branch-choice';
 import { DELIVERY_FILTER_LABELS, effectiveDeliveryFilter, matchesDelivery, ticketDelivery, type DeliveryFilter } from '../../lib/delivery';
@@ -154,7 +155,7 @@ export function JiraBoardView({
   // The drag's optimistic layer sits BEFORE the lanes: `usePickedJiraBoard` lays the held moves over the polled list, and the effect below tells the hook
   // each poll so it can drop the moves the poll confirms.
   const { moves, failures, move, reconcile, clearFailure } = useJiraMoves(onWrote ?? NO_WROTE);
-  const { boards, board, unreadable, pick, list, raw, lanes, loaded, shown } = usePickedJiraBoard(nudge, moves);
+  const { boards, board, unreadable, pending, pick, list, raw, lanes, loaded, shown } = usePickedJiraBoard(nudge, moves);
   useEffect(() => reconcile(raw), [raw, reconcile]);
   const moving = useMemo(() => new Set(moves.keys()), [moves]);
   // Card ages are relative (`now`, `4m`, `2h`, `6d`), so a minute's tick is plenty; the band's seconds have their own clock below.
@@ -242,7 +243,9 @@ export function JiraBoardView({
       <div className="board">
         <Band title="Jira" />
         {unreadable !== null ? (
-          <div className="board-empty">Jira settings cannot be read — {unreadable}</div>
+          <div className="board-empty">{jiraUnreadLine(unreadable)}</div>
+        ) : pending ? (
+          <div className="board-empty">loading…</div>
         ) : (
           <div className="board-empty">
             No boards yet

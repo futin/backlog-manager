@@ -235,8 +235,9 @@ export function IssueMarks({
   now: number;
   onRun: (issue: JiraIssue, action: JiraAction) => void;
 }) {
-  const { data } = useJiraContext();
-  const mapped: unknown = data?.repos[issue.project.key];
+  const { config } = useJiraContext();
+  // No mark while the mapping is not known: the mark's absence says nothing, and `Run ▾` beside it says why.
+  const mapped: unknown = config.state === 'ready' ? config.repos[issue.project.key] : undefined;
   const paths = Array.isArray(mapped) ? (mapped as string[]) : [];
   const index = useDeliveryIndex();
   const delivery = index === null ? null : ticketDelivery(issue, index);

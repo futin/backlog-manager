@@ -2,6 +2,7 @@ import { useJiraContext } from '../../hooks/JiraContext';
 import { useNow } from '../../hooks/useNow';
 import { accessPhrase, jiraPollEvery, sweepLine } from '../../lib/jira-boards';
 import { initialsOf } from '../../lib/jira';
+import { jiraUnread } from '../../lib/service-status';
 import { pollAge } from '../../lib/tracker';
 import type { PillTone } from '../../lib/tones';
 import { Pill } from '../ui/Pill';
@@ -15,14 +16,15 @@ import { Sheet } from '../ui/Sheet';
  * - **The disc** — `initialsOf(me.name)`; no avatar is served (Jira's `/myself` gives a name and an account id, and the browser never talks to Jira). `?`
  *   with `no identity` while Jira has not answered (a 401 resets it, spec §3). Never an e-mail: the payload carries none.
  * - **`<site> · <tokenKind>`** — the token as the boot probe found it (P14). Scopes are not served by anything this server reads, so none are named.
- * - **Last sweep** — `pollAge` of the newest board `polledAt` (`—` when no board was ever polled). **Every** — `jiraPollEvery()`, the poller's
+ * - **Last sweep** — `pollAge` of the newest board `polledAt` (`—` when no board was ever polled, `settings unreadable` when the board list could not be
+ *   read). **Every** — `jiraPollEvery()`, the poller's
  *   `JIRA_POLL_MS` tick in seconds, while the poller is armed, `idle` otherwise. **Calls** — the last tick's `calls.sweep`, with `sweepLine`'s `rate` under it (`no 429 since start`, or `last 429 4m ago`, red inside the
  *   chip meter's own window so the banner and the chip agree).
  * - **The pill** — `Healthy` on `ok`, amber for a rate limit or an unreachable site (the connection may come back on its own), red for everything else; a
  *   failing one reads `accessPhrase`, with the server's `detail` on a red line beneath it. The ticking age is by the second, as the Boards card's is.
  */
 export function JiraConnectionGroup() {
-  const { data } = useJiraContext();
+  const { data, config } = useJiraContext();
   const now = useNow(true, 1_000);
   const sweep = data === null ? null : sweepLine(data.armed, data.calls, now);
   const access = data === null ? null : accessPhrase(data.access);
@@ -31,13 +33,15 @@ export function JiraConnectionGroup() {
   // The newest `polledAt` over every board: the last time ANY sweep landed.
   let newest: string | null = null;
   let newestAt = -Infinity;
-  for (const b of data?.boards ?? []) {
+  for (const b of config.state === 'ready' ? config.boards : []) {
     const at = b.polledAt === null ? NaN : Date.parse(b.polledAt);
     if (!Number.isNaN(at) && at > newestAt) {
       newest = b.polledAt;
       newestAt = at;
     }
   }
+  // No board was read, so `—` ("no board was ever polled") would be a guess; the chip's word stands in, as its own `Last sweep` figure has it.
+  const unread = data === null ? null : jiraUnread(config);
   const name = data?.me?.name ?? null;
 
   return (
@@ -52,7 +56,7 @@ export function JiraConnectionGroup() {
         <div className="jira-setup-figs">
           <div className="jira-setup-fig">
             <span className="jira-setup-fig-label">Last sweep</span>
-            <b>{pollAge(newest, now) ?? '—'}</b>
+            <b>{unread ?? pollAge(newest, now) ?? '—'}</b>
           </div>
           <div className="jira-setup-fig">
             <span className="jira-setup-fig-label">Every</span>

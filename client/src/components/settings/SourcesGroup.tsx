@@ -3,7 +3,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { SettingsErrorRow, SettingsGroup, SettingsRow } from '../ui/SettingsRow';
 import { StatusPill } from '../ui/StatusPill';
 import { useGitlabContext } from '../../hooks/GitlabContext';
-import { useJiraContext } from '../../hooks/JiraContext';
+import { useJiraContext, type JiraReading } from '../../hooks/JiraContext';
 import { useProjectsContext } from '../../hooks/ProjectsContext';
 import { useTimeZone } from '../../hooks/TimeZoneContext';
 import { useTrackersContext } from '../../hooks/TrackersContext';
@@ -80,10 +80,12 @@ export function SourcesGroup({
           { down: githubDown(platform?.hasToken === true, githubRows.map((r) => r.access)), rows: githubRows, limited: githubRows.some((r) => r.access === 'rate-limited') },
           now
         );
+  // Empty while unread; `jiraUnread` and `jiraLine` say so, and nothing counts it.
+  const jiraBoards = jira.config.state === 'ready' ? jira.config.boards : [];
   const jiraTone: StateTone | null =
     jira.data === null || !jira.data.configured
       ? null
-      : serviceTone({ down: jiraDown(jira.data.access), rows: jira.data.boards, limited: jira.data.access === 'rate-limited' }, now);
+      : serviceTone({ down: jiraDown(jira.data.access), rows: jiraBoards, limited: jira.data.access === 'rate-limited' }, now);
 
   // GitLab: before its first answer the pill says `checking…`, and `unavailable` when that read failed. Otherwise the word is `CARD_WORD`'s for the tone, bar
   // the two grey states that have a word of their own (`not configured`, `checking…`) — `not polled yet` is only the idle state's.
@@ -169,12 +171,12 @@ export function SourcesGroup({
         )}
       </SettingsRow>
 
-      <SettingsRow name="Jira" hint={<Lines lines={[jiraLine(jira.data, jira.loading)]} />}>
+      <SettingsRow name="Jira" hint={<Lines lines={[jiraLine(jira)]} />}>
         <StatusPill
           tone={jiraTone ?? 'grey'}
           word={
             jiraTone !== null && jira.data !== null
-              ? serviceWord(jiraTone, jira.data.boards, jiraUnread(jira.data), CARD_WORD)
+              ? serviceWord(jiraTone, jiraBoards, jiraUnread(jira.config), CARD_WORD)
               : jira.data === null
                 ? jira.loading
                   ? 'checking…'
@@ -252,10 +254,11 @@ function filesLine(project: TrackerProjectRow): ReactNode[] {
  * `configured · acme.atlassian.net · 2 boards`, `not configured`, or the read's own state before Jira has answered. With the settings unreadable the server's
  * reason stands where the count would: the list is empty then whatever it holds, so `0 boards` would be a guess.
  */
-function jiraLine(data: ReturnType<typeof useJiraContext>['data'], loading: boolean): string {
+function jiraLine({ data, config, loading }: JiraReading): string {
   if (data === null) return loading ? 'checking…' : 'unavailable';
   if (!data.configured) return 'not configured';
-  if (jiraUnread(data) !== null) return `configured · ${data.site ?? '—'} · settings cannot be read — ${data.configUnreadable}`;
-  const n = data.boards.length;
+  if (config.state === 'unreadable') return `configured · ${data.site ?? '—'} · settings cannot be read — ${config.reason}`;
+  if (config.state === 'loading') return 'checking…';
+  const n = config.boards.length;
   return `configured · ${data.site ?? '—'} · ${n} ${n === 1 ? 'board' : 'boards'}`;
 }

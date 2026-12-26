@@ -64,11 +64,11 @@ export function useJiraBoard(id: string | null, interval: SyncInterval | null, n
   const mounted = useMountedRef();
   const idRef = useRef(id);
   idRef.current = id;
-  const { data: status, reload: reloadStatus } = useJiraContext();
+  const { config, reload: reloadStatus } = useJiraContext();
   const reloadStatusRef = useRef(reloadStatus);
   reloadStatusRef.current = reloadStatus;
   // The shell status's stamp for this board — see "A newer sweep in the status asks at once" in the header.
-  const statusPolledAt = id === null ? null : (status?.boards.find((b) => b.id === id)?.polledAt ?? null);
+  const statusPolledAt = id === null || config.state !== 'ready' ? null : (config.boards.find((b) => b.id === id)?.polledAt ?? null);
 
   // `signal` is the poller's deadline (#758): a read that never answers is aborted and lands in the catch, like any other failed read.
   const load = useCallback(async (signal: AbortSignal): Promise<void> => {

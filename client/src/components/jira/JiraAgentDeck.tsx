@@ -4,6 +4,7 @@ import { useDeliveryIndex } from '../../hooks/useDeliveryIndex';
 import { useNarrow } from '../../hooks/useNarrow';
 import { ticketDelivery } from '../../lib/delivery';
 import { openDesktopJira } from '../../lib/jira-api';
+import { knownSkills } from '../../lib/jira-config';
 import { deckCrumb, deckTally, type DeckEntry } from '../../lib/jira-deck';
 import { openButtons, stripTitle } from '../../lib/jira-sessions';
 import { browserPlatform, fullPageTitle, wantsPage, wantsPageAux } from '../../lib/open-intent';
@@ -83,12 +84,12 @@ function DeckCard({
   onOpenIssue: (issue: JiraIssue) => void;
   onOpenPage?: (issue: JiraIssue) => void;
 }) {
-  const { data } = useJiraContext();
+  const { config } = useJiraContext();
   const phone = useNarrow();
   const handover = useAction();
   const { issue, link, state } = entry;
   const row = link?.row ?? null;
-  const crumb = deckCrumb(entry, data?.skills ?? [], { lead: false });
+  const crumb = deckCrumb(entry, knownSkills(config), { lead: false });
   const pct = row?.contextPct;
   const sessionId = link?.sessionId ?? null;
   const buttons = link !== null && sessionId !== null ? openButtons(link, row, state, { phone, wide: false }) : null;
