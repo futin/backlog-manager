@@ -2381,7 +2381,7 @@ button.rail-count { cursor: pointer }
 .jira-setup-figs { display: flex; gap: 20px }
 .jira-setup-fig { display: flex; flex-direction: column; gap: 2px }
 .jira-setup-fig-label { font-size: 11px; color: var(--ink3) }
-.jira-setup-fig b { font-size: 15px; font-weight: 600; color: var(--ink) }
+.jira-setup-fig b { font-size: 15px; font-weight: 600; color: var(--ink); white-space: nowrap }
 .jira-setup-fig-sub { font-size: 11px; color: var(--ink3) }
 .jira-setup-banner-detail { margin-top: 8px; font-size: 12px }
 /* A board row (spec §4.4): name over its fact pills, then the polled age, `Edit` and `Open` on the right. */

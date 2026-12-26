@@ -115,6 +115,7 @@ export function JiraMentionModal({
   onDismiss,
   onRestore,
   repos,
+  reposUnknown,
   sessionLink,
   onDraft,
   onStop,
@@ -139,6 +140,8 @@ export function JiraMentionModal({
   onRestore: () => Promise<JiraMentionsWrite>;
   /** The repos a drafting session may read, best first (`replyRepos`); empty disables Draft a reply. */
   repos: readonly string[];
+  /** Why `repos` is empty when that is not "none mapped" — the settings are loading or could not be read — or `null` when it was read (#916). */
+  reposUnknown: string | null;
   /** The sessions context's link for `issue.session`, matched by `(key, sessionId)` — `null` until the sessions poll has seen it. */
   sessionLink: MentionSessionLink | null;
   onDraft: (repo: string) => Promise<JiraMentionsWrite>;
@@ -353,7 +356,7 @@ export function JiraMentionModal({
             </Chip>
             <Chip
               disabled={busy || repo === null}
-              title={repo === null ? 'Map a repository in Jira › Setup first' : undefined}
+              title={repo === null ? (reposUnknown ?? 'Map a repository in Jira › Setup first') : undefined}
               onClick={repo === null ? undefined : () => write(() => onDraft(repo))}
             >
               Draft a reply
@@ -422,7 +425,7 @@ export function JiraMentionModal({
                     disabled={busy}
                   />
                 ) : (
-                  <span>no repository mapped</span>
+                  <span>{reposUnknown ?? 'no repository mapped'}</span>
                 )}
                 <span>· read only</span>
               </span>

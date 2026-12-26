@@ -1,12 +1,12 @@
 import type { StateTone } from './tones';
 import { pollAge } from './tracker';
+import type { JiraConfig } from './jira-config';
 import {
   DEFAULT_SYNC_INTERVAL,
   SYNC_INTERVALS,
   type GithubAccess,
   type GitlabStatus,
   type JiraAccess,
-  type JiraStatusPayload,
   type SyncInterval,
   type TrackerProjectRow
 } from '../../../shared/types';
@@ -88,10 +88,9 @@ export function serviceWord(
 
 /**
  * Jira's `unread`. The boards live in the server's settings store while the credentials are in its environment, so with the store down `GET /api/jira` still
- * answers 200, configured, with an empty board list and the reason in `configUnreadable`.
+ * answers 200, configured, with an empty board list and the reason in `configUnreadable` — `lib/jira-config.ts`'s `unreadable` state.
  */
-export const jiraUnread = (status: Pick<JiraStatusPayload, 'configUnreadable'>): string | null =>
-  (status.configUnreadable ?? null) === null ? null : 'settings unreadable';
+export const jiraUnread = (config: JiraConfig): string | null => (config.state === 'unreadable' ? 'settings unreadable' : null);
 
 /**
  * GitHub's `unread`. An unreadable REGISTRY never gets here (`GET /api/trackers` is a 503, and the card says `unavailable`), and a store that is down only

@@ -82,7 +82,7 @@ export function NextRow({
   onRun: (issue: JiraIssue, action: JiraAction) => void;
   onIgnore: (step: 'review' | 'pipeline') => void;
 }) {
-  const { data: jira } = useJiraContext();
+  const { data: jira, config } = useJiraContext();
   const { data: sessions } = useJiraSessionsContext();
   const phone = useNarrow();
   const handover = useAction();
@@ -93,7 +93,8 @@ export function NextRow({
 
   // Where a review can start at all (the split's hide conditions, unchanged), whether the skills join it, and the one gate both share — read once per row.
   const canReview = onReview !== undefined && repos.length > 0 && agentsOn;
-  const reviewSkills = (jira?.skills ?? []).filter((k) => k.group === 'review');
+  // Skills that are not known draw no `More reviewers`, which claims nothing; a pressed `Request review` opens a sheet that says the settings are unread.
+  const reviewSkills = config.state === 'ready' ? config.skills.filter((k) => k.group === 'review') : [];
   const withSkills = canReview && onReviewSkill !== undefined && reviewSkills.length > 0;
   const gate = canReview
     ? reviewGate(issue, mr, repos, jira?.live ?? {}, sessions?.links ?? [], { reachable: sessions?.reachable ?? false, rowsAt: sessions?.rowsAt ?? null })

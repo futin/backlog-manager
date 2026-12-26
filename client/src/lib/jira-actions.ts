@@ -1,5 +1,6 @@
 import { runBlockPhrase, runYields } from '../../../shared/jira-sessions';
 import type { JiraAction, JiraIssue, JiraSessionsPayload, JiraStatusPayload, PermissionMode } from '../../../shared/types';
+import type { JiraConfig } from './jira-config';
 
 /**
  * jira-actions.ts — what a Run on a ticket is: the Run chip's state and its title, the skill a prompt names, and the permission mode
@@ -9,8 +10,20 @@ import type { JiraAction, JiraIssue, JiraSessionsPayload, JiraStatusPayload, Per
  * its own: `now` is a required parameter wherever an age is printed.
  */
 
+/** What the Run chip reads of the status: the project mapping, `null` when the settings holding it are not known, and the live map. */
+export interface RunStatus {
+  repos: JiraStatusPayload['repos'] | null;
+  live: JiraStatusPayload['live'];
+}
+
+/** The two halves put together where a component holds `useJiraContext`'s answer. */
+export const runStatus = (data: Pick<JiraStatusPayload, 'live'>, config: JiraConfig): RunStatus => ({
+  repos: config.state === 'ready' ? config.repos : null,
+  live: data.live
+});
+
 /**
- * The Run chip's three states (spec §6.1, §7), for one issue against the status. Order is the spec's: a project with no mapped path is `no-repo` (dashed, the
+ * The Run chip's states (spec §6.1, §7), for one issue against the status. Order is the spec's: a project with no mapped path is `no-repo` (dashed, the
  * title names Setup › Repositories) however the rest reads, so a `live` session on a project whose mapping was removed afterwards draws the dashed chip too —
  * the live STRIP beside it, which reads `status.live` alone, still carries the session and its Stop. Otherwise `ready`.
  *
@@ -32,12 +45,16 @@ import type { JiraAction, JiraIssue, JiraSessionsPayload, JiraStatusPayload, Per
  * "Mapped" is the status' own `repos`: at least ONE path for the issue's project. An empty list (a hand-edited Jira settings the server kept) is unmapped, which
  * `unmappedProjects` (`jira-boards.ts`) does not say — it asks only whether the key is present, because the Repositories card's warning is about a key nobody has
  * touched, and the chip is about whether Start has a place to run.
+ *
+ * **`unread`** (#916): `repos` is `null` while the Jira settings could not be read, so whether the project is mapped is not known and `no-repo` would be a
+ * guess. A Run that is known to hold the key still reads `live`: `status.live` and the sessions payload do not come from the settings store.
  */
 export function runChipState(
   issue: JiraIssue,
-  status: Pick<JiraStatusPayload, 'repos' | 'live'>,
+  status: RunStatus,
   sessions: JiraSessionsPayload | null = null
-): 'no-repo' | 'live' | 'ready' {
+): 'unread' | 'no-repo' | 'live' | 'ready' {
+  if (status.repos === null) return runHold(issue.key, status, sessions) === null ? 'unread' : 'live';
   const paths: unknown = status.repos[issue.project.key];
   if (!Array.isArray(paths) || paths.length === 0) return 'no-repo';
   return runHold(issue.key, status, sessions) === null ? 'ready' : 'live';
@@ -51,7 +68,7 @@ export function runChipState(
  */
 export function runBlockTitle(
   issue: JiraIssue,
-  status: Pick<JiraStatusPayload, 'repos' | 'live'>,
+  status: RunStatus,
   sessions: JiraSessionsPayload | null
 ): string | null {
   if (runChipState(issue, status, sessions) !== 'live') return null;

@@ -6,6 +6,7 @@ import { useNow } from '../../hooks/useNow';
 import { useSettings } from '../../hooks/useSettings';
 import { dispatchReply, openDesktopJira, stopJira } from '../../lib/jira-api';
 import { replyRepos } from '../../lib/jira-branch-choice';
+import { jiraUnreadLine } from '../../lib/jira-config';
 import type { JiraMention, JiraMentionIssue } from '../../../../shared/types';
 import { JiraMentionModal, type MentionTicketState } from './JiraMentionModal';
 
@@ -38,7 +39,7 @@ export function MentionModalHost({
   onOpenPage: ((key: string) => void) | null;
 }) {
   const { data, reload, dismiss, restore, discardDraft, postReply } = useJiraMentionsContext();
-  const status = useJiraContext().data;
+  const { config } = useJiraContext();
   const sessions = useJiraSessionsContext();
   const { settings } = useSettings();
   const now = useNow(true);
@@ -76,7 +77,8 @@ export function MentionModalHost({
       // Dismiss is the ticket's, as on the page: every mention the latest answer holds for it.
       onDismiss={() => dismiss(issue.key, shown.mentions.map((x) => x.commentId))}
       onRestore={() => restore(issue.key)}
-      repos={replyRepos(shown.key.split('-')[0], status?.repos ?? {})}
+      repos={config.state === 'ready' ? replyRepos(shown.key.split('-')[0], config.repos) : []}
+      reposUnknown={config.state === 'loading' ? 'loading…' : config.state === 'unreadable' ? jiraUnreadLine(config.reason) : null}
       sessionLink={sessionLink}
       onDraft={(repo) => attempt(() => dispatchReply(shown.key, repo, settings), true)}
       onStop={(sessionId) => attempt(() => stopJira(shown.key, sessionId), true)}

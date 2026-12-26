@@ -16,7 +16,8 @@ import { Description } from './Description';
  * **Every fact keeps today's reading and `Fact`'s rule** — a fact with nothing to say draws nothing: no `Labels` without labels, no `Priority` without one,
  * no `On boards` until the detail names a board the shell's status knows. `Resolved` is new (the mock's row): `JiraIssue.resolved` as a short date through
  * `formatCreated`, the same reading `Created · updated` gives its first half, and only when the ticket carries one. `Repository` keeps today's hint for an
- * unmapped project, and `Session` is handed in already worded, because the body reads the same sessions for the strip and both must agree.
+ * unmapped project — only once the mapping was read: `loading…` and `cannot be read — <reason>` come before it (#916) — and `Session` is handed in
+ * already worded, because the body reads the same sessions for the strip and both must agree.
  *
  * **The description is where the read's state shows.** `loading…` while the detail is out, the server's sentence when it failed (`could not read the
  * ticket — …`), `no description` for an empty one — the facts beside it are drawn from the card's copy meanwhile, so a failed read never blanks them.
@@ -36,9 +37,8 @@ export function JiraTicketPane({
   now: number;
 }) {
   const { zone } = useTimeZone();
-  const { data } = useJiraContext();
-  const boardNames = detail === null || data === null ? [] : data.boards.filter((b) => detail.boards.includes(b.id)).map((b) => b.name);
-  const paths = data?.repos[src.project.key] ?? [];
+  const { data, config } = useJiraContext();
+  const boardNames = detail === null || config.state !== 'ready' ? [] : config.boards.filter((b) => detail.boards.includes(b.id)).map((b) => b.name);
   const prio = src.priority === null || src.priority === '' ? null : priorityTone(src.priority);
 
   return (
@@ -94,10 +94,14 @@ export function JiraTicketPane({
             </Fact>
           )}
           <Fact label="Repository" icon={<Glyph name="branch" />}>
-            {data === null || paths.length === 0 ? (
+            {config.state === 'loading' ? (
+              'loading…'
+            ) : config.state === 'unreadable' ? (
+              `cannot be read — ${config.reason}`
+            ) : (config.repos[src.project.key] ?? []).length === 0 ? (
               `no repository mapped for ${src.project.key} — Jira › Setup › Repositories`
             ) : (
-              <span className="item-facts-path">{paths.map((p) => displayPath(p, data.home)).join(', ')}</span>
+              <span className="item-facts-path">{config.repos[src.project.key].map((p) => displayPath(p, data?.home ?? null)).join(', ')}</span>
             )}
           </Fact>
           <Fact label="Session" icon={<Glyph name="play" />}>

@@ -7,6 +7,7 @@ import { useAgents } from '../../hooks/useAgents';
 import { useNarrow } from '../../hooks/useNarrow';
 import { elapsedSince } from '../../lib/item-age';
 import { openDesktopJira } from '../../lib/jira-api';
+import { knownSkills } from '../../lib/jira-config';
 import {
   linkedHow,
   openButtons,
@@ -85,7 +86,7 @@ export function JiraSessionCard({
   /** The dashboard has agents enabled — `JiraSessionCards`' one `useAgents()` answer, so N cards are one request, not N (#478). */
   agentsOn: boolean;
 }) {
-  const { data } = useJiraContext();
+  const { config } = useJiraContext();
   const { zone } = useTimeZone();
   const phone = useNarrow();
   const handover = useAction();
@@ -115,8 +116,8 @@ export function JiraSessionCard({
         <dl className="jira-sess-facts">
           {/* Two cells wide and titled: a review skill's label is `Review the MR · <name>`, and one 110 px cell ellipsised it to `Review the MR · Cla…`,
               the prefix eating the only part that says which reviewer runs (2026-11-20 ui-verify). */}
-          <Row label="Run" wide title={runLabel(link, data?.skills ?? [])}>
-            {runLabel(link, data?.skills ?? [])}
+          <Row label="Run" wide title={runLabel(link, knownSkills(config))}>
+            {runLabel(link, knownSkills(config))}
           </Row>
           {where !== null && <Row label="Where">{where}</Row>}
           {model !== '' && <Row label="Model">{model}</Row>}
@@ -221,11 +222,11 @@ export function JiraStartingCard({ session, now }: { session: JiraLiveSession; n
  */
 export function JiraHistoryLine({ link, now }: { link: SessionLink; now: number }) {
   const phone = useNarrow();
-  const { data } = useJiraContext();
+  const { config } = useJiraContext();
   const age = pollAge(link.endedAt, now);
   // A Run ▾ link heads with what it ran (the skill, or a built-in's words) — `run` alone could not tell two Runs on one ticket apart. A detected or hand-made
   // link has no action, and `how` (`branch`, `manual`) is still the most a person can learn from its head.
-  const what = link.action === null ? link.how : runLabel(link, data?.skills ?? []);
+  const what = link.action === null ? link.how : runLabel(link, knownSkills(config));
   const buttons = openButtons(link, null, 'ended', { phone, wide: true });
   const meta = [surfaceWord(link, null), sessionDuration(link), link.name].filter((p) => p !== null && p !== '').join(' · ');
   return (
