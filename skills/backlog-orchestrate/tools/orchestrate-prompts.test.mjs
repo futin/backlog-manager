@@ -200,10 +200,11 @@ test('SKILL.md keeps merge --abort under the conflict branch only', () => {
 });
 
 // RETIRED: 'step 9 probes the base tree for paths the branch also touches' pinned the three-line diff / diff --cached / comm
-// probe as prose. The probe is `merge-check`'s now, and `merge-check 6`, `7` and `8` (the end of this file) EXECUTE it: an
+// probe as prose. The probe is `merge-check`'s now, and `merge-check 6`, `7` and `8` (orchestrate-merge.test.mjs) EXECUTE it: an
 // unstaged overlap, the STAGED-only overlap this test existed to protect (`diff --cached` is the half most likely to be dropped
 // as redundant, and a `git diff`-only probe reads clean over it), and a dirty file the branch does not touch. The `-C
-// <base tree>` half — the dirt that can refuse a merge is the dirt in the tree being WRITTEN to — is `merge-check 1` and `2`.
+// <base tree>` half — the dirt that can refuse a merge is the dirt in the tree being WRITTEN to — is `merge-check 8b` to `8e`, on a
+// `--base` run, where the base tree is not the project root.
 
 test('step 9 documents resolving on the branch side before parking', () => {
   // Merging into a base that moved after step 8 puts content into it that
@@ -2151,7 +2152,7 @@ test('the retry name differs from the dispatch name for the same item', () => {
 });
 
 // --- task-44: the base-tree resolution ---------------------------------------
-// The scan, the create and both preconditions are `merge-check`'s now, and its cases (the end of this file) execute them.
+// The scan, the create and both preconditions are `merge-check`'s now, and its cases (orchestrate-merge.test.mjs) execute them.
 // What stays pinned as prose is what stays in SKILL.md: the merge line, and the removal boundary.
 //
 // RETIRED, each replaced by a `merge-check` case in the same commit:
