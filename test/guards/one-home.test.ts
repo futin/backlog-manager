@@ -267,6 +267,10 @@ describe('one home per copied behaviour (#658)', () => {
 
   it('fetch is called in client/src/lib/http.ts only (#915)', () => {
     const files = sourceFiles(CLIENT).map((file) => ({ name: rel(file), src: readFileSync(file, 'utf8') }));
+    // No offenders is also what a scan that skipped a folder or an extension reports, so one file of each kind has to be in it.
+    expect(files.map((f) => f.name)).toEqual(
+      expect.arrayContaining([FETCH_HOME, 'client/src/App.tsx', 'client/src/hooks/useFetched.ts', 'client/src/components/runs/RunDetail.tsx'])
+    );
     expect(fetchCallers(files)).toEqual([]);
     const home = files.find((f) => f.name === FETCH_HOME);
     expect(FETCH_CALL.test(stripComments(home?.src ?? ''))).toBe(true);
