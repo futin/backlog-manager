@@ -197,7 +197,7 @@ export default function BoardView({ source }: { source: SourceSection }) {
   const [status, setStatus] = usePersistedState<StatusFilter>(STATUS_KEY, 'open');
   const [storedSort, setSort] = usePersistedState<SortKey>(SORT_KEY, 'created');
   const [storedDir, setSortDir] = usePersistedState<SortDir | null>(SORT_DIR_KEY, null);
-  /* #387 — the `Awaiting review` filter, and the one filter NOT in `usePersistedState`: off on every mount. The pile it narrows to is transient — a person
+  /* #387 — the `Awaiting review` filter. Like `maxPoints` below, not persisted: off on every mount. The pile it narrows to is transient — a person
      reads it down to nothing — so a remembered toggle would reload, a day later, into a board narrowed to plans someone has since approved: an empty board
      for no visible reason, the objection the query above is plain state for. Two controls flip it, the band's `PlanReviewChip` and the panel's
      `Plan review` › `Awaiting review` chip, and both read this one value. */

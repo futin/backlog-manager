@@ -5230,7 +5230,8 @@ tick's largest item (`--max-points`, else `tick.json`'s `maxPoints`, off by defa
 Both say what they hold back: the sheet counts the rows it hides, and a tick that executes nothing for it, idle or grooming,
 counts in its reason the items over the limit and the ones with no score.
 Everything else is the same with and without scores: dispatch, the orchestrator's gate, its order and its `--max` count, and a tick with no limit set. An item
-over the limit still runs from the board. Even a 13, which the scale words as too big for one session, stays executable; the groom says so and suggests a split.
+over the limit still runs from the board. The Board's own `Max points` filter reads the score too, but it only narrows what is shown and gates nothing. Even a
+13, which the scale words as too big for one session, stays executable; the groom says so and suggests a split.
 
 **No limit is built in, because a score is a guess made before the work.** A gate nobody chose would turn a wrong guess into an item that never runs, or push a
 groom to write the number that gets its item through, and the number would stop meaning anything. A limit a person set carries the second risk too, because a
