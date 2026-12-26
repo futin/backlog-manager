@@ -1773,6 +1773,76 @@ test('plan: a ## Done when command not found in verify.json or package.json is a
   assert.ok(item.questions.some((q) => q.includes('this-script-does-not-exist')));
 });
 
+// #928: the other half of the allowlist — a bare `pnpm|npm|yarn [run] <script>` naming a script of the project's own package.json. The half decides which
+// commands an unattended `verify` may spawn with a shell (bug-253), so what matters most is the refusals: a rule loosened to "starts with a known script" would
+// pass every accepting row below and let `pnpm run test && <anything>` through. `orchestrate-claim.test.mjs` holds `verify`'s own table over the same rule.
+
+// One task per command, each fenced alone under `## Done when`, in one project whose package.json is `pkgText` (`null`: none at all). Answers the gated items
+// in the commands' order.
+function gateDoneWhenCommands(t, pkgText, commands) {
+  const { home, project } = orchFixture(t);
+  if (pkgText !== null) fs.writeFileSync(path.join(project, 'package.json'), pkgText);
+  const dir = path.join(project, 'backlog', 'tasks', 'open');
+  fs.mkdirSync(dir, { recursive: true });
+  commands.forEach((cmd, i) => {
+    fs.writeFileSync(
+      path.join(dir, `task-${i + 1}-dw.md`),
+      `---\nid: task-${i + 1}\ntitle: Row ${i + 1}\ncreated: 2026-08-01\n---\n\n## Plan\n\nReal, groomed plan content.\n\n## Done when\n\n\`\`\`bash\n${cmd}\n\`\`\`\n`
+    );
+  });
+
+  const out = plan(project, home, '--json');
+
+  assert.equal(out.status, 0, out.stderr);
+  const byId = new Map(JSON.parse(out.stdout).map((item) => [item.id, item]));
+  return commands.map((_, i) => byId.get(`task-${i + 1}`));
+}
+
+function assertAsksAbout(item, cmd) {
+  assert.equal(item.gate, 'needs-answers', `\`${cmd}\` passed the allowlist`);
+  assert.equal(item.questions.length, 1, cmd);
+  assert.ok(item.questions[0].includes(`\`${cmd}\``), item.questions[0]);
+}
+
+const GATE_PACKAGE_JSON = JSON.stringify({ scripts: { test: 'node a.js', 'build:web': 'node b.js', typecheck: 'node c.js' } });
+
+const GATE_SCRIPT_ROWS = [
+  { cmd: 'pnpm run test', known: true },
+  { cmd: 'pnpm test', known: true },
+  { cmd: 'npm run build:web', known: true },
+  { cmd: 'yarn typecheck', known: true },
+  { cmd: '$ pnpm run test', known: true },
+  { cmd: 'pnpm run missing', known: false },
+  { cmd: 'pnpm run test -- --watch', known: false },
+  { cmd: 'pnpm run test && rm -rf x', known: false },
+  { cmd: 'pnpm run test; id', known: false },
+  { cmd: 'pnpm exec jest', known: false },
+  { cmd: 'npx test', known: false },
+  { cmd: 'pnpm  run  test extra', known: false },
+  // Names every plain object answers for through its prototype. No such script is declared, so none may count as one.
+  { cmd: 'pnpm run constructor', known: false },
+  { cmd: 'pnpm run toString', known: false }
+];
+
+test('plan: a ## Done when command passes only as a bare package-manager call of a script package.json declares', (t) => {
+  const items = gateDoneWhenCommands(t, GATE_PACKAGE_JSON, GATE_SCRIPT_ROWS.map((row) => row.cmd));
+
+  GATE_SCRIPT_ROWS.forEach(({ cmd, known }, i) => {
+    if (known) assert.deepEqual([items[i].gate, items[i].questions], ['ready', []], cmd);
+    else assertAsksAbout(items[i], cmd);
+  });
+});
+
+for (const [name, pkgText] of [
+  ['no package.json at all', null],
+  ['a package.json that does not parse', '{ "scripts": { "test": ']
+]) {
+  test(`plan: with ${name}, a script command under ## Done when is a question, not a crash`, (t) => {
+    const [item] = gateDoneWhenCommands(t, pkgText, ['pnpm run test']);
+    assertAsksAbout(item, 'pnpm run test');
+  });
+}
+
 // --- init wires the same gate in ---------------------------------------
 // Not one of the eight `plan` cases either, but the brief's whole point is
 // that `init`'s queue builder and `plan`'s preview are the SAME code path —
