@@ -2,6 +2,7 @@ import { Body, Controller, HttpException, Post, UseGuards } from '@nestjs/common
 
 import { ItemsService } from './items.service';
 import { SameOriginPostGuard } from '../origin.guard';
+import { isQueueTotal } from '../tracker/claim';
 import { KIND_NAMES } from '../tracker/labels';
 import { ANY_MARKER_LINE, hasMarkerLine } from '../tracker/marker.util';
 import { isMergeMode, isQuestionMode } from '../../../shared/agent';
@@ -375,7 +376,7 @@ function commentIdOf(value: unknown): number {
  *
  * Each refusal NAMES the field, `run.mergeMode` rather than `run`, because the
  * caller is a CLI composing this object out of a run file: "something in `run`
- * is wrong" sends it re-reading six fields, and one name sends it to the line.
+ * is wrong" sends it re-reading every field, and one name sends it to the line.
  *
  * `mergeMode` and `questionMode` are checked against the two guards that
  * already exist rather than against literals — the same "one copy of the
@@ -405,13 +406,19 @@ function claimRunOf(value: unknown): ClaimRun | undefined {
   if (raw.maxItems !== null && (typeof raw.maxItems !== 'number' || !Number.isInteger(raw.maxItems) || raw.maxItems < 0)) {
     throw new HttpException({ error: 'run.maxItems must be a non-negative integer or null' }, 400);
   }
+  // Absent is legal and stays absent: a driver older than the field sends none, and writing a stand-in would publish a total nobody counted. `null` is not a
+  // value here, unlike `maxItems` above, and neither is zero — the claim being made is itself one item of the queue.
+  if (raw.queueTotal !== undefined && !isQueueTotal(raw.queueTotal)) {
+    throw new HttpException({ error: 'run.queueTotal must be a positive integer' }, 400);
+  }
   return {
     runId: (raw.runId as string).trim(),
     startedAt: (raw.startedAt as string).trim(),
     mergeMode: raw.mergeMode,
     questionMode: raw.questionMode,
     maxItems: raw.maxItems as number | null,
-    base: (raw.base as string).trim()
+    base: (raw.base as string).trim(),
+    ...(raw.queueTotal === undefined ? {} : { queueTotal: raw.queueTotal })
   };
 }
 

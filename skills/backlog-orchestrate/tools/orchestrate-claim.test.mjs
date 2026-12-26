@@ -9,11 +9,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  GROOMED_TASK_BODY,
   STREAM_USAGE,
   STREAM_USAGE_NO_NUMBERS,
+  apiItem,
   claimRoutes,
   closedPort,
   gateBodyHash,
+  gateRoutes,
   orchFixture,
   posts,
   run,
@@ -61,8 +64,24 @@ test('stage preflight claims the issue for this run and records the comment id',
 
   const written = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
   assert.equal(claims[0].body.run.runId, written.runId);
-  assert.deepEqual(Object.keys(claims[0].body.run).sort(), ['base', 'maxItems', 'mergeMode', 'questionMode', 'runId', 'startedAt']);
+  assert.deepEqual(Object.keys(claims[0].body.run).sort(), ['base', 'maxItems', 'mergeMode', 'questionMode', 'queueTotal', 'runId', 'startedAt']);
   assert.deepEqual(written.queue[0].claim, { commentId: 501 });
+});
+
+// The whole queue, not what the run has claimed so far: a reader on another machine sees one claim here and has no other way to learn the second item exists.
+test('a claim publishes the length of the whole queue, unclaimed items included', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const gate = gateRoutes([apiItem(project, 3), apiItem(project, 4)], { 3: GROOMED_TASK_BODY, 4: GROOMED_TASK_BODY });
+
+  const { requests } = await withApi(claimRoutes(project, gate), async (port) => {
+    assert.equal((await runApi(project, home, port, 'init', '--project', project)).status, 0);
+    const out = await runApi(project, home, port, 'stage', '3', 'preflight');
+    assert.equal(out.status, 0, out.stderr);
+  });
+
+  const claims = posts(requests, 'claim');
+  assert.equal(claims.length, 1);
+  assert.equal(claims[0].body.run.queueTotal, 2);
 });
 
 test('a claim held by another run skips the item and says whose it is, exit 0', async (t) => {

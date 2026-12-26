@@ -1983,7 +1983,7 @@ const RUN: ClaimRun = {
 };
 
 describe('claim.run', () => {
-  it('writes the run into the claim comment verbatim, with all six keys', async () => {
+  it('writes the run into the claim comment verbatim, and adds no queueTotal an older driver did not send', async () => {
     gh.issue();
     await sync();
     const res = await post('claim', { project: trackerPath, id: '#31', phase: 'execute', session: 'A', run: RUN }).expect(201);
@@ -1994,9 +1994,25 @@ describe('claim.run', () => {
     expect(claimIn(res.body.commentId)?.run).toEqual(RUN);
   });
 
+  it('writes the queue total into the claim comment when the driver sends one', async () => {
+    gh.issue();
+    await sync();
+    const run = { ...RUN, queueTotal: 10 };
+    const res = await post('claim', { project: trackerPath, id: '#31', phase: 'execute', session: 'A', run }).expect(201);
+    expect(claimIn(res.body.commentId)?.run).toEqual(run);
+  });
+
+  it.each([0, -1, 2.5, '10', null])('400s a queue total of %p and names the field', async (queueTotal) => {
+    gh.issue();
+    await sync();
+    const bad = await post('claim', { project: trackerPath, id: '#31', phase: 'execute', session: 'A', run: { ...RUN, queueTotal } }).expect(400);
+    expect(bad.body.error).toContain('run.queueTotal');
+    expect(gh.matching('/issues/31/comments', 'POST')).toEqual([]);
+  });
+
   /* Field by field, and each refusal names the field. The caller is a CLI
      composing this object out of a run file: "something in `run` is wrong"
-     sends it re-reading six fields, and one name sends it to the line. */
+     sends it re-reading every field, and one name sends it to the line. */
   it('400s a malformed run and names the field', async () => {
     gh.issue();
     await sync();

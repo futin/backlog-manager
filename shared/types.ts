@@ -3131,6 +3131,12 @@ export type RemoteRun = OrchestratorRun & {
    * was taken. Read by the orchestrate route, which refuses a second launch to the machine already draining the repo (`a run of <repo> is live on <label>`).
    */
   host: string | null;
+  /**
+   * The run's whole queue length, off the newest claim that publishes one (`ClaimRun.queueTotal`), and never less than `queue.length`. `queue` holds only the
+   * items the run has CLAIMED, so a count must be read over this. `null` when no claim publishes it — an older driver — which a reader must say rather than
+   * print the claimed count as the total.
+   */
+  queueTotal: number | null;
 };
 
 /**
@@ -3991,7 +3997,7 @@ export type ClaimFinishedStatus = 'done' | 'aborted' | 'failed' | 'paused';
 export const CLAIM_FINISHED_STATUSES: readonly ClaimFinishedStatus[] = ['done', 'aborted', 'failed', 'paused'];
 
 /**
- * Which run a claim belongs to (task-47, spec §7.1) — the six facts about an
+ * Which run a claim belongs to (task-47, spec §7.1) — the facts about an
  * orchestrator run that ride in EVERY one of its claims, redundantly.
  *
  * Redundant on purpose. A run's items are claims on different issues, and the
@@ -4022,6 +4028,13 @@ export interface ClaimRun {
   maxItems: number | null;
   /** The ref every item of this run is cut from and merged into. */
   base: string;
+  /**
+   * How many items the run's queue holds, claimed or not. An item the run has not reached has no claim, so this is the only trace of it another machine can
+   * read, and without it a run of ten that has claimed three drew as `2 of 3`. Never derived from `maxItems` (a cap, `null` when uncapped) or from the
+   * `orchestrator:queued` labels (they carry no run id, and a crashed run leaves them behind). Optional because claims written before it exist and an older
+   * driver still writes them; absent means "not published", never zero.
+   */
+  queueTotal?: number;
 }
 
 /**
