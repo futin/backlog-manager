@@ -122,11 +122,12 @@ The setup execute's pr-mode §2 "Set the new tree up" gives its trees, copied he
 
 ### Every command runs in that tree
 
-`cd <tree> && …` on every later command — `backlog.mjs` (`show`, `start --as groom`, `heartbeat`, `body`, `new`, `move`, `stop`), git, `gh`, and any check
-you run — never a `--root` flag, and never a path into another tree. `backlog.mjs` resolves its store from the cwd, so in a files project every item write
-lands in `<tree>`, and the code you read while brainstorming and planning is `<base>`'s. Read code by its path under `<tree>`; a CodeGraph index found above
-the tree describes the main checkout's files, which may differ from `<base>`, so confirm a `file:line` you cite against the file in `<tree>`. The only writes
-this mode makes outside `<tree>` are the ones this section instructs: the tree and its `.git/worktrees/` entry, the common `info/exclude`, and `<tmp>`.
+`cd <tree> && …` on every later command — `backlog.mjs` (`show`, `start --as groom`, `heartbeat`, `points-refs`, `body`, `new`, `points`, `move`, `stop`), git,
+`gh`, and any check you run — never a `--root` flag, and never a path into another tree. `backlog.mjs` resolves its store from the cwd, so in a files project
+every item write lands in `<tree>`, and the code you read while brainstorming and planning is `<base>`'s. Read code by its path under `<tree>`; a CodeGraph
+index found above the tree describes the main checkout's files, which may differ from `<base>`, so confirm a `file:line` you cite against the file in `<tree>`.
+The only writes this mode makes outside `<tree>` are the ones this section instructs: the tree and its `.git/worktrees/` entry, the common `info/exclude`, and
+`<tmp>`.
 
 ## 3. Pick an item, mark it in progress, brainstorm, plan — unchanged, in the tree
 
@@ -145,7 +146,9 @@ once item and verdict are confirmed, "Already in progress", the verdict's own ju
 - **Files project:** the verdict's steps exactly as SKILL.md gives them, every one in `<tree>` — the item file written, `promoted-to:` on a promoted idea,
   `stop`, `move` — **including its `stop`, which runs before §5's commit**: `stop` rewrites the item file (removes `started:` and `phase:`, re-stamps
   `groomed-at:`, bills the counters), and that rewrite belongs in the commit. **No `plan-review` mark** — the item is un-groomed on `<base>` until the PR
-  merges, so no gate can execute it early; the merge is the approval. Then, instead of printing the `Groomed on disk only` line, go to §5.
+  merges, so no gate can execute it early; the merge is the approval. **`points` runs in `<tree>` before §5's commit** too, in its place before `stop`: it
+  writes the `points:` line into the item file, and a line written after the commit would never reach the PR. Then, instead of printing the `Groomed on disk
+  only` line, go to §5.
 - **Tracker project with a spec written:** the plan cannot cite the spec's final commit before that commit exists, so the issue write waits. Draft the body
   in `<tmp>/item.md` (a bug) or `<tmp>/task.md` (a promote), leaving the spec's permalink to be filled in, and go to §5 without writing to the issue. The
   claim stays held through §5 and §6: **run `heartbeat <id>` before §5's commit and before §6's push.** A refused heartbeat means another session took the
@@ -180,7 +183,7 @@ cd <tree> && git commit -m "docs(groom): <item title>" -m "<id>: <verdict>"
 | §5 commit                             | §5 commit                                                                                               |
 | `git push -u origin groom/<id>`       | `git push -u origin groom/<id>`                                                                         |
 | —                                     | the issue write, `--plan-review`, with `blob/<sha>` (below)                                             |
-| —                                     | the rest of the verdict as SKILL.md orders it — plain `stop <id>`, then on a promote `move <id> done …` |
+| —                                     | the rest of the verdict as SKILL.md orders it — `points`, plain `stop <id>`, then on a promote `move <id> done …` |
 | `gh pr create`                        | `gh pr create`, body `Refs #<issue>`                                                                    |
 | §8, with `--auto-merge`               | §8, with `--auto-merge`                                                                                 |
 
@@ -205,7 +208,8 @@ cd <tree> && git commit -m "docs(groom): <item title>" -m "<id>: <verdict>"
    moment it is written, while its spec is still on an unmerged PR — the mark keeps every gate (the board's Run, the server's dispatch ladder, the
    orchestrator, `tick.mjs`) from executing a plan nobody has approved. It comes off when the PR merges and this session saw it (§8), or when a person
    approves it on the board.
-3. **Then the rest of the verdict**, as SKILL.md orders it, only after the write exits `0`: a plain `stop <id>`; on a promote, after it,
+3. **Then the rest of the verdict**, as SKILL.md orders it, only after the write exits `0`: `points <id> <n>` on the item that holds the plan (the new task on
+   a promote), whose failure is reported and stops nothing; a plain `stop <id>`; on a promote, after it,
    `move <id> done --outcome <tmp>/promoted.md` naming the new task. `<issue>` is the new task's number (`new` printed it) on a promote, `<id>` on a bug.
 
 **Open the PR:**

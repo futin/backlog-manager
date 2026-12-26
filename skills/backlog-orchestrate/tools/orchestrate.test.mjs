@@ -21,6 +21,7 @@ import {
   worktreeAddArgs,
   worktreeAddTimedOut
 } from './orchestrate.mjs';
+import { planHash, planSection } from './drift-lib.mjs';
 import {
   TASK_9_BODY,
   TASK_9_REL,
@@ -1771,6 +1772,33 @@ test('plan: a ## Done when command not found in verify.json or package.json is a
   assert.equal(item.gate, 'needs-answers');
   assert.equal(item.reasons.length, 0, 'an unresolved Done-when command is a question, never a gate failure');
   assert.ok(item.questions.some((q) => q.includes('this-script-does-not-exist')));
+});
+
+// A groom writes a `## Points` line after `## Verify`. The runner must not see it: the gate, the commands `verify` runs and the hash a stale-plan mark is
+// filed under are all what they were before the heading existed. `verify` is run for real, because the reader of `## Done when` is not exported.
+test('a ## Points section after ## Verify changes neither the gate, nor the verify commands, nor the plan hash', (t) => {
+  const body = '## Goal\n\ng\n\n## Plan\n\n1. Do it.\n\n## Done when\n\n```bash\nnpm run noop\n```\n\n## Verify\n\n- `node -v` exits 0\n';
+  const read = (text) => {
+    const { home, project } = orchFixture(t);
+    const rel = path.join('backlog', 'tasks', 'open', 'task-1-scored.md');
+    fs.mkdirSync(path.dirname(path.join(project, rel)), { recursive: true });
+    fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ name: 'fixture', scripts: { noop: 'node -v' } }));
+    fs.writeFileSync(path.join(project, rel), `---\nid: task-1\ntitle: Scored\ncreated: 2026-08-01\n---\n\n${text}`);
+
+    const planned = plan(project, home, '--json');
+    assert.equal(planned.status, 0, planned.stderr);
+    const [{ gate, reasons, questions }] = JSON.parse(planned.stdout);
+
+    assert.equal(run(project, home, 'init', '--project', project).status, 0);
+    const verified = run(project, home, 'verify', 'task-1', '--cwd', project, '--json');
+    assert.equal(verified.status, 0, verified.stderr);
+    return { gate, reasons, questions, commands: JSON.parse(verified.stdout).map((row) => row.cmd), hash: planHash(planSection(text, 'tasks')) };
+  };
+
+  const without = read(body);
+  assert.equal(without.gate, 'ready');
+  assert.deepEqual(without.commands, ['npm run noop']);
+  assert.deepEqual(read(`${body}\n## Points\n\nLike task-3: one area, nothing unknown.\n`), without);
 });
 
 // --- init wires the same gate in ---------------------------------------

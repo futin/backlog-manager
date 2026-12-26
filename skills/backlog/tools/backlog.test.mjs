@@ -3184,13 +3184,13 @@ test('backlog-execute treats any failed or unrunnable Verify line as failed veri
   }
 })
 
-test('backlog-groom writes a 3–8 line ## Verify that is not part of groomed-ness, and the tick puts Assumptions after it', () => {
+test('backlog-groom writes a 3–8 line ## Verify that is not part of groomed-ness, and the tick puts Assumptions after it and the Points line', () => {
   const groom = flat(GROOM_SKILL_MD)
   const RULES = [
     ['## Verify', 'groom writes a `## Verify` section'],
     ['3–8 lines', 'the 3–8 line bound'],
     ['`## Verify` is not part of groomed-ness', 'Verify never decides groomed-ness'],
-    ['`## Goal`, `## Plan`, `## Test cases`, `## Done when`, `## Verify`', 'a promoted task gets all five headings'],
+    ['`## Goal`, `## Plan`, `## Test cases`, `## Done when`, `## Verify`, `## Points`', 'a promoted task gets all six headings'],
   ]
   for (const [needle, rule] of RULES) {
     assert.ok(groom.includes(needle), `backlog-groom/SKILL.md lost the rule: ${rule} (${needle})`)
@@ -3198,8 +3198,8 @@ test('backlog-groom writes a 3–8 line ## Verify that is not part of groomed-ne
   assert.ok(!/all four task headings|all four answered/.test(groom), 'backlog-groom/SKILL.md still speaks of four task headings')
   const tick = flat(GROOM_TICK_MD)
   assert.ok(
-    tick.includes('the last heading of the body, after `## Verify`'),
-    'backlog-groom/references/backlog-tick.md no longer puts `## Assumptions (unattended)` after `## Verify`',
+    tick.includes('the last heading of the body, after `## Points`'),
+    'backlog-groom/references/backlog-tick.md no longer puts `## Assumptions (unattended)` last, after `## Points`',
   )
 })
 
@@ -7800,4 +7800,102 @@ test('import carries a valid points line in the create request and leaves an inv
 
   assert.equal(out.status, 0, out.stderr)
   assert.deepEqual(posts(requests, 'create').map((r) => [r.body.title, r.body.points, 'points' in r.body]), [['one', 5, true], ['two', undefined, false], ['three', undefined, false]])
+})
+
+// Story points. The groom scores every plan it writes, and the prose is the only thing that makes a session do it: the tool sets whatever it is told.
+const GROOM_POINTS_MD = fileURLToPath(new URL('../../backlog-groom/references/points.md', import.meta.url))
+const GROOM_PR_MD = fileURLToPath(new URL('../../backlog-groom/references/pr-mode.md', import.meta.url))
+
+/** Asserts that `needles` all occur in `text`, each one starting after the one before it. */
+const assertInOrder = (text, needles, where) => {
+  let from = 0
+  for (const needle of needles) {
+    const at = text.indexOf(needle, from)
+    assert.notEqual(at, -1, `${where} lost \`${needle}\`, or says it before the step that has to come first`)
+    from = at + needle.length
+  }
+}
+
+test('backlog-groom scores a plan in both verdicts: references, then the plan with its Points line, then points, then stop', () => {
+  const promote = proseSection(GROOM_SKILL_MD, '### Promote', '### Plan the fix')
+  assertInOrder(
+    promote,
+    ['once the plan is drafted and before you write it', 'backlog.mjs" points-refs', '`## Verify`, `## Points`', 'backlog.mjs" points task-N <n>', 'backlog.mjs" stop idea-N'],
+    'Promote',
+  )
+  assert.ok(promote.includes("the new task's id, never the idea's or the refactor's"), 'Promote no longer says which item carries the score')
+  assert.ok(promote.includes('`points:` is added by the command, never by hand'), 'Promote no longer keeps a hand off the points line')
+
+  assertInOrder(
+    planTheFix(),
+    ['once the fix is drafted and before you write it', 'backlog.mjs" points-refs', '`## Points` right after `## Verify`, in the same edit', 'backlog.mjs" points <id> <n>', 'backlog.mjs" stop <id>'],
+    'Plan the fix',
+  )
+
+  // A tracker project writes the plan through `body` or `new`, so the score needs a place of its own between that write and the release.
+  const tracker = proseSection(GROOM_SKILL_MD, '## In a tracker project', '## Refusals')
+  assert.ok(tracker.includes('after `body` or `new` exits `0` and before `stop`'), 'the tracker section no longer places the points command')
+
+  for (const [name, section] of [['Promote', promote], ['Plan the fix', planTheFix()]]) {
+    assert.ok(section.includes('references/points.md'), `${name} no longer sends the session to references/points.md`)
+  }
+})
+
+test('backlog-groom answers "score the backlog" with Score only, before it claims anything', () => {
+  const pick = proseSection(GROOM_SKILL_MD, '## Pick an item', '## Several items in one session')
+  assertInOrder(pick, ['"score the backlog"', '*Score only*', 'references/points.md', 'no `start`'], '"Pick an item"')
+})
+
+test('points.md holds the scale, the comparison and what happens when there is nothing to compare with', () => {
+  const text = proseSection(GROOM_POINTS_MD, '## Score a plan', '## Score only')
+  const TABLE = [
+    [1, 'One obvious edit, such as a lockfile bump or a corrected sentence'],
+    [2, 'One place, known fix, one test'],
+    [3, 'A few files in one area, nothing unknown'],
+    [5, 'Several files or two areas, or one real unknown'],
+    [8, 'Crosses server, client and skills, or changes a shared contract'],
+    [13, 'Too big for one session to do and prove'],
+  ]
+  for (const [points, meaning] of TABLE) assert.ok(text.includes(`| ${points} | ${meaning} |`), `points.md lost the fixed description of ${points}`)
+  const RULES = [
+    ['files and areas touched', 'comparison 1 of 4'],
+    ['number of steps', 'comparison 2 of 4'],
+    ['how much is still unknown', 'comparison 3 of 4'],
+    ['how hard the result is to prove', 'comparison 4 of 4'],
+    ['Do not repeat the number', 'an override would make the line wrong'],
+    ['suggest a split', '13 is too big'],
+    ['Unattended, write the suggestion on that same line', 'nobody is there to be told'],
+    ['The item stays executable', 'no gate reads points'],
+    ['report it and finish the groom', 'a failed `points` never costs a finished plan'],
+    ['fewer than three scored finished items, or when `points-refs` fails', 'when the fixed descriptions apply'],
+  ]
+  for (const [needle, rule] of RULES) assert.ok(text.includes(needle), `points.md lost the rule: ${rule} (${needle})`)
+  assert.ok(flat(GROOM_POINTS_MD).includes('never has `${CLAUDE_PLUGIN_ROOT}` filled in'), 'points.md no longer warns that its commands carry an unfilled variable')
+})
+
+test('points.md: Score only scores what the tool lists, shows the finished items first, and writes nothing but points', () => {
+  const raw = fs.readFileSync(GROOM_POINTS_MD, 'utf8')
+  const at = raw.indexOf('\n## Score only')
+  assert.notEqual(at, -1, 'points.md lost its Score only section')
+  const text = raw.slice(at).replace(/\s+/g, ' ')
+  const RULES = [
+    ['backlog.mjs" points-refs --unscored', 'the tool picks the items'],
+    ['Score only what it prints', 'a second run fills gaps and changes no score'],
+    ['before you write any score', 'every later score leans on the finished ones'],
+    ['Without a person to ask, write nothing', 'an unattended session must not set the scale'],
+    ['When the finished list is `none`, score the open items by the fixed descriptions', 'a project with no recorded tokens'],
+    ['no `start`, no `## Points`, no body edit', 'the bodies of finished items are records'],
+    ['stay uncommitted', 'a files project is left with changed lines, and is told so'],
+  ]
+  for (const [needle, rule] of RULES) assert.ok(text.includes(needle), `Score only lost the rule: ${rule} (${needle})`)
+})
+
+test('the groom modes agree about points: pr mode scores in its tree before the commit, a tick scores and never runs Score only', () => {
+  const write = proseSection(GROOM_PR_MD, '## 4. Write the item', '## 5. Commit')
+  assert.ok(write.includes("`points` runs in `<tree>` before §5's commit"), 'pr-mode.md no longer puts a files score into the groom commit')
+  assertInOrder(proseSection(GROOM_PR_MD, '## 6. Push', '## 7.'), ['`points <id> <n>`', 'a plain `stop <id>`'], 'pr-mode.md §6')
+
+  const tick = flat(GROOM_TICK_MD)
+  assert.ok(tick.includes('A tick scores its plan like any groom'), 'backlog-tick.md no longer says that a tick scores')
+  assert.ok(tick.includes('never runs *Score only*'), 'backlog-tick.md no longer keeps a tick away from Score only')
 })
