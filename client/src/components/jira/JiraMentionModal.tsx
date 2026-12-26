@@ -291,6 +291,7 @@ export function JiraMentionModal({
         if (repo !== null) write(() => onDraft(repo));
       }}
       canRedraft={repo !== null}
+      reposUnknown={reposUnknown}
       refused={refused}
       onDiscard={() => write(onDiscard)}
       onPost={(text) =>
@@ -619,6 +620,7 @@ function DraftReply({
   headActs,
   redraftBlocked,
   canRedraft,
+  reposUnknown,
   refused,
   onRedraft,
   onDiscard,
@@ -633,6 +635,8 @@ function DraftReply({
   headActs: ReactNode;
   redraftBlocked: boolean;
   canRedraft: boolean;
+  /** The modal's own `reposUnknown`: why there is no repository to redraft in, when that is not "none mapped". */
+  reposUnknown: string | null;
   refused: string | null;
   onRedraft: () => void;
   onDiscard: () => void;
@@ -691,7 +695,7 @@ function DraftReply({
           <Chip
             size={28}
             disabled={busy || redraftBlocked || !canRedraft}
-            title={redraftBlocked ? 'Stop the drafting session first' : !canRedraft ? 'Map a repository in Jira › Setup first' : undefined}
+            title={redraftBlocked ? 'Stop the drafting session first' : !canRedraft ? (reposUnknown ?? 'Map a repository in Jira › Setup first') : undefined}
             onClick={onRedraft}
           >
             Redraft

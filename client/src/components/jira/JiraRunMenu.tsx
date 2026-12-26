@@ -31,8 +31,9 @@ import { Popover } from '../ui/Popover';
  * each source adds):
  * - `no-repo` — the primitive's `dashed` look and the button disabled, titled `no repository mapped for <PROJECT> — Jira › Setup › Repositories`: there is
  *   nowhere to run, and the title says where to fix that.
- * - `unread` (#916) — the button disabled, titled `Jira settings cannot be read — <reason>`: whether the project is mapped is not known, so the chip is not
- *   dashed and does not send anybody to Setup to map it again.
+ * - `unread` (#916) — the same `dashed` look and the button disabled, titled `Jira settings cannot be read — <reason>`: whether the project is mapped is not
+ *   known, so the title does not send anybody to Setup to map it again. Dashed because the ink skin has no `:disabled` look: a disabled ink Run draws like one
+ *   that works, and the title that says otherwise never shows on a phone.
  * - `live` — the button disabled, titled by `runBlockTitle` (`a Run on <KEY> is still working`, `… waiting on you`, `… not quiet yet`, `… not seen by the
  *   dashboard`, `… starting` — the server's 409 ends in the same words), the label reading `Running · <age>` behind a steady green dot. The age is the
  *   status entry's `startedAt` when there is one, else the newest open `run` link's — the same two sources `runChipState` reads. The strip beside it carries
@@ -142,7 +143,7 @@ export function JiraRunMenu({
       // opens the ticket page (spec §2.3); click and Enter/Space must not also open Detail.
       {...stopCardPress}
     >
-      <span className={['ui-split', home === 'modal' ? null : 'ui-split-28', state === 'no-repo' ? 'ui-split-dashed' : null].filter(Boolean).join(' ')} title={title}>
+      <span className={['ui-split', home === 'modal' ? null : 'ui-split-28', state === 'no-repo' || state === 'unread' ? 'ui-split-dashed' : null].filter(Boolean).join(' ')} title={title}>
         <button
           type="button"
           ref={button}

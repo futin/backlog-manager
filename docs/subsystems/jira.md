@@ -715,7 +715,7 @@ section (ten dialogs). The browser still never talks to Jira or the dashboard: e
 
 - **`Run ▾`** (`components/jira/JiraRunMenu.tsx`) is one component for the card's marker row and the Detail dialog's agent column. It decides nothing:
   `runChipState(issue, status, sessions)` (`lib/jira-actions.ts`) answers `no-repo` (a dashed chip that opens nothing, its title naming `Jira › Setup ›
-  Repositories`), `unread` (the stored settings are loading or unread and nothing holds the key; disabled, titled with the reason), `live` (a `starting` reservation on the key, or a live Run on it that does not yield by `runYields`; disabled, titled `a Run on <KEY> is
+  Repositories`), `unread` (the stored settings are loading or unread and nothing holds the key; dashed and disabled, titled with the reason), `live` (a `starting` reservation on the key, or a live Run on it that does not yield by `runYields`; disabled, titled `a Run on <KEY> is
   <phrase>`, the phrase being `starting` or the same `runBlockPhrase` words the server's 409 ends in) or `ready` (no hold, or every live Run on the key quiet: a
   `Popover` of the two built-ins and the skills). It is ONE button, `Run <KEY>` with a chevron, that only opens the menu — it was a split whose left half ran a
   default action straight away until the per-skill model and effort work removed that action — and it is drawn with agents off.

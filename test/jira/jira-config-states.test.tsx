@@ -136,8 +136,14 @@ const MENTIONED: JiraMentionIssue = {
   draft: null,
   session: null
 };
+/** A second ticket, holding a stored draft: the only state that draws the reply box and its `Redraft`. */
+const DRAFTED: JiraMentionIssue = {
+  ...MENTIONED,
+  key: 'PAY-77',
+  draft: { text: 'On it.', at: MENTION.created, sessionId: 'sess-9' }
+};
 const MENTIONS = {
-  data: { configured: true, me: 'Sam Ortiz', polledAt: MENTION.created, issues: [MENTIONED], dismissed: [] },
+  data: { configured: true, me: 'Sam Ortiz', polledAt: MENTION.created, issues: [MENTIONED, DRAFTED], dismissed: [] },
   reload: noop
 } as unknown as ReturnType<typeof useJiraMentionsContext>;
 
@@ -193,6 +199,14 @@ const SURFACES: Surface[] = [
     empty: 'no repository mapped'
   },
   {
+    // `title="…"`: the Repo line says the same words, and the button is what this row is about.
+    name: 'MentionModalHost, a stored draft’s Redraft',
+    el: <MentionModalHost issue={DRAFTED} mention={MENTION} position={null} onNext={null} onClose={noop} onOpenPage={null} />,
+    loading: 'title="loading…"',
+    unreadable: `title="${LINE}"`,
+    empty: 'title="Map a repository in Jira › Setup first"'
+  },
+  {
     name: 'JiraSessionCard',
     el: <JiraSessionCard link={SKILL_LINK} now={NOW} busy={false} onUnlink={noop} onStop={noop} agentsOn />,
     loading: 'a skill',
@@ -225,7 +239,7 @@ const SURFACES: Surface[] = [
 ];
 
 /** Every sentence that says nothing is stored. None may be drawn of settings nobody has read. */
-const NONE_STORED = ['No review skills yet', 'Settings default', 'no repository mapped', 'no repository yet', 'deleted skill', 'No boards yet'];
+const NONE_STORED = ['No review skills yet', 'Settings default', 'no repository mapped', 'no repository yet', 'Map a repository', 'deleted skill', 'No boards yet'];
 
 const realFetch = global.fetch;
 
@@ -316,6 +330,28 @@ describe('beside the table', () => {
     const html = await draw(<JiraRunMenu issue={ISSUE} onPick={noop} />, UNREAD, [SKILL_LINK]);
     expect(html).toContain('Running');
     expect(html).not.toContain('cannot be read');
+  });
+
+  it.each(['card', 'modal'] as const)('an unread Run in the %s home looks disabled, not only is', async (home) => {
+    // A disabled ink split draws like an enabled one, so the dashed skin is the only thing a phone shows.
+    await draw(<JiraRunMenu issue={ISSUE} onPick={noop} home={home} />, UNREAD);
+    const run = screen.getByRole('button', { name: `Run ${ISSUE.key}` });
+    expect(run).toBeDisabled();
+    expect(run.closest('.ui-split')).toHaveClass('ui-split-dashed');
+  });
+
+  it('a Run that works is not dashed', async () => {
+    await draw(<JiraRunMenu issue={ISSUE} onPick={noop} />, status());
+    const run = screen.getByRole('button', { name: `Run ${ISSUE.key}` });
+    expect(run).toBeEnabled();
+    expect(run.closest('.ui-split')).not.toHaveClass('ui-split-dashed');
+  });
+
+  it('Redraft of a stored draft gives the reason the repositories are not known', async () => {
+    await draw(<MentionModalHost issue={DRAFTED} mention={MENTION} position={null} onNext={null} onClose={noop} onOpenPage={null} />, UNREAD);
+    const redraft = screen.getByRole('button', { name: 'Redraft' });
+    expect(redraft).toBeDisabled();
+    expect(redraft).toHaveAttribute('title', LINE);
   });
 
   it('the launch sheet of unread settings cannot Start, and asks for no repository', async () => {
