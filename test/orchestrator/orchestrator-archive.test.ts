@@ -421,8 +421,8 @@ describe('OrchestratorController.archivedRun', () => {
 
   // Task 5: the same merge-mode sanitising runs() applies (see
   // orchestrator-runs.test.ts) has to hold here too — archivedRun() reaches
-  // the file through readOneRun(), a different call site from runs()'s own
-  // inline loop, so passing there proves nothing about this endpoint.
+  // the file through its own readOneRun() calls, so passing there proves
+  // nothing about this endpoint.
   it("carries a run's merge-mode fields through untouched when they already hold real values", () => {
     const project = '/abs/project-i';
     const run = makeRun({
@@ -443,7 +443,7 @@ describe('OrchestratorController.archivedRun', () => {
   it('defaults the merge fields to merge/merge/null for a run file written before this feature existed', () => {
     // Same single-most-important case as orchestrator-runs.test.ts's
     // identical scenario, exercised here because this endpoint reads through
-    // a different function (readOneRun, not runs()'s inline loop) — every
+    // its own readOneRun() calls — every
     // archived run.json on every machine predates this feature and has none
     // of these three keys at all.
     const project = '/abs/project-j';
@@ -760,13 +760,112 @@ describe('OrchestratorService and the usage-hold file in orchHome() (#761)', () 
     expect(warnSpy).not.toHaveBeenCalled();
   });
 
-  it('a project DIRECTORY without run.json still warns once per runs() call', () => {
+  it('a project DIRECTORY without run.json still warns, once however often it is read', () => {
     mkdirSync(join(orchHome, encodeURIComponent('/abs/empty-project')), { recursive: true });
     service.runs();
     expect(warnSpy).toHaveBeenCalledTimes(1);
     expect(String(warnSpy.mock.calls[0][0])).toContain(encodeURIComponent('/abs/empty-project'));
     service.runs();
-    expect(warnSpy).toHaveBeenCalledTimes(2);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** #934 — the board polls `runs()` every 5 s, so a bad run file is logged when it goes bad, never per read. What each read returns is unchanged. */
+describe('OrchestratorService logs a bad run file once (#934)', () => {
+  let tmpRoot: string;
+  let orchHome: string;
+  const env = { ...process.env };
+  let service: OrchestratorService;
+  let warnSpy: jest.SpyInstance;
+  const project = '/abs/project-bad';
+  const other = '/abs/project-bad-too';
+  const runId = 'run-20260901-150701';
+
+  const corrupt = (which = project, text = 'not json') => writeRunFile(orchHome, which, text);
+  const lines = () => warnSpy.mock.calls.map((c) => String(c[0]));
+
+  beforeEach(() => {
+    tmpRoot = mkdtempSync(join(tmpdir(), 'bm-orch-warn-'));
+    orchHome = join(tmpRoot, 'orchestrator');
+    process.env.BM_ORCH_HOME = orchHome;
+    service = new OrchestratorService(new WatchdogStateService(), new StartingRunsService());
+    warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    warnSpy.mockRestore();
+    process.env = { ...env };
+    rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  it('three reads of one invalid run.json are one warning, and every read still skips it', () => {
+    corrupt();
+    for (let i = 0; i < 3; i++) expect(service.runs().runs).toEqual([]);
+    expect(lines()).toHaveLength(1);
+    expect(lines()[0]).toContain(`run.json for "${encodeURIComponent(project)}" is unreadable or not valid JSON, skipping (`);
+  });
+
+  it('a file repaired, read and broken again is a second warning', () => {
+    corrupt();
+    service.runs();
+    writeCurrent(orchHome, makeRun({ project, runId }));
+    expect(service.runs().runs.map((r) => r.runId)).toEqual([runId]);
+    corrupt();
+    service.runs();
+    service.runs();
+    expect(lines()).toHaveLength(2);
+    expect(lines()[1]).toBe(lines()[0]);
+  });
+
+  it('a file that is bad in another way is a second warning', () => {
+    corrupt();
+    service.runs();
+    corrupt(project, '{}');
+    service.runs();
+    service.runs();
+    expect(lines()).toHaveLength(2);
+    expect(lines()[1]).toContain('parsed but is not a run, skipping');
+  });
+
+  it('one bad file read through runs(), archive() and archivedRun() is one warning', async () => {
+    corrupt();
+    service.runs();
+    expect((await service.archive()).runs).toEqual([]);
+    expect(service.archivedRun(project, runId)).toBeNull();
+    expect(lines()).toHaveLength(1);
+  });
+
+  it('two project directories with a bad run.json are one warning each', () => {
+    corrupt();
+    corrupt(other);
+    service.runs();
+    service.runs();
+    expect(lines()).toHaveLength(2);
+    for (const which of [project, other]) expect(lines().filter((l) => l.includes(`"${encodeURIComponent(which)}"`))).toHaveLength(1);
+  });
+
+  it.each([
+    ['runs()', () => service.runs()],
+    ['archive()', () => service.archive()]
+  ])('a project directory that goes away and comes back bad is a second warning, forgotten by %s', async (_name, read) => {
+    corrupt();
+    writeCurrent(orchHome, makeRun({ project: other, runId }));
+    await read();
+    rmSync(projectDir(orchHome, project), { recursive: true });
+    await read();
+    corrupt();
+    await read();
+    expect(lines()).toHaveLength(2);
+  });
+
+  it('the whole orchestrator home going away forgets every file', () => {
+    corrupt();
+    service.runs();
+    rmSync(orchHome, { recursive: true });
+    service.runs();
+    corrupt();
+    service.runs();
+    expect(lines()).toHaveLength(2);
   });
 });
 
@@ -847,13 +946,13 @@ describe('OrchestratorService.archive memo (#761)', () => {
     expect(titleOf((await service.archive()).runs, true)).toBe('B');
   });
 
-  it('never memoes a failure', async () => {
+  it('never memoes a failure, and logs it once', async () => {
     writeArchived(orchHome, project, 'run-20260102-000000.json', 'not json');
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       await service.archive();
       await service.archive();
-      expect(warnSpy.mock.calls.filter((c) => String(c[0]).includes('run-20260102-000000.json'))).toHaveLength(2);
+      expect(warnSpy.mock.calls.filter((c) => String(c[0]).includes('run-20260102-000000.json'))).toHaveLength(1);
       writeArchived(orchHome, project, 'run-20260102-000000.json', makeRun({ project, runId: 'run-20260102-000000' }));
       const { runs } = await service.archive();
       expect(runs.map((r) => r.runId)).toContain('run-20260102-000000');

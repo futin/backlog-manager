@@ -98,9 +98,10 @@ paths: ["server/src/tracker/**"]
   passes it through as an interpolation with a default, never a literal (bug-25's rule, higher stakes), pinned by `test/guards/compose-env.test.ts`. Outbound calls go
   to one constant host and `repo` is validated before it is interpolated. `TrackerPollerService` is a `setTimeout` chain in the watchdog's shape, armed only
   while a registered project resolves to `github` AND a token is present, disarmed on the tick that finds either missing; `arm()` is called from the bootstrap
-  hook, from `GithubSource.list` and from `POST /api/trackers/sync`. Since #17 "resolves to `github`" means a repo that is not `off` or is still owed its ONE
+  hook, from `GithubSource.begin` (once per board read, #934; `list` arms only when called without a context) and from `POST /api/trackers/sync`, and answers the
+  interval map it read. Since #17 "resolves to `github`" means a repo that is not `off` or is still owed its ONE
   cold-boot sync (`live`); `sweep` syncs only DUE repos (`due`) — `15s` every tick with no clock check, `1m`/`5m` once the interval has elapsed since
-  `lastSyncAt`, stamped on failure too but not for a sweep that found the repo asleep on a rate limit. The interval is `intervalFor(intervals, repo)`, a pure lookup over the map `TrackerSyncRepository.readAll()` returns, read by the degrading `intervals()` (sweep, `arm()`, Sync now, `summary()`) and by the gating `readAll()` in `syncOffBlock`
+  `lastSyncAt`, stamped on failure too but not for a sweep that found the repo asleep on a rate limit. The interval is `intervalFor(intervals, repo)`, a pure lookup over the map `TrackerSyncRepository.readAll()` returns, read by the degrading `intervals()` (sweep, `arm()`, Sync now, `summary()`, once per `GET /api/trackers`) and by the gating `readAll()` in `syncOffBlock`
   (the `trackerSync` collection, `TrackerSyncRepository`, one document per repo; `settings/tracker-sync.json`, `sync-config.util.ts`, `BM_TRACKER_SYNC_FILE`, is only
   the first-boot import's source), every missing or invalid entry reading `15s`, and the poller's per-sweep `intervals()` read catching any failure and reading every repo as `15s`, so the poller keeps sweeping (a sweep reads GitHub). Why:
   [invariants.md](docs/subsystems/invariants.md#the-github-token-never-leaves-the-server-and-the-poller-is-armed-only-while-something-is-connected)

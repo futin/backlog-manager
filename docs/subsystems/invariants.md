@@ -83,7 +83,7 @@ re-parsing all of them on every request cost about 118 ms at 57 files on 2026-12
 "never cached" reason above is about `run.json`, which changes under a live run on every heartbeat; an archived `runs/<stem>.json` is written once, by
 `cmdInit`'s rename, and nothing writes it again. So `OrchestratorService.archiveMemo` keeps each archived file's tail-stripped entry keyed by path, valid
 while its `(mtimeMs, size)` match a `stat` taken on every request — a file replaced anyway is re-read. A failed read or parse is never memoed and drops any
-earlier entry for that path, so a corrupt file warns on every request as before; every path the latest call did not list is pruned at its end, so a deleted
+earlier entry for that path, so a corrupt file is read again on every request; every path the latest call did not list is pruned at its end, so a deleted
 file or project leaves the memo and the map never outgrows the archive on disk. `run.json` never enters it, and neither `archivedRun()` (one file, in full,
 fresh) nor `localRunIds()` (names only) reads it.
 
@@ -91,6 +91,11 @@ fresh) nor `localRunIds()` (names only) reads it.
 `orchHome()` too, and listing it as a project made `runs()` warn about an unreadable `run.json` on every 5 s poll. `projectDirNames` lists with
 `withFileTypes` and keeps directories, never filtering by name, because a name filter would miss the next file put beside them. A directory with no `run.json`
 still warns: that is a real oddity in a project dir.
+
+**A bad run file is one warning, not one per read** (#934). The board polls `runs()` every 5 s, so one corrupt `run.json` used to be a log line per poll until
+somebody repaired it. `RunFileWarnings`, one per `OrchestratorService`, remembers the last message per file and logs a new or changed one only; a file that
+reads well, or a project directory that is gone, is forgotten, so the same fault coming back is logged again. `runs()`, `archive()` and `archivedRun()` share
+it. What they return did not change: a bad file is still skipped on every read.
 
 ### A run's sidecars are archived beside its run file (task-31)
 
@@ -4014,8 +4019,10 @@ scheduled after the current tick's awaits complete, so two ticks can never overl
 re-entered by its own successor with two syncs racing for one repo's cache. It arms only while at least one registered project resolves to `github` AND a token
 is present, and disarms on the tick that finds either half missing. A standing interval against a registry where nobody has connected anything is exactly the
 cost the watchdog's own rule exists to refuse — and this loop would make HTTP requests rather than directory reads. `arm()` is called from the bootstrap hook
-and from `GithubSource.list`, which is reached precisely when a project resolved to `github`: the cheapest honest signal that something is connected, and the
-reason a repo connected after boot is polled from the first board read that touches it. Since #822 the chain is `PollChain` (`server/src/poll-chain.util.ts`),
+and from `GithubSource.begin`, which is reached precisely when a project resolved to `github`: the cheapest honest signal that something is connected, and the
+reason a repo connected after boot is polled from the first board read that touches it. It was `GithubSource.list` until #934, and `list` runs once per project:
+every arm reads the whole `trackerSync` collection, and so did every `summary`, so one board read cost two reads per GitHub project. `ItemsService` now calls
+`begin` at most once per request, and the map `arm()` answers fills every row of that request — then it is dropped, so it is no cache and has no age. Since #822 the chain is `PollChain` (`server/src/poll-chain.util.ts`),
 one home for the GitHub, Jira and GitLab pollers' timer, joined sweep, mid-sweep re-arm and hard stop: the three had been hand-copies, and the copies drifted — the Jira one
 lacked the GitLab one's catch until #712 and the GitHub one until #822, so a throw inside its sweep ended the loop until the next board read re-armed it.
 

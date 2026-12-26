@@ -7,7 +7,7 @@ import { issueNumberFor, parseUrn } from '../tracker/map-issue';
 import { isRepo } from '../tracker/github.client';
 import { localHold } from './held.util';
 import { writable } from './write-gate.util';
-import { ITEM_SOURCES, type ItemSource, type ItemWriter, type SourceSummary } from './sources/source';
+import { ITEM_SOURCES, type ItemSource, type ItemWriter, type SourceContext, type SourceSummary } from './sources/source';
 import { uncommittedItemPaths } from './uncommitted.util';
 import { resolveBaseBranch } from './base-branch.util';
 import { answer } from './write-answer.util';
@@ -94,9 +94,27 @@ export class ItemsService {
     return { source: adapter.kind, adapter, marker };
   }
 
+  /**
+   * One request's `begin` answers: the returned function calls an adapter's `begin` on that adapter's first project and hands the same context to every later
+   * one (#934). Made inside each request and dropped with it, so nothing read here can go stale; an adapter no project resolves to is never begun, which keeps
+   * the tracker poller unarmed on a files-only board.
+   */
+  private contexts(): (source: ItemSource) => Promise<SourceContext | undefined> {
+    const begun = new Map<ItemSource, Promise<SourceContext | undefined>>();
+    return (source) => {
+      let context = begun.get(source);
+      if (context === undefined) {
+        context = source.begin?.() ?? Promise.resolve(undefined);
+        begun.set(source, context);
+      }
+      return context;
+    };
+  }
+
   async index(): Promise<ItemsIndex> {
     const items: ItemsIndex['items'] = [];
     const errors: string[] = [];
+    const contextOf = this.contexts();
     for (const project of registryProjectsOr503(this.registry)) {
       const resolved = resolveSource(project.path, this.known);
       // A missing store is /api/projects' news (flagged there), not a scan
@@ -118,7 +136,7 @@ export class ItemsService {
         errors.push(`${project.path}: no item source registered for this project`);
         continue;
       }
-      const listed = await source.list(project, resolved.kind === 'tracker' ? resolved.marker : null);
+      const listed = await source.list(project, resolved.kind === 'tracker' ? resolved.marker : null, await contextOf(source));
       items.push(...listed.items);
       errors.push(...listed.errors);
     }
@@ -127,6 +145,7 @@ export class ItemsService {
 
   async projects(): Promise<ProjectSummary[]> {
     const summaries: ProjectSummary[] = [];
+    const contextOf = this.contexts();
     for (const project of registryProjectsOr503(this.registry)) {
       const resolved = resolveSource(project.path, this.known);
       // `missing` keeps exactly its old meaning — no backlog/ directory at
@@ -155,7 +174,8 @@ export class ItemsService {
       // used to be (task-45).
       const reading = this.readingOf(resolved);
       if (reading.adapter !== undefined) {
-        for (const it of (await reading.adapter.list(project, reading.marker)).items) {
+        const context = await contextOf(reading.adapter);
+        for (const it of (await reading.adapter.list(project, reading.marker, context)).items) {
           // "open" counts: done items are history. out-of-scope is terminal
           // and counts as itself — its number is how many were declined.
           if (it.status === 'done') continue;
@@ -165,7 +185,7 @@ export class ItemsService {
         // same pass: four nulls from files, the live tracker state from a
         // tracker. Spread rather than copied field by field, so a fifth
         // field on `SourceSummary` reaches the payload without an edit here.
-        connection = await reading.adapter.summary(project, reading.marker);
+        connection = await reading.adapter.summary(project, reading.marker, context);
       }
 
       summaries.push({ name: project.name, path: project.path, createdAt: project.createdAt, missing, counts, source: reading.source, ...connection });

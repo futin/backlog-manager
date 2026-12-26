@@ -19,8 +19,14 @@ import type {
   ProjectSummary,
   Registry,
   RegistryProject,
-  SourceKind
+  SourceKind,
+  SyncInterval
 } from '../../../../shared/types';
+
+/** One request's shared reads, made by `ItemSource.begin` — today every repo's stored sync interval, a repo with no entry reading as the default. */
+export interface SourceContext {
+  readonly intervals: ReadonlyMap<string, SyncInterval>;
+}
 
 /**
  * The item-source seam (task-43, spec §4.1): one implementation per
@@ -41,6 +47,13 @@ export interface ItemSource {
   readonly kind: SourceKind;
 
   /**
+   * What this adapter reads ONCE for a whole request, however many projects it is then asked about (#934). `ItemsService` calls it at most once per request,
+   * before the adapter's first `list` or `summary`, and hands the answer to each of them; it keeps nothing between requests, so this is no cache with an age.
+   * Optional: `files` has nothing to read once. A `list` or `summary` called without a context reads for itself.
+   */
+  begin?(): Promise<SourceContext>;
+
+  /**
    * Every item of one registered project, plus the per-file errors that did
    * not abort the read. Same tolerant contract `scanProject` has: one
    * malformed item is an entry in `errors`, never a thrown request.
@@ -50,7 +63,7 @@ export interface ItemSource {
    * seam's signature does not change when the first tracker arrives — a
    * tracker adapter reads its repo off exactly this object.
    */
-  list(project: RegistryProject, marker: SourceMarker | null): Promise<{ items: BacklogItem[]; errors: string[] }>;
+  list(project: RegistryProject, marker: SourceMarker | null, context?: SourceContext): Promise<{ items: BacklogItem[]; errors: string[] }>;
 
   /**
    * One item's Markdown body, or `null` when this adapter will not serve it.
@@ -81,7 +94,7 @@ export interface ItemSource {
    * nothing to detail, and the fields exist on every summary so the shape
    * stays total (see `ProjectSummary` in shared/types.ts).
    */
-  summary(project: RegistryProject, marker: SourceMarker | null): Promise<SourceSummary>;
+  summary(project: RegistryProject, marker: SourceMarker | null, context?: SourceContext): Promise<SourceSummary>;
 
   /**
    * Whether this adapter can serve a project carrying this marker (#400). `resolveSource` answers `tracker` for any marker whose `kind` is known and never
