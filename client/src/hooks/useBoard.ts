@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 
+import { sendGet } from '../lib/http';
 import { hasSyncingTracker } from '../lib/tracker';
 import { useMountedRef } from './useMountedRef';
 import { useRefreshing } from './useRefreshing';
@@ -36,9 +37,14 @@ export interface BoardState {
  * run a backlog skill when the actual problem is on the server.
  */
 async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(url, { signal });
-  if (!res.ok) throw new Error(`${url} answered ${res.status}`);
-  return (await res.json()) as T;
+  return sendGet(
+    url,
+    (res) => {
+      if (!res.ok) throw new Error(`${url} answered ${res.status}`);
+      return res.json() as Promise<T>;
+    },
+    signal
+  );
 }
 
 /**

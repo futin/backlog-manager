@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 
-import { errorOf, sendJson } from '../lib/http';
+import { errorOf, sendGet, sendJson } from '../lib/http';
 import { hasSyncingTracker, isTrackersPayload, syncCycleMs, TRACKER_CYCLE_MS } from '../lib/tracker';
 import type { SyncInterval, TrackersPayload } from '../../../shared/types';
 import { useMountedRef } from './useMountedRef';
@@ -118,11 +118,14 @@ export function useTrackers(): TrackersState {
   // is `useNewestReadPoll`'s (#822); what is this hook's is the read, its guard, the state it writes and `nextDelay`.
   const { reload } = useNewestReadPoll(
     (signal) =>
-      fetch('/api/trackers', { signal })
-        .then((res) => {
+      sendGet<unknown>(
+        '/api/trackers',
+        (res) => {
           if (!res.ok) throw new Error(String(res.status));
-          return res.json() as Promise<unknown>;
-        })
+          return res.json();
+        },
+        signal
+      )
         .then((data) => {
           // Checked here rather than trusted in the readers: both map over the
           // two arrays, so a wrong-shaped 200 would throw inside a render and

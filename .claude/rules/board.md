@@ -235,8 +235,8 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   nothing re-arms after it) and on unmount, which also drops a queued follow-up. Every flight carries a deadline, `POLL_FETCH_TIMEOUT_MS` (60 s,
   `lib/http.ts`, #758): the task is handed its `AbortSignal`, the flight is raced against it, and a flight with no answer by then ends and re-arms as a
   failed one would, while the trigger's caller still gets the task's own promise; `useTrackers`, `useJira` and `useJiraMentions` put the same deadline on
-  their own reads (through `lib/newest-read-poll.ts`), never using it for supersession. Every fetcher a poll task calls threads that signal to `fetch` — the race ends the flight, only the
-  abort frees the connection (#804; `useMachines`, `useOrchestratorArchive` and `TimeZoneProvider` still drop it). A write carries its own deadline,
+  their own reads (through `lib/newest-read-poll.ts`), never using it for supersession. Every fetcher a poll task calls takes that signal and hands it to
+  `sendGet` — the race ends the flight, only the abort frees the connection (#804). A write carries its own deadline,
   `WRITE_FETCH_TIMEOUT_MS` (120 s), set once in `sendJson`; a caller already under a poll's signal (the PR press) passes that instead.
   A timer that fires while `document.visibilityState` is `hidden` starts
   nothing and re-arms nothing — the poller parks — and `useCoalescedFetch`'s `visibilitychange` listener calls `wake()`, which runs the owed tick at once on
@@ -267,11 +267,17 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   reads); each hook keeps only its read, payload guard, state and `nextDelay`, and `test/guards/one-home.test.ts` keeps `deadline(POLL_FETCH_TIMEOUT_MS)`
   out of `hooks/`. Why:
   [invariants.md](docs/subsystems/invariants.md#a-client-poller-built-on-usecoalescedfetch-never-has-two-of-its-own-requests-in-flight)
+- **Every client GET goes out through `sendGet(url, read, signal?)` (`client/src/lib/http.ts`), the only file that calls `fetch` (#915).** Its deadline,
+  `POLL_FETCH_TIMEOUT_MS` (60 s), covers the body, so it takes the caller's reader and never returns a `Response`; a caller's `signal` is added to the
+  deadline, never in place of it (`sendJson`'s replaces the write's). `useFetched` hands its `load` a signal it aborts on a key change and on unmount, and the
+  caller passes it on — except a read shared between surfaces (`askParent`, `lib/jira-parent.ts`) and a POST (`LaunchSheet`'s plan).
+  `test/guards/one-home.test.ts` fails on `fetch(` anywhere else. Why:
+  [invariants.md](docs/subsystems/invariants.md#a-client-poller-built-on-usecoalescedfetch-never-has-two-of-its-own-requests-in-flight)
 - **`linkBase` becomes an href**, so `clampSettings` routes it through `clampOrigin` — URL-parsed, `http(s)` only. The one settings key a hand-edited
   localStorage value could turn into script execution.
-- **Every derivation has one home in `lib/`, and every look more than one surface draws has one home in `components/ui/`.** Fifteen behaviours once copied by
-  hand — the JSON POST init, clipboard write, review-button label, settings error row, issue-type tile and initials disc (#658), four more from #739 and
-  five from #822 — are pinned to theirs by `test/guards/one-home.test.ts`, which names each.
+- **Every derivation has one home in `lib/`, and every look more than one surface draws has one home in `components/ui/`.** Sixteen behaviours once copied by
+  hand — the JSON POST init, clipboard write, review-button label, settings error row, issue-type tile and initials disc (#658), four more from #739,
+  five from #822 and the `fetch` call itself (#915) — are pinned to theirs by `test/guards/one-home.test.ts`, which names each.
 - **Every component cites its `.claude/DESIGN.md` subsection in a header comment.**
 - **A dashboard entry marked `local` is this machine, never a remote.** `useRunOn` sends `machine` for every pick but Home's (`HOME_MACHINE` sends none), and a
   local pick locks nothing — Finish, Merge mode, model and effort stay as on Home. `machineLabelByHost`, `remoteHostsOf`, `resolveOrigin` and PrRow's

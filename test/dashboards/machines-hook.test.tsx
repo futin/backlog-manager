@@ -4,6 +4,8 @@
 import { act, renderHook } from '@testing-library/react';
 
 import { MACHINES_POLL_MS, useMachines } from '../../client/src/hooks/useMachines';
+import { POLL_FETCH_TIMEOUT_MS } from '../../client/src/lib/http';
+import { hungFetch } from '../helpers/abort-reaches-fetch';
 import type { MachinesStatus } from '../../shared/types';
 
 /**
@@ -53,7 +55,7 @@ describe('useMachines', () => {
     expect(result.current.machines).toBeNull();
     await flush();
     expect(fn).toHaveBeenCalledTimes(1);
-    expect(fn).toHaveBeenCalledWith('/api/dashboards/machines');
+    expect(fn).toHaveBeenCalledWith('/api/dashboards/machines', { signal: expect.any(AbortSignal) });
     expect(result.current.machines).toEqual(answer('home'));
 
     await act(async () => {
@@ -106,6 +108,24 @@ describe('useMachines', () => {
       await result.current.reload();
     });
     expect(fn).toHaveBeenCalledTimes(2);
+  });
+
+  // #915: the hook dropped the signal its poller hands it, so a read that never answered kept its connection after the poll had given up on it.
+  it('aborts a read with no answer in POLL_FETCH_TIMEOUT_MS and keeps the last answer', async () => {
+    const fn = hungFetch().mockImplementationOnce(() => Promise.resolve(okResponse(answer('first'))));
+    global.fetch = fn as unknown as typeof fetch;
+    const { result } = renderHook(() => useMachines());
+    await flush();
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(MACHINES_POLL_MS + POLL_FETCH_TIMEOUT_MS - 1);
+    });
+    const signal = fn.mock.calls[1][1]?.signal;
+    expect(signal?.aborted).toBe(false);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1);
+    });
+    expect(signal?.aborted).toBe(true);
+    expect(result.current.machines).toEqual(answer('first'));
   });
 
   it('fires nothing after unmount', async () => {

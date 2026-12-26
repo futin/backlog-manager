@@ -1,5 +1,5 @@
 import { unwrap } from './agents';
-import { sendJson } from './http';
+import { sendGet, sendJson } from './http';
 import { formatDatedClock } from './run-time';
 import type { TickConfig, TickConfigPatch, TickProject, TickRecentEntry, TicksPayload } from '../../../shared/types';
 
@@ -50,7 +50,7 @@ async function ticksFrom(res: Response, route: string): Promise<TicksPayload> {
 /** `GET /api/ticks` — every project under the tick home, with the breaker's verdict derived per project, and the effective `haltAfter`. Rejects with the
  *  abort's reason when `signal` aborts (the poller's deadline, #758). */
 export async function fetchTicks(signal?: AbortSignal): Promise<TicksPayload> {
-  return ticksFrom(await fetch('/api/ticks', { signal }), '/api/ticks');
+  return sendGet('/api/ticks', (res) => ticksFrom(res, '/api/ticks'), signal);
 }
 
 /** `POST /api/ticks/config` — the Settings card's one write, carrying exactly the keys `patch` names (one per pick; a key it leaves out keeps its value on

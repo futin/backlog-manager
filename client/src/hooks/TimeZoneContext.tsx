@@ -36,9 +36,9 @@ export function TimeZoneProvider({ children }: { children: ReactNode }) {
   const [saveError, setSaveError] = useState<string | null>(null);
   const mountedRef = useMountedRef();
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal: AbortSignal) => {
     try {
-      const fresh = await fetchTimeZone();
+      const fresh = await fetchTimeZone(signal);
       if (mountedRef.current) setStored(fresh.timeZone);
     } catch {
       // The last good `stored` stays — see the header.

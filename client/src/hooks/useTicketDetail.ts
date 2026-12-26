@@ -46,8 +46,8 @@ export function useTicketDetail(key: string): TicketDetail {
   }
 
   const { value: mine } = useFetched(
-    () =>
-      fetchJiraDetail(key)
+    (signal) =>
+      fetchJiraDetail(key, signal)
         .then((detail): Held => ({ detail }))
         .catch((e: unknown): Held => ({ failure: e instanceof Error ? e.message : String(e) })),
     [key, rev]

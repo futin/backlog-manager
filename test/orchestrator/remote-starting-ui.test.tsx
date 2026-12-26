@@ -140,7 +140,7 @@ describe('the card says which machine holds it', () => {
     ]);
     await renderBoard();
     // The dashboards view has landed once any card could have drawn the badge; wait on the view's own fetch, then assert the absence.
-    await waitFor(() => expect(global.fetch).toHaveBeenCalledWith('/api/dashboards'));
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledWith('/api/dashboards', { signal: expect.any(AbortSignal) }));
     await screen.findByText('elsewhere');
     expect(screen.queryByText(/running on/)).toBeNull();
   });

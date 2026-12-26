@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 
@@ -10,9 +10,11 @@ import { TimeZoneGroup } from '../../client/src/components/settings/TimeZoneGrou
 import { SettingsProvider } from '../../client/src/hooks/useSettings';
 import { TimeZoneProvider, useTimeZone } from '../../client/src/hooks/TimeZoneContext';
 import { TrackersProvider } from '../../client/src/hooks/TrackersContext';
+import { POLL_FETCH_TIMEOUT_MS } from '../../client/src/lib/http';
 import { SETTINGS_STORAGE_KEY } from '../../client/src/lib/settings';
 import { browserTimeZone, formatZonedClock } from '../../client/src/lib/time-zone';
 import type { AgentsStatus, TimeZoneSetting } from '../../shared/types';
+import { hungFetch } from '../helpers/abort-reaches-fetch';
 import { NoGitlab } from '../helpers/no-gitlab';
 import { settle } from '../helpers/settle';
 
@@ -194,5 +196,32 @@ describe('the Time zone card, by page', () => {
 
     expect(titles()).not.toContain('Time zone');
     expect(screen.queryByRole('combobox', { name: 'Time zone' })).toBeNull();
+  });
+});
+
+describe('TimeZoneProvider — a read that never answers (#915)', () => {
+  const realFetch = global.fetch;
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => {
+    cleanup();
+    jest.useRealTimers();
+    global.fetch = realFetch;
+  });
+
+  it('is aborted at POLL_FETCH_TIMEOUT_MS', async () => {
+    const fn = hungFetch();
+    global.fetch = fn as unknown as typeof fetch;
+    render(<TimeZoneProvider>{null}</TimeZoneProvider>);
+    expect(fn).toHaveBeenCalledTimes(1);
+    const [url, init] = fn.mock.calls[0];
+    expect(url).toBe('/api/settings/timezone');
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(POLL_FETCH_TIMEOUT_MS - 1);
+    });
+    expect(init?.signal?.aborted).toBe(false);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1);
+    });
+    expect(init?.signal?.aborted).toBe(true);
   });
 });

@@ -91,7 +91,7 @@ export function JiraReposGroup({ projects }: { projects: JiraProjectList }) {
 
   const distinctPaths = [...new Set(mapped.flatMap((m) => m.paths))].sort().join('\n');
   const liveKeys = Object.keys(data?.live ?? {}).sort();
-  const trees = useFetched(data === null ? null : () => fetchJiraWorktrees(), [distinctPaths, liveKeys.join(',')]);
+  const trees = useFetched(data === null ? null : (signal) => fetchJiraWorktrees(signal), [distinctPaths, liveKeys.join(',')]);
   const keptTrees = useRef<JiraWorktreesPayload | null>(null);
   if (trees.status === 'ok' && trees.value !== null) keptTrees.current = trees.value;
   else if (trees.status === 'failed') keptTrees.current = null;
@@ -312,7 +312,7 @@ function RepoDefaults({
   const [base, setBase] = useState(stored?.base ?? '');
   const [pattern, setPattern] = useState(stored?.namePattern ?? '');
   // The refs are read ONCE per mount of this row (deps: the path), so a status reload — a save, a focus, the poll — never costs the host a git call.
-  const refs = useFetched(() => fetchJiraRefs(path, null), [path]);
+  const refs = useFetched((signal) => fetchJiraRefs(path, null, signal), [path]);
   const listed = refs.status === 'ok' && refs.value !== null && refs.value.available ? refs.value : null;
   const unavailable =
     refs.status === 'failed'

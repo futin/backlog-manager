@@ -161,7 +161,7 @@ export function RunDetail({
   // liveness actually flips (it goes stale, or finishes) with the same runId still selected. task-48: a remote row always carries its entry as `live`, so
   // that already skips one; `remote` states the rule rather than leaning on it — there is no run file on this machine to ask for.
   const archived = useFetched(
-    live !== null || remote ? null : () => fetchArchivedRun(summary.project, summary.runId),
+    live !== null || remote ? null : (signal) => fetchArchivedRun(summary.project, summary.runId, signal),
     [summary.project, summary.runId, live !== null, remote]
   );
   const fetchedRun: OrchestratorRun | null = archived.value;

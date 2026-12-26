@@ -2,6 +2,7 @@ import { useState } from 'react';
 
 import { BODY_HASH_HEADER } from '../../../shared/types';
 import type { BacklogItem } from '../../../shared/types';
+import { sendGet } from '../lib/http';
 import { useFetched } from './useFetched';
 
 interface ReadBody {
@@ -46,11 +47,15 @@ export function useItemBody(item: Pick<BacklogItem, 'path' | 'updated'>): ItemBo
   const [attempt, setAttempt] = useState(0);
   // A non-OK answer throws, so it lands as failed.
   const read = useFetched<ReadBody>(
-    () =>
-      fetch(`/api/items/body?path=${encodeURIComponent(path)}`).then(async (res) => {
-        if (!res.ok) throw new Error(String(res.status));
-        return { text: await res.text(), hash: res.headers?.get(BODY_HASH_HEADER) || null };
-      }),
+    (signal) =>
+      sendGet(
+        `/api/items/body?path=${encodeURIComponent(path)}`,
+        async (res) => {
+          if (!res.ok) throw new Error(String(res.status));
+          return { text: await res.text(), hash: res.headers?.get(BODY_HASH_HEADER) || null };
+        },
+        signal
+      ),
     [path, updated, attempt]
   );
 

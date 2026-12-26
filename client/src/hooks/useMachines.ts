@@ -26,9 +26,9 @@ export function useMachines(): { machines: MachinesStatus | null; reload: () => 
   const [machines, setMachines] = useState<MachinesStatus | null>(null);
   const mountedRef = useMountedRef();
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal: AbortSignal) => {
     try {
-      const fresh = await fetchMachines();
+      const fresh = await fetchMachines(signal);
       if (mountedRef.current) setMachines(fresh);
     } catch {
       // Keep what is on screen; see the hook's comment.

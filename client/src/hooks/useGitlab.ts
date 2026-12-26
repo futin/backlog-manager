@@ -1,6 +1,6 @@
 import { useCallback, useState } from 'react';
 
-import { errorOf } from '../lib/http';
+import { errorOf, sendGet } from '../lib/http';
 import { useMountedRef } from './useMountedRef';
 import { useRefreshing } from './useRefreshing';
 import type { GitlabPayload } from '../../../shared/types';
@@ -30,14 +30,19 @@ function isPayload(data: unknown): data is GitlabPayload {
 }
 
 async function fetchGitlab(signal?: AbortSignal): Promise<GitlabPayload> {
-  const res = await fetch('/api/gitlab', { signal });
-  if (!res.ok) {
-    const body: unknown = await res.json().catch(() => null);
-    throw new Error(errorOf(body, `could not read GitLab (${res.status})`));
-  }
-  const data: unknown = await res.json().catch(() => null);
-  if (!isPayload(data)) throw new Error('unexpected /api/gitlab response');
-  return withOlderApiDefaults(data);
+  return sendGet(
+    '/api/gitlab',
+    async (res) => {
+      if (!res.ok) {
+        const body: unknown = await res.json().catch(() => null);
+        throw new Error(errorOf(body, `could not read GitLab (${res.status})`));
+      }
+      const data: unknown = await res.json().catch(() => null);
+      if (!isPayload(data)) throw new Error('unexpected /api/gitlab response');
+      return withOlderApiDefaults(data);
+    },
+    signal
+  );
 }
 
 /**

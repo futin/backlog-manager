@@ -5713,6 +5713,19 @@ a dropped link left its control dead until a reload. `sendJson`, the one place a
 That is 120 s, twice the poll's, because a write may chain several server steps bounded at 10 s each and a deadline firing on a live one reports a slow success
 as a failure. The abort does not undo the write, and nothing retries it: the server may have applied it, and the next poll shows which.
 
+**Every GET goes through one helper, so none can go out without a deadline (#915).** #758 and #804 fixed the reads they knew about, each fetcher by hand, and
+24 of the client's 41 GETs were still sent bare: on a dropped link a modal, a sheet or a page read "loading" until a reload, and a parent read that never
+answered stayed pending for every later ask to join. `sendGet` (`lib/http.ts`) is the one place a GET is sent, and `test/guards/one-home.test.ts` fails on a
+`fetch(` in any other client file, because a rule each new fetcher has to remember is one that gets missed. Three choices in it:
+
+- It takes the reader instead of returning the `Response`, so the deadline covers the body. A link that drops halfway through an answer is the same hang.
+- A caller's signal is added to the deadline and never replaces it, unlike `sendJson`'s. `useFetched`'s signal says "nobody needs this any more", on a key change
+  or an unmount, and says nothing about how long to wait. Without it, every row clicked past in the runs list held a connection until its answer came.
+- The outcome is raced against the abort. Most readers turn a body that does not parse into `null`, so an aborted body would read as `malformed response`.
+
+A read shared by several surfaces (`askParent`, `lib/jira-parent.ts`) takes no signal: one surface closing would take the answer from the others. The abort
+frees the browser's connection only; the server is not told to stop.
+
 **A hidden tab parks the timer; it never parks a trigger.** When the timer fires while `document.visibilityState` is `hidden`, the poller starts
 nothing and does not re-arm: nobody can see the answer, and a board left in a background tab all afternoon would otherwise keep every armed poll ticking
 for nobody (the Vercel `react-best-practices` review, 2026-12-04, found no poller that checked visibility). The skipped tick is owed, not lost:

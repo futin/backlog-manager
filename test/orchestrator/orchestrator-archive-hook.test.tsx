@@ -4,6 +4,8 @@
 import { act, renderHook } from '@testing-library/react';
 
 import { useOrchestratorArchive } from '../../client/src/hooks/useOrchestratorArchive';
+import { POLL_FETCH_TIMEOUT_MS } from '../../client/src/lib/http';
+import { hungFetch } from '../helpers/abort-reaches-fetch';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import type { OrchestratorArchivePayload, OrchestratorArchiveRun, OrchestratorRun, VerificationSummary } from '../../shared/types';
 
@@ -91,7 +93,7 @@ describe('useOrchestratorArchive', () => {
     await flush();
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith('/api/orchestrator/archive');
+    expect(fetchMock).toHaveBeenCalledWith('/api/orchestrator/archive', { signal: expect.any(AbortSignal) });
     expect(result.current.runs).toEqual(payload().runs);
   });
 
@@ -149,6 +151,26 @@ describe('useOrchestratorArchive', () => {
     });
     await flush();
 
+    expect(result.current.runs).toEqual(payload().runs);
+  });
+
+  // #915: the hook dropped the signal its poller hands it, so a read that never answered kept its connection after the poll had given up on it.
+  it('aborts a read with no answer in POLL_FETCH_TIMEOUT_MS and keeps the last answer', async () => {
+    stubFetch(payload());
+    const { result } = renderHook(() => useOrchestratorArchive());
+    await flush();
+    const fn = hungFetch();
+    global.fetch = fn as unknown as typeof fetch;
+    act(() => result.current.refresh());
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(POLL_FETCH_TIMEOUT_MS - 1);
+    });
+    const signal = fn.mock.calls[0][1]?.signal;
+    expect(signal?.aborted).toBe(false);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1);
+    });
+    expect(signal?.aborted).toBe(true);
     expect(result.current.runs).toEqual(payload().runs);
   });
 });

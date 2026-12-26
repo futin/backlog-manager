@@ -1,3 +1,4 @@
+import { sendGet } from '../lib/http';
 import { useFetched } from './useFetched';
 import type { ProjectSummary } from '../../../shared/types';
 
@@ -16,15 +17,14 @@ const EMPTY_MAP: Sources = Object.freeze(new Map<string, ProjectSummary['source'
  * so one read per mount is the whole budget.
  *
  * Fails soft to an empty map: the reading this feeds is one explanatory line,
- * and a page that could not load it must not lose anything else. Plain `fetch`
+ * and a page that could not load it must not lose anything else. Plain `sendGet`
  * rather than a `lib/agents` helper because this is not an agents call.
  */
 export function useProjectSources(): Sources {
   // A non-OK response or a non-array body reads as nothing known, which is the empty map below.
   const { value } = useFetched(
-    () =>
-      fetch('/api/projects')
-        .then((res) => (res.ok ? (res.json() as Promise<unknown>) : []))
+    (signal) =>
+      sendGet<unknown>('/api/projects', (res) => (res.ok ? res.json() : []), signal)
         .then((body): Sources | null =>
           Array.isArray(body)
             ? new Map((body as ProjectSummary[]).filter((p) => p && typeof p.path === 'string').map((p) => [p.path, p.source]))

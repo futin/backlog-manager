@@ -59,6 +59,7 @@ import type { BacklogItem, ExecuteFinish, ItemDispatchResult, LaunchSurface, Per
  */
 export function LaunchSheet({ item, onClose }: { item: BacklogItem; onClose: () => void }) {
   const { settings } = useSettings();
+  // Takes no signal: the plan is a POST, and `sendJson` would use the signal in place of its own deadline.
   const fetchedPlan = useFetched(() => fetchAgentPlan(item.path), [item.path]);
   const plan = fetchedPlan.value;
   const planError =
@@ -175,7 +176,7 @@ export function LaunchSheet({ item, onClose }: { item: BacklogItem; onClose: () 
    * select still has to offer the value the launch will send; the server proves the base against real branches and refuses a missing one, which is the
    * honest answer.
    */
-  const fetchedBranches = useFetched(hasFinish ? () => fetchBranches(item.projectPath) : null, [item.projectPath]);
+  const fetchedBranches = useFetched(hasFinish ? (signal) => fetchBranches(item.projectPath, signal) : null, [item.projectPath]);
   const fetchedList = fetchedBranches.status === 'ok' ? fetchedBranches.value! : [];
   const branches: string[] = fetchedList.includes('main') ? fetchedList : ['main', ...fetchedList];
 

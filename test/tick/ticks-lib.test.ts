@@ -1,5 +1,6 @@
 import { fetchTicks, resetTicks, sortTickProjects, tickActivity, tickStrip, ticksLast24h, updateTickConfig } from '../../client/src/lib/ticks';
 import type { TickConfig, TickProject, TickRecentEntry, TicksPayload } from '../../shared/types';
+import { expectAbortReachesFetch } from '../helpers/abort-reaches-fetch';
 
 /**
  * `client/src/lib/ticks.ts` — the Runs › Ticks page's derivations and its three fetchers. Fixture times are offsets from a `NOW` this suite pins itself (the
@@ -202,12 +203,16 @@ describe('fetchers', () => {
     await expect(fetchTicks()).rejects.toThrow('malformed /api/ticks response');
   });
 
-  it('fetchTicks GETs /api/ticks with the poller’s signal and returns the payload', async () => {
+  it('fetchTicks GETs /api/ticks and returns the payload', async () => {
     const fn = stub(payload);
-    const signal = new AbortController().signal;
-    await expect(fetchTicks(signal)).resolves.toEqual(payload);
-    // The deadline (#804) reaches `fetch`, and nothing else does: still a plain GET. The hook's half is in `test/board/poll-coalescing.test.tsx`.
-    expect(fn).toHaveBeenCalledWith('/api/ticks', { signal });
+    await expect(fetchTicks()).resolves.toEqual(payload);
+    // A signal and nothing else: still a plain GET.
+    expect(fn).toHaveBeenCalledWith('/api/ticks', { signal: expect.any(AbortSignal) });
+  });
+
+  // The hook's half is in `test/board/poll-coalescing.test.tsx`.
+  it('aborting the poller’s signal aborts the fetchTicks request (#804)', async () => {
+    await expectAbortReachesFetch(fetchTicks, '/api/ticks');
   });
 
   it('updateTickConfig POSTs {haltAfter} as JSON', async () => {

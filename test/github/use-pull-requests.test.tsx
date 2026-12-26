@@ -12,6 +12,7 @@ import { needsYouCount } from '../../client/src/lib/pr-layouts';
 import { POLL_FETCH_TIMEOUT_MS } from '../../client/src/lib/http';
 import { fetchPrResolves, fetchPullRequests, mergePr, refreshPullRequests, updateBranch } from '../../client/src/lib/prs-api';
 import type { PrResolveState, PullRequestsPayload } from '../../shared/types';
+import { expectAbortReachesFetch } from '../helpers/abort-reaches-fetch';
 
 /**
  * `usePullRequests` and `prs-api` (GitHub › PRs, task 6): one read on mount, one a minute later and none sooner, none after unmount, two refreshes during one
@@ -408,14 +409,8 @@ describe('prs-api', () => {
     ['fetchPullRequests', '/api/prs', (signal: AbortSignal) => fetchPullRequests(signal)],
     ['fetchPrResolves', '/api/agents/pr-resolve', (signal: AbortSignal) => fetchPrResolves(signal)],
     ['refreshPullRequests', '/api/prs/refresh', (signal: AbortSignal) => refreshPullRequests(undefined, signal)]
-  ])('%s hands its signal to fetch', async (_name, url, call) => {
-    const fn = jest.fn((_url: string, _init?: RequestInit) => Promise.resolve(res(200, { ...payload('futin/x'), resolves: [] })));
-    global.fetch = fn as unknown as typeof fetch;
-    const signal = new AbortController().signal;
-    await call(signal);
-    expect(fn).toHaveBeenCalledTimes(1);
-    expect(fn.mock.calls[0][0]).toBe(url);
-    expect(fn.mock.calls[0][1]?.signal).toBe(signal);
+  ])('aborting the signal handed to %s aborts its request', async (_name, url, call) => {
+    await expectAbortReachesFetch(call, url);
   });
 
   it('rejects a refused merge with the server sentence, verbatim', async () => {

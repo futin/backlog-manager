@@ -306,7 +306,7 @@ describe('RunDetail', () => {
     render(<RunDetail summary={primarySummary()} live={null} {...CONTROL_PROPS} />);
 
     expect(await screen.findByText('FETCHED_TAIL')).toBeInTheDocument();
-    expect(mockFetchArchivedRun).toHaveBeenCalledWith(PROJECT, RUN_ID);
+    expect(mockFetchArchivedRun).toHaveBeenCalledWith(PROJECT, RUN_ID, expect.any(AbortSignal));
   });
 
   it('failed verification seeds its details open; passing stays closed', () => {
@@ -479,6 +479,31 @@ describe('RunDetail', () => {
     await Promise.resolve();
 
     expect(screen.queryByText('STALE_TAIL')).not.toBeInTheDocument();
+  });
+
+  // #915: each row a person clicked past used to leave its read running, one of the browser's few connections apiece.
+  it('selecting three archived runs quickly aborts the first two reads and draws the third, with no error', async () => {
+    const reads: { runId: string; signal: AbortSignal; land: (run: OrchestratorRun) => void }[] = [];
+    mockFetchArchivedRun.mockImplementation(
+      (_project: string, runId: string, signal: AbortSignal) =>
+        new Promise<OrchestratorRun>((resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason));
+          reads.push({ runId, signal, land: resolve });
+        })
+    );
+    const [first, second, third] = ['run-20260901-080000', 'run-20260901-083000', RUN_ID].map((runId) => ({ ...primarySummary(), runId }));
+    const { rerender } = render(<RunDetail summary={first} live={null} {...CONTROL_PROPS} />);
+    rerender(<RunDetail summary={second} live={null} {...CONTROL_PROPS} />);
+    rerender(<RunDetail summary={third} live={null} {...CONTROL_PROPS} />);
+
+    expect(reads.map((r) => [r.runId, r.signal.aborted])).toEqual([
+      [first.runId, true],
+      [second.runId, true],
+      [third.runId, false]
+    ]);
+    await act(async () => reads[2].land(primaryFull({ a2: 'THIRD_TAIL' })));
+    expect(screen.getByText('THIRD_TAIL')).toBeInTheDocument();
+    expect(screen.queryByTestId('run-detail-error')).not.toBeInTheDocument();
   });
 
   it('fetch failure shows the inline error and keeps rows', async () => {

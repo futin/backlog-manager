@@ -5,6 +5,7 @@ import { act, renderHook } from '@testing-library/react';
 
 import { useParentRead } from '../../client/src/hooks/useParentRead';
 import { useParentWalk } from '../../client/src/hooks/useParentWalk';
+import { POLL_FETCH_TIMEOUT_MS } from '../../client/src/lib/http';
 import { parentLineText, parentLiveLine } from '../../client/src/lib/jira-parent';
 import { daysAgoStamp } from '../helpers/dates';
 import type { JiraIssue, JiraIssueDetail, JiraLink, JiraSessionsPayload } from '../../shared/types';
@@ -84,6 +85,51 @@ describe('useParentRead — one read per parent key', () => {
     expect(ia?.key).toBe('P-1');
     expect(ib).toBe(ia);
     expect(a.result.current.read.state).toBe('ready');
+    expect(b.result.current.read.state).toBe('ready');
+  });
+
+  // #915: the read had no deadline, so its pending entry was joined by every later ask and none of them was ever answered.
+  it('rejects a read that never answers at POLL_FETCH_TIMEOUT_MS, and the next ask sends a new request', async () => {
+    jest.useFakeTimers();
+    try {
+      const a = renderHook(() => useParentRead('P-1'));
+      let r: Promise<JiraIssue | null> = Promise.resolve(null);
+      act(() => {
+        r = a.result.current.ask();
+      });
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(POLL_FETCH_TIMEOUT_MS - 1);
+      });
+      expect(a.result.current.read.state).toBe('loading');
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1);
+      });
+      expect(await r).toBeNull();
+      expect(a.result.current.read).toEqual({ state: 'failed', error: 'no answer in 60 s' });
+      act(() => {
+        void a.result.current.ask();
+      });
+      expect(urls).toHaveLength(2);
+      await land(1, json(detail('P-1')));
+      expect(a.result.current.read.state).toBe('ready');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps a shared read going when one of its two surfaces closes: the other still gets the answer', async () => {
+    const a = renderHook(() => useParentRead('P-1'));
+    const b = renderHook(() => useParentRead('P-1'));
+    let rb: Promise<JiraIssue | null> = Promise.resolve(null);
+    act(() => {
+      void a.result.current.ask();
+      rb = b.result.current.ask();
+    });
+    expect(urls).toHaveLength(1);
+    a.unmount();
+    expect((global.fetch as jest.Mock).mock.calls[0][1].signal.aborted).toBe(false);
+    await land(0, json(detail('P-1')));
+    expect((await rb)?.key).toBe('P-1');
     expect(b.result.current.read.state).toBe('ready');
   });
 

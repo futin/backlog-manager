@@ -132,7 +132,7 @@ describe('ItemModal', () => {
 
   it('fetches the body by path and renders the markdown', async () => {
     render(<ItemModal item={ITEM} hues={HUES} onClose={() => {}} />);
-    expect(global.fetch).toHaveBeenCalledWith(`/api/items/body?path=${encodeURIComponent(ITEM.path)}`);
+    expect(global.fetch).toHaveBeenCalledWith(`/api/items/body?path=${encodeURIComponent(ITEM.path)}`, { signal: expect.any(AbortSignal) });
     await waitFor(() => expect(screen.getByText('Cause')).toBeInTheDocument());
     expect(screen.getByText('off by one')).toBeInTheDocument();
   });

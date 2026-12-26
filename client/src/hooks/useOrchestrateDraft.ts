@@ -195,7 +195,7 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
    * A sheet that refused to start because it could not list branches would
    * fail every ordinary `main` run over a feature nobody in that run used.
    */
-  const fetchedBranches = useFetched(() => fetchBranches(project), [project]);
+  const fetchedBranches = useFetched((signal) => fetchBranches(project, signal), [project]);
   const branches: string[] = branchOptions(fetchedBranches);
   /**
    * The setup hint's own data (§6) — whether this project's Claude Code
@@ -231,7 +231,7 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
    * otherwise works.
    */
   // Skipped for a remote pick as well: the hint is about THIS machine's `settings.local.json`, and the run is going somewhere else.
-  const fetchedCoverage = useFetched(mergeMode === 'branch' || runOn.remote ? null : () => fetchMergeCheck(project), [mergeMode, project, runOn.remote]);
+  const fetchedCoverage = useFetched(mergeMode === 'branch' || runOn.remote ? null : (signal) => fetchMergeCheck(project, signal), [mergeMode, project, runOn.remote]);
   const mergeCoverage: MergeCheckResult | null = fetchedCoverage.status === 'ok' ? fetchedCoverage.value : null;
   /**
    * Which of this project's item files differ from the picked `base` (task-32; `main` by default, #254) — the
@@ -273,7 +273,7 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
    * hiccup here must cost nothing more than a warning that never shows up.
    * `error`/`busy` stay `start`'s own state, untouched.
    */
-  const fetchedUncommitted = useFetched(() => fetchUncommitted(project, base), [project, base]);
+  const fetchedUncommitted = useFetched((signal) => fetchUncommitted(project, base, signal), [project, base]);
   const uncommitted = fetchedUncommitted.status === 'ok' ? fetchedUncommitted.value : null;
   const { busy, error, run } = useAction();
   /**

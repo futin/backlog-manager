@@ -8,6 +8,7 @@ import { fetchWatchdog } from '../../client/src/lib/agents';
 import { POLL_FETCH_TIMEOUT_MS } from '../../client/src/lib/http';
 import { DEFAULT_WATCHDOG_CONFIG } from '../../shared/types';
 import type { WatchdogPhase, WatchdogStatus } from '../../shared/types';
+import { expectAbortReachesFetch } from '../helpers/abort-reaches-fetch';
 
 /**
  * `useWatchdog` (design §6.4) — Task 5's client hook, tested the same way
@@ -94,11 +95,8 @@ describe('useWatchdog', () => {
 
   // --- 10b: the poller's deadline reaches the network (#804) -------------------
 
-  it('fetchWatchdog hands its signal to fetch', async () => {
-    const fetchMock = stubFetch(status('armed'));
-    const signal = new AbortController().signal;
-    await fetchWatchdog(signal);
-    expect(fetchMock).toHaveBeenCalledWith('/api/agents/watchdog', { signal });
+  it('aborting the signal handed to fetchWatchdog aborts its request', async () => {
+    await expectAbortReachesFetch(fetchWatchdog, '/api/agents/watchdog');
   });
 
   it('aborts a read with no answer in POLL_FETCH_TIMEOUT_MS, keeping the last status and saying why', async () => {
