@@ -1,7 +1,8 @@
 import { issueUrn, mapIssue, parseUrn } from '../../server/src/tracker/map-issue';
 import { bodyHash } from '../../server/src/tracker/poller.service';
 import type { GithubIssue } from '../../server/src/tracker/github.client';
-import { claimsFor, renderClaim, type ParsedClaim, type WriterLookup } from '../../server/src/tracker/claim';
+import { claimsFor, renderClaim, type ParsedClaim } from '../../server/src/tracker/claim';
+import type { WriterLookup } from '../../server/src/tracker/trust.util';
 import { CLAIM_STALE_MS } from '../../shared/types';
 import type { BacklogItem, ClaimRecord, RegistryProject, TickOutcomeRecord } from '../../shared/types';
 

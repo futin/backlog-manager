@@ -3,7 +3,8 @@ import * as path from 'node:path';
 
 import { runUsageTotals } from '../../client/src/lib/run-stats';
 import { ATTENTION_LINE, deriveRemoteRuns, parseAttention, readClaimState } from '../../server/src/orchestrator/remote-runs.util';
-import { renderClaim, type WriterLookup } from '../../server/src/tracker/claim';
+import { renderClaim } from '../../server/src/tracker/claim';
+import type { WriterLookup } from '../../server/src/tracker/trust.util';
 import type { GithubComment } from '../../server/src/tracker/github.client';
 import { CLAIM_MARKER } from '../../shared/types';
 import type { ClaimRecord, ClaimRun } from '../../shared/types';

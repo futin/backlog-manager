@@ -17,7 +17,7 @@ import { FakeGithub } from '../helpers/github';
 import { listenLoopback } from '../helpers/app';
 import { readyStore } from '../helpers/mongo';
 import { makeProject, makeRegistry } from '../helpers/store';
-import { BODY_HASH_HEADER, CLAIM_STALE_MS } from '../../shared/types';
+import { BODY_HASH_HEADER, CLAIM_MARKER, CLAIM_STALE_MS, TICK_OUTCOME_MARKER } from '../../shared/types';
 import type { ClaimRecord, ClaimRun, ItemsIndex } from '../../shared/types';
 
 /**
@@ -329,6 +329,29 @@ describe('state', () => {
     expect(order[1].body).toEqual({ state: 'closed', state_reason: 'completed' });
   });
 
+  /* #914: the outcome is free text posted under the server's own trusted account, and unlike `comment` this route carries no record of ours at all — so ANY
+     marker on line 1 is refused, one this build does not know included, before anything is posted or closed. */
+  it.each([CLAIM_MARKER, TICK_OUTCOME_MARKER, '<!-- bm:attention kind=parked run=run-20261220-110000 -->', '<!-- bm:later x=1 -->'])(
+    'answers 400 for an outcome with %s on line 1, and leaves the issue open',
+    async (marker) => {
+      gh.issue();
+      await sync();
+      const res = await post('state', { project: trackerPath, id: '#31', status: 'done', outcome: `${marker}\n\nit worked` }).expect(400);
+      expect(res.body.error).toContain('bm: comment marker');
+      expect(gh.calls).toEqual([]);
+      expect(gh.issues.get(31)?.state).toBe('open');
+    }
+  );
+
+  it('posts an outcome that mentions a marker in a later line, and closes the issue', async () => {
+    gh.issue();
+    await sync();
+    const outcome = `it worked\n${CLAIM_MARKER}\n`;
+    await post('state', { project: trackerPath, id: '#31', status: 'done', outcome }).expect(201);
+    expect(gh.comments.get(100)?.body).toBe(outcome);
+    expect(gh.issues.get(31)?.state).toBe('closed');
+  });
+
   it('closes an out-of-scope move as not_planned', async () => {
     gh.issue();
     await sync();
@@ -624,6 +647,30 @@ describe('comment', () => {
     const res = await post('comment', { project: trackerPath, id: '#31', body: 'a note' }).expect(502);
     expect(res.body).toEqual({ error: 'failed on purpose', status: 502 });
     expect(gh.comments.size).toBe(0);
+  });
+
+  /* #914: the server posts this text under its own trusted account, so a claim on line 1 would BE a claim — one that never ran the protocol. */
+  it.each([
+    ['LF', renderClaim(record())],
+    ['CRLF', renderClaim(record()).replace(/\n/g, '\r\n')]
+  ])('answers 400 for a text with the claim marker on line 1 (%s), and sends nothing to GitHub', async (_label, body) => {
+    gh.issue();
+    await sync();
+    const res = await post('comment', { project: trackerPath, id: '#31', body }).expect(400);
+    expect(res.body.error).toContain('claim marker');
+    expect(gh.calls).toEqual([]);
+    expect(gh.comments.size).toBe(0);
+  });
+
+  it.each([
+    ['a tick outcome', `${TICK_OUTCOME_MARKER}\n\n\`\`\`json\n{}\n\`\`\`\n`],
+    ['an attention entry', '<!-- bm:attention kind=parked run=run-20261220-110000 -->\n\n@futin parked'],
+    ['a text that mentions the claim marker further down', `a note\n${CLAIM_MARKER}\n`]
+  ])('posts %s as it stands', async (_label, body) => {
+    gh.issue();
+    await sync();
+    await post('comment', { project: trackerPath, id: '#31', body }).expect(201);
+    expect(gh.comments.get(100)?.body).toBe(body);
   });
 
   /* A secondary limit carries no reset header and no zero `remaining` — only GitHub's sentence says what it is — so without the `secondary` branch of

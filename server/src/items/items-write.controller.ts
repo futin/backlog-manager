@@ -3,8 +3,9 @@ import { Body, Controller, HttpException, Post, UseGuards } from '@nestjs/common
 import { ItemsService } from './items.service';
 import { SameOriginPostGuard } from '../origin.guard';
 import { KIND_NAMES } from '../tracker/labels';
+import { ANY_MARKER_LINE, hasMarkerLine } from '../tracker/marker.util';
 import { isMergeMode, isQuestionMode } from '../../../shared/agent';
-import { CLAIM_FINISHED_STATUSES, MERGE_MODES, QUESTION_MODES } from '../../../shared/types';
+import { CLAIM_FINISHED_STATUSES, CLAIM_MARKER, MERGE_MODES, QUESTION_MODES } from '../../../shared/types';
 import type { CreatedItem } from './sources/source';
 import { answer } from './write-answer.util';
 import { optional, required, text, writable } from './write-gate.util';
@@ -140,6 +141,10 @@ export class ItemsWriteController {
       throw new HttpException({ error: 'status must be done or out-of-scope' }, 400);
     }
     const outcome = typeof raw.outcome === 'string' ? raw.outcome : '';
+    // Posted as it stands, under this server's own (trusted) account: an Outcome that OPENED with a marker would be read back as that record (#914).
+    if (hasMarkerLine(outcome, ANY_MARKER_LINE)) {
+      throw new HttpException({ error: 'outcome must not start with a bm: comment marker — put a sentence before it' }, 400);
+    }
 
     const w = writable(this.items.writerFor(project));
     return answer(await w.writer.state(w.project, w.marker, { project, id, status, outcome }));
@@ -257,6 +262,10 @@ export class ItemsWriteController {
     const id = required(raw.id, 'id');
     const itemBody = typeof raw.body === 'string' ? raw.body : '';
     if (itemBody.trim() === '') throw new HttpException({ error: 'body is required' }, 400);
+    // The claim marker ALONE (#914): a claim has its own route, which runs the protocol. Tick outcomes and attention entries are posted through this one.
+    if (hasMarkerLine(itemBody, CLAIM_MARKER)) {
+      throw new HttpException({ error: 'body must not start with the claim marker — a claim is taken through /api/items/claim' }, 400);
+    }
 
     const w = writable(this.items.writerFor(project));
     return answer(await w.writer.comment(w.project, w.marker, { project, id, body: itemBody }));

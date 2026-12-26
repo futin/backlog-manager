@@ -4063,9 +4063,9 @@ export interface ClaimState {
 }
 
 /**
- * The marker that makes a comment a claim. One constant, one home: a comment IS
- * a claim if and only if its body contains this string, which is why it is an
- * HTML comment — invisible in GitHub's rendered view, so the claim comment
+ * The marker that makes a comment a claim. One constant, one home: a comment is
+ * a claim only when this string is its first line and a repo writer posted it
+ * (`readMarked`, `server/src/tracker/marker.util.ts`, #914). It is an HTML comment — invisible in GitHub's rendered view, so the claim comment
  * reads as the human sentence under it and nothing else.
  */
 export const CLAIM_MARKER = '<!-- bm:claim -->';

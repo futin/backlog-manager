@@ -1,7 +1,8 @@
 import { TICK_OUTCOME_MARKER } from '../../../shared/types';
 import type { TickOutcomeRecord } from '../../../shared/types';
-import { trustedAssociation, type WriterLookup } from './claim';
 import type { GithubComment } from './github.client';
+import { openingJson, readMarked } from './marker.util';
+import type { WriterLookup } from './trust.util';
 
 /**
  * tick-outcome.ts — the readable half of a published tick outcome (#835), modelled on `claim.ts` and pure for the same reason: every function here works
@@ -19,9 +20,6 @@ import type { GithubComment } from './github.client';
  * `tools/` imports nothing from `server/` — `test/guards/tick-outcome-twin.test.ts` holds the two together.
  */
 
-/** The fenced JSON block inside the body — the first one, as in `claim.ts`'s `FENCE`. */
-const FENCE = /```json\s*\n([\s\S]*?)\n```/;
-
 /** A sha256 hex digest as `contentHash` writes it: 64 lowercase hex characters. `PIN_SHAPE`'s rule for the same kind of value. */
 const HASH_SHAPE = /^[0-9a-f]{64}$/;
 
@@ -31,27 +29,27 @@ const isText = (v: unknown): v is string => typeof v === 'string' && v !== '';
 /**
  * One comment → the tick outcome inside it, or `null` ("not a tick outcome", the answer an ordinary comment gets).
  *
- * TRUST comes first in importance, not in order: on a public repository anyone may comment, and a forged `failed` that parsed would take an item off the
+ * TRUST first: on a public repository anyone may comment, and a forged `failed` that parsed would take an item off the
  * queue on EVERY machine — a denial of service by comment. So the author has to pass `trustedAssociation`, the one trust rule `parseClaim` applies too
  * (`OWNER` or absent on their say-so, `MEMBER`/`COLLABORATOR` only once `writers` confirmed write access). The tick posts as the server's token, which is a
- * repo writer, so every genuine record passes.
+ * repo writer, so every genuine record passes. The marker has to be line 1 as well (#914), or a record quoted inside one of our own comments would count —
+ * both checks are `readMarked`'s.
  *
  * SHAPE next: a version this build knows, the two enums, a 64-hex `hash` when present, a non-empty `host` and `at`, a string `reason`. A record that fails is
  * dropped, never repaired — a half-read record could park an item on a hash nobody wrote.
  */
 export function parseTickOutcome(comment: GithubComment, writers: WriterLookup): TickOutcomeRecord | null {
-  const body = comment.body ?? '';
-  if (!body.includes(TICK_OUTCOME_MARKER)) return null;
-  const fenced = FENCE.exec(body);
-  if (fenced === null) return null;
+  const marked = readMarked(comment, writers, TICK_OUTCOME_MARKER);
+  if (marked === null) return null;
+  const json = openingJson(marked.rest);
+  if (json === null) return null;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(fenced[1]);
+    parsed = JSON.parse(json);
   } catch {
     return null;
   }
   if (!isObject(parsed) || parsed.v !== 1) return null;
-  if (!trustedAssociation(comment.author_association, comment.user?.login, writers)) return null;
   if (parsed.outcome !== 'failed' && parsed.outcome !== 'forgotten') return null;
   if (parsed.kind !== 'execute' && parsed.kind !== 'groom') return null;
   if (parsed.hash !== undefined && !(typeof parsed.hash === 'string' && HASH_SHAPE.test(parsed.hash))) return null;

@@ -1,8 +1,9 @@
 import { deriveGroomed } from '../items/parse.util';
-import { heldClaim, newestClaim, trustedAssociation, type ParsedClaim, type WriterLookup } from './claim';
+import { heldClaim, newestClaim, type ParsedClaim } from './claim';
 import { bodyHash } from './poller.service';
 import { IN_REVIEW_LABEL, PLAN_REVIEW_LABEL, QUEUED_LABEL } from './labels';
 import type { GithubIssue } from './github.client';
+import { trustedAssociation, type WriterLookup } from './trust.util';
 import type { BacklogItem, ClaimCounters, RegistryProject, Section, TickOutcomeRecord } from '../../../shared/types';
 
 /**

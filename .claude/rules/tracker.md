@@ -58,10 +58,20 @@ paths: ["server/src/tracker/**"]
   release — `--abandon` sends no `counters` key at all, which is not the same as zeros. The mapper reads `started`/`phase` from the LOWEST-id UNRELEASED claim (`heldClaim`, #348) without
   consulting its heartbeat ("any stamp, fresh or stale") and the counters from the newest claim regardless of release, a `lost` one excepted. Why:
   [invariants.md](docs/subsystems/invariants.md#the-claim-protocol-lowest-live-comment-id-wins)
+- **A `bm:` comment marker is read through one reader, and it counts only on line 1 of a repo writer's comment.** `readMarked(comment, writers, marker)`
+  (`server/src/tracker/marker.util.ts`) makes both checks for `parseClaim`, `parseTickOutcome` and `parseAttention`: `trustedAssociation` on the author, and the
+  marker — a fixed line, or a pattern — covering the WHOLE of line 1, with no blank line or space before it and one trailing `\r` ignored. `openingJson` hands the
+  two JSON records their block, which must be the first thing under the marker, blank lines aside. `hasMarkerLine` is the position half alone, for
+  `claimantLogins` and `unresolvedClaimants` (who still has to be asked about) and for the two routes that post free text: `POST /api/items/comment` answers 400
+  to a body with `CLAIM_MARKER` on line 1 — tick outcomes and attention entries go through that route and pass — and `POST /api/items/state` answers 400 to an
+  outcome with ANY `bm:` marker on line 1, before it posts or closes anything. `keepsBody` stays a plain `includes`: it picks what the cache keeps, never what a
+  comment means. `bm:groomed-at` and `bm:imported` are issue-body footers, not comment records, and stay outside. `test/guards/marker-readers.test.ts` holds
+  the table of every file that names a marker and fails on an unlisted one, a stale entry, or a test by hand. Why:
+  [invariants.md](docs/subsystems/invariants.md#a-bm-comment-marker-counts-only-on-line-1-of-a-repo-writers-comment)
 - **An outsider's tracker issue is executable only while its body matches a pin a groom of ours wrote.** `trustedAssociation(assoc, login, writers)`
-  (`server/src/tracker/claim.ts`) is the ONE trust rule over an `author_association`, for an issue, a claim comment and an attention comment alike —
+  (`server/src/tracker/trust.util.ts`) is the ONE trust rule over an `author_association`, for an issue and for every comment a `bm:` marker is read from —
   absent or `OWNER` on their say-so; `MEMBER`/`COLLABORATOR` only when `writers(login)` answers `true` (#595), failing closed on `false`, `undefined` or no
-  login — and `trustedAuthor`, `isUnvetted`, `parseAttention`, `parseTickOutcome` and `mapIssue`'s `filedByUs` call it. `BacklogItem.filedByUs: true` (spread-absent
+  login — and `readMarked` (the marker reader, below), `isUnvetted` and `mapIssue`'s `filedByUs` call it. `BacklogItem.filedByUs: true` (spread-absent
   otherwise, one writer) is the bare authorship fact, set in EVERY section when the issue's author is trusted, changed by no pin, and read by `tick.mjs decide`
   alone — a groom of an item carrying it skips the `plan-review` mark. `writers` is `TrackerPollerService.writerLookup(repo)`, a synchronous read of the
   per-repo cache `resolveWriters` fills from `GET /repos/{repo}/collaborators/{login}/permission` (`admin`/`maintain`/`write` true, other or `404` false, a
