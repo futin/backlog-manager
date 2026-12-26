@@ -294,8 +294,9 @@ threshold, so the rail appears only with content width set to full. Watchdog ren
   for `last heartbeat`, which names its day once midnight has passed (#883), and its durations stay held at the heartbeat (`crashedNow`, `lib/run-time.ts`).
   For a remote run the sheet is read-only: `controls live on the machine that ran it` stands where `RunControls` would, nothing fetches `archive/run`,
   and a line under the items says the ones the run has not claimed yet are not visible from here. A LOCAL run of a tracker project that has claimed nothing yet
-  says `Not visible from other machines: this run has not claimed an issue yet.` — `lib/remote-run.ts` holds all three derivations, and
-  `hooks/useProjectSources.ts` reads the project sources once on mount.
+  says `Not visible from other machines: this run has not claimed an issue yet.` — `lib/remote-run.ts` holds these derivations, and
+  `hooks/useProjectSources.ts` reads the project sources once on mount. A remote run's row and the `completed / queued` tile count over the queue length its
+  claims publish (`queueTotalOf`); one from a driver too old to publish it reads `N of M claimed` on its Live card, since M is then only what it has reached.
 
 Cost rides all three surfaces — the History row's foot line, the detail head's `$ · N turns · N sessions`, and each item's own line under its track — absent
 rather than zeroed for a run that predates the recording. Empty states are `no runs yet` and `no runs in this range`, the figure strip hidden alongside the

@@ -1,3 +1,4 @@
+import { queueTotalOf } from './remote-run';
 import { isCompletedStage, isTerminalStage, itemDurationMs, runIsLive } from './run-time';
 import { MONTHS, WEEKDAYS, zonedParts } from './time-zone';
 import { PIPELINE_STAGES } from '../../../shared/types';
@@ -473,6 +474,7 @@ export interface RunAggregates {
 export function aggregateRuns(
   runs: readonly {
     status: OrchestratorArchiveRun['status'];
+    queueTotal?: number | null;
     queue: readonly {
       stage: RunStage;
       fixLoops: number;
@@ -505,7 +507,8 @@ export function aggregateRuns(
 
   for (const run of runs) {
     byStatus[run.status] += 1;
-    itemsQueued += run.queue.length;
+    // A remote run's queue is only what it has claimed, so its published total is counted instead — the denominator its own row prints (`queueCounts`).
+    itemsQueued += queueTotalOf(run).total;
 
     for (const item of run.queue) {
       totalFixLoops += item.fixLoops;

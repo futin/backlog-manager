@@ -45,7 +45,7 @@ function payloadWith(status: OrchestratorRun['status'], fresh: boolean): Orchest
 /** task-48: one `remote` entry — another machine's run, as the server derives
  *  it from claim comments. */
 function remoteEntry(status: OrchestratorRun['status']): OrchestratorRunsPayload['remote'][number] {
-  return { ...fixture, runId: 'run-20260919-110000', status, fresh: status === 'running', remote: true, repo: 'futin/x', host: null };
+  return { ...fixture, runId: 'run-20260919-110000', status, fresh: status === 'running', remote: true, repo: 'futin/x', host: null, queueTotal: null };
 }
 
 function stubFetch(body: OrchestratorRunsPayload): jest.Mock {

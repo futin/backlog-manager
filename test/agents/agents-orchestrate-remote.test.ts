@@ -137,7 +137,17 @@ describe('POST /api/agents/orchestrate with a machine', () => {
 
   /** A run Pro drives, as `RemoteRunsService` would derive it from Pro's claims — stubbed at the service, deriving one being remote-runs.test.ts's job. */
   function remoteRun(host: string | null): RemoteRun {
-    return { ...fixture, project: trackerPath, status: 'running', startedAt: NOW_ISO(-60_000), fresh: true, remote: true, repo: FAKE_REPO, host };
+    return {
+      ...fixture,
+      project: trackerPath,
+      status: 'running',
+      startedAt: NOW_ISO(-60_000),
+      fresh: true,
+      remote: true,
+      repo: FAKE_REPO,
+      host,
+      queueTotal: null
+    };
   }
 
   beforeEach(async () => {

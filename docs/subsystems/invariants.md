@@ -5349,8 +5349,12 @@ would be indistinguishable from a hand `backlog.mjs start`, and the resumed-driv
 ### What rides on the claim, and what reads it
 
 `ClaimRecord.run` is a `ClaimRun`: `runId`, `startedAt`, `mergeMode` (the EFFECTIVE one — a reader wants to know whether this item will be merged, not what was
-hoped for before a classifier said no), `questionMode`, `maxItems`, `base`. It is on EVERY claim of the run, redundantly, because a run's items are claims on
-different issues and this object is the only thing that groups them: §7.3's cross-machine assembly starts from whichever claim it happens to have.
+hoped for before a classifier said no), `questionMode`, `maxItems`, `base`, `queueTotal`. It is on EVERY claim of the run, redundantly, because a run's items
+are claims on different issues and this object is the only thing that groups them: §7.3's cross-machine assembly starts from whichever claim it happens to have.
+`queueTotal` is the queue's length, claimed or not, and optional: an unclaimed item has no comment, so before it another machine drew a run of ten that had
+claimed three as `2 of 3 items`. A bad one never costs the claim its standing (`wellFormed` leaves it alone) — it is a display number, and dropping a live
+claim over it would let two machines work one item. Neither neighbour could stand in: `maxItems` is a cap, `null` when uncapped, and `orchestrator:queued`
+carries no run id, so two runs' labels add up and a crashed run's stay behind.
 
 `ClaimRecord.state` is a `ClaimState` — the `RunQueueItem` fields §7.1 names, written through `heartbeat` by every command that changes one (`stage`, `usage`,
 `verify`, `assume`, and `watch`'s tick). It is declared in `shared/types.ts` and typed nowhere else: the fields are restated rather than `Pick`ed off
