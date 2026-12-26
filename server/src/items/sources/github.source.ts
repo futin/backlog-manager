@@ -23,7 +23,7 @@ import { githubToken } from '../../tracker/token.util';
 import { DispatchRecordsService } from '../dispatch-records.service';
 import { TRACKER_SOURCE_KINDS, resolveSource } from './resolve.util';
 import type { SourceMarker } from './resolve.util';
-import type { CreatedItem, ItemSource, ItemWriter, SourceSummary, WriteOutcome, WriteRefusal } from './source';
+import type { CreatedItem, ItemSource, ItemWriter, SourceContext, SourceSummary, WriteOutcome, WriteRefusal } from './source';
 import { CLAIM_STALE_MS } from '../../../../shared/types';
 import type {
   BacklogItem,
@@ -134,20 +134,28 @@ export class GithubSource implements ItemSource, ItemWriter {
   private readonly chains = new Map<string, Promise<unknown>>();
 
   /**
+   * Arms the poller once per request and keeps the interval map that arm read, so `list` and `summary` answer every project of the request from it (#934):
+   * arming in `list` itself read the whole `trackerSync` collection once per GitHub project. See `arm()`'s own comment for why every caller of it is a signal
+   * rather than a command — a repo connected after boot is polled from the first board read that touches it.
+   */
+  async begin(): Promise<SourceContext> {
+    return { intervals: await this.poller.arm() };
+  }
+
+  /**
    * Every cached issue of this project's repo, mapped. Reaching this method at
    * all means `resolveSource` answered `tracker` for a `github` marker, which
-   * is the cheapest honest signal that something is connected — so this is
-   * also where the poller is armed (see `arm()`'s own comment for why every
-   * caller of it is a signal rather than a command). A repo connected after
-   * boot is therefore polled from the first board read that touches it.
+   * is the cheapest honest signal that something is connected — so the poller
+   * is armed on the way here, by `begin` for a board read and by this method
+   * for a caller that brought no context.
    *
    * A marker with no usable `repo` is one `errors` entry and no items, the
    * same tolerant shape a malformed item file gets: the marker is on disk in
    * somebody's repo, and a board that 500s because one of five projects has a
    * typo is a worse answer than one that renders the other four.
    */
-  async list(project: RegistryProject, marker: SourceMarker | null): Promise<{ items: BacklogItem[]; errors: string[] }> {
-    await this.poller.arm();
+  async list(project: RegistryProject, marker: SourceMarker | null, context?: SourceContext): Promise<{ items: BacklogItem[]; errors: string[] }> {
+    if (context === undefined) await this.poller.arm();
 
     const repo = marker?.repo;
     if (!isRepo(repo)) {
@@ -245,10 +253,10 @@ export class GithubSource implements ItemSource, ItemWriter {
    *  `null` — the same answer a files project gives, because "there is nothing
    *  connected here" is the same fact in both cases. The `errors` entry `list`
    *  produced is where the reason lives. */
-  async summary(_project: RegistryProject, marker: SourceMarker | null): Promise<SourceSummary> {
+  async summary(_project: RegistryProject, marker: SourceMarker | null, context?: SourceContext): Promise<SourceSummary> {
     const repo = marker?.repo;
     if (!isRepo(repo)) return { repo: null, polledAt: null, access: null, detail: null, interval: null };
-    return this.poller.summary(repo);
+    return context === undefined ? this.poller.summary(repo) : this.poller.summaryFrom(repo, context.intervals);
   }
 
   /** A repo is the one thing this adapter needs from a marker. Everything it does starts from `owner/name`, and with no valid one there is no issue to read. */

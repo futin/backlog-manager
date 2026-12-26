@@ -531,7 +531,7 @@ A read-only view of the orchestrator's run-state directory:
 - `GET /api/orchestrator/archive/run` — one run file, tails included, gated by an id pattern and an allowlist built the same way item bodies are.
 
 A damaged entry never gets a plausible run refused: these routes hand every local run on through `sanitizeRun` (#349, #885). Plausible means valid JSON with a
-text `runId`, `project`, `status` and `updatedAt` and a `queue` array (`isPlausibleRun`); a file short of that is skipped with a warning, and `/archive/run`
+text `runId`, `project`, `status` and `updatedAt` and a `queue` array (`isPlausibleRun`); a file short of that is skipped, logged once (#934), and `/archive/run`
 answers 404 for it. In a plausible run:
 
 - a queue item without a text `id` and `stage` is dropped;
