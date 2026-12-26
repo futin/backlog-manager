@@ -774,7 +774,9 @@ back to `item.pid` before `cmdAbort`'s single `writeRunAtomic`, so `signalledIds
 written, since a wrong address is worse than none. `cmdAbort` signals it only when the item is non-terminal,
 `pidAlive(pid)` holds, and `ps -o args= -p <pid>` names a `claude` process: the cheap guard against the pid-reuse TOCTOU `pidAlive`'s own comment documents.
 That last guard's bias is the OPPOSITE of `pidAlive`'s, deliberately — a `ps` that fails or names something else is a decision NOT to signal, because the cost
-of not killing is a stray process a person can find and the cost of killing wrongly is somebody else's work. Mandatory in the TYPE (the compiler is the
+of not killing is a stray process a person can find and the cost of killing wrongly is somebody else's work. Not signalling is not tearing down, though: while
+the pid is alive and `ps` gave no name at all, the item's worktree and branch stay
+([#913](#a-skill-tool-never-waits-without-a-limit-and-a-timeout-is-never-an-answer)). Mandatory in the TYPE (the compiler is the
 fixture checklist) and absent from every run file written before bug-39, which do not contradict: the one reader guards with `Number.isInteger` before it goes
 anywhere near a signal.
 
@@ -3559,11 +3561,17 @@ A site that has a real failure branch asks for the result instead and handles th
 - `orchestrate.mjs worktree` parks with "could not check that the item is in the worktree", never with "it is not there";
 - `merge-check` parks when the scan for the tree holding the base timed out, because "no tree holds it" would send it to make a second one;
 - `cleanup` keeps the branch and pages a person when a removal was killed and the directory is still there, and pages nobody when it is gone;
-- `abort` names the tree it could not finish removing, leaves that branch, and goes on to the next item; and when `ps` does not name a live pid in time, it
-  neither signals it nor removes its tree, because "not a claude process" is an answer `ps` did not give and the session may still be writing there;
+- `abort` names the tree it could not finish removing, leaves that branch, and goes on to the next item; and when `ps` does not name a live pid — it hit its
+  limit, failed, or could not start — it neither signals it nor removes its tree, because "not a claude process" is an answer `ps` did not give and the session
+  may still be writing there;
 - `jira.mjs worktree` does not read a killed add as "only the hook failed" although the tree looks complete: a hook stopped half way did not run. And a
   fast-forward killed half way names its tree as left behind even when the tree was there before the call: git has written some of origin's files under the old
-  HEAD, and the next Continue would enter that tree and take them for the person's uncommitted work.
+  HEAD, and the next Continue would enter that tree and take them for the person's uncommitted work;
+- `pr-resolve.mjs lock take` names a removal it could not finish in `cleanup` and still prints that the lock is taken, because by then it is.
+
+The converse holds too: an answer that came is not a timeout. `spawnSync` waits for the program's pipes as well as for the program, so a `post-checkout` hook
+that ends but leaves a child in the background holds `git worktree add` to its limit although git ended long before, with an exit code. `jira.mjs`'s runner
+reads that code; a program the limit killed has none.
 
 A limit is not the only thing that kills a child. One taken by the OOM killer comes back from the runner with a null status, no error and an empty stdout, so a
 caller whose empty output means something checks the status too: `backlog.mjs import` refuses unless `git status` exited 0, since "nothing uncommitted" is what
@@ -3573,7 +3581,9 @@ lets it delete the item files.
 sentence and not a kill. 300 s for `git worktree add`, `remove` and `prune` is the number #760 chose: they write or delete a whole checkout and run the
 repository's hooks, and a large healthy one takes minutes. That is past the same two-minute default, so a limit there is worth something only when the session
 raises it: the prose at each such call asks for `timeout: 600000`, the most the Bash tool accepts. `abort` can stall once per item and writes its findings only
-after the last one, so two full stalls would already reach that ceiling: its teardown shares 420 s, and past that each child gets 10 s. Calls that had a limit before kept it. The signal stays SIGTERM, on which git removes its lock files; the verify
+after the last one, so two full stalls would already reach that ceiling: its teardown shares 420 s, and past that each child gets 10 s. The up to three calls
+of `pr-resolve.mjs lock take`'s cleanup share a budget the same way, for a sharper reason: the lock is taken before them, so a call cut off there leaves a
+session holding a lock it was never told about. Calls that had a limit before kept it. The signal stays SIGTERM, on which git removes its lock files; the verify
 command and the plugin list keep SIGKILL, which they had chosen for their own reasons. What SIGTERM leaves open is a child that ignores it, which `spawnSync`
 goes on waiting for: accepted, because git is not one, and a SIGKILL would leave its lock files behind for every healthy-but-slow case.
 

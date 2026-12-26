@@ -245,8 +245,8 @@ worktree, and its edits are not committed until the run's next step.
 - **No marker** → it tears the item down: `git worktree remove --force` on the worktree, `git branch -D` on the branch, best-effort (a worktree or branch git
   has never heard of just fails harmlessly — that is the state abort is trying to reach anyway). A removal that hits its time limit is not that case: abort
   leaves the branch, records an `attention` entry with the tree's path and the commands to finish by hand, and goes on to the next item.
-- **No marker, but its session's pid is alive and `ps` hit its limit before naming it** → it keeps **both** the worktree and the branch and signals nothing:
-  that pid may be the item's session, still writing. The `attention` entry names the pid, how to check it and what to run afterwards.
+- **No marker, but its session's pid is alive and `ps` did not name it** (it hit its limit, failed or is missing) → it keeps **both** the worktree and the
+  branch and signals nothing: that pid may be the item's session, still writing. The `attention` entry names the pid, how to check it and what to run after.
 - **No marker, but the item finished `branched`** → the worktree still goes, and the **branch is kept**. Under branch mode that branch was never merged into
   anything, so it is the only copy of that item's work; `-D` would force past git's "not fully merged" check and leave nothing to recover from. Abort records
   the kept branch in `attention` — it needs no action, it is simply waiting to be merged by hand. A `merged` item is the opposite case and keeps today's
@@ -268,8 +268,8 @@ Before any of that, it fills in every queue item's empty `sessionId` from `<dir>
 `watch`, which was the only other reader of the child's init event. A recorded id is never replaced, and a missing or unreadable log leaves the field null.
 
 Then it prints a one-line summary of its counts: the sessions it signalled, what it removed, how many branches it kept because their items were `branched`,
-how many `parked`/`failed` items it kept whole, what it left in place with a marker, and — only when there are any — how many items it could not finish
-before a time limit. And it ends the run through `finish --status aborted`, the same command
+how many `parked`/`failed` items it kept whole, what it left in place with a marker, and — only when there are any — how many items it could not finish.
+And it ends the run through `finish --status aborted`, the same command
 SKILL.md §10 runs, so everything `finish` does on an abort happens here too. **In a run whose `mergeMode` is `pr` and that merged nothing, that includes deleting
 the empty run branch**: one `git update-ref -d` on `refs/heads/<run branch>`, run by the tool, only when the branch has no commit beyond `prTarget` and no
 worktree has it checked out, and otherwise kept with one stderr line (`references/tracker.md` §10, _The pull request_). There is no step for this session in it,

@@ -173,8 +173,10 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   verb that writes or removes a checkout (`jira.mjs`'s fast-forward too), and each call that already had one keeps its own. On expiry the runner throws the
   tool's own error, naming the command and the limit; a call site with a real failure branch passes `timeoutAsResult` (where its runner has it), reads
   `timedOut` FIRST, and says so by name — it never falls into the branch that reads a non-zero exit as a missing branch, item, tree or process.
-  Prose that tells a session to run a 300 s verb asks for the Bash tool's `timeout: 600000`, or the 120 s default ends the call first; `abort`'s children share
-  420 s, then get 10 s each (`abortLimit`). `BM_SPAWN_TIMEOUT_MS`, `BM_WORKTREE_TIMEOUT_MS` and `BM_ABORT_BUDGET_MS` shorten these for the test suites alone.
+  Prose that tells a session to run a 300 s verb asks for the Bash tool's `timeout: 600000`, or the 120 s default ends the call first; `abort`'s children, and
+  those of `pr-resolve.mjs lock take`'s cleanup, share 420 s, then get 10 s each (`abortLimit`, `cleanupLimit`). `abort` tears nothing down while an item's pid
+  is alive and `ps` gave no name, whatever stopped `ps`. In `jira.mjs` a git that ended with an exit code is finished, even when a hook's background child held
+  its pipe to the limit. `BM_SPAWN_TIMEOUT_MS`, `BM_WORKTREE_TIMEOUT_MS`, `BM_ABORT_BUDGET_MS` and `BM_CLEANUP_BUDGET_MS` shorten these for the suites alone.
   `test/guards/skill-spawn-bound.test.ts` parses every tool, fails on a tool the skills name or import that it did not read, and
   fails on a bare call; its one exception is `runVerifyCommand`'s in `orchestrate.mjs`, which carries its own `timeout` and a SIGKILL. Why:
   [invariants.md](docs/subsystems/invariants.md#a-skill-tool-never-waits-without-a-limit-and-a-timeout-is-never-an-answer)

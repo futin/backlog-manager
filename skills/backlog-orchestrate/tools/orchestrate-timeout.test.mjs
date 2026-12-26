@@ -217,7 +217,7 @@ test('abort: a live pid that ps would not name in time is not "not a claude proc
   assert.equal(out.status, 0, out.stderr);
   assert.match(out.stdout, /signalled 0 live session\(s\)/);
   assert.match(out.stdout, /removed 1 item\(s\) \(task-2\);/);
-  assert.match(out.stdout, /could not finish 1 item\(s\) before a time limit \(task-1 /);
+  assert.match(out.stdout, /could not finish 1 item\(s\) \(task-1 /);
   process.kill(session.pid, 0);
   assert.ok(fs.existsSync(treeOf(fx, 'task-1')), 'the worktree of a session that may be live was removed');
   assert.deepEqual(branchList(fx.project), ['backlog/task-1', 'main']);
@@ -229,6 +229,53 @@ test('abort: a live pid that ps would not name in time is not "not a claude proc
   );
   for (const said of [NO_ANSWER, new RegExp(`pid ${session.pid} `), /NOT signalled/]) assert.match(state.attention[0].detail, said);
   assert.ok(state.attention[0].detail.includes(treeOf(fx, 'task-1')), state.attention[0].detail);
+});
+
+// The same missing answer without the limit: `ps` that cannot run, or that fails. `pidAlive` reads its own failed `ps` as alive, so nothing else stops the
+// teardown.
+for (const [how, script, said] of [
+  ['exits non-zero', 'echo "ps: cannot open /proc" >&2; exit 1', /ps: cannot open \/proc/],
+  ['is killed', 'kill -9 $$', /SIGKILL/],
+  ['prints nothing', 'exit 0', /printed nothing/]
+]) {
+  test(`abort: a live pid whose ps ${how} was never named either: its tree and branch stay, and the next item is torn down`, (t) => {
+    const fx = dispatchedFixture(t, ['task-1', 'task-2']);
+    const session = spawn('sleep', ['60'], { stdio: 'ignore' });
+    t.after(() => session.kill('SIGKILL'));
+    assert.equal(run(fx.project, fx.home, 'stage', 'task-1', 'reviewing', '--pid', String(session.pid)).status, 0);
+
+    const out = runHanging(fx, { program: 'ps', patterns: ['-o'], first: script }, 'abort');
+
+    assert.equal(out.status, 0, out.stderr);
+    assert.match(out.stdout, /signalled 0 live session\(s\)/);
+    assert.match(out.stdout, /removed 1 item\(s\) \(task-2\);/);
+    assert.match(out.stdout, /could not finish 1 item\(s\) \(task-1 /);
+    process.kill(session.pid, 0);
+    assert.ok(fs.existsSync(treeOf(fx, 'task-1')), 'the worktree of a session that may be live was removed');
+    assert.deepEqual(branchList(fx.project), ['backlog/task-1', 'main']);
+    const state = readRunJson(fx);
+    assert.equal(state.status, 'aborted');
+    assert.deepEqual(
+      state.attention.map((a) => [a.id, a.kind]),
+      [['task-1', 'parked']]
+    );
+    for (const part of [said, new RegExp(`pid ${session.pid} `), /NOT signalled/]) assert.match(state.attention[0].detail, part);
+  });
+}
+
+test('abort: a pid that is gone by the time ps is asked for its name is no live session, so its item is torn down', (t) => {
+  const fx = dispatchedFixture(t, ['task-1']);
+  const session = spawn('sleep', ['60'], { stdio: 'ignore' });
+  t.after(() => session.kill('SIGKILL'));
+  assert.equal(run(fx.project, fx.home, 'stage', 'task-1', 'reviewing', '--pid', String(session.pid)).status, 0);
+
+  // Ended between the two reads of `ps`. This process never reaps it while `runHanging` blocks, so it is a zombie by then: dead, and still holding the pid.
+  const out = runHanging(fx, { program: 'ps', patterns: ['args='], first: `kill -9 ${session.pid}; sleep 0.2; exit 1` }, 'abort');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /removed 1 item\(s\) \(task-1\);/);
+  assert.deepEqual(branchList(fx.project), ['main']);
+  assert.deepEqual(readRunJson(fx).attention, []);
 });
 
 test('abort: once its budget is spent a stalled remove is given ten seconds, whatever its own limit is', (t) => {

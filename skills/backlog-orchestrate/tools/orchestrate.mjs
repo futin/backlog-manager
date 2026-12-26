@@ -7467,7 +7467,7 @@ function cmdAbort() {
   const preservedIds = [];
   const keptBranchIds = [];
   const keptItemIds = [];
-  // Items a git call of the teardown hit its limit on: neither removed nor kept on purpose, so in neither count.
+  // Items a git call of the teardown hit its limit on, or whose live pid `ps` did not name: neither removed nor kept on purpose, so in neither count.
   const unfinishedIds = [];
   const deadline = Date.now() + abortBudgetMs();
   const within = (full) => abortLimit(full, deadline - Date.now());
@@ -7518,7 +7518,9 @@ function cmdAbort() {
          killing is a stray process a person can find and the cost of killing
          wrongly is somebody else's work.
 
-     A `ps` that hit its limit named NOTHING, so it is neither answer: the pid
+     A `ps` that named NOTHING — it hit its limit, could not start, failed or
+     printed an empty line — is neither answer, unless the pid has ended since
+     (the one failure a healthy `ps` has here, so it is asked again): the pid
      is alive and may well be this item's session. It is not signalled, and
      its worktree and branch are not torn down either, because a forced remove
      under a session still writing there is the loss this whole loop exists to
@@ -7541,20 +7543,27 @@ function cmdAbort() {
     if (!pidAlive(pid, within(spawnTimeoutMs()))) continue;
     const probeOptions = { encoding: 'utf8', timeout: within(spawnTimeoutMs()) };
     const probe = runBounded('ps', ['-o', 'args=', '-p', String(pid)], probeOptions, { timeoutAsResult: true });
-    if (probe.timedOut !== null) {
+    let unnamed = probe.timedOut;
+    if (unnamed === null && (probe.error || probe.status !== 0 || probe.stdout.trim() === '')) {
+      if (!pidAlive(pid, within(spawnTimeoutMs()))) continue;
+      const ended = probe.status === 0 ? 'it printed nothing' : `it ended with ${probe.status ?? probe.signal}`;
+      const said = probe.error?.message ?? (probe.stderr.trim() || ended);
+      unnamed = `\`ps -o args= -p ${pid}\` gave no name (${said})`;
+    }
+    if (unnamed !== null) {
       unidentified.add(item.id);
       attention.push({
         id: item.id,
         kind: 'parked',
         detail:
-          `abort could not tell whether pid ${pid} is this item's session: ${probe.timedOut}. It was NOT signalled and may still be running, so worktree ` +
+          `abort could not tell whether pid ${pid} is this item's session: ${unnamed}. It was NOT signalled and may still be running, so worktree ` +
           `${item.worktree ?? '(none recorded)'} and branch ${item.branch ?? '(none recorded)'} were left in place. Run \`ps -o args= -p ${pid}\`; if it names ` +
           `claude, end it with \`kill ${pid}\`. Then keep what you want from the worktree and remove it ` +
           `(\`git -C ${projectRoot} worktree remove ${item.worktree}\`) and the branch (\`git -C ${projectRoot} branch -D ${item.branch}\`) by hand.`
       });
       continue;
     }
-    if (probe.error || probe.status !== 0 || !/claude/.test(probe.stdout ?? '')) continue;
+    if (!/claude/.test(probe.stdout)) continue;
     try {
       process.kill(pid, 'SIGTERM');
       signalledIds.push(`${item.id} (pid ${pid})`);
@@ -7796,8 +7805,8 @@ function cmdAbort() {
       `kept ${keptBranchIds.length} branch(es) already staged 'branched'${keptBranchIds.length ? ` (${keptBranchIds.join(', ')} — see attention)` : ''}; ` +
       `kept ${keptItemIds.length} parked/failed item(s)${keptItemIds.length ? ` (${keptItemIds.join(', ')} — see attention)` : ''}; ` +
       `left ${preservedIds.length} in place with an in-progress marker${preservedIds.length ? ` (${preservedIds.join(', ')} — see attention)` : ''}` +
-      // Only when there is one: a git that hung is rare enough that a "0" here on every abort would be noise.
-      (unfinishedIds.length ? `; could not finish ${unfinishedIds.length} item(s) before a time limit (${unfinishedIds.join(', ')} — see attention)` : '')
+      // Only when there is one: a git that hung or a session `ps` would not name is rare enough that a "0" here on every abort would be noise.
+      (unfinishedIds.length ? `; could not finish ${unfinishedIds.length} item(s) (${unfinishedIds.join(', ')} — see attention)` : '')
   );
 
   return cmdFinish(['--status', 'aborted']);

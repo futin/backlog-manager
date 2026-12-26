@@ -528,11 +528,16 @@ class SpawnTimeoutError extends JiraCliError {}
  * The one place this tool starts a program (#913): `spawnSync`'s own result plus `timedOut`, null or the sentence naming the command and the limit. A call with
  * no positive `timeout` is a programming error and throws before anything starts. A timeout THROWS unless the caller says it reads `timedOut` itself: it is "no
  * answer", and nearly every caller here turns a failed git into one — "no branch X locally or on origin", "is not a git repository".
+ *
+ * `ETIMEDOUT` alone does not say the program was late. `spawnSync` returns once the program has ended AND its pipes are closed, so a git whose hook ended but
+ * left something running in the background (`sleep 600 &`) comes back at the limit too, with the exit code it ended with. That code is an answer, and the
+ * output is complete, so it is handed back like any other. A git the limit killed has none: it dies of the signal, and its `status` is null.
  */
 export function runBounded(command, args, { timeout, ...options } = {}, { timeoutAsResult = false } = {}) {
   if (!Number.isInteger(timeout) || timeout <= 0) throw new TypeError(`${command} was started without a time limit`)
   const result = spawnSync(command, args, { ...options, timeout })
   if (result.error?.code !== 'ETIMEDOUT') return { ...result, timedOut: null }
+  if (result.status !== null) return { ...result, error: undefined, timedOut: null }
   const timedOut = `${[command, ...args].join(' ').slice(0, 300)} did not finish within ${duration(timeout)}`
   if (!timeoutAsResult) throw new SpawnTimeoutError(timedOut, 4)
   return { ...result, timedOut }

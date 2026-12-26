@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import * as tool from './pr-resolve.mjs';
 import { SpawnTimeoutError, runBounded } from './pr-resolve.mjs';
 import { claimStale, fileKey, parseKey, parseTarget, paths, prResolveHome, releaseLock, takeLock, writeOutcome } from './pr-resolve-lib.mjs';
 
@@ -352,3 +353,33 @@ for (const [pattern, said] of [
     assert.equal(JSON.parse(fs.readFileSync(p.lockFile, 'utf8')).sessionId, 's2');
   });
 }
+
+// Three calls of 300 s would pass the ten minutes the Bash tool allows at most, and a call it cuts off prints nothing about a lock it already took.
+test('lock take --reclaim: the cleanup calls share one budget, and a stall after it is spent gets ten seconds', (t) => {
+  assert.equal(tool.cleanupLimit(300_000, 420_000), 300_000, 'the first stall gets the ordinary limit');
+  assert.equal(tool.cleanupLimit(300_000, 120_000), 120_000, 'the second gets what is left');
+  assert.equal(tool.cleanupLimit(300_000, -5), 10_000, 'an overspent budget still leaves a healthy tree time to go');
+  assert.equal(tool.cleanupLimit(2_000, 120_000), 2_000, "never more than the call's own limit");
+
+  const home = tmp(t);
+  const repo = tmp(t);
+  git(repo, 'init', '-q');
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'init');
+  const p = paths(repo, home, parseTarget('acme/web#12'));
+  fs.mkdirSync(path.dirname(p.lockFile), { recursive: true });
+  fs.writeFileSync(p.lockFile, JSON.stringify({ sessionId: 's1', at: new Date().toISOString() }));
+  const bin = tmp(t);
+  fs.writeFileSync(path.join(bin, 'git'), '#!/bin/sh\nexec sleep 40\n', { mode: 0o755 });
+  const env = { CLAUDE_CODE_SESSION_ID: 's2', PATH: `${bin}${path.delimiter}${process.env.PATH}`, BM_CLEANUP_BUDGET_MS: '1', BM_WORKTREE_TIMEOUT_MS: '30000' };
+  const r = cli(home, ['lock', 'take', 'acme/web#12', '--reclaim', 's1'], env, repo);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout), { taken: true, recovered: true, cleanup: ['git worktree prune did not finish within 10 s'] });
+});
+
+test('SKILL.md raises the Bash timeout on every `lock take`, and says what a call cut off anyway leaves', () => {
+  const text = fs.readFileSync(fileURLToPath(new URL('../SKILL.md', import.meta.url)), 'utf8');
+  const calls = [...text.matchAll(/pr-resolve\.mjs" lock take .*\n```\n([\s\S]{0,900})/g)];
+  assert.equal(calls.length, 1, 'a call was added or removed: the scan above has to reach every one');
+  assert.match(calls[0][1], /timeout: 600000/);
+  assert.match(calls[0][1], /cut off/);
+});

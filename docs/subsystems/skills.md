@@ -126,7 +126,8 @@ and a byte ratchet on the model-invocable total (4,911 B before #557, 2,398 B af
   session's vocabulary stays `ok|failed`; the tool may store a `failed` as `released`, below), `status` and `forget <id>`. See [`backlog-tick`](#backlog-tick)
   below.
 - `skills/pr-resolve/tools/pr-resolve.mjs` — `pr-resolve`'s own CLI, and the pr-resolve home's only writer. `parse <owner/repo#N> [--reclaim <id>]` prints
-  the target's worktree, lock and outcome paths; `lock take|release` holds one resolve per PR (exit `3` refused); `outcome` writes the record the board reads.
+  the target's worktree, lock and outcome paths; `lock take|release` holds one resolve per PR (exit `3` refused), and a
+  `take` that recovers a dead resolve's lock removes its trees within a shared 420 s; `outcome` writes the record the board reads.
   See [`pr-resolve`](#pr-resolve) below.
 - `skills/backlog-orchestrate/tools/api-call.mjs` — one HTTP request and nothing else, run by `orchestrate.mjs` with `spawnSync` (task-47). It exists so the
   parent can stay synchronous: `fetch` is asynchronous and `orchestrate.mjs`'s entry guard rests on nothing holding the event loop open, so the asynchrony is
@@ -227,8 +228,8 @@ child `tick.mjs` runs is `spawnSync`. The source guard accepts the awaited form 
 Every program a skill tool starts has a limit, and a call that hit it is reported as no answer, never as a missing branch, item or tree (#913): each file's one
 `runBounded` refuses to run without a limit — 60 s for a local read, 300 s for a `git worktree` verb — and `test/guards/skill-spawn-bound.test.ts` fails on a
 call made around it ([invariants.md](invariants.md#a-skill-tool-never-waits-without-a-limit-and-a-timeout-is-never-an-answer)). 300 s is more than the Bash
-tool's own two-minute default, so each SKILL.md that calls such a verb asks for `timeout: 600000`, and `abort`, which may stall once per item, shares 420 s
-over its whole teardown.
+tool's own two-minute default, so each SKILL.md that calls such a verb asks for `timeout: 600000`, and the two calls that may stall more than once — `abort`,
+once per item, and `pr-resolve.mjs lock take`, up to three times — share 420 s over all of it.
 
 Every `git worktree add` in `orchestrate.mjs` (`worktree`, `merge-check`) goes through `worktreeAddArgs`: bounded at 300 s with terminal prompts off, because a
 `post-checkout` hook or git-lfs smudge could otherwise block the synchronous driver forever. A killed add is exit `1` (`worktree`) or a park (`merge-check`), and

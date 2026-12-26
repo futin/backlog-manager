@@ -1205,6 +1205,24 @@ test('the runner refuses a call without a limit, kills a late child by name, and
   assert.deepEqual([asResult.status, asResult.timedOut], [null, 'sleep 30 did not finish within 300 ms'])
   const failed = runBounded('sh', ['-c', 'echo said >&2; exit 3'], { encoding: 'utf8', timeout: 20_000 })
   assert.deepEqual([failed.status, failed.stderr, failed.timedOut], [3, 'said\n', null])
+  // The program ended in time; what it left in the background holds the pipe past the limit. Its exit code is an answer, so this is no timeout.
+  for (const code of [0, 3]) {
+    const ended = runBounded('sh', ['-c', `echo said >&2; sleep 4 & exit ${code}`], { encoding: 'utf8', timeout: 1000 })
+    assert.deepEqual([ended.status, ended.stderr, ended.timedOut, ended.error], [code, 'said\n', null, undefined])
+  }
+})
+
+test('worktree: a post-checkout hook that ends in time but leaves a child holding the pipe is judged by its exit code, not as a timeout (#913)', () => {
+  for (const [code, notes] of [[3, ['post-checkout hook failed: hook unhappy — the worktree is complete']], [0, []]]) {
+    const fx = wtFixture()
+    const branch = `TIMIFY-123-bghook-${code}`
+    postCheckoutHook(fx, `echo "hook unhappy" >&2\nsleep 6 &\nexit ${code}`)
+    const out = runWorktree(wtArgs(fx, 'new', branch, 'main'), { BM_WORKTREE_TIMEOUT_MS: '2000' })
+    assert.equal(out.status, 0, out.stderr)
+    assert.equal(out.json.created, 'new')
+    assert.deepEqual(out.json.notes, notes)
+    assert.equal(hasBranch(fx, branch), true)
+  }
 })
 
 test('worktree: a post-checkout hook that hangs past the limit is exit 4 naming the timeout, and the command it offers clears the tree (#913)', () => {

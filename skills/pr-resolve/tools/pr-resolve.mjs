@@ -52,10 +52,19 @@ function target(arg) {
 // alone, read per call and ignored unless it is a positive integer.
 const WORKTREE_TIMEOUT_MS = 300_000;
 
-function worktreeTimeoutMs() {
-  const raw = Number(process.env.BM_WORKTREE_TIMEOUT_MS);
-  return Number.isInteger(raw) && raw > 0 ? raw : WORKTREE_TIMEOUT_MS;
+// `cleanup` makes up to three such calls inside ONE Bash call, whose ceiling is 600 s, and what it found is printed only after the last: cut off by that
+// ceiling the session would hold the lock and not know it. So the calls share a budget, as `orchestrate.mjs abort`'s do: each gets its ordinary limit until the
+// budget is spent, and then ten seconds, still plenty for a tree that is not stalled. `BM_CLEANUP_BUDGET_MS` is for the tests, like the name above.
+const CLEANUP_BUDGET_MS = 420_000;
+const CLEANUP_FLOOR_MS = 10_000;
+
+function limitFrom(name, fallback) {
+  const raw = Number(process.env[name]);
+  return Number.isInteger(raw) && raw > 0 ? raw : fallback;
 }
+
+/** The limit of `cleanup`'s next call: `full`, or what is left of the budget, never under the floor and never over `full`. Exported for its unit case. */
+export const cleanupLimit = (full, remaining) => Math.min(full, Math.max(CLEANUP_FLOOR_MS, remaining));
 
 /** A program that did not finish within its limit. */
 export class SpawnTimeoutError extends Error {}
@@ -72,9 +81,9 @@ export function runBounded(command, args, { timeout, ...options } = {}) {
 }
 
 // One `git worktree` call, or the sentence that says why it did not work — a timeout by name.
-function worktreeCall(args) {
+function worktreeCall(args, timeout) {
   try {
-    const r = runBounded('git', ['worktree', ...args], { encoding: 'utf8', stdio: 'pipe', timeout: worktreeTimeoutMs() });
+    const r = runBounded('git', ['worktree', ...args], { encoding: 'utf8', stdio: 'pipe', timeout });
     if (!r.error && r.status === 0) return null;
     return (r.stderr || r.error?.message || `git worktree ${args[0]} exited with ${r.status ?? r.signal}`).trim();
   } catch (e) {
@@ -86,11 +95,13 @@ function worktreeCall(args) {
 // Removes the trees a killed resolve left, so the successor starts clean. Errors are reported, never fatal: a tree that is already gone is the common case.
 function cleanup(p) {
   const messages = [];
+  const deadline = Date.now() + limitFrom('BM_CLEANUP_BUDGET_MS', CLEANUP_BUDGET_MS);
+  const limit = () => cleanupLimit(limitFrom('BM_WORKTREE_TIMEOUT_MS', WORKTREE_TIMEOUT_MS), deadline - Date.now());
   for (const tree of [p.tree, p.baseTree]) {
     if (!fs.existsSync(tree)) continue;
-    messages.push(worktreeCall(['remove', '--force', tree]));
+    messages.push(worktreeCall(['remove', '--force', tree], limit()));
   }
-  messages.push(worktreeCall(['prune']));
+  messages.push(worktreeCall(['prune'], limit()));
   return messages.filter((message) => message !== null);
 }
 
