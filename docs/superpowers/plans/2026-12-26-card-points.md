@@ -39,7 +39,7 @@ The implementer may disagree with a step and say so. Size budgets are soft.
 | --- | --- | --- |
 | `client/src/components/ui/Marker.tsx` | Modify: `points` tone, doc comment | 1 |
 | `client/src/components/board/ItemCard.tsx` | Modify: leading marker, order comment | 1 |
-| `client/src/styles.css` | Modify: `.ui-marker-points`; a panel rule only if Task 3 measures a need | 1, 3 |
+| `client/src/styles.css` | Modify: `.ui-marker-points`; `.filter-bar-points` | 1, 2 |
 | `client/src/lib/orchestrate-draft.ts` | Modify: `withinPoints`, `splitByPoints` uses it | 2 |
 | `client/src/components/board/BoardView.tsx` | Modify: state, predicate, count, clear, panel section, empty text | 2 |
 | `client/src/components/ui/Segmented.tsx` | Modify: "three or four options" comment | 2 |
@@ -62,9 +62,10 @@ The implementer may disagree with a step and say so. Size budgets are soft.
   - `ui-marker.test.tsx`: `points` joins the list of tones that land as their own class.
   - `board.test.tsx`: replace the case "draws no story points on a scored card" and its comment with: a groomed bug with `points: 5` has a marker row whose
     `.ui-marker` words are exactly `['5 points', 'groomed']` in that order; a task with `points: 1` reads `1 point`; an idea with `points: 3` reads `3 points`;
-    a groomed bug with no `points` has only `['groomed']` and no text matching `/point|not scored/`.
+    a groomed bug with no `points` has only `['groomed']` and its card has no text matching `/point|not scored/` (a pin: it passes before too).
   - `board-column.test.tsx` already pins "no row at all" for an item with no marker and no dispatch; leave it as is.
-  - `archive.test.tsx`: an archived item with `points: 8` reads `8 points` on its card.
+  - `archive.test.tsx`: a finished item (`status: 'done'`, `points: 8`) has the marker words `['8 points', 'done']`. `board.test.tsx`: under status `Done`, a
+    finished task with `points: 2` has `['2 points', 'done']`.
 - [ ] **Step 2: Run** `pnpm exec jest test/ui/ui-marker.test.tsx test/board/board.test.tsx test/items/archive.test.tsx`. Expected: the new cases fail.
 - [ ] **Step 3: Implement.** The marker goes first in `ItemCard`'s list, only when `item.points !== undefined`. `.ui-marker-points` is `--ink2`; tabular figures
   are already on `body`. Update `Marker`'s tone comment and `ItemCard`'s order comment: points lead because they are read down a column.
@@ -90,19 +91,23 @@ The implementer may disagree with a step and say so. Size budgets are soft.
     again and shows all six.
   - Composes: with a finished 2 and a finished 13 added, `5` plus status `Done` leaves only the finished 2.
   - Empty: limit `1` over a board whose lowest score is 5 reads `no matches`; the same with `Awaiting review` also on reads `no matches`.
+  - Copy: the open panel carries the heading `Max points` and the hint `· hides items with no score`.
   - Remount: pick `5`, unmount, render again: `Any` is pressed, all cards are back, and no `localStorage` value changed between before the pick and after it.
 - [ ] **Step 2: Run** `pnpm exec jest test/board/board.test.tsx test/orchestrator/orchestrate-draft.test.ts`. Expected: the new cases fail.
 - [ ] **Step 3: Implement.** State is `Points | null` through `useState`, beside `awaitingReview`, with the same reason for not persisting it. The section sits
-  between `Status` and `Plan review`, `fill`, group label `Max points`; the option value for `Any` is `any`. `splitByPoints` filters through `withinPoints`.
+  between `Status` and `Plan review`, `fill`, group label `Max points`; the option value for `Any` is `any`. The switch sits in a `.filter-bar-points`
+  wrapper, whose rule `.filter-bar-points [role="group"] button` drops the side padding: at the primitive's 11 px seven options outgrow the panel, and Status's
+  pill must keep its own. `splitByPoints` filters through `withinPoints`.
 - [ ] **Step 4: Run** the same two plus `test/board`, `test/orchestrator/orchestrate-steps.test.tsx`, `test/orchestrator/orchestrate-draft-hook.test.tsx`,
-  every `test/guards` hit of `grep -rlE "splitByPoints|FilterSection|Segmented|filter-bar" test`, and `pnpm run typecheck`. Expected: pass.
+  `test/agents/plan-review-chip.test.tsx`, `test/tracker/tracker-board.test.tsx`, every `test/guards` hit of `grep -rlE "splitByPoints|FilterSection|Segmented|filter-bar" test`, and `pnpm run typecheck`. Expected: pass.
 - [ ] **Step 5: Docs and comments.** DESIGN.md §8.3's Filters sentence (and what `Clear all` resets); board.md's `FilterBar` paragraph; `shared/types.ts` `points`
-  comment (a missing score is `—` on the sheet and nothing on a card; three limits, not two); `Segmented`'s option-count comment.
+  comment (a missing score is `—` on the sheet and nothing on a card; three limits, not two); `Segmented`'s option-count comment; the
+  group list in `test/helpers/filter-bar.ts`'s header.
 - [ ] **Step 6: Commit** `feat(board): filter the board by max points`.
 
 ### Task 3: `/ui-verify`
 
 - [ ] Run `/ui-verify` on this plan against both mocks: own Vite on a spare port, proxying to the API on 4322, `/api/items` fixtures with scored and unscored
-  items. Measure at 1440 and 390 wide: the seven options stay on one line inside the pill (the mock zeroed the buttons' side padding, the primitive has 11 px, so
-  this may need a panel rule on `.filter-bar-section-fill`), no sideways scroll, and a card carrying `13 points`, `groomed`, `stale` and the chip wraps cleanly.
+  items. Measure at 1440 and 390 wide: the seven options stay on one line inside the pill and match the mock's 35 px shares, `Status` is unchanged, no sideways
+  scroll, and a card carrying `13 points`, `groomed`, `stale` and the chip wraps cleanly.
 - [ ] Fix defects, re-run the harness, commit.
