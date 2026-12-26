@@ -1754,7 +1754,8 @@ function findUnresolvedCommands(doneWhenText, projectRoot) {
   return commands.filter((cmd) => {
     if (verifyCommands.includes(cmd)) return false;
     const m = /^(?:pnpm|npm|yarn)\s+(?:run\s+)?([\w:-]+)$/.exec(cmd);
-    return !(m && scripts[m[1]] !== undefined);
+    // Own names only: `scripts` inherits `constructor`, `toString` and the rest from Object.prototype, and a plain lookup would approve a script nobody declared.
+    return !(m && Object.hasOwn(scripts, m[1]));
   });
 }
 
