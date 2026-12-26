@@ -437,6 +437,7 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   never blocks) and `Save` to `/repo-defaults` — and an unreadable repo says `branches unavailable — <path> <reason>` with both fields still usable.
   The base has a never-blocking hint too, `defaultBaseProblem`'s `base is a branch name, without origin/`, which the route also refuses with: the tool adds
   `origin/` itself, so a stored prefix would make every Start exit 4.
+  Settings that are loading or unread draw one row in Boards, Repositories and Skills alike (`JiraConfigRow`), with no list and no form.
   `JiraConnectionGroup` is a read-only report. Every landed write reloads the shell's status, even if
   the page has gone.
 - **`POST /api/jira/sweep` is site-wide only** — it takes no `{ boardId }` (a deviation from spec §5/§8): the per-board `now` already exists as `boards/sweep`, which
@@ -714,7 +715,7 @@ section (ten dialogs). The browser still never talks to Jira or the dashboard: e
 
 - **`Run ▾`** (`components/jira/JiraRunMenu.tsx`) is one component for the card's marker row and the Detail dialog's agent column. It decides nothing:
   `runChipState(issue, status, sessions)` (`lib/jira-actions.ts`) answers `no-repo` (a dashed chip that opens nothing, its title naming `Jira › Setup ›
-  Repositories`), `live` (a `starting` reservation on the key, or a live Run on it that does not yield by `runYields`; disabled, titled `a Run on <KEY> is
+  Repositories`), `unread` (the stored settings are loading or unread and nothing holds the key; dashed and disabled, titled with the reason), `live` (a `starting` reservation on the key, or a live Run on it that does not yield by `runYields`; disabled, titled `a Run on <KEY> is
   <phrase>`, the phrase being `starting` or the same `runBlockPhrase` words the server's 409 ends in) or `ready` (no hold, or every live Run on the key quiet: a
   `Popover` of the two built-ins and the skills). It is ONE button, `Run <KEY>` with a chevron, that only opens the menu — it was a split whose left half ran a
   default action straight away until the per-skill model and effort work removed that action — and it is drawn with agents off.

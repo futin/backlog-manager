@@ -475,6 +475,15 @@ function setQueue(fx, stages, fields = {}) {
   fs.writeFileSync(fx.file, `${JSON.stringify(written, null, 2)}\n`);
 }
 
+/** Moves a `pr` run to branch mode through the command a real run uses. The run-file assertions keep the fixture honest: a case about a degraded run
+ *  proves nothing unless the requested mode (`mergeMode`) and the effective one really differ. */
+function degradeToBranch(fx) {
+  const out = run(fx.project, fx.home, 'merge-mode', 'branch', '--note', 'x');
+  assert.equal(out.status, 0, out.stderr);
+  const { mergeMode, mergeModeEffective } = readRunJson(fx);
+  assert.deepEqual({ mergeMode, mergeModeEffective }, { mergeMode: 'pr', mergeModeEffective: 'branch' });
+}
+
 function prDir(fx) {
   return path.join(path.dirname(fx.file), 'pr');
 }
@@ -687,6 +696,31 @@ test('pr 4.6: branched items add one line naming their branches, to merge only a
   assert.doesNotMatch(body.split('## Run')[0], /task-2|task-3/, 'a branched item is not something this PR ships');
 });
 
+// The finish is keyed on the REQUESTED mode: what merged before the run degraded still needs its PR.
+test('pr 4.6: pr-draft on a run degraded to branch mode still drafts the PR for what merged, naming the branched item', (t) => {
+  const fx = handPrRun(t, {
+    items: [
+      { id: 'task-1', title: 'Merged one' },
+      { id: 'task-2', title: 'Branched one' }
+    ]
+  });
+  landItem(fx, 'task-1', 'Merged one', ['fix(a): x']);
+  setQueue(fx, { 'task-1': 'merged', 'task-2': 'branched' }, { 'task-2': { branch: 'backlog/task-2' } });
+  degradeToBranch(fx);
+
+  const { out, draft, body } = prDraft(fx);
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(draft.head, fx.runBranch);
+  assert.equal(draft.target, 'main');
+  assert.match(body, /^- Merged one \(#task-1\)$/m);
+  // The origin stamp closes every body the CLI writes, so the branches line is the last one before it.
+  const lines = body.split('\n').filter((line) => line !== '');
+  assert.ok(lines.at(-1).startsWith('<!-- backlog-manager:origin '), body);
+  assert.ok(lines.at(-2).startsWith('Left as branches, not in this PR:'), body);
+  assert.ok(lines.at(-2).includes('`backlog/task-2`'), body);
+});
+
 // 4.7
 test('pr 4.7: pr-draft refuses a non-pr run, a run with nothing merged, and a run whose PR exists — exit 1, nothing written', (t) => {
   const patchRun = (fx, fields) => {
@@ -764,6 +798,17 @@ test('pr 4.8: pr --url on a run that is not in pr mode exits 1 and writes nothin
 
   assert.equal(out.status, 1, out.stdout);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
+});
+
+test('pr 4.8: pr --url on a run degraded to branch mode still records the URL', (t) => {
+  const fx = handPrRun(t);
+  setQueue(fx, { 'task-1': 'merged' });
+  degradeToBranch(fx);
+
+  const out = run(fx.project, fx.home, 'pr', '--url', 'https://github.com/o/r/pull/7');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(readRunJson(fx).prUrl, 'https://github.com/o/r/pull/7');
 });
 
 // 4.9
@@ -887,6 +932,51 @@ test('pr 5.5: a pr run with an item merged keeps the run branch whatever the sta
     assert.equal(out.status, 0, `${status}: ${out.stderr}`);
     assert.deepEqual(runBranches(fx.project), [fx.runBranch], status);
   }
+});
+
+// 5.5, degraded: `finish` reads the requested mode too, so the same three rules hold once the effective mode is `branch`.
+test('pr 5.5: finish --status done on a degraded run with both items branched deletes the empty run branch', (t) => {
+  const fx = handPrRun(t, {
+    items: [
+      { id: 'task-1', title: 'Branched one' },
+      { id: 'task-2', title: 'Branched two' }
+    ]
+  });
+  setQueue(fx, { 'task-1': 'branched', 'task-2': 'branched' });
+  degradeToBranch(fx);
+  assert.equal(tipOf(fx.project, fx.runBranch), tipOf(fx.project, 'main'));
+
+  const out = run(fx.project, fx.home, 'finish', '--status', 'done');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(runBranches(fx.project), []);
+});
+
+test('pr 5.5: finish --status done on a degraded run with an item merged keeps the run branch at the same commit', (t) => {
+  const fx = handPrRun(t);
+  landAndDropTree(fx);
+  setQueue(fx, { 'task-1': 'merged' });
+  degradeToBranch(fx);
+  const tip = tipOf(fx.project, fx.runBranch);
+
+  const out = run(fx.project, fx.home, 'finish', '--status', 'done');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(runBranches(fx.project), [fx.runBranch]);
+  assert.equal(tipOf(fx.project, fx.runBranch), tip);
+  // Silence is what shows the merged item kept it: the cleanup would have kept this branch as well, but with a line saying so (5.2).
+  assert.deepEqual(stderrLines(out), []);
+});
+
+test('pr 5.5: finish --status paused on a degraded run with nothing merged keeps the run branch', (t) => {
+  const fx = handPrRun(t);
+  setQueue(fx, { 'task-1': 'branched' });
+  degradeToBranch(fx);
+
+  const out = run(fx.project, fx.home, 'finish', '--status', 'paused');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(runBranches(fx.project), [fx.runBranch]);
 });
 
 // 5.6

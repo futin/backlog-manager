@@ -1,5 +1,6 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 
+import { jiraConfig, type JiraConfig, type JiraFacts } from '../lib/jira-config';
 import { useAnsweredAt } from './useAnsweredAt';
 import { useJira, type JiraState } from './useJira';
 
@@ -27,6 +28,16 @@ export function JiraProvider({ children }: { children: ReactNode }) {
   return <JiraContext.Provider value={value}>{children}</JiraContext.Provider>;
 }
 
-export function useJiraContext(): JiraContextValue {
-  return useContext(JiraContext);
+/**
+ * What a reader gets: `data` without the fields that come out of the settings store, and those fields as `config`, which has to be checked before it can be
+ * read (#916, `lib/jira-config.ts`). `data` is the same object the provider holds, so a caller may still compare it by identity to see a new answer land.
+ */
+export type JiraReading = Omit<JiraContextValue, 'data'> & { data: JiraFacts | null; config: JiraConfig };
+
+/** Worked out here rather than in the provider, so a test that supplies the context's value by hand states `data` alone and cannot state the two apart. */
+export function useJiraContext(): JiraReading {
+  const value = useContext(JiraContext);
+  const { data, error } = value;
+  const config = useMemo(() => jiraConfig(data, error), [data, error]);
+  return useMemo(() => ({ ...value, config }), [value, config]);
 }

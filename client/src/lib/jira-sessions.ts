@@ -248,8 +248,11 @@ export function stripTitle(state: JiraSessionState): string | undefined {
  * What a session's Run reads: the action's own name for a Run ▾ link, the session's name for a detected or hand-made one (`action` is null there). Shared by
  * Detail's live card (its `Run` row), the deck card's crumb, the List's rows and — for a skill option — the List's Run filter (`runOptionLabel`,
  * `lib/jira-list.ts`, #739), so none of them name one session two ways.
+ *
+ * `skills` is `null` while the settings are loading or could not be read (`knownSkills`, #916): the skill may well exist, so a link with no name of its own
+ * reads `a skill` then, and `deleted skill` only on a list that was read and does not hold it.
  */
-export function runLabel(link: JiraLink, skills: readonly { id: string; name: string; group: JiraSkillGroup }[]): string {
+export function runLabel(link: JiraLink, skills: readonly { id: string; name: string; group: JiraSkillGroup }[] | null): string {
   const a = link.action;
   if (a === null) return link.name;
   // A trigger-only review posted the request and nothing else (review-gate-mr-changes spec §5): it must not read as the review itself.
@@ -257,7 +260,8 @@ export function runLabel(link: JiraLink, skills: readonly { id: string; name: st
   if (isJiraBuiltin(a)) return JIRA_BUILTIN_LABELS[a];
   // The name the skill had when the Run spawned wins over today's Settings: it is what ran, and it survives the skill's deletion. A link from before that was
   // kept falls back to the live list, and a skill found in neither reads as deleted — its bare `s_…` id told a person nothing.
-  const skill = link.skillAtSpawn ?? skills.find((k) => k.id === a.skill);
+  const skill = link.skillAtSpawn ?? skills?.find((k) => k.id === a.skill);
+  if (skill === undefined && skills === null) return 'a skill';
   if (skill === undefined) return 'deleted skill';
   // A review skill reads as what it does to an MR.
   return skill.group === 'review' ? `Review the MR · ${skill.name}` : skill.name;

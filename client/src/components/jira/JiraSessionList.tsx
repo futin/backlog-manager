@@ -8,7 +8,8 @@ import { useAction } from '../../hooks/useAction';
 import { useNarrow } from '../../hooks/useNarrow';
 import { useResizableTable } from '../../hooks/useResizableTable';
 import { openDesktopJira } from '../../lib/jira-api';
-import { runChipState } from '../../lib/jira-actions';
+import { runChipState, runStatus } from '../../lib/jira-actions';
+import { knownSkills } from '../../lib/jira-config';
 import { type JiraChildrenIndex } from '../../lib/jira-lanes';
 import {
   LIST_CHIPS,
@@ -103,14 +104,14 @@ export function JiraSessionList({
   /** The empty state's way back to the board. */
   onOpenJiraPage: (p: JiraPage) => void;
 }) {
-  const { data } = useJiraContext();
+  const { data, config } = useJiraContext();
   const { data: payload } = useJiraSessionsContext();
   const { zone } = useTimeZone();
   const [want, setFilters] = useJiraListFilters();
   const handover = useAction();
   const { tableProps, headerProps, handle } = useResizableTable('jira-sessions', SESSION_COLUMN_KEYS);
   const live = data?.live ?? NO_LIVE;
-  const skills = data?.skills ?? [];
+  const skills = knownSkills(config);
   const site = data?.site ?? '';
 
   const board = useMemo(() => new Map(issues.map((i) => [i.key, i])), [issues]);
@@ -341,7 +342,7 @@ function ListRowView({
   onRun: (issue: JiraIssue, action: JiraAction) => void;
   onHandover: (sessionId: string) => void;
 }) {
-  const { data } = useJiraContext();
+  const { data, config } = useJiraContext();
   const { data: payload } = useJiraSessionsContext();
   const phone = useNarrow();
   const { issue, link, starting, state } = row;
@@ -352,11 +353,11 @@ function ListRowView({
   const model = sessionRow?.model ?? link?.model ?? null;
   const effort = sessionRow?.effort ?? link?.effort ?? null;
   const where = link === null ? null : surfaceWord(link, sessionRow);
-  const run = link !== null ? runLabel(link, data?.skills ?? []) : (starting?.name ?? '');
+  const run = link !== null ? runLabel(link, knownSkills(config)) : (starting?.name ?? '');
   const sessionId = link?.sessionId ?? null;
   const buttons = link !== null && sessionId !== null ? openButtons(link, sessionRow, state, { phone, wide: false }) : null;
   // The Run gate, read where the deck's and Detail's are: a Starting reservation or a live Run that is not quiet hides `Run ▾`; a quiet Run or a branch link does not.
-  const canRun = row.ended && data !== null && runChipState(issue, data, payload) !== 'live';
+  const canRun = row.ended && data !== null && runChipState(issue, runStatus(data, config), payload) !== 'live';
   // A Cmd-, Ctrl- or middle-click opens the ticket page instead of Detail (spec §2.3); the row's middle-click passes `rowOpens` as its click does, with no
   // selection to read, so one on `Open`, `Run ▾` or the title button stays that control's — the title button takes its own.
   const open = (e: MouseEvent): void => (onOpenPage !== undefined && wantsPage(e) ? onOpenPage(issue) : onOpenIssue(issue, row.onBoard ? childrenOf : null));

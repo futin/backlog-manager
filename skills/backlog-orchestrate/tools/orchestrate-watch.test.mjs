@@ -135,15 +135,21 @@ test('watch exits 0 the moment a short-lived child dies, with the fixture sessio
 // way — sampled by polling run.json from a SEPARATE process while watch's
 // own blocking loop runs, since watch itself is synchronous end-to-end (see
 // orchestrate.mjs's own sleepSync comment for why that is safe here).
+// The `updatedAt` that `init` wrote is excluded: it is on disk before the watch starts, so counting it let a watch that heartbeats once pass (#924).
+// The budget is wall time (#586), so it is ten intervals long: a late wake on a slow machine still leaves room for a second tick.
 test('watch heartbeats at least twice before its budget elapses, then exits 3 with the child still alive', async (t) => {
   const { home, project } = orchFixture(t);
   seedReadyTask(project, 'task-11', 'Some task');
   assert.equal(run(project, home, 'init', '--project', project).status, 0);
 
+  const file = runFile(home, project);
+  const readUpdatedAt = () => JSON.parse(fs.readFileSync(file, 'utf8')).updatedAt;
+  const initialUpdatedAt = Date.parse(readUpdatedAt());
+
   const child = spawnChild(t, 60_000);
   const watchProc = spawn(
     'node',
-    [SCRIPT, 'watch', 'task-11', '--pid', String(child.pid), '--jsonl', STREAM_NOINIT, '--interval-ms', '100', '--budget-ms', '300'],
+    [SCRIPT, 'watch', 'task-11', '--pid', String(child.pid), '--jsonl', STREAM_NOINIT, '--interval-ms', '100', '--budget-ms', '1000'],
     { cwd: project, env: { ...process.env, BM_ORCH_HOME: home, CLAUDE_CODE_SESSION_ID: TEST_SESSION_ID } }
   );
   t.after(() => {
@@ -154,11 +160,14 @@ test('watch heartbeats at least twice before its budget elapses, then exits 3 wi
     }
   });
 
-  const file = runFile(home, project);
-  const seen = new Set();
+  const heartbeats = new Set();
+  const sample = () => {
+    const updatedAt = readUpdatedAt();
+    if (Date.parse(updatedAt) > initialUpdatedAt) heartbeats.add(updatedAt);
+  };
   const poll = setInterval(() => {
     try {
-      seen.add(JSON.parse(fs.readFileSync(file, 'utf8')).updatedAt);
+      sample();
     } catch {
       // a transient read racing writeRunAtomic's rename — try again next tick
     }
@@ -166,9 +175,12 @@ test('watch heartbeats at least twice before its budget elapses, then exits 3 wi
 
   const [code] = await once(watchProc, 'exit');
   clearInterval(poll);
+  // One last read: a heartbeat written between the last poll and the exit still counts.
+  sample();
 
   assert.equal(code, 3);
-  assert.ok(seen.size >= 2, `expected at least two distinct heartbeats, saw ${seen.size}`);
+  assert.ok(heartbeats.size >= 2, `expected at least two distinct heartbeats from the watch itself, saw ${heartbeats.size}`);
+  assert.deepEqual([child.exitCode, child.signalCode], [null, null], 'the child died before the watch exited');
   child.kill('SIGKILL');
 });
 
@@ -1436,22 +1448,41 @@ test('verify beside a fast-ticking watch on the same item keeps every row it pri
   const { home, project } = orchFixture(t);
   seedReadyTask(project, 'task-9', 'Some task');
   assert.equal(run(project, home, 'init', '--project', project).status, 0);
-  // The watch's budget counts ticks, not wall time (elapsed += interval-ms), so 30 ticks of 20 ms each, every one a locked read-modify-write, overlap the
-  // 800 ms suite without the round outliving the child it watches.
-  const worktree = verifyWorktree(t, ['node -e "setTimeout(() => {}, 800)"', 'node -e "process.exit(0)"']);
+  // The watch's budget is wall time (#586), so it is set far past any round and never ends one: each round kills the watched child once `verify` has returned and
+  // the watch has ticked again, and the watch exits 0 because its child is gone. A tick seen before `verify` starts and another after it returns put
+  // `verify`'s write inside the watch's ticking, so a budget that runs out early fails here instead of quietly passing (#923). The 600 ms command keeps
+  // `verify` going for some thirty tick intervals.
+  const worktree = verifyWorktree(t, ['node -e "setTimeout(() => {}, 600)"', 'node -e "process.exit(0)"']);
+  const readState = () => JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
+  const waitForHeartbeatAfter = async (updatedAt, message) => {
+    const deadline = Date.now() + 5_000;
+    while (Date.parse(readState().updatedAt) <= Date.parse(updatedAt)) {
+      assert.ok(Date.now() < deadline, message);
+      await delay(5);
+    }
+  };
 
   for (let round = 0; round < 4; round++) {
     const child = spawnChild(t, 120_000);
-    const watching = runAsyncEnv(project, home, {}, 'watch', 'task-9', '--pid', String(child.pid), '--jsonl', STREAM_INIT, '--interval-ms', '20', '--budget-ms', '600');
+    const beforeWatch = readState().updatedAt;
+    const watching = runAsyncEnv(project, home, {}, 'watch', 'task-9', '--pid', String(child.pid), '--jsonl', STREAM_INIT, '--interval-ms', '20', '--budget-ms', '30000');
+    await waitForHeartbeatAfter(beforeWatch, `round ${round}: the watch never started ticking`);
     const out = await runAsyncEnv(project, home, {}, 'verify', 'task-9', '--cwd', worktree, '--json');
-    const watched = await watching;
-    child.kill('SIGKILL');
     assert.equal(out.status, 0, out.stderr);
-    assert.equal(watched.status, 3, watched.stderr);
+    await waitForHeartbeatAfter(readState().updatedAt, `round ${round}: no heartbeat after verify returned — the watch was not ticking when verify wrote`);
+
     const printed = JSON.parse(out.stdout);
-    const onDisk = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue.find((q) => q.id === 'task-9').verification;
-    for (const row of printed) assert.ok(onDisk.some((r) => JSON.stringify(r) === JSON.stringify(row)), `round ${round}: a printed row is missing from run.json`);
-    assert.equal(onDisk.length, printed.length * (round + 1), `round ${round}: run.json lost rows`);
+    const assertRowsKept = (when) => {
+      const onDisk = readState().queue.find((q) => q.id === 'task-9').verification;
+      for (const row of printed) assert.ok(onDisk.some((r) => JSON.stringify(r) === JSON.stringify(row)), `round ${round}, ${when}: a printed row is missing from run.json`);
+      assert.equal(onDisk.length, printed.length * (round + 1), `round ${round}, ${when}: run.json lost rows`);
+    };
+    assertRowsKept('while the watch was still ticking');
+    child.kill('SIGKILL');
+    const watched = await watching;
+    assert.equal(watched.status, 0, watched.stderr);
+    // Again once the watch is gone: a stale tick landing late is the loss this case exists for.
+    assertRowsKept('after the watch exited');
   }
   assert.equal(fs.existsSync(runLockFile(home, project)), false);
 });

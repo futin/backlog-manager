@@ -7,6 +7,7 @@ import { useDialogEscape } from '../../hooks/useDialogEscape';
 import { useMountedRef } from '../../hooks/useMountedRef';
 import { EFFORT_OPTIONS, MODEL_OPTIONS } from '../../lib/agents';
 import { skillCommand } from '../../lib/jira-actions';
+import type { JiraFacts } from '../../lib/jira-config';
 import { knownPair, pairLabel } from '../../lib/jira-model-effort';
 import { JIRA_BUILTIN_LABELS, JIRA_SKILL_NAME_MAX_CHARS, JIRA_SKILL_PROMPT_MAX_CHARS } from '../../../../shared/types';
 import type {
@@ -15,8 +16,7 @@ import type {
   JiraSkill,
   JiraSkillGroup,
   JiraSkillOrderWrite,
-  JiraSkillWrite,
-  JiraStatusPayload
+  JiraSkillWrite
 } from '../../../../shared/types';
 import { Chevron } from '../ui/Chevron';
 import { Chip } from '../ui/Chip';
@@ -27,6 +27,7 @@ import { Segmented } from '../ui/Segmented';
 import { Select } from '../ui/Select';
 import { SettingsErrorRow, SettingsGroup } from '../ui/SettingsRow';
 import { postJiraSkillsWrite, type JiraSkillsWriteBodies } from '../../lib/jira-api';
+import { JiraConfigRow } from './JiraConfigRow';
 
 /**
  * The six names the server substitutes into a template (spec §6.4, and §5.4 for the last three, which carry the branch choice made on Run), in the order the
@@ -94,6 +95,9 @@ const BUILT_INS: { id: 'execute' | 'context'; label: string; sub: string; glyph:
   { id: 'context', label: JIRA_BUILTIN_LABELS.context, sub: 'A session, you drive', glyph: 'document' }
 ];
 
+/** The card's subtitle, drawn with its list and with `JiraConfigRow` alike. */
+const SCOPE = "this machine · the prompts a card's Run menu and an MR's Review menu can start a session with";
+
 /**
  * Jira › Setup › Skills (Jira phase 5, spec §6.4; DESIGN.md §8.9.3, and §8.6 for the card language) — the named prompts a Jira card's `Run ▾` or an MR's
  * `Review ▾` can start a session with, beside the built-ins the board always has. It is the Jira settings' `skills` list, written by the server alone
@@ -147,7 +151,7 @@ const BUILT_INS: { id: 'execute' | 'context'; label: string; sub: string; glyph:
  * no row. A landed write reloads even if this page has gone (`reload` is the shell's, which outlives it), for the reason `JiraBoardSheet`'s save does.
  */
 export function JiraSkillsGroup() {
-  const { data, error: unreadable, reload } = useJiraContext();
+  const { data, config, error: unreadable, reload } = useJiraContext();
   const mounted = useMountedRef();
   const [name, setName] = useState('');
   const [prompt, setPrompt] = useState('');
@@ -164,11 +168,19 @@ export function JiraSkillsGroup() {
   // answers rather than when it was sent, so a `useJira` poll that landed mid-POST does not end the hold before the reload the move triggers has answered.
   // A failed read ends the hold only when the status was readable at landing: `useJira` keeps `error` set until a read succeeds, so an error that PREDATES
   // the move is not the reload failing, and letting it through would reopen the race exactly while the status is flaky. `JiraReposGroup`'s #587 shape.
-  const [movedAgainst, setMovedAgainst] = useState<{ data: JiraStatusPayload | null; readable: boolean } | null>(null);
+  const [movedAgainst, setMovedAgainst] = useState<{ data: JiraFacts | null; readable: boolean } | null>(null);
   const latest = useRef({ data, readable: !unreadable });
   latest.current = { data, readable: !unreadable };
 
-  const skills: JiraSkill[] = data?.skills ?? [];
+  // Unread skills are not no skills (#916): the row alone, with no built-in pair, no count and no add row to save over a list nobody can see.
+  if (config.state !== 'ready') {
+    return (
+      <SettingsGroup title="Skills" scope={SCOPE}>
+        <JiraConfigRow config={config} />
+      </SettingsGroup>
+    );
+  }
+  const { skills, builtinModels } = config;
   const limit = skillLimitWhy(name, prompt);
   const ready = name.trim() !== '' && prompt.trim() !== '' && limit === null;
   const order = [...new Set(skills.map((k) => k.id))];
@@ -314,7 +326,7 @@ export function JiraSkillsGroup() {
   /** The `Edit` chip of a built-in row, or its editor in the row's place. */
   function builtinRow(id: JiraBuiltinModelKey, label: string, sub: string, glyph: GlyphName): ReactNode {
     const editKey = `builtin:${id}`;
-    const pair = data?.builtinModels?.[id] ?? {};
+    const pair = builtinModels[id] ?? {};
     if (editing === editKey) {
       return (
         <ModelEffortEditor
@@ -424,7 +436,7 @@ export function JiraSkillsGroup() {
   });
 
   return (
-    <SettingsGroup title="Skills" scope="this machine · the prompts a card's Run menu and an MR's Review menu can start a session with">
+    <SettingsGroup title="Skills" scope={SCOPE}>
       <div className="set-row">
         <Segmented
           skin="pill"
