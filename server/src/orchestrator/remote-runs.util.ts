@@ -10,7 +10,7 @@ import type {
   RunStage,
   RunVerification
 } from '../../../shared/types';
-import { claimsByIssue } from '../tracker/claim';
+import { claimsByIssue, isQueueTotal } from '../tracker/claim';
 import type { ParsedClaim } from '../tracker/claim';
 import type { GithubComment } from '../tracker/github.client';
 import { readMarked } from '../tracker/marker.util';
@@ -26,16 +26,17 @@ import type { WriterLookup } from '../tracker/trust.util';
  *
  * ## Why a run can be rebuilt from its claims at all
  *
- * Every claim a run takes carries the same `run` object (`ClaimRun`, the six
- * run facts, redundantly on purpose) and — through every `heartbeat` — the
+ * Every claim a run takes carries the same `run` object (`ClaimRun`, the run
+ * facts, redundantly on purpose) and — through every `heartbeat` — the
  * item's `state`. Group the repo's claims by `run.runId` and the group IS the
  * run, as far as another machine can know it: one queue item per issue, the
  * run's modes off any member, and `finished` on whichever claim `finish`
  * stamped. Nothing here asks a file, because the file is on the other machine.
  *
  * What it cannot rebuild is the part of the queue the run has not claimed yet:
- * no claim, no comment, nothing to read. The Runs page says so rather than
- * pretending the queue is complete.
+ * no claim, no comment, nothing to read. It can say how MANY there are — every
+ * claim publishes the queue's length (`ClaimRun.queueTotal`) — but not which.
+ * The Runs page says so rather than pretending the queue is complete.
  */
 
 /* =========================================================================
@@ -432,7 +433,7 @@ export function deriveRemoteRuns(input: DeriveRemoteRunsInput): RemoteRun[] {
     newest.sort((a, b) => (ms(a.claim.record.at) ?? 0) - (ms(b.claim.record.at) ?? 0) || a.claim.commentId - b.claim.commentId);
 
     // The run facts off the newest claim in the group — every claim carries all
-    // six, so any would do, and the newest is the one least likely to predate
+    // of them, so any would do, and the newest is the one least likely to predate
     // a mode change (`mergeMode` is the EFFECTIVE mode, which can degrade).
     const lead = all.reduce((a, b) => (b.commentId > a.commentId ? b : a));
     const run = lead.record.run!;
@@ -446,6 +447,18 @@ export function deriveRemoteRuns(input: DeriveRemoteRunsInput): RemoteRun[] {
       if (isString(record.host) && record.host !== '' && commentId > hostOn) {
         host = record.host;
         hostOn = commentId;
+      }
+    }
+
+    // The whole queue's length, off the newest claim that PUBLISHES one, for the reason `host` above is read that way: a driver replaced mid-run by an older
+    // build writes none. Raised to the claims seen, so a hand-edited number can never draw `3 of 2`.
+    let queueTotal: number | null = null;
+    let queueTotalOn = -1;
+    for (const { commentId, record } of all) {
+      const total: unknown = record.run?.queueTotal;
+      if (isQueueTotal(total) && commentId > queueTotalOn) {
+        queueTotal = Math.max(total, newest.length);
+        queueTotalOn = commentId;
       }
     }
 
@@ -493,7 +506,8 @@ export function deriveRemoteRuns(input: DeriveRemoteRunsInput): RemoteRun[] {
       fresh,
       remote: true,
       repo,
-      host
+      host,
+      queueTotal
     });
   }
   // Newest run first, the order every other run list on the page uses.

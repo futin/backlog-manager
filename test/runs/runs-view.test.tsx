@@ -2898,7 +2898,8 @@ describe('RunsView · a remote run (task-48)', () => {
       fresh,
       remote: true,
       repo: 'futin/x',
-      host: null
+      host: null,
+      queueTotal: null
     };
   }
 
@@ -2914,6 +2915,21 @@ describe('RunsView · a remote run (task-48)', () => {
     expect(screen.getByTestId('run-detail-remote-queue')).toHaveTextContent('Items this run has not claimed yet are not visible from here.');
     expect(document.querySelector('[data-testid^="run-controls-"]')).toBeNull();
     expect(mockFetchArchivedRun).not.toHaveBeenCalled();
+  });
+
+  it('U-1b: a running remote run counts over the total it published, and the Items tile agrees', async () => {
+    const remote = { ...remoteRun('running', true), queueTotal: 10 };
+    await renderRunsView([], [], [], [remote]);
+    expect(screen.getByTestId(`runs-row-${remote.runId}`)).toHaveTextContent(`of 10 items`);
+    expect(screen.getByText(/^\d+\/10$/)).toBeInTheDocument();
+  });
+
+  it('U-1c: a remote run with no published total says its count is of claimed items', async () => {
+    const remote = { ...remoteRun('running', true), queueTotal: null };
+    await renderRunsView([], [], [], [remote]);
+    const row = screen.getByTestId(`runs-row-${remote.runId}`);
+    expect(row).toHaveTextContent(`of ${remote.queue.length} claimed`);
+    expect(row).not.toHaveTextContent('items');
   });
 
   it('U-2: a finished remote run is a tagged History row', async () => {

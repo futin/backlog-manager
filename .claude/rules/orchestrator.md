@@ -17,7 +17,8 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   A derived run whose `runId` any local run file carries (current or archived, by name through `archivedRunFiles`) is DROPPED, never merged; `project` is this
   machine's registry path; status is the newest `finished` stamp unless ANOTHER claim heartbeated after it, else `running` — a crashed remote run stays
   crashed. A remote item keeps every verification entry's `cmd` and `ok` but a `tail` on its LAST entry only, every earlier one `''` (`lastTailOnly`, #761).
-  A remote row is read-only: no `RunControls`, no `archive/run` fetch. Why:
+  Its `queue` is only what the run has CLAIMED, so count it over `RemoteRun.queueTotal` (`queueTotalOf`, `client/src/lib/remote-run.ts`), the length its claims
+  publish in `ClaimRun.queueTotal`; `null` is an older driver, drawn `N of M claimed`. A remote row is read-only: no `RunControls`, no `archive/run` fetch. Why:
   [invariants.md](docs/subsystems/invariants.md#remote-runs-ride-beside-runs-never-in-it)
 - **A launch sent to another machine rides in `remoteStarting`, never in `starting`, and blocks only the item or machine it names.**
   `RemoteStartingService` (`server/src/orchestrator/remote-starting.service.ts`) is a SEPARATE memory-only map, never a second kind of entry in

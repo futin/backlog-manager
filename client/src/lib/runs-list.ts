@@ -1,7 +1,7 @@
 import { projectLabel } from './project-label';
 import { inRange } from './run-range';
 import { orchestrateStarting } from './remote-starting';
-import { remoteAsArchive, remoteAsLive } from './remote-run';
+import { queueTotalOf, remoteAsArchive, remoteAsLive } from './remote-run';
 import { dayKey, dayLabel } from './run-stats';
 import { isCompletedStage } from './run-time';
 import type { RunRange } from './run-range';
@@ -326,11 +326,18 @@ export const STATUS_ORDER: readonly OrchestratorRun['status'][] = ['running', 'p
  * `ungroomed` stage chip, same as any other stage — but a reader looking
  * for a "skipped" count to explain the mismatch would not find one, because
  * that is not where this stage surfaces.
+ *
+ * A REMOTE run is the one whose `queue` is not the whole queue, so `total` goes through `queueTotalOf`, the same call `aggregateRuns` makes. `claimedOnly` is
+ * true when that run published no total, and the card then words its count as claimed items instead of passing it off as the queue.
  */
-export function queueCounts(run: { queue: readonly { stage: RunStage }[] }): { completed: number; total: number } {
+export function queueCounts(run: { queue: readonly { stage: RunStage }[]; queueTotal?: number | null }): {
+  completed: number;
+  total: number;
+  claimedOnly: boolean;
+} {
   return {
     completed: run.queue.filter((q) => isCompletedStage(q.stage)).length,
-    total: run.queue.length
+    ...queueTotalOf(run)
   };
 }
 

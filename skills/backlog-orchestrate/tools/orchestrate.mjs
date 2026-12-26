@@ -2431,7 +2431,7 @@ function unvettedGate(item, verdict) {
 //
 // ## What the claim carries
 //
-// `run` — six fields identifying the run, on every claim, redundantly (see
+// `run` — the fields identifying the run, on every claim, redundantly (see
 // `ClaimRun` in shared/types.ts for why redundantly). `state` — the queue
 // item, published so another machine can draw it. Neither is read by anything
 // in this build: `run.runId` is read by the SERVER, to decide a same-run
@@ -2471,9 +2471,11 @@ function claimItemId(itemId) {
   return `#${itemId}`;
 }
 
-// The six run facts every claim carries. `mergeModeEffective` rather than
+// The run facts every claim carries. `mergeModeEffective` rather than
 // `mergeMode`: a reader on another machine wants to know whether this item
 // will be merged, not what was hoped for before a classifier said no.
+// `queueTotal` is the whole queue, claimed or not: an unclaimed item has no
+// comment, so this count is all another machine can know of it.
 function claimRunOf(run) {
   return {
     runId: run.runId,
@@ -2481,7 +2483,8 @@ function claimRunOf(run) {
     mergeMode: run.mergeModeEffective ?? run.mergeMode ?? 'merge',
     questionMode: run.questionMode ?? 'park',
     maxItems: run.maxItems ?? null,
-    base: run.base ?? BASE_REF_DEFAULT
+    base: run.base ?? BASE_REF_DEFAULT,
+    queueTotal: run.queue.length
   };
 }
 
