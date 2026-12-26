@@ -27,6 +27,8 @@ function isTicksPayload(data: unknown): data is TicksPayload {
   if (typeof c.lowRiskAutoMerge !== 'boolean') return false;
   // `null` is "no usage hold" and the card asks `maxUsage !== null`, so an absent one drew the hold as switched on, with no value to show (#885).
   if (c.maxUsage !== null && typeof c.maxUsage !== 'number') return false;
+  // The same for the largest item: `null` is "no limit" and an absent one would draw as a limit with no value.
+  if (c.maxPoints !== null && typeof c.maxPoints !== 'number') return false;
   if (!(c.source === 'default' || c.source === 'file' || c.source === 'unreadable')) return false;
   if (!Array.isArray(p.projects)) return false;
   return p.projects.every(

@@ -32,7 +32,7 @@ const AGENTS_STATUS: AgentsStatus = {
 };
 
 function payload(haltAfter: number, over: Partial<TicksPayload['config']> = {}): TicksPayload {
-  return { config: { haltAfter, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, source: 'file', ...over }, projects: [] };
+  return { config: { haltAfter, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, maxPoints: null, source: 'file', ...over }, projects: [] };
 }
 
 function respond(status: number, body: unknown): Promise<Response> {

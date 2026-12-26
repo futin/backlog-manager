@@ -384,8 +384,8 @@ export interface BacklogItem {
    * (`map-issue.ts`), a files item off its `points:` frontmatter line (`scan.util.ts`), and both show a score wherever they find one, whatever the section.
    *
    * **A number or no key at all**, by `planReview`'s rule and each reader's own spread: absent is "not scored", drawn as `—` and never read as `0`, because an
-   * item nobody has scored is not a small one. Nothing gates on it — no dispatch, tick or orchestrator gate reads it; it is what a person filters the
-   * Orchestrate sheet by.
+   * item nobody has scored is not a small one. No dispatch or orchestrator gate reads it. Two limits a person sets do: the Orchestrate
+   * sheet's points filter, and a tick's `maxPoints` (`TickConfig`), which leaves an item above it, or one nobody has scored, unexecuted.
    */
   points?: Points;
   /**
@@ -3704,6 +3704,12 @@ export const TICK_CAP_LIMITS = {
  */
 export const TICK_USAGE_LIMITS = { min: 1, max: 100, default: 80 } as const;
 
+/**
+ * What the Settings card writes when a person switches the tick's largest item (`maxPoints`) on. Like `TICK_USAGE_LIMITS.default` it is NOT a read fallback:
+ * a file without the key has no limit. Three is the largest score that still means "a few files in one area, nothing unknown".
+ */
+export const TICK_POINTS_DEFAULT: Points = 3;
+
 /** One finished tick, as `state.json`'s `recent` records it. Strings, not unions: the rule must survive a value a future `tick.mjs` writes that this build
  *  has never heard of (an unknown `outcome` neither counts nor stops a streak). */
 export interface TickRecentEntry {
@@ -3727,7 +3733,9 @@ export interface TickLock {
  * and the reason in `error`: the file is never replaced while it is in that state, so the numbers on screen are not settings anyone can act on until a person
  * has fixed the file by hand. `lowRiskAutoMerge` is the one boolean beside them: whether an execute a tick launches in `pr` mode arms auto-merge when the diff
  * classifies as low-risk; absent from the file and in the unreadable state it is `false`, the opt-in default. `maxUsage` is the five-hour usage cap in percent
- * (`TICK_USAGE_LIMITS`), `null` when the cap is off — the file's absence, a non-integer in it, and the unreadable state all read `null`.
+ * (`TICK_USAGE_LIMITS`), `null` when the cap is off — the file's absence, a non-integer in it, and the unreadable state all read `null`. `maxPoints` is the
+ * highest score a tick executes, itself included, and `null` when there is no limit — read by the same absent-means-off rule, except that a whole number between
+ * two scores reads as the lower one, so a hand-edited `4` does not switch the limit off. With a limit set, an item nobody has scored is not executed either.
  */
 export interface TickConfig {
   haltAfter: number;
@@ -3735,16 +3743,17 @@ export interface TickConfig {
   maxPrs: number;
   lowRiskAutoMerge: boolean;
   maxUsage: number | null;
+  maxPoints: Points | null;
   source: 'default' | 'file' | 'unreadable';
   error?: string;
 }
 
 /**
- * The five `TickConfig` keys `POST /api/ticks/config` sets, in the order its 400s check them. One list for both sides (#778): the server's controller walks
- * it to validate a body and the client's Settings card writes a `TickConfigPatch` built from it, so a sixth key is added here once and the compiler then
- * names every place that has to learn it — before this, the client and the server each spelled the five out in their own `Pick`, free to drift apart.
+ * The six `TickConfig` keys `POST /api/ticks/config` sets, in the order its 400s check them. One list for both sides (#778): the server's controller walks
+ * it to validate a body and the client's Settings card writes a `TickConfigPatch` built from it, so a new key is added here once and the compiler then
+ * names every place that has to learn it — before this, the client and the server each spelled them out in their own `Pick`, free to drift apart.
  */
-export const TICK_CONFIG_KEYS = ['haltAfter', 'maxPlans', 'maxPrs', 'lowRiskAutoMerge', 'maxUsage'] as const;
+export const TICK_CONFIG_KEYS = ['haltAfter', 'maxPlans', 'maxPrs', 'lowRiskAutoMerge', 'maxUsage', 'maxPoints'] as const;
 export type TickConfigKey = (typeof TICK_CONFIG_KEYS)[number];
 /** The values the Settings card can set — any non-empty subset of `TICK_CONFIG_KEYS` in one write (an empty one is the route's `400 nothing to set`). */
 export type TickConfigPatch = Partial<Pick<TickConfig, TickConfigKey>>;

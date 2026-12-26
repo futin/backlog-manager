@@ -40,7 +40,7 @@ export function rightShapes(): void {
 
 describe('#778 contract pins', () => {
   it('is checked by the typecheck; at runtime the shared key list still names every tick setting', () => {
-    expect([...TICK_CONFIG_KEYS]).toEqual(['haltAfter', 'maxPlans', 'maxPrs', 'lowRiskAutoMerge', 'maxUsage']);
+    expect([...TICK_CONFIG_KEYS]).toEqual(['haltAfter', 'maxPlans', 'maxPrs', 'lowRiskAutoMerge', 'maxUsage', 'maxPoints']);
     expect(typeof wrongShapes).toBe('function');
     expect(typeof rightShapes).toBe('function');
   });

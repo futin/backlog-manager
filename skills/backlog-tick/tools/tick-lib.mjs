@@ -47,6 +47,12 @@ export function apiBase() {
 // `test/guards/claim-window-twin.test.ts`; a change to one is a change to all three.
 export const CLAIM_STALE_MS = 15 * 60 * 1000;
 
+// --- story points --------------------------------------------------------
+
+// Every value a score can have, ascending. Twin of `POINTS` in shared/types.ts, pinned equal by `test/guards/tick-breaker-twin.test.ts`. `decide` checks
+// `--max-points` against it, and `tick-breaker.mjs` reads `maxPoints` off `tick.json` with it.
+export const POINTS = [1, 2, 3, 5, 8, 13];
+
 // --- the shared tick outcome (#835) ---------------------------------------
 
 // A tick's `state.json` lives on one machine, but a tracker project's queue is shared by every machine that ticks it. So `record … failed` on a tracker project
