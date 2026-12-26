@@ -403,7 +403,7 @@ export interface BacklogItem {
 /**
  * Every value a score can have, ascending: the Fibonacci-like scale Jira story points use, whose gaps widen because a big item is guessed at more roughly than
  * a small one. The one home of the list for the server and the client; the skill tools hold a hand copy (a skill's `tools/` may import nothing from here),
- * pinned by `test/guards/item-reader-twin.test.ts`.
+ * pinned by `test/guards/item-reader-twin.test.ts`, and the tick's own by `test/guards/tick-breaker-twin.test.ts`.
  */
 export const POINTS = [1, 2, 3, 5, 8, 13] as const;
 

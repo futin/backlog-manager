@@ -342,9 +342,9 @@ count as no reading too, because blocking on a missing reading would stop a file
 
 **The largest item a tick executes.** `--max-points S` (one of `1, 2, 3, 5, 8, 13`, anything else a usage error at parse time), else `tick.json`'s `maxPoints`
 (Runs › Settings › Backlog tick), else off, makes the execute step pass over every ready item scored above it and every one with no score, and take the next
-that fits. When nothing fits, the execute half of `idle` reads `no ready bug or task scored <S> or below (<n> held back: <a> over the limit, <u> not scored)`, a
-zero part left out, and it stays `no ready bug or task` when the limit held nothing back. Grooming goes on as without a limit, own-item grooms included. Nothing
-is recorded for a held-back item, and the peek gate must repeat the flag like every other.
+that fits. When nothing fits, the execute half of an `idle` or `groom` reason reads `no ready bug or task scored <S> or below (<n> held back: <a> over the
+limit, <u> not scored)`, a zero part left out, and it stays `no ready bug or task` when the limit held nothing back. Grooming goes on as without a limit,
+own-item grooms included. Nothing is recorded for a held-back item, and the peek gate must repeat the flag like every other.
 
 **A tracker project's index is believed only once the poller has read its repo.** The server's cache is in memory and per repo, so after every restart
 `/api/items` lists no rows for a project until that repo's first sync lands — and an empty list read as it stands is `nothing to do`. So `decide` also reads

@@ -5220,7 +5220,8 @@ person can choose what goes into a run by size, which the queue could not show b
 
 **A score decides something in two places, and both are a limit a person sets.** One is the Orchestrate sheet's `max points`, for one run; the other is the
 tick's largest item (`--max-points`, else `tick.json`'s `maxPoints`, off by default), so that a weaker machine or a smaller plan is given work it can finish.
-Both say what they hold back: the sheet counts the rows it hides, and an idle tick's reason counts the items over the limit and the ones with no score.
+Both say what they hold back: the sheet counts the rows it hides, and a tick that executes nothing for it, idle or grooming,
+counts in its reason the items over the limit and the ones with no score.
 Everything else is the same with and without scores: dispatch, the orchestrator's gate, its order and its `--max` count, and a tick with no limit set. An item
 over the limit still runs from the board. Even a 13, which the scale words as too big for one session, stays executable; the groom says so and suggests a split.
 
