@@ -357,7 +357,7 @@ toward the breaker streak nor resets it.
 **A tracker failure is published on the issue, so every machine skips it (#835).** `state.json` is per machine and a tracker queue is shared, so a failure
 recorded only locally let every other machine's tick run the same failed item again. `record … failed` with a hash also POSTs a `<!-- bm:tick-outcome -->`
 comment (`renderTickOutcome`, `tick-lib.mjs`: the marker, a fenced `{ v: 1, outcome, kind, hash?, reason, host, at }`, a line of prose) through
-`/api/items/comment`; the server's poller keeps that comment's body (`keepsBody`), `parseTickOutcome` reads it under the one trust rule, and `mapIssue` puts the
+`/api/items/comment`; the server's poller keeps that comment's body (`keepsBody`), `parseTickOutcome` reads it (a trusted author, the marker on line 1), and `mapIssue` puts the
 newest one on the row as `tickOutcome: { outcome, kind, hash?, at, host }`. `decide` runs `isSkipped` over it beside the local record — same hash rule, same
 kind rule — and never copies it into `state.json`, so it never reaches the breaker. `forget` posts `forgotten` (no hash, so it skips nothing; the newer comment
 wins) when the row's record is `failed`. The recovery of a killed tick publishes its `killed at timeout` the same way (#886), because the killed session never

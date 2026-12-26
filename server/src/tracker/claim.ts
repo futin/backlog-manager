@@ -2,6 +2,8 @@ import { claimHeartbeatLive, isMergeMode, isQuestionMode } from '../../../shared
 import { CLAIM_FINISHED_STATUSES, CLAIM_MARKER } from '../../../shared/types';
 import type { ClaimFinishedStatus, ClaimRecord } from '../../../shared/types';
 import type { GithubComment } from './github.client';
+import { hasMarkerLine, openingJson, readMarked } from './marker.util';
+import { writerLogins, type WriterLookup } from './trust.util';
 
 /**
  * claim.ts — the readable half of the claim protocol (task-46, spec §6.3).
@@ -60,8 +62,8 @@ export interface ParsedClaim {
  * The comment body for a record: the marker, a fenced JSON block, and one
  * human sentence.
  *
- * The order is deliberate. The marker first, so `parseClaim`'s cheapest check
- * is a substring test that does not have to parse anything. The JSON second,
+ * The order is deliberate. The marker first, because line 1 is the only place
+ * `readMarked` accepts it (#914). The JSON second, nothing but a blank line above it,
  * because it is what this app reads. The sentence last, because it is what a
  * PERSON reads — and putting it last means a claim that grows a field later
  * still ends with the line a human scans for.
@@ -84,11 +86,6 @@ export function renderClaim(record: ClaimRecord): string {
   return `${CLAIM_MARKER}\n\n\`\`\`json\n${JSON.stringify(record, null, 2)}\n\`\`\`\n\n${human}\n`;
 }
 
-/** The fenced JSON block inside a claim body. Non-greedy, so a body that grew a
- *  second fence later still yields the first one — the claim is always written
- *  first by `renderClaim`. */
-const FENCE = /```json\s*\n([\s\S]*?)\n```/;
-
 /**
  * One comment → the claim inside it, or `null`.
  *
@@ -102,10 +99,12 @@ const FENCE = /```json\s*\n([\s\S]*?)\n```/;
  *
  * Since #266 three more things read as "not a claim", because on a public
  * repository ANYONE can comment, not only those with write access: a comment
- * by an outsider (`trustedAuthor` — since #595 that includes a `MEMBER` or
+ * by an outsider (`trustedAssociation` — since #595 that includes a `MEMBER` or
  * `COLLABORATOR` whose write permission `writers` has not confirmed), a record whose fields do not have the shape
  * their writers give them (`wellFormed`) — and a heartbeat from the future is
  * clamped (`CLAIM_HEARTBEAT_SKEW_MS`) rather than believed.
+ *
+ * Since #914 a marker anywhere but line 1 is "not a claim" too: a trusted comment can QUOTE a stranger's record. Both checks are `readMarked`'s.
  *
  * A `v` this build does not know reads as `null` too, deliberately. An old
  * build ignoring a future version's claim is a build that will contest an issue
@@ -113,20 +112,19 @@ const FENCE = /```json\s*\n([\s\S]*?)\n```/;
  * half-reading one would act on fields it does not understand, which is not.
  */
 export function parseClaim(comment: GithubComment, writers: WriterLookup): ClaimRecord | null {
-  const body = comment.body ?? '';
-  if (!body.includes(CLAIM_MARKER)) return null;
-  const fenced = FENCE.exec(body);
-  if (fenced === null) return null;
+  const marked = readMarked(comment, writers, CLAIM_MARKER);
+  if (marked === null) return null;
+  const json = openingJson(marked.rest);
+  if (json === null) return null;
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(fenced[1]);
+    parsed = JSON.parse(json);
   } catch {
     return null;
   }
   if (!isObject(parsed)) return null;
   if (parsed.v !== 1) return null;
-  if (!trustedAuthor(comment, writers)) return null;
   if (!wellFormed(parsed)) return null;
   const record = parsed as unknown as ClaimRecord;
   const ceiling = heartbeatCeiling(comment);
@@ -153,90 +151,25 @@ function heartbeatCeiling(comment: GithubComment): number | null {
 }
 
 /**
- * The authors whose comments can carry a claim (#266): every account a token this app holds can belong to, since writing a claim needs write access.
- *
- * Read off `author_association`, which GitHub sets on every comment, rather than compared with the token's own login: two machines on one repo may hold
- * two people's tokens, and both are legitimate claimants. An absent field is trusted — it means the comment was built here, not received — because every
- * comment the API returns carries one, so the case this check exists for always states its association.
- *
- * `OWNER` is trusted on its say-so. `MEMBER` and `COLLABORATOR` are NOT (#595): on an organisation-owned repo `MEMBER` is any member of the org, whose base
- * permission may be read or none, and `COLLABORATOR` includes outside collaborators granted read or triage — so the association names a relationship, not
- * write access, and a read-only account could post a claim with a `pin` (vetting a stranger's plan), a fresh live claim (blocking every real session), or
- * an attention marker. Those two are trusted only once the server has READ the account's repository permission as write or admin — `writers(login)`,
- * `TrackerPollerService.writer`, filled by `resolveWriters` from `GET /repos/{repo}/collaborators/{login}/permission`.
- */
-const OWNER_ASSOCIATION = 'OWNER';
-
-/** The two associations that say "related to the repository" without saying "may write to it" (#595) — trusted only behind a permission read. */
-const VERIFIED_ASSOCIATIONS: ReadonlySet<string> = new Set(['MEMBER', 'COLLABORATOR']);
-
-/**
- * The verdict a permission read left for one login (#595): `true` write or admin, `false` read, none or not a collaborator, `undefined` not resolved yet.
- * A REQUIRED parameter of every reader of the trust rule, never defaulted, so no caller can quietly keep the association-only rule this replaced.
- */
-export type WriterLookup = (login: string) => boolean | undefined;
-
-/**
- * The one trust rule over an `author_association` (#341), for a comment and an issue alike: absent, `OWNER`, or `MEMBER`/`COLLABORATOR` whose repository
- * permission `writers` answers as write (#595). Absent is trusted for the reason above — every comment and every issue the API returns states one, so only an
- * object built here carries none. `mapIssue` reads it on the issue's author to decide `unvetted`; `trustedAuthor` reads it on a claim comment's, and
- * `parseAttention` (`remote-runs.util.ts`) on an attention comment's. One function, so the three can never disagree about who is inside.
- *
- * FAIL CLOSED: a `MEMBER`/`COLLABORATOR` whose verdict is `false` or not resolved yet (`undefined`), or who carries no login to look up, is untrusted.
- * Fail-open would reopen the hole whenever GitHub is slow to answer the permission read, and the cost of closed is bounded — the poller resolves every such
- * login on its next sync, and `GithubSource.allClaims` resolves before it parses and refuses outright while a claimant stays unresolved (`unresolvedClaimants`), so a real claimant
- * never loses — or silently wins — a race on an unresolved cache.
- */
-export function trustedAssociation(assoc: string | undefined, login: string | null | undefined, writers: WriterLookup): boolean {
-  if (assoc === undefined || assoc === OWNER_ASSOCIATION) return true;
-  if (!VERIFIED_ASSOCIATIONS.has(assoc)) return false;
-  return typeof login === 'string' && login !== '' && writers(login) === true;
-}
-
-/**
- * The logins among `authors` whose trust waits on a permission read (#595): every distinct login whose association is `MEMBER` or `COLLABORATOR`. `OWNER`,
- * absent and outsider associations never cost a request, so a user-owned repo whose comments are all the owner's asks GitHub nothing.
- */
-export function writerLogins(authors: Iterable<{ author_association?: string; user?: { login: string } | null }>): Set<string> {
-  const out = new Set<string>();
-  for (const author of authors) {
-    const login = author.user?.login;
-    if (author.author_association !== undefined && VERIFIED_ASSOCIATIONS.has(author.author_association) && typeof login === 'string' && login !== '') {
-      out.add(login);
-    }
-  }
-  return out;
-}
-
-/**
  * `writerLogins` over the CLAIM comments alone (#595 review): the logins `GithubSource.allClaims` asks about, bypassing the poll's hold-off. Only a claim
  * comment's author can change who holds an issue, so a plain commenter whose read failed is left to the sweep rather than re-asked on every claim operation.
+ * The position half of the marker check alone (#914): the author half is the very question this list exists to get answered.
  */
 export function claimantLogins(comments: Iterable<GithubComment>): Set<string> {
   const claims: GithubComment[] = [];
-  for (const comment of comments) if ((comment.body ?? '').includes(CLAIM_MARKER)) claims.push(comment);
+  for (const comment of comments) if (hasMarkerLine(comment.body, CLAIM_MARKER)) claims.push(comment);
   return writerLogins(claims);
 }
 
 /**
- * The logins whose CLAIM comments on this list cannot be judged yet (#595): a `MEMBER`/`COLLABORATOR` author of a comment carrying `CLAIM_MARKER` whose
+ * The logins whose CLAIM comments on this list cannot be judged yet (#595): a `MEMBER`/`COLLABORATOR` author of a comment with `CLAIM_MARKER` on line 1 whose
  * verdict `writers` does not have. `GithubSource.allClaims` refuses its read while this is non-empty, because the claim protocol cannot fail closed the way
  * every other reader of the trust rule does: dropping a claimant who may in fact write makes their lower-id claim invisible, and two sessions both win.
- * Only claim-shaped comments count — an unresolved commenter who claimed nothing cannot change who holds the issue.
+ * Only claim-shaped comments count — an unresolved commenter who claimed nothing, or who only mentions the marker in a sentence (#914), cannot change who
+ * holds the issue, and must not be able to block every claim on it.
  */
 export function unresolvedClaimants(comments: Iterable<GithubComment>, writers: WriterLookup): string[] {
-  const out = new Set<string>();
-  for (const comment of comments) {
-    if (!(comment.body ?? '').includes(CLAIM_MARKER)) continue;
-    const login = comment.user?.login;
-    if (comment.author_association === undefined || !VERIFIED_ASSOCIATIONS.has(comment.author_association)) continue;
-    if (typeof login === 'string' && login !== '' && writers(login) === undefined) out.add(login);
-  }
-  return [...out];
-}
-
-function trustedAuthor(comment: GithubComment, writers: WriterLookup): boolean {
-  return trustedAssociation(comment.author_association, comment.user?.login, writers);
+  return [...claimantLogins(comments)].filter((login) => writers(login) === undefined);
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);

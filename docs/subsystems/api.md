@@ -111,7 +111,7 @@ refuse a mapped `planReview` item with `this plan awaits review`, always AFTER `
 `ungroomed` with the same sentence. `backlog.mjs plan-review <id> on|off` and the item modal's `Approve plan` are the route's two callers, and `off` is how a person approves.
 
 `unvetted` (#341) is the one rung between those two, and it is no label: `mapIssue` derives `BacklogItem.unvetted` for a bug or task whose issue author is untrusted
-(`trustedAssociation`, `tracker/claim.ts`; #595) and whose body does not hash to the newest well-formed `pin` a parsed claim carries. `unvettedBlock` refuses it with
+(`trustedAssociation`, `tracker/trust.util.ts`; #595) and whose body does not hash to the newest well-formed `pin` a parsed claim carries. `unvettedBlock` refuses it with
 `filed from outside the repo — groom it to vet the plan`, AFTER `inReviewBlock` and BEFORE `planReviewBlock`, and the orchestrator gate turns it `ungroomed` with the same
 sentence. Removing `plan-review` does not lift it; only a `body` write by a session holding a live claim does, because that is what writes the pin
 ([invariants.md](invariants.md#an-outsiders-tracker-issue-is-executable-only-while-its-body-matches-a-pin-a-groom-of-ours-wrote)). The rungs' sentences and the client

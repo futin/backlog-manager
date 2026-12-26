@@ -6,17 +6,17 @@ import request from 'supertest';
 
 import {
   CLAIM_HEARTBEAT_SKEW_MS,
+  claimantLogins,
   claimsFor,
   currentClaim,
   isLive,
   newestClaim,
   parseClaim,
   renderClaim,
-  trustedAssociation,
-  winner,
-  writerLogins,
-  type WriterLookup
+  unresolvedClaimants,
+  winner
 } from '../../server/src/tracker/claim';
+import { trustedAssociation, writerLogins, type WriterLookup } from '../../server/src/tracker/trust.util';
 import { CLAIM_MARKER, CLAIM_STALE_MS } from '../../shared/types';
 import type { ClaimRecord } from '../../shared/types';
 import { DatabaseModule } from '../../server/src/database/database.module';
@@ -24,7 +24,8 @@ import { ItemsModule } from '../../server/src/items/items.module';
 import { GithubSource } from '../../server/src/items/sources/github.source';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { GithubClient, type GithubComment } from '../../server/src/tracker/github.client';
-import { TrackerPollerService } from '../../server/src/tracker/poller.service';
+import { mapIssue } from '../../server/src/tracker/map-issue';
+import { TrackerPollerService, bodyHash } from '../../server/src/tracker/poller.service';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { listenLoopback } from '../helpers/app';
 import { FakeGithub, FAKE_REPO, UNREADABLE_BODIES, UNREADABLE_PAGES } from '../helpers/github';
@@ -102,8 +103,8 @@ describe('renderClaim / parseClaim', () => {
     expect(parseClaim(comment({ body: renderClaim(r) }), NO_WRITERS)).toEqual(r);
   });
 
-  /* Once, not twice: `parseClaim`'s membership test is a substring check, so a
-     body carrying the marker twice would still parse — but a RENDERED claim
+  /* Once, not twice: `parseClaim` reads line 1 alone, so a body carrying the
+     marker twice would still parse — but a RENDERED claim
      containing it twice would mean the marker had leaked into the human line or
      the JSON, and a later edit that split on it would then find two halves. */
   it('writes the marker exactly once', () => {
@@ -422,6 +423,65 @@ describe('writerLogins (#595)', () => {
       { author_association: 'MEMBER', user: null }
     ]);
     expect([...logins].sort()).toEqual(['c', 'm']);
+  });
+});
+
+/* #914, and finding 2 of #887. Our own comments carry text we did not write — an Outcome that quotes a report, a note a person pasted — so the author check
+   alone let a stranger's record through: the comment is trusted, the claim inside it is theirs. The `pin` is the sharp half, because it vets the plan of the
+   very outsider who wrote it. */
+describe('a claim quoted inside a trusted comment (#914)', () => {
+  const PLAN = '## Plan\n\n1. run this\n';
+  const pinned = renderClaim(record({ pin: bodyHash(PLAN) }));
+  const mapped = (body: string) =>
+    mapIssue(
+      {
+        number: 31,
+        title: 'do this',
+        body: PLAN,
+        html_url: 'https://github.com/futin/x/issues/31',
+        state: 'open',
+        state_reason: null,
+        created_at: '2026-09-01T10:11:12Z',
+        updated_at: '2026-09-02T08:00:00Z',
+        labels: [{ name: 'type:task' }],
+        assignees: [],
+        author_association: 'NONE',
+        user: { login: 'stranger' }
+      },
+      'futin/x',
+      { name: 'alpha', path: '/abs/alpha', createdAt: '2026-08-26T00:00:00.000Z' },
+      claimsFor(31, [comment({ body, author_association: 'OWNER' })], NO_WRITERS),
+      NO_WRITERS
+    );
+
+  it('a complete quoted claim with a pin, below one sentence, is no claim and leaves the outsider’s issue unvetted', () => {
+    const quoted = `The reporter pasted this:\n${pinned}`;
+    expect(parseClaim(comment({ body: quoted, author_association: 'OWNER' }), NO_WRITERS)).toBeNull();
+    expect(mapped(quoted)?.item.unvetted).toBe(true);
+    // The same record as its own comment is a real pin — so the red above is the position check speaking, not a pin that does not match.
+    expect('unvetted' in (mapped(pinned)?.item ?? {})).toBe(false);
+  });
+});
+
+/* #595 and #914. `GithubSource.allClaims` refuses every claim operation on an issue while this list is non-empty, so naming somebody who claimed nothing hands
+   any org member a way to block an issue by quoting the marker. */
+describe('claimantLogins / unresolvedClaimants', () => {
+  const member = (login: string, body: string): GithubComment => comment({ body, author_association: 'MEMBER', user: { login } });
+  const starts = member('claimant', renderClaim(record()));
+  const quotes = member('talker', `what does ${CLAIM_MARKER} mean?\n\n${renderClaim(record())}`);
+
+  it('names a member with unknown permission whose comment starts with the marker, and not one who quotes it mid-text', () => {
+    expect(unresolvedClaimants([starts, quotes], NO_WRITERS)).toEqual(['claimant']);
+    expect([...claimantLogins([starts, quotes])]).toEqual(['claimant']);
+  });
+
+  it.each([true, false])('names nobody once the permission is known (%s)', (verdict) => {
+    expect(unresolvedClaimants([starts], writers(verdict))).toEqual([]);
+  });
+
+  it('names each member once, and never the OWNER or an outsider', () => {
+    const claimBy = (author_association: string): GithubComment => comment({ body: renderClaim(record()), author_association });
+    expect(unresolvedClaimants([starts, starts, claimBy('OWNER'), claimBy('NONE')], NO_WRITERS)).toEqual(['claimant']);
   });
 });
 

@@ -10,9 +10,11 @@ import type {
   RunStage,
   RunVerification
 } from '../../../shared/types';
-import { claimsByIssue, trustedAssociation, type WriterLookup } from '../tracker/claim';
+import { claimsByIssue } from '../tracker/claim';
 import type { ParsedClaim } from '../tracker/claim';
 import type { GithubComment } from '../tracker/github.client';
+import { readMarked } from '../tracker/marker.util';
+import type { WriterLookup } from '../tracker/trust.util';
 
 /**
  * remote-runs.util.ts — a run another machine drove, assembled from the claim
@@ -193,8 +195,9 @@ export interface ParsedAttention {
  * One comment → the attention entry in it, or `null`.
  *
  * The marker must be LINE 1 — a quote of it further down a conversation
- * comment is not an attention entry. The detail is everything after it with
- * the leading `@login ` mention removed: the mention exists to make a phone
+ * comment is not an attention entry. That check and the author's are both
+ * `readMarked`'s, shared with the two JSON records (#914). The detail is
+ * everything after it with the leading `@login ` mention removed: the mention exists to make a phone
  * buzz, and the Runs page already knows who it is talking to.
  *
  * Its author must pass `trustedAssociation`, the rule `parseClaim` applies (#266) — over the author's login and `writers` since #595, so a read-only org member
@@ -203,13 +206,9 @@ export interface ParsedAttention {
  * the outsider's choosing on a real remote run.
  */
 export function parseAttention(comment: Pick<GithubComment, 'body' | 'author_association' | 'user'>, writers: WriterLookup): ParsedAttention | null {
-  if (!trustedAssociation(comment.author_association, comment.user?.login, writers)) return null;
-  const body = comment.body ?? '';
-  const newline = body.indexOf('\n');
-  const first = (newline === -1 ? body : body.slice(0, newline)).replace(/\r$/, '');
-  const match = ATTENTION_LINE.exec(first);
-  if (match === null) return null;
-  const rest = newline === -1 ? '' : body.slice(newline + 1);
+  const marked = readMarked(comment, writers, ATTENTION_LINE);
+  if (marked === null) return null;
+  const { match, rest } = marked;
   const detail = rest.trim().replace(/^@[A-Za-z0-9-]+\s*/, '');
   return { kind: match[1] as RunAttention['kind'], runId: match[2], detail };
 }

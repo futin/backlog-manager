@@ -3,13 +3,14 @@ import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type { OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 
-import { claimsByIssue, writerLogins, type WriterLookup } from './claim';
+import { claimsByIssue } from './claim';
 import { GithubClient, isRepo, type GithubComment, type GithubIssue, type GithubResponse } from './github.client';
 import { IN_REVIEW_LABEL, TRACKER_LABELS, TRACKER_LABEL_NAMES } from './labels';
 import { intervalFor } from './sync-config.util';
 import { TrackerSyncRepository } from './tracker-sync.repository';
 import { DatabaseUnavailableError } from '../database/database-unavailable.error';
 import { githubToken } from './token.util';
+import { writerLogins, type WriterLookup } from './trust.util';
 import { TRACKER_SOURCE_KINDS, resolveSource } from '../items/sources/resolve.util';
 import { RegistryService } from '../registry/registry.service';
 import type { SourceSummary } from '../items/sources/source';
@@ -175,13 +176,15 @@ export function sinceFor(mark: string | null): string | null {
 }
 
 /**
- * Whether a comment's body is worth holding in the cache (#712): a claim (`CLAIM_MARKER`, the test `claimsFor` and `parseClaim` apply), an attention
- * entry (`ATTENTION_PREFIX`, the start of the line `parseAttention` matches) or a published tick outcome (`TICK_OUTCOME_MARKER`, the test
- * `parseTickOutcome` applies — #835). Those are the only three readers of a cached comment's body — the claim protocol, the Runs page's remote runs and
- * every machine's `tick.mjs decide`, which reads the outcome off the item row — and every other comment on a busy tracker repo is a conversation nobody here
- * reads, kept whole for the life of the process. Blanking a tick outcome's body would silently put an item another machine already failed back on this
- * machine's queue, which is the very defect the record exists to prevent. Deliberately looser than either parser (anywhere in the body, any kind, any author): a body kept that need not be costs a few KB, while a body
- * dropped that a parser wanted would silently unclaim an item or hide a parked run.
+ * Whether a comment's body is worth holding in the cache (#712): a claim (`CLAIM_MARKER`, read by `parseClaim`), an attention entry (`ATTENTION_PREFIX`, the
+ * start of the line `parseAttention` matches) or a published tick outcome (`TICK_OUTCOME_MARKER`, read by `parseTickOutcome` — #835). Those are the only three
+ * readers of a cached comment's body — the claim protocol, the Runs page's remote runs and every machine's `tick.mjs decide`, which reads the outcome off the
+ * item row — and every other comment on a busy tracker repo is a conversation nobody here reads, kept whole for the life of the process. Blanking a tick
+ * outcome's body would silently put an item another machine already failed back on this machine's queue, which is the very defect the record exists to prevent.
+ *
+ * A plain `includes` ON PURPOSE, and the one marker test outside `marker.util.ts` (#914): this decides what the cache KEEPS, never what a comment MEANS. The
+ * parsers want the marker on line 1 and a trusted author; this wants neither, because it may keep too many bodies and must never keep too few — a body kept
+ * that need not be costs a few KB, while a body dropped that a parser wanted would silently unclaim an item or hide a parked run.
  */
 export function keepsBody(body: string | null | undefined): boolean {
   const text = body ?? '';

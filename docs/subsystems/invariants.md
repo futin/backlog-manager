@@ -5159,6 +5159,34 @@ issue. A mapper that expired claims on its own would show an item as free while 
 newest claim whether or not it is released — only a `lost` one is skipped (#807) — because they are the item's running totals rather than a fact about who
 holds it.
 
+## A `bm:` comment marker counts only on line 1 of a repo writer's comment
+
+#914, and finding 2 of #887. A claim, a tick outcome and an attention entry are all ordinary issue comments, told apart by an HTML marker. **The author check
+alone is not enough, because our own comments carry text we did not write.** An execute session's Outcome quotes the report it worked from, a person pastes a
+stranger's comment into a note, and `POST /api/items/comment` and the closing comment of `/api/items/state` post that text as it stands, under the server's own
+account. With the marker accepted anywhere in the body, a complete `bm:claim` record quoted under one sentence was therefore a valid claim by a trusted
+author: it could hold an issue nobody was working, and with a `pin` in it, vet the very plan its outsider author wrote — the hole the next section closes,
+opened again from the side. A quoted tick outcome could take an item off every machine's queue the same way.
+
+**Why line 1, and strictly.** Every writer of ours puts the marker there, so the strict rule drops no comment this app wrote, and any looser one ("the first
+non-blank line", "at the start of a line") is a wider target for quoted text with nothing gained. The one allowance is a trailing `\r`: a person editing the
+comment in GitHub's web form saves CRLF line endings, and their edit must not end a claim. The JSON block has to open the text under the marker for the same
+reason — a sentence between the two is something no writer of ours produces.
+
+**Why one reader rather than three correct parsers.** `parseAttention` had the position check from the start; `parseClaim` and `parseTickOutcome`, written
+before and after it, did not, and nothing failed. A rule that every new parser has to remember is a rule the next one forgets, so the parsers now ask
+`readMarked`, and a source guard fails on a file that tests a marker by hand. The guard reads source because behaviour cannot do this job: the next marker's
+parser would arrive with its own green tests.
+
+**Why `unresolvedClaimants` uses the position check alone.** It exists to say whose permission still has to be read, so the author half is its question, not its
+input. But it refuses every claim operation on the issue while it names anybody, so counting a marker anywhere in the text let one org member whose permission
+could not be read block an issue by mentioning the marker in a sentence.
+
+**Why the two free-text routes refuse rather than escape.** Text with a claim marker on line 1 would be a claim that never ran the protocol: no settle, no
+union, no loser deleting its own. `comment` refuses only that one, because `tick.mjs` and `orchestrate.mjs attention` post their own records through it;
+`state` refuses every marker, known to this build or not, because an Outcome is never a record. Rewriting the text instead would post something its author did
+not write.
+
 ## An outsider's tracker issue is executable only while its body matches a pin a groom of ours wrote
 
 #341, from the 2026-10-24 audit (one new security Important, two still open from the one before) — #266's pieces 3 and 4, the half #362 left for a design
@@ -5173,9 +5201,9 @@ body a groom approved, so an issue's author could rewrite the plan after a perso
 (`OWNER`, or — since #595 — a `MEMBER`/`COLLABORATOR` GitHub confirms can write) therefore means every possible editor of that body is trusted, and the only
 issues that need a vetting record are the ones an outsider filed. Gating every issue instead was weighed and rejected: it would have locked every
 already-groomed item on every tracker board until somebody re-groomed it, to close a hole that only exists for one kind of author. The trust rule is ONE
-function, `trustedAssociation`, shared with `trustedAuthor` — the claim-comment check #362 added — and with `parseAttention`, which drops an outsider's
-imitation of a `bm:attention` comment (#266), so "who is inside the repo" cannot mean one thing for a comment and another for an issue. Absent is trusted there
-for the same reason: every issue and comment the API returns states an association, so only an object built in a test lacks one.
+function, `trustedAssociation`, shared with `readMarked`, which drops an outsider's imitation of any `bm:` comment — a claim (#362), a
+`bm:attention` entry (#266), a tick outcome (#835) — so "who is inside the repo" cannot mean one thing for a comment and another for an issue. Absent is
+trusted there for the same reason: every issue and comment the API returns states an association, so only an object built in a test lacks one.
 
 **Why `MEMBER` and `COLLABORATOR` need a write check (#595).** The paragraph above rested on "a trusted author is somebody who can edit the body", and #341
 shipped the trust set as `OWNER`/`MEMBER`/`COLLABORATOR` on that premise. It does not hold for those two: `MEMBER` means the author belongs to the
