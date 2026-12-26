@@ -3228,6 +3228,13 @@ test('backlog-groom omits the plan-review mark only on --own-item, and backlog-t
   assert.ok(!tick.includes('marked plan-review'), 'backlog-tick/SKILL.md still claims every groom is marked plan-review')
 })
 
+// The session passes on only the flags this sentence names, so a flag `decide` knows and the sentence does not is one a schedule sets and the tick then drops.
+test('backlog-tick passes --max-points through to decide', () => {
+  const tick = flat(TICK_SKILL_MD)
+  const passed = tick.slice(tick.indexOf("Pass the trigger's flags through unchanged"), tick.indexOf('and none it did not carry'))
+  assert.ok(passed.includes('`--max-points S`'), `backlog-tick/SKILL.md does not pass --max-points through: ${passed}`)
+})
+
 test('backlog-capture gives a task the ## Verify slot after ## Done when, and a bug none', () => {
   const text = flat(VERIFY_CAPTURE_MD)
   assert.ok(

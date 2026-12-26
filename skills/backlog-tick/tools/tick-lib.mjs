@@ -53,6 +53,12 @@ export const CLAIM_STALE_MS = 15 * 60 * 1000;
 // `--max-points` against it, and `tick-breaker.mjs` reads `maxPoints` off `tick.json` with it.
 export const POINTS = [1, 2, 3, 5, 8, 13];
 
+// A score as a frontmatter line spells it, as the API sends it or as a person types it after `--max-points`, and `null` for anything off the scale. Compared as
+// text, so `05` and `5.0` are not scores. Twin of `pointsOrNull` in orchestrate.mjs; `test/guards/item-reader-twin.test.ts` runs both over one table.
+export function pointsOf(raw) {
+  return POINTS.find((p) => String(p) === String(raw)) ?? null;
+}
+
 // --- the shared tick outcome (#835) ---------------------------------------
 
 // A tick's `state.json` lives on one machine, but a tracker project's queue is shared by every machine that ticks it. So `record … failed` on a tracker project

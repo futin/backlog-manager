@@ -1911,18 +1911,203 @@ test('caps: status reports the machine caps and where they came from', async (t)
   const fx = project(t);
   let s = await tick(fx, ['status', '--json']);
   assert.equal(s.status, 0, s.stderr);
-  assert.deepEqual(s.v.caps, { maxPlans: 3, maxPrs: 2, source: 'default' });
-  assert.match((await tick(fx, ['status'])).stdout, /^caps: plans 3, PRs 2 \(default\)$/m);
+  assert.deepEqual(s.v.caps, { maxPlans: 3, maxPrs: 2, maxPoints: null, source: 'default' });
+  assert.match((await tick(fx, ['status'])).stdout, /^caps: plans 3, PRs 2, points any \(default\)$/m);
 
   writeTickFile(fx, { maxPlans: 5, maxPrs: 4 });
   s = await tick(fx, ['status', '--json']);
-  assert.deepEqual(s.v.caps, { maxPlans: 5, maxPrs: 4, source: 'file' });
-  assert.match((await tick(fx, ['status'])).stdout, /^caps: plans 5, PRs 4 \(tick\.json\)$/m);
+  assert.deepEqual(s.v.caps, { maxPlans: 5, maxPrs: 4, maxPoints: null, source: 'file' });
+  assert.match((await tick(fx, ['status'])).stdout, /^caps: plans 5, PRs 4, points any \(tick\.json\)$/m);
+
+  writeTickFile(fx, { maxPoints: 3 });
+  s = await tick(fx, ['status', '--json']);
+  assert.deepEqual(s.v.caps, { maxPlans: 3, maxPrs: 2, maxPoints: 3, source: 'file' });
+  assert.match((await tick(fx, ['status'])).stdout, /^caps: plans 3, PRs 2, points up to 3 \(tick\.json\)$/m);
 
   writeTickFile(fx, 'nope');
   s = await tick(fx, ['status', '--json']);
   assert.equal(s.status, 0);
-  assert.deepEqual(s.v.caps, { maxPlans: 3, maxPrs: 2, source: 'unreadable' });
+  assert.deepEqual(s.v.caps, { maxPlans: 3, maxPrs: 2, maxPoints: null, source: 'unreadable' });
+  assert.match((await tick(fx, ['status'])).stdout, /^caps: plans 3, PRs 2, points any \(unreadable\)$/m);
+});
+
+// --- the largest item (`--max-points`, `maxPoints`) -----------------------
+
+const HELD = (max, held) => `no ready bug or task scored ${max} or below (${held})`;
+const NO_GROOM = 'no ungroomed bug or refactor';
+/** Three ready files items: one over a limit of 3, one nobody scored, one exactly at 3. */
+function scoredFiles(t) {
+  const fx = project(t);
+  item(fx, 'bug-1', BUG_READY, { points: 8 });
+  item(fx, 'bug-2', BUG_READY);
+  item(fx, 'task-3', TASK_READY, { points: 3 });
+  commitAll(fx.root);
+  return fx;
+}
+/** Routes that also list every body the tool asked for, so a case can prove a held item cost no request. */
+function countedRoutes(fx, items) {
+  const asked = [];
+  const routes = trackerRoutes(fx, items);
+  const body = routes['/api/items/body'];
+  routes['/api/items/body'] = (url) => {
+    asked.push(url.searchParams.get('path'));
+    return body(url);
+  };
+  return { routes, asked };
+}
+
+test('max points, files: the item at the limit executes, past one over it and one nobody scored', async (t) => {
+  const fx = scoredFiles(t);
+  const v = await decide(fx, ['--dry-run', '--max-points', '3']);
+  assert.equal(v.verdict, 'execute');
+  assert.equal(v.id, 'task-3');
+});
+
+test('max points, files: with nothing that fits, idle counts what it held back and why', async (t) => {
+  const fx = scoredFiles(t);
+  const v = await decide(fx, ['--dry-run', '--max-points', '2']);
+  assert.equal(v.verdict, 'idle');
+  assert.equal(v.reason, `nothing to do: ${HELD(2, '3 held back: 2 over the limit, 1 not scored')}; ${NO_GROOM}`);
+  // the board reads `caps` by shape, so the limit stays out of it
+  assert.deepEqual(v.caps, { openPrs: 0, maxPrs: 2, planReview: 0, maxPlans: 3 });
+});
+
+test('max points: a part of the held-back count that is zero is left out', async (t) => {
+  const over = project(t);
+  item(over, 'bug-1', BUG_READY, { points: 5 });
+  commitAll(over.root);
+  assert.equal((await decide(over, ['--dry-run', '--max-points', '3'])).reason, `nothing to do: ${HELD(3, '1 held back: 1 over the limit')}; ${NO_GROOM}`);
+  const none = project(t);
+  item(none, 'bug-1', BUG_READY);
+  commitAll(none.root);
+  assert.equal((await decide(none, ['--dry-run', '--max-points', '3'])).reason, `nothing to do: ${HELD(3, '1 held back: 1 not scored')}; ${NO_GROOM}`);
+});
+
+test('max points, tracker: the row\'s own score decides, before any body is asked for', async (t) => {
+  const fx = project(t, { tracker: true });
+  // `#2` has no `points` key at all, as a row from an older server does not
+  const items = [apiItem(fx, 1, { points: 5 }), apiItem(fx, 2), apiItem(fx, 3, { points: 3 })];
+  const fits = countedRoutes(fx, items);
+  const v = await withApi(fits.routes, (port) => decide(fx, ['--dry-run', '--max-points', '3'], { port }));
+  assert.equal(v.verdict, 'execute');
+  assert.equal(v.id, '#3');
+  assert.deepEqual(fits.asked, ['gh:futin/x#3']);
+  const held = countedRoutes(fx, items);
+  const idle = await withApi(held.routes, (port) => decide(fx, ['--dry-run', '--max-points', '2'], { port }));
+  assert.equal(idle.verdict, 'idle');
+  assert.equal(idle.reason, `nothing to do: ${HELD(2, '3 held back: 2 over the limit, 1 not scored')}; ${NO_GROOM}`);
+  assert.deepEqual(held.asked, []);
+});
+
+test('max points: no limit executes a 13 and an unscored item; a limit of 13 still wants a score', async (t) => {
+  const big = project(t);
+  item(big, 'bug-1', BUG_READY, { points: 13 });
+  commitAll(big.root);
+  assert.equal((await decide(big, ['--dry-run'])).id, 'bug-1');
+  assert.equal((await decide(big, ['--dry-run', '--max-points', '13'])).id, 'bug-1');
+  const unscored = project(t);
+  item(unscored, 'bug-1', BUG_READY);
+  commitAll(unscored.root);
+  assert.equal((await decide(unscored, ['--dry-run'])).id, 'bug-1');
+  assert.equal((await decide(unscored, ['--dry-run', '--max-points', '13'])).verdict, 'idle');
+});
+
+test('max points: tick.json is the limit when the job names none, and the flag beats it both ways', async (t) => {
+  const fx = project(t);
+  item(fx, 'bug-1', BUG_READY, { points: 8 });
+  commitAll(fx.root);
+  writeTickFile(fx, { maxPoints: 3 });
+  assert.equal((await decide(fx, ['--dry-run'])).reason, `nothing to do: ${HELD(3, '1 held back: 1 over the limit')}; ${NO_GROOM}`);
+  assert.equal((await decide(fx, ['--dry-run', '--max-points', '8'])).id, 'bug-1');
+  writeTickFile(fx, { maxPoints: 8 });
+  assert.equal((await decide(fx, ['--dry-run'])).id, 'bug-1');
+  assert.equal((await decide(fx, ['--dry-run', '--max-points', '3'])).verdict, 'idle');
+});
+
+test('max points, files: a score that is only on disk is not a score yet', async (t) => {
+  const fx = project(t);
+  item(fx, 'bug-1', BUG_READY);
+  commitAll(fx.root);
+  item(fx, 'bug-1', BUG_READY, { points: 2 });
+  assert.equal((await decide(fx, ['--dry-run', '--max-points', '3'])).reason, `nothing to do: ${HELD(3, '1 held back: 1 not scored')}; ${NO_GROOM}`);
+  commitAll(fx.root);
+  assert.equal((await decide(fx, ['--dry-run', '--max-points', '3'])).id, 'bug-1');
+});
+
+test('max points: a runner-fix over the limit does not jump it', async (t) => {
+  const fx = project(t);
+  item(fx, 'bug-1', BUG_READY, { points: 8, 'runner-fix': 'true' });
+  item(fx, 'task-2', TASK_READY, { points: 2 });
+  commitAll(fx.root);
+  assert.equal((await decide(fx, ['--dry-run'])).id, 'bug-1');
+  assert.equal((await decide(fx, ['--dry-run', '--max-points', '3'])).id, 'task-2');
+});
+
+test('max points: an item over the limit is counted whether or not it has a failure record', async (t) => {
+  const fx = project(t);
+  item(fx, 'bug-1', BUG_READY, { points: 8 });
+  commitAll(fx.root);
+  assert.equal((await decide(fx)).id, 'bug-1');
+  assert.equal((await tick(fx, ['record', 'bug-1', 'failed', '--kind', 'execute', '--reason', 'tests red'])).status, 0);
+  assert.equal((await decide(fx, ['--dry-run'])).reason, `nothing to do: no ready bug or task; ${NO_GROOM}`);
+  assert.equal((await decide(fx, ['--dry-run', '--max-points', '3'])).reason, `nothing to do: ${HELD(3, '1 held back: 1 over the limit')}; ${NO_GROOM}`);
+});
+
+test('max points: an item something else already holds is not counted as held back', async (t) => {
+  const fx = project(t);
+  item(fx, 'bug-1', BUG_READY, { points: 8, 'plan-review': 'true' });
+  item(fx, 'bug-2', BUG_READY, { points: 8 });
+  commitAll(fx.root);
+  git(fx.root, 'branch', 'execute/bug-2');
+  assert.equal((await decide(fx, ['--dry-run', '--max-points', '3'])).reason, `nothing to do: no ready bug or task; ${NO_GROOM}`);
+  const tr = project(t, { tracker: true });
+  const rows = [apiItem(tr, 1, { points: 8, inReview: true }), apiItem(tr, 2, { points: 8, unvetted: true })];
+  assert.equal((await decideTracker(tr, rows, ['--dry-run', '--max-points', '3'])).reason, `nothing to do: no ready bug or task; ${NO_GROOM}`);
+});
+
+test('max points: grooming is not limited, and the groom says what execute held back', async (t) => {
+  const fx = project(t);
+  item(fx, 'bug-1', BUG_READY, { points: 8 });
+  item(fx, 'bug-2', BUG_RAW, { points: 13 });
+  commitAll(fx.root);
+  const v = await decide(fx, ['--dry-run', '--max-points', '3']);
+  assert.equal(v.verdict, 'groom');
+  assert.equal(v.id, 'bug-2');
+  assert.equal(v.reason, `groom bug-2 (execute: ${HELD(3, '1 held back: 1 over the limit')})`);
+  // an own item too: the limit is not the PR cap, which is what holds own-item grooms
+  const tr = project(t, { tracker: true });
+  const own = await decideTracker(tr, [apiItem(tr, 1, { points: 8 }), OWN_BUG(tr)], ['--dry-run', '--max-points', '3']);
+  assert.equal(own.verdict, 'groom');
+  assert.equal(own.id, '#4');
+  assert.equal(own.args, '#4, plan the fix --own-item [backlog-tick]');
+});
+
+test('max points: a peek with only oversized items exits 10 with the same reason, and touches nothing', async (t) => {
+  const fx = project(t);
+  item(fx, 'bug-1', BUG_READY, { points: 8 });
+  commitAll(fx.root);
+  fs.mkdirSync(fx.lockDir, { recursive: true });
+  const stateFile = path.join(fx.lockDir, 'state.json');
+  fs.writeFileSync(stateFile, JSON.stringify({ items: {}, recent: [] }));
+  const before = fs.readFileSync(stateFile, 'utf8');
+  const r = await peek(fx, ['--max-points', '3']);
+  assert.equal(r.status, 10);
+  assert.equal(r.v.reason, `nothing to do: ${HELD(3, '1 held back: 1 over the limit')}; ${NO_GROOM}`);
+  assert.equal(fs.existsSync(fx.lockFile), false);
+  assert.equal(fs.readFileSync(stateFile, 'utf8'), before);
+});
+
+test('max points: --max-points must be one of the scores, at parse time, peek included', async (t) => {
+  const fx = project(t);
+  for (const extra of [[], ['--peek']]) {
+    for (const bad of [['0'], ['4'], ['21'], ['2.5'], ['x'], ['05'], [''], []]) {
+      const r = await tick(fx, ['decide', ...extra, '--max-points', ...bad]);
+      assert.equal(r.status, 1, `${JSON.stringify(bad)} → ${r.status}`);
+      const got = bad.length === 0 ? 'nothing' : JSON.stringify(bad[0]);
+      assert.ok(r.stderr.includes(`--max-points needs one of 1, 2, 3, 5, 8, 13, got ${got}`), r.stderr);
+      assert.equal(r.stdout, '');
+    }
+  }
 });
 
 // --- decide --peek -------------------------------------------------------
