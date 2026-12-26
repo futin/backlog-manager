@@ -44,6 +44,93 @@ import {
 const SKILL_MD = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'SKILL.md');
 const SKILLS_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
+// --- fenced blocks, read one way by every guard below (#926) ---------------
+
+// The lines INSIDE the fenced code blocks of `text`, as `{ line, text }`: 1-based line number, text untouched. Fence lines themselves are never returned.
+// One helper because a hand-rolled `startsWith` toggle was written out per guard and two of them forgot to trim: a block nested in a list item is indented, so
+// its fence is not at column 0 and 66 blocks under skills/ were scanned by nothing while both guards stayed green.
+//
+// The rules are Markdown's own. A fence opens on a line whose first non-blank characters are three or more backticks or tildes, and closes on a line of the
+// SAME character, at least as long, with nothing after it — so a ``` line inside a ```` block, or inside a ~~~ one, is content. A backtick opener with another
+// backtick later on its line is an inline code span that happens to start the line, not a fence. An unclosed fence runs to the end of the file: for a guard,
+// reading too much is a false alarm somebody sees, and reading too little is silence.
+function fencedLines(text) {
+  const out = [];
+  let open = null;
+  text.split('\n').forEach((raw, i) => {
+    const [, marker, rest] = /^\s*(`{3,}|~{3,})(.*)$/.exec(raw) ?? [];
+    if (open === null) {
+      if (marker && !(marker[0] === '`' && rest.includes('`'))) open = marker;
+      return;
+    }
+    if (marker && marker[0] === open[0] && marker.length >= open.length && rest.trim() === '') {
+      open = null;
+      return;
+    }
+    out.push({ line: i + 1, text: raw });
+  });
+  return out;
+}
+
+// The same lines as the commands a session types: trimmed, numbers dropped.
+const fencedCommands = (text) => fencedLines(text).map((l) => l.text.trim());
+
+// Every file under `dir`, `node_modules` skipped.
+function filesUnder(dir) {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return entry.name === 'node_modules' ? [] : filesUnder(full);
+    return entry.isFile() ? [full] : [];
+  });
+}
+
+test('fencedLines returns the lines of a block at column 0 with their 1-based numbers', () => {
+  const text = ['prose', '```bash', 'one', '  two', '```', 'after'].join('\n');
+  assert.deepEqual(fencedLines(text), [{ line: 3, text: 'one' }, { line: 4, text: '  two' }]);
+});
+
+test('fencedLines reads a block indented under a list item, and stops where it closes', () => {
+  const text = ['1. Run it:', '', '   ```bash', '   one', '   ```', '', '   after'].join('\n');
+  assert.deepEqual(fencedLines(text), [{ line: 4, text: '   one' }]);
+});
+
+test('fencedLines closes a fence only on the same character, at least as long, with nothing after it', () => {
+  const tilde = ['~~~', '```', 'one', '~~~', 'after'].join('\n');
+  assert.deepEqual(fencedLines(tilde), [{ line: 2, text: '```' }, { line: 3, text: 'one' }]);
+  const four = ['````md', '```bash', 'one', '```', '````', 'after'].join('\n');
+  assert.deepEqual(fencedLines(four).map((l) => l.line), [2, 3, 4]);
+  const info = ['```', '```bash', 'one', '`````', 'after'].join('\n');
+  assert.deepEqual(fencedLines(info).map((l) => l.line), [2, 3]);
+});
+
+test('fencedLines ignores an inline triple-backtick span, wherever on the line it sits', () => {
+  assert.deepEqual(fencedLines(['a ```span``` in prose', 'after'].join('\n')), []);
+  assert.deepEqual(fencedLines(['```span``` opens the line', 'after'].join('\n')), []);
+});
+
+test('fencedLines reads an unclosed fence to the end of the file', () => {
+  assert.deepEqual(fencedLines(['   ```', 'one', '', 'two'].join('\n')).map((l) => l.line), [2, 3, 4]);
+});
+
+test('fencedLines reaches the indented blocks of the real skills/ tree, not only the column-0 ones', () => {
+  // The two sweeps below pass on an empty scan exactly as they pass on a clean tree, so a helper that shrank back to column 0 would look fine. A block is
+  // counted by its first line — the one whose predecessor is a fence line, not another content line — and sorted by where that fence sits.
+  let blocks = 0;
+  let atColumnZero = 0;
+  for (const file of filesUnder(SKILLS_ROOT).filter((f) => f.endsWith('.md'))) {
+    const text = fs.readFileSync(file, 'utf8');
+    const rows = text.split('\n');
+    const inside = new Set(fencedLines(text).map((l) => l.line));
+    for (const line of inside) {
+      if (inside.has(line - 1)) continue;
+      blocks += 1;
+      if (/^[`~]/.test(rows[line - 2])) atColumnZero += 1;
+    }
+  }
+  assert.ok(atColumnZero > 0, 'no column-0 block found — the count itself is broken');
+  assert.ok(blocks > atColumnZero, `only column-0 blocks were read (${blocks} of ${atColumnZero}) — indented fences are skipped again`);
+});
+
 test("all three of SKILL.md's headless dispatch lines carry --permission-mode auto", () => {
   const text = fs.readFileSync(SKILL_MD, 'utf8');
   // Every line that actually launches a headless session — the step 4
@@ -55,6 +142,32 @@ test("all three of SKILL.md's headless dispatch lines carry --permission-mode au
   for (const line of dispatchLines) {
     assert.ok(line.includes('--permission-mode auto'), `dispatch line is missing --permission-mode auto: ${line}`);
   }
+});
+
+// The offending lines of one file, as `<file>:<line>: <trimmed line>`. Fenced blocks are executable content in a skill's Markdown and prose is not — so inside a
+// fence the flag is an offence wherever it sits, continuation line included, and outside one only beside the command it would be handed to.
+function skipPermissionsOffenders(file, text) {
+  if (!text.includes('--dangerously-skip-permissions')) return [];
+  const fenced = new Set(file.endsWith('.md') ? fencedLines(text).map((l) => l.line) : []);
+  return text.split('\n').flatMap((line, i) => {
+    if (!line.includes('--dangerously-skip-permissions')) return [];
+    if (fenced.has(i + 1)) return [`${file}:${i + 1} (in a fenced block): ${line.trim()}`];
+    return /\bclaude\b/.test(line) ? [`${file}:${i + 1}: ${line.trim()}`] : [];
+  });
+}
+
+test('skipPermissionsOffenders catches the flag on a continuation line of an indented block, and lets prose name it', () => {
+  // One array element per line on purpose: the sweep below reads this file too, and the flag beside the command on one line would be an offender here.
+  const block = [
+    '1. Dispatch:',
+    '',
+    '   ```bash',
+    '   exec claude -p "go" \\',
+    '     --dangerously-skip-permissions',
+    '   ```'
+  ].join('\n');
+  assert.deepEqual(skipPermissionsOffenders('a.md', block), ['a.md:5 (in a fenced block): --dangerously-skip-permissions']);
+  assert.deepEqual(skipPermissionsOffenders('a.md', 'The flag --dangerously-skip-permissions is gone.'), []);
 });
 
 test('no command anywhere under skills/ passes --dangerously-skip-permissions', () => {
@@ -73,44 +186,29 @@ test('no command anywhere under skills/ passes --dangerously-skip-permissions', 
   // deliberately allowed — this fix's own explanation of why the flag is
   // gone has to be able to say the word, and a guard that forbade that
   // would push the reasoning out of the file it belongs in.
-  const offenders = [];
-  const walk = (dir) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (entry.name === 'node_modules') continue;
-        walk(full);
-      } else if (entry.isFile()) {
-        const text = fs.readFileSync(full, 'utf8');
-        if (!text.includes('--dangerously-skip-permissions')) continue;
-        for (const line of text.split('\n')) {
-          if (line.includes('--dangerously-skip-permissions') && /\bclaude\b/.test(line)) {
-            offenders.push(`${full}: ${line.trim()}`);
-          }
-        }
-        if (full.endsWith('.md')) {
-          // Fenced blocks are executable content in a SKILL.md, prose is
-          // not — so inside a fence the flag is an offence wherever it sits,
-          // continuation line included.
-          let inFence = false;
-          for (const line of text.split('\n')) {
-            if (line.startsWith('```')) {
-              inFence = !inFence;
-              continue;
-            }
-            if (inFence && line.includes('--dangerously-skip-permissions')) {
-              offenders.push(`${full} (in a fenced block): ${line.trim()}`);
-            }
-          }
-        }
-      }
-    }
-  };
-  walk(SKILLS_ROOT);
+  const offenders = filesUnder(SKILLS_ROOT).flatMap((file) => skipPermissionsOffenders(file, fs.readFileSync(file, 'utf8')));
   assert.deepEqual(offenders, [], `--dangerously-skip-permissions is back in:\n${offenders.join('\n')}`);
 });
 
 // --- bug-9: no positional parameters in a published skill body --------------
+
+// The offending lines of one Markdown text, as `<file>:<line>: <trimmed line>`.
+//
+// `$0` is included (#238). The substitution is 0-indexed: `$0` is the FIRST argument and `$1` the second — which is why bug-9's `/backlog-orchestrate bug-2
+// bug-3` turned `$1` into `bug-3`. An earlier version of this guard skipped `$0` as "the shell itself", and §9's base-tree awk program, which reads `$0` twice,
+// arrived in a run started as `/backlog-orchestrate 172` as `substr(172,10)` — printing nothing, so a reviewed item parked instead of merging. awk's `$0` is
+// the record, not a shell positional, and it is rewritten all the same: the pass knows nothing about languages.
+function positionalOffenders(file, text) {
+  return fencedLines(text)
+    .filter((l) => /\$\{?[0-9]\b/.test(l.text))
+    .map((l) => `${file}:${l.line}: ${l.text.trim()}`);
+}
+
+test('positionalOffenders catches a positional in an indented block, and lets prose name it', () => {
+  const block = ['1. Print it:', '', '   ```bash', '   echo $1', '   ```'].join('\n');
+  assert.deepEqual(positionalOffenders('a.md', block), ['a.md:4: echo $1']);
+  assert.deepEqual(positionalOffenders('a.md', ['1. Print it:', '', '   echo $1'].join('\n')), []);
+});
 
 test('no fenced block under skills/ reads a positional parameter', () => {
   // Slash-command argument substitution rewrites `$0`..`$9` in a SKILL.md
@@ -133,37 +231,9 @@ test('no fenced block under skills/ reads a positional parameter', () => {
   // session as `$2`..`$N` and are substituted into backlog-execute/SKILL.md
   // before it is read. That substitution is only safe while no fenced block
   // under skills/ reads a positional — i.e. while this test passes.
-  const offenders = [];
-  const walk = (dir) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (entry.name === 'node_modules') continue;
-        walk(full);
-      } else if (entry.isFile() && full.endsWith('.md')) {
-        let inFence = false;
-        for (const line of fs.readFileSync(full, 'utf8').split('\n')) {
-          if (line.startsWith('```')) {
-            inFence = !inFence;
-            continue;
-          }
-          // `$0` is included (#238). The substitution is 0-indexed: `$0` is
-          // the FIRST argument and `$1` the second — which is why bug-9's
-          // `/backlog-orchestrate bug-2 bug-3` turned `$1` into `bug-3`. An
-          // earlier version of this guard skipped `$0` as "the shell itself",
-          // and §9's base-tree awk program, which reads `$0` twice, arrived in
-          // a run started as `/backlog-orchestrate 172` as `substr(172,10)` —
-          // printing nothing, so a reviewed item parked instead of merging.
-          // awk's `$0` is the record, not a shell positional, and it is
-          // rewritten all the same: the pass knows nothing about languages.
-          if (inFence && /\$\{?[0-9]\b/.test(line)) {
-            offenders.push(`${full}: ${line.trim()}`);
-          }
-        }
-      }
-    }
-  };
-  walk(SKILLS_ROOT);
+  const offenders = filesUnder(SKILLS_ROOT)
+    .filter((file) => file.endsWith('.md'))
+    .flatMap((file) => positionalOffenders(file, fs.readFileSync(file, 'utf8')));
   assert.deepEqual(offenders, [], `a positional parameter is back in a fenced block:\n${offenders.join('\n')}`);
 });
 
@@ -183,15 +253,7 @@ test('SKILL.md keeps merge --abort under the conflict branch only', () => {
   const aborts = text.split('\n').filter((l) => l.includes('merge --abort') && !l.trimStart().startsWith('*'));
   // One in a fenced block that targets the base tree (the conflict recovery), and prose references that
   // explain when it does NOT apply. The fenced base-tree occurrence is the one pinned.
-  const fenced = [];
-  let inFence = false;
-  for (const line of text.split('\n')) {
-    if (line.trimStart().startsWith('```')) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence && line.includes('-C "<base tree>" merge --abort')) fenced.push(line.trim());
-  }
+  const fenced = fencedCommands(text).filter((l) => l.includes('-C "<base tree>" merge --abort'));
   assert.equal(fenced.length, 1, `expected exactly 1 executable base-tree merge --abort, found ${fenced.length}:\n${fenced.join('\n')}`);
   assert.ok(aborts.length >= 1);
   // And the refusal must be named as its own case somewhere in step 9, so the
@@ -1114,15 +1176,7 @@ test('merge-failures.md aborts the worktree-side merge in the worktree before pa
   // The gap this closes: the worktree-side resolve said "on conflicts, park per the conflict branch", and that branch's `merge --abort` targets the BASE tree
   // — so the half-merged worktree was never aborted, and a parked item kept the markers and MERGE_HEAD in the tree a human opens first.
   const text = fs.readFileSync(path.join(REFERENCES, 'merge-failures.md'), 'utf8');
-  const fenced = [];
-  let inFence = false;
-  for (const line of text.split('\n')) {
-    if (line.trimStart().startsWith('```')) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence && line.includes('merge --abort')) fenced.push(line.trim());
-  }
+  const fenced = fencedCommands(text).filter((l) => l.includes('merge --abort'));
   assert.equal(fenced.filter((l) => l.includes('-C "<base tree>"')).length, 1, `expected exactly 1 base-tree merge --abort: ${fenced.join(' | ')}`);
   assert.equal(fenced.filter((l) => l.includes('-C "$PWD/.worktrees/<id>"')).length, 1, `expected exactly 1 worktree-side merge --abort: ${fenced.join(' | ')}`);
   assert.equal(fenced.length, 2, `an unexpected extra executable merge --abort: ${fenced.join(' | ')}`);
@@ -1134,14 +1188,8 @@ test('merge-failures.md aborts the worktree-side merge in the worktree before pa
   assert.ok(parkAfter !== -1, 'nothing parks after the worktree-side abort');
   // And the body keeps no executable `merge --abort` of its own: both live in the reference now.
   const body = fs.readFileSync(SKILL_MD, 'utf8');
-  let bodyFence = false;
-  for (const line of body.split('\n')) {
-    if (line.startsWith('```')) {
-      bodyFence = !bodyFence;
-      continue;
-    }
-    assert.ok(!(bodyFence && line.includes('merge --abort')), `SKILL.md still carries an executable merge --abort: ${line}`);
-  }
+  const inBody = fencedCommands(body).filter((l) => l.includes('merge --abort'));
+  assert.deepEqual(inBody, [], `SKILL.md still carries an executable merge --abort:\n${inBody.join('\n')}`);
 });
 
 test('the body sends every exit 6 and exit 10 to references/stopping.md, never to a §10 heading that no longer exists', () => {
@@ -2404,21 +2452,8 @@ test('SKILL.md says a classifier-denied PUSH parks, in the push paragraph itself
 // The tracker snippet had also lost its branch argument, which is what invited
 // the driver to improvise the command in the first place.
 
-const fencedLines = (text) => {
-  const out = [];
-  let inFence = false;
-  for (const line of text.split('\n')) {
-    if (line.trimStart().startsWith('```')) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) out.push(line.trim());
-  }
-  return out;
-};
-
 test('the tracker merge snippet names its branch and carries the review provenance', () => {
-  const lines = fencedLines(fs.readFileSync(SKILL_MD, 'utf8'));
+  const lines = fencedCommands(fs.readFileSync(SKILL_MD, 'utf8'));
   const tracker = lines.filter((l) => l.startsWith('git -C "<base tree>" merge --no-ff -m "Merge backlog/<n>'));
   assert.equal(tracker.length, 1, `expected exactly one tracker merge snippet, found ${tracker.length}`);
   const [merge] = tracker;
@@ -2429,7 +2464,7 @@ test('the tracker merge snippet names its branch and carries the review provenan
 
 test('no snippet chains a git merge with anything else, and the rule says why', () => {
   const text = fs.readFileSync(SKILL_MD, 'utf8');
-  const merges = fencedLines(text).filter((l) => /^git\b.*\bmerge --no-ff\b/.test(l));
+  const merges = fencedCommands(text).filter((l) => /^git\b.*\bmerge --no-ff\b/.test(l));
   assert.ok(merges.length >= 4, `only ${merges.length} merge snippets found — the scan is no longer reaching them`);
   for (const line of merges) {
     // Quotes stripped first: a `;` or `|` inside a -m message is text, not a chain.
@@ -2444,7 +2479,7 @@ test('no snippet chains a git merge with anything else, and the rule says why', 
 
 test('the probe has the tracker merge\'s shape, and a resumed run probes before its first merge', () => {
   const text = fs.readFileSync(SKILL_MD, 'utf8');
-  const lines = fencedLines(text);
+  const lines = fencedCommands(text);
   const mFlags = (l) => (l.replace(/"[^"]*"/g, '""').match(/ -m ""/g) ?? []).length;
   const [trackerMerge] = lines.filter((l) => l.startsWith('git -C "<base tree>" merge --no-ff -m "Merge backlog/<n>'));
   const trackerProbe = lines.filter((l) => /^git merge --no-ff -m .* HEAD$/.test(l));
