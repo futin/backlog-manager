@@ -614,14 +614,16 @@ first; `lastDecide` (#367) is `last-decide.json`'s `{ at, verdict, caps: { openP
 the file is missing or any field is the wrong shape — it rides on an errored row too, since it is a separate file; `error` is set, with `recent` empty, when
 `state.json` exists and cannot be read. `streak`, `halted` and `haltedSince` come from `streakOf` in
 `tick-breaker.util.ts`, the server's copy of the rule `tick.mjs decide` applies, and `config` is
-`{ haltAfter, maxPlans, maxPrs, lowRiskAutoMerge, maxUsage, source: 'file' | 'default' | 'unreadable', error? }` — `maxUsage` is an integer 1–100 or `null`
-(off); `unreadable` reports `haltAfter` 3, the caps 3 and 2, `lowRiskAutoMerge` false and `maxUsage` `null` for display only. `tick/` is not an
+`{ haltAfter, maxPlans, maxPrs, lowRiskAutoMerge, maxUsage, maxPoints, source: 'file' | 'default' | 'unreadable', error? }` — `maxUsage` is an integer 1–100
+or `null` (off) and `maxPoints` one of `1, 2, 3, 5, 8, 13` or `null` (off); `unreadable` reports `haltAfter` 3, the caps 3 and 2, `lowRiskAutoMerge` false, and
+`maxUsage` and `maxPoints` `null` for display only. `tick/` is not an
 outbound-calling module: files only, no network.
 
 Two POSTs, both behind `SameOriginPostGuard` (content-type and origin, like every agents POST) and the only writes this module makes. `POST /api/ticks/config`
-takes any non-empty subset of `{ haltAfter, maxPlans, maxPrs, lowRiskAutoMerge, maxUsage }` — a bad value is a `400` naming the key, a body naming none of them
-is `400 nothing to set`, unknown keys are ignored, the three integers clamp to `TICK_HALT_LIMITS` / `TICK_CAP_LIMITS` (1–10) and `maxUsage` (an integer 1–100 or
-`null`) never does — leaves the keys it was not sent as they are on file, and answers the new `TicksPayload`. `POST /api/ticks/reset` `{ project }` is a `400`
+takes any non-empty subset of `{ haltAfter, maxPlans, maxPrs, lowRiskAutoMerge, maxUsage, maxPoints }` — a bad value is a `400` naming the key, a body naming
+none of them is `400 nothing to set`, unknown keys are ignored, the three integers clamp to `TICK_HALT_LIMITS` / `TICK_CAP_LIMITS` (1–10) and neither `maxUsage`
+(an integer 1–100 or `null`) nor `maxPoints` (a score on the scale or `null`) ever does — leaves the keys it was not sent as they are on file, and answers the
+new `TicksPayload`. `POST /api/ticks/reset` `{ project }` is a `400`
 for anything but an absolute-path string, a `404` when the tick home has no directory for it, and otherwise stamps `resetAt[project] = max(now, the newest
 parseable at in its recent)` into `settings/tick.json` and answers the new payload; it is allowed in every state and touches no lock. Both are a `409` naming
 the file when `tick.json` exists and cannot be read — `TickFileUnreadable`, thrown before any write, so the file is left byte-identical. The write itself goes

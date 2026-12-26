@@ -57,8 +57,9 @@ MongoDB holds the server's settings and Jira state (api.md's Database section); 
 The `settings/` row is the one exception to the direction of travel: everything else under `~/.backlog-manager` flows tool → server, and the control file — one
 per project, holding a pause request or a stop request (bug-39) — flows server → tool. The retro home travels nowhere at all — one tool writes it and the same tool
 reads it back on the next sweep. The run file's own single-writer guarantee is untouched by it. `settings/` holds what the server writes for a tool to read, each
-through guarded routes: `tick.json` (the tick breaker's halt threshold, the default plan-review and open-PR caps — a job's `--max-plans` / `--max-prs` flag still wins
-— and per-project resets; `POST /api/ticks/config` and `/reset`, read only by `tick.mjs`), `review.json` (which model and effort review a change; `POST /api/settings/review`,
+through guarded routes: `tick.json` (the tick breaker's halt threshold, the default plan-review and open-PR caps, the five-hour usage cap and the largest item
+a tick executes — a job's `--max-plans` / `--max-prs` / `--max-usage` / `--max-points` flag still wins — and per-project resets; `POST /api/ticks/config` and
+`/reset`, read only by `tick.mjs`), `review.json` (which model and effort review a change; `POST /api/settings/review`,
 read by `review.mjs`, [api.md](subsystems/api.md#settings--the-reviewer)) and `headless.json` (the plugin allowlist an orchestrator run's per-item sessions load;
 `POST /api/settings/headless`, read by `orchestrate.mjs headless-settings` at every launch, [api.md](subsystems/api.md#settings--the-orchestrators-plugin-allowlist)).
 Everything else the server owns is MongoDB, not a file, and no skill ever talks to it: the Jira settings ([jira.md](subsystems/jira.md)), the machine list a launch can

@@ -180,8 +180,8 @@ it('backlog.mjs and tick-lib.mjs carry the same UNKNOWN pattern as the server', 
 });
 
 /**
- * A `points:` line is read by hand copies too — the server's `parsePoints` and `backlog.mjs`'s. Each row is a whole item text rather than a bare value, and goes
- * through that side's own splitter first: the splitter is what decides line endings and which of two lines counts, so a table over bare values would pass while
+ * A `points:` line is read by hand copies too — the server's `parsePoints`, `backlog.mjs`'s, orchestrate's and the tick's `pointsOf`. Each row is a whole item
+ * text rather than a bare value, and goes through that side's own splitter first: the splitter is what decides line endings and which of two lines counts, so a table over bare values would pass while
  * a CRLF file or a doubled key read two ways.
  */
 const pointsItem = (...values: string[]): string => ['---', 'id: task-1', 'title: t', ...values.map((v) => `points:${v}`), '---', TASK_BODY].join('\n');
@@ -194,16 +194,21 @@ const POINTS_CASES: Array<[name: string, text: string, want: number | null]> = [
   ['8 then 3', pointsItem(' 8', ' 3'), 3]
 ];
 
-describe('a points: line is read by one rule in the server, backlog.mjs and orchestrate.mjs', () => {
+describe('a points: line is read by one rule in the server, backlog.mjs, orchestrate.mjs and tick-lib.mjs', () => {
   const rows = POINTS_CASES.flatMap(([name, text, want]) => [
     { name: `${name} (LF)`, text, want },
     { name: `${name} (CRLF)`, text: crlf(text), want }
   ]);
-  const tools = runMjs<Array<{ backlog: number | null; gate: number | null }>>(
-    { backlog: 'skills/backlog/tools/backlog.mjs', orchestrate: 'skills/backlog-orchestrate/tools/orchestrate.mjs' },
+  const tools = runMjs<Array<{ backlog: number | null; gate: number | null; tick: number | null }>>(
+    {
+      backlog: 'skills/backlog/tools/backlog.mjs',
+      orchestrate: 'skills/backlog-orchestrate/tools/orchestrate.mjs',
+      tick: 'skills/backlog-tick/tools/tick-lib.mjs'
+    },
     `return input.map(({ text }) => ({
        backlog: m.backlog.parsePoints(m.backlog.parseFrontmatter(text).data.points) ?? null,
        gate: m.orchestrate.parseItemForGate(text).points,
+       tick: m.tick.pointsOf(m.tick.readFrontmatter(text).fields.points),
      }));`,
     rows
   );
@@ -212,6 +217,7 @@ describe('a points: line is read by one rule in the server, backlog.mjs and orch
     expect(parsePoints(parseFrontmatter(rows[i].text).fm.fields.points) ?? null).toBe(rows[i].want);
     expect(tools[i].backlog).toBe(rows[i].want);
     expect(tools[i].gate).toBe(rows[i].want);
+    expect(tools[i].tick).toBe(rows[i].want);
   });
 
   // The retro reads a number out of a run file, not a line out of an item, so the table above cannot reach its copy of the scale.

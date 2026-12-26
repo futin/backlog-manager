@@ -3,14 +3,14 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { writeJsonAtomic } from '../atomic-write.util';
-import { TICK_CAP_LIMITS, TICK_HALT_LIMITS, TICK_USAGE_LIMITS, type TickRecentEntry } from '../../../shared/types';
+import { POINTS, TICK_CAP_LIMITS, TICK_HALT_LIMITS, TICK_USAGE_LIMITS, type Points, type TickConfigPatch, type TickRecentEntry } from '../../../shared/types';
 
 /**
  * tick-breaker.util.ts — the tick breaker's streak rule, and `~/.backlog-manager/settings/tick.json`, which says how many failures in a row halt a project,
  * when each project was last Reset, the machine's two caps — `maxPlans` and `maxPrs` — a job without `--max-plans` / `--max-prs` applies (#378), and
- * `maxUsage`, the five-hour usage percentage at or over which a tick does no work (null = off). The clamp rule for the three integer numbers and for
- * `maxUsage` is twinned the same way as the streak rule: `tick-breaker.test.mjs`'s `CAP_CLAMP` and `USAGE_CLAMP` tables are each carried row for row by
- * `test/tick/tick-breaker.test.ts`.
+ * `maxUsage`, the five-hour usage percentage at or over which a tick does no work (null = off), and `maxPoints`, the highest score a tick executes (null = no
+ * limit). The clamp rule for the three integer numbers, for `maxUsage` and for `maxPoints` is twinned the same way as the streak rule:
+ * `tick-breaker.test.mjs`'s `CAP_CLAMP`, `USAGE_CLAMP` and `POINTS_CAP_CLAMP` tables are each carried row for row by `test/tick/tick-breaker.test.ts`.
  *
  * This is the SECOND COPY of the streak rule; the first is `skills/backlog-tick/tools/tick-breaker.mjs`, and each header points at the other. They are two
  * copies and not one import because this server may not import from `skills/` and a plugin skill's `tools/` may never import from `server/` or `shared/`
@@ -91,22 +91,30 @@ function clampSetting(v: unknown, limits: { min: number; max: number; default: n
   return Math.min(limits.max, Math.max(limits.min, v));
 }
 
-/** `maxUsage` is the one setting whose absence means OFF, so it has no default to fall back to: an integer clamps into 1-100, anything else — a float, a
+/** `maxUsage`'s absence means OFF, as `maxPoints`'s does, so it has no default to fall back to: an integer clamps into 1-100, anything else — a float, a
  *  string, `true`, null, a missing key — is `null`. `TICK_USAGE_LIMITS.default` is the Settings card's switch-on value, never a read fallback. */
 function readUsageCap(v: unknown): number | null {
   if (typeof v !== 'number' || !Number.isInteger(v)) return null;
   return Math.min(TICK_USAGE_LIMITS.max, Math.max(TICK_USAGE_LIMITS.min, v));
 }
 
+/** The highest score that is not above the number in the file, so a hand-edited `4` limits to 3 rather than switching the limit off and letting a 13 run; below
+ *  the lowest score it is the lowest. Anything that is not a whole number — a float, a string, `true`, null, a missing key — is `null`, no limit, as for
+ *  `maxUsage`. A POST never gets here with such a number: the controller refuses it, because its sender is there to be told. */
+function readPointsCap(v: unknown): Points | null {
+  if (typeof v !== 'number' || !Number.isInteger(v)) return null;
+  return POINTS.filter((p) => p <= v).at(-1) ?? POINTS[0];
+}
+
 export type TickFileRead =
-  | { ok: true; haltAfter: number; maxPlans: number; maxPrs: number; lowRiskAutoMerge: boolean; maxUsage: number | null; resetAt: Record<string, string>; source: 'default' | 'file' }
+  | { ok: true; haltAfter: number; maxPlans: number; maxPrs: number; lowRiskAutoMerge: boolean; maxUsage: number | null; maxPoints: Points | null; resetAt: Record<string, string>; source: 'default' | 'file' }
   | { ok: false; file: string; error: string };
 
 /**
  * The three shapes of answer, never a throw:
  *   - no file                              → `{ ok: true, source: 'default' }` — never configured, the common case;
  *   - a file that parses to a plain object → `{ ok: true, source: 'file' }`, `haltAfter`, `maxPlans` and `maxPrs` clamped, `lowRiskAutoMerge` true only for a
- *     literal `true`, `maxUsage` an integer clamped into 1-100 or `null`, and `resetAt` reduced to its usable entries;
+ *     literal `true`, `maxUsage` an integer clamped into 1-100 or `null`, `maxPoints` a score or `null`, and `resetAt` reduced to its usable entries;
  *   - ANYTHING else (an I/O error that is not ENOENT — EISDIR, EACCES —, text that is not JSON, JSON that is an array or `null`) → `{ ok: false, file, error }`.
  * The last is never read as the default: see the header — `decide` answers `idle` naming the file, and the board shows `source: 'unreadable'`.
  */
@@ -123,6 +131,7 @@ export function readTickFile(file: string = tickFile()): TickFileRead {
         maxPrs: TICK_CAP_LIMITS.maxPrs.default,
         lowRiskAutoMerge: false,
         maxUsage: null,
+        maxPoints: null,
         resetAt: {},
         source: 'default'
       };
@@ -153,6 +162,7 @@ export function readTickFile(file: string = tickFile()): TickFileRead {
     // A literal `true` only: `"true"`, `1` and a missing key are all the opt-in default, off — a hand edit must not switch auto-merge on by accident.
     lowRiskAutoMerge: obj.lowRiskAutoMerge === true,
     maxUsage: readUsageCap(obj.maxUsage),
+    maxPoints: readPointsCap(obj.maxPoints),
     resetAt,
     source: 'file'
   };
@@ -172,7 +182,7 @@ export class TickFileUnreadable extends Error {
 /**
  * The one write path for `tick.json`. Reads the current file first and refuses (`TickFileUnreadable`, file untouched) if it is unreadable: rewriting from
  * defaults would turn a stray comma into "3, no resets" with nothing on disk left to recover the old values from. Otherwise each of `haltAfter`, `maxPlans` and
- * `maxPrs` (clamped), `lowRiskAutoMerge` and `maxUsage` (null switches the cap off) replaces the current one only when the patch carries it and is carried
+ * `maxPrs` (clamped), `lowRiskAutoMerge`, `maxUsage` and `maxPoints` (null switches either off) replaces the current one only when the patch carries it and is carried
  * through from the current file when it does not, and `resetAt` merges KEY-WISE over the current map — resetting one project must not forget another's Reset,
  * nor setting one value forget the others.
  *
@@ -180,7 +190,7 @@ export class TickFileUnreadable extends Error {
  * that fails leaves the old file as it was with no temp file beside it.
  */
 export function writeTickFile(
-  patch: { haltAfter?: number; maxPlans?: number; maxPrs?: number; lowRiskAutoMerge?: boolean; maxUsage?: number | null; resetAt?: Record<string, string> },
+  patch: TickConfigPatch & { resetAt?: Record<string, string> },
   file: string = tickFile()
 ): void {
   const current = readTickFile(file);
@@ -193,6 +203,7 @@ export function writeTickFile(
     lowRiskAutoMerge: patch.lowRiskAutoMerge !== undefined ? patch.lowRiskAutoMerge : current.lowRiskAutoMerge,
     // Always emitted, `null` when off, so the file shows the key a person can hand-edit. `undefined` keeps, `null` stores null, a number clamps.
     maxUsage: patch.maxUsage !== undefined ? (patch.maxUsage === null ? null : readUsageCap(patch.maxUsage)) : current.maxUsage,
+    maxPoints: patch.maxPoints !== undefined ? readPointsCap(patch.maxPoints) : current.maxPoints,
     resetAt: { ...current.resetAt, ...(patch.resetAt ?? {}) }
   };
   writeJsonAtomic(file, next);

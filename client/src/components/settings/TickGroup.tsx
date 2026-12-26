@@ -2,17 +2,18 @@ import { useTicks } from '../../hooks/useTicks';
 import { SettingsGroup, SettingsLoadRow, SettingsNotSaved, SettingsRow } from '../ui/SettingsRow';
 import { NumberField } from '../ui/NumberField';
 import { Switch } from '../ui/Switch';
-import { TICK_CAP_LIMITS, TICK_HALT_LIMITS, TICK_USAGE_LIMITS } from '../../../../shared/types';
+import { POINTS, TICK_CAP_LIMITS, TICK_HALT_LIMITS, TICK_POINTS_DEFAULT, TICK_USAGE_LIMITS, isPoints } from '../../../../shared/types';
 
 /**
- * The tick breaker's Settings card (tick-breaker spec, "Settings"; drawn to `.claude/DESIGN.md` §8.6 — a `SettingsGroup` of five `SettingsRow`s, three ladder
- * steppers, one switch, and one switch + free field, the composition `WatchdogGroup` makes of its ladders). Five knobs: how many failed ticks in a row halt a
- * project, the two caps a tick job applies when its prompt carries no `--max-plans` / `--max-prs` flag (#378) — how many plans may wait in `plan-review` before
+ * The tick breaker's Settings card (tick-breaker spec, "Settings"; drawn to `.claude/DESIGN.md` §8.6 — a `SettingsGroup` of six `SettingsRow`s, three ladder
+ * steppers, one switch, one switch + free field and one switch + ladder, the composition `WatchdogGroup` makes of its ladders). Six knobs: how many failed
+ * ticks in a row halt a project, the two caps a tick job applies when its prompt carries no `--max-plans` / `--max-prs` flag (#378) — how many plans may wait in `plan-review` before
  * a tick stops grooming, and how many `execute/*` PRs may be open before it stops executing — then the five-hour usage cap (tick-usage-cap spec, Design 2), the
  * one row that is not a ladder: a switch beside a FREE 1–100 `NumberField`, the shape of the Dashboards `Threshold` row, because 1–100 does not fit a stepper
- * (§8.6's exception to "a number is a stepper") — and, last, the switch, whether a tick's execute may arm auto-merge on a low-risk diff. A job's flag still
- * wins over either cap: a number written into one schedule's prompt is a fact about that schedule, and this card sets the default for every job on this machine
- * that does not say.
+ * (§8.6's exception to "a number is a stepper") — then the largest item a tick executes, in story points, a switch beside a ladder over the six scores, off
+ * until a person sets it — and, last, the switch, whether a tick's execute may arm auto-merge on a low-risk diff. A job's flag still wins
+ * over either cap, over the usage cap and over the largest item: a number written into one schedule's prompt is a fact about that schedule, and this card sets
+ * the default for every job on this machine that does not say.
  *
  * It sits on Runs › Settings, under the watchdog, for the reason the watchdog does: `tick.json` is a file on the API host, read by the server and by `tick.mjs`
  * alike, so a phone and a laptop that open this board are editing the same settings. The card's pill says `this machine`, as the page's other host cards
@@ -34,7 +35,7 @@ import { TICK_CAP_LIMITS, TICK_HALT_LIMITS, TICK_USAGE_LIMITS } from '../../../.
  *     (#644; it read "could not reach" in both until then). There is no value to bind a stepper to either way, and a stepper defaulting to 3 would be
  *     a setting that was never read presented as one that was;
  *   - `source: "unreadable"`: `tick.json` exists and cannot be parsed. The server shows all three numbers (and the switch, off) at their defaults for display
- *     only and refuses every write (409, file untouched), so all three steppers and the switch are DISABLED together and the first row's hint names the file
+ *     only and refuses every write (409, file untouched), so every stepper, field and switch is DISABLED together and the first row's hint names the file
  *     and says what to do — the one fix is by hand, and offering a control that can only fail would be the silent no-op this card exists to avoid. The Ticks
  *     page's own figures are unaffected: they read `state.json`, not this file;
  *   - a refused save (`saveError`): one `role="alert"` row under the controls, saying the pick was not saved and that the values shown are the ones still
@@ -160,6 +161,38 @@ export function TickGroup() {
             onCommit={(v) => {
               const next = normaliseUsageCap(v);
               if (next !== config.maxUsage) void save({ maxUsage: next });
+            }}
+          />
+        </span>
+      </SettingsRow>
+      <SettingsRow
+        name="Largest item to execute"
+        hint={
+          <>
+            A tick executes only bugs and tasks scored at or below this many points, and skips those with no score. Grooming is not limited. A job’s{' '}
+            <code>--max-points</code> overrides it.
+          </>
+        }
+      >
+        {/* The usage row's pair, so it is laid out by the same class; a ladder here, because the scores are six fixed values and a typed 4 would be a 400. */}
+        <span className="tick-usage-cap">
+          <Switch
+            label="Largest item to execute"
+            checked={config.maxPoints !== null}
+            disabled={unreadable}
+            onChange={(on) => void save({ maxPoints: on ? TICK_POINTS_DEFAULT : null })}
+          />
+          <NumberField
+            label="Largest item to execute value"
+            value={config.maxPoints ?? TICK_POINTS_DEFAULT}
+            min={POINTS[0]}
+            max={POINTS[POINTS.length - 1]}
+            ladder={POINTS}
+            unit="points"
+            disabled={unreadable || config.maxPoints === null}
+            onCommit={(v) => {
+              // The ladder commits only its own rungs; the guard is what tells the compiler so.
+              if (isPoints(v)) void save({ maxPoints: v });
             }}
           />
         </span>

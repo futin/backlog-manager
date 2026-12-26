@@ -14,6 +14,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { POINTS } from './tick-lib.mjs';
+
 export const HALT_DEFAULT = 3;
 export const HALT_MIN = 1;
 export const HALT_MAX = 10;
@@ -53,11 +55,19 @@ export function clampSetting(v, fallback, min, max) {
   return Math.min(max, Math.max(min, v));
 }
 
-// Twin of `readUsageCap` in `server/src/tick/tick-breaker.util.ts` (pinned by `USAGE_CLAMP` in both suites). `maxUsage` is the one setting whose absence means
-// OFF, so it takes no fallback: an integer clamps into 1-100, anything else — a float, a string, `true`, null, a missing key — is `null`.
+// Twin of `readUsageCap` in `server/src/tick/tick-breaker.util.ts` (pinned by `USAGE_CLAMP` in both suites). `maxUsage`'s absence
+// means OFF, as `maxPoints`'s does, so it takes no fallback: an integer clamps into 1-100, anything else — a float, a string, `true`, null, a missing key — is `null`.
 function readUsageCap(v) {
   if (!Number.isInteger(v)) return null;
   return Math.min(USAGE_MAX, Math.max(USAGE_MIN, v));
+}
+
+// Twin of `readPointsCap` in the same server file (pinned by `POINTS_CAP_CLAMP` in both suites). The highest score that is not above the number in the file, so a
+// hand-edited `4` limits to 3 rather than switching the limit off and letting a 13 run; below the lowest score it is the lowest. Anything that is not a whole
+// number, a missing key included, is `null`: no limit.
+function readPointsCap(v) {
+  if (!Number.isInteger(v)) return null;
+  return POINTS.filter((p) => p <= v).at(-1) ?? POINTS[0];
 }
 
 // An ISO string `Date.parse` accepts, as ms since epoch, else `NaN`. One place so the walk and the settings reader cannot disagree about "parseable".
@@ -85,6 +95,7 @@ export function readTickSettings(file = tickSettingsFile()) {
         maxPrs: MAX_PRS_DEFAULT,
         lowRiskAutoMerge: false,
         maxUsage: null,
+        maxPoints: null,
         resetAt: {},
         source: 'default',
       };
@@ -112,6 +123,7 @@ export function readTickSettings(file = tickSettingsFile()) {
     // Twin of `readTickFile` in server/src/tick/tick-breaker.util.ts: only a literal `true` is on, so a hand-edited `"true"` or `1` never arms a merge.
     lowRiskAutoMerge: parsed.lowRiskAutoMerge === true,
     maxUsage: readUsageCap(parsed.maxUsage),
+    maxPoints: readPointsCap(parsed.maxPoints),
     resetAt,
     source: 'file'
   };

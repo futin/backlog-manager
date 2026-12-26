@@ -141,7 +141,7 @@ describe('fetchers', () => {
     global.fetch = realFetch;
   });
 
-  const payload: TicksPayload = { config: { haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, source: 'default' }, projects: [proj('a')] };
+  const payload: TicksPayload = { config: { haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, maxPoints: null, source: 'default' }, projects: [proj('a')] };
   function stub(body: unknown, ok = true, status = 200): jest.Mock {
     const fn = jest.fn(() => Promise.resolve({ ok, status, json: () => Promise.resolve(body) } as Response));
     global.fetch = fn as unknown as typeof fetch;
@@ -169,6 +169,7 @@ describe('fetchers', () => {
     maxPrs: 'malformed',
     lowRiskAutoMerge: 'malformed',
     maxUsage: 'malformed',
+    maxPoints: 'malformed',
     source: 'malformed'
   };
   it.each(Object.keys(CONFIG_WITHOUT))('fetchTicks rejects a config without `%s`', async (key) => {
@@ -200,6 +201,16 @@ describe('fetchers', () => {
       await expect(fetchTicks()).resolves.toEqual(good);
     }
     stub({ ...payload, config: { ...payload.config, maxUsage: '80' } });
+    await expect(fetchTicks()).rejects.toThrow('malformed /api/ticks response');
+  });
+
+  it('fetchTicks takes a `maxPoints` that is a number or null, and rejects any other', async () => {
+    for (const maxPoints of [5, null] as const) {
+      const good = { ...payload, config: { ...payload.config, maxPoints } };
+      stub(good);
+      await expect(fetchTicks()).resolves.toEqual(good);
+    }
+    stub({ ...payload, config: { ...payload.config, maxPoints: '5' } });
     await expect(fetchTicks()).rejects.toThrow('malformed /api/ticks response');
   });
 

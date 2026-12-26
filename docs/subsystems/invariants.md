@@ -381,7 +381,9 @@ item is worth more than a plan for another; a groom runs only while fewer than N
 pull requests are open. The caps are what stop the morning stack — twenty plans to read, a dozen PRs that conflict with each other — and they are settings,
 not code. Each resolves in one order: the trigger flag (`--max-plans`, `--max-prs`), else `tick.json`'s `maxPlans` / `maxPrs` (Runs › Settings › Backlog
 tick, an integer 1–10), else 3 and 2 (#378). The flag wins because a number written into one schedule's prompt is a fact about that schedule; the setting exists
-because most schedules say nothing, and changing a machine-wide limit by editing every job's prompt was the friction it removed. The setting's floor is 1, not
+because most schedules say nothing, and changing a machine-wide limit by editing every job's prompt was the friction it removed. `--max-points`, else
+`maxPoints`, else off, resolves in the same order and picks rather than caps: only an item scored at or below it is a candidate for an execute
+([why](#story-points-gate-only-where-a-person-sets-a-limit-and-they-are-relative-to-one-project)). The caps' floor is 1, not
 0 — "never groom" is a schedule that should not exist, not a cap — while the flag still accepts 0 for the one job that wants it. The open-PR count is the one read that can fail
 quietly, so every failure is a cap: no `gh`, a non-zero exit, output that does not parse, or a result that reaches the `--limit 500` ceiling (which may have
 been cut) reads `cannot count open PRs` and execute is skipped, never assumed zero. The lock is the other half: `decide` writes it only on `execute` or `groom`,
@@ -491,12 +493,16 @@ recovers nothing it cannot prove.
 
 **The tick breaker** (spec: [2026-10-22-tick-breaker-design.md](../superpowers/specs/2026-10-22-tick-breaker-design.md)).
 `~/.backlog-manager/settings/tick.json` (`$BM_TICK_FILE` to override) is
-`{ "haltAfter": <int>, "maxPlans": <int>, "maxPrs": <int>, "lowRiskAutoMerge": <bool>, "maxUsage": <int 1-100 | null>, "resetAt": { "<abs main-checkout path>":
-"<ISO>" } }` — how many failed ticks in a row halt a project, the two caps a tick job applies when its prompt carries no flag (#378), whether an execute a tick
+`{ "haltAfter": <int>, "maxPlans": <int>, "maxPrs": <int>, "lowRiskAutoMerge": <bool>, "maxUsage": <int 1-100 | null>,
+"maxPoints": <1 | 2 | 3 | 5 | 8 | 13 | null>, "resetAt": { "<abs main-checkout path>": "<ISO>" } }` — how many failed ticks in a row halt a project, the two
+caps a tick job applies when its prompt carries no flag (#378), whether an execute a tick
 launches in `pr` mode may arm auto-merge on a low-risk diff (`lowRiskAutoMerge`, off by default), the five-hour usage percentage at or over which a tick does no
-work (`maxUsage`, `null` = off), and when a person last Reset each one. `maxUsage` is the one key whose absence means off, so it has no read fallback: an
+work (`maxUsage`, `null` = off), the highest story-point score a tick executes (`maxPoints`, `null` = off), and when a person last Reset each one. `maxUsage`'s
+absence means off, so it has no read fallback: an
 integer clamps into 1–100 and anything else reads `null`, while a POST accepts only an integer 1–100 or `null` and answers `400` for the rest instead of
-clamping, because a cap silently bent to 100 holds only at a full window, not at the figure the person typed. It is the fourth file the server owns under
+clamping, because a cap silently bent to 100 holds only at a full window, not at the figure the person typed. `maxPoints` is off when absent too. In
+the file a whole number between two scores reads as the lower one (below 1 as 1, above 13 as 13), so a hand-edited `4` never lets a 5 in and never turns the
+limit off; a POST answers `400` for any value off the scale, for `maxUsage`'s reason. It is the fourth file the server owns under
 `settings/` and it keeps the relationship the other three have with their reader: the server writes it (`writeTickFile`, the only write path, behind 
 `POST /api/ticks/config` and `/reset`), and `tick.mjs` reads it (`readTickSettings`) for `decide` and `status`, while the server reads it only to answer 
 `GET /api/ticks` and to merge its own write. It lives under `settings/` for the reason the watchdog's file once did, though it is not a watchdog setting: that directory
@@ -1382,7 +1388,8 @@ or task (a tracker body carries it as a `<!-- bm:groomed-at <sha> -->` footer li
 — never an abandon, never an execute stop, never an idea or refactor, none of which changed a plan. It is an anchor, not a state: `drift` derives from it how
 far the base has moved under the paths the plan names, and stores nothing.
 
-`points:` is the fourth, and it is neither a lifecycle key nor a gate. `backlog.mjs points` rewrites that one line in place and leaves every other byte alone,
+`points:` is the fourth, and it is neither a lifecycle key nor a gate: only a limit a person sets reads it. `backlog.mjs points` rewrites that one line in place
+and leaves every other byte alone,
 `updated:` included: a score is a note about an item and not work on it, and restamping would bring an old item back from Archive for being scored.
 
 `start`/`stop` are still the only two commands that re-render an existing item's frontmatter — `move` renames and never opens the file — so both must round-trip
@@ -5213,16 +5220,28 @@ union, no loser deleting its own. `comment` refuses only that one, because `tick
 `state` refuses every marker, known to this build or not, because an Outcome is never a record. Rewriting the text instead would post something its author did
 not write.
 
-## Story points inform and never gate, and they are relative to one project
+## Story points gate only where a person sets a limit, and they are relative to one project
 
 A groomed bug or task carries `1, 2, 3, 5, 8` or `13` points: a `points:<n>` label on a tracker project, a `points:` line in an item file. They exist so a
 person can choose what goes into a run by size, which the queue could not show before.
 
-**No gate reads them.** Dispatch, the tick, the orchestrator's gate, its order and its `--max` count are the same with and without scores, and an item without
-one runs as it always did. A score is a guess made before the work. A gate on it would turn a wrong guess into an item that never runs, or push a groom to write
-the number that gets its item through, and the number would stop meaning anything. Even a 13, which the scale words as too big for one session, stays
-executable; the groom says so and suggests a split. The one place a score decides something is the Orchestrate sheet's `max points`, where a person sets the
-limit and sees what it hides.
+**A score decides something in two places, and both are a limit a person sets.** One is the Orchestrate sheet's `max points`, for one run; the other is the
+tick's largest item (`--max-points`, else `tick.json`'s `maxPoints`, off by default), so that a weaker machine or a smaller plan is given work it can finish.
+Both say what they hold back: the sheet counts the rows it hides, and a tick that executes nothing for it, idle or grooming,
+counts in its reason the items over the limit and the ones with no score.
+Everything else is the same with and without scores: dispatch, the orchestrator's gate, its order and its `--max` count, and a tick with no limit set. An item
+over the limit still runs from the board. Even a 13, which the scale words as too big for one session, stays executable; the groom says so and suggests a split.
+
+**No limit is built in, because a score is a guess made before the work.** A gate nobody chose would turn a wrong guess into an item that never runs, or push a
+groom to write the number that gets its item through, and the number would stop meaning anything. A limit a person set carries the second risk too, because a
+tick's session can see it in its prompt or in a reason. Two things answer that: groom's reference says that a limit is never a reason for a lower score, and a
+score is set by comparison with finished items, which the limit does not change.
+
+**Under a limit, an item with no score is held back.** Nobody has said it is small, and running it would be the surprise the limit was set to prevent. The
+reason counts it, so the fix (score it) is visible.
+
+**The tick's limit does not hold grooms back**, neither its own-item grooms nor any other. A plan over the limit waits for a machine with a higher one or for a
+person, so plans can collect on a project that only a limited machine works on. The person who set the limit chose that over grooming nothing.
 
 **They are relative.** A plan is scored by comparing it with finished items of the same project, which the tool prints, and not by estimating hours, tokens or
 dollars; nothing converts one into the other. A 5 here and a 5 in another project say nothing about each other. The fixed descriptions in groom's reference are

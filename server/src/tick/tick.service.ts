@@ -117,8 +117,8 @@ export class TickService {
     // never replaced while it is in that state, and `config.source` says so.
     const haltAfter = file.ok ? file.haltAfter : TICK_HALT_LIMITS.default;
     const caps = file.ok
-      ? { maxPlans: file.maxPlans, maxPrs: file.maxPrs, lowRiskAutoMerge: file.lowRiskAutoMerge, maxUsage: file.maxUsage }
-      : { maxPlans: TICK_CAP_LIMITS.maxPlans.default, maxPrs: TICK_CAP_LIMITS.maxPrs.default, lowRiskAutoMerge: false, maxUsage: null };
+      ? { maxPlans: file.maxPlans, maxPrs: file.maxPrs, lowRiskAutoMerge: file.lowRiskAutoMerge, maxUsage: file.maxUsage, maxPoints: file.maxPoints }
+      : { maxPlans: TICK_CAP_LIMITS.maxPlans.default, maxPrs: TICK_CAP_LIMITS.maxPrs.default, lowRiskAutoMerge: false, maxUsage: null, maxPoints: null };
     const resetAt = file.ok ? file.resetAt : {};
     // `file.error` alone is a bare `e.message` ("Unexpected token …") with no path, and the Settings card shows this string as its hint — so name the file here,
     // in the `<path>: <reason>` style this service already uses for a state.json error, and leave `readTickFile` returning the reason alone.

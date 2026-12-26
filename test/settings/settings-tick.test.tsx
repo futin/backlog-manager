@@ -11,7 +11,7 @@ import { TickGroup } from '../../client/src/components/settings/TickGroup';
 import { SettingsProvider } from '../../client/src/hooks/useSettings';
 import { TrackersProvider } from '../../client/src/hooks/TrackersContext';
 import { SETTINGS_STORAGE_KEY } from '../../client/src/lib/settings';
-import type { AgentsStatus, TicksPayload } from '../../shared/types';
+import type { AgentsStatus, Points, TicksPayload } from '../../shared/types';
 import { NoGitlab } from '../helpers/no-gitlab';
 import { settle } from '../helpers/settle';
 
@@ -32,7 +32,7 @@ const AGENTS_STATUS: AgentsStatus = {
 };
 
 function payload(haltAfter: number, over: Partial<TicksPayload['config']> = {}): TicksPayload {
-  return { config: { haltAfter, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, source: 'file', ...over }, projects: [] };
+  return { config: { haltAfter, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, maxPoints: null, source: 'file', ...over }, projects: [] };
 }
 
 function respond(status: number, body: unknown): Promise<Response> {
@@ -41,7 +41,7 @@ function respond(status: number, body: unknown): Promise<Response> {
 
 /** `GET /api/ticks` answers `get`; `POST /api/ticks/config` answers `post(body)`. Anything else is the agents status, which is all `SettingsView`'s other
  *  cards need to mount quietly. */
-function stubFetch(opts: { get: TicksPayload | 'reject' | 'pending'; post?: (body: { haltAfter?: number; maxUsage?: number | null }) => { status: number; body: unknown } }): jest.Mock {
+function stubFetch(opts: { get: TicksPayload | 'reject' | 'pending'; post?: (body: { haltAfter?: number; maxUsage?: number | null; maxPoints?: Points | null }) => { status: number; body: unknown } }): jest.Mock {
   const fn = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.endsWith('/api/ticks/config')) {
@@ -75,7 +75,7 @@ describe('TickGroup', () => {
     expect(screen.getByText('failures in a row')).toBeInTheDocument();
     expect(screen.getByText('A halted project stops ticking until reset on Runs › Ticks.')).toBeInTheDocument();
     // 1 through 10, nothing else: the bounds the server clamps to, so no press can be quietly corrected — the stepper stops at both ends.
-    // The one textbox on the card is the usage cap's free field; the three ladders have none.
+    // The one textbox on the card is the usage cap's free field; the four ladders have none.
     expect(screen.getAllByRole('spinbutton').map((el) => el.getAttribute('aria-label'))).toEqual(['Five-hour usage cap value']);
     expect(screen.getByRole('button', { name: 'Increase Halt after' })).toBeEnabled();
   });
@@ -301,6 +301,85 @@ describe('TickGroup — Five-hour usage cap', () => {
 
     expect(await screen.findByRole('switch', { name: 'Five-hour usage cap' })).toBeDisabled();
     expect(screen.getByLabelText('Five-hour usage cap value')).toBeDisabled();
+  });
+});
+
+describe('TickGroup — Largest item to execute', () => {
+  const ROW = 'Largest item to execute';
+  const VALUE = 'Largest item to execute value';
+  const echo = (b: { maxPoints?: Points | null }) => ({ status: 200, body: payload(3, { maxPoints: b.maxPoints ?? null }) });
+  const sent = (fn: jest.Mock) => posts(fn).map(([, init]) => JSON.parse(String((init as RequestInit).body)));
+  const press = async (dir: 'Increase' | 'Decrease') => userEvent.click(await screen.findByRole('button', { name: `${dir} ${VALUE}` }));
+
+  it('draws the row after Five-hour usage cap: switch off, stepper disabled showing 3, the exact hint', async () => {
+    stubFetch({ get: payload(3) });
+    render(<TickGroup />);
+
+    const sw = await screen.findByRole('switch', { name: ROW });
+    const names = [...document.querySelectorAll('.set-name')].map((el) => el.textContent);
+    expect(names.indexOf(ROW)).toBe(names.indexOf('Five-hour usage cap') + 1);
+    expect(sw).not.toBeChecked();
+    expect(screen.getByLabelText(VALUE)).toHaveTextContent(/^3$/);
+    expect(screen.getByText('points')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: `Increase ${VALUE}` })).toBeDisabled();
+    expect(screen.getByRole('button', { name: `Decrease ${VALUE}` })).toBeDisabled();
+    expect(screen.getByText('--max-points', { selector: 'code' }).parentElement?.textContent).toBe(
+      'A tick executes only bugs and tasks scored at or below this many points, and skips those with no score. Grooming is not limited. A job’s --max-points overrides it.'
+    );
+  });
+
+  it('posts {maxPoints: 3} when switched on and shows the answer, not the press', async () => {
+    // The server answers 8, so a card that drew its own press would read 3.
+    const fn = stubFetch({ get: payload(3), post: () => echo({ maxPoints: 8 }) });
+    render(<TickGroup />);
+    await userEvent.click(await screen.findByRole('switch', { name: ROW }));
+
+    await waitFor(() => expect(screen.getByRole('switch', { name: ROW })).toBeChecked());
+    expect(screen.getByLabelText(VALUE)).toHaveTextContent(/^8$/);
+    expect(sent(fn)).toEqual([{ maxPoints: 3 }]);
+  });
+
+  it('posts {maxPoints: null} when switched off', async () => {
+    const fn = stubFetch({ get: payload(3, { maxPoints: 5 }), post: echo });
+    render(<TickGroup />);
+    const sw = await screen.findByRole('switch', { name: ROW });
+    expect(sw).toBeChecked();
+    await userEvent.click(sw);
+
+    await waitFor(() => expect(screen.getByRole('switch', { name: ROW })).not.toBeChecked());
+    expect(sent(fn)).toEqual([{ maxPoints: null }]);
+  });
+
+  it.each([
+    ['Increase', 8],
+    ['Decrease', 3]
+  ] as const)('%s from 5 posts the next score, %d', async (dir, next) => {
+    const fn = stubFetch({ get: payload(3, { maxPoints: 5 }), post: echo });
+    render(<TickGroup />);
+    await press(dir);
+
+    await waitFor(() => expect(screen.getByLabelText(VALUE)).toHaveTextContent(new RegExp(`^${next}$`)));
+    expect(sent(fn)).toEqual([{ maxPoints: next }]);
+  });
+
+  it.each([
+    [13, 'Increase', 'Decrease'],
+    [1, 'Decrease', 'Increase']
+  ] as const)('stops at %d', async (maxPoints, stopped, open) => {
+    stubFetch({ get: payload(3, { maxPoints }) });
+    render(<TickGroup />);
+
+    expect(await screen.findByRole('button', { name: `${stopped} ${VALUE}` })).toBeDisabled();
+    expect(screen.getByRole('button', { name: `${open} ${VALUE}` })).toBeEnabled();
+  });
+
+  it('disables the switch and the stepper when tick.json is unreadable', async () => {
+    stubFetch({ get: payload(3, { source: 'unreadable', error: 'tick.json: bad' }) });
+    render(<TickGroup />);
+
+    expect(await screen.findByRole('switch', { name: ROW })).toBeDisabled();
+    expect(screen.getByRole('button', { name: `Increase ${VALUE}` })).toBeDisabled();
+    expect(screen.getByRole('button', { name: `Decrease ${VALUE}` })).toBeDisabled();
   });
 });
 
