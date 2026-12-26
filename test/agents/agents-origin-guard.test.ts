@@ -118,7 +118,8 @@ describe('the agents POST guard', () => {
         ifUpdatedAt: '2026-09-18T10:00:00Z',
         queued: true,
         inReview: true,
-        planReview: true
+        planReview: true,
+        points: 5
       };
     }
     // The five `/api/dashboards` POSTs (multi-dashboard task 2) take bodies their controller would accept, so a 403 here is the guard's alone.
@@ -148,7 +149,7 @@ describe('the agents POST guard', () => {
   // actually lives — the agents routes (`pause` is task-17's, `stop` is
   // bug-39's), the seven item-write routes task-46 added, `queue`, the
   // eighth (the orchestrator:queued spec, §2), `abort`, the ninth (#225) — the one item write that lives in `agents/`, because it calls the
-  // dashboard — `review`, the tenth (the execute pr-mode spec, decision 9) — and `plan-review`, the eleventh (backlog-tick) — and the five `/api/dashboards` settings POSTs
+  // dashboard — `review`, the tenth (the execute pr-mode spec, decision 9), `plan-review`, the eleventh (backlog-tick), and `points`, the twelfth (story points) — and the five `/api/dashboards` settings POSTs
   // (multi-dashboard task 2), which change which machine a launch may be sent to and so are as guarded as the launch itself.
   // `dispatch-jira` is Jira phase 5's Start, the second session-starting POST; `jira-stop` is its Stop, `jira-open-desktop` its desktop hand-over, and `jira-link` / `jira-unlink` make and drop a link by hand. The four `/api/prs` POSTs are guarded per route
   // beside their unguarded `GET /api/prs`: three (Plan B, task 4) write to GitHub — merge, auto-merge, update-branch — and `/api/prs/refresh` (the PRs track
@@ -178,6 +179,7 @@ describe('the agents POST guard', () => {
     '/api/items/abort',
     '/api/items/review',
     '/api/items/plan-review',
+    '/api/items/points',
     '/api/dashboards/entries',
     '/api/dashboards/entries/delete',
     '/api/dashboards/entries/enabled',

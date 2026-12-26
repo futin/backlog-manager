@@ -4169,6 +4169,10 @@ export interface ItemCreateRequest extends ItemWriteRequest {
   /** `true` creates the issue already carrying `plan-review` (backlog-tick: a plan written unattended). Strictly `=== true`, `runnerFix`'s parse rule, and
    *  riding the create call itself so the issue is never born unlabelled. */
   planReview?: boolean;
+  /** The score the item is born with, as its `points:<n>` label in the create call itself. Sent by `backlog.mjs import` alone, which carries a files item's
+   *  `points:` line over: a second request would leave a stopped import with an unscored issue that its own idempotency check then skips. Anything but one of
+   *  the six is a 400, `kind`'s rule. */
+  points?: Points;
   /** The item this one came from — a promotion or a revive. Prepended to the
    *  body as `_From #<n>._`, which is the GitHub-native cross-link; nothing
    *  derived reads it, exactly as nothing derived read `from:` in frontmatter. */
@@ -4447,6 +4451,22 @@ export const BODY_HASH_HEADER = 'x-bm-body-hash';
 export interface ItemPlanReviewResult {
   id: string;
   planReview: boolean;
+}
+
+/**
+ * `POST /api/items/points` — set an item's story points, or clear them with `null`; the twelfth write route. `points` is one of `POINTS` or a literal `null`,
+ * and anything else, absence included, is a 400: "no value" must be said, because a caller that forgot the field must not clear a score. A number is refused
+ * (409) for an issue that is not a bug or a task on the server's fresh read; `null` is accepted on any, so a stray score can always be cleared.
+ */
+export interface ItemPointsRequest extends ItemWriteRequest {
+  id: string;
+  points: Points | null;
+}
+
+/** What `points` answers on success: the item and the score as it now stands. */
+export interface ItemPointsResult {
+  id: string;
+  points: Points | null;
 }
 
 /**

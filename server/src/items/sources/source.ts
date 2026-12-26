@@ -13,6 +13,8 @@ import type {
   ItemReleaseRequest,
   ItemPlanReviewRequest,
   ItemPlanReviewResult,
+  ItemPointsRequest,
+  ItemPointsResult,
   ItemReviewRequest,
   ItemReviewResult,
   ItemStateRequest,
@@ -254,6 +256,14 @@ export interface ItemWriter {
    * (#884), which is a question about the issue's body as it is now.
    */
   planReview(project: RegistryProject, marker: SourceMarker, req: ItemPlanReviewRequest): Promise<WriteOutcome<ItemPlanReviewResult>>;
+
+  /**
+   * Set the item's story points, or clear them with `null` (the twelfth write route). Unlike the three label routes above it always reads the issue fresh
+   * first: which labels to take off, and whether the item is a bug or a task at all, are both facts about the issue as it is now. The wanted label goes on
+   * before any other of our six comes off, so a write that stops half way leaves two scores — which the mapper reads as the higher one, with an error — and
+   * never none.
+   */
+  points(project: RegistryProject, marker: SourceMarker, req: ItemPointsRequest): Promise<WriteOutcome<ItemPointsResult>>;
 
   /**
    * The claim that holds one item — the lowest live id, the holder `claim`
