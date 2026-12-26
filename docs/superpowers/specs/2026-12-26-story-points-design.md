@@ -61,8 +61,8 @@ One of 1, 2, 3, 5, 8, 13, or no points. No points means "not scored", is drawn a
 
 ### Setting it
 
-One new command, `backlog.mjs points <id> <1|2|3|5|8|13|none>`, is the only thing of ours that changes points on an existing item, in both kinds of project.
-It refuses a number on an idea, a refactor or a rejected item with "<id> is not a bug or a task", exit 1; `none` is accepted on any item, so a stray score can be
+One new command, `backlog.mjs points <id> <1|2|3|5|8|13|none>`, is the only thing of ours that changes points on an existing item, in both kinds of project. It
+refuses a number on an idea, a refactor or a rejected item with "<id> is not a bug or a task", exit 1; `none` is accepted on any item, so a stray score can be
 cleared. In a files project it rewrites the one frontmatter line and nothing else.
 
 In a tracker project it calls a new write route, `POST /api/items/points`, with the guards every item write has:
@@ -119,8 +119,8 @@ finished ones before they are written, because every later score leans on them; 
   included. It takes as many as are missing to make 12 scored finished items, all of them when there are fewer, and none when 12 are already scored.
 - **Open groomed bugs and tasks without points**, all of them.
 
-So a second run only fills gaps and never changes a score. A project with no recorded tokens has an empty first list; its open items are then scored by the fixed
-descriptions.
+So a second run only fills gaps and never changes a score. A project with no recorded tokens has an empty first list; its open items are then scored by the
+fixed descriptions.
 
 *Score only* runs `points` and nothing else: no marker, no `## Points` line, no body edit. In a files project the changed lines stay uncommitted, and the
 closing line says so, as it does for any groom there.
@@ -157,16 +157,17 @@ The item modal shows points beside its token counts. Cards do not.
 ### Checking the scale
 
 `orchestrate.mjs init` copies each item's points into the run file, so a later change does not rewrite history. It copies what the run itself reads, which in a
-files project is the committed item. The sheet shows the file on disk, so a score that is not committed yet filters the sheet but is recorded as not scored. `backlog-retro` adds one table over every dispatched item in the sweep: per value, the number of items, median cost and
-share that needed a fix loop. Items from older run files, and items that had no points at `init`, share one "not scored" row. An item without a recorded cost still counts as an item but is left out of the median. If a 5 does not cost more than a
-2, the table shows it.
+files project is the committed item. The sheet shows the file on disk, so a score that is not committed yet filters the sheet but is recorded as not scored.
+`backlog-retro` adds one table over every dispatched item in the sweep: per value, the number of items, median cost and share that needed a fix loop. Items from
+older run files, and items that had no points at `init`, share one "not scored" row. An item without a recorded cost still counts as an item but is left out of
+the median. If a 5 does not cost more than a 2, the table shows it.
 
 ## Constraints
 
 - Files-project frontmatter is read by hand-copied parsers in the server and the skill tools; a new key they read must be pinned by
   `test/guards/item-reader-twin.test.ts`.
-- Docs, rule files, skill prose and code comments state "eleven write routes" and "eleven labels" in many places; all of them change in the same branch. So does the rule in
-  `.claude/rules/skills.md` that lists which commands write which frontmatter keys.
+- Docs, rule files, skill prose and code comments state "eleven write routes" and "eleven labels" in many places; all of them change in the same branch. So does
+  the rule in `.claude/rules/skills.md` that lists which commands write which frontmatter keys.
 - Skill edits take effect only after push and `pnpm run plugin:sync`.
 
 ## Left to the builder
