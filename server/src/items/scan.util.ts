@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { lastCommitDates } from './git-dates.util';
-import { ItemParseError, clampPhase, deriveGroomed, parseElapsed, parseFrontmatter } from './parse.util';
+import { ItemParseError, clampPhase, deriveGroomed, parseElapsed, parseFrontmatter, parsePoints } from './parse.util';
 import type { BacklogItem, ItemStatus, RegistryProject, Section } from '../../../shared/types';
 
 /**
@@ -67,6 +67,12 @@ export function __scanReadCount(): number {
   return reads;
 }
 
+/** The `points` key, or none: `parsePoints` answers `undefined` for a missing and a malformed value alike, and an `undefined` key would still be a key. */
+function pointsKey(raw: string | undefined): Pick<BacklogItem, 'points'> {
+  const points = parsePoints(raw);
+  return points === undefined ? {} : { points };
+}
+
 /** Reads and parses one item file into everything that does not come from git or the registry; throws what the scan reports. */
 function parseRow(abs: string, leaf: { section: Section; status: ItemStatus }): MemoRow {
   reads++;
@@ -108,6 +114,8 @@ function parseRow(abs: string, leaf: { section: Section; status: ItemStatus }): 
     // says. This is the working tree, deliberately: a line deleted but not yet committed still disables Run, the conservative direction (the tick and
     // orchestrate read `<base>`). See BacklogItem.planReview in shared/types.ts for the other writer and the ladder it feeds.
     ...(fm.fields['plan-review'] !== undefined && fm.fields['plan-review'].toLowerCase() !== 'false' ? { planReview: true as const } : {}),
+    // The files half of the score — the tracker's is its label, in `map-issue.ts`.
+    ...pointsKey(fm.fields.points),
     section: leaf.section,
     status: leaf.status,
     groomed: deriveGroomed(leaf.section, body),

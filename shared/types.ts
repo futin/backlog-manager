@@ -380,6 +380,15 @@ export interface BacklogItem {
    */
   tickOutcome?: { outcome: TickOutcomeKind; kind: 'execute' | 'groom'; hash?: string; at: string; host: string };
   /**
+   * The item's story points: how big its plan is next to the finished items of the same project. A tracker item reads it off its `points:<n>` label
+   * (`map-issue.ts`), a files item off its `points:` frontmatter line (`scan.util.ts`), and both show a score wherever they find one, whatever the section.
+   *
+   * **A number or no key at all**, by `planReview`'s rule and each reader's own spread: absent is "not scored", drawn as `—` and never read as `0`, because an
+   * item nobody has scored is not a small one. Nothing gates on it — no dispatch, tick or orchestrator gate reads it; it is what a person filters the
+   * Orchestrate sheet by.
+   */
+  points?: Points;
+  /**
    * Who holds this TRACKER item's claim right now (#225) — the lowest-id unreleased claim (`heldClaim`, #348), which is the same claim `started` and `phase`
    * are read from. Absent for a files item, an unclaimed issue and a released claim, by the spread `runnerFix` uses, so `'holder' in item` means what it says.
    *
@@ -389,6 +398,20 @@ export interface BacklogItem {
    * run's id, and a run-held claim offers no control at all.
    */
   holder?: ItemHolder;
+}
+
+/**
+ * Every value a score can have, ascending: the Fibonacci-like scale Jira story points use, whose gaps widen because a big item is guessed at more roughly than
+ * a small one. The one home of the list for the server and the client; the skill tools hold a hand copy (a skill's `tools/` may import nothing from here),
+ * pinned by `test/guards/item-reader-twin.test.ts`.
+ */
+export const POINTS = [1, 2, 3, 5, 8, 13] as const;
+
+export type Points = (typeof POINTS)[number];
+
+/** Numbers only: `'5'` off a request body is a mistake worth hearing about, not a five. */
+export function isPoints(value: unknown): value is Points {
+  return (POINTS as readonly unknown[]).includes(value);
 }
 
 /** `BacklogItem.holder`'s shape. */

@@ -622,3 +622,35 @@ describe('tickOutcome', () => {
     expect('tickOutcome' in (mapIssue(issue(), REPO, project, [], NO_WRITERS, false, true, null)?.item ?? {})).toBe(false);
   });
 });
+
+// Story points: a `points:<n>` label of ours is the score, consumed like every other structural label. Everything else that looks like one stays a tag.
+describe('points', () => {
+  const withLabels = (names: string[], over: Partial<GithubIssue> = {}): ReturnType<typeof mapIssue> => map({ labels: names.map((name) => ({ name })), ...over });
+
+  it.each([
+    { labels: ['type:task', 'points:5', 'ui'], points: 5, tags: ['ui'], errors: [] },
+    { labels: ['type:task', 'ui'], points: undefined, tags: ['ui'], errors: [] },
+    { labels: ['type:task', 'points:8', 'points:3'], points: 8, tags: [], errors: ['gh:futin/x#31: 2 points labels (points:3, points:8) — using points:8'] },
+    // Sorted as text 13 comes before 2, so a text sort would name the wrong label twice over.
+    { labels: ['type:task', 'points:2', 'points:13'], points: 13, tags: [], errors: ['gh:futin/x#31: 2 points labels (points:2, points:13) — using points:13'] },
+    { labels: ['type:task', 'points:4'], points: undefined, tags: ['points:4'], errors: [] },
+    { labels: ['type:task', 'points:4', 'points:2'], points: 2, tags: ['points:4'], errors: [] }
+  ])('reads $labels as $points', ({ labels, points, tags, errors }) => {
+    const mapped = withLabels(labels);
+    expect(mapped?.item.points).toBe(points);
+    // Absent, never an `undefined` key: `'points' in item` has to mean what it says.
+    expect('points' in (mapped?.item ?? {})).toBe(points !== undefined);
+    expect(mapped?.item.tags).toEqual(tags);
+    expect(mapped?.errors).toEqual(errors);
+  });
+
+  it('keeps the score of a finished bug', () => {
+    const mapped = withLabels(['type:bug', 'points:13'], { state: 'closed', state_reason: 'completed' });
+    expect(mapped?.item).toMatchObject({ points: 13, tags: [], section: 'bugs', status: 'done' });
+    expect(mapped?.errors).toEqual([]);
+  });
+
+  it('shows the score of an unlabelled issue too: the reader does not judge the section', () => {
+    expect(withLabels(['points:5'])?.item).toMatchObject({ section: 'ideas', untyped: true, points: 5, tags: [] });
+  });
+});

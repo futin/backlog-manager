@@ -1,7 +1,7 @@
 import { deriveGroomed } from '../items/parse.util';
 import { heldClaim, newestClaim, type ParsedClaim } from './claim';
 import { bodyHash } from './poller.service';
-import { IN_REVIEW_LABEL, PLAN_REVIEW_LABEL, QUEUED_LABEL } from './labels';
+import { IN_REVIEW_LABEL, PLAN_REVIEW_LABEL, POINTS_LABELS, QUEUED_LABEL, pointsLabel, pointsOnIssue } from './labels';
 import type { GithubIssue } from './github.client';
 import { trustedAssociation, type WriterLookup } from './trust.util';
 import type { BacklogItem, ClaimCounters, RegistryProject, Section, TickOutcomeRecord } from '../../../shared/types';
@@ -201,9 +201,16 @@ export function mapIssue(
   const inReview = names.includes(IN_REVIEW_LABEL) && !reviewLifted;
   const inReviewNoPr = inReview && !reviewPullOpen;
   const planReview = names.includes(PLAN_REVIEW_LABEL);
+  // Two scores on one issue is a write of ours that half landed, or a person adding one on GitHub without removing the other. The HIGHER one counts, because
+  // the score decides what a person lets into a run and the mistake to avoid is letting in something too big; the error says which labels to settle.
+  const scores = pointsOnIssue(names);
+  const points = scores.at(-1);
+  if (points !== undefined && scores.length > 1) {
+    errors.push(`${issueUrn(repo, issue.number)}: ${scores.length} points labels (${scores.map(pointsLabel).join(', ')}) — using ${pointsLabel(points)}`);
+  }
 
   // Every label that is not a type, a kind, the runner-fix marker, the
-  // in-progress flag, the queued label, the in-review label or the plan-review label. All seven are CONSUMED — they are
+  // in-progress flag, the queued label, the in-review label, the plan-review label or a points label. All eight are CONSUMED — they are
   // structure, and leaving one in `tags` would draw it twice on a card, once as
   // the thing it means and once as a word.
   //
@@ -213,7 +220,8 @@ export function mapIssue(
   // it as the in-progress bar every other item gets. `orchestrator:queued`
   // joined in task-52 for the same reason: the card draws it as its own badge. `in-review` joined with the pr-mode spec: gates read the `inReview` flag
   // below (the disabled Run's reason is the surface — no badge), so a tag would say it twice. `plan-review` joined with backlog-tick for the same reason: gates read `planReview` and the reason on a disabled Run is the surface.
-  const tags = names.filter((n) => !(n in SECTION_BY_LABEL) && !n.startsWith('kind:') && n !== 'runner-fix' && n !== 'in-progress' && n !== QUEUED_LABEL && n !== IN_REVIEW_LABEL && n !== PLAN_REVIEW_LABEL);
+  // The six points labels joined with story points: the Orchestrate sheet and the item modal draw the score. Six exact names, not the prefix, so somebody's own `points:4` stays a tag.
+  const tags = names.filter((n) => !(n in SECTION_BY_LABEL) && !n.startsWith('kind:') && n !== 'runner-fix' && n !== 'in-progress' && n !== QUEUED_LABEL && n !== IN_REVIEW_LABEL && n !== PLAN_REVIEW_LABEL && !POINTS_LABELS.includes(n));
 
   const closed = issue.state === 'closed';
   const reason = typeof issue.state_reason === 'string' ? issue.state_reason : null;
@@ -317,6 +325,8 @@ export function mapIssue(
     // The same spread (backlog-tick). `planReview` has a second writer, `scan.util.ts`, for a files item's `plan-review: true` line, so the absence is
     // arranged in both places and `'planReview' in item` means the same on either source.
     ...(planReview ? { planReview: true as const } : {}),
+    // The same spread again, with `scan.util.ts` as the second writer: an unscored item has no key, because "not scored" must never read as a zero.
+    ...(points !== undefined ? { points } : {}),
     // #341 — the same spread, one writer (this one), and read by every gate that reads `planReview`, one rung before it. See `isUnvetted` for the rule.
     ...(isUnvetted(section, issue, claims, writers) ? { unvetted: true as const } : {}),
     // The bare authorship fact `tick.mjs decide` reads to let a groom of OUR item skip the `plan-review` mark. Positive, by the same spread: the tool reads

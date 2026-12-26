@@ -1,4 +1,4 @@
-import type { Section } from '../../../shared/types';
+import { POINTS, type Points, type Section } from '../../../shared/types';
 
 /** Signals a malformed item file. The scanner catches exactly this type and
  *  reports the file instead of failing the whole index. */
@@ -164,6 +164,19 @@ export function clampPhase(value: string | undefined): '' | 'groom' | 'execute' 
  */
 export function parseElapsed(value: string | undefined): number {
   return value !== undefined && /^\d+$/.test(value) ? parseInt(value, 10) : 0;
+}
+
+/**
+ * A `points:` line's score, or `undefined` for "not scored". Compared as TEXT with the six values rather than parsed: `05` and `5.0` are numbers equal to 5 that
+ * nothing of ours ever writes, and a value a person typed that way is a question, not a score. Absent and malformed read the same, as they do for the counters
+ * above — but the answer is `undefined` and never `0`, because an item nobody has scored is not a small one.
+ *
+ * Twins: `parsePoints` in `skills/backlog/tools/backlog.mjs` and the `points` of `parseItemForGate` in `orchestrate.mjs`, all three over one table in
+ * `test/guards/item-reader-twin.test.ts`.
+ */
+export function parsePoints(raw: string | undefined): Points | undefined {
+  const text = raw?.trim();
+  return POINTS.find((p) => String(p) === text);
 }
 
 /**
