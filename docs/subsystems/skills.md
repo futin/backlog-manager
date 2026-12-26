@@ -229,7 +229,8 @@ nothing is deleted.
 #### `orchestrate.mjs`'s two modes (task-47, spec §7)
 
 The same marker decides, read per call and cached nowhere. **Files mode is byte for byte what it always was** — no command spawns `api-call.mjs` at all, which
-the suite pins by driving a whole stage sequence with `BM_API_PORT` pointed at a closed port. **`github` mode** changes these things and nothing else:
+the suite pins by driving a whole stage sequence twice: against a server that counts requests, and with `BM_API_PORT` pointed at a closed port.
+**`github` mode** changes these things and nothing else:
 
 | Where                | Tracker behaviour                                                                                                                                      |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |

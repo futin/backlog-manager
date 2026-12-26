@@ -22,6 +22,7 @@ import {
 import {
   GROOMED_BUG_BODY,
   GROOMED_TASK_BODY,
+  STREAM_USAGE,
   TASK_9_BODY,
   TASK_9_REL,
   apiItem,
@@ -40,6 +41,7 @@ import {
   runFile,
   seedReadyTask,
   trackerFixture,
+  transcriptAs,
   withApi
 } from './orchestrate-test-lib.mjs';
 
@@ -57,51 +59,78 @@ const STREAM_NOINIT = fileURLToPath(new URL('./fixtures/stream-noinit.jsonl', im
 const UNGROOMED_TASK_BODY = '## Goal\n\nSomething.\n\n## Plan\n\n## Done when\n';
 
 // --- O-1: a files run never touches the API ---------------------------------
+//
+// `projectSource` answers `files` for a project with no `source.json`, and not one command may then spawn the helper. Two cases pin that, because neither
+// alone does:
+//
+//   * **A recording server counts the requests.** Counting is what catches a best-effort caller: `attention` and the queue label `init` and `finish` write
+//     swallow a failed publish by design — one stderr line, exit `0` — so against a closed port a files run that wrongly called the API still passed on exit
+//     codes (#925). The count is read after EVERY command, so a failure names the command that made the request.
+//   * **A closed port proves no command NEEDS the API**, which a server answering every call cannot show. `stderr` is asserted empty there, because a
+//     swallowed failure prints a line.
+//
+// `filesRunSequence` takes one item from `init` to `merged` and ends the run. The commands that need a real worktree or a live child (`worktree`, `watch`,
+// `inspect`, `merge-check`, `cleanup`) are not in it, and `abort` ends a run instead of `finish`, so it has its own case below (bug-40). `heartbeat`, `usage`
+// and `verify` publish only for an item that holds a claim, and a files item never holds one: they are here for a request made any other way.
 
-test('a files run makes no API request at any stage, with the port closed', async (t) => {
-  // The whole point of the marker check: `projectSource` answers `files` for a
-  // project with no `source.json`, and not one command may then spawn the
-  // helper. Pinned by making the API UNREACHABLE rather than by counting
-  // requests — a count can only see the calls a test happens to drive, while a
-  // closed port fails every one of them.
+/** A files project with two ready tasks and the commands of its run, in order. `task-2` stays `pending`, so `reconcile` has a row to report. */
+function filesRunSequence(t) {
   const { home, project } = orchFixture(t);
-  const port = await closedPort();
   seedReadyTask(project, 'task-1', 'a task');
-  // A second item left `pending`, so `reconcile` has a row to report.
   seedReadyTask(project, 'task-2', 'another task');
+  const worktree = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-verify-'));
+  t.after(() => fs.rmSync(worktree, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(worktree, 'backlog'));
+  fs.writeFileSync(path.join(worktree, 'backlog', 'verify.json'), JSON.stringify({ commands: ['node -e "process.exit(0)"'] }));
 
-  const init = await runApi(project, home, port, 'init', '--project', project);
-  assert.equal(init.status, 0, init.stderr);
-
-  for (const args of [
+  const commands = [
+    ['init', '--project', project],
     ['stage', 'task-1', 'preflight'],
     ['stage', 'task-1', 'dispatched', '--session', 's1'],
     ['stage', 'task-1', 'inspecting'],
+    ['usage', 'task-1', '--jsonl', transcriptAs(t, STREAM_USAGE, 'task-1.jsonl')],
+    ['verify', 'task-1', '--cwd', worktree, '--json'],
     ['stage', 'task-1', 'merged'],
-    // task-48's four: each publishes to the issue in a tracker run, and none
-    // may so much as try in a files one.
     ['attention', 'task-2', '--kind', 'parked', '--detail', 'x'],
     ['heartbeat'],
-  ]) {
+    ['reconcile', '--json'],
+    ['finish', '--status', 'done'],
+  ];
+  return { home, project, commands };
+}
+
+test('a files run makes no API request at any stage', async (t) => {
+  const { home, project, commands } = filesRunSequence(t);
+
+  await withApi({}, async (port, requests) => {
+    for (const args of commands) {
+      const out = await runApi(project, home, port, ...args);
+      assert.equal(out.status, 0, `${args.join(' ')}: ${out.stderr}`);
+      assert.equal(requests.length, 0, `${args.join(' ')} reached the API: ${requests.map((r) => `${r.method} ${r.path}`).join(', ')}`);
+    }
+  });
+});
+
+test('a files run needs no API: every command succeeds in silence with the port closed', async (t) => {
+  const { home, project, commands } = filesRunSequence(t);
+  const port = await closedPort();
+
+  for (const args of commands) {
     const out = await runApi(project, home, port, ...args);
     assert.equal(out.status, 0, `${args.join(' ')}: ${out.stderr}`);
+    assert.equal(out.stderr, '', `${args.join(' ')} printed to stderr`);
+    if (args[0] === 'reconcile') {
+      const rows = JSON.parse(out.stdout);
+      assert.deepEqual(rows.map((r) => r.id), ['task-2']);
+      assert.equal('claim' in rows[0], false, 'a files run reports no claim column at all');
+    }
   }
 
-  const reconcile = await runApi(project, home, port, 'reconcile', '--json');
-  assert.equal(reconcile.status, 0, reconcile.stderr);
-  const rows = JSON.parse(reconcile.stdout);
-  assert.deepEqual(rows.map((r) => r.id), ['task-2']);
-  assert.equal('claim' in rows[0], false, 'a files run reports no claim column at all');
-
-  const finish = await runApi(project, home, port, 'finish', '--status', 'done');
-  assert.equal(finish.status, 0, finish.stderr);
-  assert.equal(finish.stderr, '');
-
-  const run = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
-  assert.equal(run.queue[0].stage, 'merged');
-  assert.equal(run.status, 'done');
+  const ended = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
+  assert.equal(ended.queue[0].stage, 'merged');
+  assert.equal(ended.status, 'done');
   // No claim was ever taken, which is the other half of "no request was made".
-  assert.equal(run.queue[0].claim, undefined);
+  assert.equal(ended.queue[0].claim, undefined);
 });
 
 // --- O-2: projectSource, through `plan` -------------------------------------

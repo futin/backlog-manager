@@ -85,8 +85,9 @@ export class OrchestrateError extends Error {
 //
 // **In files mode nothing below is ever reached.** Not one command in this
 // tool spawns the helper for a project with no marker or a `files` one; test
-// case O-1 pins that by running the whole stage sequence with `BM_API_PORT`
-// pointed at a closed port and expecting exit `0` at every step.
+// case O-1 pins that by running the whole stage sequence twice: against a
+// recording server that must see no request, and with `BM_API_PORT` pointed at
+// a closed port, expecting exit `0` and an empty stderr at every step.
 
 // The stack is not running. A code of its own rather than a `1`, for the
 // reason `backlog.mjs`'s own exit `5` has one: "the store said no" and "there
@@ -2408,8 +2409,8 @@ function unvettedGate(item, verdict) {
 // --- the claim, as this machine's state on a tracker item (task-47) ------
 //
 // Everything in this section runs in TRACKER MODE ONLY. A files run reaches
-// none of it, and O-1 pins that by driving a whole stage sequence with the API
-// port closed.
+// none of it, and O-1 pins that by driving a whole stage sequence against a
+// server that counts requests, then with the API port closed.
 //
 // ## Who owns the claim
 //
