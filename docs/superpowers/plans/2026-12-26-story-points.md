@@ -49,7 +49,7 @@ fix the plan line; do not bend the code around it. Any size remark is a guide, n
 | File | Change | Task |
 | ---- | ------ | ---- |
 | `shared/types.ts` | Modify: `POINTS`, `Points`, `isPoints`, `BacklogItem.points`, `ItemCreateRequest.points`, `ItemPointsRequest`, `ItemPointsResult`, `RunQueueItem.points` | 1, 2, 6 |
-| `server/src/tracker/labels.ts`, `server/src/tracker/map-issue.ts`, `server/src/items/scan.util.ts` | Modify | 1 |
+| `server/src/tracker/labels.ts`, `server/src/tracker/map-issue.ts`, `server/src/items/scan.util.ts`, `server/src/items/parse.util.ts` | Modify | 1 |
 | `server/src/items/items-write.controller.ts`, `server/src/items/sources/source.ts`, `server/src/items/sources/github.source.ts` | Modify | 2 |
 | `skills/backlog/tools/backlog.mjs` | Modify | 3 |
 | `skills/backlog-groom/SKILL.md`, `skills/backlog-groom/references/pr-mode.md`, `skills/backlog-groom/references/backlog-tick.md` | Modify | 4 |
@@ -62,9 +62,9 @@ fix the plan line; do not bend the code around it. Any size remark is a guide, n
 
 ### Task 1: The value, its labels and both readers
 
-**Files:** Modify `shared/types.ts` (`BacklogItem`, ~296–385), `server/src/tracker/labels.ts`, `server/src/tracker/map-issue.ts` (182–218, ~300–322),
-`server/src/items/scan.util.ts` (`parseRow`, ~69–125). Test `test/tracker/tracker-labels.test.ts`, `test/tracker/tracker-map.test.ts`,
-`test/tracker/tracker-poll.test.ts` (617–627, 664, 705), `test/items/items.test.ts`.
+**Files:** Modify `shared/types.ts` (`BacklogItem`, ~296–385), `server/src/tracker/labels.ts`, `server/src/tracker/map-issue.ts` (186–225, ~300–322),
+`server/src/items/scan.util.ts` (`parseRow`, ~69–125), `server/src/items/parse.util.ts`. Test `test/tracker/tracker-labels.test.ts`,
+`test/tracker/tracker-map.test.ts`, `test/tracker/tracker-poll.test.ts` (617–627, 664, 705), `test/items/items.test.ts`.
 
 **Interfaces — produces:**
 
@@ -76,8 +76,9 @@ fix the plan line; do not bend the code around it. Any size remark is a guide, n
 
 - [ ] **Step 1: Write the failing tests**
   - `tracker-labels`: `TRACKER_LABELS` holds 17 names; the last six are `points:1, points:2, points:3, points:5, points:8, points:13`, in that order, after
-    `plan-review`. The positional assertions at 47, 56 and 68 are corrected with it. Every new label has a six-digit colour and a description of at most 100
-    characters (GitHub's limit).
+    `plan-review`. Correct with it the count at 47, the positional assertions at 56, 68, 79 and 84, and the title at 77
+    (`the last label is plan-review, after in-review`), since `plan-review` is no longer the last. Every new label has a six-digit colour and a description of
+    at most 100 characters (GitHub's limit).
   - `tracker-poll`: a repo that already has the older eleven gets exactly six create calls, for the six new names. Correct the expectations around it that name
     or count the old eleven (the `eight` fixture at 617 filters by name and must drop the six too).
   - `tracker-map`, one case each:
@@ -91,7 +92,8 @@ fix the plan line; do not bend the code around it. Any size remark is a guide, n
     | `type:task`, `points:4`, `points:2` | 2 | `['points:4']` | none |
     | `type:bug`, `points:13`, closed as completed | 13 | `[]` | none |
 
-    Add a case whose two labels sort differently as text and as numbers, listed as `points:2` then `points:13`: the answer is 13.
+    Add a case whose two labels sort differently as text and as numbers, listed as `points:2` then `points:13`: the answer is 13 and the error ends
+    `2 points labels (points:2, points:13) — using points:13`.
   - An unlabelled issue with `points:5` keeps `points: 5` on its `ideas` row: the readers do not judge the section.
   - `items.test.ts`, files frontmatter: two lines, `points: 8` then `points: 3` → 3, the last one. `points: 5` → 5; `points: 13` in `done/` → 13; `4`, `05`,
     `5.0`, `five`, an empty value and `0` → key absent, and the item is still listed with no scan error.
@@ -144,7 +146,7 @@ fix the plan line; do not bend the code around it. Any size remark is a guide, n
     interleave their calls.
   - `create` with `points: 5` sends `points:5` in the create call's own labels; `points: 4` is a 400 with no call; without the key the labels are what they are
     today.
-  - `wire-types.test.ts` runs as a guard only: no client code calls this route, so its table gets no row.
+  - `wire-types.test.ts` runs as a guard only: no client code calls this route, so its `ROUTES` table gets no row.
   - Add the route to the shared lists: sync off, files project, database outage, foreign origin.
 - [ ] **Step 2: Run; expect failures** (404 on the route): `pnpm run test:jest test/tracker/tracker-write.test.ts test/tracker/tracker-sync-refusals.test.ts
   test/server/outage.test.ts test/agents/agents-origin-guard.test.ts test/guards/wire-types.test.ts`
@@ -159,13 +161,14 @@ fix the plan line; do not bend the code around it. Any size remark is a guide, n
 ### Task 3: `backlog.mjs points` and `points-refs`
 
 **Files:** Modify `skills/backlog/tools/backlog.mjs` (usages 2285–2351, `writeItemFile` 1499, `review`/`plan-review` verbs 3876–3935, import create payload
-~3755). Test `skills/backlog/tools/backlog.test.mjs`.
+~3755). Test `skills/backlog/tools/backlog.test.mjs`, `test/guards/item-reader-twin.test.ts`.
 
 **Interfaces**
 
 - Consumes: `POST /api/items/points` and `ItemCreateRequest.points` from Task 2; `BacklogItem.points` in `GET /api/items`.
 - Produces: the two verbs below, and two exported pure functions over `{ id, title, points, executeTokens, created }`:
-  `pickPointsRefs(finished): Array<{ points, items }>` and `pickUnscored(finished): items` (the sample below).
+  `pickPointsRefs(finished): Array<{ points, items }>` and `pickUnscored(finished): items` (the sample below). Also exported from `backlog.mjs`:
+  `parsePoints(raw: string | undefined): Points | undefined`, the twin of the server's.
 
 **`points <id> <1|2|3|5|8|13|none>`** prints `<id> points <n>` or `<id> not scored`, exit 0. The tracker id prints as the full URN, as `review` prints it. Wrong
 arguments print the usage and exit 1 before any request. A number for a files item that is not a bug or a task, or is rejected, prints
@@ -211,7 +214,8 @@ fewer take all; otherwise take the positions `round(i × (n − 1) ÷ (k − 1))
   created without the key, and the import finishes.
 - [ ] **Step 5: Extend the twin guard, then run; expect failures.** In `test/guards/item-reader-twin.test.ts` add a second table of frontmatter values and their
   hand-stated answers: `1`, `2`, `3`, `5`, `8`, `13` and `  5  ` → the number; `4`, `0`, `05`, `5.0`, `five`, `-5` and an empty value → none; `8` then `3` → 3.
-  Run it, LF and CRLF, through the server's `parsePoints` and an exported `parsePoints` of `backlog.mjs`. Then
+  Each row is a whole item text, not a bare value: the text goes through that side's own `parseFrontmatter` and then its `parsePoints`, for the server and for
+  `backlog.mjs`, because the splitter is what decides line endings and which of two lines counts. Run every row in LF and in CRLF. Then
   `node scripts/test-tmpdir.mjs skills/backlog/tools/backlog.test.mjs` and `pnpm run test:jest test/guards/item-reader-twin.test.ts`.
 - [ ] **Step 6: Implement.** "Groomed" on a files project has no reader in `backlog.mjs` yet: copy the rule `tick-lib.mjs` holds, name the original in the
   comment, and add the copy to `item-reader-twin.test.ts`, which already runs the others. The files write edits one line of the raw text and does not go through
@@ -266,7 +270,8 @@ statements and points to it from Promote, Plan the fix and the trigger "score th
 `client/src/components/board/OrchestrateSheet.tsx` (188, 194), `client/src/components/board/orchestrate/ItemsStep.tsx`,
 `client/src/components/board/orchestrate/OrderStep.tsx`, `client/src/components/board/ItemModal.tsx` (219–220), `client/src/styles.css`. Test
 `test/orchestrator/orchestrate-draft.test.ts`, `test/orchestrator/orchestrate-draft-hook.test.tsx`, `test/orchestrator/orchestrate-steps.test.tsx`,
-`test/orchestrator/orchestrate-uncommitted.test.tsx`, `test/orchestrator/orchestrator-start-ui.test.tsx`, `test/items/item-modal.test.tsx`.
+`test/orchestrator/orchestrate-uncommitted.test.tsx`, `test/orchestrator/orchestrator-start-ui.test.tsx`, `test/items/item-modal.test.tsx`,
+`test/board/board.test.tsx`.
 
 **Interfaces**
 
@@ -311,11 +316,12 @@ statements and points to it from Promote, Plan the fix and the trigger "score th
     ticked once the limit is lifted.
   - Order step under a limit: the whole note is `the points limit already pins this run to these items. Reset only restores the queue's own order.`; under "any"
     its text is unchanged.
-  - Item modal: `points` beside the token counts for a scored item; no such line for one that is not scored. A board card for a scored item has no text
-    `5 points` and no element labelled so.
+  - Item modal: `points` beside the token counts for a scored item; no such line for one that is not scored. In `test/board/board.test.tsx`, a card for an item
+    with 5 points has no text `5 points` and no element labelled so; this one case passes before the implementation too, and is there to keep the score off the
+    card.
 - [ ] **Step 4: Run; expect failures:** `pnpm run test:jest test/orchestrator/orchestrate-draft.test.ts test/orchestrator/orchestrate-draft-hook.test.tsx
   test/orchestrator/orchestrate-steps.test.tsx test/orchestrator/orchestrate-uncommitted.test.tsx test/orchestrator/orchestrator-start-ui.test.tsx
-  test/items/item-modal.test.tsx`
+  test/items/item-modal.test.tsx test/board/board.test.tsx`
 - [ ] **Step 5: Implement.** `resolveSelection` and `uncommittedFates` get the visible rows; `selected` keeps its stored meaning. Under a limit, "select all"
   adds the visible ids to the ticked set and collapses to `null` when the set then covers the whole queue; "select none" removes only the visible ids. Use the
   existing `ui/Select.tsx`; add no colour.
@@ -330,7 +336,7 @@ statements and points to it from Promote, Plan the fix and the trigger "score th
 `skills/backlog-orchestrate/tools/orchestrate.mjs` (`makeQueueItem` 1460, `parseItemForGate` ~1619, `buildGatedQueue` 1909–2025, tracker map ~2310, call at
 3720), `skills/backlog-retro/tools/lib/run-files.mjs` (`readItem` 96), `totals.mjs` (`computeTotals` 139), `text.mjs` (45–75), `skills/backlog-retro/SKILL.md`
 §3. Test `orchestrate.test.mjs` (81–93, 921–932), `orchestrate-tracker.test.mjs`, `retro-lib.test.mjs`, `retro.test.mjs`,
-`test/orchestrator/orchestrator-shapes.test.ts`.
+`test/orchestrator/orchestrator-shapes.test.ts`, `test/guards/item-reader-twin.test.ts`.
 
 **Interfaces — produces:** `RunQueueItem.points?: Points | null` (optional in the type because older run files lack it; `init` always writes it, `null` for not
 scored); retro `totals.byPoints: Array<{ points: number | null, items: number, medianCostUsd: number | null, fixLoopShare: number }>`, the share a fraction from
@@ -340,7 +346,8 @@ scored); retro `totals.byPoints: Array<{ points: number | null, items: number, m
   - Every queue item `init` writes has `points`, and the key set equals the fixture's. Give the fixture's items different values, one of them `null`.
   - Files project: the committed item says `points: 3` and the working file says `points: 8` → the run file says 3. No line, or `points: 4` → `null`.
   - Tracker project: the API row's `points: 5` → 5; no key → `null`. Two items with different scores keep their own.
-  - Twin guard: `parseItemForGate(text).points` joins the points table in `test/guards/item-reader-twin.test.ts` as its third reader, with `null` for none.
+  - Twin guard: `parseItemForGate(text).points` joins the points table in `test/guards/item-reader-twin.test.ts` as its third reader, over the same item texts,
+    with `null` for none.
   - A score never changes a verdict or the order: the queue built with and without scores is the same apart from `points`.
 - [ ] **Step 2: Write the failing retro tests.** One sweep, all dispatched unless said otherwise:
 
@@ -384,8 +391,9 @@ Known places for eleven → twelve or seventeen: `CLAUDE.md:94`; `README.md:94`;
 Places that say **ten**, meaning the controller's own routes or the `GithubSource` writes, become eleven: `.claude/rules/items.md:12`;
 `.claude/rules/tracker.md:172`; `docs/overview.md:149`; `docs/subsystems/api.md:57, 177`; `docs/subsystems/invariants.md:4082`;
 `server/src/items/items-write.controller.ts:28, 36, 213, 367`; `server/src/items/items.service.ts:308, 369`; `server/src/items/sources/source.ts:126`;
-`server/src/items/write-gate.util.ts:7`; `shared/types.ts:3809`; `test/agents/agents-origin-guard.test.ts:102`; `test/tracker/tracker-cold-cache.test.ts:328`.
-The Jira module's ten routes are another count and stay.
+`server/src/items/write-gate.util.ts:7`; `shared/types.ts:3809`; `test/agents/agents-origin-guard.test.ts:102`; `test/server/outage.test.ts:46`;
+`test/tracker/tracker-cold-cache.test.ts:328`. `server/src/tracker/poller.service.ts:1545, 1572` say "the ten labels", already one behind: they become
+seventeen. The Jira module's ten routes are another count and stay.
 
 **`.env.example` also says "the eleven labels" and is off limits:** the permission rules deny reading `./.env.*`, so no session edits it by any route. Report it
 to the user as a one-word change for them to make.
@@ -397,11 +405,12 @@ to the user as a one-word change for them to make.
   no gate reads them), `board.md` (a limit always sends ids, and why), `docs/subsystems/api.md` (the route), `docs/subsystems/board.md` (the filter),
   `docs/subsystems/skills.md` (both verbs, *Score only*), `docs/subsystems/invariants.md` (one section: points never gate, and why they are relative),
   `skills/backlog/SKILL.md` (the two verbs), `.claude/DESIGN.md` §8.7 (the filter row).
-- [ ] **Step 3: Check.** Run the command above, and `git grep -nwi ten` over the files in the second list. Every line left either counts something else (Popover
-  composers, the retro's eleven measures, `run-as-main`, ages, Jira routes), names `plan-review` or `review` by its place in history, or counts the controller's
-  own eleven. Also `the-eleven-item-write-routes` has no hits. Then `pnpm run test:jest test/guards/claude-rules.test.ts test/guards/dialog-count-docs.test.ts
-  test/guards/marker-readers.test.ts test/guards/design-guards.test.ts` passes. `CLAUDE.md` stays under 19 KB (18,686 bytes before this branch), and its
-  headline stays equal to the rule file's copy.
+- [ ] **Step 3: Check.** Run the command above, and, over the whole repo,
+  `git grep -nwi ten -- ':!docs/superpowers' ':!CHANGELOG.md' ':!.env*' ':!audits' | grep -iE "rout|write|label"`. Every line left either counts something else
+  (Popover composers, the retro's eleven measures, `run-as-main`, ages, Jira routes), names `plan-review` or `review` by its place in history, or counts the
+  controller's own eleven. Also `the-eleven-item-write-routes` has no hits. Then `pnpm run test:jest test/guards/claude-rules.test.ts
+  test/guards/dialog-count-docs.test.ts test/guards/marker-readers.test.ts test/guards/design-guards.test.ts` passes. `CLAUDE.md` stays under 19 KB (18,686
+  bytes before this branch), and its headline stays equal to the rule file's copy.
 - [ ] **Step 4: Commit** `docs: describe story points and correct the route and label counts`
 
 ---
