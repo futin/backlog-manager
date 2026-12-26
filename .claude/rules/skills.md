@@ -54,7 +54,9 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   `.worktrees/<id>`, execute's `.worktrees/execute-<id>` and a PR-mode groom's `.worktrees/groom-<id>` trees skipped), a live claim, or a fresh remote run.
   Execute is capped by the open PRs whose head starts `execute/` (`gh pr list --state open --limit 500`; no `gh`, a failure,
   a `gh` still running after 15 s, unparseable output or 500 results is `cannot count open PRs`) and groom by the items carrying `plan-review`, each cap the
-  flag, else `tick.json`'s `maxPrs`/`maxPlans`, else 2/3; a groom only plans an ungroomed bug or promotes a refactor, and skips an item whose
+  flag, else `tick.json`'s `maxPrs`/`maxPlans`, else 2/3. With a largest item set (`--max-points S`, else `tick.json`'s `maxPoints`, else off) an execute picks
+  only an item scored S or below (`heldByPoints`), passes over one with no score, and says how many it held back when nothing fits (`nothingReady`); it records
+  nothing for them and no groom reads the limit. A groom only plans an ungroomed bug or promotes a refactor, and skips an item whose
   `groom/<id>` branch or `.worktrees/groom-<id>` tree exists (`groomTaken`). A base that is not a local branch (`branchExists`, #886) gives no execute in either
   source, reason `base <name> is not a local branch — pass --base, or run git remote set-head origin -a`, said before any PR cap; grooms still run, own-item
   ones aside. The mark is the label on a tracker project and a `plan-review: true`
@@ -102,7 +104,8 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   a halted project costs one call and no API traffic and the check works with the stack down; a stale lock is still recovered while halted, and an unreadable
   `tick.json` is `idle` too (`<path> unreadable — fix or remove it by hand`), never a default. `status` prints `breaker: N of M failures in a row` or `breaker:
   HALTED — N failures in a row (halt after M) since <at>`, plus ` (reset <resetAt>)`, and `status --json` carries `breaker: { streak, haltAfter, halted, resetAt,
-  settings }` and `caps: { maxPlans, maxPrs, source }`. The rule has TWO copies — `tick-breaker.mjs` and `server/src/tick/tick-breaker.util.ts` — because a skill's `tools/` never imports `server/` or
+  settings }` and `caps: { maxPlans, maxPrs, maxPoints, source }`. The rule has TWO copies — `tick-breaker.mjs` and `server/src/tick/tick-breaker.util.ts` —
+  because a skill's `tools/` never imports `server/` or
   `shared/`; the same `streakOf` table is pinned row for row in `tick-breaker.test.mjs` and `test/tick/tick-breaker.test.ts`, and `test/guards/tick-breaker-twin.test.ts`
   runs both copies — constants, `streakOf` and the `tick.json` reader — over one case set, so a change to one is a change to both.
   Reset is a `resetAt` stamp the server writes — `max(now, newest parseable at)` — and the tool never writes `tick.json`. Why:
@@ -152,7 +155,8 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   `runner-fix:`'s family — a GATE, not a lifecycle key, and not a status: a files project's tick groom always writes it
   in the same write as the plan (no own-item skip there), every execute gate refuses an
   item that carries it, and a person approves by deleting the line and committing. It is read by PRESENCE, any value but `false` (trimmed, case-insensitive)
-  counting, so a hand-typed `plan-review: yes` still gates. `points:` is the third non-lifecycle key a tool writes, and no gate reads it: `backlog.mjs points`
+  counting, so a hand-typed `plan-review: yes` still gates. `points:` is the third non-lifecycle key a tool writes, and only a limit a person sets reads it (the
+  Orchestrate sheet's `max points`, the tick's `maxPoints`): `backlog.mjs points`
   sets, replaces or clears that one line and leaves every other byte alone (`updated:` is not restamped, so a score never brings an item back from Archive), and
   `import` carries it through `create`. A groom sets it by the command, never by hand. Why:
   [invariants.md](docs/subsystems/invariants.md#started-and-phase-are-the-lifecycle-keys-in-frontmatter-and-neither-is-a-status)

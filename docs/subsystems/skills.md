@@ -98,8 +98,9 @@ A groom that writes a plan also gives it story points, one of `1, 2, 3, 5, 8, 13
 (`backlog.mjs points-refs`), writes one line saying why under `## Points`, and sets the number with `backlog.mjs points` before it releases the item. A failed
 `points` is reported and never holds the groom up. **Score only** ("score the backlog") is the one other thing the skill does with points: asked for by a
 person, it scores the finished items `points-refs --unscored` picks, has the person agree them, then scores the open groomed ones, and it never changes a
-score that is there. Points gate nothing
-([invariants.md](invariants.md#story-points-inform-and-never-gate-and-they-are-relative-to-one-project)); `backlog-retro` prints what each score cost in its
+score that is there. Points gate only where a person sets a limit
+([invariants.md](invariants.md#story-points-gate-only-where-a-person-sets-a-limit-and-they-are-relative-to-one-project)); `backlog-retro` prints what each score
+cost in its
 `WHAT EACH SCORE COST` table, which is how a scale that measures nothing would show. The flow is `skills/backlog-groom/references/points.md`.
 
 #### Descriptions carry routing only
@@ -339,6 +340,12 @@ reading it will not vouch for (BM_AGENTS off, unreachable, stale, a window alrea
 count as no reading too, because blocking on a missing reading would stop a files project's ticks whenever the board is off. The peek gate must repeat
 `--max-usage` like every other `decide` flag.
 
+**The largest item a tick executes.** `--max-points S` (one of `1, 2, 3, 5, 8, 13`, anything else a usage error at parse time), else `tick.json`'s `maxPoints`
+(Runs › Settings › Backlog tick), else off, makes the execute step pass over every ready item scored above it and every one with no score, and take the next
+that fits. When nothing fits, the execute half of `idle` reads `no ready bug or task scored <S> or below (<n> held back: <a> over the limit, <u> not scored)`, a
+zero part left out, and it stays `no ready bug or task` when the limit held nothing back. Grooming goes on as without a limit, own-item grooms included. Nothing
+is recorded for a held-back item, and the peek gate must repeat the flag like every other.
+
 **A tracker project's index is believed only once the poller has read its repo.** The server's cache is in memory and per repo, so after every restart
 `/api/items` lists no rows for a project until that repo's first sync lands — and an empty list read as it stands is `nothing to do`. So `decide` also reads
 `GET /api/trackers` and finds the project's row by `path`: no row, or a `null` `polledAt`, is `idle: tracker not polled yet: <repo>`; an `access` other than
@@ -357,7 +364,7 @@ job's prompt carries, in the same values.
 — reset on the board, Runs › Ticks`, once the streak of `state.json`'s `recent` reaches `haltAfter` (`$BM_TICK_FILE`, 1–10, default 3). A halt is never stored,
 and only a person's Reset clears it; `released` (below) neither counts nor resets. The walk, the two `streakOf` copies and their pins, the
 unreadable-`tick.json` case and `status`'s `breaker:` / `caps:` lines (`status --json` carries `breaker: { streak, haltAfter, halted, resetAt, settings }` and
-`caps: { maxPlans, maxPrs, source }`) are in [rules/skills.md](../../.claude/rules/skills.md) and
+`caps: { maxPlans, maxPrs, maxPoints, source }`) are in [rules/skills.md](../../.claude/rules/skills.md) and
 [invariants.md](invariants.md#a-tick-halt-is-derived-from-the-records-and-the-reset-time-never-stored-and-only-a-persons-reset-clears-it).
 
 **`released` is an environment failure, proved by the boot stamp.** On a tracker project a tick's lock records the `bootedAt` that `GET /api/health` answered;

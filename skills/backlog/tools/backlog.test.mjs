@@ -7872,7 +7872,8 @@ test('points.md holds the scale, the comparison and what happens when there is n
     ['Do not repeat the number', 'an override would make the line wrong'],
     ['suggest a split', '13 is too big'],
     ['Unattended, write the suggestion on that same line', 'nobody is there to be told'],
-    ['The item stays executable', 'no gate reads points'],
+    ['The item stays executable', 'a 13 is advice, not a refusal'],
+    ["A limit you have seen, in a prompt or in a tick's reason, is never a reason for a lower score.", 'a score set to get an item through a limit measures nothing'],
     ['report it and finish the groom', 'a failed `points` never costs a finished plan'],
     ['fewer than three scored finished items, or when `points-refs` fails', 'when the fixed descriptions apply'],
   ]

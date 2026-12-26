@@ -424,10 +424,12 @@ The `Backlog tick` card (`TickGroup`, Runs › Settings) holds machine-wide cont
 steppers over 1–10 (`NumberField` ladder mode) — failed ticks in a row that halt a project (`haltAfter`, default 3) and the two caps a tick job applies when its
 prompt carries no flag (#378), **Plans awaiting review** (`maxPlans`, default 3) and **Open execute PRs** (`maxPrs`, default 2) — then **Five-hour usage cap**
 (`maxUsage`, off by default, a Switch beside a free 1–100 `NumberField`: on posts `TICK_USAGE_LIMITS.default`, 80, off posts `null`; it rounds and clamps what
-it posts because the server answers a `maxUsage` outside the range with a 400), and a Switch, **Auto-merge low-risk PRs** (`lowRiskAutoMerge`, default off);
-each cap's hint names the `--max-plans` / `--max-prs` / `--max-usage` flag that still wins (DESIGN.md §8.6 states the exception). Each pick posts only its own
+it posts because the server answers a `maxUsage` outside the range with a 400), **Largest item to execute** (`maxPoints`, off by default, a Switch beside a
+ladder over the six scores: on posts `TICK_POINTS_DEFAULT`, 3, off posts `null`), and a Switch, **Auto-merge low-risk PRs** (`lowRiskAutoMerge`, default off);
+each limit's hint names the `--max-plans` / `--max-prs` / `--max-usage` / `--max-points` flag that still wins (DESIGN.md §8.6 states the exception). Each pick
+posts only its own
 key to `settings/tick.json` through `POST /api/ticks/config`, and the card is drawn from the POST's own answer; it mounts `useTicks({ live: false })`, so it
-never polls. When the server reports `source: "unreadable"` all five are disabled and the first hint names the file, because every write would be a 409; a
+never polls. When the server reports `source: "unreadable"` all six are disabled and the first hint names the file, because every write would be a 409; a
 refused save renders one red line under the controls while every value shown stays the one the server holds.
 
 The `Time zone` card (`TimeZoneGroup`, #241), on General: one `Select` over the platform's zones, its first option `Each browser's own (<this browser's zone>)`

@@ -1,8 +1,9 @@
 # backlog-groom — story points
 
 Read this file **in full, once**, when a groom reaches the point where its plan is drafted, or when the trigger is "score the backlog". Points say how much work
-an item is, on the scale `1, 2, 3, 5, 8, 13`, so that a person can plan by size. They inform and never gate: no reader refuses an item for its score or for
-having none. A reference file is read with the Read tool and never has `${CLAUDE_PLUGIN_ROOT}` filled in: replace it in any command copied from here with the
+an item is, on the scale `1, 2, 3, 5, 8, 13`, so that a person can plan by size. The one thing that skips an item for its score, or
+for having none, is a limit a person set: on the board's Orchestrate sheet, or for the tick. A reference file is read with the Read tool and never has
+`${CLAUDE_PLUGIN_ROOT}` filled in: replace it in any command copied from here with the
 absolute path SKILL.md's own commands show.
 
 ## Score a plan
@@ -19,6 +20,7 @@ the idea or the refactor it came from.
 
 2. **Compare the plan with them on four things**: files and areas touched, number of steps, how much is still unknown, and how hard the result is to prove. Pick
    the value whose items are most like this one. Open one of them with `show <id>` when its title does not say enough.
+   A limit you have seen, in a prompt or in a tick's reason, is never a reason for a lower score.
 
 3. **Write the plan with a `## Points` section right after `## Verify`, in the same write as the plan.** It is one line that says why, naming the items you
    compared with. Do not repeat the number there: a person can change the score later, and a line that states it would then be wrong.
@@ -35,7 +37,7 @@ the idea or the refactor it came from.
    the number by hand instead.
 
 5. **13 means too big for one session.** Say so and suggest a split, naming the parts. Unattended, write the suggestion on that same line under `## Points`. The
-   item stays executable: a 13 is advice to a person, and no gate reads it.
+   item stays executable: a 13 is advice to a person, and only a limit a person set skips it.
 
 **With fewer than three scored finished items, or when `points-refs` fails**, there is nothing to compare with. The command says so itself in the first case.
 Use the fixed descriptions, and let the `## Points` line say that you did:
