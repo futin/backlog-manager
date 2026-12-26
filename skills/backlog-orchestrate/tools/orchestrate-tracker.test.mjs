@@ -25,6 +25,7 @@ import {
   STREAM_USAGE,
   TASK_9_BODY,
   TASK_9_REL,
+  addWorktree,
   apiItem,
   claimRoutes,
   closedPort,
@@ -32,6 +33,7 @@ import {
   gateBodyHash,
   gateRoutes,
   git,
+  gitOk,
   orchFixture,
   plan,
   planGitFixture,
@@ -741,30 +743,116 @@ test('#586: a pull that timed out or died on a signal refuses init with its own 
   assert.equal(pullFailure('/t', 'main', { status: 0, signal: null, stdout: 'Already up to date.\n' }), null);
 });
 
+/**
+ * Gives `project` an `origin` that is one commit ahead on `base`, and returns that commit — the remote's tip. The remote starts as a bare clone, so it shares
+ * the project's history; the commit is pushed from a second clone, so the project has never seen it. `project` needs at least one commit on `base`.
+ *
+ * `diverged` also commits in the project root, which must hold `base`: git then refuses to fast-forward because both sides moved, not because the histories
+ * are unrelated. Every git call is checked (#892): `pullFailure` prints "cannot fast-forward" for ANY failed pull, so an unchecked setup that never pushed
+ * would pass the diverged case for the wrong reason.
+ */
+function remoteAhead(t, project, { base = 'main', diverged = false } = {}) {
+  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-remote-')));
+  t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+  const remote = path.join(scratch, 'remote.git');
+  const seed = path.join(scratch, 'seed');
+
+  gitOk(scratch, 'clone', '-q', '--bare', project, remote);
+  gitOk(scratch, 'clone', '-q', '-b', base, remote, seed);
+  fs.writeFileSync(path.join(seed, 'theirs.txt'), 'theirs\n');
+  gitOk(seed, 'add', '-A');
+  gitOk(seed, 'commit', '-q', '-m', 'theirs');
+  gitOk(seed, 'push', '-q', 'origin', base);
+
+  if (diverged) {
+    fs.writeFileSync(path.join(project, 'mine.txt'), 'mine\n');
+    gitOk(project, 'add', '-A');
+    gitOk(project, 'commit', '-q', '-m', 'mine');
+  }
+  gitOk(project, 'remote', 'add', 'origin', remote);
+  return branchTip(remote, base);
+}
+
+const branchTip = (repo, branch) => gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`).trim();
+
+/** `init` on a tracker project with one ready bug, so a run that starts has a queue to write. */
+async function initTracker(project, home, ...args) {
+  const routes = gateRoutes([apiItem(project, 3, { section: 'bugs' })], { 3: GROOMED_BUG_BODY });
+  const { out } = await withApi(routes, (port) => runApi(project, home, port, 'init', '--project', project, ...args));
+  return out;
+}
+
+test('init fast-forwards a base that is behind origin, in the root that holds it', async (t) => {
+  const { home, project } = trackerFixture(t);
+  commitEverything(project, 'seed');
+  const tip = remoteAhead(t, project);
+  assert.notEqual(branchTip(project, 'main'), tip);
+
+  const out = await initTracker(project, home);
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(branchTip(project, 'main'), tip);
+  assert.equal(fs.existsSync(path.join(project, 'theirs.txt')), true, 'the root holds main, so its working tree moves with it');
+  assert.equal(fs.existsSync(runFile(home, project)), true);
+});
+
+test('init fast-forwards a base that is behind origin in the second worktree that holds it, and leaves the root alone', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const tree = addWorktree(project, 'feature', 'feature/x');
+  const tip = remoteAhead(t, project, { base: 'feature/x' });
+  const mainBefore = branchTip(project, 'main');
+  assert.notEqual(branchTip(project, 'feature/x'), tip);
+
+  const out = await initTracker(project, home, '--base', 'feature/x');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(branchTip(project, 'feature/x'), tip);
+  assert.equal(fs.existsSync(path.join(tree, 'theirs.txt')), true);
+  assert.equal(branchTip(project, 'main'), mainBefore);
+  assert.equal(fs.existsSync(path.join(project, 'theirs.txt')), false);
+});
+
+test('init pulls nothing when origin is ahead of a base no tree holds', async (t) => {
+  const { home, project } = trackerFixture(t);
+  commitEverything(project, 'seed');
+  gitOk(project, 'branch', 'feature/x');
+  const tip = remoteAhead(t, project, { base: 'feature/x' });
+  const before = branchTip(project, 'feature/x');
+
+  const out = await initTracker(project, home, '--base', 'feature/x');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(branchTip(project, 'feature/x'), before);
+  assert.notEqual(git(project, 'cat-file', '-e', tip).status, 0, 'origin’s commit was fetched, so something pulled');
+});
+
+test('init leaves a base that already equals origin where it is', async (t) => {
+  const { home, project } = trackerFixture(t);
+  commitEverything(project, 'seed');
+  const tip = remoteAhead(t, project);
+  gitOk(project, 'pull', '-q', '--ff-only', 'origin', 'main');
+  assert.equal(branchTip(project, 'main'), tip);
+
+  const out = await initTracker(project, home);
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(branchTip(project, 'main'), tip);
+});
+
 test('init refuses when the base cannot fast-forward onto origin, and writes nothing', async (t) => {
   const { home, project } = trackerFixture(t);
-  // A real diverged remote: a bare repo with one commit the project does not
-  // have, and a project with one commit of its own.
-  const remote = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-remote-')));
-  t.after(() => fs.rmSync(remote, { recursive: true, force: true }));
-  spawnSync('git', ['init', '-q', '--bare', '-b', 'main', remote], { encoding: 'utf8' });
-
-  const seed = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-seed-')));
-  t.after(() => fs.rmSync(seed, { recursive: true, force: true }));
-  spawnSync('git', ['clone', '-q', remote, seed], { encoding: 'utf8' });
-  fs.writeFileSync(path.join(seed, 'theirs.txt'), 'theirs\n');
-  commitEverything(seed, 'theirs');
-  spawnSync('git', ['-C', seed, 'push', '-q', 'origin', 'main'], { encoding: 'utf8' });
-
-  fs.writeFileSync(path.join(project, 'mine.txt'), 'mine\n');
-  commitEverything(project, 'mine');
-  spawnSync('git', ['-C', project, 'remote', 'add', 'origin', remote], { encoding: 'utf8' });
+  commitEverything(project, 'seed');
+  const tip = remoteAhead(t, project, { diverged: true });
+  const before = branchTip(project, 'main');
 
   const { out } = await withApi(gateRoutes([], {}), (port) => runApi(project, home, port, 'init', '--project', project));
 
   assert.equal(out.status, 1, out.stdout);
   assert.match(out.stderr, /cannot fast-forward/);
   assert.equal(fs.existsSync(runFile(home, project)), false);
+  assert.equal(branchTip(project, 'main'), before);
+  // The pull fetched origin's commit and it shares history with the base, so divergence is what git refused.
+  gitOk(project, 'merge-base', 'main', tip);
 });
 
 test('init and stage exit 8 with nothing written when the API is down', async (t) => {
