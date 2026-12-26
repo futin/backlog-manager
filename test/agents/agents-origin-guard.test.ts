@@ -99,7 +99,7 @@ describe('the agents POST guard', () => {
   // here, because the guard refuses every case in this loop before a handler
   // runs.
   const bodyFor = (route: string): Record<string, unknown> => {
-    // Every field any of the ten needs, in one object: the routes validate
+    // Every field any of the eleven needs, in one object: the routes validate
     // the BODY before they ask which project this is, so a body missing a field
     // would be refused for the wrong reason and the case below would pass on a
     // 400 that says nothing about the project gate.

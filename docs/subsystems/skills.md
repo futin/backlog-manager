@@ -94,6 +94,14 @@ would get alone, and never a reject without asking. `--finish pr` and a tick sta
 billable tokens in a session that worked several in sequence, about 107k in a session of its own, where 60% is the start-up context, and 153k when one session
 handed its 22 bugs to six subagents. That last figure is one run, and nothing controlled for how hard the items were.
 
+A groom that writes a plan also gives it story points, one of `1, 2, 3, 5, 8, 13`: it compares the plan with finished items of the same project
+(`backlog.mjs points-refs`), writes one line saying why under `## Points`, and sets the number with `backlog.mjs points` before it releases the item. A failed
+`points` is reported and never holds the groom up. **Score only** ("score the backlog") is the one other thing the skill does with points: asked for by a
+person, it scores the finished items `points-refs --unscored` picks, has the person agree them, then scores the open groomed ones, and it never changes a
+score that is there. Points gate nothing
+([invariants.md](invariants.md#story-points-inform-and-never-gate-and-they-are-relative-to-one-project)); `backlog-retro` prints what each score cost in its
+`WHAT EACH SCORE COST` table, which is how a scale that measures nothing would show. The flow is `skills/backlog-groom/references/points.md`.
+
 #### Descriptions carry routing only
 
 Every model-invocable skill's and agent's `description:` is preloaded into every Claude Code session on a machine with the plugin installed, in any
@@ -206,6 +214,8 @@ What each verb does differently, and the six that exist only here:
 | `import`         | files mode ONLY — the command that moves a project INTO API mode; refused (already tracker-backed) once there                                      |
 | `review`         | new — `review <id> on\|off` sets or clears the `in-review` label through `POST /api/items/review` (execute `pr` mode). Files mode: exit `1`         |
 | `plan-review`    | new — `plan-review <id> on\|off` sets or clears the `plan-review` label through `POST /api/items/plan-review` (backlog-tick); `review`'s twin, and `off` is how a plan is approved. `new` and `body` also take `--plan-review`, so the mark lands in the same write as the plan. Files mode: exit `1`, naming the `plan-review: true` line to delete |
+| `points`         | `points <id> <n>\|none` sets or clears the item's story points through `POST /api/items/points`. In files mode it writes the `points:` line of the item file, and nothing else in it |
+| `points-refs`    | read-only in both modes: up to two finished items per score with their execute tokens, for a groom to compare a plan with, and a line saying so when fewer than three are scored. `--unscored` lists what *Score only* should score instead: finished items spread by cost, and the open groomed ones |
 
 Session identity is `CLAUDE_CODE_SESSION_ID`, falling back to `<user>@<host>` — stable across the two processes `start` and `stop` run in. The MACHINE a claim
 records (`hostIdentity()`, bug-46) rides beside the session, never inside it: `BM_MACHINE_NAME` when set and not blank, else `<user>@<host>`. `orchestrate.mjs`

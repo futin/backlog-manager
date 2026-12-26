@@ -77,7 +77,7 @@ caches in this server render their age: tracker issues, Jira boards, PRs (60 s T
 
 - **`items/`** resolves which source owns each project's items (its committed `backlog/source.json`, read per request; absent means the files on disk) and serves
   item bodies through a registry-built allowlist, so a file outside every registered `backlog/` cannot be read. Since task-46 it holds the app's ONLY writes to
-  anybody's items — eleven guarded POST routes (`abort` is served from `agents/` because it calls the dashboard), refused outright for a `files` project, because
+  anybody's items — twelve guarded POST routes (`abort` is served from `agents/` because it calls the dashboard), refused outright for a `files` project, because
   the credential never leaves the server. Every git spawn the server makes is async with a 10 s timeout (`git-run.util.ts`, #277), so a slow repository slows
   only the routes that read it.
 - **`orchestrator/`** is a read-only view of the run-state directory plus two pieces of in-memory bookkeeping that are lost on restart on purpose: what the
@@ -146,7 +146,7 @@ Moved from CLAUDE.md on 2026-11-02, which now keeps one line per seam.
 The mechanism lives in the subsystem docs linked below, the reasoning behind every rule in [docs/subsystems/invariants.md](subsystems/invariants.md).
 
 - `server/src/` — Nest, every route under `/api`: `health/`, `items/` (items, projects, item bodies, `uncommitted`, the read-only claim and `held` lookups, the item-source
-  adapters, and the ten guarded write routes in `items-write.controller.ts`, which with `abort` (in `agents/`) are the ONLY writes this server makes to
+  adapters, and the eleven guarded write routes in `items-write.controller.ts`, which with `abort` (in `agents/`) are the ONLY writes this server makes to
   anybody's items), `agents/` (the dashboard calls — the item `abort` among them — the run watchdog, `POST /api/agents/dispatch-jira`, `/jira-stop`, `/jira-link`
   and `/jira-unlink`, the 15 s / 60 s reconciler that keeps the Jira link store honest, the board's PR conflict resolve — `POST /api/agents/dispatch-pr-resolve` and
   `GET /api/agents/pr-resolve` — and `agents/dashboards/`, the machine list's reader/writer, offers, health and usage reads, and launch and stop on another

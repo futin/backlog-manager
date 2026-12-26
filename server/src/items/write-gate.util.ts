@@ -4,8 +4,8 @@ import type { WriterLookup } from './items.service';
 
 /*
  * write-gate.util.ts — the request-field and project gates every item write route applies: `writable` (may this project's items be written to at all), and
- * `text`, `required` and `optional` (one body field, read as a trimmed string). Shared by the ten routes in `items-write.controller.ts` and the eleventh,
- * `abort`, in `agents/items-abort.controller.ts` and `agents/items-abort.service.ts`.
+ * `text`, `required` and `optional` (one body field, read as a trimmed string). Shared by the eleven routes in `items-write.controller.ts` and by the
+ * one outside it, `abort`, in `agents/items-abort.controller.ts` and `agents/items-abort.service.ts`.
  *
  * Its own file rather than functions exported from the controller for the layering reason #351 named: `items-abort.service.ts` used to import `writable`
  * from `items-write.controller.ts`, which is a service depending on a controller — loading the abort route dragged the whole write controller, its guard
@@ -15,10 +15,10 @@ import type { WriterLookup } from './items.service';
  */
 
 /**
- * The project gate, in one place for all eleven (the second, third and fourth
+ * The project gate, in one place for all twelve (the second, third and fourth
  * refusals). Throws rather than returning a union, because every caller does
- * the identical thing with a failure and an eleventh copy of that branch is
- * eleven chances for one of them to answer 404 where the others answer 400.
+ * the identical thing with a failure and a twelfth copy of that branch is
+ * twelve chances for one of them to answer 404 where the others answer 400.
  *
  * Exported since #225, so the abort route in `agents/` gates a project exactly as these routes do; in this util since #388.
  */

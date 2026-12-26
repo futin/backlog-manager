@@ -125,7 +125,7 @@ export interface ItemSource {
    * than a gap: item files are written by the skills and by nothing else
    * (CLAUDE.md, "Item files are read-only to the server and client"). A files
    * project reaching a write route is a 400 saying so, produced by the ONE
-   * check that reads this field — never by ten routes each remembering to
+   * check that reads this field — never by eleven routes each remembering to
    * ask.
    */
   readonly writer?: ItemWriter;
