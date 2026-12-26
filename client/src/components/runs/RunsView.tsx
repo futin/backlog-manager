@@ -239,7 +239,7 @@ function LiveRow({ row, now, isSelected, onSelect }: { row: MergedRun; now: numb
   // stays derived rather than becoming a sixth `RunStatus`.
   const status = runStatusChip(authority.status, row.live);
   const crashed = row.live !== null && isCrashed(row.live);
-  const { completed, total } = queueCounts(authority);
+  const { completed, total, claimedOnly } = queueCounts(authority);
   const wall = runWallMs(authority, now);
   const attention = authority.attention.length;
   // The crashed row's own second line, composed once. `elapsedSince` is the
@@ -296,8 +296,16 @@ function LiveRow({ row, now, isSelected, onSelect }: { row: MergedRun; now: numb
         <span className="runs-row-wall">{wall === null ? '—' : formatSpanCompact(wall)}</span>
       </span>
       {/* `N of M items` over the 4 px fill. The words ride in the Meter's label slot and its value stays empty: the Meter's head is a space-between flex row, so
-          a label-only head keeps the sentence at the leading edge. A queue of none has nothing to be a fraction of, and draws the empty track. */}
-      <Meter label={`${completed} of ${total} items`} value="" fraction={total === 0 ? null : completed / total} tone={edge === 'grey' ? 'green' : edge} width="fill" height={4} />
+          a label-only head keeps the sentence at the leading edge. A queue of none has nothing to be a fraction of, and draws the empty track.
+          `claimed` for `items` on a remote run whose driver published no total: that count is only what the run has reached, and grows as it goes. */}
+      <Meter
+        label={`${completed} of ${total} ${claimedOnly ? 'claimed' : 'items'}`}
+        value=""
+        fraction={total === 0 ? null : completed / total}
+        tone={edge === 'grey' ? 'green' : edge}
+        width="fill"
+        height={4}
+      />
       {crashed && (
         <span className="runs-row-crashed" data-testid={`runs-live-crashed-${run.runId}`}>
           {[

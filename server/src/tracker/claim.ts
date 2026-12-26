@@ -176,6 +176,11 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const isString = (v: unknown): v is string => typeof v === 'string';
 const isCount = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 
+/** What `ClaimRun.queueTotal` may be. One predicate for the write route, which refuses anything else, and the remote-run read, which treats it as absent. */
+export function isQueueTotal(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v > 0;
+}
+
 /**
  * Does the parsed JSON have the shape `ClaimRecord` declares (#266)?
  *
@@ -185,7 +190,9 @@ const isCount = (v: unknown): boolean => typeof v === 'number' && Number.isFinit
  *
  * Every field is held to what its one writer produces: the item write routes validate `run` and `finished` with the same vocabularies (`claimRunOf`,
  * `claimFinishedOf` in `items-write.controller.ts`), and the server seeds all four counters. `state` is not checked — it is carried opaque and read
- * tolerantly by `readClaimState` — and unknown keys pass through, which is how an old build reads a newer build's claim.
+ * tolerantly by `readClaimState` — nor is `run.queueTotal`, which only decorates the Runs page: `deriveRemoteRuns` reads a bad one as absent, where refusing
+ * the record here would drop a live claim, and with it the exclusion, over a display number. Unknown keys pass through, which is how an old build reads a
+ * newer build's claim.
  */
 function wellFormed(raw: Record<string, unknown>): boolean {
   if (!isString(raw.session) || raw.session === '') return false;

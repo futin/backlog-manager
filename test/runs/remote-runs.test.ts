@@ -244,6 +244,36 @@ describe('deriveRemoteRuns and the pr merge mode', () => {
   });
 });
 
+/** The run's whole queue length, which its claims publish because the items it has not reached have no comment to be counted by. */
+describe('deriveRemoteRuns and the queue total', () => {
+  const withTotal = (queueTotal: unknown): ClaimRun => ({ ...RUN, queueTotal }) as ClaimRun;
+
+  it('R-18: a run of ten with two claims says ten', () => {
+    const [run] = derive([claimComment(3, { run: withTotal(10) }), claimComment(5, { run: withTotal(10) })]);
+    expect(run.queue).toHaveLength(2);
+    expect(run.queueTotal).toBe(10);
+  });
+
+  it('R-18: no claim carries a total — null, never the claimed count', () => {
+    const [run] = derive([claimComment(3), claimComment(5)]);
+    expect(run.queueTotal).toBeNull();
+  });
+
+  it('R-18: a driver upgraded or downgraded mid-run — the claim that names a total is read, whichever is newest', () => {
+    expect(derive([claimComment(3, {}, 3001), claimComment(5, { run: withTotal(4) }, 3002)])[0].queueTotal).toBe(4);
+    expect(derive([claimComment(3, { run: withTotal(4) }, 3003), claimComment(5, {}, 3004)])[0].queueTotal).toBe(4);
+  });
+
+  it('R-18: a total smaller than the claims seen is raised to them, so no row reads 2 of 1', () => {
+    const [run] = derive([claimComment(3, { run: withTotal(1) }), claimComment(5, { run: withTotal(1) })]);
+    expect(run.queueTotal).toBe(2);
+  });
+
+  it.each(['ten', 0, -3, 2.5, null])('R-18: a hand-edited total of %p reads as none', (bad) => {
+    expect(derive([claimComment(3, { run: withTotal(bad) })])[0].queueTotal).toBeNull();
+  });
+});
+
 /**
  * Multi-dashboard task 6 — which machine a remote run is on: the `host` its claims carry (the remote's `BM_MACHINE_NAME`), read off the NEWEST claim in the
  * run that carries one, so the orchestrate route can refuse a second launch to the machine already draining the repo.

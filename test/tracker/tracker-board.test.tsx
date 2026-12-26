@@ -335,7 +335,7 @@ describe('the orchestrator:queued strip', () => {
     // `queuedReading` the REMOTE runs too, or every other machine's live queue
     // reads stale here.
     const local = trackerRun({});
-    const remote = { ...local.runs[0], repo: 'futin/x', remote: true as const, host: null };
+    const remote = { ...local.runs[0], repo: 'futin/x', remote: true as const, host: null, queueTotal: null };
     await renderBoard([issueItem({ queued: true })], projects(), { runs: [], starting: [], remote: [remote], remoteStarting: [], usageHold: null });
     await waitFor(() => expect(strip('an issue')).toHaveAttribute('data-state', 'live'));
   });
