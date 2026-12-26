@@ -12,6 +12,8 @@ import { join, relative, sep } from 'node:path';
  *
  * Raw source, comments included. A comment that spells out such a test is easy to reword, while stripping comments with a regex can blank real code.
  *
+ * It reads one expression at a time: a marker first copied into a variable of another name, then tested, is not seen. Review has to catch that one.
+ *
  * A red case is fixed by calling the reader. Add an `exception` only for text that is not a comment record, and say why.
  */
 
@@ -55,21 +57,32 @@ const FILES: Readonly<Record<string, Entry>> = {
 };
 
 const NAMES = 'CLAIM_MARKER|TICK_OUTCOME_MARKER|ATTENTION_PREFIX|ATTENTION_LINE|ANY_MARKER_LINE';
-const MARKER_TEXT = '<!-- bm:';
-const NAMES_A_MARKER = new RegExp(`${MARKER_TEXT}|\\b(?:${NAMES})\\b`);
+/** The opening of any marker, as a string spells it or as a pattern does (`<!--\s*bm:`). */
+const MARKER_TEXT = String.raw`<!--(?: |\\s[*+]?)*bm:`;
+const NAMES_A_MARKER = new RegExp(String.raw`${MARKER_TEXT}|\b(?:${NAMES})\b`);
 
-/** A marker as an argument or operand: one of the constants, or a string or pattern that spells one out. */
-const OPERAND = `(?:(?:${NAMES})\\b|['"\`]${MARKER_TEXT}|/\\^?${MARKER_TEXT})`;
+/** A string or template literal, up to the marker it spells out or interpolates. Whatever stands before the marker counts: a `^`, a newline, a group. */
+const quoted = (q: string): string => String.raw`${q}(?:\\.|[^\\${q}])*?(?:${MARKER_TEXT}|\$\{\s*(?:${NAMES})\b)`;
+/** A marker as an operand: one of the constants, or a string that carries one. A pattern literal is `LITERAL`'s. */
+const OPERAND = String.raw`(?:\b(?:${NAMES})\b|${["'", '"', '`'].map(quoted).join('|')})`;
+/** The arguments before the marker, whole strings skipped, so `'^' + CLAIM_MARKER` is seen and a parenthesis inside a string does not end the call. */
+const ARGS = String.raw`(?:[^()'"\`]|'(?:\\.|[^\\'])*'|"(?:\\.|[^\\"])*"|\`(?:\\.|[^\\\`])*\`)*?`;
 
 const BY_HAND: readonly [string, RegExp][] = [
-  ['a string test', new RegExp(`\\.(?:includes|indexOf|lastIndexOf|startsWith|endsWith|search|match|matchAll|split)\\(\\s*${OPERAND}`)],
-  ['a comparison', new RegExp(`[=!]==?\\s*${OPERAND}|\\b(?:${NAMES})\\s*[=!]==?`)],
-  ['its own run of a pattern', new RegExp(`\\b(?:${NAMES})\\.(?:exec|test)\\(`)],
-  ['a pattern built from a marker', new RegExp(`RegExp\\(\\s*${OPERAND}`)]
+  ['a string test', new RegExp(String.raw`\.(?:includes|indexOf|lastIndexOf|startsWith|endsWith|search|match|matchAll|split)\(${ARGS}${OPERAND}`)],
+  ['a comparison', new RegExp(String.raw`[=!]==?\s*${OPERAND}|\b(?:${NAMES})\s*[=!]==?`)],
+  ['its own run of a pattern', new RegExp(String.raw`\b(?:${NAMES})\.(?:exec|test)\(`)],
+  ['a pattern built from a marker', new RegExp(String.raw`RegExp\(${ARGS}${OPERAND}`)]
 ];
 
-/** A regex literal that spells a marker out, with the `const` it is declared as when it is one. The slash cannot be a comment's: those never precede `<!--`. */
-const LITERAL = new RegExp(`(?:\\bconst\\s+(\\w+)(?:\\s*:[^=\\n]+)?\\s*=\\s*)?/\\^?${MARKER_TEXT}`, 'g');
+/**
+ * A regex literal that spells a marker out anywhere in it, with the `const` it is declared as when it is one. The slash must stand where an expression can start
+ * and open no comment, so a path or a sentence that names a marker is not read as a pattern.
+ */
+const LITERAL = new RegExp(
+  String.raw`(?:\bconst\s+(\w+)(?:\s*:[^=\n]+)?\s*=\s*)?(?<=(?:[=(,:[!&|?{};>]|\breturn)\s*)/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])*?${MARKER_TEXT}`,
+  'g'
+);
 
 interface Source {
   file: string;
@@ -145,13 +158,33 @@ describe('every bm: comment marker is read through marker.util.ts (#914)', () =>
     ['its own exec', 'const match = ATTENTION_LINE.exec(first);'],
     ['its own pattern', 'const MINE = /^<!-- bm:claim -->/;'],
     ['an inline pattern', 'return /<!-- bm:claim -->/.test(body);'],
-    ['a built pattern', 'const MINE = new RegExp(CLAIM_MARKER);']
+    ['a built pattern', 'const MINE = new RegExp(CLAIM_MARKER);'],
+    ['a pattern that allows leading space', String.raw`const NOTE = /^\s*<!-- bm:note -->/m;`],
+    ['a pattern that starts at any line', String.raw`const NOTE = /(?:^|\n)<!-- bm:note -->/;`],
+    ['a pattern with a slash in a class', 'const NOTE = /^[^/]*<!-- bm:note -->/;'],
+    ['a pattern that is loose about the space', String.raw`const NOTE = /^<!--\s*bm:note\s*-->/;`],
+    ['an inline pattern with text before the marker', String.raw`return /^\s*<!-- bm:note -->/.test(body);`],
+    ['a pattern built from a template', "return new RegExp(`^${CLAIM_MARKER}`, 'm').test(body);"],
+    ['a pattern built from a template with a group', 'return new RegExp(`(?:^|\\n)${CLAIM_MARKER}`).test(body);'],
+    ['a pattern built by joining strings', "return new RegExp('^' + CLAIM_MARKER).test(body);"],
+    ['includes of a template', 'return body.includes(`${CLAIM_MARKER}\\n`);'],
+    ['includes of a string that spells the marker after other text', String.raw`return body.includes('\n<!-- bm:note -->');`],
+    ['a comparison with a template', 'return body === `${CLAIM_MARKER}\\n`;']
   ])('a listed reader that goes back to testing by hand is reported: %s', (_label, line) => {
     const file = 'server/src/tracker/claim.ts';
     const sources = tree.map((s) => (s.file === file ? { file, text: `${s.text}\n${line}\n` } : s));
     const found = offences(sources);
     expect(found.length).toBeGreaterThan(0);
     expect(found.every((o) => o.startsWith(`${file}: `))).toBe(true);
+  });
+
+  it.each([
+    ['a writer', 'const text = `${CLAIM_MARKER}\\n${json}`;'],
+    ['the reader beside an unrelated string test', "return body.includes('x') && readMarked(comment, writers, CLAIM_MARKER) !== null;"],
+    ['a comment after a path', '// see a/b.ts: it writes <!-- bm:claim --> on line 1']
+  ])('a listed file that does not test a marker by hand stays clean: %s', (_label, line) => {
+    const file = 'server/src/tracker/claim.ts';
+    expect(offences(tree.map((s) => (s.file === file ? { file, text: `${s.text}\n${line}\n` } : s)))).toEqual([]);
   });
 
   it('a table entry whose file names no marker any more is reported', () => {
