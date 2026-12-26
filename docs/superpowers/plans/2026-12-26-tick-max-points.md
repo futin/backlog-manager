@@ -49,7 +49,7 @@ Any size it names is soft. The implementer may disagree with a step and says so 
 **Produces**
 - `shared/types.ts`: `TickConfig.maxPoints: Points | null`; `TICK_CONFIG_KEYS` ends with `'maxPoints'`; `TICK_POINTS_DEFAULT: Points`, value 3, the value the
   Settings switch writes and never a read fallback.
-- `tick-lib.mjs`: `export const POINTS`, the six scores, a hand copy of the shared list.
+- `tick-lib.mjs`: `export const POINTS`, the six scores, a hand copy of the shared list; `tick-breaker.mjs` imports it.
 - `tick-breaker.mjs`: `readTickSettings()` answers `maxPoints` in every `ok` result.
 - `readPointsCap(v)` in `tick-breaker.mjs` and in `tick-breaker.util.ts`, the same rule twice.
 
@@ -78,7 +78,7 @@ Any size it names is soft. The implementer may disagree with a step and says so 
 
 **Files**
 - Modify: `skills/backlog-tick/tools/tick.mjs`, `skills/backlog-tick/tools/tick-lib.mjs`, `skills/backlog-tick/SKILL.md`
-- Test: `skills/backlog-tick/tools/tick.test.mjs`, `test/guards/item-reader-twin.test.ts`
+- Test: `skills/backlog-tick/tools/tick.test.mjs`, `skills/backlog/tools/backlog.test.mjs`, `test/guards/item-reader-twin.test.ts`
 
 **Consumes:** `POINTS`, `readTickSettings().maxPoints`.
 
@@ -92,35 +92,37 @@ Any size it names is soft. The implementer may disagree with a step and says so 
 - A held-back item counts once, as `above` or as `unscored`. An early return makes the counts irrelevant, so they are used only when `item` is `null`.
 - With `above + unscored > 0`, `executeWhy` is `no ready bug or task scored <max> or below (<n> held back: <a> over the limit, <u> not scored)`; a zero part is left
   out. Otherwise it stays `no ready bug or task`.
-- A bad flag value is a usage error: `--max-points needs one of 1, 2, 3, 5, 8, 13, got <shown>`.
+- The flag is read by the same text rule as `pointsOf`. A bad value is a usage error: `--max-points needs one of 1, 2, 3, 5, 8, 13, got <shown>`.
 - `status` prints `caps: plans 3, PRs 2, points any (default)` or, from a file, `caps: plans 3, PRs 2, points up to 3 (tick.json)`, and `--json` puts `maxPoints` in `caps`. An unreadable file shows `any`.
 - The verdict's own `caps` object and `last-decide.json` do not change: the board reads them by shape, and the reason already says what was held.
 
-- [ ] **Step 1: write the failing tests** in `tick.test.mjs`. Every file fixture item uses a different score from the limit's neighbours, so a wrong comparison
-  shows.
+- [ ] **Step 1: write the failing tests** in `tick.test.mjs`. Fixtures hold one item at the limit and one on the next score up, so a wrong
+  comparison shows.
   - Files, limit 3: `bug-1` at 8, `bug-2` unscored, `task-3` at 3 → `execute task-3`. The same with limit 2 and nothing to groom → `idle`, reason
     `nothing to do: no ready bug or task scored 2 or below (3 held back: 2 over the limit, 1 not scored); no ungroomed bug or refactor`.
   - Only oversized: `(1 held back: 1 over the limit)`. Only unscored: `(1 held back: 1 not scored)`.
-  - Tracker, limit 3: `#1` at 5, `#2` with no `points` key, `#3` at 2 → `execute #3`, and the bodies of `#1` and `#2` are never requested.
+  - Tracker, limit 3: `#1` at 5, `#2` with no `points` key, `#3` at 3 → `execute #3`, and the bodies of `#1` and `#2` are never requested. The
+    same rows with limit 2 and nothing to groom → `idle` with `(3 held back: 2 over the limit, 1 not scored)`, and no body is requested.
   - No limit: `bug-1` at 13 executes, and so does an unscored one.
   - Limit 13: a 13 executes, an unscored one does not.
   - Setting 3 with flag 8 picks an 8; setting 8 with flag 3 does not.
   - A committed item with no score, scored 2 on disk only, is held back as not scored.
   - A `runner-fix` item at 8 with a plain task at 2, limit 3 → the task.
-  - An item with `plan-review` at 8 is not counted as held back.
+  - Files, limit 3: one item at 8 with a failure record for its current hash is still counted, `(1 held back: 1 over the limit)`.
+  - Not counted as held back, each at 8 under limit 3: an item with `plan-review`, one whose branch exists, and on a tracker one in review and one unvetted.
   - Everything held back and an ungroomed bug present → `groom`, with the held-back text inside the groom reason, and an own item on a tracker is still groomed
     with `--own-item`.
-  - `--peek` with only oversized items → exit 10, no lock, `state.json` unchanged.
-  - `--max-points` with `0, 4, 21, 2.5, x`, an empty string and no value → exit 1, with `--peek` too.
-  - `status`, text and JSON, for no file, `maxPoints: 3`, and an unreadable file. The existing `caps:` expectations gain the new part.
-  - `SKILL.md` names `--max-points` in the flags the session passes through.
+  - `--peek` with only oversized items → exit 10, the held-back reason, no lock, `state.json` unchanged.
+  - `--max-points` with `0, 4, 21, 2.5, x, 05`, an empty string and no value → exit 1, with `--peek` too.
+  - `status`, text and JSON, for no file, `maxPoints: 3`, a file without the key (`points any (tick.json)`), and an unreadable file. The existing `caps:` expectations gain the new part.
+  - In `skills/backlog/tools/backlog.test.mjs`, beside the `TICK_SKILL_MD` cases: the tick skill names `--max-points` in the flags the session passes through.
   - In `item-reader-twin`, `pointsOf` over `readFrontmatter` joins the `points:` table.
 - [ ] **Step 2: run and see them fail.**
 - [ ] **Step 3: implement**, with the file header, `USAGE` and the step 5 and step 6 comments brought in line. The step 6 comment on `ownAllowed` says the limit does
   not throttle own-item grooms, and that the user accepted plans collecting above it.
 - [ ] **Step 4: update `SKILL.md`**: the flag in the pass-through list, the setting it falls back to, and one clause in the `idle` list saying the reason names
   held-back items and that nothing is to be done about it.
-- [ ] **Step 5: run** every suite under `skills/backlog-tick/tools/`, `item-reader-twin`, `skill-descriptions`. All pass.
+- [ ] **Step 5: run** every suite under `skills/backlog-tick/tools/`, `backlog.test.mjs`, `item-reader-twin`, `skill-descriptions`. All pass.
 - [ ] **Step 6: commit** `feat(tick): execute only items at or below a maximum score`.
 
 ### Task 3: the Settings row
