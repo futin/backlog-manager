@@ -853,8 +853,8 @@ stops execute rather than falling back to either mode, for the reason an
 `unsupported` source never falls back to `files`. A permission-layer
 denial of a git or `gh` step stops those steps and hands over the remaining commands; it is never retried another way. In a tracker project the pushed item then
 carries the `in-review` label, which every per-item gate reads as `a PR is open for this item` (the board and server as `in review, but no open PR references
-this item` once no open PR references it) — see [the eleven item-write
-routes](#the-eleven-item-write-routes-are-guarded-refused-for-files-and-serialised-per-item).
+this item` once no open PR references it) — see [the twelve item-write
+routes](#the-twelve-item-write-routes-are-guarded-refused-for-files-and-serialised-per-item).
 
 **Groom's `pr` mode is the same argument applied to a third tree** (the groom-PR spec). A groom used to land on disk only — uncommitted, in the checkout it ran
 in — so a spec and plan reached a base only when a person committed them, and a tracker project's plan sat on the issue with nothing to review. Started with
@@ -1377,7 +1377,10 @@ or task (a tracker body carries it as a `<!-- bm:groomed-at <sha> -->` footer li
 — never an abandon, never an execute stop, never an idea or refactor, none of which changed a plan. It is an anchor, not a state: `drift` derives from it how
 far the base has moved under the paths the plan names, and stores nothing.
 
-`start`/`stop` are still the only two commands that rewrite an existing item's content — `move` renames and never opens the file — so both must round-trip
+`points:` is the fourth, and it is neither a lifecycle key nor a gate. `backlog.mjs points` rewrites that one line in place and leaves every other byte alone,
+`updated:` included: a score is a note about an item and not work on it, and restamping would bring an old item back from Archive for being scored.
+
+`start`/`stop` are still the only two commands that re-render an existing item's frontmatter — `move` renames and never opens the file — so both must round-trip
 unknown keys and the body byte-for-byte, and both stamp `updated:` while doing it, inside `writeItemFile`, the one function they both funnel through rather than
 each writing that line itself (a caller added later can't forget a convention it never has to know about). `move` is deliberately excluded from that stamp —
 opening a file just to change one line would reintroduce the exact risk the plain `renameSync` exists to avoid. Every skill path that moves an item calls `stop`
@@ -1395,7 +1398,7 @@ nobody is working the item anymore and there is nothing left to date. Archiving 
 merely _that_ it did — the same historical value a bare `started:` has always carried for this skill, now sitting alongside the elapsed total instead of
 standing in for it. Either skill can stamp an idea now: the original reasoning for refusing one — "an idea has nothing to execute" — held for execute but not
 for groom, since deciding an idea's verdict is itself the active work the marker exists to describe. None of this widens who writes the file: `backlog.mjs` is
-still the single writer, `start`/`stop` are still the only two commands that touch an existing item's content, and the round-trip guarantee above covers both
+still the single writer, `start`/`stop` and `points` are the only commands that touch an existing item's content, and the round-trip guarantee above covers both
 callers identically.
 
 `groom-elapsed:` and `execute-elapsed:` are permanent, accumulating integer counters — one whole-seconds total per activity, never reset, growing by one more
@@ -2063,7 +2066,7 @@ answer:
   open, until a person noticed. The mapper now drops `inReview` while `TrackerPollerService.reviewLifted` holds — a PR whose body references the issue after a
   keyword (`pullRefs`: GitHub's closing words plus `ref`/`refs`; a bare `#n` mention never counts) merged into the repo's default branch, no referencing PR
   is open, and that merge is the most recently closed referencing PR (`decidingPull`). The latest, never any: groom's `pr`-mode plan PR says `Refs #<n>` and
-  merges into main before execute runs, so "any merged PR" would lift the guard over an execute PR later closed unmerged and run the item twice. Derived, never written: the server's tracker writes are the eleven guarded routes and a merge the poller sees is not one, so the label stays on the
+  merges into main before execute runs, so "any merged PR" would lift the guard over an execute PR later closed unmerged and run the item twice. Derived, never written: the server's tracker writes are the twelve guarded routes and a merge the poller sees is not one, so the label stays on the
   issue and `review <n> off` stays the person's tidy-up. The issues read already carries every PR with `merged_at`; only the BASE needs `GET /pulls/<n>`, made
   once per merged PR that could lift a still-labelled OPEN issue and cached for the process (a closed issue is never asked about: no gate reads the flag on a done item, and its label is never removed, so asking cost every restart ~400 calls, 2026-12-10), a failure leaving the guard on. A latest merge into a feature branch, a
   latest PR closed unmerged and a base not yet learned all keep it — the first two because the work has not reached the default branch.
@@ -4095,7 +4098,7 @@ So `off` refuses them all, with one sentence naming the repo and the fix — `sy
 composed in exactly one server place (`TrackerPollerService.syncOffBlocks`, which `syncOffBlock` asks about one project) and pinned byte for byte against the
 client's copy (`syncOffReason`), since the client cannot import the server's composer.
 
-The ten `/api/items/*` writes refuse inside the per-item serialisation and before any request to GitHub; `dispatch`, `orchestrate` and `resume` refuse
+The eleven `/api/items/*` writes of `items-write.controller.ts` refuse inside the per-item serialisation and before any request to GitHub; `dispatch`, `orchestrate` and `resume` refuse
 before any spawn; `abort` refuses before its dashboard stop, since a stop followed by a refused release would kill a session and leave its claim live; `plan()` names the same sentence as its block, so the launch sheet never offers what dispatch would refuse; and the board disables — never
 hides — the dispatch control and the Orchestrate chip, because it is a per-project block rather than an environment one. Resume is on the list as belt and
 braces for the route's own 409: a hand-edited file can still turn a repo off under a paused run.
@@ -4253,7 +4256,7 @@ records the reset TIME (not a duration, which goes stale the moment it is drawn)
 request at all, not even a conditional one: a `304` is free against the budget but a `403` is not, and asking again before the reset is how an app earns a
 secondary limit on top of the one it has.
 
-**The label set has one home and one cross-file guard.** `server/src/tracker/labels.ts` lists the eleven labels — spec §5.2's eight, `orchestrator:queued` (task-52), `in-review` (execute `pr` mode) and `plan-review` (backlog-tick) — and the poller creates whichever
+**The label set has one home and one cross-file guard.** `server/src/tracker/labels.ts` lists the seventeen labels — spec §5.2's eight, `orchestrator:queued` (task-52), `in-review` (execute `pr` mode), `plan-review` (backlog-tick) and the six `points:<n>` — and the poller creates whichever
 are missing on the first successful sync of a repo — idempotently, case-insensitively (GitHub label names preserve case but collide without it), treating a 422
 as success because another machine's poller winning the race still leaves the label there. This is phase 2's ONE write to GitHub, and it is a bootstrap rather
 than a lifecycle write: the issue→item mapping cannot work without the set. `skills/backlog/tools/backlog.mjs`'s `connect` writes issue forms that pre-apply the
@@ -4690,7 +4693,7 @@ A closed issue's section can change while its labels never do: `completed` (or n
 intact, and any other reason is `terminal` in `out-of-scope`. The `type:*` label stays on the issue, so the original type is recoverable — which the file store
 cannot do, since a rejected item moves into a flat directory that forgets it.
 
-## The eleven item-write routes are guarded, refused for `files`, and serialised per item
+## The twelve item-write routes are guarded, refused for `files`, and serialised per item
 
 Task-46, spec §6.2. Until this branch every route in this server either read something or spawned a session; these seven CREATE AND CLOSE ISSUES in somebody's
 repository, with a credential the browser never sees. That is a strictly larger consequence than the dispatch route the origin guard was written for, which is
@@ -4706,7 +4709,7 @@ registry's own `path` (deliberately not realpath — the `uncommitted` rule, and
 be a filesystem touch on a path this server was never given), then `resolveSource` per request, then the adapter's `writer`. It answers `unregistered` → 404,
 `files` → 400 `this project's items are files — the skills write them directly`, `unsupported` → 400 carrying `resolveSource`'s own path-prefixed reason, and
 otherwise the writer. `FilesSource` has NO `writer` field at all, and that absence is the rule rather than a gap: item files are written by the skills and by
-nothing else, and the one check that reads the field is what makes that true for all eleven routes at once instead of eleven routes each remembering to ask.
+nothing else, and the one check that reads the field is what makes that true for all twelve routes at once instead of twelve routes each remembering to ask.
 
 **Every refusal is a value.** `ItemWriter` answers `WriteOutcome`, never throws, and `GithubClient` beneath it answers a `GithubResponse` for every status —
 the same posture, one layer down. `answer` (`write-answer.util.ts` since #270, when the claim READ route
@@ -4806,7 +4809,7 @@ hash the server named, and says why. Every per-item gate reads the mapped `planR
 (`PLAN_REVIEW_REASON`, `shared/agent.ts`, with a hand-kept copy in `orchestrate.mjs`), always after `inReview`'s. A files project carries the mark as a
 `plan-review: true` frontmatter line instead, so this route, like `review`, is tracker-only.
 
-**Beside the eleven there are two routes that are reads.** `GET /api/items/held` reports a local `execute/<n>` branch and `.worktrees/execute-<n>` for the
+**Beside the twelve there are two routes that are reads.** `GET /api/items/held` reports a local `execute/<n>` branch and `.worktrees/execute-<n>` for the
 item modal's Lift review confirmation and decides nothing: a branch git could not be asked about is `null`, never `false`, because `false` would read as
 "nothing here" to a person deciding whether work may be lost. `GET /api/items/claim` answers who holds one item, out of the cache, with no network call — unguarded, like
 every other GET in this app, because it starts nothing and discloses strictly less than `/api/items` already does. It exists because `backlog.mjs start` and
@@ -5202,6 +5205,29 @@ could not be read block an issue by mentioning the marker in a sentence.
 union, no loser deleting its own. `comment` refuses only that one, because `tick.mjs` and `orchestrate.mjs attention` post their own records through it;
 `state` refuses every marker, known to this build or not, because an Outcome is never a record. Rewriting the text instead would post something its author did
 not write.
+
+## Story points inform and never gate, and they are relative to one project
+
+A groomed bug or task carries `1, 2, 3, 5, 8` or `13` points: a `points:<n>` label on a tracker project, a `points:` line in an item file. They exist so a
+person can choose what goes into a run by size, which the queue could not show before.
+
+**No gate reads them.** Dispatch, the tick, the orchestrator's gate, its order and its `--max` count are the same with and without scores, and an item without
+one runs as it always did. A score is a guess made before the work. A gate on it would turn a wrong guess into an item that never runs, or push a groom to write
+the number that gets its item through, and the number would stop meaning anything. Even a 13, which the scale words as too big for one session, stays
+executable; the groom says so and suggests a split. The one place a score decides something is the Orchestrate sheet's `max points`, where a person sets the
+limit and sees what it hides.
+
+**They are relative.** A plan is scored by comparing it with finished items of the same project, which the tool prints, and not by estimating hours, tokens or
+dollars; nothing converts one into the other. A 5 here and a 5 in another project say nothing about each other. The fixed descriptions in groom's reference are
+for a project with fewer than three scored finished items.
+
+**The scale is checked, against scores nobody touched afterwards.** `orchestrate.mjs init` copies each item's score into the run file and nothing re-reads it,
+so a score corrected after the work cannot make the retro agree with itself. `backlog-retro` groups every dispatched item by that recorded score and prints the
+median cost and the share that needed a fix loop. If a 5 does not cost more than a 2, the scores are measuring nothing, and the table is where that shows.
+
+**Not scored is a value of its own.** It is an absent key, or `null` in a run file, drawn `—` and never `0`: a zero would pass every limit and drag every median
+down. A value off the scale reads as not scored for the same reason. Two labels on one issue read as the higher, with an error on the board, because letting in
+an item that is too big is the mistake the limit exists to prevent.
 
 ## An outsider's tracker issue is executable only while its body matches a pin a groom of ours wrote
 
@@ -5629,7 +5655,7 @@ marker the stopped run wrote itself, while no commit carries it (`??` or `A `): 
 tool's own file (#218). A committed marker edited by hand is still refused.
 
 **Three things are lost, and saying which is the point.** A body over the cap keeps only its leading sections plus the link. `tags:` survive in the footer alone,
-because the tracker's label set is the closed eleven of `labels.ts` and inventing a label per tag would break that. And an item's git history stays in the
+because the tracker's label set is the closed seventeen of `labels.ts` and inventing a label per tag would break that. And an item's git history stays in the
 repository — the issue's date is its `created` frontmatter, not the commit that filed it. None of the three is recoverable from the tracker, which is why the
 files' history is worth keeping in git rather than deleting the whole `backlog/` directory.
 

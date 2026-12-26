@@ -136,6 +136,36 @@ function fixLoopsByMode(sessions, reviews) {
   return { resumed: fold(modes.resumed), fresh: fold(modes.fresh) };
 }
 
+// What each story-points score turned out to cost, one row per score that was actually dispatched, ascending, with "not scored" last. This is the scale's
+// only check: a 5 that does not cost more than a 2 says the scores measure nothing.
+//
+// Dispatched items only, for the reason `items.dispatched` gives below. The MEDIAN and not the mean, because one runaway item would otherwise speak for its
+// whole row. An item none of whose sessions recorded a cost is still counted in `items` and is left out of the median: unknown spend is not free spend.
+// Sessions are looked up by the keys the join gave the item, never by item id, so an id two runs or two projects share cannot mix its costs.
+function costByPoints(items, sessions) {
+  const costOf = new Map(sessions.map((s) => [s.key, s.result?.costUsd]));
+  const groups = new Map();
+  for (const item of items) {
+    if (item.stageAt?.dispatched === undefined) continue;
+    const points = item.points ?? null;
+    if (!groups.has(points)) groups.set(points, []);
+    groups.get(points).push(item);
+  }
+  return [...groups.entries()]
+    .sort(([a], [b]) => (a ?? Infinity) - (b ?? Infinity))
+    .map(([points, group]) => ({
+      points,
+      items: group.length,
+      medianCostUsd: median(
+        group.map((item) => {
+          const costs = item.sessionKeys.map((key) => costOf.get(key)).filter((c) => Number.isFinite(c));
+          return costs.length === 0 ? null : round2(costs.reduce((a, b) => a + b, 0));
+        })
+      ),
+      fixLoopShare: group.filter((item) => item.fixLoops > 0).length / group.length
+    }));
+}
+
 export function computeTotals(sweep) {
   const { runs, items, sessions, reviews, drivers } = sweep;
 
@@ -262,6 +292,7 @@ export function computeTotals(sweep) {
       measured: merged === 0 ? null : round2(measured / merged),
       allIn: merged === 0 || allIn === null ? null : round2(allIn / merged)
     },
+    byPoints: costByPoints(items, sessions),
     stageMinutes,
     queueWaitMin: {
       total: round2(queueWaits.reduce((a, b) => a + b, 0)),

@@ -1066,6 +1066,16 @@ describe('OrchestrateSheet', () => {
     expect(screen.queryByRole('button', { name: 'start' })).not.toBeInTheDocument();
   });
 
+  // The points limit's own refusal holds `next` back the same way: nothing here is scored, so nothing is under any limit.
+  it('disables next, with a reason, when the points limit hides every row, and "any" lifts it', async () => {
+    await renderSheet({ items: THREE });
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'max points' }), '5');
+    expect(screen.getByRole('button', { name: 'next' })).toBeDisabled();
+    expect(screen.getByText('nothing in this queue is scored 5 or below. Raise the limit, or pick any.')).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'max points' }), 'any');
+    expect(screen.getByRole('button', { name: 'next' })).toBeEnabled();
+  });
+
   it('re-enables next as soon as one row is checked again', async () => {
     const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
     await renderSheet({ items: THREE });

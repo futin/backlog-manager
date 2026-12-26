@@ -3310,7 +3310,7 @@ describe('a damaged run file, read through the server', () => {
    */
   const EVERY_ITEM_FIELD: Record<Exclude<keyof RunQueueItem, 'id' | 'stage'>, true> = {
     title: true, sessionId: true, worktree: true, branch: true, pid: true, permissionMode: true, fixLoops: true, stageAt: true, verification: true,
-    questions: true, note: true, assumptions: true, usage: true, claim: true, claimBilled: true
+    questions: true, note: true, assumptions: true, usage: true, claim: true, claimBilled: true, points: true
   };
   const EVERY_RUN_FIELD: Record<Exclude<keyof OrchestratorRun, 'runId' | 'project' | 'status' | 'updatedAt' | 'queue'>, true> = {
     startedAt: true, unpausedAt: true, maxItems: true, base: true, baseTree: true, mergeMode: true, mergeModeEffective: true, mergeModeNote: true,

@@ -182,6 +182,16 @@ describe('ItemModal', () => {
     await screen.findByText('off by one');
   });
 
+  it('draws the story points of a scored item, and no line at all for one that is not', async () => {
+    const { unmount } = render(<ItemModal item={{ ...ITEM, points: 5 }} hues={HUES} onClose={() => {}} />);
+    await screen.findByText('off by one');
+    expect(factValue('points')).toBe('5');
+    unmount();
+    render(<ItemModal item={ITEM} hues={HUES} onClose={() => {}} />);
+    await screen.findByText('off by one');
+    expect(factValue('points')).toBeNull();
+  });
+
   it('closes on Escape, on the close button, and on the scrim', async () => {
     const onClose = jest.fn();
     render(<ItemModal item={ITEM} hues={HUES} onClose={onClose} />);

@@ -176,6 +176,11 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   **refuses** a linked worktree (exit `1`, naming the worktree and the project root); `init` runs the same refusal over `--project`. The discriminator is a
   `commondir` entry in the `gitdir:` target, not "`.git` is a file". Worktree-scoped flags (`stage --worktree`/`--branch`, `verify --cwd`) are exempt. Why:
   [invariants.md](docs/subsystems/invariants.md#orchestratemjs-is-always-invoked-from-the-project-root-never-from-inside-a-per-item-worktree)
+- **Story points inform and never gate, and a run records the score each item had when it started.** `init` writes `RunQueueItem.points` for every item (`null`
+  for none) from the text the gate itself reads — `<base>`'s committed file, the working copy where there is no git view, the tracker's row — so a score that is
+  not committed yet filters the Orchestrate sheet and is recorded as `null`. `plan --json` rows carry it too. No verdict, order, hoist or `--max` count reads
+  it, here or in `shared/agent.ts`, the server's ladders and `tick.mjs`. Its one reader is the retro's `totals.byPoints`. Why:
+  [invariants.md](docs/subsystems/invariants.md#story-points-inform-and-never-gate-and-they-are-relative-to-one-project)
 - **A `runner-fix:` item is hoisted to the front of the queue, and the marker is read at `<base>`.** A human's judgement written during grooming, never a path
   heuristic; presence hoists, only `false` opts out; `parseItemForGate` reads it; the partition is stable, outranks bugs-then-tasks and runs before `--max`;
   `--ids` is hoisted too, a hand order included. SKILL.md §9: after a merged runner fix, follow the repo's SKILL.md **and** `orchestrate.mjs` — both or neither.

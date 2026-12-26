@@ -203,6 +203,13 @@ describe('deriveGroomed', () => {
     expect(deriveGroomed('bugs', `## Cause\n\nunknown\n\n## Fix\n\nunknown\n\n${VERIFY}`)).toBe(false);
   });
 
+  // The groom writes its one-line reason for the score under `## Points`, after `## Verify`. It is no part of groomed-ness either.
+  it('task with a Plan and a ## Points line after its ## Verify is groomed, and the line alone does not groom a task', () => {
+    const points = '## Points\n\nLike #31 and #40: one area, nothing unknown.\n';
+    expect(deriveGroomed('tasks', `## Goal\n\ng\n\n## Plan\n\n1. do it\n\n## Done when\n\nd\n\n${VERIFY}\n${points}`)).toBe(true);
+    expect(deriveGroomed('tasks', `## Goal\n\ng\n\n## Plan\n\n## Done when\n\nd\n\n${VERIFY}\n${points}`)).toBe(false);
+  });
+
   it('ideas and out-of-scope have no groomed state', () => {
     expect(deriveGroomed('ideas', 'anything')).toBeNull();
     expect(deriveGroomed('out-of-scope', 'anything')).toBeNull();

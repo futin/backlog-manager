@@ -6,8 +6,9 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 
 import { useOrchestrateDraft } from '../../client/src/hooks/useOrchestrateDraft';
 import { SettingsProvider } from '../../client/src/hooks/useSettings';
+import { daysAgoDate } from '../helpers/dates';
 import { homeOnly } from '../helpers/offers';
-import type { PermissionMode } from '../../shared/types';
+import type { BacklogItem, PermissionMode, Points } from '../../shared/types';
 
 /**
  * #306 step 6 — the permission mode follows the host ceiling. Before it the hook seeded `mode` once, from the ceiling at mount, and never looked again: a
@@ -17,14 +18,22 @@ import type { PermissionMode } from '../../shared/types';
 
 const realFetch = global.fetch;
 
+/** The bodies posted to `POST /api/agents/orchestrate`, in order. */
+let launches: { ids?: string[] }[] = [];
+
 beforeEach(() => {
-  global.fetch = jest.fn((input: RequestInfo | URL) => {
+  launches = [];
+  global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const answer = (body: unknown): Promise<Response> => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) } as Response);
     if (url.includes('/api/dashboards/offers')) return answer(homeOnly());
     if (url.includes('/api/agents/branches')) return answer({ branches: ['main'] });
     if (url.includes('/api/agents/merge-check')) return answer({ covered: true, source: null });
     if (url.includes('/api/items/uncommitted')) return answer({ paths: [], absent: [], known: true });
+    if (url.endsWith('/api/agents/orchestrate')) {
+      launches.push(JSON.parse(String(init?.body)) as { ids?: string[] });
+      return answer({ sessionId: 'sess-1' });
+    }
     return Promise.reject(new Error(`unexpected fetch ${url}`));
   }) as jest.Mock;
 });
@@ -59,5 +68,142 @@ describe('useOrchestrateDraft — mode', () => {
     const { result } = renderDraft('bypassPermissions');
     await waitFor(() => expect(result.current.runOn.loading).toBe(false));
     expect(result.current.mode).toBe('auto');
+  });
+});
+
+/** The story-points fixture: `#1` 3, `#2` 5, `#3` 2, `#4` 8, `#5` 13 and `#6` not scored, in queue order. */
+function scored(n: number, points?: Points): BacklogItem {
+  return {
+    id: `#${n}`,
+    title: `item ${n}`,
+    created: daysAgoDate(2),
+    started: '',
+    tags: [],
+    updated: '',
+    lastCommit: '',
+    phase: '',
+    groomElapsed: 0,
+    executeElapsed: 0,
+    groomTokens: 0,
+    executeTokens: 0,
+    kind: '',
+    section: 'tasks',
+    status: 'open',
+    project: 'alpha',
+    projectPath: '/abs/alpha',
+    groomed: true,
+    path: `gh:futin/alpha#${n}`,
+    source: 'github',
+    url: null,
+    assignee: null,
+    untyped: false,
+    ...(points === undefined ? {} : { points })
+  };
+}
+const SIX = [scored(1, 3), scored(2, 5), scored(3, 2), scored(4, 8), scored(5, 13), scored(6)];
+
+/**
+ * The points limit narrows what the sheet SHOWS and what the run gets, never what the person ticked: `selected` keeps speaking about the whole queue, so
+ * going back to "any" gives every tick back.
+ */
+describe('useOrchestrateDraft — the points limit', () => {
+  async function open(items: BacklogItem[] = SIX) {
+    const onClose = jest.fn();
+    const view = renderHook(
+      (props: { items: BacklogItem[] }) =>
+        useOrchestrateDraft({ project: '/abs/alpha', source: 'github', items: props.items, spawnMaxPermission: 'acceptEdits', refresh: () => {}, onClose }),
+      { wrapper, initialProps: { items } }
+    );
+    await waitFor(() => expect(view.result.current.runOn.loading).toBe(false));
+    const draft = () => view.result.current;
+    /** The ticked ids of the WHOLE queue, hidden rows included. */
+    const ticked = () => draft().queueIds.filter((id) => draft().isSelected(id));
+    const limit = (max: Points | null) => act(() => draft().setMaxPoints(max));
+    const launch = async () => {
+      act(() => draft().start());
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      return launches[launches.length - 1];
+    };
+    return { ...view, draft, ticked, limit, launch };
+  }
+
+  it('opens on "any", and a new mount after a limit opens on "any" again', async () => {
+    const first = await open();
+    expect(first.draft().maxPoints).toBeNull();
+    first.limit(5);
+    expect(first.draft().maxPoints).toBe(5);
+    first.unmount();
+    expect((await open()).draft().maxPoints).toBeNull();
+  });
+
+  it('sends the visible ids when nothing was touched', async () => {
+    const { limit, launch, draft } = await open();
+    limit(5);
+    expect(draft().visible.map((r) => r.item.id)).toEqual(['#1', '#2', '#3']);
+    expect((await launch()).ids).toEqual(['#1', '#2', '#3']);
+  });
+
+  it('sends ids even when every row passes the limit', async () => {
+    const { limit, launch } = await open(SIX.slice(0, 5));
+    limit(13);
+    expect((await launch()).ids).toEqual(['#1', '#2', '#3', '#4', '#5']);
+  });
+
+  it('selects none and all of the visible rows only, and keeps a hidden tick as it was', async () => {
+    const { limit, draft, ticked } = await open();
+    act(() => draft().toggle('#4'));
+    limit(5);
+    act(() => draft().selectNone());
+    limit(null);
+    expect(ticked()).toEqual(['#5', '#6']);
+    limit(5);
+    act(() => draft().selectAll());
+    limit(null);
+    expect(ticked()).toEqual(['#1', '#2', '#3', '#5', '#6']);
+  });
+
+  it('is the whole-queue request again after select none, select all and "any"', async () => {
+    const { limit, draft, launch } = await open();
+    limit(5);
+    act(() => draft().selectNone());
+    act(() => draft().selectAll());
+    limit(null);
+    expect('ids' in (await launch())).toBe(false);
+  });
+
+  it('is narrowed by a visible unticked row, never by a hidden one', async () => {
+    const { limit, draft } = await open();
+    act(() => draft().toggle('#4'));
+    limit(5);
+    expect(draft().narrowed).toBe(false);
+    act(() => draft().toggle('#2'));
+    expect(draft().narrowed).toBe(true);
+  });
+
+  it('refuses start once the polled queue is empty under a limit', async () => {
+    const { limit, draft, rerender } = await open();
+    limit(5);
+    rerender({ items: [] });
+    expect(draft().refusal).toBe('nothing in this queue is scored 5 or below. Raise the limit, or pick any.');
+    expect(draft().emptySelection).toBe(true);
+    act(() => draft().start());
+    expect(draft().busy).toBe(false);
+    expect(launches).toEqual([]);
+  });
+
+  it('ticks a newly groomed row under the limit, since the set was never narrowed', async () => {
+    const { limit, draft, rerender } = await open();
+    limit(5);
+    rerender({ items: [...SIX, scored(7, 2)] });
+    expect(draft().selectedIds).toEqual(['#1', '#2', '#3', '#7']);
+  });
+
+  it('keeps a hand order for the visible rows, and has the hidden ones back under "any"', async () => {
+    const { limit, draft } = await open();
+    act(() => draft().move(2, -1));
+    limit(5);
+    expect(draft().arranged).toEqual(['#1', '#3', '#2']);
+    limit(null);
+    expect(draft().arranged).toEqual(['#1', '#3', '#2', '#4', '#5', '#6']);
   });
 });

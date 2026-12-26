@@ -15,8 +15,8 @@ import {
   type ParsedClaim
 } from '../../tracker/claim';
 import { GithubClient, isRepo, type GithubComment, type GithubIssue, type GithubResponse } from '../../tracker/github.client';
-import { IN_REVIEW_LABEL, PLAN_REVIEW_LABEL, QUEUED_LABEL } from '../../tracker/labels';
-import { issueNumberFor, issueUrn, mapIssue, parseUrn } from '../../tracker/map-issue';
+import { IN_REVIEW_LABEL, PLAN_REVIEW_LABEL, QUEUED_LABEL, pointsLabel, pointsOnIssue } from '../../tracker/labels';
+import { issueNumberFor, issueUrn, labelNames, mapIssue, parseUrn, sectionOf } from '../../tracker/map-issue';
 import { TrackerPollerService, bodyHash } from '../../tracker/poller.service';
 import { tickOutcomesByIssue } from '../../tracker/tick-outcome';
 import { githubToken } from '../../tracker/token.util';
@@ -39,6 +39,8 @@ import type {
   ItemQueueRequest,
   ItemPlanReviewRequest,
   ItemPlanReviewResult,
+  ItemPointsRequest,
+  ItemPointsResult,
   ItemReviewRequest,
   ItemReviewResult,
   ItemReleaseRequest,
@@ -289,6 +291,8 @@ export class GithubSource implements ItemSource, ItemWriter {
     if (req.runnerFix === true) labels.push('runner-fix');
     // In the create call, not a second request: an issue born unlabelled and then failing its labelling would sit ready to every gate (backlog-tick).
     if (req.planReview === true) labels.push(PLAN_REVIEW_LABEL);
+    // In the create call too, for `import`: its idempotency check skips an issue that exists, so a score left for a second request could never be repaired.
+    if (req.points !== undefined) labels.push(pointsLabel(req.points));
 
     const body = req.from === undefined || req.from === '' ? req.body : `_From ${req.from}._\n\n${req.body}`;
 
@@ -1167,6 +1171,61 @@ export class GithubSource implements ItemSource, ItemWriter {
       const reread = await this.client.issue(repo, number, { token });
       if (reread.status === 200 && reread.data !== null) this.poller.absorbIssue(repo, reread.data);
       return { ok: true as const, value: { id: `#${number}`, planReview: req.planReview } };
+    });
+  }
+
+  /**
+   * Set or clear the item's story points — the twelfth write route. One label out of six, so unlike its three siblings above this is a REPLACE, made of an add
+   * and removals because no request here may send a whole label set: that would race the claim's and the queue's labels.
+   *
+   * The issue is read fresh first, inside the item's chain. That read decides which labels come off and whether the item may be scored at all; the cache can be
+   * a poll old, and a score left beside another one is exactly what this route exists to avoid. It is absorbed whatever the answer, so a refusal and the board
+   * agree on why. `sectionOf` is the mapper's own rule, which makes a rejected bug `out-of-scope` here as it is on the board.
+   *
+   * **The add goes first.** A failure between the two halves then leaves two scores, which the mapper reads as the higher one and reports; the other order
+   * would leave none, and a lost score looks exactly like an item nobody scored. The same request repairs it: the add is skipped because the label is there,
+   * and the removal is tried again. The re-read runs after any label call that may have landed, the half-landed case included, so the cache says what GitHub
+   * has; a re-read that fails is not a refusal, as everywhere here.
+   */
+  async points(project: RegistryProject, marker: SourceMarker, req: ItemPointsRequest): Promise<WriteOutcome<ItemPointsResult>> {
+    const ready = this.ready(marker);
+    if (!ready.ok) return ready;
+    const { repo, token } = ready.value;
+
+    const number = issueNumberFor(req.id, repo);
+    if (number === null) return { ok: false, refusal: { refused: 'not-found', error: `${req.id} does not name an issue in ${repo}` } };
+
+    return this.writeChain(project, issueUrn(repo, number), async () => {
+      const fresh = await this.client.issue(repo, number, { token });
+      if (fresh.status !== 200 || fresh.data === null) return { ok: false as const, refusal: refusalFor(fresh) };
+      this.poller.absorbIssue(repo, fresh.data);
+
+      const { section } = sectionOf(fresh.data);
+      if (req.points !== null && section !== 'bugs' && section !== 'tasks') {
+        return { ok: false as const, refusal: { refused: 'conflict' as const, error: `#${number} is not a bug or a task` } };
+      }
+
+      const carried = pointsOnIssue(labelNames(fresh.data));
+      const stale = carried.filter((p) => p !== req.points);
+      const value: ItemPointsResult = { id: `#${number}`, points: req.points };
+      const missing = req.points !== null && !carried.includes(req.points);
+      if (!missing && stale.length === 0) return { ok: true as const, value };
+
+      if (req.points !== null && missing) {
+        const added = await this.client.addLabels(repo, number, [pointsLabel(req.points)], { token });
+        if (added.status !== 200) return { ok: false as const, refusal: refusalFor(added) };
+      }
+      let refusal: WriteRefusal | null = null;
+      for (const p of stale) {
+        const removed = await this.client.removeLabel(repo, number, pointsLabel(p), { token });
+        if (removed.status === 200 || removed.status === 404) continue;
+        refusal = refusalFor(removed);
+        break;
+      }
+
+      const reread = await this.client.issue(repo, number, { token });
+      if (reread.status === 200 && reread.data !== null) this.poller.absorbIssue(repo, reread.data);
+      return refusal === null ? { ok: true as const, value } : { ok: false as const, refusal };
     });
   }
 

@@ -173,9 +173,13 @@ view under `board/orchestrate/` over the one `OrchestrateDraft` the hook returns
    note that states only the fates actually present, each with its own count — absent from `main` is skipped in the run's own words (`not committed on main`),
    present-but-stale is gated and run on `main`'s bytes — read per row from the endpoint's `absent`, plus a `deselect uncommitted (N)` control. Fed once per
    sheet open, and again per base picked (#254 — every `main` here reads as the picked base), by `GET /api/items/uncommitted?base=`, rendering nothing at all on
-   `known: false` or a failed/malformed answer, and deliberately changing no default: an untouched sheet still posts no `ids`.
+   `known: false` or a failed/malformed answer, and deliberately changing no default: an untouched sheet still posts no `ids`. Every row shows its story
+   points, `—` for an item nobody scored, and `max points` above the list shows and runs only the items up to the value picked. A hidden row is not in the run
+   and keeps its tick for when the limit is lifted; an item without a score is hidden by every limit, because nobody can say it is under one. The line beside
+   the picker counts the ticked rows and their points, and a second line says how many rows are hidden and why. With a limit set the sheet always posts `ids`.
 2. **Order.** Hand-orders that selection with ↑/↓ and a reset (`order: string[] | null`, `null` meaning queue order, reconciled against the live queue every
-   render, never stored resolved). The screen says a `runner-fix:` item may still hoist above the chosen order, and that it cannot tell which.
+   render, never stored resolved). Under a points limit it lists only the items in the run, and says that a
+   reset does not lift the limit. The screen says a `runner-fix:` item may still hoist above the chosen order, and that it cannot tell which.
 3. **Modes.** Six pickers — permission mode, model, effort, merge mode, question mode, base branch. Four of the six seed from Settings: model and effort off the
    same `dispatchDefaultModel` / `dispatchDefaultEffort` keys the launch sheet reads, merge and question mode off the two orchestrator defaults. The other two
    deliberately do not, for opposite reasons. Permission mode has no stored default and starts at `auto`, clamped down to whatever ceiling the picked
@@ -623,7 +627,7 @@ column already renders nothing when `GET /api/items/uncommitted` answers `known:
 - `lib/agents.ts` — same-origin fetches against `/api`.
 - `lib/board-sort.ts` (#258) — the Board's sort pipeline, pure: `SortKey`/`SortDir`, `NATURAL_DIR`, `COMPARATORS`, `resolveSortKey`, `liveRank` and
   `sortItems`, pinned directly by `test/board/board-sort.test.ts`; `BoardView` keeps the storage keys, the popover's labels and the stored state.
-- `lib/orchestrate-draft.ts` and `hooks/useOrchestrateDraft.ts` (#306) — the Orchestrate sheet's derivations, pure (`orchestrateQueue`, `resolveSelection`,
+- `lib/orchestrate-draft.ts` and `hooks/useOrchestrateDraft.ts` (#306) — the Orchestrate sheet's derivations, pure (`orchestrateQueue`, `splitByPoints`, `resolveSelection`,
   `arrangeOrder`, `moveRow`, `toggleSelected`, `withoutIds`, `uncommittedFates`, `branchOptions`, `effectiveMergeMode`, `buildStartRequest`), pinned by
   `test/orchestrator/orchestrate-draft.test.ts`; and the hook that holds the sheet's run state, its three `useFetched` reads and `start`, returning the one `OrchestrateDraft`
   the three step views render from (`test/orchestrator/orchestrate-steps.test.tsx` renders each alone).

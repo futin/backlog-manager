@@ -133,9 +133,11 @@ paths: ["server/src/tracker/**"]
   still-labelled OPEN `in-review` issue's `decidingPull` — the LATEST closed referencing PR, none open — a `404` skipped without touching `access`, and so is
   every other failed read that is not a limit (#421), while a limit is recorded and stops the rest of the sync), and
   `reviewLifted` is what `mapIssue` drops `inReview` on.
-  Rate limits are values, never exceptions: a sleeping repo gets no request at all, and `detail` names the reset TIME. The eleven labels
+  Rate limits are values, never exceptions: a sleeping repo gets no request at all, and `detail` names the reset TIME. The seventeen labels
   live in `server/src/tracker/labels.ts`, are created idempotently on a repo's first successful sync — phase 2's one write to GitHub — and agree with
-  `connect`'s issue forms by a source-reading guard (`test/tracker/tracker-labels.test.ts`), never an import. **The Jira board caches are the second**
+  `connect`'s issue forms by a source-reading guard (`test/tracker/tracker-labels.test.ts`), never an import. Six of them are `points:<n>`, one per value of
+  `POINTS`: `mapIssue` reads the exact names only, so `points:4` stays a plain tag, and two on one issue read as the HIGHER with an `ItemsIndex.errors` entry
+  naming both. **The Jira board caches are the second**
   (`JiraPollerService`, `server/src/jira/poller.service.ts`): in memory, one `JiraBoardCache` per board, lost on restart, replaced whole by a sweep or not at
   all — a whole-board failure keeps the last good list and its `polledAt` — and that `polledAt` rides on every board in `GET /api/jira` and on `GET
   /api/jira/boards/:id/issues`. The issue detail, the roots search, the project list and the JQL check are fresh reads and never cached, save the prompt
@@ -169,7 +171,7 @@ paths: ["server/src/tracker/**"]
   it delegates to `syncOffBlocks(paths)`, one `readAll` however many paths and none when no path is a tracker, which `PullRequestsService.build` calls once per
   PR list, after the GitHub reads; `syncOffReason` (`client/src/lib/tracker.ts`) is the client's copy, and both are pinned to
   the same literal in a test, never an import. It answers 409
-  `{ error }` from the ten `GithubSource` writes — through `writeChain`, inside the per-item serialisation, after the no-token 503 and the id check, before
+  `{ error }` from the eleven `GithubSource` writes — through `writeChain`, inside the per-item serialisation, after the no-token 503 and the id check, before
   any GitHub request (`create` checks it after `ready()`) — from `AgentsService`'s `dispatch`, `orchestrate` and `resume`, before any spawn, and from `ItemsAbortService.abort` before its dashboard stop; `plan()` puts
   it in `blocked`. `WriteRefusal.refused` is `'sync-off'`. `POST /api/trackers/sync` (`orchestrator/tracker-sync.controller.ts`, guarded) answers 400/404/409
   in that order — 409 only for `off`, while a run file on any registered project of the repo reads `running` or `paused`, or a starting entry or an

@@ -5,7 +5,7 @@ import { SameOriginPostGuard } from '../origin.guard';
 import { KIND_NAMES } from '../tracker/labels';
 import { ANY_MARKER_LINE, hasMarkerLine } from '../tracker/marker.util';
 import { isMergeMode, isQuestionMode } from '../../../shared/agent';
-import { CLAIM_FINISHED_STATUSES, CLAIM_MARKER, MERGE_MODES, QUESTION_MODES } from '../../../shared/types';
+import { CLAIM_FINISHED_STATUSES, CLAIM_MARKER, MERGE_MODES, POINTS, QUESTION_MODES, isPoints } from '../../../shared/types';
 import type { CreatedItem } from './sources/source';
 import { answer } from './write-answer.util';
 import { optional, required, text, writable } from './write-gate.util';
@@ -18,6 +18,8 @@ import type {
   ItemBodyResult,
   ItemPlanReviewRequest,
   ItemPlanReviewResult,
+  ItemPointsRequest,
+  ItemPointsResult,
   ItemReviewRequest,
   ItemReviewResult,
   Section,
@@ -25,15 +27,15 @@ import type {
 } from '../../../shared/types';
 
 /**
- * items-write.controller.ts — ten of a tracker project's eleven item write routes: task-46's seven (spec §6.2), the eighth, `queue` (the orchestrator:queued
- * spec's §2), the tenth, `review` (the execute pr-mode spec's decision 9), and the eleventh, `plan-review` (backlog-tick).
+ * items-write.controller.ts — eleven of a tracker project's twelve item write routes: task-46's seven (spec §6.2), the eighth, `queue` (the orchestrator:queued
+ * spec's §2), the tenth, `review` (the execute pr-mode spec's decision 9), the eleventh, `plan-review` (backlog-tick), and the twelfth, `points`.
  * The ninth item write, `POST /api/items/abort` (#225), is NOT here: it calls the dashboard, so it lives in
  * `agents/items-abort.controller.ts` and gates and maps through the same `writable`, `required` (`write-gate.util.ts`) and `answer`
  * (`write-answer.util.ts`) these routes use.
  *
  * ## What this file is, and what it deliberately is not
  *
- * Ten thin pass-throughs. Every route does the same four things in the same
+ * Eleven thin pass-throughs. Every route does the same four things in the same
  * order and nothing else: rebuild the body field by field, ask
  * `ItemsService.writerFor` whether this project can be written to at all, call
  * one `ItemWriter` method, and turn its `WriteRefusal` into a status. No route
@@ -109,6 +111,11 @@ export class ItemsWriteController {
       // label instead of a refusal.
       throw new HttpException({ error: `kind must be one of ${KIND_NAMES.join(', ')}` }, 400);
     }
+    // A 400 for `kind`'s reason: `points:4` would be a label no reader of ours takes for a score.
+    const points = raw.points;
+    if (points !== undefined && !isPoints(points)) {
+      throw new HttpException({ error: `points must be one of ${POINTS.join(', ')}` }, 400);
+    }
     const from = raw.from === undefined ? undefined : text(raw.from);
 
     const lookup = this.items.writerFor(project);
@@ -125,6 +132,7 @@ export class ItemsWriteController {
         runnerFix: raw.runnerFix === true,
         // `=== true` for the same reason, and the label rides this create call — see `GithubSource.create`.
         planReview: raw.planReview === true,
+        points,
         from
       })
     );
@@ -210,7 +218,7 @@ export class ItemsWriteController {
     const finished = claimFinishedOf(raw.finished);
 
     const w = writable(this.items.writerFor(project));
-    // `state` is the ONE field on these ten routes taken outright, and it is
+    // `state` is the ONE field on these eleven routes taken outright, and it is
     // safe for the reason the dispatch route's `prompt` is not: no predicate
     // branches on it. It is the `ClaimState` task-47's driver publishes,
     // round-tripped into a comment this app wrote and back out again; its one
@@ -333,6 +341,26 @@ export class ItemsWriteController {
     const w = writable(this.items.writerFor(project));
     return answer(await w.writer.planReview(w.project, w.marker, { project, id, planReview, ifBodyHash }));
   }
+
+  /**
+   * The twelfth route (story points): set an item's score, or clear it with a literal `null`. `backlog.mjs points` is its one caller.
+   *
+   * Nothing but the six numbers and `null` passes, and an ABSENT `points` is a 400 like any other wrong value: clearing is a decision, and a caller that lost
+   * the field on the way must not make it. `'5'` is refused too, for the reason the booleans above are — a coerced value is a guess about what was meant.
+   */
+  @Post('points')
+  async points(@Body() body: Unchecked<ItemPointsRequest> | undefined): Promise<ItemPointsResult> {
+    const raw: Unchecked<ItemPointsRequest> = body ?? {};
+    const project = required(raw.project, 'project');
+    const id = required(raw.id, 'id');
+    const points = raw.points;
+    if (points !== null && !isPoints(points)) {
+      throw new HttpException({ error: `points must be one of ${POINTS.join(', ')}, or null` }, 400);
+    }
+
+    const w = writable(this.items.writerFor(project));
+    return answer(await w.writer.points(w.project, w.marker, { project, id, points }));
+  }
 }
 
 /** The five sections `create` accepts — every one of them, `out-of-scope`
@@ -364,7 +392,7 @@ function commentIdOf(value: unknown): number {
 /**
  * `ItemClaimRequest.run`, or `undefined` when the caller sent none (task-47).
  *
- * Validated field by field, and it is the only nested object on these ten
+ * Validated field by field, and it is the only nested object on these eleven
  * routes that is — `heartbeat`'s `state` is taken outright one route over, and
  * the difference between them is the whole rule: **the server BRANCHES on this
  * one.** `runId` decides whether a contesting claim is a takeover or a race

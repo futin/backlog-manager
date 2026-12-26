@@ -298,6 +298,23 @@ describe('OrchestrateSheet — the uncommitted flag', () => {
 
   // Membership is decided by `paths` alone: an `absent` entry the server did
   // not also flag is ignored rather than inventing a flagged row.
+  // The score is read down the list as a column, so nothing whose presence differs per row may sit to its right. jsdom has no layout; what it can see is that
+  // the pill belongs to the title, and that the score and the action word are the row's last two, flagged or not.
+  it('case 17i: the pill sits in the title, so a flagged row ends in its score and action like any other', async () => {
+    stub({ paths: [BUG_1.path, TASK_2.path], absent: [BUG_1.path], known: true });
+    renderSheet();
+    await waitFor(() => expect(within(row('bug-1')).getByText('uncommitted')).toBeInTheDocument());
+
+    for (const id of ['bug-1', 'task-2', 'task-3']) {
+      const head = row(id).querySelector('.run-drawer-item-head') as HTMLElement;
+      const last = [...head.children].slice(-2).map((el) => el.classList[0]);
+      expect(last).toEqual(['orchestrate-points', 'orchestrate-preview-action']);
+    }
+    for (const id of ['bug-1', 'task-2']) {
+      expect(within(row(id)).getByText('uncommitted').closest('.run-drawer-item-title')).not.toBeNull();
+    }
+  });
+
   it('case 17h: an absent entry outside paths is ignored', async () => {
     stub({ paths: [TASK_3.path], absent: [TASK_2.path], known: true });
     renderSheet();
@@ -405,6 +422,23 @@ describe('OrchestrateSheet — the uncommitted flag', () => {
       base: 'main',
       ids: ['bug-1', 'task-3']
     });
+  });
+
+  // The points limit: a hidden row is not in the run, so it is neither counted nor touched.
+  it('counts and deselects the visible flagged rows only, and leaves a hidden one ticked', async () => {
+    const one = fakeItem({ id: 'task-11', path: '/abs/alpha/backlog/tasks/open/task-11.md', points: 3 });
+    const four = fakeItem({ id: 'task-14', path: '/abs/alpha/backlog/tasks/open/task-14.md', points: 8 });
+    stub({ paths: [one.path, four.path], absent: [], known: true });
+    renderSheet([one, fakeItem({ id: 'task-12', path: '/abs/alpha/backlog/tasks/open/task-12.md', points: 5 }), four]);
+    await screen.findByRole('button', { name: 'deselect uncommitted (2)' });
+
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'max points' }), '5');
+    expect(screen.getByTestId('orchestrate-uncommitted-note')).toHaveTextContent(/^1 item differs from main/);
+    await userEvent.click(screen.getByRole('button', { name: 'deselect uncommitted (1)' }));
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'max points' }), 'any');
+
+    expect(screen.getByLabelText('select task-11')).not.toBeChecked();
+    expect(screen.getByLabelText('select task-14')).toBeChecked();
   });
 
   /**

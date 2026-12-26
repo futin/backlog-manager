@@ -380,6 +380,15 @@ export interface BacklogItem {
    */
   tickOutcome?: { outcome: TickOutcomeKind; kind: 'execute' | 'groom'; hash?: string; at: string; host: string };
   /**
+   * The item's story points: how big its plan is next to the finished items of the same project. A tracker item reads it off its `points:<n>` label
+   * (`map-issue.ts`), a files item off its `points:` frontmatter line (`scan.util.ts`), and both show a score wherever they find one, whatever the section.
+   *
+   * **A number or no key at all**, by `planReview`'s rule and each reader's own spread: absent is "not scored", drawn as `—` and never read as `0`, because an
+   * item nobody has scored is not a small one. Nothing gates on it — no dispatch, tick or orchestrator gate reads it; it is what a person filters the
+   * Orchestrate sheet by.
+   */
+  points?: Points;
+  /**
    * Who holds this TRACKER item's claim right now (#225) — the lowest-id unreleased claim (`heldClaim`, #348), which is the same claim `started` and `phase`
    * are read from. Absent for a files item, an unclaimed issue and a released claim, by the spread `runnerFix` uses, so `'holder' in item` means what it says.
    *
@@ -389,6 +398,20 @@ export interface BacklogItem {
    * run's id, and a run-held claim offers no control at all.
    */
   holder?: ItemHolder;
+}
+
+/**
+ * Every value a score can have, ascending: the Fibonacci-like scale Jira story points use, whose gaps widen because a big item is guessed at more roughly than
+ * a small one. The one home of the list for the server and the client; the skill tools hold a hand copy (a skill's `tools/` may import nothing from here),
+ * pinned by `test/guards/item-reader-twin.test.ts`.
+ */
+export const POINTS = [1, 2, 3, 5, 8, 13] as const;
+
+export type Points = (typeof POINTS)[number];
+
+/** Numbers only: `'5'` off a request body is a mistake worth hearing about, not a five. */
+export function isPoints(value: unknown): value is Points {
+  return (POINTS as readonly unknown[]).includes(value);
 }
 
 /** `BacklogItem.holder`'s shape. */
@@ -2582,6 +2605,13 @@ export interface RunQueueItem {
   /** The backlog item's own id — the same id `backlog.mjs` uses. */
   id: string;
   title: string;
+  /**
+   * The item's story points when the run started, `null` for one nobody had scored. A snapshot, never re-read: the retro compares scores with what the items
+   * cost, and a score corrected after the work would make that comparison agree with itself. It gates and orders nothing.
+   *
+   * Optional for the reason `usage` below is: `init` always writes it, and every run file older than the field has no such key.
+   */
+  points?: Points | null;
   stage: RunStage;
   /**
    * The headless `claude -p` session working this item, or `null` before
@@ -3806,7 +3836,7 @@ export interface OrchestratorArchivePayload {
 
 /* ===========================================================================
  * The write side of a tracker project (task-46, spec §6) — the claim protocol's
- * vocabulary and the ten write routes' request/response shapes.
+ * vocabulary and the eleven write routes' request/response shapes.
  *
  * It sits at the END of this file, after `RUN_STALE_MS`, for one mechanical
  * reason worth stating rather than rediscovering: `CLAIM_STALE_MS` is an ALIAS
@@ -4146,6 +4176,10 @@ export interface ItemCreateRequest extends ItemWriteRequest {
   /** `true` creates the issue already carrying `plan-review` (backlog-tick: a plan written unattended). Strictly `=== true`, `runnerFix`'s parse rule, and
    *  riding the create call itself so the issue is never born unlabelled. */
   planReview?: boolean;
+  /** The score the item is born with, as its `points:<n>` label in the create call itself. Sent by `backlog.mjs import` alone, which carries a files item's
+   *  `points:` line over: a second request would leave a stopped import with an unscored issue that its own idempotency check then skips. Anything but one of
+   *  the six is a 400, `kind`'s rule. */
+  points?: Points;
   /** The item this one came from — a promotion or a revive. Prepended to the
    *  body as `_From #<n>._`, which is the GitHub-native cross-link; nothing
    *  derived reads it, exactly as nothing derived read `from:` in frontmatter. */
@@ -4424,6 +4458,22 @@ export const BODY_HASH_HEADER = 'x-bm-body-hash';
 export interface ItemPlanReviewResult {
   id: string;
   planReview: boolean;
+}
+
+/**
+ * `POST /api/items/points` — set an item's story points, or clear them with `null`; the twelfth write route. `points` is one of `POINTS` or a literal `null`,
+ * and anything else, absence included, is a 400: "no value" must be said, because a caller that forgot the field must not clear a score. A number is refused
+ * (409) for an issue that is not a bug or a task on the server's fresh read; `null` is accepted on any, so a stray score can always be cleared.
+ */
+export interface ItemPointsRequest extends ItemWriteRequest {
+  id: string;
+  points: Points | null;
+}
+
+/** What `points` answers on success: the item and the score as it now stands. */
+export interface ItemPointsResult {
+  id: string;
+  points: Points | null;
 }
 
 /**

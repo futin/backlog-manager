@@ -21,6 +21,7 @@ import {
   worktreeAddArgs,
   worktreeAddTimedOut
 } from './orchestrate.mjs';
+import { planHash, planSection } from './drift-lib.mjs';
 import {
   TASK_9_BODY,
   TASK_9_REL,
@@ -91,6 +92,67 @@ test('init writes a run.json whose key set matches the contract fixture exactly,
   assert.deepEqual(new Set(Object.keys(written)), new Set(Object.keys(fixture)));
   assert.equal(written.queue.length, 1);
   assert.deepEqual(new Set(Object.keys(written.queue[0])), new Set(Object.keys(fixture.queue[0])));
+});
+
+// --- story points: a snapshot in the run file, and never a gate input ------
+
+/** Rewrites one fixture item's frontmatter so it carries exactly these `points:` lines — none, one, or a value off the scale. */
+function setPoints(file, ...values) {
+  const text = fs.readFileSync(file, 'utf8').replace(/^points:.*\n/gm, '');
+  fs.writeFileSync(file, text.replace(/^(title: .*\n)/m, `$1${values.map((v) => `points: ${v}\n`).join('')}`));
+}
+
+const pointsById = (home, project) => Object.fromEntries(JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue.map((q) => [q.id, q.points]));
+
+test('init records each item’s points from the committed file, null for one nobody scored or a value off the scale', (t) => {
+  const { home, project } = orchFixture(t);
+  const scored = seedReadyTask(project, 'task-1', 'scored');
+  setPoints(scored, 3);
+  seedReadyTask(project, 'task-2', 'not scored');
+  setPoints(seedReadyTask(project, 'task-3', 'off the scale'), 4);
+  commitEverything(project, 'items');
+  // The working copy says 8 and the run executes the committed item, so 3 is what this run is of.
+  setPoints(scored, 8);
+  // Never committed: the run cannot see its content, so it records no score for it either.
+  setPoints(seedReadyTask(project, 'task-4', 'uncommitted'), 5);
+
+  const out = run(project, home, 'init', '--project', project);
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(pointsById(home, project), { 'task-1': 3, 'task-2': null, 'task-3': null, 'task-4': null });
+});
+
+test('init reads points off the working copy where there is no git view to read', (t) => {
+  const { home, project } = orchFixture(t);
+  setPoints(seedReadyTask(project, 'task-1', 'scored'), 13);
+
+  const out = run(project, home, 'init', '--project', project);
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(pointsById(home, project), { 'task-1': 13 });
+});
+
+test('a score changes no verdict and no order: the queue with and without scores differs in `points` alone', (t) => {
+  const { home, project } = planGitFixture(t);
+  const queue = () => {
+    const out = plan(project, home, '--max', '1', '--json');
+    assert.equal(out.status, 0, out.stderr);
+    return JSON.parse(out.stdout);
+  };
+  const bare = queue();
+  assert.ok(bare.length > 2 && bare.every((row) => row.points === null), JSON.stringify(bare.map((r) => r.points)));
+
+  // Descending, so a queue that sorted by score would come out in the other order.
+  const scale = [13, 8, 5, 3, 2, 1];
+  const dirs = ['bugs', 'tasks'].map((s) => path.join(project, 'backlog', s, 'open')).filter((d) => fs.existsSync(d));
+  const files = dirs.flatMap((d) => fs.readdirSync(d).map((f) => path.join(d, f)));
+  files.forEach((file, i) => setPoints(file, scale[i % scale.length]));
+  commitEverything(project, 'scores');
+
+  const scored = queue();
+  assert.ok(new Set(scored.map((r) => r.points)).size > 1);
+  const strip = (rows) => rows.map(({ points, ...row }) => row);
+  assert.deepEqual(strip(scored), strip(bare));
 });
 
 test('init prints { runId, dir } JSON on success', (t) => {
@@ -1771,6 +1833,33 @@ test('plan: a ## Done when command not found in verify.json or package.json is a
   assert.equal(item.gate, 'needs-answers');
   assert.equal(item.reasons.length, 0, 'an unresolved Done-when command is a question, never a gate failure');
   assert.ok(item.questions.some((q) => q.includes('this-script-does-not-exist')));
+});
+
+// A groom writes a `## Points` line after `## Verify`. The runner must not see it: the gate, the commands `verify` runs and the hash a stale-plan mark is
+// filed under are all what they were before the heading existed. `verify` is run for real, because the reader of `## Done when` is not exported.
+test('a ## Points section after ## Verify changes neither the gate, nor the verify commands, nor the plan hash', (t) => {
+  const body = '## Goal\n\ng\n\n## Plan\n\n1. Do it.\n\n## Done when\n\n```bash\nnpm run noop\n```\n\n## Verify\n\n- `node -v` exits 0\n';
+  const read = (text) => {
+    const { home, project } = orchFixture(t);
+    const rel = path.join('backlog', 'tasks', 'open', 'task-1-scored.md');
+    fs.mkdirSync(path.dirname(path.join(project, rel)), { recursive: true });
+    fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ name: 'fixture', scripts: { noop: 'node -v' } }));
+    fs.writeFileSync(path.join(project, rel), `---\nid: task-1\ntitle: Scored\ncreated: 2026-08-01\n---\n\n${text}`);
+
+    const planned = plan(project, home, '--json');
+    assert.equal(planned.status, 0, planned.stderr);
+    const [{ gate, reasons, questions }] = JSON.parse(planned.stdout);
+
+    assert.equal(run(project, home, 'init', '--project', project).status, 0);
+    const verified = run(project, home, 'verify', 'task-1', '--cwd', project, '--json');
+    assert.equal(verified.status, 0, verified.stderr);
+    return { gate, reasons, questions, commands: JSON.parse(verified.stdout).map((row) => row.cmd), hash: planHash(planSection(text, 'tasks')) };
+  };
+
+  const without = read(body);
+  assert.equal(without.gate, 'ready');
+  assert.deepEqual(without.commands, ['npm run noop']);
+  assert.deepEqual(read(`${body}\n## Points\n\nLike task-3: one area, nothing unknown.\n`), without);
 });
 
 // --- init wires the same gate in ---------------------------------------

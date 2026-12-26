@@ -716,6 +716,112 @@ test('a session whose context crossed the long-context tier is named in a caveat
 
 // --- Task 6: --text, --project and deltas end to end ---------------------
 
+// --- story points: what each score cost ----------------------------------
+
+// Eight items over the scores a run file can hold. `task-5` has no `points` key at all, the way every run file written before the field reads.
+function seedPoints(fx) {
+  const at = { pending: '2026-09-01T10:00:00Z', dispatched: '2026-09-01T10:05:00Z' };
+  const item = (id, points, fixLoops, stageAt = at) => queueItem(id, { points, fixLoops, stageAt });
+  const older = item('task-5', null, 1);
+  delete older.points;
+  seedRun(fx, PROJECT_A, {
+    runId: 'R1',
+    startedAt: '2026-09-01T09:59:00Z',
+    queue: [
+      item('task-1', 2, 0),
+      item('task-2', 2, 1),
+      item('task-3', 5, 2),
+      item('task-4', 5, 0),
+      older,
+      item('task-6', null, 1),
+      item('task-7', 8, 0, { pending: '2026-09-01T10:00:00Z' }),
+      item('task-8', 2, 0)
+    ]
+  });
+  for (const [name, cost] of [
+    ['task-1', 1],
+    ['task-1-retry-1', 0.5],
+    ['task-2', 2.5],
+    ['task-3', 4],
+    ['task-5', 7],
+    ['task-6', 5],
+    ['task-8', 9]
+  ]) {
+    seedLog(fx, PROJECT_A, `${name}.jsonl`, { sessionId: `s-${name}`, result: okResult(cost) });
+  }
+  // Killed before its result event: a session, and no recorded cost.
+  seedLog(fx, PROJECT_A, 'task-4.jsonl', { sessionId: 's-task-4' });
+}
+
+test('totals fold dispatched items by points: count, median cost and the share that needed a fix loop', (t) => {
+  const fx = retroFixture(t);
+  seedPoints(fx);
+  assert.deepEqual(sweepJson(fx).totals.byPoints, [
+    { points: 2, items: 3, medianCostUsd: 2.5, fixLoopShare: 1 / 3 },
+    { points: 5, items: 2, medianCostUsd: 4, fixLoopShare: 0.5 },
+    { points: null, items: 2, medianCostUsd: 6, fixLoopShare: 1 }
+  ]);
+});
+
+test('--text prints the points table, "not scored" last and a dash for a value with no recorded cost', (t) => {
+  const fx = retroFixture(t);
+  seedPoints(fx);
+  // A second project whose one 13 has no transcript at all.
+  seedRun(fx, PROJECT_B, { runId: 'R9', queue: [queueItem('task-1', { points: 13, fixLoops: 0 })] });
+  const lines = run(fx, 'sweep', '--text').stdout.split('\n');
+  const head = lines.findIndex((l) => l.startsWith('WHAT EACH SCORE COST'));
+  assert.notEqual(head, -1, lines.join('\n'));
+  assert.deepEqual(
+    lines.slice(head + 2, head + 6).map((l) => l.trim().split(/\s{2,}/)),
+    [
+      ['2', '3', '$2.50', '33%'],
+      ['5', '2', '$4.00', '50%'],
+      ['13', '1', '—', '0%'],
+      ['not scored', '2', '$6.00', '100%']
+    ]
+  );
+  assert.equal(lines[head + 6], '');
+});
+
+test('an empty sweep has no points rows and prints no points table', (t) => {
+  const fx = retroFixture(t);
+  assert.deepEqual(sweepJson(fx).totals.byPoints, []);
+  assert.ok(!run(fx, 'sweep', '--text').stdout.includes('WHAT EACH SCORE COST'));
+});
+
+test('a points value off the scale in a run file reads as not scored', (t) => {
+  const fx = retroFixture(t);
+  seedRun(fx, PROJECT_A, { runId: 'R1', queue: ['x', 4, 0, '5'].map((points, i) => queueItem(`task-${i + 1}`, { points })) });
+  const sweep = sweepJson(fx);
+  assert.deepEqual(
+    sweep.items.map((i) => i.points),
+    [null, null, null, null]
+  );
+  assert.deepEqual(
+    sweep.totals.byPoints.map((r) => [r.points, r.items]),
+    [[null, 4]]
+  );
+});
+
+test('one id in two runs and two projects keeps its own cost under its own score', (t) => {
+  const fx = retroFixture(t);
+  const row = (points) => [queueItem('task-1', { points, fixLoops: 0 })];
+  seedRun(fx, PROJECT_A, { runId: 'R1', startedAt: '2026-09-01T10:00:00Z', queue: row(1) }, { archived: true });
+  seedRun(fx, PROJECT_A, { runId: 'R2', startedAt: '2026-09-02T10:00:00Z', queue: row(3) });
+  seedRun(fx, PROJECT_B, { runId: 'R3', startedAt: '2026-09-02T10:00:00Z', queue: row(8) });
+  seedLog(fx, PROJECT_A, 'task-1.jsonl', { sessionId: 's-1', result: okResult(1), under: path.join('runs', 'R1') });
+  seedLog(fx, PROJECT_A, 'task-1.jsonl', { sessionId: 's-2', result: okResult(3) });
+  seedLog(fx, PROJECT_B, 'task-1.jsonl', { sessionId: 's-3', result: okResult(8) });
+  assert.deepEqual(
+    sweepJson(fx).totals.byPoints.map((r) => [r.points, r.items, r.medianCostUsd]),
+    [
+      [1, 1, 1],
+      [3, 1, 3],
+      [8, 1, 8]
+    ]
+  );
+});
+
 test('--text renders the headline, the stage table and a first-record note', (t) => {
   const fx = totalsFixture(t);
   const r = run(fx, 'sweep', '--text');

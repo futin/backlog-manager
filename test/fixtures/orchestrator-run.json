@@ -17,6 +17,7 @@
     {
       "id": "bug-14",
       "title": "Fix duplicate heartbeat write on a resumed run",
+      "points": 3,
       "stage": "merged",
       "sessionId": "b3f1c9d2-4a6e-4f18-9c2a-7e5d0a1f8c33",
       "worktree": "/Users/dev/code/example-app/.worktrees/bug-14",
@@ -54,6 +55,7 @@
     {
       "id": "task-21",
       "title": "Decide where backlog-execute's archive lands on the run drawer",
+      "points": 2,
       "stage": "needs-answers",
       "sessionId": null,
       "worktree": null,
@@ -76,6 +78,7 @@
     {
       "id": "bug-22",
       "title": "Board hue picker resets after a project rename",
+      "points": null,
       "stage": "ungroomed",
       "sessionId": null,
       "worktree": null,
@@ -95,6 +98,7 @@
     {
       "id": "task-16",
       "title": "Add a list/kanban layout toggle to the board",
+      "points": 5,
       "stage": "merged",
       "sessionId": "9a7d4e21-1c3f-4b9a-8e02-5f61d2c4a7b8",
       "worktree": "/Users/dev/code/example-app/.worktrees/task-16",
@@ -127,6 +131,7 @@
     {
       "id": "task-9",
       "title": "Show a run strip above the kanban columns",
+      "points": 8,
       "stage": "merged",
       "sessionId": "2d5f8b13-7a9c-4e02-b1d4-3c6f9a8e0d17",
       "worktree": "/Users/dev/code/example-app/.worktrees/task-9",
@@ -159,6 +164,7 @@
     {
       "id": "task-14",
       "title": "Wire the run drawer's live heartbeat indicator",
+      "points": 13,
       "stage": "reviewing",
       "sessionId": "6c1e9a04-2b7d-4f83-a5e1-8d0c3f6b9a22",
       "worktree": "/Users/dev/code/example-app/.worktrees/task-14",
@@ -181,6 +187,7 @@
     {
       "id": "bug-27",
       "title": "Settings hue swatch preview lags one theme change behind",
+      "points": 1,
       "stage": "pending",
       "sessionId": null,
       "worktree": null,

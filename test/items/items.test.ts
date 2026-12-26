@@ -612,3 +612,34 @@ describe('an unreadable section directory (#719)', () => {
     expect(projects.map((p) => p.name)).toEqual(['broken', 'healthy']);
   });
 });
+
+// Story points in a files project: one frontmatter line, read by the exact text of the six values and by nothing else, so a hand-edited `05` is "not scored"
+// and not a score somebody has to explain.
+describe('points: in frontmatter', () => {
+  const BODY = '## Goal\n\ng\n\n## Plan\n\n1. step\n';
+  const cases: { name: string; leaf: string; extra: string; points?: number }[] = [
+    { name: 'a valid value', leaf: 'tasks/open', extra: 'points: 5\n', points: 5 },
+    { name: 'a finished item', leaf: 'tasks/done', extra: 'points: 13\n', points: 13 },
+    { name: 'two lines, where the last one counts', leaf: 'tasks/open', extra: 'points: 8\npoints: 3\n', points: 3 },
+    { name: 'a number off the scale', leaf: 'tasks/open', extra: 'points: 4\n' },
+    { name: 'a leading zero', leaf: 'tasks/open', extra: 'points: 05\n' },
+    { name: 'a decimal', leaf: 'tasks/open', extra: 'points: 5.0\n' },
+    { name: 'a word', leaf: 'tasks/open', extra: 'points: five\n' },
+    { name: 'an empty value', leaf: 'tasks/open', extra: 'points:\n' },
+    { name: 'zero', leaf: 'tasks/open', extra: 'points: 0\n' },
+    { name: 'no line', leaf: 'tasks/open', extra: '' }
+  ];
+  const root = makeProject(
+    'points',
+    cases.map((c, i) => ({ leaf: c.leaf, filename: `task-${i + 1}-x.md`, content: item(`task-${i + 1}`, c.name, BODY, c.extra) }))
+  );
+
+  it.each(cases.map((c, i) => ({ ...c, id: `task-${i + 1}` })))('$name', async ({ id, points }) => {
+    const { items, errors } = await scanProject({ name: 'points', path: root, createdAt: '2026-08-26T00:00:00.000Z' });
+    expect(errors).toEqual([]);
+    const row = items.find((i) => i.id === id);
+    expect(row).toBeDefined();
+    expect(row?.points).toBe(points);
+    expect('points' in (row ?? {})).toBe(points !== undefined);
+  });
+});

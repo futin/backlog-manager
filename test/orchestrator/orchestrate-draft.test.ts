@@ -3,16 +3,21 @@ import {
   branchOptions,
   buildStartRequest,
   effectiveMergeMode,
+  hiddenText,
   moveRow,
   orchestrateQueue,
+  pointsSummary,
   resolveSelection,
+  selectionRefusal,
+  selectVisible,
+  splitByPoints,
   toggleSelected,
   uncommittedFates,
   withoutIds,
   type StartInputs
 } from '../../client/src/lib/orchestrate-draft';
 import { DEFAULT_REVIEW_CONFIG } from '../../shared/agent';
-import type { BacklogItem } from '../../shared/types';
+import type { BacklogItem, Points } from '../../shared/types';
 
 /**
  * #306 — the Orchestrate sheet's derivations, out of its render body and into `lib/orchestrate-draft.ts`. Node env on purpose: the point of the move is that
@@ -72,20 +77,100 @@ describe('resolveSelection', () => {
     const s = resolveSelection(['a', 'b', 'c'], null);
     expect(s.selectedIds).toEqual(['a', 'b', 'c']);
     expect(s.narrowed).toBe(false);
-    expect(s.emptySelection).toBe(false);
   });
 
   it('does not call a full explicit set narrowed — the strict-subset rule', () => {
     expect(resolveSelection(['a', 'b', 'c'], new Set(['a', 'b', 'c'])).narrowed).toBe(false);
   });
 
-  it('calls an empty set over rows an empty selection, and an empty queue not one', () => {
-    expect(resolveSelection(['a', 'b', 'c'], new Set()).emptySelection).toBe(true);
-    expect(resolveSelection([], new Set()).emptySelection).toBe(false);
-  });
-
   it('ignores an id that has left the queue', () => {
     expect(resolveSelection(['a', 'b'], new Set(['a', 'gone'])).selectedIds).toEqual(['a']);
+  });
+});
+
+/** The story-points fixture: `#1` 3, `#2` 5, `#3` 2, `#4` 8, `#5` 13 and `#6` not scored, in queue order. */
+const SCORES: (Points | undefined)[] = [3, 5, 2, 8, 13, undefined];
+const scored = orchestrateQueue(SCORES.map((points, i) => item({ id: `#${i + 1}`, path: `/p${i + 1}`, ...(points === undefined ? {} : { points }) })));
+const rows = (...wanted: string[]) => scored.filter((r) => wanted.includes(r.item.id));
+
+describe('splitByPoints', () => {
+  const split = (max: Points | null) => {
+    const { visible, above, unscored } = splitByPoints(scored, max);
+    return { visible: visible.map((r) => r.item.id), above, unscored };
+  };
+
+  it('hides nothing without a limit', () => {
+    expect(split(null)).toEqual({ visible: ['#1', '#2', '#3', '#4', '#5', '#6'], above: 0, unscored: 0 });
+  });
+
+  it('shows the limit itself and everything under it, and counts the two reasons a row is hidden apart', () => {
+    expect(split(5)).toEqual({ visible: ['#1', '#2', '#3'], above: 2, unscored: 1 });
+    expect(split(1)).toEqual({ visible: [], above: 5, unscored: 1 });
+    expect(split(13)).toEqual({ visible: ['#1', '#2', '#3', '#4', '#5'], above: 0, unscored: 1 });
+  });
+});
+
+describe('hiddenText', () => {
+  it('names each reason that hides something and leaves out a zero one', () => {
+    expect(hiddenText(2, 1, 5)).toBe('3 hidden: 2 above 5, 1 not scored');
+    expect(hiddenText(2, 0, 5)).toBe('2 hidden: 2 above 5');
+    expect(hiddenText(0, 1, 13)).toBe('1 hidden: 1 not scored');
+  });
+
+  it('is null when nothing is hidden', () => {
+    expect(hiddenText(0, 0, 5)).toBeNull();
+  });
+});
+
+describe('pointsSummary', () => {
+  it('sums the ticked rows, singular at one', () => {
+    expect(pointsSummary(rows('#1', '#2'), 5)).toBe(' · 8 points');
+    const one = orchestrateQueue([item({ id: '#7', points: 1 })]);
+    expect(pointsSummary(one, 5)).toBe(' · 1 point');
+  });
+
+  it('adds the ticked rows without a score under "any" only', () => {
+    expect(pointsSummary(scored, null)).toBe(' · 31 points · 1 not scored');
+    expect(pointsSummary(rows('#6'), null)).toBe(' · 1 not scored');
+    expect(pointsSummary(rows('#1', '#6'), 5)).toBe(' · 3 points');
+    expect(pointsSummary(rows('#1', '#6'), null)).toBe(' · 3 points · 1 not scored');
+  });
+
+  it('is empty when nothing is ticked', () => {
+    expect(pointsSummary([], null)).toBe('');
+    expect(pointsSummary([], 5)).toBe('');
+  });
+});
+
+describe('selectionRefusal', () => {
+  it('says nothing is under the limit when nothing is visible, an empty queue included', () => {
+    expect(selectionRefusal(6, 0, 0, 1)).toBe('nothing in this queue is scored 1 or below. Raise the limit, or pick any.');
+    expect(selectionRefusal(0, 0, 0, 5)).toBe('nothing in this queue is scored 5 or below. Raise the limit, or pick any.');
+  });
+
+  it('asks for one item when rows are visible and none is ticked', () => {
+    expect(selectionRefusal(6, 3, 0, 5)).toBe('pick at least one item.');
+    expect(selectionRefusal(6, 6, 0, null)).toBe('pick at least one item, or select all to drain the queue.');
+  });
+
+  it('refuses nothing for a ticked row, or for an empty queue without a limit', () => {
+    expect(selectionRefusal(6, 3, 2, 5)).toBeNull();
+    expect(selectionRefusal(6, 6, 6, null)).toBeNull();
+    expect(selectionRefusal(0, 0, 0, null)).toBeNull();
+  });
+});
+
+describe('selectVisible', () => {
+  const all = ['a', 'b', 'c'];
+
+  it('adds the visible ids and leaves a hidden unticked one alone', () => {
+    expect(ids(selectVisible(new Set(['b']), all, ['a'])!)).toEqual(['a', 'b']);
+  });
+
+  it('collapses to null once the whole queue is ticked again, and keeps null', () => {
+    expect(selectVisible(new Set(['b', 'c']), all, ['a'])).toBeNull();
+    expect(selectVisible(new Set(), all, all)).toBeNull();
+    expect(selectVisible(null, all, ['a'])).toBeNull();
   });
 });
 
@@ -174,6 +259,7 @@ describe('buildStartRequest', () => {
     questionMode: 'park',
     base: 'main',
     narrowed: false,
+    limited: false,
     order: null,
     arranged: ['a', 'b'],
     mode: 'auto',
@@ -193,6 +279,11 @@ describe('buildStartRequest', () => {
 
   it('sends the arranged list once an order exists, even with nothing deselected', () => {
     expect(buildStartRequest(inputs({ order: ['b', 'a'], arranged: ['b', 'a'] })).ids).toEqual(['b', 'a']);
+  });
+
+  // A points limit is a membership decision even when every row passes it: without the list, an item groomed a minute later could join above the limit.
+  it('sends ids under a points limit with nothing narrowed and no order', () => {
+    expect(buildStartRequest(inputs({ limited: true })).ids).toEqual(['a', 'b']);
   });
 
   it('sends ids for a narrowed selection, and a remote machine’s name', () => {
