@@ -1268,6 +1268,143 @@ export function readItem(backlog, id) {
   }
 }
 
+// --- story points ----------------------------------------------------------
+
+// Twin: `POINTS` in shared/types.ts, a hand copy because a skill tool imports nothing from the server tree.
+const POINTS = [1, 2, 3, 5, 8, 13]
+
+// Twin: `parsePoints` in server/src/items/parse.util.ts, held to it by `test/guards/item-reader-twin.test.ts`. Compared as text, so `05` and `5.0` are not
+// scores, and "not scored" is `undefined`, never 0: an item nobody has scored is not a small one.
+export function parsePoints(raw) {
+  const text = raw?.trim()
+  return POINTS.find((p) => String(p) === text)
+}
+
+// Twin: `sectionText`, `UNKNOWN` and `deriveGroomed` in skills/backlog-tick/tools/tick-lib.mjs (itself a twin of server/src/items/parse.util.ts), copied because
+// one skill's tools import nothing from another's. `points-refs --unscored` is what needs it here: it lists the open items that already carry a plan. What each
+// line decides, and why, is told there; `test/guards/item-reader-twin.test.ts` runs the three over one table.
+function sectionText(body, heading) {
+  const lines = body.split('\n')
+  const wanted = `## ${heading}`.toLowerCase()
+  const start = lines.findIndex((l) => l.trim().toLowerCase() === wanted)
+  if (start === -1) return ''
+  const rest = lines.slice(start + 1)
+  const end = rest.findIndex((l) => l.trimStart().startsWith('## '))
+  return rest
+    .slice(0, end === -1 ? undefined : end)
+    .join('\n')
+    .trim()
+}
+
+export const UNKNOWN =
+  /^[\s*_`#]*(?:unknown|not[ \t]+(?:yet[ \t]+)?(?:known|decided)|undecided|tbd|to[ \t]+be[ \t]+(?:decided|determined)|needs[ \t]+(?:design|grooming))[ \t*_`]*(?:$|\r?\n[\s\S]*$|[.,:;!?\-–—][\s\S]*$)/i
+
+export function deriveGroomed(section, body) {
+  if (section === 'bugs') {
+    const filled = (t) => t !== '' && !UNKNOWN.test(t)
+    return filled(sectionText(body, 'Cause')) && filled(sectionText(body, 'Fix'))
+  }
+  if (section === 'tasks') return sectionText(body, 'Plan') !== ''
+  return null
+}
+
+const itemNumberOf = (item) => Number(/\d+$/.exec(item.id)?.[0] ?? 0)
+
+const medianOf = (sorted) => {
+  const mid = Math.floor(sorted.length / 2)
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+// The items a groom compares a new plan with: up to two per value, ascending by value. The two are the ones whose execute tokens are nearest that value's MEDIAN,
+// so one item that cost ten times the others neither becomes the example nor drags the middle towards itself, as a mean would. An item with no recorded tokens
+// (absent and 0 mean the same) says nothing about size, so it only fills a value that has fewer than two that do. Ties go to the newer item: by `created`, then,
+// because a files project's `created` is a bare date, by id number.
+export function pickPointsRefs(finished) {
+  const newerFirst = (a, b) => (a.created === b.created ? itemNumberOf(b) - itemNumberOf(a) : a.created < b.created ? 1 : -1)
+  return POINTS.flatMap((points) => {
+    const scored = finished.filter((item) => item.points === points)
+    if (scored.length === 0) return []
+    const measured = scored.filter((item) => item.executeTokens > 0)
+    const median = medianOf(measured.map((item) => item.executeTokens).sort((a, b) => a - b))
+    const distance = (item) => Math.abs(item.executeTokens - median)
+    const items = [
+      ...measured.sort((a, b) => distance(a) - distance(b) || newerFirst(a, b)),
+      ...scored.filter((item) => !(item.executeTokens > 0)).sort(newerFirst),
+    ]
+    return [{ points, items: items.slice(0, 2) }]
+  })
+}
+
+// How many scored finished items a project needs before its scale stands on its own work rather than on the fixed descriptions.
+const SCALE_SIZE = 12
+
+// The finished items to score first: as many as are missing to `SCALE_SIZE`, at even steps from the cheapest to the dearest, both ends included, so the scale is
+// anchored across the whole range instead of wherever most of the work happened to be. A single one is taken from the middle.
+export function pickUnscored(finished) {
+  const wanted = Math.max(0, SCALE_SIZE - finished.filter((item) => item.points !== undefined).length)
+  const sorted = finished
+    .filter((item) => item.points === undefined && item.executeTokens > 0)
+    .sort((a, b) => a.executeTokens - b.executeTokens || itemNumberOf(a) - itemNumberOf(b))
+  if (sorted.length <= wanted) return sorted
+  const last = sorted.length - 1
+  if (wanted === 1) return [sorted[Math.floor(last / 2)]]
+  return Array.from({ length: wanted }, (_, i) => sorted[Math.round((i * last) / (wanted - 1))])
+}
+
+// The two sections a score belongs to, as rows for `points-refs`: `{ id, title, points, executeTokens, created, open, groomed }`. A files project reads its own
+// item files and makes no request, so a groom can size a plan with the stack down. An unreadable file is a problem to report, not a reason to print nothing —
+// `readOpenItems`' contract. `execute-tokens:` takes digits only, as the server's `parseElapsed` does.
+function pointsRowsFromFiles(backlog) {
+  const rows = []
+  const problems = []
+  for (const section of ANCHORED_SECTIONS) {
+    for (const state of ['done', 'open']) {
+      const dir = path.join(backlog, section, state)
+      if (!fs.existsSync(dir)) continue
+      for (const name of fs.readdirSync(dir)) {
+        const id = name.endsWith('.md') ? /^([a-z]+-\d+)-/.exec(name)?.[1] : undefined
+        if (id === undefined) continue
+        try {
+          const { data, body } = readItemFile(path.join(dir, name))
+          rows.push({
+            id,
+            title: data.title ?? '',
+            points: parsePoints(data.points),
+            executeTokens: /^\d+$/.test(data['execute-tokens'] ?? '') ? Number(data['execute-tokens']) : 0,
+            created: data.created ?? '',
+            open: state === 'open',
+            groomed: deriveGroomed(section, body) === true,
+          })
+        } catch (e) {
+          if (!(e instanceof BacklogError)) throw e
+          problems.push(e.message)
+        }
+      }
+    }
+  }
+  return { rows, problems }
+}
+
+// The same rows for a tracker project, off the server's index. A rejected bug keeps its section there, so `status` is what leaves it out.
+async function pointsRowsFromApi(project) {
+  const index = await apiGet('/api/items')
+  const rows = (index.items ?? [])
+    .filter((it) => it.projectPath === project && ANCHORED_SECTIONS.has(it.section) && (it.status === 'open' || it.status === 'done'))
+    .map((it) => ({
+      id: it.id,
+      title: it.title,
+      points: it.points,
+      executeTokens: it.executeTokens,
+      created: it.created,
+      open: it.status === 'open',
+      groomed: it.groomed === true,
+    }))
+  return { rows, problems: index.errors ?? [] }
+}
+
+// `—` for a number nobody recorded, in both columns: 0 would read as a measurement.
+const pointsRefLine = (item) => `${item.points ?? '—'}  ${item.id}  ${item.executeTokens > 0 ? item.executeTokens : '—'}  ${item.title}`
+
 // bugs, ideas, tasks, refactors — the queue sections listOpen/board ever look
 // at. Derived from SECTIONS by exclusion rather than listed, which is why
 // adding `refactors` to that one map was enough to put it on the board: the
@@ -1493,9 +1630,14 @@ export function moveItem(backlog, id, dest) {
 // random suffix so two writers never share a temp name; a leading `.` and a `.tmp` suffix so no `.md` scan (this file's or the server's) ever lists it.
 // A failed write or rename removes its temp file, best effort, and rethrows, so a failure still exits non-zero and leaves the original untouched.
 function writeItemFile(absPath, data, body, stamp = nowISO()) {
+  replaceItemFile(absPath, `${renderFrontmatter({ ...data, updated: stamp })}\n${body}`)
+}
+
+// The temp-and-rename half of the write above, on its own because `writePointsLine` below replaces an item file too and must not render its frontmatter.
+function replaceItemFile(absPath, contents) {
   const tmp = path.join(path.dirname(absPath), `.${path.basename(absPath)}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`)
   try {
-    fs.writeFileSync(tmp, `${renderFrontmatter({ ...data, updated: stamp })}\n${body}`)
+    fs.writeFileSync(tmp, contents)
     fs.renameSync(tmp, absPath)
   } catch (error) {
     try {
@@ -1505,6 +1647,36 @@ function writeItemFile(absPath, data, body, stamp = nowISO()) {
     }
     throw error
   }
+}
+
+// Sets a files item's `points:` line, or removes it for `undefined`. One raw line changes and nothing else: `renderFrontmatter` would restamp `updated:` and
+// respace every other line, and a score is not work on the item.
+//
+// The bytes are read and written as latin1, one character per byte, so whatever encoding the rest of the file is in comes back untouched; `---`, `points` and
+// the digits are ASCII either way. Each line keeps its own ending, and a new line takes the opening fence's. The key is found the way `parseFrontmatter` finds
+// it, and of two `points:` lines the first is rewritten and the others go, so the file ends with one answer. Callers have parsed the file first, so the closing
+// `---` exists. An edit that changes nothing writes nothing.
+function writePointsLine(absPath, points) {
+  const before = fs.readFileSync(absPath)
+  const lines = before.toString('latin1').split('\n')
+  const eol = lines[0].endsWith('\r') ? '\r' : ''
+  const close = lines.findIndex((line, i) => i > 0 && line.replace(/\r$/, '') === '---')
+  const isPoints = (line) => line.includes(':') && line.slice(0, line.indexOf(':')).trim() === 'points'
+
+  const front = []
+  let written = points === undefined
+  for (const line of lines.slice(1, close)) {
+    if (!isPoints(line)) {
+      front.push(line)
+    } else if (!written) {
+      front.push(`points: ${points}${line.endsWith('\r') ? '\r' : ''}`)
+      written = true
+    }
+  }
+  if (!written) front.push(`points: ${points}${eol}`)
+
+  const after = Buffer.from([lines[0], ...front, ...lines.slice(close)].join('\n'), 'latin1')
+  if (!after.equals(before)) replaceItemFile(absPath, after)
 }
 
 // The stamp `start` writes: second-precision UTC ISO-8601. Milliseconds are
@@ -2276,6 +2448,8 @@ commands:
   move        move an item into done or out-of-scope
   start       mark an open bug or task as in progress
   stop        clear the in-progress marker
+  points      set an item's story points, or clear them (none)
+  points-refs print the finished items a new plan's points are compared with
   drift       how far the base has moved under the paths a bug's or task's plan names
   pr-stamp    print the origin stamp a skill appends to the body of a PR it opens
   connect     point this project's backlog at a tracker (github)
@@ -2294,6 +2468,9 @@ const REVIEW_USAGE = `usage: backlog.mjs review <id> on|off`
 // `review`'s sibling for the other label a tracker item can carry about a human step: `in-review` says a PR waits on a reviewer, `plan-review` says a plan
 // written unattended waits on a person. There is deliberately no `--no-plan-review` flag anywhere — approval is this verb's `off`, said once, in one place.
 const PLAN_REVIEW_USAGE = `usage: backlog.mjs plan-review <id> on|off`
+
+const POINTS_USAGE = `usage: backlog.mjs points <id> <1|2|3|5|8|13|none>`
+const POINTS_REFS_USAGE = `usage: backlog.mjs points-refs [--unscored]`
 
 const NEW_USAGE = `usage: backlog.mjs new <section> <title> [--from <id>]
        backlog.mjs new <section> <title> --body <file> [--from <id>] [--kind chore|debt] [--runner-fix] [--plan-review]   (tracker projects)
@@ -3761,6 +3938,10 @@ export async function main(argv) {
         // the item said it repairs the runner.
         if ('runner-fix' in item.data && String(item.data['runner-fix']).trim() !== 'false') payload.runnerFix = true
 
+        // Only where a score means something, the two sections `points` sets one on. A stray or malformed line stays behind rather than stopping the import.
+        const points = ANCHORED_SECTIONS.has(item.section) ? parsePoints(item.data.points) : undefined
+        if (points !== undefined) payload.points = points
+
         const created = await apiPost('create', payload)
         const number = created.number
         map.set(item.id, number)
@@ -3933,6 +4114,81 @@ export async function main(argv) {
       console.error(e.message)
       return e.code
     }
+  }
+
+  // `points <id> <n|none>` — the one command of ours that changes a score on an item that exists, in both kinds of project (a create carries its own). A number
+  // is for a bug or a task that was not rejected; `none` is accepted anywhere, so a stray score can always be cleared. On a tracker the server makes that
+  // check, on a fresh read. No claim and no `started:` marker: a score is a label about the plan, not work on it.
+  if (cmd === 'points') {
+    const [, id, value] = argv
+    const points = parsePoints(value)
+    if (!id || (points === undefined && value !== 'none') || argv.length !== 3) {
+      console.error(POINTS_USAGE)
+      return 1
+    }
+
+    const r = requireStore()
+    if (!r.ok) return r.code
+
+    try {
+      let shown = id
+      if (r.mode.kind === 'api') {
+        const wanted = trackerId(id, r.mode.repo)
+        await apiPost('points', { project: registryRoot(r.resolved.root), id: wanted, points: points ?? null })
+        shown = `gh:${r.mode.repo}${wanted}`
+      } else {
+        const { section, path: itemPath } = locateItem(r.resolved.backlog, id)
+        if (points !== undefined && !ANCHORED_SECTIONS.has(section)) throw new BacklogError(`${id} is not a bug or a task`, 1)
+        // Parsed for its refusals alone: a file whose frontmatter does not close has no last line to add to, and guessing one would write into the body.
+        readItemFile(itemPath)
+        writePointsLine(itemPath, points)
+      }
+      console.log(`${shown} ${points === undefined ? 'not scored' : `points ${points}`}`)
+      return 0
+    } catch (e) {
+      if (!(e instanceof BacklogError)) throw e
+      console.error(e.message)
+      return e.code
+    }
+  }
+
+  // `points-refs` — what a groom compares a plan with before it scores it; `--unscored`, what is still missing a score. Read-only in both forms. The count is of
+  // every scored finished item, not of the lines above it, because it decides whether there is a scale to compare with at all.
+  if (cmd === 'points-refs') {
+    const unscored = argv[1] === '--unscored'
+    if (argv.length > (unscored ? 2 : 1)) {
+      console.error(POINTS_REFS_USAGE)
+      return 1
+    }
+
+    const r = requireStore()
+    if (!r.ok) return r.code
+
+    let read
+    try {
+      read = r.mode.kind === 'api' ? await pointsRowsFromApi(registryRoot(r.resolved.root)) : pointsRowsFromFiles(r.resolved.backlog)
+    } catch (e) {
+      if (!(e instanceof BacklogError)) throw e
+      console.error(e.message)
+      return e.code
+    }
+    for (const problem of read.problems) console.error(problem)
+
+    const finished = read.rows.filter((item) => !item.open)
+    if (unscored) {
+      const open = read.rows.filter((item) => item.open && item.groomed && item.points === undefined).sort((a, b) => itemNumberOf(a) - itemNumberOf(b))
+      for (const [heading, items] of [['finished:', pickUnscored(finished)], ['open:', open]]) {
+        console.log(heading)
+        console.log(items.length === 0 ? 'none' : items.map(pointsRefLine).join('\n'))
+      }
+      return 0
+    }
+
+    for (const { items } of pickPointsRefs(finished)) for (const item of items) console.log(pointsRefLine(item))
+    const count = finished.filter((item) => item.points !== undefined).length
+    console.log(`scored finished items: ${count}`)
+    if (count < 3) console.log('fewer than 3: score by the fixed descriptions')
+    return 0
   }
 
   // The registry's one removal path, and the only command in this file that

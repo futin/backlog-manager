@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { BacklogError, SECTIONS, resolveRoot, slugify, init, parseFrontmatter, renderFrontmatter, nextId, readItem, listOpen, registerProject, unregisterProject, registryFile, linkedWorktreeInfo, registryRoot, startItem, stopItem, transcriptFiles, sumFreshTokens, sessionTokensSince, parseOriginRepo, isValidRepo, backlogItemFiles } from './backlog.mjs'
+import { BacklogError, SECTIONS, resolveRoot, slugify, init, parseFrontmatter, renderFrontmatter, nextId, readItem, listOpen, registerProject, unregisterProject, registryFile, linkedWorktreeInfo, registryRoot, startItem, stopItem, transcriptFiles, sumFreshTokens, sessionTokensSince, parseOriginRepo, isValidRepo, backlogItemFiles, pickPointsRefs, pickUnscored } from './backlog.mjs'
 import { IMPORT_BODY_CAP } from './import-lib.mjs'
 
 const SCRIPT = fileURLToPath(new URL('./backlog.mjs', import.meta.url))
@@ -7451,4 +7451,353 @@ test('pr-stamp --item bad is a usage error', () => {
   assert.equal(r.status, 1)
   assert.match(r.stderr, /usage: backlog\.mjs pr-stamp/)
   assert.equal(r.stdout, '')
+})
+
+// --- points / points-refs -----------------------------------------------------
+
+// `points <id> <n|none>` is the one command that changes a score, and in a files project it edits ONE raw line. Every case therefore compares whole files: the
+// fixture carries what a parse-and-render would silently change — an `updated:` stamp it would move, an unknown key with odd spacing it would normalise.
+const POINTS_FRONT = ['id: bug-1', 'title: a bug', 'created: 2026-01-02', 'updated: 2026-01-03T10:00:00Z', 'odd-key   :   kept   as is']
+const POINTS_BODY = ['', '## Cause', '', 'points: 9', '', '## Fix', '', 'Do it.  ', '']
+const pointsText = (extra = [], eol = '\n', front = POINTS_FRONT) => ['---', ...front, ...extra, '---', ...POINTS_BODY].join(eol)
+
+function pointsFixture(text, rel = 'bugs/open/bug-1-a-bug.md') {
+  const { dir, backlog } = backlogFixture()
+  init(backlog)
+  const file = path.join(backlog, rel)
+  fs.writeFileSync(file, text)
+  return { dir, backlog, file, read: () => fs.readFileSync(file, 'utf8') }
+}
+
+const POINTS_WRITES = [
+  ['adds the key as the last frontmatter line', pointsText(), '5', pointsText(['points: 5'])],
+  ['replaces an existing line in place', pointsText(['points: 3', 'from: idea-1']), '5', pointsText(['points: 5', 'from: idea-1'])],
+  ['none removes the line', pointsText(['points: 3', 'from: idea-1']), 'none', pointsText(['from: idea-1'])],
+  ['none on an unscored item changes nothing', pointsText(), 'none', pointsText()],
+  ['two lines become one', pointsText(['points: 3', 'from: idea-1', 'points: 8']), '5', pointsText(['points: 5', 'from: idea-1'])],
+  ['none removes both of two lines', pointsText(['points: 3', 'from: idea-1', 'points: 8']), 'none', pointsText(['from: idea-1'])],
+  ['a CRLF file stays CRLF, the new line included', pointsText([], '\r\n'), '5', pointsText(['points: 5'], '\r\n')],
+  ['a CRLF line is replaced as CRLF', pointsText(['points: 3'], '\r\n'), '13', pointsText(['points: 13'], '\r\n')],
+]
+
+for (const [name, before, arg, after] of POINTS_WRITES) {
+  test(`files mode: points ${name}`, () => {
+    const { dir, read } = pointsFixture(before)
+
+    const out = run(dir, 'points', 'bug-1', arg)
+
+    assert.equal(out.status, 0, out.stderr)
+    assert.equal(out.stdout, arg === 'none' ? 'bug-1 not scored\n' : `bug-1 points ${arg}\n`)
+    assert.equal(read(), after)
+  })
+}
+
+test('files mode: points keeps bytes that are not valid UTF-8', () => {
+  const { dir, file } = pointsFixture('')
+  const before = Buffer.concat([Buffer.from(pointsText()), Buffer.from([0xff, 0xfe, 0x0a])])
+  fs.writeFileSync(file, before)
+
+  assert.equal(run(dir, 'points', 'bug-1', '5').status, 0)
+
+  assert.deepEqual(fs.readFileSync(file), Buffer.concat([Buffer.from(pointsText(['points: 5'])), Buffer.from([0xff, 0xfe, 0x0a])]))
+})
+
+test('files mode: points scores a done task', () => {
+  const front = ['id: task-4', 'title: t', 'created: 2026-01-02']
+  const { dir, read } = pointsFixture(pointsText([], '\n', front), 'tasks/done/task-4-t.md')
+
+  const out = run(dir, 'points', 'task-4', '8')
+
+  assert.equal(out.status, 0, out.stderr)
+  assert.equal(read(), pointsText(['points: 8'], '\n', front))
+})
+
+for (const [id, rel] of [
+  ['idea-1', 'ideas/open/idea-1-x.md'],
+  ['ref-1', 'refactors/open/ref-1-x.md'],
+  ['bug-1', 'out-of-scope/bug-1-x.md'],
+]) {
+  test(`files mode: points refuses a number on ${rel}, and none clears a stray line there`, () => {
+    const front = [`id: ${id}`, 'title: x', 'created: 2026-01-02']
+    const before = pointsText(['points: 3'], '\n', front)
+    const { dir, read } = pointsFixture(before, rel)
+
+    const refused = run(dir, 'points', id, '5')
+    assert.equal(refused.status, 1)
+    assert.equal(refused.stderr, `${id} is not a bug or a task\n`)
+    assert.equal(read(), before)
+
+    const cleared = run(dir, 'points', id, 'none')
+    assert.equal(cleared.status, 0, cleared.stderr)
+    assert.equal(read(), pointsText([], '\n', front))
+  })
+}
+
+test('files mode: points refuses an unknown id, a bad number and an extra argument, and writes nothing', () => {
+  const { dir, read } = pointsFixture(pointsText())
+
+  const unknown = run(dir, 'points', 'bug-9', '5')
+  assert.equal(unknown.status, 1)
+  assert.equal(unknown.stderr, 'unknown id: bug-9\n')
+  for (const args of [['bug-1', '4'], ['bug-1', '05'], ['bug-1', '5', '8'], ['bug-1'], []]) {
+    const out = run(dir, 'points', ...args)
+    assert.equal(out.status, 1, JSON.stringify(args))
+    assert.match(out.stderr, /usage: backlog\.mjs points <id> <1\|2\|3\|5\|8\|13\|none>/, JSON.stringify(args))
+  }
+  assert.equal(read(), pointsText())
+})
+
+test('files mode: points on a file with no closing --- exits 1 and leaves it alone', () => {
+  const before = '---\nid: bug-1\ntitle: a bug\n\n## Cause\n\nx\n'
+  const { dir, read } = pointsFixture(before)
+
+  const out = run(dir, 'points', 'bug-1', '5')
+
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /bug-1-a-bug\.md: frontmatter has no closing --- line/)
+  assert.equal(read(), before)
+})
+
+test('files mode: points replaces the file by rename and leaves no temp file', () => {
+  const { dir, file } = pointsFixture(pointsText())
+  const inode = fs.statSync(file).ino
+
+  assert.equal(run(dir, 'points', 'bug-1', '5').status, 0)
+
+  assert.notEqual(fs.statSync(file).ino, inode, 'points must replace the file, not rewrite it in place')
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['bug-1-a-bug.md'])
+})
+
+// The rename itself fails here, after the temp file was written: `fs.renameSync` is replaced in the child before the tool loads. A read-only directory, the
+// shape `start`'s own case uses, fails one step earlier and never reaches the clean-up of a temp file that exists.
+test('files mode: points whose rename fails leaves the original bytes and no temp file', () => {
+  const { dir, file, read } = pointsFixture(pointsText())
+  const preload = path.join(dir, 'no-rename.cjs')
+  fs.writeFileSync(preload, "require('node:fs').renameSync = () => { throw new Error('rename refused') }\n")
+
+  const out = spawnSync('node', ['--require', preload, SCRIPT, 'points', 'bug-1', '5'], { encoding: 'utf8', cwd: dir })
+
+  assert.notEqual(out.status, 0)
+  assert.match(out.stderr, /rename refused/)
+  assert.equal(read(), pointsText())
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['bug-1-a-bug.md'])
+})
+
+test('API mode: points posts the number, none posts null, and the answer names the item by its URN', async () => {
+  const { dir } = trackerFixture()
+  const routes = { '/api/items/points': (body) => ({ status: 201, body: { id: body.id, points: body.points } }) }
+
+  const set = await withApi(routes, async (port) => await runNode(dir, apiEnv(port), 'points', '31', '5'))
+  assert.equal(set.out.status, 0, set.out.stderr)
+  assert.deepEqual(set.requests.map((r) => [r.method, r.path, r.body]), [['POST', '/api/items/points', { project: dir, id: '#31', points: 5 }]])
+  assert.equal(set.out.stdout, 'gh:futin/x#31 points 5\n')
+
+  const cleared = await withApi(routes, async (port) => await runNode(dir, apiEnv(port), 'points', '#31', 'none'))
+  assert.equal(cleared.out.status, 0, cleared.out.stderr)
+  assert.deepEqual(cleared.requests[0].body, { project: dir, id: '#31', points: null })
+  assert.equal(cleared.out.stdout, 'gh:futin/x#31 not scored\n')
+})
+
+test('API mode: points prints the server refusal and exits 1, and a bad number makes no request', async () => {
+  const { dir } = trackerFixture()
+  const refusal = { '/api/items/points': { status: 409, body: { error: '#31 is not a bug or a task' } } }
+
+  const refused = await withApi(refusal, async (port) => await runNode(dir, apiEnv(port), 'points', '31', '5'))
+  assert.equal(refused.out.status, 1)
+  assert.equal(refused.out.stderr, '#31 is not a bug or a task\n')
+
+  const bad = await withApi(refusal, async (port) => await runNode(dir, apiEnv(port), 'points', '31', '4'))
+  assert.equal(bad.out.status, 1)
+  assert.match(bad.out.stderr, /usage: backlog\.mjs points /)
+  assert.deepEqual(bad.requests, [])
+})
+
+test('API mode: points and points-refs with the stack down are exit 5', async () => {
+  const { dir } = trackerFixture()
+  for (const args of [['points', '31', '5'], ['points-refs'], ['points-refs', '--unscored']]) {
+    assert.equal((await runNode(dir, apiEnv(1), ...args)).status, 5, args.join(' '))
+  }
+})
+
+const finishedItem = (n, points, executeTokens, created = '2026-01-01') => ({ id: `#${n}`, title: `t${n}`, points, executeTokens, created })
+const idsOf = (items) => items.map((item) => item.id)
+
+test('pickPointsRefs takes the two items nearest the median of a value’s tokens', () => {
+  const picked = pickPointsRefs([finishedItem(1, 3, 100), finishedItem(2, 3, 200), finishedItem(3, 3, 300), finishedItem(4, 3, 1000)])
+  assert.equal(picked.length, 1)
+  assert.equal(picked[0].points, 3)
+  assert.deepEqual(idsOf(picked[0].items).sort(), ['#2', '#3'])
+})
+
+test('pickPointsRefs breaks a tie by the newer item, then by the higher id number', () => {
+  const byDate = pickPointsRefs([finishedItem(9, 5, 100), finishedItem(2, 5, 200), finishedItem(3, 5, 300, '2026-02-01')])
+  assert.deepEqual(idsOf(byDate[0].items), ['#2', '#3'])
+  // `#10` after `#9` as numbers; compared as text it would come first.
+  const byId = pickPointsRefs([finishedItem(10, 5, 300), finishedItem(2, 5, 200), finishedItem(9, 5, 100)])
+  assert.deepEqual(idsOf(byId[0].items), ['#2', '#10'])
+})
+
+test('pickPointsRefs fills with an item that has no recorded tokens only when fewer than two have them', () => {
+  const picked = pickPointsRefs([
+    finishedItem(4, 8, 0, '2026-01-01'),
+    finishedItem(5, 8, 0, '2026-03-01'),
+    finishedItem(1, 8, 700),
+    finishedItem(6, 2, 50),
+    finishedItem(7, undefined, 60),
+  ])
+  assert.deepEqual(picked.map(({ points, items }) => [points, idsOf(items)]), [[2, ['#6']], [8, ['#1', '#5']]])
+})
+
+const unscoredRange = (count) => Array.from({ length: count }, (_, i) => finishedItem(i + 1, undefined, (i + 1) * 100))
+const scoredRange = (count) => Array.from({ length: count }, (_, i) => finishedItem(500 + i, 3, 40))
+
+test('pickUnscored samples from cheap to expensive, only as many as are missing to twelve scored', () => {
+  const tokens = (unscored, scored) => pickUnscored([...unscoredRange(unscored).reverse(), ...scoredRange(scored)]).map((item) => item.executeTokens)
+  assert.deepEqual(tokens(23, 0), [100, 300, 500, 700, 900, 1100, 1300, 1500, 1700, 1900, 2100, 2300])
+  assert.deepEqual(tokens(23, 10), [100, 2300])
+  assert.deepEqual(tokens(23, 11), [1200])
+  assert.deepEqual(tokens(23, 12), [])
+  assert.deepEqual(tokens(23, 15), [])
+  assert.deepEqual(tokens(5, 0), [100, 200, 300, 400, 500])
+})
+
+test('pickUnscored never picks an item without tokens, and orders equal tokens by id number', () => {
+  assert.deepEqual(idsOf(pickUnscored([finishedItem(10, undefined, 70), finishedItem(9, undefined, 70), finishedItem(8, undefined, 0)])), ['#9', '#10'])
+})
+
+const GROOMED_BUG = '\n## Cause\n\nc\n\n## Fix\n\nf\n'
+const GROOMED_TASK = '\n## Plan\n\np\n'
+
+/** One files store and one tracker index holding the same items, so each `points-refs` case states its expected output once per id shape. */
+function refsFixture(rows) {
+  const { dir, backlog } = backlogFixture()
+  init(backlog)
+  for (const [rel, id, fields, body] of rows) {
+    fs.writeFileSync(path.join(backlog, rel, `${id}-x.md`), `${renderFrontmatter({ id, title: `title ${id}`, created: '2026-01-02', ...fields })}\n${body}`)
+  }
+  return dir
+}
+
+const SCORED = [
+  ['tasks/done', 'task-1', { points: 5, 'execute-tokens': 4200 }, GROOMED_TASK],
+  ['bugs/done', 'bug-2', { points: 1 }, GROOMED_BUG],
+]
+const NOT_FINISHED = [
+  ['tasks/open', 'task-3', { points: 3, 'execute-tokens': 10 }, GROOMED_TASK],
+  ['out-of-scope', 'bug-4', { points: 3, 'execute-tokens': 10 }, GROOMED_BUG],
+  ['ideas/done', 'idea-5', { points: 3, 'execute-tokens': 10 }, ''],
+]
+
+test('files mode: points-refs prints this project’s finished bugs and tasks, makes no request and says when there are too few', async () => {
+  const dir = refsFixture([...SCORED, ...NOT_FINISHED])
+
+  const { out, requests } = await withApi({}, async (port) => await runNode(dir, apiEnv(port), 'points-refs'))
+
+  assert.equal(out.status, 0, out.stderr)
+  assert.equal(
+    out.stdout,
+    '1  bug-2  —  title bug-2\n5  task-1  4200  title task-1\nscored finished items: 2\nfewer than 3: score by the fixed descriptions\n',
+  )
+  assert.deepEqual(requests, [])
+})
+
+test('files mode: points-refs counts every scored finished item, not only the printed ones', () => {
+  const none = run(refsFixture([]), 'points-refs')
+  assert.equal(none.status, 0, none.stderr)
+  assert.equal(none.stdout, 'scored finished items: 0\nfewer than 3: score by the fixed descriptions\n')
+
+  const three = run(refsFixture([1, 2, 3].map((n) => ['tasks/done', `task-${n}`, { points: 2, 'execute-tokens': n * 100 }, GROOMED_TASK])), 'points-refs')
+  assert.equal(three.status, 0, three.stderr)
+  assert.equal(three.stdout, '2  task-2  200  title task-2\n2  task-3  300  title task-3\nscored finished items: 3\n')
+})
+
+test('files mode: points-refs names an unreadable item on stderr and still prints the rest', () => {
+  const dir = refsFixture(SCORED)
+  fs.writeFileSync(path.join(dir, 'backlog/tasks/done/task-9-broken.md'), 'no frontmatter\n')
+
+  const out = run(dir, 'points-refs')
+
+  assert.equal(out.status, 0)
+  assert.match(out.stderr, /task-9-broken\.md: frontmatter must start with a --- line/)
+  assert.match(out.stdout, /^scored finished items: 2$/m)
+})
+
+test('files mode: points-refs --unscored prints the finished sample and the open groomed items', () => {
+  const dir = refsFixture([
+    ...SCORED,
+    ['tasks/done', 'task-6', { 'execute-tokens': 900 }, GROOMED_TASK],
+    ['bugs/done', 'bug-7', { 'execute-tokens': 300 }, GROOMED_BUG],
+    ['bugs/done', 'bug-8', {}, GROOMED_BUG],
+    ['bugs/open', 'bug-9', {}, GROOMED_BUG],
+    ['bugs/open', 'bug-10', {}, '\n## Cause\n\nunknown\n\n## Fix\n\nf\n'],
+    ['tasks/open', 'task-11', { points: 3 }, GROOMED_TASK],
+    ['tasks/open', 'task-12', { points: 4 }, GROOMED_TASK],
+    ['ideas/open', 'idea-13', {}, GROOMED_TASK],
+  ])
+
+  const out = run(dir, 'points-refs', '--unscored')
+
+  assert.equal(out.status, 0, out.stderr)
+  assert.equal(
+    out.stdout,
+    'finished:\n—  bug-7  300  title bug-7\n—  task-6  900  title task-6\nopen:\n—  bug-9  —  title bug-9\n—  task-12  —  title task-12\n',
+  )
+})
+
+test('points-refs --unscored prints none under an empty heading, and any other argument is a usage error', () => {
+  const dir = refsFixture([])
+  assert.equal(run(dir, 'points-refs', '--unscored').stdout, 'finished:\nnone\nopen:\nnone\n')
+  for (const args of [['--scored'], ['bug-1'], ['--unscored', '--json']]) {
+    const out = run(dir, 'points-refs', ...args)
+    assert.equal(out.status, 1, JSON.stringify(args))
+    assert.match(out.stderr, /usage: backlog\.mjs points-refs \[--unscored\]/, JSON.stringify(args))
+  }
+})
+
+test('API mode: points-refs reads this project’s rows only, in both forms', async () => {
+  const { dir } = trackerFixture()
+  const row = (n, over) => apiItem({ id: `#${n}`, title: `title ${n}`, projectPath: dir, path: `gh:futin/x#${n}`, ...over })
+  const items = [
+    row(1, { section: 'tasks', status: 'done', points: 5, executeTokens: 4200 }),
+    row(2, { status: 'done', points: 1 }),
+    row(3, { section: 'tasks', points: 3 }),
+    row(4, { status: 'out-of-scope', points: 3 }),
+    row(5, { section: 'ideas', status: 'done', points: 3, groomed: null }),
+    row(6, { section: 'tasks', status: 'done', points: 3, projectPath: '/elsewhere' }),
+    row(7, { status: 'done', executeTokens: 300 }),
+    row(8, {}),
+    row(9, { groomed: false }),
+    row(10, { section: 'ideas', groomed: null }),
+    row(11, { projectPath: '/elsewhere' }),
+  ]
+  const routes = { '/api/items': { body: { items, errors: [] } } }
+
+  const refs = await withApi(routes, async (port) => await runNode(dir, apiEnv(port), 'points-refs'))
+  assert.equal(refs.out.status, 0, refs.out.stderr)
+  assert.equal(
+    refs.out.stdout,
+    '1  #2  —  title 2\n5  #1  4200  title 1\nscored finished items: 2\nfewer than 3: score by the fixed descriptions\n',
+  )
+  assert.deepEqual(refs.requests.map((r) => [r.method, r.path]), [['GET', '/api/items']])
+
+  const unscored = await withApi(routes, async (port) => await runNode(dir, apiEnv(port), 'points-refs', '--unscored'))
+  assert.equal(unscored.out.status, 0, unscored.out.stderr)
+  assert.equal(unscored.out.stdout, 'finished:\n—  #7  300  title 7\nopen:\n—  #8  —  title 8\n')
+})
+
+test('import carries a valid points line in the create request and leaves an invalid one out', async () => {
+  const { dir } = importFixture({
+    items: [
+      { relPath: 'tasks/open/task-1-one.md', text: itemText('id: task-1\ntitle: one\ncreated: 2026-01-01\npoints: 5', '## Plan\n\np') },
+      { relPath: 'tasks/open/task-2-two.md', text: itemText('id: task-2\ntitle: two\ncreated: 2026-01-02\npoints: 4', '## Plan\n\np') },
+      // A score belongs to a bug or a task: a stray line on an idea is not carried over as a label.
+      { relPath: 'ideas/open/idea-3-three.md', text: itemText('id: idea-3\ntitle: three\ncreated: 2026-01-03\npoints: 5', 'x') },
+    ],
+  })
+  const { routes } = githubRoutes({ projectPath: dir })
+
+  const { out, requests } = await withApi(routes, (port) => runNode(dir, apiEnv(port, { BM_IMPORT_PACE_MS: '0' }), 'import', 'github'))
+
+  assert.equal(out.status, 0, out.stderr)
+  assert.deepEqual(posts(requests, 'create').map((r) => [r.body.title, r.body.points, 'points' in r.body]), [['one', 5, true], ['two', undefined, false], ['three', undefined, false]])
 })

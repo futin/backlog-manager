@@ -2,8 +2,10 @@ import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 
-import { deriveGroomed, parseFrontmatter } from '../../server/src/items/parse.util';
+import { deriveGroomed, parseFrontmatter, parsePoints } from '../../server/src/items/parse.util';
 import { runMjs } from '../helpers/mjs-twin';
+
+const REPO = join(__dirname, '..', '..');
 
 /**
  * #910: an item file is split into frontmatter and body by five hand copies of one rule — the server's `parseFrontmatter`, `backlog.mjs`'s `parseFrontmatter`,
@@ -109,23 +111,22 @@ describe('an item file is read by one rule in the server, backlog.mjs, orchestra
     writeFileSync(file, c.text);
     return file;
   });
-  // `backlog.mjs` derives no `groomed` and reads no mark off a files item, so its fields and body go through the tick's two helpers: what is under test is the
-  // split, and a body carrying a `\r` or fields from a different split would still show.
+  // `backlog.mjs` reads no mark off a files item, so its fields go through the tick's `isMarked`; `groomed` is its own copy of the rule (`points-refs --unscored`).
   const tools = runMjs<Array<{ backlog: Answer | 'refused'; gate: Answer | 'refused'; tick: Answer | 'refused'; keys: string[] }>>(
     {
       backlog: 'skills/backlog/tools/backlog.mjs',
       orchestrate: 'skills/backlog-orchestrate/tools/orchestrate.mjs',
       tick: 'skills/backlog-tick/tools/tick-lib.mjs'
     },
-    `const answer = (section, fields, body) => ({
+    `const answer = (section, fields, body, deriveGroomed = m.tick.deriveGroomed) => ({
        title: fields.title,
        runnerFix: m.tick.isMarked(fields['runner-fix']),
        planReview: m.tick.isMarked(fields['plan-review']),
-       groomed: m.tick.deriveGroomed(section, body) === true,
+       groomed: deriveGroomed(section, body) === true,
        body,
      });
      const fromBacklog = (c) => {
-       try { const { data, body } = m.backlog.parseFrontmatter(c.text); return answer(c.section, data, body); } catch { return 'refused'; }
+       try { const { data, body } = m.backlog.parseFrontmatter(c.text); return answer(c.section, data, body, m.backlog.deriveGroomed); } catch { return 'refused'; }
      };
      const fromGate = (c) => {
        const { title, body, runnerFix, planReview } = m.orchestrate.parseItemForGate(c.text);
@@ -164,13 +165,56 @@ describe('an item file is read by one rule in the server, backlog.mjs, orchestra
   });
 });
 
+// The table above meets one deferral word; the vocabulary is longer than that and has grown before (#494), so the copies' patterns are compared whole.
+it('backlog.mjs and tick-lib.mjs carry the same UNKNOWN pattern as the server', () => {
+  const server = readFileSync(join(REPO, 'server/src/items/parse.util.ts'), 'utf8');
+  const patterns = runMjs<Array<{ source: string; flags: string }>>(
+    { backlog: 'skills/backlog/tools/backlog.mjs', tick: 'skills/backlog-tick/tools/tick-lib.mjs' },
+    `return [m.backlog.UNKNOWN, m.tick.UNKNOWN].map(({ source, flags }) => ({ source, flags }));`
+  );
+  for (const { source, flags } of patterns) {
+    expect(server).toContain(source);
+    expect(flags).toBe('i');
+  }
+});
+
+/**
+ * A `points:` line is read by hand copies too — the server's `parsePoints` and `backlog.mjs`'s. Each row is a whole item text rather than a bare value, and goes
+ * through that side's own splitter first: the splitter is what decides line endings and which of two lines counts, so a table over bare values would pass while
+ * a CRLF file or a doubled key read two ways.
+ */
+const pointsItem = (...values: string[]): string => ['---', 'id: task-1', 'title: t', ...values.map((v) => `points:${v}`), '---', TASK_BODY].join('\n');
+
+const POINTS_CASES: Array<[name: string, text: string, want: number | null]> = [
+  ...[1, 2, 3, 5, 8, 13].map((n): [string, string, number] => [`points: ${n}`, pointsItem(` ${n}`), n]),
+  ['spaces around the value', pointsItem('   5  '), 5],
+  ...[' 4', ' 0', ' 05', ' 5.0', ' five', ' -5', ''].map((v): [string, string, null] => [`points:${v}`, pointsItem(v), null]),
+  ['no points line', pointsItem(), null],
+  ['8 then 3', pointsItem(' 8', ' 3'), 3]
+];
+
+describe('a points: line is read by one rule in the server and backlog.mjs', () => {
+  const rows = POINTS_CASES.flatMap(([name, text, want]) => [
+    { name: `${name} (LF)`, text, want },
+    { name: `${name} (CRLF)`, text: crlf(text), want }
+  ]);
+  const tools = runMjs<Array<{ backlog: number | null }>>(
+    { backlog: 'skills/backlog/tools/backlog.mjs' },
+    `return input.map(({ text }) => ({ backlog: m.backlog.parsePoints(m.backlog.parseFrontmatter(text).data.points) ?? null }));`,
+    rows
+  );
+
+  it.each(rows.map((row, i) => [row.name, i] as const))('%s', (_name, i) => {
+    expect(parsePoints(parseFrontmatter(rows[i].text).fm.fields.points) ?? null).toBe(rows[i].want);
+    expect(tools[i].backlog).toBe(rows[i].want);
+  });
+});
+
 /**
  * The finder: a sixth reader would start its life with today's defect, and nothing would run it through the table. So every file that compares a line with
  * `---` has to be named here, and a name whose file no longer does has to go. `tick-state.mjs` is `contentHash`: it hashes the text rather than reading fields
  * out of it, so its cases — the CRLF and LF versions of one file hash the same, a tracker body hashes as its exact bytes — are in `tick-state.test.mjs`.
  */
-const REPO = join(__dirname, '..', '..');
-
 const KNOWN_READERS = [
   'server/src/items/parse.util.ts',
   'skills/backlog-orchestrate/tools/orchestrate.mjs',
