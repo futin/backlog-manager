@@ -2725,6 +2725,13 @@ button.rail-count { cursor: pointer }
    here as it will on the card underneath it. */
 .orchestrate-preview-action { font-size: 11px; font-weight: 600 }
 
+/* A row's story points, between its title and its action word. A fixed width with tabular digits keeps the numbers in one column down the list, `—` for a
+   row nobody scored included, so a queue can be scanned by size. */
+.orchestrate-points {
+  flex: none; min-width: 2ch; text-align: right;
+  font-size: 12px; font-variant-numeric: tabular-nums; color: var(--ink2);
+}
+
 /* The selector's own two rules. `align-items: baseline` on the row head
    (above) leaves a checkbox sitting slightly high against the text it
    belongs to, so this one child opts out with `align-self: center` rather
@@ -2737,11 +2744,16 @@ button.rail-count { cursor: pointer }
    appears once per row in a dialog people tab through. */
 .orchestrate-select { flex: none; align-self: center; accent-color: var(--accent); cursor: pointer; margin: 0 }
 
-/* Sits between the preview note and the rows, sharing the row gap so the
-   count reads as a header for the list rather than a floating caption.
-   `margin-left: auto` on the first button pushes both controls right,
-   keeping the count on the same line at the left edge where the eye
-   already is. */
+/* The `max points` picker and the count it changes, on one line above the list's own controls: the limit at the left, what it leaves at the right. It wraps
+   on a phone, where the two do not fit side by side. */
+.orchestrate-points-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 8px }
+.orchestrate-points-field { display: flex; align-items: center; gap: 8px }
+
+/* Sits between the preview note and the rows, sharing the row gap so its
+   text — the hidden line on step 1, the count on step 2 — reads as a header
+   for the list rather than a floating caption. `margin-left: auto` on the
+   first button pushes the controls right, keeping that text on the same
+   line at the left edge where the eye already is. */
 .orchestrate-select-actions { display: flex; align-items: center; gap: 8px; margin-bottom: 8px }
 .orchestrate-select-actions button:first-of-type { margin-left: auto }
 .orchestrate-preview-action.groom { color: var(--mustard) }

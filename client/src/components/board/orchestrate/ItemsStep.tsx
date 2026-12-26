@@ -1,7 +1,13 @@
 import { actionLabel } from '../../../../../shared/agent';
 import { Chip } from '../../ui/Chip';
 import { Pill } from '../../ui/Pill';
+import { Select } from '../../ui/Select';
+import { hiddenText, pointsSummary, pointsText, splitByPoints } from '../../../lib/orchestrate-draft';
+import { POINTS } from '../../../../../shared/types';
 import type { StepProps } from './types';
+
+/** `any` and the whole scale. The platform picker speaks in strings, so the scale is matched back on the way out rather than parsed. */
+const MAX_POINTS_OPTIONS = ['any', ...POINTS.map(String)].map((value) => ({ value, label: value }));
 
 /**
  * ItemsStep — the Orchestrate sheet's step 1, `items` (.claude/DESIGN.md §8.7 Overlays): the queue preview, its selection controls and the uncommitted note.
@@ -13,8 +19,10 @@ export function ItemsStep({ draft }: StepProps) {
   const {
     narrowed,
     selectedIds,
-    queueIds,
     queue,
+    maxPoints,
+    setMaxPoints,
+    visible,
     base,
     uncommittedIds,
     absentCount,
@@ -22,12 +30,18 @@ export function ItemsStep({ draft }: StepProps) {
     uncommittedSelected,
     fateOf,
     isSelected,
-    emptySelection,
+    refusal,
     toggle,
     selectAll,
     selectNone,
     deselectUncommitted
   } = draft;
+  const { above, unscored } = splitByPoints(queue, maxPoints);
+  const hidden = hiddenText(above, unscored, maxPoints);
+  const summary = pointsSummary(
+    visible.filter(({ item }) => isSelected(item.id)),
+    maxPoints
+  );
   return (
     <div className="orchestrate-step-body" data-testid="orchestrate-step-items">
       <div className="sheet-note">
@@ -37,8 +51,10 @@ export function ItemsStep({ draft }: StepProps) {
             skipping most of the list, so a narrowed selection needs
             its own sentence: an orchestrate run is a multi-hour
             unattended operation, and "I thought it was draining
-            everything" is not something anyone finds out cheaply. */}
-        {narrowed && selectedIds.length > 0 && (
+            everything" is not something anyone finds out cheaply. A
+            points limit narrows the run by itself, every visible row
+            ticked or not. */}
+        {(narrowed || maxPoints !== null) && selectedIds.length > 0 && (
           <>
             {' '}
             only the {selectedIds.length} selected {selectedIds.length === 1 ? 'item' : 'items'} will run.
@@ -107,6 +123,29 @@ export function ItemsStep({ draft }: StepProps) {
         </div>
       )}
 
+      {/* Absent over an empty queue, where there is nothing to limit —
+          unless a limit is already set: the queue is polled and can empty
+          under an open sheet, and the refusal below then tells the person
+          to lift a limit this must still be here to lift. */}
+      {(queue.length > 0 || maxPoints !== null) && (
+        <div className="orchestrate-points-row">
+          <label className="orchestrate-points-field">
+            <span className="set-name">max points</span>
+            <Select
+              label="max points"
+              value={maxPoints === null ? 'any' : String(maxPoints)}
+              onChange={(value) => setMaxPoints(POINTS.find((n) => String(n) === value) ?? null)}
+              options={MAX_POINTS_OPTIONS}
+            />
+          </label>
+          {queue.length > 0 && (
+            <span className="sheet-note">
+              {selectedIds.length} of {visible.length} selected{summary}
+            </span>
+          )}
+        </div>
+      )}
+
       {queue.length === 0 ? (
         <div className="drawer-empty">nothing groomed and open in this project</div>
       ) : (
@@ -120,9 +159,7 @@ export function ItemsStep({ draft }: StepProps) {
               request, and only "select all" can get back to the
               first. */}
           <div className="orchestrate-select-actions">
-            <span className="sheet-note">
-              {selectedIds.length} of {queueIds.length} selected
-            </span>
+            {hidden !== null && <span className="sheet-note">{hidden}</span>}
             <Chip size={28} onClick={selectAll} disabled={!narrowed}>
               select all
             </Chip>
@@ -145,7 +182,7 @@ export function ItemsStep({ draft }: StepProps) {
           </div>
 
           <div className="run-drawer-queue" data-testid="orchestrate-queue">
-            {queue.map(({ item, action }) => (
+            {visible.map(({ item, action }) => (
               <div key={item.path} className="run-drawer-item" data-fate={fateOf(item.path) ?? undefined}>
                 <div className="run-drawer-item-head">
                   {/* Labelled by id, which is both unique in this
@@ -165,6 +202,12 @@ export function ItemsStep({ draft }: StepProps) {
                   />
                   <span className="run-drawer-item-id">{item.id}</span>
                   <span className="run-drawer-item-title">{item.title}</span>
+                  {/* A number alone reads as nothing to a screen reader,
+                      and a dash as less; `img` is the role that may carry
+                      a name in place of its text. */}
+                  <span className="orchestrate-points" role="img" aria-label={pointsText(item.points)}>
+                    {item.points ?? '—'}
+                  </span>
                   <span className={`orchestrate-preview-action ${action}`}>{actionLabel(item, action)}</span>
                   {/* Beside the action label, not instead of it: the
                       two say different things — what the run would DO
@@ -211,8 +254,9 @@ export function ItemsStep({ draft }: StepProps) {
           sheet became a wizard this refuses `next` rather than
           `start`: the two are the same refusal one screen apart, and
           blocking it here means the state can never reach a screen
-          that would have to explain itself all over again. */}
-      {emptySelection && <div className="sheet-note">pick at least one item, or select all to drain the queue.</div>}
+          that would have to explain itself all over again. The words are
+          `selectionRefusal`'s: a points limit has two of its own. */}
+      {refusal !== null && <div className="sheet-note">{refusal}</div>}
     </div>
   );
 }

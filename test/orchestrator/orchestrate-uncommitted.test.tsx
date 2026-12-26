@@ -407,6 +407,23 @@ describe('OrchestrateSheet — the uncommitted flag', () => {
     });
   });
 
+  // The points limit: a hidden row is not in the run, so it is neither counted nor touched.
+  it('counts and deselects the visible flagged rows only, and leaves a hidden one ticked', async () => {
+    const one = fakeItem({ id: 'task-11', path: '/abs/alpha/backlog/tasks/open/task-11.md', points: 3 });
+    const four = fakeItem({ id: 'task-14', path: '/abs/alpha/backlog/tasks/open/task-14.md', points: 8 });
+    stub({ paths: [one.path, four.path], absent: [], known: true });
+    renderSheet([one, fakeItem({ id: 'task-12', path: '/abs/alpha/backlog/tasks/open/task-12.md', points: 5 }), four]);
+    await screen.findByRole('button', { name: 'deselect uncommitted (2)' });
+
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'max points' }), '5');
+    expect(screen.getByTestId('orchestrate-uncommitted-note')).toHaveTextContent(/^1 item differs from main/);
+    await userEvent.click(screen.getByRole('button', { name: 'deselect uncommitted (1)' }));
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'max points' }), 'any');
+
+    expect(screen.getByLabelText('select task-11')).not.toBeChecked();
+    expect(screen.getByLabelText('select task-14')).toBeChecked();
+  });
+
   /**
    * The other half of case 19, on its own sheet rather than a second Start on
    * the same one: a successful launch sets `busy` and swaps Start for a

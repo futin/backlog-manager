@@ -395,6 +395,15 @@ describe('BoardView', () => {
   // An item nobody has picked up carries no created date at all in some
   // hand-written files. The separator has to go with it — `bug-4 ·` trailing
   // into nothing reads as a value that failed to load.
+  // Points are read where a queue is chosen (the Orchestrate sheet) and in the item modal; the card stays without them.
+  it('draws no story points on a scored card', async () => {
+    stubItems([fakeItem({ id: 'bug-5', title: 'a scored bug', groomed: true, points: 5 })]);
+    await renderBoard();
+    await waitFor(() => expect(screen.getByText('a scored bug')).toBeInTheDocument());
+    expect(screen.queryByText(/5 points/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/5 points/)).not.toBeInTheDocument();
+  });
+
   it('drops the separator on a card whose created date is empty', async () => {
     (global.fetch as jest.Mock).mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);
