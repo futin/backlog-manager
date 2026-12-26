@@ -201,7 +201,48 @@ export function ItemsStep({ draft }: StepProps) {
                     onChange={() => toggle(item.id)}
                   />
                   <span className="run-drawer-item-id">{item.id}</span>
-                  <span className="run-drawer-item-title">{item.title}</span>
+                  <span className="run-drawer-item-title">
+                    {item.title}
+                    {/* Inside the title, so it follows the title's last word and
+                        wraps with it: a pill of its own to the right of the
+                        score moved that score, and the numbers stopped being a
+                        column.
+
+                        Beside the action label, not instead of it: the
+                        two say different things — what the run would DO
+                        with this item, and whether the bytes it will do
+                        that to are the ones on this screen — and the run
+                        really will queue this row, gate it and report
+                        it, which is why the checkbox stays enabled and
+                        the row stays in the list. Same reasoning the
+                        file already gives for never disabling an
+                        ungroomed row: this screen has no authority to
+                        decide otherwise.
+
+                        The word stays `uncommitted` rather than forking
+                        into one word per fate (review round 1, Minor;
+                        re-decided in #235): one vocabulary across the
+                        chip, the `deselect uncommitted (N)` button, the
+                        endpoint and the docs is worth more than a second
+                        visible word. The per-row fate rides in the
+                        pill's `title` and the row's `data-fate` instead,
+                        and the note directly above states each fate as
+                        fact with its count. */}
+                    {fateOf(item.path) !== null && (
+                      <span className="orchestrate-flag">
+                        {fateOf(item.path) === 'absent' && (
+                          <Pill tone="warn" title={`missing from ${base} — the run skips it (not committed on ${base})`}>
+                            uncommitted
+                          </Pill>
+                        )}
+                        {fateOf(item.path) === 'stale' && (
+                          <Pill tone="warn" title={`on ${base} but older there — the run executes ${base}'s copy, not this file`}>
+                            uncommitted
+                          </Pill>
+                        )}
+                      </span>
+                    )}
+                  </span>
                   {/* A number alone reads as nothing to a screen reader,
                       and a dash as less; `img` is the role that may carry
                       a name in place of its text. */}
@@ -209,36 +250,6 @@ export function ItemsStep({ draft }: StepProps) {
                     {item.points ?? '—'}
                   </span>
                   <span className={`orchestrate-preview-action ${action}`}>{actionLabel(item, action)}</span>
-                  {/* Beside the action label, not instead of it: the
-                      two say different things — what the run would DO
-                      with this item, and whether the bytes it will do
-                      that to are the ones on this screen — and the run
-                      really will queue this row, gate it and report
-                      it, which is why the checkbox stays enabled and
-                      the row stays in the list. Same reasoning the
-                      file already gives for never disabling an
-                      ungroomed row: this screen has no authority to
-                      decide otherwise.
-
-                      The word stays `uncommitted` rather than forking
-                      into one word per fate (review round 1, Minor;
-                      re-decided in #235): one vocabulary across the
-                      chip, the `deselect uncommitted (N)` button, the
-                      endpoint and the docs is worth more than a second
-                      visible word. The per-row fate rides in the
-                      pill's `title` and the row's `data-fate` instead,
-                      and the note directly above states each fate as
-                      fact with its count. */}
-                  {fateOf(item.path) === 'absent' && (
-                    <Pill tone="warn" title={`missing from ${base} — the run skips it (not committed on ${base})`}>
-                      uncommitted
-                    </Pill>
-                  )}
-                  {fateOf(item.path) === 'stale' && (
-                    <Pill tone="warn" title={`on ${base} but older there — the run executes ${base}'s copy, not this file`}>
-                      uncommitted
-                    </Pill>
-                  )}
                 </div>
               </div>
             ))}

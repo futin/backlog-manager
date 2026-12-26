@@ -2723,7 +2723,10 @@ button.rail-count { cursor: pointer }
    everywhere else (mustard groom / cyan execute, DispatchButton's own
    comment on why), so a groomed vs ungroomed item reads the same colour
    here as it will on the card underneath it. */
-.orchestrate-preview-action { font-size: 11px; font-weight: 600 }
+/* `min-width` holds the wider of the two words, `execute`, so the score before it ends at one edge down the whole list. */
+.orchestrate-preview-action { flex: none; min-width: 42px; font-size: 11px; font-weight: 600 }
+/* The `uncommitted` pill follows the title's last word (ItemsStep.tsx), so it needs the gap the row's flex no longer gives it. */
+.orchestrate-flag { margin-left: 8px }
 
 /* A row's story points, between its title and its action word. A fixed width with tabular digits keeps the numbers in one column down the list, `—` for a
    row nobody scored included, so a queue can be scanned by size. */
@@ -2753,8 +2756,10 @@ button.rail-count { cursor: pointer }
    text — the hidden line on step 1, the count on step 2 — reads as a header
    for the list rather than a floating caption. `margin-left: auto` on the
    first button pushes the controls right, keeping that text on the same
-   line at the left edge where the eye already is. */
-.orchestrate-select-actions { display: flex; align-items: center; gap: 8px; margin-bottom: 8px }
+   line at the left edge where the eye already is. It wraps, because on a phone
+   that text and three chips are wider than the sheet, and `flex-end` keeps a
+   chip that wrapped at the right with the others. */
+.orchestrate-select-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-bottom: 8px }
 .orchestrate-select-actions button:first-of-type { margin-left: auto }
 .orchestrate-preview-action.groom { color: var(--mustard) }
 .orchestrate-preview-action.execute { color: var(--cyan) }

@@ -618,7 +618,8 @@ There is no run modal, and the reason is where the run's own reading already liv
 The orchestrate sheet's items step opens with the points row: `max points` and its 36 px `Select` (§8.6) at the left, the count of what is ticked and its points
 at the right, wrapping to two lines when the sheet is narrow. What the limit hides is one muted note on the line below, beside `select all`, drawn only when
 something is hidden. In a row the score sits between the title and the action word, right-aligned at a fixed width in tabular digits, so the numbers read as a
-column; `—` is an item nobody scored. It is plain text and never a pill or a tone: a score is not a state.
+column; `—` is an item nobody scored. It is plain text and never a pill or a tone: a score is not a state. The `uncommitted` pill follows the title's last word
+and wraps with it, so nothing stands right of the action word and the column holds on a flagged row too.
 
 **Drawer.** Since #298 the shell is ui-kit's `Drawer` (`github:futin/ui-kit`, reached through its `ReleasesDrawer`), not a file here — this board themes it
 through the `--uk-*` block in `styles.css` (`--uk-z: 80`, `--uk-zoom`) and passes `narrow` from `useNarrow()`, because the kit's CSS has no media queries. Its
