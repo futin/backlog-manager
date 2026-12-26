@@ -557,6 +557,24 @@ test('plan on a tracker project gates an unvetted issue', async (t) => {
   assert.deepEqual(gated.questions, []);
 });
 
+test('init on a tracker project records each issue’s own points, and null for one nobody scored', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const items = [apiItem(project, 3, { points: 5 }), apiItem(project, 4), apiItem(project, 6, { points: 2 })];
+  const bodies = { 3: GROOMED_TASK_BODY, 4: GROOMED_TASK_BODY, 6: GROOMED_TASK_BODY };
+
+  const { out } = await withApi(gateRoutes(items, bodies), (port) => runApi(project, home, port, 'init', '--project', project));
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue.map((q) => [q.id, q.points]),
+    [
+      ['3', 5],
+      ['4', null],
+      ['6', 2]
+    ]
+  );
+});
+
 test('--ids naming an unvetted issue gates it rather than dropping it', async (t) => {
   const { home, project } = trackerFixture(t);
   const items = [apiItem(project, 3, { unvetted: true }), apiItem(project, 4)];

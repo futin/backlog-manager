@@ -86,6 +86,19 @@ function headline(sweep) {
   return lines;
 }
 
+// Nothing at all when nothing was dispatched: a table of no rows would read as a finding about the scores.
+function pointsTable(sweep) {
+  const rows = sweep.totals.byPoints;
+  if (rows.length === 0) return [];
+  const line = (...cells) => `${cells[0].padEnd(14)}${cells[1].padStart(8)}${cells[2].padStart(14)}${cells[3].padStart(12)}`;
+  return [
+    '',
+    'WHAT EACH SCORE COST (story points, dispatched items)',
+    line('points', 'items', 'median cost', 'fix loops'),
+    ...rows.map((r) => line(r.points === null ? 'not scored' : String(r.points), String(r.items), money(r.medianCostUsd), pct(r.fixLoopShare, 1)))
+  ];
+}
+
 function stageTable(sweep) {
   const stages = Object.entries(sweep.totals.stageMinutes).sort((a, b) => b[1] - a[1]);
   const total = stages.reduce((a, [, m]) => a + m, 0);
@@ -160,6 +173,7 @@ export function renderText(sweep) {
     `projects:  ${sweep.projects.length === 0 ? 'none' : sweep.projects.map((p) => p.name ?? p.path).join(', ')}`,
     '',
     ...headline(sweep),
+    ...pointsTable(sweep),
     ...stageTable(sweep),
     ...outcomes(sweep),
     ...caveats(sweep),

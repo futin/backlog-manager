@@ -2605,6 +2605,13 @@ export interface RunQueueItem {
   /** The backlog item's own id — the same id `backlog.mjs` uses. */
   id: string;
   title: string;
+  /**
+   * The item's story points when the run started, `null` for one nobody had scored. A snapshot, never re-read: the retro compares scores with what the items
+   * cost, and a score corrected after the work would make that comparison agree with itself. It gates and orders nothing.
+   *
+   * Optional for the reason `usage` below is: `init` always writes it, and every run file older than the field has no such key.
+   */
+  points?: Points | null;
   stage: RunStage;
   /**
    * The headless `claude -p` session working this item, or `null` before

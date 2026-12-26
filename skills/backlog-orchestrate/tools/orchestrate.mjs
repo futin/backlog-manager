@@ -1457,10 +1457,14 @@ const QUESTION_MODES = ['decide', 'park'];
 // a queue item is constructed, so every queue item this tool ever writes
 // has the exact same key set by construction — which is what Test case 1's
 // key-set comparison against the contract fixture is actually checking.
-function makeQueueItem(id, title, stamp) {
+//
+// `points` is the third argument and the one gate reading that IS baked in, where the verdict is deliberately not (see `cmdInit`): it decides nothing in the
+// run, and a retro asking what a 5 cost needs the score the item had when the work was done, not one somebody corrected afterwards.
+function makeQueueItem(id, title, points, stamp) {
   return {
     id,
     title,
+    points,
     stage: 'pending',
     sessionId: null,
     // bug-39. Null until `stage <id> dispatched --pid <p>` records the child
@@ -1581,6 +1585,15 @@ function readItemForGate(absPath) {
   return parseItemForGate(fs.readFileSync(absPath, 'utf8'));
 }
 
+// Twin: `POINTS` in shared/types.ts, a hand copy for the reason this file's header gives; `test/guards/item-reader-twin.test.ts` runs it.
+const POINTS = [1, 2, 3, 5, 8, 13];
+
+// A score as an item file spells it, or as the API sends it, and `null` for anything off the scale. Compared as text, so `05` and `5.0` are not scores.
+// `null` rather than an absent key, because it goes straight into the run file, where every queue item has the same keys.
+function pointsOrNull(raw) {
+  return POINTS.find((p) => String(p) === String(raw)) ?? null;
+}
+
 // The same narrow read, applied to bytes that never came off the working
 // tree at all: the gate below hands this a blob read out of `<base>` with
 // `git show`, because the content a dispatched session will actually see is
@@ -1616,13 +1629,17 @@ function readItemForGate(absPath) {
 // empty body, so the gate refused a groomed plan. Twins: `readFrontmatter` in skills/backlog-tick/tools/tick-lib.mjs, and `parseFrontmatter` in both
 // skills/backlog/tools/backlog.mjs and server/src/items/parse.util.ts. `test/guards/item-reader-twin.test.ts` runs them, and `itemFrontmatterHasKey` below,
 // over one table — which is what the export is for — so a change to one is a change to all five.
+//
+// `points` rides along for the run file's snapshot and gates nothing. It is assigned on every `points:` line, so the last one wins and an unreadable last one
+// means not scored — the answer the two `parseFrontmatter` readers give, held to them by a second table in that same guard.
 export function parseItemForGate(text) {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
-  if (lines[0] !== '---') return { title: '', body: '', runnerFix: false, planReview: false, frontmatter: {} };
+  if (lines[0] !== '---') return { title: '', body: '', runnerFix: false, planReview: false, points: null, frontmatter: {} };
   let i = 1;
   let title = '';
   let runnerFix = false;
   let planReview = false;
+  let points = null;
   // The two keys `planDrift` anchors on (#322), read by this same narrow
   // splitter rather than a second parser: `groomed-at:` (written by
   // backlog.mjs) and `created:`, its fallback. Only `plan` uses them.
@@ -1634,6 +1651,7 @@ export function parseItemForGate(text) {
     const key = lines[i].slice(0, sep).trim();
     if (key === 'title') title = lines[i].slice(sep + 1).trim();
     else if (key === 'groomed-at' || key === 'created') frontmatter[key] = lines[i].slice(sep + 1).trim();
+    else if (key === 'points') points = pointsOrNull(lines[i].slice(sep + 1).trim());
     else if (key === 'runner-fix')
       runnerFix =
         lines[i]
@@ -1647,8 +1665,8 @@ export function parseItemForGate(text) {
           .trim()
           .toLowerCase() !== 'false';
   }
-  if (i === lines.length) return { title, body: '', runnerFix, planReview, frontmatter };
-  return { title, body: lines.slice(i + 1).join('\n'), runnerFix, planReview, frontmatter };
+  if (i === lines.length) return { title, body: '', runnerFix, planReview, points, frontmatter };
+  return { title, body: lines.slice(i + 1).join('\n'), runnerFix, planReview, points, frontmatter };
 }
 
 // The task half of the gate: `## Plan` must exist and hold something beyond
@@ -1990,9 +2008,10 @@ function buildGatedQueue(projectRoot, { ids, maxItems = null, base = BASE_REF_DE
   });
   const gateEntry = (entry) => {
     if (readBlob === null) {
-      const { title, body, runnerFix, planReview, frontmatter } = readItemForGate(entry.path);
+      const { title, body, runnerFix, planReview, points, frontmatter } = readItemForGate(entry.path);
       return {
         title,
+        points,
         hoisted: runnerFix,
         ...executeHeldGate(executeHeld(projectRoot, entry.id), planReviewGate(planReview, gateItem(entry.section, body, projectRoot))),
         ...planFacts(entry, body, frontmatter)
@@ -2003,6 +2022,8 @@ function buildGatedQueue(projectRoot, { ids, maxItems = null, base = BASE_REF_DE
     if (committed === null) {
       return {
         title: readItemForGate(entry.path).title,
+        // Not the working copy's score, for the reason `hoisted` below gives.
+        points: null,
         // Deliberately NOT the working copy's marker, even though the title
         // right above it is: an item the run cannot see the content of is
         // not an item whose frontmatter gets to reorder the queue. The title
@@ -2015,9 +2036,10 @@ function buildGatedQueue(projectRoot, { ids, maxItems = null, base = BASE_REF_DE
         ...(drift ? { drift: { status: 'unknown', anchor: null, anchorSource: null, commits: 0, paths: [], reason: `not committed on ${base}` } } : {})
       };
     }
-    const { title, body, runnerFix, planReview, frontmatter } = parseItemForGate(committed);
+    const { title, body, runnerFix, planReview, points, frontmatter } = parseItemForGate(committed);
     return {
       title,
+      points,
       hoisted: runnerFix,
       ...executeHeldGate(executeHeld(projectRoot, entry.id), planReviewGate(planReview, gateItem(entry.section, body, projectRoot))),
       ...planFacts(entry, body, frontmatter)
@@ -2089,13 +2111,14 @@ function orderGatedQueue(gated, maxItems) {
   // `readyCount` is read BEFORE it is possibly incremented for the item
   // currently being examined — see the long comment above `gateEntry`.
   let readyCount = 0;
-  return hoistedOrder.map(({ id, title, gate, reasons, questions, hoisted, drift, bodyHash }) => {
+  return hoistedOrder.map(({ id, title, points, gate, reasons, questions, hoisted, drift, bodyHash }) => {
     const beyondMax = maxItems !== null && readyCount >= maxItems;
     if (gate === 'ready') readyCount++;
     // `drift` and a tracker item's `bodyHash` (#887) only when `plan` asked for
     // them (#322), so `init`'s queue — and the run file it seeds — carries
     // exactly the keys it always did.
-    return { id, title, gate, reasons, questions, beyondMax, hoisted, ...(drift === undefined ? {} : { drift }), ...(bodyHash === undefined ? {} : { bodyHash }) };
+    const extras = { ...(drift === undefined ? {} : { drift }), ...(bodyHash === undefined ? {} : { bodyHash }) };
+    return { id, title, points, gate, reasons, questions, beyondMax, hoisted, ...extras };
   });
 }
 
@@ -2307,6 +2330,7 @@ function trackerCandidates(projectRoot, { ids, drift = false, base = BASE_REF_DE
     return {
       id,
       title: item.title,
+      points: pointsOrNull(item.points),
       hoisted: item.runnerFix === true,
       // Three per-item marks, innermost applied first so each outer one puts its reason in front: plan-review, then unvetted (#341), then in-review.
       // The reasons therefore read in-review, unvetted, plan-review — the order `shared/agent.ts`'s ladder checks them in.
@@ -3717,7 +3741,7 @@ function cmdInit(argv) {
   // item always has: `pending`, via the same makeQueueItem every other
   // caller already uses.
   const gated = buildGatedQueue(project, { ids: parseIdsArg(idsArg), maxItems, base });
-  const queue = gated.filter((item) => !item.beyondMax).map((item) => makeQueueItem(item.id, item.title, stamp));
+  const queue = gated.filter((item) => !item.beyondMax).map((item) => makeQueueItem(item.id, item.title, item.points, stamp));
 
   const root = orchHome();
   const dir = projectDir(root, project);
