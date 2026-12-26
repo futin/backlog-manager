@@ -5,16 +5,15 @@
 ## Why
 
 Grooming now scores bugs and tasks, but the score is only visible after opening an item or the Orchestrate sheet. The board is where the next item is picked, so
-its size should be readable there,
-and the board should narrow to what is small enough to take on now.
+its size should be readable there, and the board should narrow to what is small enough to take on now.
 
 ## The card
 
 A scored item's card says `1 point`, `3 points`, `13 points` in its marker row, left of the dispatch chip.
 
-- **Mock:** `2026-12-26-card-points-mockups/compare.jpg`, option A. It is the real board with the word injected; every score in it except a real label is a sample.
+- **Mock:** `2026-12-26-card-points-mockups/compare.jpg`, option A. It is the real board with the word injected; the scores are samples.
 - **Place:** first in the marker row, before `groomed`, `kind`, `untyped`, `done`, `stale` and the machine word. Their order does not change.
-- **Look:** a `Marker` like its neighbours, 11/500, in `--ink2` with tabular digits, through a new `points` tone. No fill, stroke or accent: a score is not a state.
+- **Look:** a `Marker` like its neighbours, 11/500, in `--ink2` with tabular digits, through a new `points` tone. No fill, stroke or accent.
 - **Words:** `pointsText` (`client/src/lib/orchestrate-draft.ts`), so the card and the Orchestrate sheet cannot word a score differently.
 - **No score:** nothing is drawn, and the marker row still appears only when a marker or the dispatch chip needs it. (User's pick: nearly every open item is
   unscored today, so a mark for it would repeat on almost every card.)
@@ -23,12 +22,12 @@ A scored item's card says `1 point`, `3 points`, `13 points` in its marker row, 
 
 ## The filter
 
-The Filters panel gains `Max points`: a pill of `Any`, `1`, `2`, `3`, `5`, `8`, `13`, between `Status` and `Plan review`. Picking 5 shows items scored 5 or lower.
+The Filters panel gains `Max points`: a pill of `Any`, `1`, `2`, `3`, `5`, `8`, `13`, between `Status` and `Plan review`. 5 shows items scored 5 or lower.
 
 - **Mock:** `2026-12-26-card-points-mockups/filter.jpg`. Seven options fit the 300 px panel (measured, 35 px each) and the 390 px phone width.
 - **Control:** `Segmented skin="pill"` in a filled `FilterSection`, as `Status` is, over `POINTS`. The heading's hint reads `· hides items with no score`.
-- **No score:** hidden by every limit, `13` included, the rule the Orchestrate sheet and a tick's limit already follow. So a limit empties Ideas and Refactoring,
-  which grooming never scores. `Any` is the default and hides nothing.
+- **No score:** hidden by every limit, `13` included, the rule the Orchestrate sheet and a tick's limit already follow. So a limit empties Ideas and
+  Refactoring, which grooming never scores. `Any` is the default and hides nothing.
 - **One rule:** the "scored and at or below" test becomes one exported predicate that `splitByPoints` and the board both call.
 - **Composes** with search, project, status and `Awaiting review`. It counts one on the funnel's badge, and `Clear all` returns it to `Any`.
 - **Not remembered:** plain state, `Any` on every mount, like `Awaiting review`. A stored limit would reopen a mostly empty board for no visible reason.
@@ -37,7 +36,8 @@ The Filters panel gains `Max points`: a pill of `Any`, `1`, `2`, `3`, `5`, `8`, 
 
 ## Not in this change
 
-No editing of points on the card, no sort by points, no points filter on Archive or Jira, no column totals, no points on the Runs page, no server or skill change.
+No editing of points on the card, no sort by points, no points filter on Archive or Jira, no column totals, no points on the Runs page, no server or
+skill change.
 
 ## Approaches
 
