@@ -138,7 +138,7 @@ On 2026-12-26 this repo had 308 finished bugs and tasks with recorded execute to
 
 - Every row shows its points, or `—`.
 - The filter offers any, 1, 2, 3, 5, 8 and 13, and includes the value picked: "5" shows 1, 2, 3 and 5. It opens on "any" every time, and is absent when the
-  queue is empty.
+  queue is empty, unless a limit is already set: it then stays, so the person can lift it, and next and start stay refused.
 - **A hidden row is not in the run.** With a limit set, the run is the ticked rows that are visible. Items that are not scored are hidden too, ungroomed ones
   among them, since nobody can say they are under the limit.
 - **Counts.** "2 of 3 selected" is ticked visible rows out of visible rows. The points are the sum over those ticked rows, left out when none of them is scored.

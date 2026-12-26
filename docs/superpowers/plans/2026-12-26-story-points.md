@@ -25,8 +25,8 @@ fix the plan line; do not bend the code around it. Any size remark is a guide, n
 - The values are exactly `1, 2, 3, 5, 8, 13`. No points is "not scored": the key is absent, it is drawn as `—`, and it is never read as `0`.
 - Nothing gates on points: no dispatch, tick or orchestrator gate reads them.
 - Skill tools import nothing from `server/`, `shared/` or another skill's `tools/`. A shared rule is a hand copy pinned by a guard test.
-- Read the matching `.claude/rules/*.md` before editing under its paths: `items.md` and `tracker.md` (server), `skills.md` and `orchestrator.md` (skills),
-  `board.md` (client), `tests.md` (tests).
+- Read the matching `.claude/rules/*.md` before editing under its paths: `items.md`, `tracker.md` and, for `map-issue.ts`, `orchestrator.md` (server),
+  `skills.md` and `orchestrator.md` (skills), `board.md` (client), `tests.md` (tests).
 - Comments explain why, at the density of the file they are in. New prose wraps at 160 columns; existing text is not reflowed. Code and lasting docs cite
   `docs/subsystems/`, never `docs/superpowers/`.
 - pnpm only. Jest suites live in `test/<feature>/`; node suites sit beside their tool.
@@ -64,7 +64,7 @@ fix the plan line; do not bend the code around it. Any size remark is a guide, n
 
 **Files:** Modify `shared/types.ts` (`BacklogItem`, ~296–385), `server/src/tracker/labels.ts`, `server/src/tracker/map-issue.ts` (182–218, ~300–322),
 `server/src/items/scan.util.ts` (`parseRow`, ~69–125). Test `test/tracker/tracker-labels.test.ts`, `test/tracker/tracker-map.test.ts`,
-`test/tracker/tracker-poll.test.ts` (617–627, 664, 705), `test/items/items.test.ts`, `test/guards/item-reader-twin.test.ts`.
+`test/tracker/tracker-poll.test.ts` (617–627, 664, 705), `test/items/items.test.ts`.
 
 **Interfaces — produces:**
 
@@ -72,10 +72,12 @@ fix the plan line; do not bend the code around it. Any size remark is a guide, n
   so `'5'` is false); `BacklogItem.points?: Points`, present or absent, never `null` or `undefined` as a key.
 - `labels.ts`: `POINTS_LABELS: readonly string[]` (`points:1` … `points:13`, ascending); `pointsLabel(points: Points): string`;
   `pointsOnIssue(names: string[]): Points[]` (ours only, ascending).
+- `server/src/items/parse.util.ts`: `parsePoints(raw: string | undefined): Points | undefined`, the files reader's one rule.
 
 - [ ] **Step 1: Write the failing tests**
   - `tracker-labels`: `TRACKER_LABELS` holds 17 names; the last six are `points:1, points:2, points:3, points:5, points:8, points:13`, in that order, after
-    `plan-review`. Every new label has a six-digit colour and a description of at most 100 characters (GitHub's limit).
+    `plan-review`. The positional assertions at 47, 56 and 68 are corrected with it. Every new label has a six-digit colour and a description of at most 100
+    characters (GitHub's limit).
   - `tracker-poll`: a repo that already has the older eleven gets exactly six create calls, for the six new names. Correct the expectations around it that name
     or count the old eleven (the `eight` fixture at 617 filters by name and must drop the six too).
   - `tracker-map`, one case each:
@@ -89,13 +91,12 @@ fix the plan line; do not bend the code around it. Any size remark is a guide, n
     | `type:task`, `points:4`, `points:2` | 2 | `['points:4']` | none |
     | `type:bug`, `points:13`, closed as completed | 13 | `[]` | none |
 
-    Add a case whose two labels sort differently as text and as numbers, `points:13` with `points:2`: the answer is 13.
+    Add a case whose two labels sort differently as text and as numbers, listed as `points:2` then `points:13`: the answer is 13.
   - An unlabelled issue with `points:5` keeps `points: 5` on its `ideas` row: the readers do not judge the section.
-  - `items.test.ts`, files frontmatter: two lines, `points: 3` then `points: 8` → 8. `points: 5` → 5; `points: 13` in `done/` → 13; `4`, `05`, `5.0`, `five`, an
-    empty value and `0` → key absent, and the item is still listed with no scan error.
-  - `item-reader-twin`: add `points` to `KEYS` and to the task frontmatter in `CASES`, stated by hand, LF and CRLF.
+  - `items.test.ts`, files frontmatter: two lines, `points: 8` then `points: 3` → 3, the last one. `points: 5` → 5; `points: 13` in `done/` → 13; `4`, `05`,
+    `5.0`, `five`, an empty value and `0` → key absent, and the item is still listed with no scan error.
 - [ ] **Step 2: Run them; expect failures** on the missing names and the count of 11: `pnpm run test:jest test/tracker/tracker-labels.test.ts
-  test/tracker/tracker-map.test.ts test/tracker/tracker-poll.test.ts test/items/items.test.ts test/guards/item-reader-twin.test.ts`
+  test/tracker/tracker-map.test.ts test/tracker/tracker-poll.test.ts test/items/items.test.ts`
 - [ ] **Step 3: Implement.** The mapper takes the highest value of `pointsOnIssue`, filters exactly our six out of `tags`, and spreads `points` like the other
   optional marks. The files reader accepts only a trimmed value whose text is exactly one of the six.
 - [ ] **Step 4: Run Step 2's command and `pnpm run typecheck`; expect a pass.**
@@ -143,11 +144,13 @@ fix the plan line; do not bend the code around it. Any size remark is a guide, n
     interleave their calls.
   - `create` with `points: 5` sends `points:5` in the create call's own labels; `points: 4` is a 400 with no call; without the key the labels are what they are
     today.
+  - `wire-types.test.ts` runs as a guard only: no client code calls this route, so its table gets no row.
   - Add the route to the shared lists: sync off, files project, database outage, foreign origin.
 - [ ] **Step 2: Run; expect failures** (404 on the route): `pnpm run test:jest test/tracker/tracker-write.test.ts test/tracker/tracker-sync-refusals.test.ts
   test/server/outage.test.ts test/agents/agents-origin-guard.test.ts test/guards/wire-types.test.ts`
-- [ ] **Step 3: Implement.** The section rule is the mapper's own: export it from `map-issue.ts` and call it, never a second copy. Everything happens inside the
-  item's `writeChain`. The re-read into the cache runs after any label call that landed, the half-landed case included.
+- [ ] **Step 3: Implement.** The section rule is the mapper's own: extract it from `mapIssue`, where it is inline (186–225), export it and call it, never a
+  second copy. Everything happens inside the item's `writeChain`. The re-read into the cache runs after any label call that landed, the half-landed case
+  included.
 - [ ] **Step 4: Run Step 2's command and `pnpm run typecheck`; expect a pass.**
 - [ ] **Step 5: Commit** `feat(items): add the points write route`
 
@@ -171,6 +174,9 @@ arguments print the usage and exit 1 before any request. A number for a files it
 **`points-refs`** without a flag writes nothing and exits 0. It prints one line per reference item, ascending by points:
 `<points>  <id>  <execute tokens, or —>  <title>`. The last line is `scored finished items: <count of all, not only those printed>`. When that count is under 3
 it adds `fewer than 3: score by the fixed descriptions`.
+
+Where both forms read: a tracker project takes this project's rows from `GET /api/items`. A files project reads the item files itself, `execute-tokens:` and
+`created:` from their frontmatter, and makes no request, so it works with the stack down.
 
 **`points-refs --unscored`** writes nothing and exits 0. It prints `finished:` and its items cheapest first, then `open:` and its items, one line each in the
 same columns with `—` for the points; an empty list prints `none` under its heading. Any other argument prints the usage and exits 1. The finished sample: take
@@ -196,19 +202,22 @@ fewer take all; otherwise take the positions `round(i × (n − 1) ÷ (k − 1))
     `executeTokens` of 0 counts as no recorded tokens.
   - Both kinds of project: only `done` bugs and tasks of **this** project count. The fixture also holds a scored open task, a scored rejected bug, a scored done
     idea and a scored done task of another project; none is printed or counted.
-  - Counts 0 and 2 print the "fewer than 3" line; count 3 does not. With the API down the exit is 5.
+  - Counts 0 and 2 print the "fewer than 3" line; count 3 does not. On a tracker project with the API down the exit is 5.
   - `pickUnscored` over 23 unscored items with tokens 100, 200 … 2300 and none scored: 12 items, 100, 300, 500 … 2300. With 10 scored: 100 and 2300. With 11
     scored: 1200. With 12 or 15 scored: none. Over 5 unscored items: all 5. Items without tokens are never picked.
   - `--unscored` open list: groomed open bugs and tasks without points. The fixture also holds an ungroomed one, a scored one, an open idea and one of another
     project; none is printed.
 - [ ] **Step 4: Write the failing test for `import`.** An item with `points: 5` is created with `points: 5` in the create payload; one with `points: 4` is
   created without the key, and the import finishes.
-- [ ] **Step 5: Run; expect failures:** `node scripts/test-tmpdir.mjs skills/backlog/tools/backlog.test.mjs`
+- [ ] **Step 5: Extend the twin guard, then run; expect failures.** In `test/guards/item-reader-twin.test.ts` add a second table of frontmatter values and their
+  hand-stated answers: `1`, `2`, `3`, `5`, `8`, `13` and `  5  ` → the number; `4`, `0`, `05`, `5.0`, `five`, `-5` and an empty value → none; `8` then `3` → 3.
+  Run it, LF and CRLF, through the server's `parsePoints` and an exported `parsePoints` of `backlog.mjs`. Then
+  `node scripts/test-tmpdir.mjs skills/backlog/tools/backlog.test.mjs` and `pnpm run test:jest test/guards/item-reader-twin.test.ts`.
 - [ ] **Step 6: Implement.** "Groomed" on a files project has no reader in `backlog.mjs` yet: copy the rule `tick-lib.mjs` holds, name the original in the
   comment, and add the copy to `item-reader-twin.test.ts`, which already runs the others. The files write edits one line of the raw text and does not go through
   `renderFrontmatter`, which would restamp `updated:` and normalise spacing. Share the temp-and-rename part of `writeItemFile` rather than copying it. The list
-  of six is a hand copy; extend `test/guards/item-reader-twin.test.ts` so that server and CLI accept the same `points` values.
-- [ ] **Step 7: Run Step 5's command and the twin guard; expect a pass.**
+  of six is a hand copy, pinned by Step 5's table.
+- [ ] **Step 7: Run Step 5's commands; expect a pass.**
 - [ ] **Step 8: Commit** `feat(skills): set story points and list reference items from the CLI`
 
 ---
@@ -229,7 +238,8 @@ statements and points to it from Promote, Plan the fix and the trigger "score th
   - SKILL.md, both verdicts: `points-refs` runs after the plan is drafted and before it is written; `## Points` is written in the same write as the plan, after
     `## Verify`; `points <id> <n>` comes **before** `stop`. Promote says that the score goes to the **new task's** id, never the idea's or refactor's.
   - `points.md`: all six table rows; the four comparison questions; "do not repeat the number"; 13 suggests a split, unattended on the same line, and stays
-    executable; a failed `points` is reported and the groom finishes.
+    executable; a failed `points` is reported and the groom finishes; fewer than three scored finished items, or a failing `points-refs`, means the fixed
+    descriptions.
   - `points.md`, *Score only*: it reads `points-refs --unscored` and scores only what that prints; it shows the finished items to the user before writing any
     score, and writes nothing without a person; with an empty finished list it scores the open items by the fixed descriptions; no marker, no `## Points`, no
     body edit, and a files project's changes stay uncommitted with a closing line that says so.
@@ -277,7 +287,7 @@ statements and points to it from Promote, Plan the fix and the trigger "score th
   - `hiddenText(2, 1, 5)` → `3 hidden: 2 above 5, 1 not scored`; `(2, 0, 5)` → `2 hidden: 2 above 5`; `(0, 1, 13)` → `1 hidden: 1 not scored`; `(0, 0, 5)` →
     `null`.
   - `pointsSummary`: `#1 #2` at 5 → ` · 8 points`; a single 1-point row → ` · 1 point`; all six with "any" → ` · 31 points · 1 not scored`; only `#6` with "any"
-    → ` · 1 not scored`; nothing ticked → `''`.
+    → ` · 1 not scored`; nothing ticked → `''`. `max` only decides the not-scored part: `#1 #6` at 5 → ` · 3 points`, with "any" → ` · 3 points · 1 not scored`.
   - `selectionRefusal(6, 0, 0, 1)` → `nothing in this queue is scored 1 or below. Raise the limit, or pick any.`; `(6, 3, 0, 5)` → `pick at least one item.`;
     `(6, 6, 0, null)` → the existing `pick at least one item, or select all to drain the queue.`; `(0, 0, 0, null)` → `null`; `(0, 0, 0, 5)` → the first
     sentence with 5 (Review Focus 1); `(6, 3, 2, 5)` → `null`.
@@ -301,7 +311,8 @@ statements and points to it from Promote, Plan the fix and the trigger "score th
     ticked once the limit is lifted.
   - Order step under a limit: the whole note is `the points limit already pins this run to these items. Reset only restores the queue's own order.`; under "any"
     its text is unchanged.
-  - Item modal: `points` beside the token counts for a scored item; no such line for one that is not scored. The card shows nothing new.
+  - Item modal: `points` beside the token counts for a scored item; no such line for one that is not scored. A board card for a scored item has no text
+    `5 points` and no element labelled so.
 - [ ] **Step 4: Run; expect failures:** `pnpm run test:jest test/orchestrator/orchestrate-draft.test.ts test/orchestrator/orchestrate-draft-hook.test.tsx
   test/orchestrator/orchestrate-steps.test.tsx test/orchestrator/orchestrate-uncommitted.test.tsx test/orchestrator/orchestrator-start-ui.test.tsx
   test/items/item-modal.test.tsx`
@@ -322,12 +333,14 @@ statements and points to it from Promote, Plan the fix and the trigger "score th
 `test/orchestrator/orchestrator-shapes.test.ts`.
 
 **Interfaces — produces:** `RunQueueItem.points?: Points | null` (optional in the type because older run files lack it; `init` always writes it, `null` for not
-scored); retro `totals.byPoints: Array<{ points: number | null, items: number, medianCostUsd: number | null, fixLoopShare: number }>`.
+scored); retro `totals.byPoints: Array<{ points: number | null, items: number, medianCostUsd: number | null, fixLoopShare: number }>`, the share a fraction from
+0 to 1.
 
 - [ ] **Step 1: Write the failing orchestrator tests**
   - Every queue item `init` writes has `points`, and the key set equals the fixture's. Give the fixture's items different values, one of them `null`.
   - Files project: the committed item says `points: 3` and the working file says `points: 8` → the run file says 3. No line, or `points: 4` → `null`.
   - Tracker project: the API row's `points: 5` → 5; no key → `null`. Two items with different scores keep their own.
+  - Twin guard: `parseItemForGate(text).points` joins the points table in `test/guards/item-reader-twin.test.ts` as its third reader, with `null` for none.
   - A score never changes a verdict or the order: the queue built with and without scores is the same apart from `points`.
 - [ ] **Step 2: Write the failing retro tests.** One sweep, all dispatched unless said otherwise:
 
@@ -340,13 +353,15 @@ scored); retro `totals.byPoints: Array<{ points: number | null, items: number, m
   | e | absent (older file) | 7.00 | 1 |
   | f | `null` | 5.00 | 1 |
   | g | 8, never dispatched | none | 0 |
+  | h | 2 | 9.00 | 0 |
 
-  Rows: `2` → 2 items, $2.00, 50%; `5` → 2 items, $4.00, 50%; not scored → 2 items, $6.00, 100%. No row for 8. Order: ascending, "not scored" last. A value
-  whose items have no recorded cost has `null` and prints `—`; an item without a cost counts in the item number and not in the median. An empty sweep gives `[]`
-  and prints no table. A run file with `points: 'x'` reads as not scored. Two items with the same id in different projects or runs do not share costs.
+  Rows: `2` → 3 items, $2.50 (the mean would be $4.33), 33%; `5` → 2 items, $4.00, 50%; not scored → 2 items, $6.00, 100%. No row for 8. Order: ascending, "not
+  scored" last. A value whose items have no recorded cost has `null` and prints `—`; an item without a cost counts in the item number and not in the median. An
+  empty sweep gives `[]` and prints no table. A run file whose `points` is `'x'`, `4` or `0` reads as not scored. Two items with the same id in different
+  projects or runs do not share costs.
 - [ ] **Step 3: Run; expect failures:** `node scripts/test-tmpdir.mjs skills/backlog-orchestrate/tools/orchestrate.test.mjs
   skills/backlog-orchestrate/tools/orchestrate-tracker.test.mjs skills/backlog-retro/tools/retro.test.mjs skills/backlog-retro/tools/retro-lib.test.mjs` and
-  `pnpm run test:jest test/orchestrator/orchestrator-shapes.test.ts`
+  `pnpm run test:jest test/orchestrator/orchestrator-shapes.test.ts test/guards/item-reader-twin.test.ts`
 - [ ] **Step 4: Implement.** Points ride through the gated queue item to `makeQueueItem`. An item's cost is the sum of the sessions the existing join gives it
   (`sessionKeys`). SKILL.md §3's "Where the money went" gains one sentence: the table by points, and that a 5 not costing more than a 2 is a finding.
 - [ ] **Step 5: Run Step 3's commands and every suite that reads the fixture (`grep -rl orchestrator-run.json test/`); expect a pass.**
@@ -357,14 +372,23 @@ scored); retro `totals.byPoints: Array<{ points: number | null, items: number, m
 ### Task 7: Docs and rules
 
 **Files:** Modify what this command prints, except the lines that count something else (Popover composers, `scripts/run-as-main.test.mjs`, `SettingsRow.tsx`,
-`rationale.md`, ages and minutes, `audits/`): `git grep -nwiE "eleven|eleventh" -- ':!docs/superpowers' ':!CHANGELOG.md'`
+`rationale.md`, ages and minutes, `audits/`): `git grep -nwiE "eleven|eleventh" -- ':!docs/superpowers' ':!CHANGELOG.md' ':!.env*'`
 
 The write routes become **twelve** (`points` is the twelfth, in `items-write.controller.ts`, which so holds eleven of them). The labels become **seventeen**.
-Known places: `CLAUDE.md:94`; `README.md:94`; `.env.example:99`; `docs/overview.md:80`; `docs/subsystems/api.md:94,120,150`;
+Known places for eleven → twelve or seventeen: `CLAUDE.md:94`; `README.md:94`; `docs/overview.md:80`; `docs/subsystems/api.md:94,120,150`;
 `docs/subsystems/invariants.md:856–857, 4240, 4677, 4693, 4773–4774, 4793, 5616`; `.claude/rules/items.md:7, 32, 43, 47`; `.claude/rules/skills.md:127`;
-`.claude/rules/tracker.md:136`; `skills/backlog/SKILL.md:172`; comments in `labels.ts`, `items-write.controller.ts`, `write-gate.util.ts`,
-`poller.service.ts:761`, `github.source.ts`, `source.ts`, `shared/types.ts`, `backlog.mjs:453`; test titles in `tracker-labels.test.ts:32` and
-`tracker-poll.test.ts:664, 705`. History stays true: `plan-review` is still the eleventh route and the eleventh label.
+`.claude/rules/tracker.md:136`; `skills/backlog/SKILL.md:172`; comments in `server/src/tracker/labels.ts`, `server/src/items/items-write.controller.ts`,
+`server/src/items/write-gate.util.ts`, `poller.service.ts:761`, `github.source.ts`, `source.ts`, `shared/types.ts`, `backlog.mjs:453`; test titles in
+`tracker-labels.test.ts:32` and `tracker-poll.test.ts:664, 705`. History stays true: `plan-review` is still the eleventh route and the eleventh label.
+
+Places that say **ten**, meaning the controller's own routes or the `GithubSource` writes, become eleven: `.claude/rules/items.md:12`;
+`.claude/rules/tracker.md:172`; `docs/overview.md:149`; `docs/subsystems/api.md:57, 177`; `docs/subsystems/invariants.md:4082`;
+`server/src/items/items-write.controller.ts:28, 36, 213, 367`; `server/src/items/items.service.ts:308, 369`; `server/src/items/sources/source.ts:126`;
+`server/src/items/write-gate.util.ts:7`; `shared/types.ts:3809`; `test/agents/agents-origin-guard.test.ts:102`; `test/tracker/tracker-cold-cache.test.ts:328`.
+The Jira module's ten routes are another count and stay.
+
+**`.env.example` also says "the eleven labels" and is off limits:** the permission rules deny reading `./.env.*`, so no session edits it by any route. Report it
+to the user as a one-word change for them to make.
 
 - [ ] **Step 1: Change the counts.** The heading at `invariants.md:4677` changes, so its anchor does too: update every link to it
   (`git grep -n "the-eleven-item-write-routes"`).
@@ -373,9 +397,11 @@ Known places: `CLAUDE.md:94`; `README.md:94`; `.env.example:99`; `docs/overview.
   no gate reads them), `board.md` (a limit always sends ids, and why), `docs/subsystems/api.md` (the route), `docs/subsystems/board.md` (the filter),
   `docs/subsystems/skills.md` (both verbs, *Score only*), `docs/subsystems/invariants.md` (one section: points never gate, and why they are relative),
   `skills/backlog/SKILL.md` (the two verbs), `.claude/DESIGN.md` §8.7 (the filter row).
-- [ ] **Step 3: Check.** The command above prints only allowed lines, and `the-eleven-item-write-routes` has no hits. Then `pnpm run test:jest
-  test/guards/claude-rules.test.ts test/guards/dialog-count-docs.test.ts test/guards/marker-readers.test.ts test/guards/design-guards.test.ts` passes.
-  `CLAUDE.md` stays under 19 KB (18,686 bytes before this branch), and its headline stays equal to the rule file's copy.
+- [ ] **Step 3: Check.** Run the command above, and `git grep -nwi ten` over the files in the second list. Every line left either counts something else (Popover
+  composers, the retro's eleven measures, `run-as-main`, ages, Jira routes), names `plan-review` or `review` by its place in history, or counts the controller's
+  own eleven. Also `the-eleven-item-write-routes` has no hits. Then `pnpm run test:jest test/guards/claude-rules.test.ts test/guards/dialog-count-docs.test.ts
+  test/guards/marker-readers.test.ts test/guards/design-guards.test.ts` passes. `CLAUDE.md` stays under 19 KB (18,686 bytes before this branch), and its
+  headline stays equal to the rule file's copy.
 - [ ] **Step 4: Commit** `docs: describe story points and correct the route and label counts`
 
 ---
