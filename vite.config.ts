@@ -19,7 +19,7 @@ export default defineConfig({
     // ever consults the list, so http://<lan-ip>:5177 served the whole app and
     // proxied /api to an API with no auth in front of it.
     host: process.env.BM_BIND ?? '127.0.0.1',
-    // Vite 5.4.12+ 403s any Host header it does not recognise; the suffix
+    // Vite 403s any Host header it does not recognise; the suffix
     // form covers every node on the tailnet and survives a machine rename.
     allowedHosts: ['.ts.net'],
     // One prefix, on purpose: every server route lives under /api, and

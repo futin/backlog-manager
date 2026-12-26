@@ -275,7 +275,7 @@ function representativeLinks(rows: readonly ListRow[]): Map<string, SessionLink>
  * representative link (#739) — the words its rows read — so a deleted skill's option says `deleted skill` (it said the bare `s_…` id) and a renamed one says
  * the spawn-time name its rows carry, not today's Settings.
  */
-function runOptionLabel(key: string, link: SessionLink | undefined, skills: readonly { id: string; name: string; group: JiraSkillGroup }[]): string {
+function runOptionLabel(key: string, link: SessionLink | undefined, skills: readonly { id: string; name: string; group: JiraSkillGroup }[] | null): string {
   if (key === 'branch') return 'Found by branch';
   if (key === 'manual') return 'Linked by hand';
   if (isJiraBuiltin(key)) return JIRA_BUILTIN_LABELS[key];
@@ -323,7 +323,7 @@ export function applyListFilters(
   rows: readonly ListRow[],
   want: ListFilters,
   search: string,
-  skills: readonly { id: string; name: string; group: JiraSkillGroup }[],
+  skills: readonly { id: string; name: string; group: JiraSkillGroup }[] | null,
   now: number
 ): ListView {
   const repos = [...new Set(rows.map((r) => projectLabel(r.repo)))].sort((a, b) => a.localeCompare(b));

@@ -180,6 +180,78 @@ test('merge-check 8: a dirty file the branch does not touch is not an overlap �
   assert.equal(fs.readFileSync(path.join(verifyDir, `${MC_ID}.dirty-paths`), 'utf8').trim(), 'README.md');
 });
 
+// Cases 6-8 run on the default base, where the base tree IS the project root, so a probe that read the root would pass all three. 8b-8e split the
+// two trees with `--base`: the dirt that can refuse a merge is the dirt in the tree being WRITTEN to, and dirt in the root says nothing about it.
+
+/** A `--base` run whose first `merge-check` has already created the base tree, clean. `baseTree` is that tree, never the project root. */
+function splitBaseFixture(t) {
+  const fx = mergeCheckFixture(t, { base: 'feature/tracker-backed' });
+  const baseTree = path.join(fx.project, '.worktrees', '_base-feature-tracker-backed');
+  const first = verdictOf(mergeCheck(fx, MC_ID));
+  assert.equal(first.verdict, 'merge', 'the base tree must start clean');
+  assert.equal(first.baseTree, baseTree);
+  const dirtyPathsFile = path.join(path.dirname(runFile(fx.home, fx.project)), 'verify', `${MC_ID}.dirty-paths`);
+  return { ...fx, baseTree, dirtyPathsFile };
+}
+
+test('merge-check 8b: on a --base run, an unstaged edit in the BASE tree the branch also touches is an overlap', (t) => {
+  const fx = splitBaseFixture(t);
+  fs.writeFileSync(path.join(fx.baseTree, 'src', 'a.ts'), 'edited by a person\n');
+
+  const verdict = verdictOf(mergeCheck(fx, MC_ID));
+
+  assert.equal(verdict.verdict, 'overlap');
+  assert.deepEqual(verdict.paths, ['src/a.ts']);
+  assert.equal(verdict.baseTree, fx.baseTree);
+});
+
+test('merge-check 8c: on a --base run, a STAGED-only edit in the BASE tree the branch also touches is an overlap', (t) => {
+  const fx = splitBaseFixture(t);
+  fs.writeFileSync(path.join(fx.baseTree, 'src', 'a.ts'), 'staged by a person\n');
+  gitOk(fx.baseTree, 'add', 'src/a.ts');
+  assert.equal(gitOk(fx.baseTree, 'diff', '--name-only'), '', 'the fixture must be staged-only');
+
+  const verdict = verdictOf(mergeCheck(fx, MC_ID));
+
+  assert.equal(verdict.verdict, 'overlap');
+  assert.deepEqual(verdict.paths, ['src/a.ts']);
+  assert.equal(verdict.baseTree, fx.baseTree);
+});
+
+test('merge-check 8d: on a --base run, the same path dirty in the project root only, unstaged then staged, is not an overlap — merge', (t) => {
+  const fx = splitBaseFixture(t);
+  // Unstaged first, then staged-only, each asserted alone: dirt in both states at once would not say which of the two reads went to the root.
+  fs.writeFileSync(path.join(fx.project, 'src', 'a.ts'), 'edited by a person\n');
+  assert.equal(gitOk(fx.project, 'diff', '--name-only').trim(), 'src/a.ts', 'the root must be dirty, unstaged');
+
+  const unstaged = verdictOf(mergeCheck(fx, MC_ID));
+
+  assert.equal(unstaged.verdict, 'merge');
+  assert.equal(unstaged.baseTree, fx.baseTree);
+  assert.equal(fs.readFileSync(fx.dirtyPathsFile, 'utf8'), '');
+
+  gitOk(fx.project, 'add', 'src/a.ts');
+  assert.equal(gitOk(fx.project, 'diff', '--name-only'), '', 'the root must now be staged-only');
+  assert.equal(gitOk(fx.project, 'diff', '--cached', '--name-only').trim(), 'src/a.ts');
+
+  const staged = verdictOf(mergeCheck(fx, MC_ID));
+
+  assert.equal(staged.verdict, 'merge');
+  assert.equal(staged.baseTree, fx.baseTree);
+  assert.equal(fs.readFileSync(fx.dirtyPathsFile, 'utf8'), '');
+});
+
+test('merge-check 8e: on a --base run, a dirty file in the BASE tree the branch does not touch is recorded, not an overlap — merge', (t) => {
+  const fx = splitBaseFixture(t);
+  fs.writeFileSync(path.join(fx.baseTree, 'README.md'), 'a person is editing this\n');
+
+  const verdict = verdictOf(mergeCheck(fx, MC_ID));
+
+  assert.equal(verdict.verdict, 'merge');
+  assert.equal(verdict.baseTree, fx.baseTree);
+  assert.equal(fs.readFileSync(fx.dirtyPathsFile, 'utf8'), 'README.md\n');
+});
+
 test('merge-check 9: no run exits 3, a foreign lease 7, an unknown id 1, a missing backlog/<id> 1 — and none of them writes the run file', (t) => {
   // No run at all.
   const bare = basedFixture(t);

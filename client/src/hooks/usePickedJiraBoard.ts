@@ -12,7 +12,10 @@ export interface PickedJiraBoard {
   boards: readonly JiraBoardStatus[];
   /** The stored pick resolved against the live list; `null` while the config is unreadable or no board exists. */
   board: JiraBoardStatus | null;
+  /** Why the board list is not known, or `null`. */
   unreadable: string | null;
+  /** The status has not answered yet, so an empty `boards` says nothing. */
+  pending: boolean;
   pick: (id: string) => void;
   /** The loaded list with every pending move laid over it (`withMoves`) — the one list every reader draws. */
   list: JiraBoardState;
@@ -40,12 +43,13 @@ const NO_MOVES: ReadonlyMap<string, JiraMove> = new Map();
  * live list on every render, and `useJiraBoard` is handed ONLY the resolved id.
  */
 export function usePickedJiraBoard(nudge: number, moves: ReadonlyMap<string, JiraMove> = NO_MOVES): PickedJiraBoard {
-  const { data } = useJiraContext();
+  const { config } = useJiraContext();
   const [stored, setStored] = usePersistedState<unknown>(JIRA_BOARD_KEY, null);
-  const boards = data?.boards ?? NO_BOARDS;
-  const unreadable = data?.configUnreadable ?? null;
+  const boards = config.state === 'ready' ? config.boards : NO_BOARDS;
+  const unreadable = config.state === 'unreadable' ? config.reason : null;
+  const pending = config.state === 'loading';
   // Resolved against the live list every render; `null` while unreadable, so nothing is requested from a board list the server could not read.
-  const board = unreadable === null ? pickBoard(stored, boards) : null;
+  const board = config.state === 'ready' ? pickBoard(stored, boards) : null;
   // The ONLY id a page ever asks the server about (the one stored pick).
   const polled = useJiraBoard(board?.id ?? null, board?.interval ?? null, nudge);
   // Patched BEFORE laneBoard, so a moved card is in its new column everywhere (the lanes, the List, the band's counts, the filters). `withMoves` returns
@@ -56,7 +60,7 @@ export function usePickedJiraBoard(nudge: number, moves: ReadonlyMap<string, Jir
   const loaded = !list.loading && !(list.error && list.issues.length === 0);
   const shown: JiraBoardStatus | null =
     board !== null && list.polledAt !== null && newer(list.polledAt, board.polledAt) ? { ...board, polledAt: list.polledAt } : board;
-  return { boards, board, unreadable, pick: setStored, list, raw: polled.issues, lanes, loaded, shown };
+  return { boards, board, unreadable, pending, pick: setStored, list, raw: polled.issues, lanes, loaded, shown };
 }
 
 /** Whether stamp `a` is strictly later than `b` (an unparseable or absent `b` loses). */

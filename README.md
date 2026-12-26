@@ -273,7 +273,7 @@ relays. Nothing outside your tailnet can reach it, which is the whole access con
 `serve` edits the node's configuration, so tailscaled refuses it unless you are root or the declared operator. The script prints the fix rather than running it:
 `sudo tailscale set --operator=$USER`.
 
-`vite.config.ts` allowlists `.ts.net` hosts — without that, Vite 5.4.12+ answers a tailnet name with a 403 rather than the app. One catch when editing that
+`vite.config.ts` allowlists `.ts.net` hosts — without that, Vite answers a tailnet name with a 403 rather than the app. One catch when editing that
 file: Vite's in-place restart comes back bound to localhost inside the container and the published port then refuses connections, so run `docker compose restart
 client` after touching it.
 

@@ -103,7 +103,7 @@ const onOpenJiraPage = jest.fn();
 const onOpenPage = jest.fn();
 
 function renderPage(access: JiraAccess = 'ok', wrap: (page: ReactNode) => ReactNode = (page) => page) {
-  const status = { data: { access, configured: true, site: 'acme.atlassian.net' } as JiraStatusPayload, loading: false, error: false, reload: () => {} };
+  const status = { data: { access, configured: true, site: 'acme.atlassian.net', repos: {} } as JiraStatusPayload, loading: false, error: false, reload: () => {} };
   const zone = { zone: 'UTC', stored: 'UTC', browser: 'UTC', save: () => Promise.resolve(), saveError: null };
   return render(
     <TimeZoneContext.Provider value={zone}>

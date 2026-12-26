@@ -353,12 +353,13 @@ export function fakeApi(routes) {
   return { server, requests };
 }
 
+/** Runs `fn(port, requests)` against a `fakeApi`. `requests` is live, so a case can read it between two commands and name the one that made a request. */
 export async function withApi(routes, fn) {
   const { server, requests } = fakeApi(routes);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = server.address().port;
   try {
-    return { out: await fn(port), requests };
+    return { out: await fn(port, requests), requests };
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

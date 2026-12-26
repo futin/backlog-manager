@@ -651,6 +651,47 @@ test('verify refuses with exit 11 a tracker Done when command the gate allowlist
   assert.equal(after, before);
 });
 
+// #928: the allowlist's package-script half, as `verify` applies it to the live snapshot. `orchestrate.test.mjs` holds the gate's table over the same rule. No
+// row runs `stage 3 preflight`, so there is no record of what the gate saw and the allowlist alone decides. Every script leaves a marker file in the directory it
+// runs in, so "nothing was spawned" is read off the disk and not only off the exit code. The worktree's verify.json is an empty list: without it `verify` would
+// add the worktree's own `test` script as a baseline command, and the marker would not prove the snapshot's line ran.
+const markerScript = (name) => `node -e "require('fs').writeFileSync('${name}-ran.txt','ran')"`;
+const VERIFY_SCRIPT_ROWS = [
+  { name: 'runs a script the project root declares', cmd: 'pnpm run test', root: ['test'], worktree: ['test'], status: 0, left: ['test-ran.txt'] },
+  { name: 'refuses a second command chained onto a declared script', cmd: 'pnpm run test && touch pwned', root: ['test'], worktree: ['test'], status: 11, left: [] },
+  // The executor session can write the worktree's package.json, so a script found only there approves nothing.
+  { name: 'refuses a script only the worktree declares', cmd: 'pnpm run sneaky', root: ['test'], worktree: ['test', 'sneaky'], status: 11, left: [] },
+  { name: 'refuses a script name only the prototype answers for', cmd: 'pnpm run constructor', root: ['test'], worktree: ['test', 'constructor'], status: 11, left: [] }
+];
+
+for (const { name, cmd, root, worktree: worktreeScripts, status, left } of VERIFY_SCRIPT_ROWS) {
+  test(`verify, package.json scripts: ${name}`, async (t) => {
+    const { home, project } = trackerFixture(t);
+    const worktree = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-verify-wt-'));
+    t.after(() => fs.rmSync(worktree, { recursive: true, force: true }));
+    const pkg = (names) => JSON.stringify({ scripts: Object.fromEntries(names.map((n) => [n, markerScript(n)])) });
+    fs.writeFileSync(path.join(project, 'package.json'), pkg(root));
+    fs.writeFileSync(path.join(worktree, 'package.json'), pkg(worktreeScripts));
+    fs.mkdirSync(path.join(worktree, 'backlog'));
+    fs.writeFileSync(path.join(worktree, 'backlog', 'verify.json'), JSON.stringify({ commands: [] }));
+    const body = `## Symptom\n\nx\n\n## Cause\n\nreal\n\n## Fix\n\nreal\n\n## Done when\n\n\`\`\`\n${cmd}\n\`\`\`\n`;
+
+    const { out } = await withApi({ ...claimRoutes(project), '/api/items/body': { body } }, async (port) => {
+      assert.equal((await runApi(project, home, port, 'init', '--project', project)).status, 0);
+      assert.equal((await runApi(project, home, port, 'snapshot', '3')).status, 0);
+      return runApi(project, home, port, 'verify', '3', '--cwd', worktree, '--json');
+    });
+
+    assert.equal(out.status, status, out.stderr + out.stdout);
+    // Both directories: a refused command must have left nothing in either.
+    const traces = (dir) => fs.readdirSync(dir).filter((f) => f.endsWith('-ran.txt') || f === 'pwned');
+    assert.deepEqual([traces(worktree), traces(project)], [left, []]);
+    const { verification } = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue[0];
+    assert.deepEqual(verification.map((row) => [row.cmd, row.ok]), status === 0 ? [[cmd, true]] : []);
+    if (status !== 0) assert.ok(out.stderr.includes(`\`${cmd}\``), out.stderr);
+  });
+}
+
 // bug-253, fix loop 1: at the gate an unresolved Done-when command is only a
 // question, which a human answer or `questionMode: decide` clears. Such an item
 // must still verify — the refusal is for commands ADDED after the gate saw the

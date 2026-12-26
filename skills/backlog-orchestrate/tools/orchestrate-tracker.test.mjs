@@ -22,8 +22,10 @@ import {
 import {
   GROOMED_BUG_BODY,
   GROOMED_TASK_BODY,
+  STREAM_USAGE,
   TASK_9_BODY,
   TASK_9_REL,
+  addWorktree,
   apiItem,
   claimRoutes,
   closedPort,
@@ -31,6 +33,7 @@ import {
   gateBodyHash,
   gateRoutes,
   git,
+  gitOk,
   orchFixture,
   plan,
   planGitFixture,
@@ -40,6 +43,7 @@ import {
   runFile,
   seedReadyTask,
   trackerFixture,
+  transcriptAs,
   withApi
 } from './orchestrate-test-lib.mjs';
 
@@ -57,51 +61,78 @@ const STREAM_NOINIT = fileURLToPath(new URL('./fixtures/stream-noinit.jsonl', im
 const UNGROOMED_TASK_BODY = '## Goal\n\nSomething.\n\n## Plan\n\n## Done when\n';
 
 // --- O-1: a files run never touches the API ---------------------------------
+//
+// `projectSource` answers `files` for a project with no `source.json`, and not one command may then spawn the helper. Two cases pin that, because neither
+// alone does:
+//
+//   * **A recording server counts the requests.** Counting is what catches a best-effort caller: `attention` and the queue label `init` and `finish` write
+//     swallow a failed publish by design — one stderr line, exit `0` — so against a closed port a files run that wrongly called the API still passed on exit
+//     codes (#925). The count is read after EVERY command, so a failure names the command that made the request.
+//   * **A closed port proves no command NEEDS the API**, which a server answering every call cannot show. `stderr` is asserted empty there, because a
+//     swallowed failure prints a line.
+//
+// `filesRunSequence` takes one item from `init` to `merged` and ends the run. The commands that need a real worktree or a live child (`worktree`, `watch`,
+// `inspect`, `merge-check`, `cleanup`) are not in it, and `abort` ends a run instead of `finish`, so it has its own case below (bug-40). `heartbeat`, `usage`
+// and `verify` publish only for an item that holds a claim, and a files item never holds one: they are here for a request made any other way.
 
-test('a files run makes no API request at any stage, with the port closed', async (t) => {
-  // The whole point of the marker check: `projectSource` answers `files` for a
-  // project with no `source.json`, and not one command may then spawn the
-  // helper. Pinned by making the API UNREACHABLE rather than by counting
-  // requests — a count can only see the calls a test happens to drive, while a
-  // closed port fails every one of them.
+/** A files project with two ready tasks and the commands of its run, in order. `task-2` stays `pending`, so `reconcile` has a row to report. */
+function filesRunSequence(t) {
   const { home, project } = orchFixture(t);
-  const port = await closedPort();
   seedReadyTask(project, 'task-1', 'a task');
-  // A second item left `pending`, so `reconcile` has a row to report.
   seedReadyTask(project, 'task-2', 'another task');
+  const worktree = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-verify-'));
+  t.after(() => fs.rmSync(worktree, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(worktree, 'backlog'));
+  fs.writeFileSync(path.join(worktree, 'backlog', 'verify.json'), JSON.stringify({ commands: ['node -e "process.exit(0)"'] }));
 
-  const init = await runApi(project, home, port, 'init', '--project', project);
-  assert.equal(init.status, 0, init.stderr);
-
-  for (const args of [
+  const commands = [
+    ['init', '--project', project],
     ['stage', 'task-1', 'preflight'],
     ['stage', 'task-1', 'dispatched', '--session', 's1'],
     ['stage', 'task-1', 'inspecting'],
+    ['usage', 'task-1', '--jsonl', transcriptAs(t, STREAM_USAGE, 'task-1.jsonl')],
+    ['verify', 'task-1', '--cwd', worktree, '--json'],
     ['stage', 'task-1', 'merged'],
-    // task-48's four: each publishes to the issue in a tracker run, and none
-    // may so much as try in a files one.
     ['attention', 'task-2', '--kind', 'parked', '--detail', 'x'],
     ['heartbeat'],
-  ]) {
+    ['reconcile', '--json'],
+    ['finish', '--status', 'done'],
+  ];
+  return { home, project, commands };
+}
+
+test('a files run makes no API request at any stage', async (t) => {
+  const { home, project, commands } = filesRunSequence(t);
+
+  await withApi({}, async (port, requests) => {
+    for (const args of commands) {
+      const out = await runApi(project, home, port, ...args);
+      assert.equal(out.status, 0, `${args.join(' ')}: ${out.stderr}`);
+      assert.equal(requests.length, 0, `${args.join(' ')} reached the API: ${requests.map((r) => `${r.method} ${r.path}`).join(', ')}`);
+    }
+  });
+});
+
+test('a files run needs no API: every command succeeds in silence with the port closed', async (t) => {
+  const { home, project, commands } = filesRunSequence(t);
+  const port = await closedPort();
+
+  for (const args of commands) {
     const out = await runApi(project, home, port, ...args);
     assert.equal(out.status, 0, `${args.join(' ')}: ${out.stderr}`);
+    assert.equal(out.stderr, '', `${args.join(' ')} printed to stderr`);
+    if (args[0] === 'reconcile') {
+      const rows = JSON.parse(out.stdout);
+      assert.deepEqual(rows.map((r) => r.id), ['task-2']);
+      assert.equal('claim' in rows[0], false, 'a files run reports no claim column at all');
+    }
   }
 
-  const reconcile = await runApi(project, home, port, 'reconcile', '--json');
-  assert.equal(reconcile.status, 0, reconcile.stderr);
-  const rows = JSON.parse(reconcile.stdout);
-  assert.deepEqual(rows.map((r) => r.id), ['task-2']);
-  assert.equal('claim' in rows[0], false, 'a files run reports no claim column at all');
-
-  const finish = await runApi(project, home, port, 'finish', '--status', 'done');
-  assert.equal(finish.status, 0, finish.stderr);
-  assert.equal(finish.stderr, '');
-
-  const run = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
-  assert.equal(run.queue[0].stage, 'merged');
-  assert.equal(run.status, 'done');
+  const ended = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
+  assert.equal(ended.queue[0].stage, 'merged');
+  assert.equal(ended.status, 'done');
   // No claim was ever taken, which is the other half of "no request was made".
-  assert.equal(run.queue[0].claim, undefined);
+  assert.equal(ended.queue[0].claim, undefined);
 });
 
 // --- O-2: projectSource, through `plan` -------------------------------------
@@ -730,30 +761,116 @@ test('#586: a pull that timed out or died on a signal refuses init with its own 
   assert.equal(pullFailure('/t', 'main', { status: 0, signal: null, stdout: 'Already up to date.\n' }), null);
 });
 
+/**
+ * Gives `project` an `origin` that is one commit ahead on `base`, and returns that commit — the remote's tip. The remote starts as a bare clone, so it shares
+ * the project's history; the commit is pushed from a second clone, so the project has never seen it. `project` needs at least one commit on `base`.
+ *
+ * `diverged` also commits in the project root, which must hold `base`: git then refuses to fast-forward because both sides moved, not because the histories
+ * are unrelated. Every git call is checked (#892): `pullFailure` prints "cannot fast-forward" for ANY failed pull, so an unchecked setup that never pushed
+ * would pass the diverged case for the wrong reason.
+ */
+function remoteAhead(t, project, { base = 'main', diverged = false } = {}) {
+  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-remote-')));
+  t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+  const remote = path.join(scratch, 'remote.git');
+  const seed = path.join(scratch, 'seed');
+
+  gitOk(scratch, 'clone', '-q', '--bare', project, remote);
+  gitOk(scratch, 'clone', '-q', '-b', base, remote, seed);
+  fs.writeFileSync(path.join(seed, 'theirs.txt'), 'theirs\n');
+  gitOk(seed, 'add', '-A');
+  gitOk(seed, 'commit', '-q', '-m', 'theirs');
+  gitOk(seed, 'push', '-q', 'origin', base);
+
+  if (diverged) {
+    fs.writeFileSync(path.join(project, 'mine.txt'), 'mine\n');
+    gitOk(project, 'add', '-A');
+    gitOk(project, 'commit', '-q', '-m', 'mine');
+  }
+  gitOk(project, 'remote', 'add', 'origin', remote);
+  return branchTip(remote, base);
+}
+
+const branchTip = (repo, branch) => gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`).trim();
+
+/** `init` on a tracker project with one ready bug, so a run that starts has a queue to write. */
+async function initTracker(project, home, ...args) {
+  const routes = gateRoutes([apiItem(project, 3, { section: 'bugs' })], { 3: GROOMED_BUG_BODY });
+  const { out } = await withApi(routes, (port) => runApi(project, home, port, 'init', '--project', project, ...args));
+  return out;
+}
+
+test('init fast-forwards a base that is behind origin, in the root that holds it', async (t) => {
+  const { home, project } = trackerFixture(t);
+  commitEverything(project, 'seed');
+  const tip = remoteAhead(t, project);
+  assert.notEqual(branchTip(project, 'main'), tip);
+
+  const out = await initTracker(project, home);
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(branchTip(project, 'main'), tip);
+  assert.equal(fs.existsSync(path.join(project, 'theirs.txt')), true, 'the root holds main, so its working tree moves with it');
+  assert.equal(fs.existsSync(runFile(home, project)), true);
+});
+
+test('init fast-forwards a base that is behind origin in the second worktree that holds it, and leaves the root alone', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const tree = addWorktree(project, 'feature', 'feature/x');
+  const tip = remoteAhead(t, project, { base: 'feature/x' });
+  const mainBefore = branchTip(project, 'main');
+  assert.notEqual(branchTip(project, 'feature/x'), tip);
+
+  const out = await initTracker(project, home, '--base', 'feature/x');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(branchTip(project, 'feature/x'), tip);
+  assert.equal(fs.existsSync(path.join(tree, 'theirs.txt')), true);
+  assert.equal(branchTip(project, 'main'), mainBefore);
+  assert.equal(fs.existsSync(path.join(project, 'theirs.txt')), false);
+});
+
+test('init pulls nothing when origin is ahead of a base no tree holds', async (t) => {
+  const { home, project } = trackerFixture(t);
+  commitEverything(project, 'seed');
+  gitOk(project, 'branch', 'feature/x');
+  const tip = remoteAhead(t, project, { base: 'feature/x' });
+  const before = branchTip(project, 'feature/x');
+
+  const out = await initTracker(project, home, '--base', 'feature/x');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(branchTip(project, 'feature/x'), before);
+  assert.notEqual(git(project, 'cat-file', '-e', tip).status, 0, 'origin’s commit was fetched, so something pulled');
+});
+
+test('init leaves a base that already equals origin where it is', async (t) => {
+  const { home, project } = trackerFixture(t);
+  commitEverything(project, 'seed');
+  const tip = remoteAhead(t, project);
+  gitOk(project, 'pull', '-q', '--ff-only', 'origin', 'main');
+  assert.equal(branchTip(project, 'main'), tip);
+
+  const out = await initTracker(project, home);
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(branchTip(project, 'main'), tip);
+});
+
 test('init refuses when the base cannot fast-forward onto origin, and writes nothing', async (t) => {
   const { home, project } = trackerFixture(t);
-  // A real diverged remote: a bare repo with one commit the project does not
-  // have, and a project with one commit of its own.
-  const remote = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-remote-')));
-  t.after(() => fs.rmSync(remote, { recursive: true, force: true }));
-  spawnSync('git', ['init', '-q', '--bare', '-b', 'main', remote], { encoding: 'utf8' });
-
-  const seed = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-seed-')));
-  t.after(() => fs.rmSync(seed, { recursive: true, force: true }));
-  spawnSync('git', ['clone', '-q', remote, seed], { encoding: 'utf8' });
-  fs.writeFileSync(path.join(seed, 'theirs.txt'), 'theirs\n');
-  commitEverything(seed, 'theirs');
-  spawnSync('git', ['-C', seed, 'push', '-q', 'origin', 'main'], { encoding: 'utf8' });
-
-  fs.writeFileSync(path.join(project, 'mine.txt'), 'mine\n');
-  commitEverything(project, 'mine');
-  spawnSync('git', ['-C', project, 'remote', 'add', 'origin', remote], { encoding: 'utf8' });
+  commitEverything(project, 'seed');
+  const tip = remoteAhead(t, project, { diverged: true });
+  const before = branchTip(project, 'main');
 
   const { out } = await withApi(gateRoutes([], {}), (port) => runApi(project, home, port, 'init', '--project', project));
 
   assert.equal(out.status, 1, out.stdout);
   assert.match(out.stderr, /cannot fast-forward/);
   assert.equal(fs.existsSync(runFile(home, project)), false);
+  assert.equal(branchTip(project, 'main'), before);
+  // The pull fetched origin's commit and it shares history with the base, so divergence is what git refused.
+  gitOk(project, 'merge-base', 'main', tip);
 });
 
 test('init and stage exit 8 with nothing written when the API is down', async (t) => {

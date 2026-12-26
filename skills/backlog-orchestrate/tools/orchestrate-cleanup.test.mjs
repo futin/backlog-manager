@@ -21,6 +21,7 @@ import {
   STREAM_NO_RESULT,
   STREAM_REFUSED_HOOK,
   STREAM_USAGE,
+  TEST_SESSION_ID,
   branchList,
   commitEverything,
   effectiveStop,
@@ -63,6 +64,9 @@ import {
 //     directory that is gone records nothing, and one that survives records an attention entry.
 //   - 'no branch delete in SKILL.md runs in the project root' and "the runner-fix pickup diffs the merge commit ..." -> cleanup 1,
 //     4 and 6-7, which run both commands, and cleanup 10, which runs them on a `--base` run where the root gives the wrong answer.
+//
+// Every outcome of the removal is reached through the command (#920): `ok` in cleanup 1, `leftovers` in 2, a delete neither git nor the tool can finish in 3c,
+// `deleted` (git could not finish, the tool did) in 3d, and a git refusal the tool does not know in 3e.
 
 const CL_ID = 'task-1';
 const RUNNER_SKILL = 'skills/backlog-orchestrate/SKILL.md';
@@ -236,6 +240,107 @@ test('cleanup 3c: a delete git cannot finish, run for real — unregistered, the
   } finally {
     fs.chmodSync(path.join(tree, 'locked'), 0o755);
   }
+});
+
+// A `git` on PATH that fails a `worktree remove` the way git does when something writes into the tree mid-delete: the real command runs, so the worktree really
+// is unregistered, then the directory is back with one file in it and git's own message and exit status follow. Every other call goes to the real git.
+// A read-only directory cannot stand in for this one: it defeats the tool's own delete too, which is cleanup 3c. Each `worktree remove` is logged, one line
+// per call.
+function halfDeletingGit(home, tree) {
+  const bin = path.join(home, 'shim-bin');
+  fs.mkdirSync(bin, { recursive: true });
+  const real = spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim();
+  const log = path.join(home, 'worktree-remove-calls');
+  const shim = path.join(bin, 'git');
+  fs.writeFileSync(
+    shim,
+    `#!/bin/sh
+real=${JSON.stringify(real)}
+tree=${JSON.stringify(tree)}
+case "$*" in
+  *"worktree remove"*) printf '%s\\n' "$*" >> ${JSON.stringify(log)} ;;
+esac
+case "$*" in
+  *"worktree remove $tree")
+    "$real" "$@" || exit $?
+    mkdir -p "$tree" && echo late > "$tree/late.txt"
+    echo "error: failed to delete '$tree': Directory not empty" >&2
+    exit 255 ;;
+esac
+exec "$real" "$@"
+`
+  );
+  fs.chmodSync(shim, 0o755);
+  return { PATH: `${bin}${path.delimiter}${process.env.PATH}`, calls: () => fs.readFileSync(log, 'utf8').trim().split('\n') };
+}
+
+// `cleanupCmd` with `PATH` replaced — `run` takes no environment of its own.
+function cleanupWithPath(fx, PATH) {
+  return spawnSync('node', [SCRIPT, 'cleanup', CL_ID], {
+    encoding: 'utf8',
+    cwd: fx.project,
+    env: {
+      ...process.env,
+      BM_ORCH_HOME: fx.home,
+      BM_ORCH_CONTROL_HOME: `${fx.home}-control`,
+      CLAUDE_CODE_SESSION_ID: TEST_SESSION_ID,
+      BM_MACHINE_NAME: '',
+      PATH
+    }
+  });
+}
+
+test('cleanup 3d: a delete git could not finish and the tool could — removed deleted, the directory is gone, the branch goes, nobody is paged', (t) => {
+  const fx = mergedFixture(t);
+  const tree = path.join(fx.project, '.worktrees', CL_ID);
+  const { PATH, calls } = halfDeletingGit(fx.home, tree);
+
+  const out = cleanupOut(cleanupWithPath(fx, PATH));
+
+  assert.deepEqual(out, { removed: 'deleted', branchDeleted: true, runnerFix: { skill: false, cli: false } });
+  assert.equal(fs.existsSync(tree), false, 'the leftover directory survived');
+  assert.ok(!treeListing(fx.project).includes(tree));
+  assert.ok(!branchList(fx.project).includes(`backlog/${CL_ID}`), 'the merged branch was left behind');
+  assert.deepEqual(readRunJson(fx).attention, [], 'a finished cleanup paged someone');
+  assert.equal(stageOf(fx), 'merged');
+  const removes = calls();
+  assert.equal(removes.length, 1, removes.join('\n'));
+  assert.doesNotMatch(removes[0], /--force|(^|\s)-f(\s|$)/);
+});
+
+test('cleanup 3e: a git refusal the tool does not know (a locked worktree) — failed, nothing deleted, one entry quoting git; unlocked, a second call finishes', (t) => {
+  const fx = mergedFixture(t);
+  const tree = path.join(fx.project, '.worktrees', CL_ID);
+  const filesBefore = fs.readdirSync(tree).sort();
+  gitOk(fx.project, 'worktree', 'lock', tree);
+  let attention;
+  try {
+    const out = cleanupOut(cleanupCmd(fx, CL_ID));
+
+    assert.equal(out.removed, 'failed');
+    assert.equal(out.branchDeleted, false);
+    assert.match(out.gitError, /cannot remove a locked working tree/);
+    assert.deepEqual(fs.readdirSync(tree).sort(), filesBefore, 'files were deleted on an unknown refusal');
+    assert.ok(treeListing(fx.project).includes(tree), 'the worktree was unregistered');
+    assert.ok(branchList(fx.project).includes(`backlog/${CL_ID}`), 'the branch was deleted over a registered worktree');
+    attention = readRunJson(fx).attention;
+    assert.equal(attention.length, 1);
+    assert.equal(attention[0].id, CL_ID);
+    assert.equal(attention[0].kind, 'parked');
+    assert.ok(attention[0].detail.startsWith(`merged; worktree ${tree} would not remove`), attention[0].detail);
+    assert.match(attention[0].detail, /cannot remove a locked working tree/, 'the entry does not quote git');
+    assert.equal(stageOf(fx), 'merged');
+  } finally {
+    gitOk(fx.project, 'worktree', 'unlock', tree);
+  }
+
+  const again = cleanupOut(cleanupCmd(fx, CL_ID));
+
+  assert.equal(again.removed, 'ok');
+  assert.equal(again.branchDeleted, true);
+  assert.equal(fs.existsSync(tree), false);
+  assert.ok(!branchList(fx.project).includes(`backlog/${CL_ID}`));
+  assert.deepEqual(readRunJson(fx).attention, attention, 'the second call added an entry of its own');
 });
 
 test('under uid 0 the three tests that need the 0555 bit report skip, never a pass that checked nothing (#428)', () => {
