@@ -29,7 +29,8 @@ paths: ["server/src/tick/**", "skills/backlog-tick/tools/tick.mjs", "skills/back
   1–100 and anything else (a float, a string, `true`, a missing key) as `null`, `writeTickFile` always writes the key (`null` when off) and keeps it when a
   patch omits it, and a POST body is an integer 1–100 or `null` — anything else, an out-of-range integer included, is
   `400 maxUsage must be an integer 1–100 or null`, never clamped. `maxPoints` (`POINTS`, the tool's hand copy in `tick-lib.mjs`) is a score on the scale, read
-  by `readPointsCap` in both copies: anything else in the file is `null`, never the nearest score, and in a POST it is
+  by `readPointsCap` in both copies: a whole number between two scores in the file reads as the lower one (below 1 as 1, above 13 as 13), so a hand edit never
+  lets a larger item in and never turns the limit off, and anything else reads `null`; in a POST any value off the scale is
   `400 maxPoints must be one of 1, 2, 3, 5, 8, 13 or null`; it is written and kept as `maxUsage` is. `POST /api/ticks/reset` stamps `max(now, the newest
   parseable at in that project's recent)`,
   allowed in every state, touches no lock and writes nothing under the tick home; it is `404` for a project with no tick directory and `400` for anything but an

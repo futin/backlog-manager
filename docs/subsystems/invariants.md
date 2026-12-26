@@ -495,9 +495,9 @@ launches in `pr` mode may arm auto-merge on a low-risk diff (`lowRiskAutoMerge`,
 work (`maxUsage`, `null` = off), the highest story-point score a tick executes (`maxPoints`, `null` = off), and when a person last Reset each one. `maxUsage`'s
 absence means off, so it has no read fallback: an
 integer clamps into 1–100 and anything else reads `null`, while a POST accepts only an integer 1–100 or `null` and answers `400` for the rest instead of
-clamping, because a cap silently bent to 100 holds only at a full window, not at the figure the person typed. `maxPoints` is off when absent too, and it is
-never clamped on either side: a value that is not on the scale reads as `null` in the file and is a `400` in a POST, because the nearest score is another limit
-than the one that was written. It is the fourth file the server owns under
+clamping, because a cap silently bent to 100 holds only at a full window, not at the figure the person typed. `maxPoints` is off when absent too. In
+the file a whole number between two scores reads as the lower one (below 1 as 1, above 13 as 13), so a hand-edited `4` never lets a 5 in and never turns the
+limit off; a POST answers `400` for any value off the scale, for `maxUsage`'s reason. It is the fourth file the server owns under
 `settings/` and it keeps the relationship the other three have with their reader: the server writes it (`writeTickFile`, the only write path, behind 
 `POST /api/ticks/config` and `/reset`), and `tick.mjs` reads it (`readTickSettings`) for `decide` and `status`, while the server reads it only to answer 
 `GET /api/ticks` and to merge its own write. It lives under `settings/` for the reason the watchdog's file once did, though it is not a watchdog setting: that directory
