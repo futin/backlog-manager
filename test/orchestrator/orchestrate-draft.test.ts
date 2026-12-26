@@ -13,6 +13,7 @@ import {
   splitByPoints,
   toggleSelected,
   uncommittedFates,
+  withinPoints,
   withoutIds,
   type StartInputs
 } from '../../client/src/lib/orchestrate-draft';
@@ -92,6 +93,22 @@ describe('resolveSelection', () => {
 const SCORES: (Points | undefined)[] = [3, 5, 2, 8, 13, undefined];
 const scored = orchestrateQueue(SCORES.map((points, i) => item({ id: `#${i + 1}`, path: `/p${i + 1}`, ...(points === undefined ? {} : { points }) })));
 const rows = (...wanted: string[]) => scored.filter((r) => wanted.includes(r.item.id));
+
+describe('withinPoints', () => {
+  const at = (points?: Points): BacklogItem => ({ ...scored[0].item, points });
+
+  it('lets everything through without a limit, a missing score included', () => {
+    expect(withinPoints(at(), null)).toBe(true);
+    expect(withinPoints(at(13), null)).toBe(true);
+  });
+
+  it('keeps a score up to the limit itself, and never a missing one', () => {
+    expect(withinPoints(at(5), 8)).toBe(true);
+    expect(withinPoints(at(5), 5)).toBe(true);
+    expect(withinPoints(at(5), 3)).toBe(false);
+    expect(withinPoints(at(), 13)).toBe(false);
+  });
+});
 
 describe('splitByPoints', () => {
   const split = (max: Points | null) => {

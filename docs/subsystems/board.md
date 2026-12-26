@@ -138,9 +138,12 @@ per source (`projectKey(source)`, `lib/view-keys.ts`). The warnings strip shows 
 an empty files store — since the rail draws the row because that project is registered. Archive has the same pair.
 
 The band is titled with the scope (`All projects`, or the picked project's name, since the picker is behind a popover), then search, `FilterBar` (a `Filters`
-popover holding the Project picks, the Status switch and the `Awaiting review` toggle (#387), with `Clear all`; a `Sort by` popover, each key arriving in its
-natural direction) and the Orchestrate chip, then four fixed columns (refactors/ideas/bugs/tasks). Out-of-scope has no Board column at all; it belongs to
-Archive. A click on a card opens the **item modal** — `ItemModal` composing `Modal`: a facts column beside the item's rendered Markdown body, folding above it
+popover holding the Project picks, the Status switch, the `Max points` limit and the `Awaiting review` toggle (#387), with `Clear all`; a `Sort by` popover,
+each key arriving in its natural direction) and the Orchestrate chip, then four fixed columns (refactors/ideas/bugs/tasks). Out-of-scope has no Board column at all; it belongs to
+Archive. A scored item's card leads its marker row with the score, `5 points`, in the Orchestrate sheet's words (`pointsText`); an unscored one says nothing.
+`Max points` keeps items scored at or below the pick and hides unscored ones, by the sheet's own rule (`withinPoints`, `lib/orchestrate-draft.ts`), so a limit
+empties Ideas and Refactoring. Like `Awaiting review` it is not persisted, and it does not carry over to the sheet's own limit.
+A click on a card opens the **item modal** — `ItemModal` composing `Modal`: a facts column beside the item's rendered Markdown body, folding above it
 under 700 px; for a tracker item (`BacklogItem.url` set, #497) the path fact links its `gh:<owner>/<repo>#<n>` to the issue's page. The body goes through
 `renderMarkdown` (`client/src/lib/markdown.ts`), the sanitising `marked` configuration also used by the Jira issue modal: raw HTML never renders as markup — a
 comment span renders as nothing, text around it in the same token renders as Markdown (a span holds no second opener, so a `-->` closes only the nearest `<!--`

@@ -9,7 +9,7 @@ import BoardView from '../../client/src/components/board/BoardView';
 import { SettingsProvider } from '../../client/src/hooks/useSettings';
 import { buildProjectHues } from '../../client/src/lib/project-hue';
 import { daysAgoDate, daysAgoStamp } from '../helpers/dates';
-import { clearFilters, pickDirection, pickProject, pickSort, pickStatus } from '../helpers/filter-bar';
+import { clearFilters, pickDirection, pickMaxPoints, pickProject, pickSort, pickStatus } from '../helpers/filter-bar';
 import { settle } from '../helpers/settle';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import type { AgentsStatus, BacklogItem, ItemsIndex, OrchestratorRun, OrchestratorRunsPayload, ProjectSummary, RunQueueItem, RunStage } from '../../shared/types';
@@ -251,6 +251,10 @@ function stubItems(items: BacklogItem[], runs: RunPayload[] = [], projects: Proj
 const bugTitles = (): (string | null)[] =>
   Array.from(screen.getAllByTestId('board-col')[2].querySelectorAll('.board-card-title')).map((el) => el.textContent);
 
+/** A card's marker words, left to right. */
+const markerWords = (title: string): (string | null)[] =>
+  Array.from(screen.getByText(title).closest('.board-card')!.querySelectorAll('.ui-marker')).map((el) => el.textContent);
+
 /** The track's `Sort: <key> (<dir>)` reading. `/^Sort:/` and not `Sort by`, which is the sort popover's own header. */
 const sortLabel = (): HTMLElement => screen.getByText(/^Sort:/);
 
@@ -392,18 +396,38 @@ describe('BoardView', () => {
     expect(card.textContent).toContain('bug-2 · aug 20');
   });
 
+  // The word leads the row, so scores line up down a column whatever else the card says about itself.
+  it('leads the marker row with the points of a scored item, whatever its section', async () => {
+    stubItems([
+      fakeItem({ id: 'bug-5', title: 'a scored bug', groomed: true, points: 5 }),
+      fakeItem({ id: 'task-5', title: 'a one-point task', section: 'tasks', groomed: true, points: 1 }),
+      // Grooming never scores an idea, but both readers hand a hand-written score through (`points`, shared/types.ts), and the card does not second-guess it.
+      fakeItem({ id: 'idea-5', title: 'a scored idea', section: 'ideas', groomed: null, points: 3 })
+    ]);
+    await renderBoard();
+    expect(markerWords('a scored bug')).toEqual(['5 points', 'groomed']);
+    expect(markerWords('a one-point task')).toEqual(['1 point']);
+    expect(markerWords('a scored idea')).toEqual(['3 points']);
+  });
+
+  it('says nothing about points on an item nobody scored', async () => {
+    stubItems([fakeItem({ id: 'bug-6', title: 'an unscored bug', groomed: true })]);
+    await renderBoard();
+    expect(markerWords('an unscored bug')).toEqual(['groomed']);
+    expect(screen.getByText('an unscored bug').closest('.board-card')).not.toHaveTextContent(/point|not scored/);
+  });
+
+  it('keeps the points on a finished item', async () => {
+    stubItems([fakeItem({ id: 'task-6', title: 'a finished scored task', section: 'tasks', status: 'done', groomed: true, points: 2 })]);
+    render(<OrchestratorRunsProvider><BoardView source="files" /></OrchestratorRunsProvider>);
+    await screen.findByText('no matches');
+    await pickStatus('Done');
+    expect(markerWords('a finished scored task')).toEqual(['2 points', 'done']);
+  });
+
   // An item nobody has picked up carries no created date at all in some
   // hand-written files. The separator has to go with it — `bug-4 ·` trailing
   // into nothing reads as a value that failed to load.
-  // Points are read where a queue is chosen (the Orchestrate sheet) and in the item modal; the card stays without them.
-  it('draws no story points on a scored card', async () => {
-    stubItems([fakeItem({ id: 'bug-5', title: 'a scored bug', groomed: true, points: 5 })]);
-    await renderBoard();
-    await waitFor(() => expect(screen.getByText('a scored bug')).toBeInTheDocument());
-    expect(screen.queryByText(/5 points/)).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/5 points/)).not.toBeInTheDocument();
-  });
-
   it('drops the separator on a card whose created date is empty', async () => {
     (global.fetch as jest.Mock).mockImplementation((input: RequestInfo | URL) => {
       const url = String(input);
@@ -705,6 +729,95 @@ describe('BoardView', () => {
     expect(bandTitle()).toBe('All projects');
     expect(shownCount()).toBe(5);
     expect(screen.getByRole('button', { name: 'Filters' })).toBeInTheDocument();
+  });
+
+  describe('the Max points filter', () => {
+    const task = (n: number, title: string, over: Partial<BacklogItem> = {}): BacklogItem =>
+      fakeItem({ id: `task-${n}`, title, section: 'tasks', groomed: true, ...over });
+    const idea = (n: number, title: string, over: Partial<BacklogItem> = {}): BacklogItem =>
+      fakeItem({ id: `idea-${n}`, title, section: 'ideas', groomed: null, ...over });
+    // Two sections, and an unscored item in each, so a limit that looked at the section instead of the score would show.
+    const SCORED = [
+      task(21, 'one', { points: 1 }),
+      task(22, 'five', { points: 5 }),
+      task(23, 'eight', { points: 8 }),
+      idea(24, 'three', { points: 3 }),
+      task(25, 'unscored task'),
+      idea(26, 'unscored idea')
+    ];
+    const titles = (): (string | null)[] => Array.from(document.querySelectorAll('.board-card-title'), (el) => el.textContent).sort();
+    const pressed = (): HTMLElement =>
+      within(within(screen.getByRole('dialog', { name: 'Filters' })).getByRole('group', { name: 'Max points' })).getByRole('button', { pressed: true });
+
+    it('offers Any and the whole scale, and says what a limit does to an unscored item', async () => {
+      stubItems(SCORED);
+      await renderBoard();
+      await userEvent.click(screen.getByRole('button', { name: 'Filters' }));
+      const dialog = screen.getByRole('dialog', { name: 'Filters' });
+      expect(within(dialog).getByText('Max points')).toBeInTheDocument();
+      expect(within(dialog).getByText('· hides items with no score')).toBeInTheDocument();
+      const options = within(within(dialog).getByRole('group', { name: 'Max points' })).getAllByRole('button');
+      expect(options.map((b) => b.textContent)).toEqual(['Any', '1', '2', '3', '5', '8', '13']);
+      expect(pressed()).toHaveTextContent('Any');
+    });
+
+    it('shows the picked score and everything below it, and hides what nobody scored', async () => {
+      stubItems(SCORED);
+      await renderBoard();
+      await pickMaxPoints('5');
+      expect(titles()).toEqual(['five', 'one', 'three']);
+      // The top of the scale is still a limit: `Any` is the only option that shows an unscored item.
+      await pickMaxPoints('13');
+      expect(titles()).toEqual(['eight', 'five', 'one', 'three']);
+      await pickMaxPoints('Any');
+      expect(titles()).toEqual(['eight', 'five', 'one', 'three', 'unscored idea', 'unscored task']);
+    });
+
+    it('counts as one filter, and Clear all lifts it', async () => {
+      stubItems(SCORED);
+      await renderBoard();
+      await pickMaxPoints('5');
+      expect(screen.getByRole('button', { name: 'Filters, 1 set' })).toBeInTheDocument();
+      await clearFilters();
+      expect(pressed()).toHaveTextContent('Any');
+      expect(screen.getByRole('button', { name: 'Filters' })).toBeInTheDocument();
+      expect(shownCount()).toBe(6);
+    });
+
+    it('composes with the status', async () => {
+      stubItems([...SCORED, task(27, 'finished two', { points: 2, status: 'done' }), task(28, 'finished thirteen', { points: 13, status: 'done' })]);
+      await renderBoard();
+      await pickMaxPoints('5');
+      await pickStatus('Done');
+      expect(titles()).toEqual(['finished two']);
+    });
+
+    /* `no plans awaiting review` would be false under a limit: there may well be one, above it or unscored. */
+    it('reads `no matches` when a limit leaves nothing, with Awaiting review on as well', async () => {
+      stubItems([task(29, 'a big plan', { points: 5, planReview: true })]);
+      await renderBoard();
+      await pickMaxPoints('1');
+      expect(screen.getByText('no matches')).toBeInTheDocument();
+      await userEvent.click(within(screen.getByRole('dialog', { name: 'Filters' })).getByRole('button', { name: 'Awaiting review' }));
+      expect(screen.getByText('no matches')).toBeInTheDocument();
+      expect(screen.queryByText('no plans awaiting review')).not.toBeInTheDocument();
+    });
+
+    it('is back on Any on the next visit, and writes nothing to storage', async () => {
+      stubItems(SCORED);
+      const { unmount } = render(<OrchestratorRunsProvider><BoardView source="files" /></OrchestratorRunsProvider>);
+      await screen.findByText('one');
+      const before = JSON.stringify({ ...localStorage });
+      await pickMaxPoints('5');
+      expect(shownCount()).toBe(3);
+      expect(JSON.stringify({ ...localStorage })).toBe(before);
+      unmount();
+
+      await renderBoard();
+      expect(shownCount()).toBe(6);
+      await userEvent.click(screen.getByRole('button', { name: 'Filters' }));
+      expect(pressed()).toHaveTextContent('Any');
+    });
   });
 
   /* A status value this build never wrote — the Status filter's stored value is deliberately unvalidated (see the comment over `resolveSortKey`

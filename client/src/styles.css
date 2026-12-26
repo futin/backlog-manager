@@ -491,6 +491,9 @@ button.rail-count { cursor: pointer }
    it onto two lines inside a 28 px pill. Held on one line, the four options' floors sum to less than that box and the equal shares fit. */
 .filter-bar-section-fill [role="group"] { display: flex }
 .filter-bar-section-fill [role="group"] button { flex: 1; white-space: nowrap }
+/* `Max points` has seven options where Status has four: at the primitive's 11 px of side padding they outgrow the panel. Each label is three characters at most,
+   so the equal shares centre it with room to spare and the padding goes. The wrapper scopes that to this switch; Status keeps its own. */
+.filter-bar-points [role="group"] button { padding: 0 }
 
 /* The sort panel's rows: 36 px, label 13/500 with its hint at 11, and a tick that is laid out always and shown only on the chosen row so the label never
    shifts. */
@@ -4635,6 +4638,8 @@ button.rail-count { cursor: pointer }
 /* Marker — the word on a card's marker row (§8.3). No fill, no stroke: a row
    of four filled pills on a card this size is a second card. */
 .ui-marker { font-size: 11px; font-weight: 500; white-space: nowrap; color: var(--ink3) }
+/* The item's score, `5 points`. A step above the row's `--ink3` words because it is the one compared card against card; no accent, a size is not a state. */
+.ui-marker-points { color: var(--ink2) }
 .ui-marker-groomed { color: var(--green) }
 .ui-marker-kind { color: var(--ink3) }
 .ui-marker-done { color: var(--ink3) }
@@ -4790,6 +4795,10 @@ button.rail-count { cursor: pointer }
 .ui-seg-track button { height: 30px; padding: 0 12px; border: 0; border-radius: 9px; background: none }
 .ui-seg-track button:hover:not(:disabled) { background: none }
 .ui-seg-track button.on { background: var(--strip); box-shadow: 0 1px 2px var(--shadow) }
+/* Both skins: the hover rules above out-rank `.on`, and a pointer rests on an option right after it is clicked, so without this the pick loses its fill at the
+   moment a reader looks for it. */
+.ui-seg-pill button.on:hover:not(:disabled) { background: var(--strip) }
+.ui-seg-track button.on:hover:not(:disabled) { background: var(--strip) }
 
 /* Select and NumberField — the other two of the 36 px family (§8.6).
    `max-width: 100%` because a native select is as wide as its longest option, and an option's label is data — the Skills picker in the launch sheet lists every run

@@ -152,7 +152,7 @@ On 2026-12-26 this repo had 308 finished bugs and tasks with recorded execute to
 - **The order step** lists only the items in the run. Its note says that resetting leaves the run draining whatever the gate finds, which is false under a
   limit; the whole note is then replaced by "the points limit already pins this run to these items. Reset only restores the queue's own order."
 
-The item modal shows points beside its token counts. Cards do not.
+The item modal shows points beside its token counts. Cards do not (reversed the same day: `2026-12-26-card-points-design.md`).
 
 ### Checking the scale
 

@@ -72,6 +72,16 @@ export function pointsText(points: number | undefined): string {
   return points === undefined ? 'not scored' : points === 1 ? '1 point' : `${points} points`;
 }
 
+/**
+ * Whether an item fits a points limit, the limit itself included; `null` is "any" and lets everything through.
+ *
+ * An item nobody scored fits no limit, `13` included: whoever set one asked for items of at most N points, and nothing says this is one. One home because the
+ * Orchestrate sheet (`splitByPoints`) and the Board's `Max points` filter ask the same question, and must not come to answer it differently.
+ */
+export function withinPoints(item: BacklogItem, max: Points | null): boolean {
+  return max === null || (item.points !== undefined && item.points <= max);
+}
+
 export interface PointsSplit {
   /** The rows the sheet shows, and the only ones the run can get. */
   visible: QueueRow[];
@@ -80,14 +90,14 @@ export interface PointsSplit {
 }
 
 /**
- * The queue under a `max points` limit, the limit itself included; `null` is "any" and hides nothing.
+ * The queue under a `max points` limit, by `withinPoints`; `null` is "any" and hides nothing.
  *
- * A row nobody scored is hidden by every limit, ungroomed ones among them: the person asked for items of at most N points, and nothing here can say such a
- * row is one. The two reasons a row is hidden are counted apart because they call for different acts — raise the limit, or score the item.
+ * A row nobody scored is hidden by every limit, ungroomed ones among them. The two reasons a row is hidden are counted apart because they call for different
+ * acts — raise the limit, or score the item.
  */
 export function splitByPoints(queue: QueueRow[], max: Points | null): PointsSplit {
   if (max === null) return { visible: queue, above: 0, unscored: 0 };
-  const visible = queue.filter(({ item }) => item.points !== undefined && item.points <= max);
+  const visible = queue.filter(({ item }) => withinPoints(item, max));
   const unscored = queue.filter(({ item }) => item.points === undefined).length;
   return { visible, above: queue.length - visible.length - unscored, unscored };
 }

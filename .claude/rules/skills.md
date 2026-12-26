@@ -156,7 +156,7 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   in the same write as the plan (no own-item skip there), every execute gate refuses an
   item that carries it, and a person approves by deleting the line and committing. It is read by PRESENCE, any value but `false` (trimmed, case-insensitive)
   counting, so a hand-typed `plan-review: yes` still gates. `points:` is the third non-lifecycle key a tool writes, and only a limit a person sets reads it (the
-  Orchestrate sheet's `max points`, the tick's `maxPoints`): `backlog.mjs points`
+  Orchestrate sheet's `max points`, the tick's `maxPoints`, and the Board's `Max points` filter, which only narrows the view): `backlog.mjs points`
   sets, replaces or clears that one line and leaves every other byte alone (`updated:` is not restamped, so a score never brings an item back from Archive), and
   `import` carries it through `create`. A groom sets it by the command, never by hand. Why:
   [invariants.md](docs/subsystems/invariants.md#started-and-phase-are-the-lifecycle-keys-in-frontmatter-and-neither-is-a-status)
