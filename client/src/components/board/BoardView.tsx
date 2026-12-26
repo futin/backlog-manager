@@ -18,6 +18,7 @@ import { failOpenProject, freshOpenItem, itemRunBlock, surfaceWarnings, titleMat
 import { NATURAL_DIR, liveRank, resolveSortKey, sortItems } from '../../lib/board-sort';
 import type { SortDir, SortKey } from '../../lib/board-sort';
 import { disabledReason } from '../../lib/gate-view';
+import { withinPoints } from '../../lib/orchestrate-draft';
 import { buildProjectHues } from '../../lib/project-hue';
 import { projectName } from '../../lib/project-label';
 import { narrowToSource, projectsIn } from '../../lib/sources';
@@ -38,7 +39,8 @@ import { ItemModal } from './ItemModal';
 import { LaunchSheet } from './LaunchSheet';
 import { OrchestrateSheet } from './OrchestrateSheet';
 import { PlanReviewChip } from './PlanReviewChip';
-import type { BacklogItem, RunStage, Section } from '../../../../shared/types';
+import { POINTS } from '../../../../shared/types';
+import type { BacklogItem, Points, RunStage, Section } from '../../../../shared/types';
 
 /* The project key is imported, not declared here: Archive reads the same one, and
    the two surfaces are separate lazy chunks — see lib/view-keys.ts for why a
@@ -64,6 +66,13 @@ const STATUS_OPTIONS: { value: StatusFilter; label: string }[] = [
   { value: 'started', label: 'In progress' },
   { value: 'done', label: 'Done' },
   { value: 'all', label: 'All' }
+];
+
+/* The `Max points` switch: `Any`, then the whole scale. `any` stands for the `null` limit because a `Segmented` option's value is a string or a number. */
+type MaxPointsOption = Points | 'any';
+const MAX_POINTS_OPTIONS: { value: MaxPointsOption; label: string }[] = [
+  { value: 'any', label: 'Any' },
+  ...POINTS.map((n) => ({ value: n, label: String(n) }))
 ];
 
 /* The sort popover's three rows. `label` is also the track's reading (`Sort: Name (asc)`), so it is the key's name and nothing else; what the key
@@ -193,6 +202,9 @@ export default function BoardView({ source }: { source: SourceSection }) {
      for no visible reason, the objection the query above is plain state for. Two controls flip it, the band's `PlanReviewChip` and the panel's
      `Plan review` › `Awaiting review` chip, and both read this one value. */
   const [awaitingReview, setAwaitingReview] = useState(false);
+  /* The `Max points` limit, `null` for "Any". Plain state like `awaitingReview` and for the same reason: a limit hides everything nobody scored, so a remembered
+     one would reload into a mostly empty board for no visible reason. Not the Orchestrate sheet's limit either — that one narrows a run and opens on "any". */
+  const [maxPoints, setMaxPoints] = useState<Points | null>(null);
   const sort = resolveSortKey(storedSort);
   /* The stored direction when it is one, otherwise the resolved key's natural one. The `null` fallback is load-bearing: a reader who last picked
      `By name` before the direction existed has no direction stored, and must land on `Name (asc)` — A–Z, as they left it — not on a fixed
@@ -230,11 +242,12 @@ export default function BoardView({ source }: { source: SourceSection }) {
   /* How many filters are set, for the filter button's badge and raised look, and for whether Clear all does anything. Off `projectValue` — the
      fail-open value — never the raw stored path, so a stale path lights no badge while `All projects` is the pressed chip. The search
      is not counted: it states itself in its own field. Nor is the sort, which is not a filter and which Clear all leaves alone. The `Awaiting review`
-     toggle counts while it is on, and Clear all turns it off like the other two (#387). */
-  const filterCount = (projectValue === ALL ? 0 : 1) + (status === 'open' ? 0 : 1) + (awaitingReview ? 1 : 0);
+     toggle counts while it is on and `Max points` while it is off `Any`, and Clear all resets both like the other two (#387). */
+  const filterCount = (projectValue === ALL ? 0 : 1) + (status === 'open' ? 0 : 1) + (maxPoints === null ? 0 : 1) + (awaitingReview ? 1 : 0);
   const clearFilters = (): void => {
     setProject(ALL);
     setStatus('open');
+    setMaxPoints(null);
     setAwaitingReview(false);
   };
   const toggleAwaitingReview = (): void => setAwaitingReview((on) => !on);
@@ -310,6 +323,7 @@ export default function BoardView({ source }: { source: SourceSection }) {
     // #387 — the band chip's own rule (`awaitsPlanReview`), so the board it narrows to is the pile the chip counts. Status still applies on top: `Done`
     // with this on is honestly empty, since a done item awaits nothing.
     (!awaitingReview || awaitsPlanReview(i)) &&
+    withinPoints(i, maxPoints) &&
     // The Board is queue work only; rejected items belong to Archive (Task 6).
     // Dropped here rather than left to fall through a column that no longer
     // exists, so `visible` — which drives the "no matches" empty state and the
@@ -655,6 +669,18 @@ export default function BoardView({ source }: { source: SourceSection }) {
           <FilterSection title="Status" fill>
             <Segmented<StatusFilter> skin="pill" label="Status" value={status} options={STATUS_OPTIONS} onChange={setStatus} />
           </FilterSection>
+          {/* 5 shows 5 and below. The hint says the half a reader cannot guess: any limit also hides what nobody scored, which empties Ideas and Refactoring. */}
+          <FilterSection title="Max points" hint="· hides items with no score" fill>
+            <div className="filter-bar-points">
+              <Segmented<MaxPointsOption>
+                skin="pill"
+                label="Max points"
+                value={maxPoints ?? 'any'}
+                options={MAX_POINTS_OPTIONS}
+                onChange={(value) => setMaxPoints(value === 'any' ? null : value)}
+              />
+            </div>
+          </FilterSection>
           <FilterSection title="Plan review">
             <div className="filter-bar-picks" role="group" aria-label="Plan review">
               <Chip size={28} pressed={awaitingReview} onClick={toggleAwaitingReview}>
@@ -707,8 +733,9 @@ export default function BoardView({ source }: { source: SourceSection }) {
            the very thing the rail drew this page for — and `nothing registered yet` would contradict the rail. `registered` is the same narrowed list. */
         <div className="board-empty">{registered.length === 0 ? 'nothing registered yet' : 'no items yet'}</div>
       ) : visible.length === 0 ? (
-        /* With `Awaiting review` on, the empty result names the pile rather than the controls: the likely reason is the last plan was just approved. */
-        <div className="board-empty">{awaitingReview ? 'no plans awaiting review' : 'no matches'}</div>
+        /* With `Awaiting review` on, the empty result names the pile rather than the controls: the likely reason is the last plan was just approved. Not under a
+           `Max points` limit, where a plan may well be waiting above the limit or unscored, and the sentence would be false. */
+        <div className="board-empty">{awaitingReview && maxPoints === null ? 'no plans awaiting review' : 'no matches'}</div>
       ) : (
         <div className="board-columns">
           {COLUMNS.map((col) => {

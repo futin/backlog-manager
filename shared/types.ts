@@ -383,9 +383,10 @@ export interface BacklogItem {
    * The item's story points: how big its plan is next to the finished items of the same project. A tracker item reads it off its `points:<n>` label
    * (`map-issue.ts`), a files item off its `points:` frontmatter line (`scan.util.ts`), and both show a score wherever they find one, whatever the section.
    *
-   * **A number or no key at all**, by `planReview`'s rule and each reader's own spread: absent is "not scored", drawn as `—` and never read as `0`, because an
-   * item nobody has scored is not a small one. No dispatch or orchestrator gate reads it. Two limits a person sets do: the Orchestrate
-   * sheet's points filter, and a tick's `maxPoints` (`TickConfig`), which leaves an item above it, or one nobody has scored, unexecuted.
+   * **A number or no key at all**, by `planReview`'s rule and each reader's own spread: absent is "not scored", drawn as `—` on the Orchestrate sheet and as
+   * nothing on a card, and never read as `0`, because an item nobody has scored is not a small one. No dispatch or orchestrator gate reads it. Three limits a
+   * person sets do: the Board's `Max points` filter, the Orchestrate sheet's points filter, and a tick's `maxPoints` (`TickConfig`), which leaves an item above
+   * it, or one nobody has scored, unexecuted.
    */
   points?: Points;
   /**

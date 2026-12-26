@@ -491,6 +491,9 @@ button.rail-count { cursor: pointer }
    it onto two lines inside a 28 px pill. Held on one line, the four options' floors sum to less than that box and the equal shares fit. */
 .filter-bar-section-fill [role="group"] { display: flex }
 .filter-bar-section-fill [role="group"] button { flex: 1; white-space: nowrap }
+/* `Max points` has seven options where Status has four: at the primitive's 11 px of side padding they outgrow the panel. Each label is three characters at most,
+   so the equal shares centre it with room to spare and the padding goes. The wrapper scopes that to this switch; Status keeps its own. */
+.filter-bar-points [role="group"] button { padding: 0 }
 
 /* The sort panel's rows: 36 px, label 13/500 with its hint at 11, and a tick that is laid out always and shown only on the chosen row so the label never
    shifts. */
