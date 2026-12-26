@@ -2194,12 +2194,28 @@ block is read before the path, so a `Start` is never drawn and then withdrawn th
 preview: it waits for the prompt to load, and is absent only where the browser has no clipboard API, in which case the preview stays a selectable text.
 
 Everything else about the chip is the per-item ladder in a smaller shape, decided in one place (`runChipState`, `lib/jira-actions.ts`, read from the shell's status):
-**no repository mapped** is a dashed chip that opens nothing and says where to fix it in its `title`; **a session already running on the key** is a disabled
+**no repository mapped** is a dashed chip that opens nothing and says where to fix it in its `title`; **settings that could not be read** are the
+same dashed chip titled with the reason instead, since whether a repository is mapped is then not known (dashed, because a disabled ink chip draws like one that works); **a session already running on the key** is a disabled
 chip, the live strip beside it being the reading; anything else opens the panel. The same reason that keeps a per-item block's button on a Board card — a block
 you can fix is worth a control that says so — keeps these two on the card.
 
 `JiraRunMenu` is also the seventh `Popover` composer (see the Escape section), and the sheet it opens is the seventh dialog: one component serves the card and
 the modal because two copies would be two places to decide what "no repository" looks like.
+
+## A Jira surface reads the stored settings as one of three states, never as empty
+
+With the settings store down `GET /api/jira` still answers 200 and `configured`, with every stored field empty and the reason beside them in `configUnreadable`
+([the server's half](#the-jira-settings-have-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced)). The answer is right — the site, the identity and
+the live sessions are worth drawing — but an empty array carries no trace of why it is empty. Two components checked the flag and about a dozen did not, so an
+outage read as "No review skills yet.", "no repository mapped" and "deleted skill", and the Setup cards kept a working add form under a list nobody had read
+(#916). A rule saying "check the flag" was the state before, and each new reader was one more place to forget it.
+
+So the check is a type. `useJiraContext` returns the stored fields only as `config` (`client/src/lib/jira-config.ts`), a union whose `ready` member is the only one
+that has them, and its `data` lacks them: reading `data.repos` does not compile, and neither does `config.repos` before `config.state` was tested. The provider's
+raw value still holds the whole status, because `useJira` and the tests that supply it speak the wire's shape; only `JiraContext.tsx` reads it.
+
+A failed request over an answer already held stays `ready`: `useJira` keeps the last answer on purpose, and blanking every card on one dropped poll would claim
+more than the failure says. An unreadable card offers no write for the reason the server refuses one: it would be made against data nobody can see.
 
 ## One run per project, checked twice
 

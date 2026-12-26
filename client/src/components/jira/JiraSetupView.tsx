@@ -5,6 +5,7 @@ import { useFetched } from '../../hooks/useFetched';
 import { useNow } from '../../hooks/useNow';
 import { JIRA_BOARD_FILTER_FROM } from '../../lib/jira';
 import { JIRA_BOARD_KEY, boardsForSetup } from '../../lib/jira-boards';
+import { jiraUnreadLine, type JiraConfig } from '../../lib/jira-config';
 import { boardRowLine } from '../../lib/jira-copy';
 import { fetchJiraProjects } from '../../lib/jira-api';
 import type { JiraPage } from '../../lib/jira-page';
@@ -14,6 +15,7 @@ import { Chip } from '../ui/Chip';
 import { Pill } from '../ui/Pill';
 import { SettingsGroup, SettingsRow } from '../ui/SettingsRow';
 import { JiraBoardSheet, type JiraProjectList } from './JiraBoardSheet';
+import { JiraConfigRow } from './JiraConfigRow';
 import { JiraConnectionGroup } from './JiraConnectionGroup';
 import { JiraLaunchDefaultsGroup } from './JiraLaunchDefaultsGroup';
 import { JiraReposGroup } from './JiraReposGroup';
@@ -37,7 +39,8 @@ import { GitlabSyncGroup } from './GitlabSyncGroup';
  * means, by construction — this page draws no page switch of its own, the Runs/Settings rule), and `Edit`, which opens `JiraBoardSheet`. From the sixth
  * board (`JIRA_BOARD_FILTER_FROM`) a filter field sits above the rows, a case-insensitive substring of the name, per mount and never persisted. A
  * Jira config the server cannot read says so in the card, in the Board page's own words, never as `No boards yet` (Review Focus 2) — an empty card would
- * invite a person to recreate boards that are still stored.
+ * invite a person to recreate boards that are still stored. The row is `JiraConfigRow`, which Repositories and Skills draw too (#916), and `New board` is
+ * disabled beside it.
  *
  * The pick is written straight to `localStorage` rather than through a `usePersistedState` of this page's own: that hook writes in an effect, and this page
  * unmounts in the same commit `onOpenJiraPage` causes, so its effect would never run — while the Board page's `usePersistedState` reads the key in its
@@ -48,7 +51,7 @@ import { GitlabSyncGroup } from './GitlabSyncGroup';
  * project…` `Select` and the Repositories card are handed the list; neither fetches it, so opening the sheet five times costs Jira nothing.
  */
 export function JiraSetupView({ onOpenJiraPage }: { onOpenJiraPage: (p: JiraPage) => void }) {
-  const { data } = useJiraContext();
+  const { config } = useJiraContext();
   const projects = useProjectsOnce();
   // The board the sheet edits, snapshotted when it opened (`null` inside = a new board; the outer `null` = no sheet). See JiraBoardSheet's header for why
   // a status reload must not re-seed it.
@@ -73,8 +76,7 @@ export function JiraSetupView({ onOpenJiraPage }: { onOpenJiraPage: (p: JiraPage
       <div className="set-cols">
         <div className="set-col">
           <BoardsGroup
-            boards={data?.boards ?? []}
-            unreadable={data?.configUnreadable ?? null}
+            config={config}
             onNew={() => setSheet({ board: null })}
             onEdit={(b) => setSheet({ board: b })}
             onOpen={openBoard}
@@ -109,14 +111,12 @@ function useProjectsOnce(): JiraProjectList {
 }
 
 function BoardsGroup({
-  boards,
-  unreadable,
+  config,
   onNew,
   onEdit,
   onOpen
 }: {
-  boards: readonly JiraBoardStatus[];
-  unreadable: string | null;
+  config: JiraConfig;
   onNew: () => void;
   onEdit: (b: JiraBoardStatus) => void;
   onOpen: (b: JiraBoardStatus) => void;
@@ -124,7 +124,7 @@ function BoardsGroup({
   // Each row's age reads `polled 12 s ago` under a minute (`pollAge`), so the clock ticks by the second, as the Board page's band does.
   const now = useNow(true, 1_000);
   const [filter, setFilter] = useState('');
-  const sorted = boardsForSetup(boards);
+  const sorted = config.state === 'ready' ? boardsForSetup(config.boards) : [];
   const filtering = sorted.length >= JIRA_BOARD_FILTER_FROM;
   const needle = filter.trim().toLowerCase();
   const shown = filtering && needle !== '' ? sorted.filter((b) => b.name.toLowerCase().includes(needle)) : sorted;
@@ -134,15 +134,14 @@ function BoardsGroup({
       title="Boards"
       scope="this machine · a board is a named set of roots and queries, polled on its own interval"
       right={
-        <Chip size={28} onClick={onNew}>
+        // Held with the list: a board made while the stored ones cannot be seen is a write the server refuses.
+        <Chip size={28} disabled={config.state !== 'ready'} title={config.state === 'unreadable' ? jiraUnreadLine(config.reason) : undefined} onClick={onNew}>
           New board
         </Chip>
       }
     >
-      {unreadable !== null ? (
-        <div className="set-row">
-          <span className="set-error">Jira settings cannot be read — {unreadable}</span>
-        </div>
+      {config.state !== 'ready' ? (
+        <JiraConfigRow config={config} />
       ) : sorted.length === 0 ? (
         <div className="set-row">
           <span className="set-hint">No boards yet — New board starts one. A board needs at least one root or one query.</span>

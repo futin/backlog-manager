@@ -145,11 +145,18 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   [invariants.md](docs/subsystems/invariants.md#environment-level-blocks-hide-the-dispatch-control-per-item-ones-disable-it)
 - **Run ▾ on a Jira card is never hidden for the dashboard's sake: Copy prompt is its second exit, and only Start hides.** `JiraRunMenu`
   (`components/jira/JiraRunMenu.tsx`) is one component for the card's marker row and the Detail frame's head (and, for a failed pipeline, the Delivery tab's next row), and it reads `runChipState` (`lib/jira-actions.ts`)
-  alone: `no-repo` draws a dashed chip that opens nothing, a `live` key (a `starting` reservation, or a live `run` link on it that does not yield — `runYields`, `shared/jira-sessions.ts`) a disabled one titled by `runBlockTitle`, anything else a `Popover` — and with agents off it still draws and still
+  alone: `no-repo` draws a dashed chip that opens nothing, `unread` (the stored settings are not known) the same dashed chip titled with the reason, a `live` key (a `starting` reservation, or a live `run` link on it that does not yield — `runYields`, `shared/jira-sessions.ts`) a disabled one titled by `runBlockTitle`, anything else a `Popover` — and with agents off it still draws and still
   opens, because the launch sheet's `Copy prompt` needs no dashboard. `JiraLaunchSheet` asks `projectDispatchGate` and draws `Start` only on a `disabled` or
   `enabled` answer, never on `hidden`, and draws none before the agents status has landed; `Copy prompt` waits on the preview and a clipboard and on nothing
   else. Do not hide `Run ▾` on `BM_AGENTS` off to match the Board's buttons. Why:
   [invariants.md](docs/subsystems/invariants.md#run--on-a-jira-card-is-never-hidden-for-the-dashboards-sake)
+- **A Jira surface reads the stored settings through `useJiraContext().config`, one of three states, and `data` does not carry them.** `boards`, `repos`,
+  `repoDefaults`, `projects`, `skills` and `builtinModels` are stripped from the hook's `data` type (`JiraFacts`, `client/src/lib/jira-config.ts`);
+  `jiraConfig(status, error)` is `loading`, `unreadable` with a reason, or `ready` with the fields, so the compiler refuses a read that skipped the check — never
+  cast past it or read the raw `JiraContext`. `loading` and `unreadable` never draw a "none stored" sentence (`No boards yet`, `no repository mapped`, `deleted
+  skill`, …) and `unreadable` offers no write; the sentence is `jiraUnreadLine`, a Setup card's row is `JiraConfigRow`, and `runLabel` takes `null` for skills not
+  known (`knownSkills`). A new surface gets a row in `test/jira/jira-config-states.test.tsx`. Why:
+  [invariants.md](docs/subsystems/invariants.md#a-jira-surface-reads-the-stored-settings-as-one-of-three-states-never-as-empty)
 - **The review button is the MR's, not Run ▾'s: `JiraRunMenu` never offers `review`, and the Delivery tab's next row opens the launch sheet already set.**
   The review split (`ReviewSplit`, `ReviewWhy` and `reviewGate`, `components/jira/ReviewRow.tsx`) draws in `NextRow`'s `request`/`fix` branch on EACH
   expanded target row whose lead MR is open, not on one lead for the ticket, and only where `reviewRowText` has a sentence, which opens `Review · ` and never

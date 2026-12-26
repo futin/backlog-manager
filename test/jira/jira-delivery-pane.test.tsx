@@ -250,7 +250,7 @@ function link(over: Partial<JiraSessionsPayload['links'][number]> = {}): JiraSes
 /** The pane under every context the row reads: GitLab, the Jira status (its `live` map) and the sessions payload. */
 function drawRow(mrs: GitlabMr[], opts: { links?: JiraSessionsPayload['links']; live?: JiraStatusPayload['live']; onReview?: jest.Mock; projects?: GitlabProjectView[] } = {}) {
   const data = payload(mrs, { TIMIFY: opts.projects ?? [MICRO_R, PROXY] });
-  const jira = { repos: { TIMIFY: REPOS }, live: opts.live ?? {} } as unknown as JiraStatusPayload;
+  const jira = { repos: { TIMIFY: REPOS }, skills: [], live: opts.live ?? {} } as unknown as JiraStatusPayload;
   const wrap = (children: ReactNode) => (
     <JiraContext.Provider value={{ data: jira, loading: false, error: false, reload: jest.fn() }}>
       <JiraSessionsContext.Provider
@@ -273,7 +273,7 @@ function drawNext(
   opts: { links?: JiraSessionsPayload['links']; live?: JiraStatusPayload['live']; onReview?: jest.Mock; projects?: GitlabProjectView[] } = {}
 ) {
   const data = payload(mrs, { TIMIFY: opts.projects ?? [MICRO_R, PROXY] });
-  const jira = { repos: { TIMIFY: REPOS }, live: opts.live ?? {} } as unknown as JiraStatusPayload;
+  const jira = { repos: { TIMIFY: REPOS }, skills: [], live: opts.live ?? {} } as unknown as JiraStatusPayload;
   const onReview = opts.onReview;
   return render(
     <JiraContext.Provider value={{ data: jira, loading: false, error: false, reload: jest.fn() }}>

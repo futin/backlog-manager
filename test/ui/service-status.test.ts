@@ -1,5 +1,6 @@
 import { githubDown, githubUnread, jiraDown, jiraUnread, newestAge, serviceTone, serviceWord, TONE_WORD, type ServiceRow } from '../../client/src/lib/service-status';
-import type { SyncInterval } from '../../shared/types';
+import { jiraConfig } from '../../client/src/lib/jira-config';
+import type { JiraStatusPayload, SyncInterval } from '../../shared/types';
 
 const NOW = Date.parse('2026-09-18T12:00:00Z');
 const ago = (ms: number): string => new Date(NOW - ms).toISOString();
@@ -96,8 +97,9 @@ describe('serviceWord', () => {
   });
 
   it('Jira’s list is unread while its settings are; GitHub’s, while a registered project’s marker is', () => {
-    expect(jiraUnread({ configUnreadable: 'database unavailable' })).toBe('settings unreadable');
-    expect(jiraUnread({ configUnreadable: null })).toBeNull();
+    expect(jiraUnread({ state: 'unreadable', reason: 'database unavailable' })).toBe('settings unreadable');
+    expect(jiraUnread({ state: 'loading' })).toBeNull();
+    expect(jiraUnread(jiraConfig({ configUnreadable: null } as JiraStatusPayload, false))).toBeNull();
     expect(githubUnread([{ source: 'files' }, { source: 'unsupported' }])).toBe('marker unreadable');
     expect(githubUnread([{ source: 'files' }, { source: 'github' }, { source: null }])).toBeNull();
   });
