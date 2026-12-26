@@ -846,6 +846,7 @@ test('the body keeps the rules whose stories moved to references/', () => {
     ['do **not** "tighten" it to `dontAsk`', '`auto` is not tightened to dontAsk plus an allowlist'],
     ['Substitute `<dir>` once, into `env`', "step 8's launcher substitutes <dir> once"],
     ['`branch -d` runs in the base tree, never `$PWD`', 'cleanup commands that follow a merge run in the tree the merge happened in'],
+    ['git gave no answer: that is no evidence about the merge', 'a cleanup whose git hit its limit says nothing about whether the merge happened'],
     ['The entries are **never committed**', "the runner's own exclude entries are never committed"],
     ['`node_modules` is listed **bare**', 'the node_modules exclude entry is bare, so it matches a symlink'],
     ['walked by this skill and', 'the merge, the only door back into the base, is walked by the orchestrator and never by the session'],

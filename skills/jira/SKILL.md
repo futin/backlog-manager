@@ -123,7 +123,8 @@ sets up may be missing.
 
 It never runs `--force`, `-D`, `prune` or `reset`, and never merges except `--ff-only`. A refusal is exit `4` with one sentence — `PAY-131-x exists — Start
 again with Continue`, `… is checked out in the mapped checkout … — a worktree cannot take it`, `… has diverged from origin/… — never reset, never merged` —
-and nothing was changed: report it and stop, never pick another branch. The one exception names itself: when git failed half-way and left something that is
+and nothing was changed: report it and stop, never pick another branch. A sentence that reads `… did not finish within <limit>` means git or one of the
+repo's hooks hung and was stopped. The one exception names itself: when git failed half-way and left something that is
 not safe to delete, the sentence ends `— left behind: <the path and the branch>; \`<command>\` clears what this call made`. Report it whole, and do not run
 that command unless the person asks: it throws away whatever the tree holds.
 

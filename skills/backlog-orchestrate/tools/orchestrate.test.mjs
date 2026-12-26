@@ -2316,22 +2316,22 @@ test('worktreeAddTimedOut is true for a killed or timed-out checkout and false f
   assert.equal(worktreeAddTimedOut({ status: 0 }), false);
 });
 
-// The bound only holds while every `worktree add` goes through the helper. A new site written as a bare `spawnSync('git', [..., 'worktree', 'add', ...])`
-// is green in every behavioural case — nothing in a test hangs a checkout — so this reads the source: no `spawnSync('git', …)` call may carry the verb itself,
+// The bound only holds while every `worktree add` goes through the helper. A new site written as a bare `runBounded('git', [..., 'worktree', 'add', ...])`
+// is green in every behavioural case — nothing in a test hangs a checkout — so this reads the source: no `runBounded('git', …)` call may carry the verb itself,
 // spelled inline or spread from a local `addArgs`.
 test('every git worktree add in orchestrate.mjs goes through worktreeAddArgs (#760)', () => {
   const src = fs.readFileSync(fileURLToPath(new URL('./orchestrate.mjs', import.meta.url)), 'utf8');
   const calls = [];
-  for (let at = src.indexOf("spawnSync('git'"); at !== -1; at = src.indexOf("spawnSync('git'", at + 1)) {
+  for (let at = src.indexOf("runBounded('git'"); at !== -1; at = src.indexOf("runBounded('git'", at + 1)) {
     let depth = 0;
-    let end = at + 'spawnSync'.length;
+    let end = at + 'runBounded'.length;
     for (; end < src.length; end++) {
       if (src[end] === '(') depth++;
       else if (src[end] === ')' && --depth === 0) break;
     }
     calls.push(src.slice(at, end + 1));
   }
-  assert.ok(calls.length > 0, 'found no spawnSync git calls at all — the scan is broken');
+  assert.ok(calls.length > 0, 'found no runBounded git calls at all — the scan is broken');
   const bare = calls.filter((c) => /'worktree',\s*'add'/.test(c) || /\.\.\.addArgs\b/.test(c));
   assert.deepEqual(bare, [], 'a git worktree add is spawned without worktreeAddArgs — route it through the helper so the timeout applies');
   assert.ok((src.match(/worktreeAddArgs\(/g) ?? []).length >= 3, 'worktreeAddArgs must be defined and used at both worktree-add sites');

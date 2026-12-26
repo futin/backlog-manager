@@ -108,6 +108,16 @@ function ghTimeoutMs() {
   return Number.isInteger(raw) && raw > 0 ? raw : GH_TIMEOUT_MS;
 }
 
+// Every program this tool starts goes through `runBounded`, which refuses to start one without a limit (#913): a git waiting on a lock or a dead disk held
+// `decide`, and the scheduled step with it, for as long as it liked. `BM_SPAWN_TIMEOUT_MS` exists for the tests alone, read per call and ignored unless it is a
+// positive integer.
+const SPAWN_TIMEOUT_MS = 60_000;
+
+function spawnTimeoutMs() {
+  const raw = Number(process.env.BM_SPAWN_TIMEOUT_MS);
+  return Number.isInteger(raw) && raw > 0 ? raw : SPAWN_TIMEOUT_MS;
+}
+
 const MARKER = '[backlog-tick]';
 
 // Twin: `SECTIONS` in skills/backlog/tools/backlog.mjs — the directory under `backlog/` and the id prefix its files carry.
@@ -127,10 +137,29 @@ class UsageError extends Error {}
 
 const shown = (value) => (value === undefined ? 'nothing' : JSON.stringify(value));
 
+// --- child processes -----------------------------------------------------
+
+/** A program that did not finish within its limit. It says nothing about what it was asked, so it is never read as "no": `main` exits 2 on it. */
+class SpawnTimeoutError extends Error {}
+
+// The one place this tool starts a program: `spawnSync`'s own result plus `timedOut`, null or the sentence naming the command and the limit. A timeout THROWS
+// unless the caller says it reads `timedOut` itself, so forgetting is loud.
+export function runBounded(command, args, { timeout, ...options } = {}, { timeoutAsResult = false } = {}) {
+  if (!Number.isInteger(timeout) || timeout <= 0) throw new TypeError(`${command} was started without a time limit`);
+  const result = spawnSync(command, args, { ...options, timeout });
+  if (result.error?.code !== 'ETIMEDOUT') return { ...result, timedOut: null };
+  const limit = timeout % 1000 === 0 ? `${timeout / 1000} s` : `${timeout} ms`;
+  const timedOut = `${[command, ...args].join(' ').slice(0, 200)} did not finish within ${limit}`;
+  if (!timeoutAsResult) throw new SpawnTimeoutError(timedOut);
+  return { ...result, timedOut };
+}
+
 // --- git (read-only) -----------------------------------------------------
 
+// `ok: false` is git's own "no". A git that never answered throws instead: as a "no" it would read as "no ready bug or task" about a backlog nobody read.
+
 function git(root, args) {
-  const r = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const r = runBounded('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: spawnTimeoutMs() });
   return { ok: r.status === 0, stdout: r.stdout ?? '' };
 }
 
@@ -346,18 +375,15 @@ function markerRepo(root) {
 // --- open execute PRs ----------------------------------------------------
 
 // Every open PR whose head starts with `execute/` — hand-run `--finish pr` PRs included, because the cap is about the review pile, not who made it. `null` for
-// every way the count cannot be trusted: no `gh`, a non-zero exit, a `gh` killed at `GH_TIMEOUT_MS` (`r.error` is ETIMEDOUT), output that is not a JSON
+// every way the count cannot be trusted: no `gh`, a non-zero exit, a `gh` killed at `GH_TIMEOUT_MS` (`timedOut`), output that is not a JSON
 // list, or a list that reached the limit and may have been cut. The repo squash-merges, so a branch's merged state cannot be read from git alone, and no
 // count is safer than a wrong one: execute is capped. `GH_PROMPT_DISABLED` makes a `gh` that wants input fail at once instead of waiting on a terminal no
 // one is at.
 function openExecutePrs(root) {
-  const r = spawnSync('gh', ['pr', 'list', '--state', 'open', '--limit', String(GH_PR_LIMIT), '--json', 'headRefName'], {
-    cwd: root,
-    encoding: 'utf8',
-    timeout: ghTimeoutMs(),
-    env: { ...process.env, GH_PROMPT_DISABLED: '1' }
-  });
-  if (r.error || r.status !== 0) return null;
+  const args = ['pr', 'list', '--state', 'open', '--limit', String(GH_PR_LIMIT), '--json', 'headRefName'];
+  const options = { cwd: root, encoding: 'utf8', timeout: ghTimeoutMs(), env: { ...process.env, GH_PROMPT_DISABLED: '1' } };
+  const r = runBounded('gh', args, options, { timeoutAsResult: true });
+  if (r.timedOut || r.error || r.status !== 0) return null;
   let list;
   try {
     list = JSON.parse(r.stdout);

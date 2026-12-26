@@ -3535,6 +3535,39 @@ Three cases, because each covers something the others cannot:
   an entry point nobody has written yet. Comment lines are stripped before matching because `retro.mjs`'s own note quotes the literal `process.exit()` twice
   while being the correct file.
 
+## A skill tool never waits without a limit, and a timeout is never an answer
+
+The skill CLIs are synchronous and an unattended session waits on them, so one child that never exits holds everything above it: the session, the item's claim,
+a run's lease, a tick's lock. Nothing has to be broken for that to happen. A `post-checkout` hook that waits for input, a git-lfs smudge filter on a dead
+network, a repository on a mount that went away: each is a local git call that never returns, and none of them prints anything.
+
+**It was fixed one call at a time, and that did not end.** #586 bounded the API calls, the init pull and the tick's `gh` read; #760 bounded `orchestrate.mjs`'s
+`git worktree add`; #886 then found the same call bare in `jira.mjs`, under a comment saying every other git call there was "local and quick". Local is not
+quick. So #913 bounded all of them and wrote the rule down as something a test can fail on.
+
+**One runner per file, and it refuses to run without a limit.** `runBounded` throws a programming error when `timeout` is missing or not positive, so the
+mistake shows on the first run of the new call and not on the day it hangs. It is copied into each tool rather than shared, because a skill's `tools/` never
+imports another's: pruning one skill must not break the rest. The guard, `test/guards/skill-spawn-bound.test.ts`, reads source, because behaviour cannot catch
+this: a call with no limit passes every test that does not hang that one call.
+
+**A timeout is "no answer", and that is the half that matters more.** Adding `timeout:` alone would have made things worse. When `spawnSync` kills a child it
+returns `status: null`, which is not `0`, and nearly every call site reads "not `0`" as a fact about the repository: no such branch, not a git repository, the
+item is not in this tree, the process is dead. Each of those reads has an action behind it — make the branch, skip the item, park it as absent, clean up — so a
+slow disk would have turned into a wrong answer that something then acted on. Throwing by default makes the safe outcome the one a new call site gets for free.
+A site that has a real failure branch asks for the result instead and handles the timeout before it looks at the status:
+
+- `orchestrate.mjs worktree` parks with "could not check that the item is in the worktree", never with "it is not there";
+- `merge-check` parks when the scan for the tree holding the base timed out, because "no tree holds it" would send it to make a second one;
+- `cleanup` keeps the branch and pages a person when a removal was killed and the directory is still there, and pages nobody when it is gone;
+- `abort` names the tree it could not finish removing, leaves that branch, and goes on to the next item;
+- `jira.mjs worktree` does not read a killed add as "only the hook failed" although the tree looks complete: a hook stopped half way did not run.
+
+**The numbers.** 60 s for a local read sits inside the two-minute default of the Bash call a session runs the tool under, so the person reads the tool's
+sentence and not a kill. 300 s for `git worktree add`, `remove` and `prune` is the number #760 chose: they write or delete a whole checkout and run the
+repository's hooks, and a large healthy one takes minutes. Calls that had a limit before kept it. The signal stays SIGTERM, on which git removes its lock files; the verify
+command and the plugin list keep SIGKILL, which they had chosen for their own reasons. What SIGTERM leaves open is a child that ignores it, which `spawnSync`
+goes on waiting for: accepted, because git is not one, and a SIGKILL would leave its lock files behind for every healthy-but-slow case.
+
 ## This file stays one document (decided 2026-09-12, task-33)
 
 The question task-33 deferred to the end of its pass: now that df008f8 gave **every** `CLAUDE.md` invariant a long-form home here and d7463d2 cut `CLAUDE.md`
@@ -5544,7 +5577,8 @@ but `--ff-only`.
 
 **A failed `git worktree add` is judged by what is in the repo, not by its exit code (#886).** Git makes a `-b` branch before the checkout and keeps it when the
 checkout fails, so a refusal that promised "nothing changed" left a branch that turned the next Start into `<branch> exists — Start again with Continue`; and a
-repo's failing `post-checkout` hook makes the add exit non-zero over a tree that is complete. So a clean tree on the branch is a success with a note, and a
+repo's failing `post-checkout` hook makes the add exit non-zero over a tree that is complete. So a clean tree on the branch is a success with a note — except
+when the add was killed at its limit (#913), where the hook never finished and the tree is named as left behind — and a
 branch with no tree is deleted — only one this call made, and only through `update-ref -d <ref> <commit>`, which refuses if it has moved. Everything else is
 somebody's possible work: nothing is deleted, and the refusal prints the command for a person to run.
 
@@ -5686,7 +5720,8 @@ it settles, and an incomplete answer is never memoised. Its git still goes throu
 The synchronous `fs` reads (`readFileSync`, `readdirSync`, `statSync` in `orchestrator.service.ts`, `scan.util.ts`, `resolve.util.ts`) were not converted.
 During the incident `ls -R` of a backlog took 76 ms while git took 38 s; they were not what stalled anything, and converting them is churn with no failure
 behind it. The grep guard is for spawns only, and scoped to `server/src` — the skills' own CLIs (`skills/**/tools/*.mjs`) legitimately `spawnSync`, because
-nothing there serves requests. The one later exception is `archive()`'s per-file read (#751):
+nothing there serves requests (each call [has a limit](#a-skill-tool-never-waits-without-a-limit-and-a-timeout-is-never-an-answer)). The one later exception is
+`archive()`'s per-file read (#751):
 it reads every run file ever archived, so it is `fs/promises` (`readOneRunAsync`), while `runs()` and its other readers stay synchronous.
 
 The item scan (`scan.util.ts`) was looked at again on 2026-12-17 (#826), after an audit flagged its synchronous `stat` of every item file, and kept. Measured

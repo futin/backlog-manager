@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { classify } from './low-risk.mjs';
+import { SpawnTimeoutError, classify, runBounded } from './low-risk.mjs';
 
 const SCRIPT = fileURLToPath(new URL('./low-risk.mjs', import.meta.url));
 
@@ -252,4 +252,33 @@ test('cli: missing --base is a usage error', () => {
   const r = run(makeRepo(), []);
   assert.equal(r.status, 2);
   assert.ok(r.stderr.includes('usage: low-risk.mjs --base <base>'), r.stderr);
+});
+
+// --- #913: every program this tool starts has a time limit -----------------------------------------------------------------------------------------------
+
+test('the runner refuses a call without a limit, kills a late child by name, and hands back a failure that came in time', () => {
+  assert.throws(() => runBounded('git', ['--version'], { encoding: 'utf8' }), /git was started without a time limit/);
+  assert.throws(() => runBounded('sleep', ['30'], { timeout: 300 }), (e) => e instanceof SpawnTimeoutError && e.message === 'sleep 30 did not finish within 300 ms');
+  const failed = runBounded('sh', ['-c', 'echo said >&2; exit 3'], { encoding: 'utf8', timeout: 20_000 });
+  assert.equal(failed.status, 3);
+  assert.equal(failed.stderr, 'said\n');
+});
+
+/** The environment of a run whose `git` hangs on any call containing `pattern` and hands the rest to the real one, under a 2 s limit. `exec`, so the limit
+ *  kills the sleep itself and no orphan outlives the case. */
+function hangingGit(dir, pattern) {
+  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const bin = fs.mkdtempSync(path.join(dir, 'hanging-git-'));
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"${pattern}"*) exec sleep 30;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  return { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, BM_SPAWN_TIMEOUT_MS: '2000', BM_WORKTREE_TIMEOUT_MS: '2000' };
+}
+
+test('cli: a git that hangs is a lowRisk:false verdict naming the command and the limit', () => {
+  const tree = makeRepo();
+  for (const [pattern, said] of [['fetch origin', 'git: git fetch origin main did not finish within 2 s'], ['merge-base', 'git: git merge-base HEAD origin/main did not finish within 2 s']]) {
+    const r = spawnSync(process.execPath, [SCRIPT, '--base', 'main'], { cwd: tree, encoding: 'utf8', env: hangingGit(work, pattern) });
+    assert.equal(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.deepEqual([out.lowRisk, out.reason], [false, said]);
+  }
 });

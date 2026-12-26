@@ -489,6 +489,20 @@ function fetchTimeoutMs() {
   return Number.isFinite(ms) && ms > 0 ? ms : FETCH_TIMEOUT_MS
 }
 
+// Every other git gets a limit too (#913): 60 s for a local read, five minutes for a `worktree add` or a fast-forward, which write a whole checkout and run the
+// repo's hooks — a `post-checkout` hook that waited for something held the headless Start for as long as it liked. Both names exist for the tests alone, read
+// per call and ignored unless they hold a positive integer.
+const SPAWN_TIMEOUT_MS = 60_000
+const WORKTREE_TIMEOUT_MS = 300_000
+
+function limitFrom(name, fallback) {
+  const raw = Number(process.env[name])
+  return Number.isInteger(raw) && raw > 0 ? raw : fallback
+}
+
+const spawnTimeoutMs = () => limitFrom('BM_SPAWN_TIMEOUT_MS', SPAWN_TIMEOUT_MS)
+const worktreeTimeoutMs = () => limitFrom('BM_WORKTREE_TIMEOUT_MS', WORKTREE_TIMEOUT_MS)
+
 // `ms` as a person reads it: `60 s` for a whole number of seconds, else `300 ms`.
 const duration = (ms) => (ms % 1000 === 0 ? `${ms / 1000} s` : `${ms} ms`)
 
@@ -507,21 +521,41 @@ function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
+/** A git that did not finish within its limit: a refusal like any other (exit 4), and its own class so a caller can add what it leaves behind. */
+class SpawnTimeoutError extends JiraCliError {}
+
+/**
+ * The one place this tool starts a program (#913): `spawnSync`'s own result plus `timedOut`, null or the sentence naming the command and the limit. A call with
+ * no positive `timeout` is a programming error and throws before anything starts. A timeout THROWS unless the caller says it reads `timedOut` itself: it is "no
+ * answer", and nearly every caller here turns a failed git into one — "no branch X locally or on origin", "is not a git repository".
+ */
+export function runBounded(command, args, { timeout, ...options } = {}, { timeoutAsResult = false } = {}) {
+  if (!Number.isInteger(timeout) || timeout <= 0) throw new TypeError(`${command} was started without a time limit`)
+  const result = spawnSync(command, args, { ...options, timeout })
+  if (result.error?.code !== 'ETIMEDOUT') return { ...result, timedOut: null }
+  const timedOut = `${[command, ...args].join(' ').slice(0, 300)} did not finish within ${duration(timeout)}`
+  if (!timeoutAsResult) throw new SpawnTimeoutError(timedOut, 4)
+  return { ...result, timedOut }
+}
+
 // Every git this command runs, against one directory. `spawnSync` is right here (a CLI, not the server's request path). `GIT_TERMINAL_PROMPT=0`: the
 // session that runs this has no terminal, so a fetch that wants a password must fail — and become the `fetch failed:` note — rather than hang the session.
 function git(dir, ...args) {
   return gitWith({}, dir, ...args)
 }
 
-// `git` with a bound and extra environment — the fetch's (`timeout` kills it with SIGTERM, which reads as `error.code` `ETIMEDOUT`). Every other git call
-// here is local and quick, so only the fetch carries one.
-function gitWith({ timeout, env = {} }, dir, ...args) {
-  const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env } })
-  return { ok: !r.error && r.status === 0, stdout: (r.stdout ?? '').replace(/\n$/, ''), stderr: r.stderr ?? '', status: r.status, error: r.error }
+// `git` with its own limit, extra environment, or a timeout handed back as a result — what the fetch and the two calls that write a checkout ask for. "Local"
+// is not "quick": a hook, a smudge filter or a dead disk stalls a local git as well as a network does, so a call that names no limit gets the 60 s one.
+function gitWith({ timeout = spawnTimeoutMs(), env = {}, timeoutAsResult = false }, dir, ...args) {
+  const options = { encoding: 'utf8', timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env } }
+  const r = runBounded('git', ['-C', dir, ...args], options, { timeoutAsResult })
+  const stdout = (r.stdout ?? '').replace(/\n$/, '')
+  return { ok: !r.error && r.status === 0, stdout, stderr: r.stderr ?? '', status: r.status, error: r.error, timedOut: r.timedOut }
 }
 
 // The one line of git's stderr worth quoting: its `fatal:` or `error:` line — git prints progress ("Preparing worktree …") before a refusal — else its last.
 function gitSaid(r) {
+  if (r.timedOut) return r.timedOut
   if (r.error) return r.error.message
   const lines = r.stderr.split('\n').filter((l) => l.trim() !== '')
   return lines.find((l) => l.startsWith('fatal:') || l.startsWith('error:')) ?? lines[lines.length - 1] ?? `git exited ${r.status}`
@@ -627,7 +661,8 @@ const shellQuoted = (value) => `'${value.replaceAll("'", `'\\''`)}'`
  * and keeps it when the checkout fails, and it returns the `post-checkout` hook's exit code over a tree that is complete. So the answer is read off the
  * repo, never off the exit code. `made` is the commit the branch this call asked git to make was cut from, `null` when the branch was there already.
  *
- *   - the target is a worktree on the branch, and clean → only the hook failed, and a hook cannot undo a checkout: returns the note, and the run goes on;
+ *   - the target is a worktree on the branch, and clean → only the hook failed, and a hook cannot undo a checkout: returns the note, and the run goes on —
+ *     unless the add was killed at its limit (#913): a hook that never answered did not fail, it was stopped half way, so that tree is named as left behind;
  *   - no tree, and this call made the branch → the branch is deleted, only while it still points at `made`, and git's own sentence is the refusal;
  *   - anything else → nothing is deleted, and the refusal names what was left and the command that clears it.
  */
@@ -645,7 +680,7 @@ function settleFailedAdd(repo, target, branch, made, added) {
   const trees = listWorktrees(repo)
   const at = trees.find((t) => samePath(t.path, target))
   const onDisk = lexists(target)
-  if (at?.branch === branch && onDisk) {
+  if (at?.branch === branch && onDisk && !added.timedOut) {
     const status = git(target, 'status', '--porcelain')
     if (status.ok && status.stdout.trim() === '') {
       // Without git's own progress line, so a hook that printed nothing reads as its exit code and not as "Preparing worktree".
@@ -691,13 +726,13 @@ function cutOrEnter({ key, repo, mode, branch, base }) {
   // failure — no `origin`, no network, a refused login — is a note, and the run goes on with the refs as of the last fetch.
   // Each attempt is bounded by `fetchTimeoutMs()` and runs ssh non-interactively (`fetchEnv`), so a fetch that would wait forever is a failure like the rest.
   const timeout = fetchTimeoutMs()
-  const fetchOnce = () => gitWith({ timeout, env: fetchEnv(repo) }, repo, 'fetch', 'origin')
+  const fetchOnce = () => gitWith({ timeout, env: fetchEnv(repo), timeoutAsResult: true }, repo, 'fetch', 'origin')
   let fetched = fetchOnce()
   if (!fetched.ok && isLockFailure(fetched.stderr)) {
     sleepSync(fetchRetryMs())
     fetched = fetchOnce()
   }
-  const why = fetched.error?.code === 'ETIMEDOUT' ? `git fetch timed out after ${duration(timeout)}` : gitSaid(fetched)
+  const why = fetched.timedOut ? `git fetch timed out after ${duration(timeout)}` : gitSaid(fetched)
   if (!fetched.ok) notes.push(`fetch failed: ${why} — using refs as of last fetch`)
 
   // 4. The re-checks. Full ref names throughout, so a tag or a file that shares the branch's name cannot answer for it.
@@ -780,11 +815,30 @@ function cutOrEnter({ key, repo, mode, branch, base }) {
     // A ref that does not resolve is `null` too, so nothing is ever deleted on a guess; git refuses that add before it makes a branch.
     const source = `${created === 'new' ? start : remoteRef}^{commit}`
     const from = created === 'attached' ? null : git(repo, 'rev-parse', '--verify', '--quiet', source).stdout.trim() || null
-    const added = git(repo, ...add)
-    if (!added.ok) notes.push(settleFailedAdd(repo, target, branch, from, added))
+    const added = gitWith({ timeout: worktreeTimeoutMs(), timeoutAsResult: true }, repo, ...add)
+    if (!added.ok) {
+      try {
+        notes.push(settleFailedAdd(repo, target, branch, from, added))
+      } catch (e) {
+        // A second git that never answered: what the add left could not be read, so both are named to be looked at and no command is offered for either.
+        if (!(e instanceof SpawnTimeoutError)) throw e
+        throw stop(`${gitSaid(added)}, and then ${e.message} — left behind: possibly the worktree path ${target} and the branch ${branch}`)
+      }
+    }
     tree = target
   }
 
+  try {
+    return finishTree({ repo, mode, branch, remoteRef, hasRef, aheadBehind, tree, created, notes })
+  } catch (e) {
+    // The tree is there by now, so a git that never answered may not leave as a bare refusal: exit 4 promises "nothing changed, or `left behind:`".
+    if (!(e instanceof SpawnTimeoutError) || created === 'entered') throw e
+    throw stop(`${e.message} — left behind: the worktree path ${tree} and the branch ${branch}`)
+  }
+}
+
+/** Steps 7–10 of `cutOrEnter`, for a tree that exists: fast-forward it, give it its conveniences, check its branch and print the answer. */
+function finishTree({ repo, mode, branch, remoteRef, hasRef, aheadBehind, tree, created, notes }) {
   // 7. Fast-forward a continued branch that is strictly behind origin — only ever `--ff-only`, and only in a clean tree, since the person's uncommitted
   // work is not this tool's to carry across. Divergence was refused in step 4, before any tree existed.
   if (mode === 'continue' && hasRef(remoteRef)) {
@@ -794,7 +848,7 @@ function cutOrEnter({ key, repo, mode, branch, base }) {
       if (!status.ok || status.stdout.trim() !== '') {
         notes.push(`behind origin by ${behind}, not fast-forwarded: ${status.ok ? 'uncommitted changes' : gitSaid(status)}`)
       } else {
-        const merged = git(tree, 'merge', '--ff-only', '--quiet', remoteRef)
+        const merged = gitWith({ timeout: worktreeTimeoutMs() }, tree, 'merge', '--ff-only', '--quiet', remoteRef)
         const plural = behind === 1 ? '' : 's'
         notes.push(merged.ok ? `fast-forwarded ${behind} commit${plural}` : `behind origin by ${behind}, not fast-forwarded: ${gitSaid(merged)}`)
       }

@@ -40,7 +40,7 @@ import { fileURLToPath } from 'node:url';
 // skills/backlog/tools/) asserts the two files are identical and runs every case against both.
 // `extractSection` comes from there too (#705): the gate and the plan hash read sections through one function, so a fix to it cannot reach one and miss the
 // other.
-import { extractSection, planSection, planHash, planDrift, parseGroomedAtFooter, driftLine } from './drift-lib.mjs';
+import { SpawnTimeoutError, extractSection, planSection, planHash, planDrift, parseGroomedAtFooter, driftLine } from './drift-lib.mjs';
 // The PR origin stamp: this tools dir's own byte-identical copy of skills/backlog/tools/origin-stamp.mjs (a skill never imports another skill's tools).
 import { originStamp } from './origin-stamp.mjs';
 
@@ -66,6 +66,46 @@ export class OrchestrateError extends Error {
     this.name = 'OrchestrateError';
     this.code = code;
   }
+}
+
+// --- child processes ------------------------------------------------------
+// Every program this file starts goes through `runBounded`, and every one has a limit (#913). Before it, only the network calls and the worktree adds had one:
+// a `git` waiting on a lock, a filter driver or a dead network mount held this synchronous process, and the run's lease with it, forever. The one exception is
+// `runVerifyCommand`, whose command is a shell string with an hour's limit of its own; `test/guards/skill-spawn-bound.test.ts` names it, and fails on the next
+// child started anywhere else.
+//
+// 60 s for a read of git or the process table, which takes milliseconds when it works at all: the limit says "stuck", never "slow". 300 s for a worktree
+// add or remove, which writes or deletes a whole checkout and may run a hook or fetch LFS objects. The env names exist for the suites, as
+// `BM_VERIFY_TIMEOUT_MS` does: no test may wait a real minute.
+const SPAWN_TIMEOUT_MS = 60_000;
+const WORKTREE_TIMEOUT_MS = 300_000;
+
+function limitFrom(name, fallback) {
+  const raw = Number(process.env[name]);
+  return Number.isInteger(raw) && raw > 0 ? raw : fallback;
+}
+
+const spawnTimeoutMs = () => limitFrom('BM_SPAWN_TIMEOUT_MS', SPAWN_TIMEOUT_MS);
+const worktreeTimeoutMs = () => limitFrom('BM_WORKTREE_TIMEOUT_MS', WORKTREE_TIMEOUT_MS);
+
+// `60 s` for a whole number of seconds, else `300 ms`, so a sentence never rounds the limit it reports.
+const formatLimit = (ms) => (ms % 1000 === 0 ? `${ms / 1000} s` : `${ms} ms`);
+
+/**
+ * `spawnSync` with a limit it cannot be called without. A child that finished, whatever its exit status, comes back as `spawnSync`'s own result with
+ * `timedOut: null`. One that hit the limit THROWS, because its `status` is `null` and every `status !== 0` branch in this file would read that as an answer:
+ * "no such branch", "not in the worktree". A call site that has a real branch for a failure asks for the result with `timeoutAsResult` instead, and gets the
+ * sentence in `timedOut` — so it handles the timeout by name rather than by accident. Exported for its unit case.
+ *
+ * The kill is SIGTERM, on which git removes its lock files; `readPluginInventory` passes SIGKILL.
+ */
+export function runBounded(command, args, { timeout, ...options } = {}, { timeoutAsResult = false } = {}) {
+  if (!Number.isInteger(timeout) || timeout <= 0) throw new TypeError(`${command} was started without a time limit`);
+  const result = spawnSync(command, args, { ...options, timeout });
+  if (result.error?.code !== 'ETIMEDOUT') return { ...result, timedOut: null };
+  const timedOut = `${[command, ...args].join(' ').slice(0, 200)} did not finish within ${formatLimit(timeout)}`;
+  if (!timeoutAsResult) throw new OrchestrateError(timedOut, 1);
+  return { ...result, timedOut };
 }
 
 // --- the API, for a tracker project (task-47) ------------------------------
@@ -138,12 +178,14 @@ const API_CALL_SPAWN_TIMEOUT_MS = API_CALL_TIMEOUT_MS + 5_000;
 // — and argv has a length ceiling (`E2BIG`) that a long item would cross
 // silently at the worst moment.
 function apiCall(method, requestPath, body) {
-  const res = spawnSync(process.execPath, [API_CALL, method, requestPath, body === undefined ? undefined : '-'].filter((a) => a !== undefined), {
+  const argv = [API_CALL, method, requestPath, body === undefined ? undefined : '-'].filter((a) => a !== undefined);
+  const options = {
     encoding: 'utf8',
     input: body === undefined ? undefined : JSON.stringify(body),
     maxBuffer: GIT_BLOB_MAX_BUFFER,
     timeout: API_CALL_SPAWN_TIMEOUT_MS
-  });
+  };
+  const res = runBounded(process.execPath, argv, options, { timeoutAsResult: true });
 
   if (res.status === HELPER_EXIT_NO_API) {
     throw new OrchestrateError((res.stderr || '').trim() || 'the backlog-manager API is not running', EXIT_API_DOWN);
@@ -151,7 +193,7 @@ function apiCall(method, requestPath, body) {
   // An API that did not answer in time is a refusal the command cannot absorb, not the stack being down: something is listening, and a write may have
   // landed, so the reaction is the one `9` already asks for — a park and a re-read — never `8`'s "start the stack". The helper's timeout and this spawn's
   // backstop read the same.
-  if (res.status === HELPER_EXIT_TIMEOUT || res.error?.code === 'ETIMEDOUT') {
+  if (res.status === HELPER_EXIT_TIMEOUT || res.timedOut !== null) {
     const said = (res.stderr || '').trim();
     const stalled = new OrchestrateError(
       said || `the backlog-manager API did not answer ${method} ${requestPath} within ${API_CALL_SPAWN_TIMEOUT_MS / 1000} s — a write may have landed; re-read before retrying`,
@@ -1878,7 +1920,7 @@ const GIT_BLOB_MAX_BUFFER = 16 * 1024 * 1024;
 // index or the working tree, which is what keeps `plan`'s "writes nothing"
 // guarantee true now that it covers git state too.
 function blobReaderAt(projectRoot, base) {
-  const top = spawnSync('git', ['-C', projectRoot, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' });
+  const top = runBounded('git', ['-C', projectRoot, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   if (top.status !== 0) return null;
   let toplevel;
   let root;
@@ -1889,10 +1931,10 @@ function blobReaderAt(projectRoot, base) {
     return null;
   }
   if (toplevel !== root) return null;
-  const resolved = spawnSync('git', ['-C', projectRoot, 'rev-parse', '--verify', '--quiet', `${base}^{commit}`], { encoding: 'utf8' });
+  const resolved = runBounded('git', ['-C', projectRoot, 'rev-parse', '--verify', '--quiet', `${base}^{commit}`], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   if (resolved.status !== 0) return null;
   return (relPath) => {
-    const shown = spawnSync('git', ['-C', projectRoot, 'show', `${base}:${relPath}`], { encoding: 'utf8', maxBuffer: GIT_BLOB_MAX_BUFFER });
+    const shown = runBounded('git', ['-C', projectRoot, 'show', `${base}:${relPath}`], { encoding: 'utf8', maxBuffer: GIT_BLOB_MAX_BUFFER, timeout: spawnTimeoutMs() });
     return shown.status === 0 ? shown.stdout : null;
   };
 }
@@ -3149,10 +3191,12 @@ function itemHasPhaseMarker(absPath) {
 // MAIN tree, always — see resolveProjectRoot's own comment on why every
 // command in this file runs from there): a linked worktree's branch is a
 // branch in the SAME repository, visible from the main tree regardless of
-// whether the worktree directory itself still exists on disk.
+// whether the worktree directory itself still exists on disk. A read that hit its
+// limit throws (`runBounded`): "not found" is what sends a caller on to create the
+// branch, or to report that there is nothing to merge.
 function branchExists(projectRoot, branch) {
   if (!branch) return false;
-  return spawnSync('git', ['-C', projectRoot, 'show-ref', '--verify', '--quiet', `refs/heads/${branch}`]).status === 0;
+  return runBounded('git', ['-C', projectRoot, 'show-ref', '--verify', '--quiet', `refs/heads/${branch}`], { timeout: spawnTimeoutMs() }).status === 0;
 }
 
 // task-44: the checks a run-scoped base must pass, in this order, before
@@ -3216,7 +3260,7 @@ function assertUsableBase(projectRoot, base) {
       1
     );
   }
-  if (spawnSync('git', ['check-ref-format', '--branch', base]).status !== 0) {
+  if (runBounded('git', ['check-ref-format', '--branch', base], { timeout: spawnTimeoutMs() }).status !== 0) {
     throw new OrchestrateError(`--base must be an existing local branch: ${JSON.stringify(base)} is not a valid branch name`, 1);
   }
   if (!branchExists(projectRoot, base) && !isUnbornHead(projectRoot, base)) {
@@ -3252,7 +3296,7 @@ function assertUsableBase(projectRoot, base) {
 // would trade a clear late failure for a confusing early one in the one case
 // where the base is not the user's choice at all.
 function isUnbornHead(projectRoot, base) {
-  const head = spawnSync('git', ['-C', projectRoot, 'symbolic-ref', '--quiet', 'HEAD'], { encoding: 'utf8' });
+  const head = runBounded('git', ['-C', projectRoot, 'symbolic-ref', '--quiet', 'HEAD'], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   return head.status === 0 && head.stdout.trim() === `refs/heads/${base}`;
 }
 
@@ -3271,9 +3315,10 @@ function isUnbornHead(projectRoot, base) {
 // `null` covers the two states §9 enumerates as outcomes 2 and 3 — no tree
 // holds the base, and a tree holds it but is mid-rebase and reports
 // `detached`. Neither is distinguishable here and neither needs to be: both
-// mean "there is nothing checked out on this branch to fast-forward".
+// mean "there is nothing checked out on this branch to fast-forward". A scan that
+// hit its limit is neither of them, and throws.
 function treeHoldingBranch(projectRoot, branch) {
-  const listed = spawnSync('git', ['-C', projectRoot, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' });
+  const listed = runBounded('git', ['-C', projectRoot, 'worktree', 'list', '--porcelain'], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   if (listed.status !== 0) return null;
   let current = null;
   for (const line of listed.stdout.split('\n')) {
@@ -3319,12 +3364,12 @@ function treeHoldingBranch(projectRoot, branch) {
  * tracking information that has nothing to do with what went wrong.
  */
 function pullBaseAtInit(projectRoot, base) {
-  if (spawnSync('git', ['-C', projectRoot, 'remote', 'get-url', 'origin'], { encoding: 'utf8' }).status !== 0) return;
+  if (runBounded('git', ['-C', projectRoot, 'remote', 'get-url', 'origin'], { encoding: 'utf8', timeout: spawnTimeoutMs() }).status !== 0) return;
   const tree = treeHoldingBranch(projectRoot, base);
   if (tree === null) return;
 
   const { args, options } = pullBaseArgs(tree, base);
-  const failure = pullFailure(tree, base, spawnSync('git', args, options));
+  const failure = pullFailure(tree, base, runBounded('git', args, options, { timeoutAsResult: true }));
   if (failure !== null) throw failure;
 }
 
@@ -3346,8 +3391,7 @@ export function pullBaseArgs(tree, base) {
 
 // The checkout's bound (#760). `git worktree add` runs the repo's `post-checkout` hook and any smudge filter — git-lfs fetching objects over the network — so
 // a hung hook, a dead LFS remote or a credential prompt used to block this synchronous driver forever while it held the run's lease. A checkout can
-// legitimately pull LFS objects for minutes, so the bound is five times the pull's: the goal is "not forever", not "fast".
-const WORKTREE_ADD_TIMEOUT_MS = 300_000;
+// legitimately pull LFS objects for minutes, so the bound is five times the pull's: the goal is "not forever", not "fast". It is `worktreeTimeoutMs()`.
 
 /**
  * A `git worktree add` as `spawnSync` arguments — the same split `pullBaseArgs` makes, so a unit case can pin the bound and the prompt switch without a hook
@@ -3357,7 +3401,7 @@ const WORKTREE_ADD_TIMEOUT_MS = 300_000;
 export function worktreeAddArgs(root, addArgs) {
   return {
     args: ['-C', root, ...addArgs],
-    options: { encoding: 'utf8', timeout: WORKTREE_ADD_TIMEOUT_MS, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }
+    options: { encoding: 'utf8', timeout: worktreeTimeoutMs(), env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }
   };
 }
 
@@ -3469,7 +3513,7 @@ function mintRunBranch(projectRoot, target) {
   const date = localDate();
   const names = [];
 
-  const local = spawnSync('git', ['-C', projectRoot, 'for-each-ref', '--format=%(refname)', 'refs/heads/backlog/'], { encoding: 'utf8' });
+  const local = runBounded('git', ['-C', projectRoot, 'for-each-ref', '--format=%(refname)', 'refs/heads/backlog/'], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   if (local.status !== 0) {
     throw new OrchestrateError(
       `git for-each-ref failed in ${projectRoot} while minting the run branch. Nothing was written. git said: ${(local.stderr || '').trim()}`,
@@ -3481,21 +3525,21 @@ function mintRunBranch(projectRoot, target) {
   }
 
   const { args, options } = runBranchLsRemote(projectRoot, date);
-  const remote = spawnSync('git', args, options);
+  const remote = runBounded('git', args, options, { timeoutAsResult: true });
   if (remote.status === 0) {
     for (const line of remote.stdout.split('\n')) {
       const ref = line.split('\t')[1];
       if (ref !== undefined && ref.startsWith('refs/heads/')) names.push(ref.slice('refs/heads/'.length));
     }
   } else {
-    const why = remote.error?.code === 'ETIMEDOUT' ? `timed out after ${LS_REMOTE_TIMEOUT_MS} ms` : `exit ${remote.status ?? remote.signal}`;
+    const why = remote.timedOut !== null ? `timed out after ${LS_REMOTE_TIMEOUT_MS} ms` : `exit ${remote.status ?? remote.signal}`;
     console.error(
       `warning: git ls-remote origin failed (${why}) — minting the run branch from local refs only, so a run another machine started today may hold the same name`
     );
   }
 
   const name = nextRunBranchName(date, names);
-  const created = spawnSync('git', ['-C', projectRoot, 'branch', '--no-track', name, `refs/heads/${target}`], { encoding: 'utf8' });
+  const created = runBounded('git', ['-C', projectRoot, 'branch', '--no-track', name, `refs/heads/${target}`], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   if (created.status !== 0) {
     throw new OrchestrateError(
       `could not create the run branch ${name} at ${target} in ${projectRoot}. Nothing was written. git said: ${(created.stderr || created.stdout || '').trim()}`,
@@ -4551,6 +4595,7 @@ const MERGE_CHECK_USAGE = 'usage: orchestrate.mjs merge-check <itemId> [--park-o
 // branches. Two failures, one answer: `symbolic-ref` printing another ref, and `symbolic-ref` EXITING NON-ZERO with
 // nothing printed (a detached HEAD — mid-rebase, mid-bisect, a tag). The exit status is read, never just the output: an
 // empty string compared against `refs/heads/<base>` reads as a mismatch you handled rather than a command that failed.
+// A `symbolic-ref` that never answered is a third thing and says so: "a detached HEAD" would send a person to a tree that may be fine.
 //
 // Returns `null` when the tree is on the base, else the park verdict with the §9 template filled. The template has no
 // wording of its own for a detached HEAD; `<ref>` is filled as "a detached HEAD", which is the defined fill.
@@ -4559,7 +4604,8 @@ const MERGE_CHECK_USAGE = 'usage: orchestrate.mjs merge-check <itemId> [--park-o
 // refs/heads/<base>`, so a detached or switched tree is never chosen, and the command creates `_base-<base>` instead.
 // What this guards now is the window inside one process, so it is tested directly on a prepared tree.
 export function baseTreePrecondition(tree, base, itemId) {
-  const head = spawnSync('git', ['-C', tree, 'symbolic-ref', 'HEAD'], { encoding: 'utf8' });
+  const head = runBounded('git', ['-C', tree, 'symbolic-ref', 'HEAD'], { encoding: 'utf8', timeout: spawnTimeoutMs() }, { timeoutAsResult: true });
+  if (head.timedOut !== null) return { verdict: 'park', detail: `${head.timedOut} — branch backlog/${itemId} kept for a manual merge` };
   const printed = head.status === 0 ? head.stdout.trim() : null;
   if (printed === `refs/heads/${base}`) return null;
   const ref = printed === null || printed === '' ? 'a detached HEAD' : printed;
@@ -4570,7 +4616,9 @@ export function baseTreePrecondition(tree, base, itemId) {
 // rename reports BOTH names: the merge touches the old path as well as the new one, and a probe that saw only the new
 // name would read clean over a staged `git mv`.
 function changedPaths(tree, args) {
-  const out = spawnSync('git', ['-C', tree, 'diff', '--name-only', '--no-renames', '-z', ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const options = { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: spawnTimeoutMs() };
+  const out = runBounded('git', ['-C', tree, 'diff', '--name-only', '--no-renames', '-z', ...args], options, { timeoutAsResult: true });
+  if (out.timedOut !== null) return { error: out.timedOut };
   if (out.status !== 0) return { error: (out.stderr || '').trim().split('\n')[0] || `git diff exited ${out.status}` };
   return { paths: out.stdout.split('\0').filter((p) => p !== '') };
 }
@@ -4621,7 +4669,15 @@ function cmdMergeCheck(argv) {
     return 0;
   };
 
-  let tree = treeHoldingBranch(root, base);
+  let tree;
+  try {
+    tree = treeHoldingBranch(root, base);
+  } catch (e) {
+    // The scan hit its limit. Not outcome 2: "no tree holds the base" would go on to create one, over a tree that may well hold it. Parked rather than
+    // thrown, because the item is already staged `merging` and an error here would leave it there.
+    if (!(e instanceof OrchestrateError)) throw e;
+    return park(`${e.message} — branch ${branch} kept for a manual merge`, null, false);
+  }
   let created;
   if (tree !== null) {
     // Outcome 1 — a tree already holds the base. A worktree the person made is theirs, so `created` is only ever
@@ -4642,12 +4698,12 @@ function cmdMergeCheck(argv) {
       );
     }
     const { args: addArgv, options: addOptions } = worktreeAddArgs(root, ['worktree', 'add', target, base]);
-    const added = spawnSync('git', addArgv, addOptions);
+    const added = runBounded('git', addArgv, addOptions, { timeoutAsResult: true });
     if (worktreeAddTimedOut(added)) {
       // Killed by the bound, not refused by git: a hook, a smudge filter or a prompt stalled. Nothing is deleted — a run never removes a tree whose state
       // it cannot prove — so the park names the target for a person to inspect, the same shape as the outcome-2/3 parks around it.
       return park(
-        `git worktree add for ${base} did not finish within ${WORKTREE_ADD_TIMEOUT_MS / 1000} s — a post-checkout hook, a smudge filter (git-lfs) or a ` +
+        `git worktree add for ${base} did not finish within ${formatLimit(worktreeTimeoutMs())} — a post-checkout hook, a smudge filter (git-lfs) or a ` +
           `credential prompt is stalled; ${target} may hold a partial checkout — inspect it and remove it with \`git worktree remove --force\`. ` +
           `Branch ${branch} kept for a manual merge`,
         null,
@@ -4766,7 +4822,7 @@ function probeLeftover(root, itemId, base) {
   } catch {
     // the project root is always resolvable here; the plain spelling stands
   }
-  const listed = spawnSync('git', ['-C', root, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' });
+  const listed = runBounded('git', ['-C', root, 'worktree', 'list', '--porcelain'], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   if (listed.status !== 0) {
     throw new OrchestrateError(`could not list the worktrees of ${root} (git: ${(listed.stderr || '').trim().split('\n')[0] || `exit ${listed.status}`})`, 1);
   }
@@ -4862,11 +4918,11 @@ function cmdWorktree(argv) {
   const created = probe.verdict === 'none' ? 'new' : 'reattached';
   const addArgs = created === 'new' ? ['worktree', 'add', target, '-b', branch, base] : ['worktree', 'add', target, branch];
   const { args: addArgv, options: addOptions } = worktreeAddArgs(root, addArgs);
-  const added = spawnSync('git', addArgv, addOptions);
+  const added = runBounded('git', addArgv, addOptions, { timeoutAsResult: true });
   if (worktreeAddTimedOut(added)) {
     // Nothing is deleted automatically: the server and the run never remove a tree whose state they cannot prove.
     throw new OrchestrateError(
-      `worktree ${itemId}: git worktree add did not finish within ${WORKTREE_ADD_TIMEOUT_MS / 1000} s — a post-checkout hook, a smudge filter (git-lfs) ` +
+      `worktree ${itemId}: git worktree add did not finish within ${formatLimit(worktreeTimeoutMs())} — a post-checkout hook, a smudge filter (git-lfs) ` +
         `or a credential prompt is stalled. Nothing was recorded; ${target} may hold a partial checkout — inspect it, remove it with ` +
         '`git worktree remove --force`, then re-run.',
       1
@@ -4884,10 +4940,14 @@ function cmdWorktree(argv) {
   // no lifecycle move on it. Asked from INSIDE the worktree, so `backlog.mjs`'s own `.git`-ancestor walk resolves to it.
   // A tracker item is an issue, not a file, and no tree holds one for a session to find, so the probe is skipped there.
   if (projectSource(run.project) !== 'github') {
-    const shown = spawnSync('node', [BACKLOG_CLI, 'show', itemId], { cwd: target, encoding: 'utf8' });
+    const shown = runBounded('node', [BACKLOG_CLI, 'show', itemId], { cwd: target, encoding: 'utf8', timeout: spawnTimeoutMs() }, { timeoutAsResult: true });
     if (shown.status !== 0) {
       // Worktree and branch are kept, as every park path keeps them: nothing is deleted, pruned or forced.
-      const detail = `${itemId} is not present in the worktree checked out from ${base} — commit backlog/ on ${base}, then re-run`;
+      // A `show` that never answered said nothing about the item, so its park names the check that stalled and not a commit nobody forgot.
+      const detail =
+        shown.timedOut !== null
+          ? `could not check that ${itemId} is in the worktree ${target}: backlog.mjs show did not finish within ${formatLimit(spawnTimeoutMs())} — find what stalled it, then re-run`
+          : `${itemId} is not present in the worktree checked out from ${base} — commit backlog/ on ${base}, then re-run`;
       cmdAttention([itemId, '--kind', 'parked', '--detail', detail], () => {});
       cmdStage([itemId, 'parked'], () => {});
       console.log(JSON.stringify({ verdict: 'park', worktree: target, branch, created, detail }));
@@ -4897,10 +4957,10 @@ function cmdWorktree(argv) {
 
   // Keep the new directory, and anything the run later puts in a worktree to make verification possible, out of everybody's
   // `git status`. Resolved against the project root: `--git-common-dir` prints a path relative to the cwd.
-  const common = spawnSync('git', ['-C', root, 'rev-parse', '--git-common-dir'], { encoding: 'utf8' });
+  const common = runBounded('git', ['-C', root, 'rev-parse', '--git-common-dir'], { encoding: 'utf8', timeout: spawnTimeoutMs() }, { timeoutAsResult: true });
   if (common.status !== 0) {
     throw new OrchestrateError(
-      `worktree ${itemId}: the worktree exists at ${target}, but git could not name its common directory (${(common.stderr || '').trim()})`,
+      `worktree ${itemId}: the worktree exists at ${target}, but git could not name its common directory (${common.timedOut ?? (common.stderr || '').trim()})`,
       1
     );
   }
@@ -4962,7 +5022,7 @@ export function finishFailedDelete(target) {
 // real evidence of a missing merge, and from anywhere else evidence only of a misaimed command, so the answer is reported and the
 // body's one-line reading decides what it means. `--format` so a `*`/`+` marker never has to be stripped off a line.
 function branchMergedInto(tree, base, branch) {
-  const listed = spawnSync('git', ['-C', tree, 'branch', '--merged', base, '--format=%(refname:short)'], { encoding: 'utf8' });
+  const listed = runBounded('git', ['-C', tree, 'branch', '--merged', base, '--format=%(refname:short)'], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   return listed.status === 0 && listed.stdout.split('\n').some((line) => line.trim() === branch);
 }
 
@@ -5010,8 +5070,9 @@ function cmdCleanup(argv) {
   // Plain `worktree remove`, run from the project root: worktree administration is repo-wide, so the root is correct for it and
   // the only command here that may stay there. NEVER `--force` — the one state it would work in, a tree holding something never
   // committed, is the one state it must never be used in.
-  const removed = spawnSync('git', ['-C', root, 'worktree', 'remove', target], { encoding: 'utf8' });
-  const kind = classifyWorktreeRemove({ status: removed.status, stderr: removed.stderr });
+  const removeOptions = { encoding: 'utf8', timeout: worktreeTimeoutMs() };
+  const removed = runBounded('git', ['-C', root, 'worktree', 'remove', target], removeOptions, { timeoutAsResult: true });
+  const kind = removed.timedOut !== null ? 'timed-out' : classifyWorktreeRemove({ status: removed.status, stderr: removed.stderr });
   const said = (removed.stderr || '').split('\n').find((l) => l.trim() !== '') ?? `git worktree remove exited ${removed.status}`;
   // Asked again, so a second call over a finished cleanup is a no-op rather than a failure.
   const alreadyGone = kind === 'other' && /is not a working tree/.test(removed.stderr || '') && !fs.existsSync(target);
@@ -5038,6 +5099,17 @@ function cmdCleanup(argv) {
       result.removed = 'failed';
       park(`${word}; worktree ${target} would not remove — git could not finish deleting it and neither could rm (${finished.error})`);
     }
+  } else if (kind === 'timed-out') {
+    // git was killed at the limit, somewhere between its clean check and the last file. It printed neither message, so nothing licenses `finishFailedDelete`:
+    // the clean check may never have passed. What is left on disk is the only fact, and it decides who hears about it — a directory that is gone needs nobody.
+    result.gitError = removed.timedOut;
+    if (fs.existsSync(target)) {
+      result.removed = 'failed';
+      removeSettled = false;
+      park(`${word}; worktree ${target} would not remove — ${removed.timedOut}`);
+    } else {
+      result.removed = 'deleted';
+    }
   } else {
     // Not a failure this tool has a response for. Nothing is deleted on a hunch, and the worktree may still be registered, so
     // the branch is left alone too.
@@ -5051,18 +5123,25 @@ function cmdCleanup(argv) {
   // worktree is still registered (leftovers), because git refuses to delete a branch a worktree has checked out.
   result.branchDeleted = false;
   if (merged && removeSettled) {
-    if (!branchExists(root, branch)) {
-      result.branchDeleted = true;
-    } else {
-      const deleted = spawnSync('git', ['-C', baseTree, 'branch', '-d', branch], { encoding: 'utf8' });
-      if (deleted.status === 0) {
+    try {
+      if (!branchExists(root, branch)) {
         result.branchDeleted = true;
       } else {
-        // A refusal carries information only about the tree it ran in, and this one ran in the base tree: `--merged` settles
-        // whether the merge is real. git's own text rides beside it, never in a string the body puts on a command line.
-        result.branchMergedIntoBase = branchMergedInto(baseTree, base, branch);
-        result.branchError = (deleted.stderr || '').split('\n').find((l) => l.trim() !== '') ?? `git branch -d exited ${deleted.status}`;
+        const deleted = runBounded('git', ['-C', baseTree, 'branch', '-d', branch], { encoding: 'utf8', timeout: spawnTimeoutMs() });
+        if (deleted.status === 0) {
+          result.branchDeleted = true;
+        } else {
+          // A refusal carries information only about the tree it ran in, and this one ran in the base tree: `--merged` settles
+          // whether the merge is real. git's own text rides beside it, never in a string the body puts on a command line.
+          result.branchError = (deleted.stderr || '').split('\n').find((l) => l.trim() !== '') ?? `git branch -d exited ${deleted.status}`;
+          result.branchMergedIntoBase = branchMergedInto(baseTree, base, branch);
+        }
       }
+    } catch (e) {
+      // One of the three git calls hit its limit. The merge stands and the worktree is already dealt with, so the command still reports; and with no
+      // refusal to read, `branchMergedIntoBase` stays absent — `false` there means a merge that is not real, and stops the run.
+      if (!(e instanceof OrchestrateError)) throw e;
+      result.branchError = result.branchError === undefined ? e.message : `${result.branchError}; ${e.message}`;
     }
   }
 
@@ -5336,15 +5415,25 @@ const FINISH_STATUSES = ['done', 'aborted', 'failed', 'paused'];
  * same posture as the tracker publishes around it: the journal of record is `run.json`, not the branch.
  */
 function removeEmptyRunBranch(projectRoot, run) {
+  try {
+    removeIfEmpty(projectRoot, run);
+  } catch (e) {
+    // A git call that hit its limit. Neither condition is known, so the branch stays, on the same one line every other refusal gets.
+    if (!(e instanceof OrchestrateError)) throw e;
+    console.error(`run branch ${run.base} was kept: ${e.message}`);
+  }
+}
+
+function removeIfEmpty(projectRoot, run) {
   const branch = run.base;
   const ref = `refs/heads/${branch}`;
-  const tip = spawnSync('git', ['-C', projectRoot, 'rev-parse', '--verify', '-q', `${ref}^{commit}`], { encoding: 'utf8' });
+  const tip = runBounded('git', ['-C', projectRoot, 'rev-parse', '--verify', '-q', `${ref}^{commit}`], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   if (tip.status !== 0) {
     console.error(`run branch ${branch} was not removed: it could not be read (${(tip.stderr || 'no such branch').trim()})`);
     return;
   }
   const sha = tip.stdout.trim();
-  const ahead = spawnSync('git', ['-C', projectRoot, 'rev-list', '--count', `refs/heads/${run.prTarget}..${ref}`], { encoding: 'utf8' });
+  const ahead = runBounded('git', ['-C', projectRoot, 'rev-list', '--count', `refs/heads/${run.prTarget}..${ref}`], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   if (ahead.status !== 0) {
     console.error(`run branch ${branch} was kept: its commits beyond ${run.prTarget} could not be counted (${(ahead.stderr || '').trim()})`);
     return;
@@ -5358,7 +5447,7 @@ function removeEmptyRunBranch(projectRoot, run) {
     console.error(`run branch ${branch} was kept: ${tree} has it checked out`);
     return;
   }
-  const del = spawnSync('git', ['-C', projectRoot, 'update-ref', '-d', ref, sha], { encoding: 'utf8' });
+  const del = runBounded('git', ['-C', projectRoot, 'update-ref', '-d', ref, sha], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   if (del.status !== 0) console.error(`run branch ${branch} was kept: git refused to delete it (${(del.stderr || '').trim()})`);
 }
 
@@ -5679,7 +5768,7 @@ export function isZombieStatState(stat) {
 // The fallback: once `kill(pid, 0)` confirms the pid exists, confirm its
 // process STATE via `ps -o stat= -p <pid>` and treat a leading `Z` (see
 // isZombieStatState above) as actually dead. `ps` itself failing — not
-// installed, the pid raced away between the two checks, unexpected output —
+// installed, still running at its limit, the pid raced away between the two checks, unexpected output —
 // is treated as "still alive," never as "dead": the bias is deliberately
 // one-directional. Worst case on a flaky `ps` probe, a truly-dead zombie
 // gets reported alive for one more `watch` interval (the run just waits a
@@ -5700,7 +5789,7 @@ function pidAlive(pid) {
   } catch (e) {
     return e.code !== 'ESRCH';
   }
-  const probe = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
+  const probe = runBounded('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8', timeout: spawnTimeoutMs() }, { timeoutAsResult: true });
   if (probe.error || probe.status !== 0 || !probe.stdout) return true;
   return !isZombieStatState(probe.stdout);
 }
@@ -7366,6 +7455,8 @@ function cmdAbort() {
   const preservedIds = [];
   const keptBranchIds = [];
   const keptItemIds = [];
+  // Items a git call of the teardown hit its limit on: neither removed nor kept on purpose, so in neither count.
+  const unfinishedIds = [];
   const signalledIds = [];
 
   // #427: what the teardown below decides, collected rather than written. The teardown is all subprocesses, so it runs outside the lock (`mutateRun` forbids
@@ -7427,7 +7518,7 @@ function cmdAbort() {
     const pid = resolveItemPid(dir, item);
     if (pid === null) continue;
     if (!pidAlive(pid)) continue;
-    const probe = spawnSync('ps', ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8' });
+    const probe = runBounded('ps', ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8', timeout: spawnTimeoutMs() }, { timeoutAsResult: true });
     if (probe.error || probe.status !== 0 || !/claude/.test(probe.stdout ?? '')) continue;
     try {
       process.kill(pid, 'SIGTERM');
@@ -7524,7 +7615,27 @@ function cmdAbort() {
       // uncommitted modifications, a risk `worktree remove`/`branch -D`
       // (which only ever touch THIS item's own worktree/branch, never the
       // main tree's own working copy) simply do not carry.
-      spawnSync('git', ['-C', projectRoot, 'worktree', 'remove', '--force', item.worktree]);
+      const removeArgs = ['-C', projectRoot, 'worktree', 'remove', '--force', item.worktree];
+      const removed = runBounded('git', removeArgs, { timeout: worktreeTimeoutMs() }, { timeoutAsResult: true });
+      if (removed.timedOut !== null) {
+        // Killed at its limit, so the tree may be whole, half deleted or gone, and may still hold the branch. The item is not reported as removed, its branch
+        // is left alone, and the loop goes on: one stalled filesystem must not leave the other items' trees behind and the run unended.
+        const branchLine =
+          item.stage === 'branched'
+            ? `Branch ${item.branch} was KEPT: the item finished as 'branched', so that branch is the deliverable and was never merged into main.`
+            : item.branch
+              ? `Branch ${item.branch} was left alone; once the worktree is gone, delete it with \`git -C ${projectRoot} branch -D ${item.branch}\`.`
+              : 'No branch is recorded for it.';
+        attention.push({
+          id: item.id,
+          kind: 'parked',
+          detail:
+            `abort could not finish removing worktree ${item.worktree}: ${removed.timedOut}. It may be partly deleted. Find what stalled it, then run ` +
+            `\`git -C ${projectRoot} worktree remove --force ${item.worktree}\` by hand. ${branchLine}`
+        });
+        unfinishedIds.push(item.id);
+        continue;
+      }
     }
     if (item.branch) {
       if (item.stage === 'branched') {
@@ -7555,7 +7666,16 @@ function cmdAbort() {
         // was already deleted by the run itself at merge time (§9), which
         // makes this call a harmless no-op for that stage rather than a
         // second case needing its own guard.
-        spawnSync('git', ['-C', projectRoot, 'branch', '-D', item.branch]);
+        const deleted = runBounded('git', ['-C', projectRoot, 'branch', '-D', item.branch], { timeout: spawnTimeoutMs() }, { timeoutAsResult: true });
+        if (deleted.timedOut !== null) {
+          attention.push({
+            id: item.id,
+            kind: 'parked',
+            detail: `abort removed this item's worktree but could not finish deleting branch ${item.branch}: ${deleted.timedOut}. Run it again by hand.`
+          });
+          unfinishedIds.push(item.id);
+          continue;
+        }
       }
     }
     if (item.worktree || (item.branch && item.stage !== 'branched')) removedIds.push(item.id);
@@ -7634,7 +7754,9 @@ function cmdAbort() {
       `removed ${removedIds.length} item(s)${removedIds.length ? ` (${removedIds.join(', ')})` : ''}; ` +
       `kept ${keptBranchIds.length} branch(es) already staged 'branched'${keptBranchIds.length ? ` (${keptBranchIds.join(', ')} — see attention)` : ''}; ` +
       `kept ${keptItemIds.length} parked/failed item(s)${keptItemIds.length ? ` (${keptItemIds.join(', ')} — see attention)` : ''}; ` +
-      `left ${preservedIds.length} in place with an in-progress marker${preservedIds.length ? ` (${preservedIds.join(', ')} — see attention)` : ''}`
+      `left ${preservedIds.length} in place with an in-progress marker${preservedIds.length ? ` (${preservedIds.join(', ')} — see attention)` : ''}` +
+      // Only when there is one: a git that hung is rare enough that a "0" here on every abort would be noise.
+      (unfinishedIds.length ? `; could not finish ${unfinishedIds.length} item(s) before a time limit (${unfinishedIds.join(', ')} — see attention)` : '')
   );
 
   return cmdFinish(['--status', 'aborted']);
@@ -7800,7 +7922,7 @@ export function prBody(run, env = process.env) {
  */
 function mergedSubjects(projectRoot, run, merged) {
   const range = `refs/heads/${run.prTarget}..refs/heads/${run.base}`;
-  const log = spawnSync('git', ['-C', projectRoot, 'log', '--first-parent', '--format=%H %s', range], { encoding: 'utf8' });
+  const log = runBounded('git', ['-C', projectRoot, 'log', '--first-parent', '--format=%H %s', range], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   if (log.status !== 0) {
     throw new OrchestrateError(`git log ${range} failed in ${projectRoot}. Nothing was written. git said: ${(log.stderr || '').trim()}`, 1);
   }
@@ -7812,10 +7934,10 @@ function mergedSubjects(projectRoot, run, merged) {
   return merged.map((item) => {
     const merge = firstParents.find((c) => c.subject.startsWith(`Merge backlog/${item.id}: `));
     if (merge === undefined) return null;
-    const work = spawnSync('git', ['-C', projectRoot, 'rev-list', '--reverse', '--topo-order', `${merge.sha}^1..${merge.sha}^2`], { encoding: 'utf8' });
+    const work = runBounded('git', ['-C', projectRoot, 'rev-list', '--reverse', '--topo-order', `${merge.sha}^1..${merge.sha}^2`], { encoding: 'utf8', timeout: spawnTimeoutMs() });
     const first = work.status === 0 ? work.stdout.split('\n')[0] : '';
     if (first === '') return null;
-    const subject = spawnSync('git', ['-C', projectRoot, 'log', '-1', '--format=%s', first], { encoding: 'utf8' });
+    const subject = runBounded('git', ['-C', projectRoot, 'log', '-1', '--format=%s', first], { encoding: 'utf8', timeout: spawnTimeoutMs() });
     return subject.status === 0 ? subject.stdout.trim() : null;
   });
 }
@@ -7966,10 +8088,11 @@ function readHeadlessAllowlist() {
 // `claude plugin list --json`, or `null` with one stderr line. Bounded: a CLI that hangs must not hold a launch, so the child is SIGKILLed at the
 // timeout (`BM_HEADLESS_LIST_TIMEOUT_MS` shortens it, for the test that proves the bound).
 function readPluginInventory(cwd) {
-  const timeout = Number(process.env.BM_HEADLESS_LIST_TIMEOUT_MS) > 0 ? Number(process.env.BM_HEADLESS_LIST_TIMEOUT_MS) : HEADLESS_LIST_TIMEOUT_MS;
-  const r = spawnSync('claude', ['plugin', 'list', '--json'], { cwd, encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024 });
+  const timeout = limitFrom('BM_HEADLESS_LIST_TIMEOUT_MS', HEADLESS_LIST_TIMEOUT_MS);
+  const options = { cwd, encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024 };
+  const r = runBounded('claude', ['plugin', 'list', '--json'], options, { timeoutAsResult: true });
   if (r.error || r.status !== 0) {
-    const why = r.error?.code === 'ETIMEDOUT' ? `timed out after ${timeout} ms` : r.error ? r.error.message : `exited ${r.status ?? r.signal}`;
+    const why = r.timedOut !== null ? `timed out after ${timeout} ms` : r.error ? r.error.message : `exited ${r.status ?? r.signal}`;
     console.error(`headless-settings: claude plugin list --json ${why} — trimming nothing`);
     return null;
   }
@@ -8222,7 +8345,8 @@ export function main(argv) {
     console.error(`unknown command: ${cmd ?? '(none)'}\n\n${USAGE}`);
     return 1;
   } catch (e) {
-    if (!(e instanceof OrchestrateError)) throw e;
+    // drift-lib's own runner throws its own error (`plan` reads drift through it), with the same `code` contract.
+    if (!(e instanceof OrchestrateError || e instanceof SpawnTimeoutError)) throw e;
     console.error(e.message);
     return e.code;
   }
