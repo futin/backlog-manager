@@ -1,5 +1,6 @@
 import { elapsedSince, formatCreated } from '../../lib/item-age';
 import { liveBarFor, queuedStripFor, type RunCardState } from '../../lib/live-bar';
+import { pointsText } from '../../lib/orchestrate-draft';
 import type { ProjectHues } from '../../lib/project-hue';
 import { stopCardPress } from '../ui/CardPress';
 import { Dot } from '../ui/Dot';
@@ -153,9 +154,13 @@ export function ItemCard({
      which cannot be written as a chain of `&&`s in the markup without stating
      each marker's condition twice.
 
-     Order is the same one the footer markers had and for the same reasons: a
-     refactor's `kind` is what the item IS rather than where it has got to, so
-     it leads; `groomed` is on bugs only, because a task is groomed by
+     The points lead every other word: a score is compared card against card down a column, so it has to start at the same x whatever else a card carries. It is
+     drawn wherever the item has one and says nothing where it has none — `pointsText` would word a missing score as `not scored`, and nearly every open item is
+     unscored, so that would be the same words on almost every card.
+
+     After it, order is the same one the footer markers had and for the same
+     reasons: a refactor's `kind` is what the item IS rather than where it has
+     got to, so it comes first of them; `groomed` is on bugs only, because a task is groomed by
      construction and a marker that is always on says nothing; `done` is
      history; `stale` reads last among them because it is the only one derived
      against a clock and a setting rather than read straight off a key.
@@ -170,6 +175,7 @@ export function ItemCard({
   type CardMarker = { tone: MarkerTone; word: string; title?: string };
   const markers = (
     [
+      item.points !== undefined ? { tone: 'points' as const, word: pointsText(item.points) } : null,
       item.section === 'refactors' && REFACTOR_KINDS.includes(item.kind) ? { tone: 'kind' as const, word: item.kind } : null,
       item.section === 'bugs' && item.groomed ? { tone: 'groomed' as const, word: 'groomed' } : null,
       /* task-45: a tracker issue with no `type:*` label. It leads the two

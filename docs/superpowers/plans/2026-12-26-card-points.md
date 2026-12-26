@@ -29,7 +29,7 @@ The implementer may disagree with a step and say so. Size budgets are soft.
 
 1. A limit with `Awaiting review` on and nothing left: reads `no matches`, not `no plans awaiting review` (Task 2).
 2. An idea or refactor someone scored by hand: shows its word, and stays visible under a limit at or above it (Tasks 1 and 2).
-3. A finished scored item in Archive or under `Done`: still shows its word (Task 1).
+3. A scored bug that aged into Archive, and a finished item under `Done`: both still show the word (Task 1).
 4. The limit `13`: still hides unscored items, so it is not the same as `Any` (Task 2).
 5. A new visit to the board: back on `Any`, with nothing about the limit in `localStorage` (Task 2).
 
@@ -64,7 +64,7 @@ The implementer may disagree with a step and say so. Size budgets are soft.
     `.ui-marker` words are exactly `['5 points', 'groomed']` in that order; a task with `points: 1` reads `1 point`; an idea with `points: 3` reads `3 points`;
     a groomed bug with no `points` has only `['groomed']` and its card has no text matching `/point|not scored/` (a pin: it passes before too).
   - `board-column.test.tsx` already pins "no row at all" for an item with no marker and no dispatch; leave it as is.
-  - `archive.test.tsx`: a finished item (`status: 'done'`, `points: 8`) has the marker words `['8 points', 'done']`. `board.test.tsx`: under status `Done`, a
+  - `archive.test.tsx`: a stale groomed bug with `points: 8` has the marker words `['8 points', 'groomed']` (Archive holds no finished item). `board.test.tsx`: under status `Done`, a
     finished task with `points: 2` has `['2 points', 'done']`.
 - [ ] **Step 2: Run** `pnpm exec jest test/ui/ui-marker.test.tsx test/board/board.test.tsx test/items/archive.test.tsx`. Expected: the new cases fail.
 - [ ] **Step 3: Implement.** The marker goes first in `ItemCard`'s list, only when `item.points !== undefined`. `.ui-marker-points` is `--ink2`; tabular figures

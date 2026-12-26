@@ -240,6 +240,13 @@ describe('ArchiveView', () => {
     expect(within(column('Out of scope')).getByText('declined thing')).toBeInTheDocument();
   });
 
+  // Archive draws the Board's own card, so a score has to survive the move when a groomed bug ages out of the Board.
+  it('keeps the points on a scored bug that aged into Archive', async () => {
+    await renderArchive([fakeItem({ id: 'bug-7', title: 'a stale scored bug', groomed: true, points: 8 })]);
+    const card = within(column('Bugs')).getByText('a stale scored bug').closest('.board-card')!;
+    expect(Array.from(card.querySelectorAll('.ui-marker')).map((el) => el.textContent)).toEqual(['8 points', 'groomed']);
+  });
+
   it('renders the stale open refactor, idea and bug', async () => {
     // The positive case. Without it every "does not appear" assertion below
     // would pass just as happily on an Archive that renders nothing at all.

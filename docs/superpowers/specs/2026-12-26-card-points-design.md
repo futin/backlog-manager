@@ -18,7 +18,7 @@ A scored item's card says `1 point`, `3 points`, `13 points` in its marker row, 
 - **No score:** nothing is drawn (the card tests for a score before it calls `pointsText`, which words a missing one `not scored`), and the marker row still appears only when a marker or the dispatch chip needs it. (User's pick: nearly every open item is
   unscored today, so a mark for it would repeat on almost every card.)
 - **Whatever the section or status:** the card shows a score wherever `item.points` has one, the rule `shared/types.ts` already states. Archive draws the same
-  card, so a finished item keeps its score there.
+  card, so a stale scored bug keeps its score there, and a finished item keeps it under `Done`.
 
 ## The filter
 
