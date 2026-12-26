@@ -4795,6 +4795,10 @@ button.rail-count { cursor: pointer }
 .ui-seg-track button { height: 30px; padding: 0 12px; border: 0; border-radius: 9px; background: none }
 .ui-seg-track button:hover:not(:disabled) { background: none }
 .ui-seg-track button.on { background: var(--strip); box-shadow: 0 1px 2px var(--shadow) }
+/* Both skins: the hover rules above out-rank `.on`, and a pointer rests on an option right after it is clicked, so without this the pick loses its fill at the
+   moment a reader looks for it. */
+.ui-seg-pill button.on:hover:not(:disabled) { background: var(--strip) }
+.ui-seg-track button.on:hover:not(:disabled) { background: var(--strip) }
 
 /* Select and NumberField — the other two of the 36 px family (§8.6).
    `max-width: 100%` because a native select is as wide as its longest option, and an option's label is data — the Skills picker in the launch sheet lists every run

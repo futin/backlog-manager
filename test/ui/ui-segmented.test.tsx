@@ -1,6 +1,8 @@
 /**
  * @jest-environment jsdom
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
@@ -150,5 +152,15 @@ describe('Segmented', () => {
     expect(needs.firstElementChild).toBe(lead.parentElement);
     expect(needs.firstElementChild).toHaveClass('ui-seg-lead');
     expect(screen.getByRole('button', { name: 'Plain 0' }).querySelector('.ui-seg-lead')).toBeNull();
+  });
+
+  /*
+   * The pointer rests on an option right after it is clicked, and the skins' `background: none` hover rule is more specific than their `.on` rule — so the pick
+   * lost its fill at the one moment a reader checks it. jsdom applies no `:hover`, so this pins the rule that answers it; the browser is where it was seen.
+   */
+  it.each(['pill', 'track'])('keeps the picked option filled under the pointer in the %s skin', (skin) => {
+    const css = readFileSync(join(__dirname, '../../client/src/styles.css'), 'utf8');
+    const rule = css.match(new RegExp(`\\.ui-seg-${skin} button\\.on:hover:not\\(:disabled\\)[^{}]*\\{([^}]*)\\}`));
+    expect(rule?.[1]).toContain('background: var(--strip)');
   });
 });
