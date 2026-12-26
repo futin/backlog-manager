@@ -1,6 +1,6 @@
 /**
- * The board's smallest fetch helpers, in one leaf module: how a refusal's `{ error }` sentence is read, how a JSON write goes out, and the deadlines a
- * polled GET (#758) and a write (#804) carry.
+ * The board's smallest fetch helpers, in one leaf module: how a refusal's `{ error }` sentence is read, how a GET and a JSON write go out, and the deadlines
+ * a GET (#758, #915) and a write (#804) carry. No other client file calls `fetch` (`test/guards/one-home.test.ts`), so no request can go out without one.
  *
  * Both used to live where they were first needed — `errorOf` and `postJson` were exported from `components/jira/JiraBoardSheet.tsx` and imported by three
  * sibling components, while `failureOf` (lib/jira-api.ts) and `unwrap` (lib/agents.ts) each read the same `{ error }` field by hand, three readers with two
@@ -19,6 +19,45 @@ export function errorOf(body: unknown, fallback: string): string {
   if (typeof body !== 'object' || body === null) return fallback;
   const error = (body as { error?: unknown }).error;
   return typeof error === 'string' && error !== '' ? error : fallback;
+}
+
+/**
+ * A GET, read to the end: the one place the board sends one (#915). Resolves to what `read` returns for the `Response`, and rejects with whatever `read`
+ * throws — so each fetcher keeps its own reader (`unwrap`, `failureOf`, a status branch), its error sentences and its thrown types.
+ *
+ * Every read ends, with an answer or with an error `POLL_FETCH_TIMEOUT_MS` after it went out. 24 of the 41 GETs used to have no deadline, so on a dropped
+ * link each left its surface loading until a reload, holding one of the browser's ~6 connections to the origin.
+ *
+ * - **The deadline covers the body too**, unlike `sendJson`'s: the clock stops when `read` settles. A link that drops halfway through an answer is the same
+ *   hang. That is why this takes the reader instead of handing back a `Response`.
+ * - **A caller's `signal` is added to the deadline and never replaces it**, also unlike `sendJson`. The signals callers bring mostly mean "nobody needs this
+ *   any more" (`useFetched`), which says nothing about how long to wait; and a poll's own deadline is this same number, so the two never disagree.
+ * - **The outcome is raced against the abort**, not only passed to `fetch`. Most readers turn a body that does not parse into `null`, and an aborted body is
+ *   one: without the race a dropped link would read as `malformed response`.
+ *
+ * An abort frees the browser's connection. It does not tell the server to stop, whose own work on the request runs to its end.
+ */
+export async function sendGet<T>(url: string, read: (res: Response) => T | Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) throw signal.reason;
+  const controller = new AbortController();
+  let giveUp!: (reason: unknown) => void;
+  const ended = new Promise<never>((_, reject) => {
+    // Rejected before the abort, so the race settles on this reason and not on whatever the aborted request or its reader makes of it.
+    giveUp = (reason) => {
+      reject(reason);
+      controller.abort(reason);
+    };
+  });
+  const timer = setTimeout(() => giveUp(timeoutError(POLL_FETCH_TIMEOUT_MS)), POLL_FETCH_TIMEOUT_MS);
+  const onAbort = (): void => giveUp(signal?.reason);
+  signal?.addEventListener('abort', onAbort);
+  try {
+    const answer = async (): Promise<T> => read(await fetch(url, { signal: controller.signal }));
+    return await Promise.race([ended, answer()]);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
 }
 
 /**
@@ -59,8 +98,8 @@ export async function postJson(url: string, body: unknown): Promise<{ ok: boolea
 }
 
 /**
- * How long a polled GET may go unanswered before the board gives up on it (#758): the deadline `lib/coalesced-poll.ts` puts on every flight, and the one
- * `useJira`, `useTrackers` and `useJiraMentions` put on their own reads.
+ * How long a GET may go unanswered before the board gives up on it (#758): the deadline `lib/coalesced-poll.ts` puts on every flight, the one `useJira`,
+ * `useTrackers` and `useJiraMentions` put on their own reads, and the one `sendGet` puts on every single request (#915).
  *
  * Why there is a deadline at all. Every board poll is a timer chain re-armed only when the previous request SETTLES (#277), so a request that never settles
  * — a Tailnet phone whose connection dropped silently, a half-open socket, a proxy holding the response — is a chain that never re-arms: the board stops

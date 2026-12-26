@@ -172,7 +172,7 @@ export function JiraBoardView({
   const live = data?.live ?? NO_LIVE;
   // The set of live keys as a string, so the worktrees read below is keyed on WHICH keys are live and not on the `live` object's identity.
   const liveKeys = Object.keys(live).sort().join(',');
-  const worktrees = useFetched(board === null ? null : () => fetchJiraWorktrees(), [liveKeys]);
+  const worktrees = useFetched(board === null ? null : (signal) => fetchJiraWorktrees(signal), [liveKeys]);
   const lastTrees = useRef<JiraWorktreesPayload | null>(null);
   if (worktrees.status === 'ok') lastTrees.current = worktrees.value;
   else if (worktrees.status === 'failed') lastTrees.current = null;
@@ -183,7 +183,7 @@ export function JiraBoardView({
   // answers both from one call per project (#882). Held across a re-read and dropped only on a failure or a board switch, like the worktrees above:
   // a failed read just leaves the chips the loaded list offers, which is what the panel drew before the catalogue existed.
   const boardId = board?.id ?? null;
-  const catalogueRead = useFetched(boardId === null ? null : () => fetchJiraBoardStatuses(boardId), [boardId, list.polledAt]);
+  const catalogueRead = useFetched(boardId === null ? null : (signal) => fetchJiraBoardStatuses(boardId, signal), [boardId, list.polledAt]);
   const lastCatalogue = useRef<{ board: string; statuses: readonly JiraIssueStatus[] } | null>(null);
   if (catalogueRead.status === 'ok' && boardId !== null) lastCatalogue.current = { board: boardId, statuses: catalogueRead.value! };
   else if (catalogueRead.status === 'failed') lastCatalogue.current = null;

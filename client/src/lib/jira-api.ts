@@ -1,5 +1,5 @@
 import type { Settings } from './settings';
-import { errorOf, postJson, sendJson } from './http';
+import { errorOf, postJson, sendGet, sendJson } from './http';
 import { jiraActionParam } from '../../../shared/types';
 import type {
   ReviewHalf,
@@ -52,7 +52,7 @@ import {
 
 /**
  * jira-api.ts — every HTTP call the Jira surfaces make, and the shape guards their answers are read through. The ONE `lib/jira*.ts` module
- * that calls `fetch` or `sendJson`; every other one is pure, so a derivation can be tested without a network and a call site can never hide in one.
+ * that calls `sendGet` or `sendJson`; every other one is pure, so a derivation can be tested without a network and a call site can never hide in one.
  *
  * Split out of `lib/jira.ts` (#696), whose file header holds the rules every `lib/jira*.ts` module keeps — above all, nothing reads a clock of
  * its own: `now` is a required parameter wherever an age is printed.
@@ -133,6 +133,11 @@ export function parseJiraBoardIssues(value: unknown): JiraBoardIssuesPayload | n
 
 // ── The wire (Jira phase 5 — the launch sheet and the modal read one issue the same way) ────────────────────────────────────────────────────────────
 
+/** What the reads below that word their own failures take from a `Response`: its status, and its parsed body or `null` when it is not JSON. */
+type Answer = { ok: boolean; status: number; body: unknown };
+
+const answerOf = async (res: Response): Promise<Answer> => ({ ok: res.ok, status: res.status, body: await res.json().catch(() => null) });
+
 /**
  * The sentence a failed read or write carries: the server's `{ error }` when it sent one, else the HTTP status, else whatever the network said. The
  * reading itself is `errorOf` (lib/http.ts), the board's one reader of a refusal's sentence; a body that is not JSON reads as `null` and so falls to the status.
@@ -167,13 +172,18 @@ export function isIssueDetail(value: unknown): value is JiraIssueDetail {
  * `GET /api/jira/issue/:key`, fresh. Resolves to the detail, and rejects with `failureOf`'s sentence — or `malformed response` for a 200 whose body is not an
  * issue — so the modal and the launch sheet, which both read the same endpoint for the same transitions, word every failure identically.
  */
-export async function fetchJiraDetail(key: string): Promise<JiraIssueDetail> {
-  const res = await fetch(`/api/jira/issue/${encodeURIComponent(key)}`);
-  if (!res.ok) throw new Error(await failureOf(res));
-  // A body that does not parse (a proxy's HTML page answering 200) reads as `null` and so falls to the guard's sentence, never the parser's own (#587).
-  const body: unknown = await res.json().catch(() => null);
-  if (!isIssueDetail(body)) throw new Error('malformed response');
-  return body;
+export async function fetchJiraDetail(key: string, signal?: AbortSignal): Promise<JiraIssueDetail> {
+  return sendGet(
+    `/api/jira/issue/${encodeURIComponent(key)}`,
+    async (res) => {
+      if (!res.ok) throw new Error(await failureOf(res));
+      // A body that does not parse (a proxy's HTML page answering 200) reads as `null` and so falls to the guard's sentence, never the parser's own (#587).
+      const body: unknown = await res.json().catch(() => null);
+      if (!isIssueDetail(body)) throw new Error('malformed response');
+      return body;
+    },
+    signal
+  );
 }
 
 /**
@@ -181,12 +191,17 @@ export async function fetchJiraDetail(key: string): Promise<JiraIssueDetail> {
  * Jira call where `fetchJiraDetail` costs three. Rejects with `failureOf`'s sentence, or `malformed response` for a 200 whose body lacks a status name or a
  * transitions array — the two fields `transitionZones` reads.
  */
-export async function fetchJiraTransitions(key: string): Promise<JiraIssueTransitions> {
-  const res = await fetch(`/api/jira/issue/${encodeURIComponent(key)}/transitions`);
-  if (!res.ok) throw new Error(await failureOf(res));
-  const body: unknown = await res.json().catch(() => null);
-  if (!isIssueTransitions(body)) throw new Error('malformed response');
-  return body;
+export async function fetchJiraTransitions(key: string, signal?: AbortSignal): Promise<JiraIssueTransitions> {
+  return sendGet(
+    `/api/jira/issue/${encodeURIComponent(key)}/transitions`,
+    async (res) => {
+      if (!res.ok) throw new Error(await failureOf(res));
+      const body: unknown = await res.json().catch(() => null);
+      if (!isIssueTransitions(body)) throw new Error('malformed response');
+      return body;
+    },
+    signal
+  );
 }
 
 function isIssueTransitions(value: unknown): value is JiraIssueTransitions {
@@ -228,7 +243,8 @@ export async function fetchJiraPrompt(
   action: JiraAction,
   repo: string,
   branch: JiraBranchChoice,
-  review?: { half: ReviewHalf; mr: { project: string; iid: number } } | { skillMr: ReviewSkillMr }
+  review?: { half: ReviewHalf; mr: { project: string; iid: number } } | { skillMr: ReviewSkillMr },
+  signal?: AbortSignal
 ): Promise<string> {
   const query = new URLSearchParams({ key, action: jiraActionParam(action), repo, mode: branch.mode });
   // A review names its MR and half on the query (CodeRabbit spec §5.4, §6): the preview only shapes them, the dispatch route is what resolves the MR.
@@ -251,9 +267,14 @@ export async function fetchJiraPrompt(
     if (branch.review) query.set('review', 'true');
     if (branch.mode === 'continue' && branch.target !== null) query.set('target', branch.target);
   }
-  const res = await fetch(`/api/jira/prompt?${query.toString()}`);
-  if (!res.ok) throw new Error(await failureOf(res));
-  return res.text();
+  return sendGet(
+    `/api/jira/prompt?${query.toString()}`,
+    async (res) => {
+      if (!res.ok) throw new Error(await failureOf(res));
+      return res.text();
+    },
+    signal
+  );
 }
 
 /**
@@ -261,38 +282,53 @@ export async function fetchJiraPrompt(
  * (the route treats an EMPTY `key` as invalid, so absent and empty are not interchangeable). An unreadable repo is a 200 with `available: false`, not a
  * rejection; this rejects only on a refusal (`<repo> is not mapped`) or a body that is not refs at all.
  */
-export async function fetchJiraRefs(repo: string, key: string | null): Promise<JiraRepoRefs> {
+export async function fetchJiraRefs(repo: string, key: string | null, signal?: AbortSignal): Promise<JiraRepoRefs> {
   const query = new URLSearchParams({ repo });
   if (key !== null) query.set('key', key);
-  const res = await fetch(`/api/jira/refs?${query.toString()}`);
-  if (!res.ok) throw new Error(await failureOf(res));
-  const body = (await res.json().catch(() => null)) as Partial<JiraRepoRefs> | null;
-  if (typeof body !== 'object' || body === null || typeof body.repo !== 'string' || typeof body.available !== 'boolean') throw new Error('malformed response');
-  return body as JiraRepoRefs;
+  return sendGet(
+    `/api/jira/refs?${query.toString()}`,
+    async (res) => {
+      if (!res.ok) throw new Error(await failureOf(res));
+      const body = (await res.json().catch(() => null)) as Partial<JiraRepoRefs> | null;
+      if (typeof body !== 'object' || body === null || typeof body.repo !== 'string' || typeof body.available !== 'boolean') throw new Error('malformed response');
+      return body as JiraRepoRefs;
+    },
+    signal
+  );
 }
 
 /**
  * `GET /api/jira/statuses?board=<id>` — the board's workflow statuses for the Status filter. Rejects with the server's sentence, or `malformed response`
  * without a `statuses` array; an entry that is not a `{ name, category }` is dropped rather than failing the read, since the chips are only a convenience.
  */
-export async function fetchJiraBoardStatuses(board: string): Promise<JiraIssueStatus[]> {
-  const res = await fetch(`/api/jira/statuses?board=${encodeURIComponent(board)}`);
-  if (!res.ok) throw new Error(await failureOf(res));
-  const body = (await res.json().catch(() => null)) as Unchecked<JiraBoardStatusesPayload> | null;
-  if (typeof body !== 'object' || body === null || !Array.isArray(body.statuses)) throw new Error('malformed response');
-  return body.statuses.filter(
-    (st): st is JiraIssueStatus =>
-      typeof st === 'object' && st !== null && typeof st.name === 'string' && st.name !== '' && ['new', 'indeterminate', 'done'].includes(st.category)
+export async function fetchJiraBoardStatuses(board: string, signal?: AbortSignal): Promise<JiraIssueStatus[]> {
+  return sendGet(
+    `/api/jira/statuses?board=${encodeURIComponent(board)}`,
+    async (res) => {
+      if (!res.ok) throw new Error(await failureOf(res));
+      const body = (await res.json().catch(() => null)) as Unchecked<JiraBoardStatusesPayload> | null;
+      if (typeof body !== 'object' || body === null || !Array.isArray(body.statuses)) throw new Error('malformed response');
+      return body.statuses.filter(
+        (st): st is JiraIssueStatus =>
+          typeof st === 'object' && st !== null && typeof st.name === 'string' && st.name !== '' && ['new', 'indeterminate', 'done'].includes(st.category)
+      );
+    },
+    signal
   );
 }
 
 /** `GET /api/jira/worktrees` — every working tree of every mapped repo. Rejects with the server's sentence, or `malformed response` without both lists. */
-export async function fetchJiraWorktrees(): Promise<JiraWorktreesPayload> {
-  const res = await fetch('/api/jira/worktrees');
-  if (!res.ok) throw new Error(await failureOf(res));
-  const body = (await res.json().catch(() => null)) as Partial<JiraWorktreesPayload> | null;
-  if (typeof body !== 'object' || body === null || !Array.isArray(body.worktrees) || !Array.isArray(body.unavailable)) throw new Error('malformed response');
-  return body as JiraWorktreesPayload;
+export async function fetchJiraWorktrees(signal?: AbortSignal): Promise<JiraWorktreesPayload> {
+  return sendGet(
+    '/api/jira/worktrees',
+    async (res) => {
+      if (!res.ok) throw new Error(await failureOf(res));
+      const body = (await res.json().catch(() => null)) as Partial<JiraWorktreesPayload> | null;
+      if (typeof body !== 'object' || body === null || !Array.isArray(body.worktrees) || !Array.isArray(body.unavailable)) throw new Error('malformed response');
+      return body as JiraWorktreesPayload;
+    },
+    signal
+  );
 }
 
 /**
@@ -301,15 +337,15 @@ export async function fetchJiraWorktrees(): Promise<JiraWorktreesPayload> {
  * and `name` is dropped rather than failing the read — `parseJiraBoardIssues`'s rule for a list a person picks from, where one bad row must not blank the
  * picker.
  */
-export async function fetchJiraProjects(): Promise<JiraProjectRef[]> {
-  let res: Response;
+export async function fetchJiraProjects(signal?: AbortSignal): Promise<JiraProjectRef[]> {
+  let answer: Answer;
   try {
-    res = await fetch('/api/jira/projects');
+    answer = await sendGet('/api/jira/projects', answerOf, signal);
   } catch {
     throw new Error('the project list could not be read — the server did not answer');
   }
-  const body: unknown = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(errorOf(body, `the project list could not be read (HTTP ${res.status})`));
+  const { ok, status, body } = answer;
+  if (!ok) throw new Error(errorOf(body, `the project list could not be read (HTTP ${status})`));
   if (!Array.isArray(body)) throw new Error('the project list could not be read — malformed response');
   return body.filter((r): r is JiraProjectRef => r !== null && typeof r === 'object' && typeof r.key === 'string' && typeof r.name === 'string');
 }
@@ -375,11 +411,16 @@ export async function stopJira(key: string, sessionId: string): Promise<void> {
  */
 export async function fetchJiraSessions(open: boolean, signal?: AbortSignal): Promise<JiraSessionsPayload> {
   const url = open ? '/api/jira/sessions?open=1' : '/api/jira/sessions';
-  const res = await fetch(url, { signal });
-  if (!res.ok) throw new Error(await failureOf(res));
-  const body: unknown = await res.json().catch(() => null);
-  if (typeof body !== 'object' || body === null || !Array.isArray((body as { links?: unknown }).links)) throw new Error('malformed response');
-  return body as JiraSessionsPayload;
+  return sendGet(
+    url,
+    async (res) => {
+      if (!res.ok) throw new Error(await failureOf(res));
+      const body: unknown = await res.json().catch(() => null);
+      if (typeof body !== 'object' || body === null || !Array.isArray((body as { links?: unknown }).links)) throw new Error('malformed response');
+      return body as JiraSessionsPayload;
+    },
+    signal
+  );
 }
 
 /** `POST /api/agents/jira-unlink` — drop one `branch` link (C9). A `run` link is refused with a 409 and the server's sentence. */
@@ -422,11 +463,16 @@ export function dispatchReply(
 
 /** `GET /api/jira/mentions`. Rejects with a `JiraMentionsFailure` — or, when `signal` aborts (the caller's deadline, #758), with the abort's reason. */
 export async function fetchJiraMentions(signal?: AbortSignal): Promise<JiraMentionsPayload> {
-  const res = await fetch('/api/jira/mentions', { signal });
-  if (!res.ok) throw failureOfMentions(res.status, await res.json().catch(() => null), `Jira answered ${res.status}`);
-  const body: unknown = await res.json().catch(() => null);
-  if (!isJiraMentionsPayload(body)) throw { message: 'malformed /api/jira/mentions response', retryAt: null, status: 0 } satisfies JiraMentionsFailure;
-  return body;
+  return sendGet(
+    '/api/jira/mentions',
+    async (res) => {
+      if (!res.ok) throw failureOfMentions(res.status, await res.json().catch(() => null), `Jira answered ${res.status}`);
+      const body: unknown = await res.json().catch(() => null);
+      if (!isJiraMentionsPayload(body)) throw { message: 'malformed /api/jira/mentions response', retryAt: null, status: 0 } satisfies JiraMentionsFailure;
+      return body;
+    },
+    signal
+  );
 }
 
 /**
@@ -485,12 +531,17 @@ export async function sweepJiraMentions(): Promise<{ ok: true } | { ok: false; f
  * an `Error` whose message is the server's own `{ error }` sentence — `SUP-208 is not readable` for a ticket Jira will not show this token — which the modal
  * prints as it stands, so the reader learns why and not just that it failed.
  */
-export async function fetchJiraThread(key: string): Promise<JiraThreadPayload> {
-  const res = await fetch(`/api/jira/issue/${encodeURIComponent(key)}/thread`);
-  const body: unknown = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(errorOf(body, `HTTP ${res.status}`));
-  if (!isJiraThreadPayload(body)) throw new Error('malformed response');
-  return body;
+export async function fetchJiraThread(key: string, signal?: AbortSignal): Promise<JiraThreadPayload> {
+  return sendGet(
+    `/api/jira/issue/${encodeURIComponent(key)}/thread`,
+    async (res) => {
+      const body: unknown = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(errorOf(body, `HTTP ${res.status}`));
+      if (!isJiraThreadPayload(body)) throw new Error('malformed response');
+      return body;
+    },
+    signal
+  );
 }
 
 // ── Setup's writes and the board sheet's reads (#822 — every Jira call a component made by hand now comes through here) ───────────────────────────────
@@ -516,10 +567,15 @@ export function isJiraBoard(value: unknown): value is JiraBoard {
  * `GET /api/jira/boards/:id/issues` for one board, through `parseJiraBoardIssues`. `null` for a refusal or a body that is no list at all — the edit sheet's
  * roots read their bare keys then, as before the answer landed; a dropped request rejects with the network's error, which that caller swallows the same way.
  */
-export async function fetchJiraBoardIssuesFor(boardId: string): Promise<JiraBoardIssuesPayload | null> {
-  const res = await fetch(`/api/jira/boards/${encodeURIComponent(boardId)}/issues`);
-  if (!res.ok) return null;
-  return parseJiraBoardIssues(await res.json().catch(() => null));
+export async function fetchJiraBoardIssuesFor(boardId: string, signal?: AbortSignal): Promise<JiraBoardIssuesPayload | null> {
+  return sendGet(
+    `/api/jira/boards/${encodeURIComponent(boardId)}/issues`,
+    async (res) => {
+      if (!res.ok) return null;
+      return parseJiraBoardIssues(await res.json().catch(() => null));
+    },
+    signal
+  );
 }
 
 /**
@@ -527,14 +583,14 @@ export async function fetchJiraBoardIssuesFor(boardId: string): Promise<JiraBoar
  * then); an answer resolves the rows that pass `isJiraIssue`, `[]` for a body that is not a list. A dropped request rejects with the sentence the sheet shows.
  */
 export async function searchJira(term: string, signal?: AbortSignal): Promise<{ ok: true; issues: JiraIssue[] } | { ok: false; error: string }> {
-  let res: Response;
+  let answer: Answer;
   try {
-    res = await fetch(`/api/jira/search?q=${encodeURIComponent(term)}`, signal === undefined ? undefined : { signal });
+    answer = await sendGet(`/api/jira/search?q=${encodeURIComponent(term)}`, answerOf, signal);
   } catch {
     throw new Error('the search failed — the server did not answer');
   }
-  const body: unknown = await res.json().catch(() => null);
-  if (!res.ok) return { ok: false, error: errorOf(body, `the search failed (HTTP ${res.status})`) };
+  const { ok, status, body } = answer;
+  if (!ok) return { ok: false, error: errorOf(body, `the search failed (HTTP ${status})`) };
   return { ok: true, issues: Array.isArray(body) ? body.filter(isJiraIssue) : [] };
 }
 
@@ -543,18 +599,17 @@ export async function searchJira(term: string, signal?: AbortSignal): Promise<{ 
  * anything else — the server's refusal, a malformed answer, a dropped request — is `bad` with the sentence the row shows.
  */
 export async function checkJql(jql: string, signal?: AbortSignal): Promise<{ kind: 'ok'; count: number } | { kind: 'bad'; message: string }> {
-  let res: Response;
-  let body: unknown;
+  let answer: Answer;
   try {
-    res = await fetch(`/api/jira/jql/check?jql=${encodeURIComponent(jql)}`, signal === undefined ? undefined : { signal });
-    body = await res.json().catch(() => null);
+    answer = await sendGet(`/api/jira/jql/check?jql=${encodeURIComponent(jql)}`, answerOf, signal);
   } catch {
     return { kind: 'bad', message: 'the check failed — the server did not answer' };
   }
+  const { ok, status, body } = answer;
   const b = (typeof body === 'object' && body !== null ? body : {}) as Unchecked<JiraJqlCheckResult>;
-  if (res.ok && b.ok === true && typeof b.count === 'number') return { kind: 'ok', count: b.count };
-  if (res.ok && b.ok === false && typeof b.message === 'string') return { kind: 'bad', message: b.message };
-  return { kind: 'bad', message: errorOf(body, `the check failed (HTTP ${res.status})`) };
+  if (ok && b.ok === true && typeof b.count === 'number') return { kind: 'ok', count: b.count };
+  if (ok && b.ok === false && typeof b.message === 'string') return { kind: 'bad', message: b.message };
+  return { kind: 'bad', message: errorOf(body, `the check failed (HTTP ${status})`) };
 }
 
 /**

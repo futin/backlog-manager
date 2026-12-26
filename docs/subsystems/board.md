@@ -653,16 +653,19 @@ column already renders nothing when `GET /api/items/uncommitted` answers `known:
   rather than by the wall clock. Where a hook below says "poll", read a `setTimeout` chain re-armed `intervalMs` after each answer, never a `setInterval`.
   A tick that comes due while the tab is hidden asks nothing and parks the chain; `visibilitychange` back to visible runs it at once. Mount, focus and an
   explicit refresh are never parked. Every flight carries a deadline, `POLL_FETCH_TIMEOUT_MS` (60 s, `lib/http.ts`, #758): the task is handed its
-  `AbortSignal`, which frees the connection once it reaches `fetch` (every hook above passes it except `useOrchestratorArchive` and `useMachines`; of the
-  two providers, `ProjectsProvider` does and `TimeZoneProvider` does not), and a flight with no answer by then
+  `AbortSignal`, which every hook and provider above hands on to its fetcher, so the abort frees the connection (#804, #915), and a flight with no answer by then
   is abandoned and re-arms like a failed one, so one request that never answers cannot stop a poll for good. `useTrackers`, `useJira` and
   `useJiraMentions` put the same deadline on their own reads, and park the same way, through `hooks/useNewestReadPoll.ts` (below). A write has a deadline of its own, `WRITE_FETCH_TIMEOUT_MS` (120 s, #804), set in `sendJson`
   for every POST the board makes: one that never answers is aborted and reported as `no answer in 120 s`, so the control waiting on it is usable again. The
   abort does not undo the write — the next poll shows whether the server applied it.
+- `lib/http.ts` — the only client file that calls `fetch`, and the home of both deadlines. `sendGet(url, read, signal?)` (#915) sends every GET, polled or
+  not: it resolves to what the caller's reader returns and rejects with `no answer in 60 s` when the answer, body included, is not there in
+  `POLL_FETCH_TIMEOUT_MS`. A caller's `signal` is one more way to end the read and never replaces the deadline. `sendJson` sends every POST.
 - `hooks/useRefreshing.ts` (#285) — `useCoalescedFetch` plus the board's mount + window-focus triggers, the one entry those pollers go through, `useMachines`
   among them, and `TimeZoneProvider`'s read (#241) and `ProjectsProvider`'s, which like `useOrchestratorArchive` pass no `armed` and never poll.
 - `hooks/useFetched.ts` (#285) — the keyed one-shot read: `idle | pending | ok | failed`, a key change reads `pending` on the render that carries it, and a
-  superseded or post-unmount answer sets nothing. `useProjectSources`, the item modal's body, `LaunchSheet`'s plan and branch list, `useOrchestrateDraft`'s
+  superseded or post-unmount answer sets nothing. Its `load` is handed an `AbortSignal` that fires at that moment, so the read left behind gives its
+  connection back (#915); the server's own work on it still runs to its end. `useProjectSources`, the item modal's body, `LaunchSheet`'s plan and branch list, `useOrchestrateDraft`'s
   merge-check, uncommitted flag and branch list, `RunDetail`'s archived run, the Jira ticket's detail (`useTicketDetail`) and worktrees (`JiraTicketBody`),
   `JiraLaunchSheet`'s prompt preview and detail, `JiraBranchSection`'s and `JiraReposGroup`'s branch refs, the Jira board's and Repositories card's worktree
   lists, Jira › Setup's projects (#607), `JiraMentionModal`'s thread and detail, and `useReviewSetting`'s and `useHeadlessSetting`'s one GET each all read

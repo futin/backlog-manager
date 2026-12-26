@@ -250,4 +250,43 @@ describe('one home per copied behaviour (#658)', () => {
     });
     expect(wrong).toEqual([]);
   });
+
+  /*
+    #915: 41 GETs called `fetch` by hand and 24 of them had no deadline, so each left its surface loading for good on a dropped link. `sendGet` and `sendJson`
+    both set one, so a call anywhere else is a request that may never end. A pattern rather than a needle, because `fetch(` is also the tail of `refetch(` and
+    a call can be spelled through the global object.
+  */
+  const FETCH_HOME = 'client/src/lib/http.ts';
+  const FETCH_CALL = /(?<![\w$.])(?:(?:window|globalThis|self)\s*\.\s*)?fetch\s*\(/;
+
+  function fetchCallers(files: readonly { name: string; src: string }[]): string[] {
+    return files.flatMap(({ name, src }) =>
+      name !== FETCH_HOME && FETCH_CALL.test(stripComments(src)) ? [`${name} calls fetch; use sendGet or sendJson in ${FETCH_HOME}`] : []
+    );
+  }
+
+  it('fetch is called in client/src/lib/http.ts only (#915)', () => {
+    const files = sourceFiles(CLIENT).map((file) => ({ name: rel(file), src: readFileSync(file, 'utf8') }));
+    // No offenders is also what a scan that skipped a folder or an extension reports, so one file of each kind has to be in it.
+    expect(files.map((f) => f.name)).toEqual(
+      expect.arrayContaining([FETCH_HOME, 'client/src/App.tsx', 'client/src/hooks/useFetched.ts', 'client/src/components/runs/RunDetail.tsx'])
+    );
+    expect(fetchCallers(files)).toEqual([]);
+    const home = files.find((f) => f.name === FETCH_HOME);
+    expect(FETCH_CALL.test(stripComments(home?.src ?? ''))).toBe(true);
+  });
+
+  it.each(["await fetch('/api/x')", "window.fetch('/api/x')", "globalThis.fetch('/api/x')", "return cond ? fetch(url) : null"])(
+    'the fetch rule names a file that calls %s',
+    (src) => {
+      expect(fetchCallers([{ name: 'client/src/planted.ts', src }])).toEqual([`client/src/planted.ts calls fetch; use sendGet or sendJson in ${FETCH_HOME}`]);
+    }
+  );
+
+  it.each(['refetch()', 'fetchJiraDetail(key)', 'state.refetch()', 'prefetch(url)', '// await fetch(url)', '/* window.fetch(url) */'])(
+    'the fetch rule passes %s',
+    (src) => {
+      expect(fetchCallers([{ name: 'client/src/planted.ts', src }])).toEqual([]);
+    }
+  );
 });

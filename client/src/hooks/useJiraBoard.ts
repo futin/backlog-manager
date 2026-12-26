@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { sendGet } from '../lib/http';
 import { parseJiraBoardIssues } from '../lib/jira-api';
 import type { JiraBoardIssuesPayload, JiraIssue, SyncInterval } from '../../../shared/types';
 import { useJiraContext } from './JiraContext';
@@ -74,10 +75,16 @@ export function useJiraBoard(id: string | null, interval: SyncInterval | null, n
     const asked = idRef.current;
     if (asked === null) return;
     try {
-      const res = await fetch(`/api/jira/boards/${encodeURIComponent(asked)}/issues`, { signal });
-      if (res.status === 404 && mounted.current && idRef.current === asked) reloadStatusRef.current();
-      if (!res.ok) throw new Error(String(res.status));
-      const parsed = parseJiraBoardIssues(await res.json());
+      const answer = await sendGet<unknown>(
+        `/api/jira/boards/${encodeURIComponent(asked)}/issues`,
+        (res) => {
+          if (res.status === 404 && mounted.current && idRef.current === asked) reloadStatusRef.current();
+          if (!res.ok) throw new Error(String(res.status));
+          return res.json();
+        },
+        signal
+      );
+      const parsed = parseJiraBoardIssues(answer);
       if (parsed === null) throw new Error('malformed board response');
       if (mounted.current && idRef.current === asked) setHeld({ id: asked, ...parsed, error: false });
     } catch {

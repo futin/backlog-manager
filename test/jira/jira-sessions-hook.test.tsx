@@ -7,6 +7,7 @@ import { JIRA_SESSIONS_POLL_MS, useJiraSessions } from '../../client/src/hooks/u
 import { POLL_FETCH_TIMEOUT_MS } from '../../client/src/lib/http';
 import { fetchJiraSessions } from '../../client/src/lib/jira-api';
 import type { JiraSessionsPayload } from '../../shared/types';
+import { expectAbortReachesFetch } from '../helpers/abort-reaches-fetch';
 
 /**
  * `useJiraSessions` (Jira sessions Task 10) — the Jira section's one sessions poll. Pinned here: one read on mount carrying `?open=1` for a page and not for a
@@ -58,12 +59,8 @@ describe('useJiraSessions', () => {
     expect(fn).toHaveBeenCalledTimes(2);
   });
 
-  it('fetchJiraSessions hands its signal to fetch (#804)', async () => {
-    const fn = jest.fn(() => Promise.resolve(okResponse(payload('a'))));
-    global.fetch = fn as unknown as typeof fetch;
-    const signal = new AbortController().signal;
-    await fetchJiraSessions(true, signal);
-    expect(fn).toHaveBeenCalledWith('/api/jira/sessions?open=1', { signal });
+  it('aborting the signal handed to fetchJiraSessions aborts its request (#804)', async () => {
+    await expectAbortReachesFetch((signal) => fetchJiraSessions(true, signal), '/api/jira/sessions?open=1');
   });
 
   it('aborts a read with no answer in POLL_FETCH_TIMEOUT_MS and keeps the last answer (#804)', async () => {

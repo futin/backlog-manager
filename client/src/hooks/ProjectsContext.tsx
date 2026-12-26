@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
 
 import type { ProjectSummary } from '../../../shared/types';
+import { sendGet } from '../lib/http';
 import { drawnSources, type DrawnSources } from '../lib/sources';
 import { useAnsweredAt } from './useAnsweredAt';
 import { useMountedRef } from './useMountedRef';
@@ -42,10 +43,8 @@ export function ProjectsProvider({ children }: { children: ReactNode }) {
   // `signal` is the poller's deadline (#758): a read that never answers is aborted and lands in the catch, like any other failed read.
   const load = useCallback(async (signal: AbortSignal) => {
     try {
-      const res = await fetch('/api/projects', { signal });
-      if (!res.ok) return;
-      const body = (await res.json()) as unknown;
-      // A non-array body is a failed read, not an empty registry: only an array may replace the last answer.
+      const body = await sendGet<unknown>('/api/projects', (res) => (res.ok ? res.json() : null), signal);
+      // A refusal or a non-array body is a failed read, not an empty registry: only an array may replace the last answer.
       if (Array.isArray(body) && mountedRef.current) setData(body as ProjectSummary[]);
     } catch {
       // The last good answer stays — see the header.

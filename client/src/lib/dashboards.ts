@@ -1,5 +1,5 @@
 import { unwrap } from './agents';
-import { sendJson } from './http';
+import { sendGet, sendJson } from './http';
 import { formatSpanCompact } from './run-time';
 import { zonedDayClock } from './time-zone';
 import { USAGE_FRESH_MS } from '../../../shared/agent';
@@ -99,8 +99,8 @@ function isMachinesStatus(data: unknown): data is MachinesStatus {
 }
 
 /** Health and usage for every machine the Dashboards page lists, home first then the remotes (the order is NOT the prefer order — `machineIds` is). */
-export async function fetchMachines(): Promise<MachinesStatus> {
-  const data = await unwrap<MachinesStatus>(await fetch('/api/dashboards/machines'));
+export async function fetchMachines(signal?: AbortSignal): Promise<MachinesStatus> {
+  const data = await sendGet('/api/dashboards/machines', unwrap<MachinesStatus>, signal);
   if (!isMachinesStatus(data)) throw new Error('unexpected /api/dashboards/machines response');
   return data;
 }
@@ -128,14 +128,14 @@ function isHomeAccounts(data: unknown): data is HomeAccounts {
 }
 
 /** The Claude accounts Home's dashboard lists, for the Home sheet's select; `accounts: null` when there is no list to read. */
-export async function fetchHomeAccounts(): Promise<HomeAccounts> {
-  const data = await unwrap<HomeAccounts>(await fetch('/api/dashboards/accounts'));
+export async function fetchHomeAccounts(signal?: AbortSignal): Promise<HomeAccounts> {
+  const data = await sendGet('/api/dashboards/accounts', unwrap<HomeAccounts>, signal);
   if (!isHomeAccounts(data)) throw new Error('unexpected /api/dashboards/accounts response');
   return data;
 }
 
-export async function fetchDashboards(): Promise<DashboardsView> {
-  const data = await unwrap<DashboardsView>(await fetch('/api/dashboards'));
+export async function fetchDashboards(signal?: AbortSignal): Promise<DashboardsView> {
+  const data = await sendGet('/api/dashboards', unwrap<DashboardsView>, signal);
   if (!isDashboardsView(data)) throw new Error('unexpected /api/dashboards response');
   return data;
 }
@@ -144,8 +144,8 @@ export async function fetchDashboards(): Promise<DashboardsView> {
  * `project` is an absolute path on someone's disk, so it rides URL-encoded in the query like every other project read here (`fetchBranches`,
  * `fetchMergeCheck`).
  */
-export async function fetchOffers(project: string): Promise<ProjectOffers> {
-  const data = await unwrap<ProjectOffers>(await fetch(`/api/dashboards/offers?project=${encodeURIComponent(project)}`));
+export async function fetchOffers(project: string, signal?: AbortSignal): Promise<ProjectOffers> {
+  const data = await sendGet(`/api/dashboards/offers?project=${encodeURIComponent(project)}`, unwrap<ProjectOffers>, signal);
   if (!isProjectOffers(data)) throw new Error('unexpected /api/dashboards/offers response');
   return data;
 }

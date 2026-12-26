@@ -4,17 +4,22 @@ import {
   fetchAgentPlan,
   fetchAgentsStatus,
   fetchArchivedRun,
+  fetchBranches,
+  fetchMergeCheck,
   fetchOrchestratorArchive,
   fetchOrchestratorRuns,
+  fetchUncommitted,
   cancelPauseOrchestrate,
   parseSmallMaxLines,
   pauseOrchestrate,
+  readHeld,
   REVIEW_EFFORT_OPTIONS,
   REVIEW_MODEL_OPTIONS,
   sessionUrl,
   startOrchestrate
 } from '../../client/src/lib/agents';
 import { REVIEW_EFFORTS, REVIEW_MODELS, REVIEW_SMALL_MAX_LINES_MAX, REVIEW_SMALL_MAX_LINES_MIN, reviewWord } from '../../shared/agent';
+import { expectAbortReachesFetch } from '../helpers/abort-reaches-fetch';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import type {
   AgentDispatchRequest,
@@ -92,15 +97,14 @@ afterEach(() => {
 describe('the agents client', () => {
   it('reads status from the same-origin API', async () => {
     // A full, real-shaped body — this test is about the request
-    // (URL, and an init carrying only the caller's signal), not the response, but `fetchAgentsStatus` now validates
+    // (URL, and an init carrying only a signal), not the response, but `fetchAgentsStatus` now validates
     // the shape before returning it (see the test below), so a partial body
     // here would throw before either assertion below ever ran.
     const calls = stub({ ok: true, body: AGENTS_STATUS_BODY });
-    const signal = new AbortController().signal;
-    await fetchAgentsStatus(signal);
+    await fetchAgentsStatus();
     expect(calls[0].url).toBe('/api/agents/status');
-    // The poller's deadline (#758) reaches `fetch`, and nothing else does: still a plain GET.
-    expect(calls[0].init).toEqual({ signal });
+    // A signal and nothing else: still a plain GET.
+    expect(calls[0].init).toEqual({ signal: expect.any(AbortSignal) });
   });
 
   // `unwrap`'s cast to `AgentsStatus` is compile-time only; nothing before
@@ -217,10 +221,9 @@ describe('the orchestrator calls', () => {
   it('reads runs from the same-origin API', async () => {
     const body: OrchestratorRunsPayload = { runs: [{ ...fixture, fresh: true, pastRuns: 0, pauseRequested: false, stopRequested: false }], starting: [], remote: [], remoteStarting: [], usageHold: null };
     const calls = stub({ ok: true, body });
-    const signal = new AbortController().signal;
-    await expect(fetchOrchestratorRuns(signal)).resolves.toEqual(body);
+    await expect(fetchOrchestratorRuns()).resolves.toEqual(body);
     expect(calls[0].url).toBe('/api/orchestrator/runs');
-    expect(calls[0].init).toEqual({ signal });
+    expect(calls[0].init).toEqual({ signal: expect.any(AbortSignal) });
   });
 
   /* task-14's own half of that same guard, which is deliberately asymmetric:
@@ -327,7 +330,7 @@ describe('the orchestrator archive calls', () => {
     const calls = stub({ ok: true, body });
     await expect(fetchOrchestratorArchive()).resolves.toEqual(body);
     expect(calls[0].url).toBe('/api/orchestrator/archive');
-    expect(calls[0].init).toBeUndefined();
+    expect(calls[0].init).toEqual({ signal: expect.any(AbortSignal) });
   });
 
   // isOrchestratorArchivePayload's own comment in client/src/lib/agents.ts
@@ -355,7 +358,7 @@ describe('the orchestrator archive calls', () => {
     const project = encodeURIComponent('/tmp/my project');
     const runId = encodeURIComponent('run-20260901-150701');
     expect(calls[0].url).toBe(`/api/orchestrator/archive/run?project=${project}&runId=${runId}`);
-    expect(calls[0].init).toBeUndefined();
+    expect(calls[0].init).toEqual({ signal: expect.any(AbortSignal) });
   });
 
   // No shape guard on this call (see fetchArchivedRun's own comment): the
@@ -417,5 +420,21 @@ describe('the Reviewer picker options', () => {
     const rest = options.slice(1);
     expect(rest.map((o) => o.value)).toEqual([...members]);
     for (const o of rest) expect(o.label).toBe(reviewWord(o.value));
+  });
+});
+
+// The caller's signal — a poller's deadline (#758), or `useFetched`'s "nobody waits for this any more" (#915) — ends the request, not only the wait for it.
+describe('the caller’s signal reaches the request', () => {
+  it.each([
+    ['fetchAgentsStatus', '/api/agents/status', (s: AbortSignal) => fetchAgentsStatus(s)],
+    ['fetchOrchestratorRuns', '/api/orchestrator/runs', (s: AbortSignal) => fetchOrchestratorRuns(s)],
+    ['fetchOrchestratorArchive', '/api/orchestrator/archive', (s: AbortSignal) => fetchOrchestratorArchive(s)],
+    ['fetchArchivedRun', '/api/orchestrator/archive/run?project=%2Fp&runId=r-1', (s: AbortSignal) => fetchArchivedRun('/p', 'r-1', s)],
+    ['readHeld', '/api/items/held?project=%2Fp&id=%237', (s: AbortSignal) => readHeld('/p', '#7', s)],
+    ['fetchBranches', '/api/agents/branches?project=%2Fp', (s: AbortSignal) => fetchBranches('/p', s)],
+    ['fetchMergeCheck', '/api/agents/merge-check?project=%2Fp', (s: AbortSignal) => fetchMergeCheck('/p', s)],
+    ['fetchUncommitted', '/api/items/uncommitted?project=%2Fp&base=main', (s: AbortSignal) => fetchUncommitted('/p', 'main', s)]
+  ])('%s', async (_name, url, read) => {
+    await expectAbortReachesFetch(read, url);
   });
 });

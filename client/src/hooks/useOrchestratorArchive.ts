@@ -44,8 +44,8 @@ export function useOrchestratorArchive(): { runs: OrchestratorArchiveRun[]; refr
   const mountedRef = useMountedRef();
 
   const load = useCallback(
-    () =>
-      fetchOrchestratorArchive()
+    (signal: AbortSignal) =>
+      fetchOrchestratorArchive(signal)
         .then((payload) => {
           if (mountedRef.current) setRuns(payload.runs);
         })

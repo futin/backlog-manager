@@ -133,7 +133,7 @@ export function JiraTicketBody({
   // The Worktrees read (see the header): keyed on WHETHER a session is live, not on the session object a status poll replaces. The previous answer for the
   // same key stays drawn while a re-read is out, so the list does not blink on a Stop.
   const sessionLive = starting !== null || liveLinks.length > 0 || (sessions === null && reserved !== null);
-  const trees = useFetched(() => fetchJiraWorktrees(), [issue.key, sessionLive]);
+  const trees = useFetched((signal) => fetchJiraWorktrees(signal), [issue.key, sessionLive]);
   const keptTrees = useRef<{ key: string; payload: JiraWorktreesPayload } | null>(null);
   if (trees.status === 'ok' && trees.value !== null) keptTrees.current = { key: issue.key, payload: trees.value };
   else if (trees.status === 'failed') keptTrees.current = null;

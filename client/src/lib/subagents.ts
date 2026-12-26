@@ -1,7 +1,7 @@
 import { isOrphan, subagentState } from '../../../shared/agent';
 import type { SubagentDetail, SubagentJob, SubagentState } from '../../../shared/types';
 import type { PillTone } from './tones';
-import { errorOf } from './http';
+import { errorOf, sendGet } from './http';
 
 /**
  * The words and tones the subagent list draws (#611, spec docs/superpowers/specs/2026-11-24-subagent-visibility-design.md, "Copy"). Every string here is the
@@ -135,9 +135,14 @@ export function subagentRowFacts(job: SubagentJob, detail: SubagentDetail, nowMs
  * array, so a render never maps over something that is not a list. Rejects with the abort's reason when `signal` aborts (the poller's deadline, #758).
  */
 export async function fetchSubagents(sessionId: string, signal?: AbortSignal): Promise<SubagentDetail> {
-  const res = await fetch(`/api/agents/sessions/${encodeURIComponent(sessionId)}/subagents`, { signal });
-  const body: unknown = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(errorOf(body, `HTTP ${res.status}`));
-  if (typeof body !== 'object' || body === null || !Array.isArray((body as { agents?: unknown }).agents)) throw new Error('malformed response');
-  return body as SubagentDetail;
+  return sendGet(
+    `/api/agents/sessions/${encodeURIComponent(sessionId)}/subagents`,
+    async (res) => {
+      const body: unknown = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(errorOf(body, `HTTP ${res.status}`));
+      if (typeof body !== 'object' || body === null || !Array.isArray((body as { agents?: unknown }).agents)) throw new Error('malformed response');
+      return body as SubagentDetail;
+    },
+    signal
+  );
 }

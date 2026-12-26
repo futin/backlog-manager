@@ -26,11 +26,15 @@ function sameDeps(a: DependencyList, b: DependencyList): boolean {
  *   part of the key, so switching from skip to a real load starts exactly one request even with `deps` unchanged.
  * - Resolve → `ok`; reject — or throw before returning a promise — → `failed` with the error and `value: null`.
  * - An answer for a superseded key, or one landing after unmount, sets nothing — the guard every site used to own, owned once here.
+ * - `load` is handed an `AbortSignal` that fires at that same moment (#915), so the browser drops a read nobody waits for instead of holding a connection
+ *   for it: a person clicking down the runs list used to leave one request open per row. The rejection an abort causes is a superseded answer like any
+ *   other, so no caller sees an error. A caller hands the signal to its fetcher, except where the read is shared with another surface or is a POST:
+ *   `sendJson` takes a signal IN PLACE of its deadline (`LaunchSheet`'s plan).
  *
  * `load` is read at effect time through a ref, so a caller may pass a fresh closure every render; only `deps` decide when it runs — the same idiom as
  * `useCoalescedFetch`'s task ref.
  */
-export function useFetched<T>(load: (() => Promise<T>) | null, deps: DependencyList): Fetched<T> {
+export function useFetched<T>(load: ((signal: AbortSignal) => Promise<T>) | null, deps: DependencyList): Fetched<T> {
   const loadRef = useRef(load);
   loadRef.current = load;
 
@@ -47,11 +51,12 @@ export function useFetched<T>(load: (() => Promise<T>) | null, deps: DependencyL
     const task = loadRef.current;
     if (task === null) return;
     let current = true;
+    const abandoned = new AbortController();
     // A load that throws synchronously (a `fetch` that does not exist, a bad argument) is a failed read like any rejection, never an exception out of
     // this effect — `useProjectSources` used to get that by starting from `Promise.resolve()`.
     let pending: Promise<T>;
     try {
-      pending = task();
+      pending = task(abandoned.signal);
     } catch (e) {
       pending = Promise.reject(e);
     }
@@ -65,6 +70,7 @@ export function useFetched<T>(load: (() => Promise<T>) | null, deps: DependencyL
     );
     return () => {
       current = false;
+      abandoned.abort();
     };
   }, [gen]);
 

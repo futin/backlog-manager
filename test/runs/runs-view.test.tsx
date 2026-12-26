@@ -865,7 +865,7 @@ describe('RunsView', () => {
     await userEvent.click(screen.getByTestId(`runs-row-${RUN_DONE_BETA.runId}`));
 
     await waitFor(() => {
-      expect(mockFetchArchivedRun).toHaveBeenCalledWith(RUN_DONE_BETA.project, RUN_DONE_BETA.runId);
+      expect(mockFetchArchivedRun).toHaveBeenCalledWith(RUN_DONE_BETA.project, RUN_DONE_BETA.runId, expect.any(AbortSignal));
     });
   });
 
@@ -3049,7 +3049,7 @@ describe('RunsView · a remote run (task-48)', () => {
       global.fetch = jest.fn(() => Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) } as Response)) as jest.Mock;
       await renderRunsView(ARCHIVE_RUNS, LIVE_RUNS);
       await userEvent.click(screen.getByTestId(`runs-row-${LIVE_RUNS[0].runId}`));
-      await waitFor(() => expect(global.fetch).toHaveBeenCalledWith('/api/projects'));
+      await waitFor(() => expect(global.fetch).toHaveBeenCalledWith('/api/projects', { signal: expect.any(AbortSignal) }));
       await act(async () => {});
       expect(screen.getByTestId(`runs-row-${LIVE_RUNS[0].runId}`)).toBeInTheDocument();
       expect(screen.queryByTestId('run-detail-invisible')).toBeNull();
@@ -3285,7 +3285,7 @@ describe('a damaged run file, read through the server', () => {
     await renderRunsView(runs);
     for (const { runId } of [HEALTHY, RUN_DONE_BETA, DAMAGED]) expect(screen.getByTestId(`runs-row-${runId}`)).toBeInTheDocument();
     await userEvent.click(screen.getByTestId(`runs-row-${DAMAGED.runId}`));
-    await waitFor(() => expect(mockFetchArchivedRun).toHaveBeenCalledWith(DAMAGED.project, DAMAGED.runId));
+    await waitFor(() => expect(mockFetchArchivedRun).toHaveBeenCalledWith(DAMAGED.project, DAMAGED.runId, expect.any(AbortSignal)));
     await settle();
     expect(screen.getByTestId('run-detail-facts')).toBeInTheDocument();
 

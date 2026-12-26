@@ -152,8 +152,8 @@ export function JiraMentionModal({
   onClose: () => void;
 }) {
   const mounted = useMountedRef();
-  const thread = useFetched(() => fetchJiraThread(issue.key), [issue.key]);
-  const detail = useFetched(() => fetchJiraDetail(issue.key), [issue.key]);
+  const thread = useFetched((signal) => fetchJiraThread(issue.key, signal), [issue.key]);
+  const detail = useFetched((signal) => fetchJiraDetail(issue.key, signal), [issue.key]);
   // `dismissedHere` tells the two dismissed footers apart (the Undo line after this dialog's own Dismiss, Restore for a ticket opened dismissed); it belongs
   // to ONE ticket, so a step to another drops it on the render that carries the new key, the shownKey pattern `JiraDetail` uses.
   const [shownKey, setShownKey] = useState(issue.key);

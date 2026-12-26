@@ -73,7 +73,7 @@ export function useBranchState(
   noCheckout = false
 ): BranchState {
   const actionKey = jiraActionParam(action);
-  const refs = useFetched(repo === '' ? null : () => fetchJiraRefs(repo, key), [repo, key]);
+  const refs = useFetched(repo === '' ? null : (signal) => fetchJiraRefs(repo, key, signal), [repo, key]);
   const settled = refs.status === 'ok' || refs.status === 'failed';
   const known = refs.status === 'ok' ? refs.value : null;
 

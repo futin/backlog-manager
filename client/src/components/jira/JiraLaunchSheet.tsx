@@ -221,14 +221,14 @@ export function JiraLaunchSheet({
   // Copy prompt are disabled — and the moment it settles the key changes once, so `useFetched` starts exactly one request for it. Start can therefore
   // never send a choice other than the one the preview was composed for: any edit after the answer makes the key differ again and the answer reads stale.
   const previewable = branchSent && settled !== null && settled.choice === choiceKey;
-  const preview = useFetched(previewable ? () => fetchJiraPrompt(issue.key, action, repo, branch.choice, previewReview) : null, [
+  const preview = useFetched(previewable ? (signal) => fetchJiraPrompt(issue.key, action, repo, branch.choice, previewReview, signal) : null, [
     issue.key,
     actionKey,
     repo,
     choiceKey,
     half
   ]);
-  const detail = useFetched(() => fetchJiraDetail(issue.key), [issue.key]);
+  const detail = useFetched((signal) => fetchJiraDetail(issue.key, signal), [issue.key]);
 
   const promptText = preview.status === 'ok' ? preview.value : null;
   const promptRefusal = preview.status === 'failed' ? (preview.error instanceof Error ? preview.error.message : String(preview.error)) : null;

@@ -41,7 +41,7 @@ import {
   reviewFlags,
   reviewWord
 } from '../../../shared/agent';
-import { errorOf, sendJson } from './http';
+import { errorOf, sendGet, sendJson } from './http';
 import { EXECUTE_FINISHES } from '../../../shared/types';
 
 /**
@@ -140,7 +140,7 @@ function isAgentsStatus(data: unknown): data is AgentsStatus {
 }
 
 export async function fetchAgentsStatus(signal?: AbortSignal): Promise<AgentsStatus> {
-  const data = await unwrap<AgentsStatus>(await fetch('/api/agents/status', { signal }));
+  const data = await sendGet('/api/agents/status', unwrap<AgentsStatus>, signal);
   // Thrown, not returned-anyway: `useAgents`' own `.catch` already handles a
   // failed fetch — it keeps the status it holds, or reads "off" when it has
   // none, and retries (#864). Reusing that path here means a wrong-shaped 200
@@ -223,7 +223,7 @@ function isOrchestratorRunsPayload(data: unknown): data is OrchestratorRunsPaylo
 /** `GET /api/orchestrator/runs` (Task 8) — one entry per project with any run
  *  history, each already annotated with `fresh`/`pastRuns`. */
 export async function fetchOrchestratorRuns(signal?: AbortSignal): Promise<OrchestratorRunsPayload> {
-  const data = await unwrap<OrchestratorRunsPayload>(await fetch('/api/orchestrator/runs', { signal }));
+  const data = await sendGet('/api/orchestrator/runs', unwrap<OrchestratorRunsPayload>, signal);
   // Thrown, not returned-anyway, mirroring fetchAgentsStatus: a caller gets
   // a clean rejection rather than a payload that looks real until something
   // reads the wrong field out of it.
@@ -271,8 +271,8 @@ function isOrchestratorArchivePayload(data: unknown): data is OrchestratorArchiv
 /** `GET /api/orchestrator/archive` (Task 1) — every run the orchestrator
  *  state directory has ever recorded, across every project, verification
  *  tails already stripped by the server. */
-export async function fetchOrchestratorArchive(): Promise<OrchestratorArchivePayload> {
-  const data = await unwrap<OrchestratorArchivePayload>(await fetch('/api/orchestrator/archive'));
+export async function fetchOrchestratorArchive(signal?: AbortSignal): Promise<OrchestratorArchivePayload> {
+  const data = await sendGet('/api/orchestrator/archive', unwrap<OrchestratorArchivePayload>, signal);
   // Thrown, not returned-anyway, mirroring fetchOrchestratorRuns above: a
   // caller gets a clean rejection rather than a payload that looks real
   // until some row's render reads the wrong field out of it.
@@ -305,8 +305,9 @@ export async function fetchOrchestratorArchive(): Promise<OrchestratorArchivePay
  * caller already has in hand, so putting it in a query string here discloses
  * nothing that response didn't already hand the client.
  */
-export async function fetchArchivedRun(project: string, runId: string): Promise<OrchestratorRun> {
-  return unwrap<OrchestratorRun>(await fetch(`/api/orchestrator/archive/run?project=${encodeURIComponent(project)}&runId=${encodeURIComponent(runId)}`));
+export async function fetchArchivedRun(project: string, runId: string, signal?: AbortSignal): Promise<OrchestratorRun> {
+  const query = `project=${encodeURIComponent(project)}&runId=${encodeURIComponent(runId)}`;
+  return sendGet(`/api/orchestrator/archive/run?${query}`, unwrap<OrchestratorRun>, signal);
 }
 
 /**
@@ -405,9 +406,9 @@ export async function approvePlan(project: string, id: string, ifBodyHash: strin
  * `.worktrees/execute-<n>` for a tracker item. A read the confirm words its sentence from and nothing else; both parameters are encoded because the id
  * carries a `#` and the project is an absolute path.
  */
-export async function readHeld(project: string, id: string): Promise<ItemHeld> {
+export async function readHeld(project: string, id: string, signal?: AbortSignal): Promise<ItemHeld> {
   const query = `project=${encodeURIComponent(project)}&id=${encodeURIComponent(id)}`;
-  return unwrap<ItemHeld>(await fetch(`/api/items/held?${query}`));
+  return sendGet(`/api/items/held?${query}`, unwrap<ItemHeld>, signal);
 }
 
 /**
@@ -575,15 +576,15 @@ function isMergeCheckResult(data: unknown): data is MergeCheckResult {
  * a run onto `main` must never be blocked by a read that is only there to
  * offer alternatives to it.
  */
-export async function fetchBranches(project: string): Promise<string[]> {
-  const data = await unwrap<Unchecked<AgentBranchesPayload>>(await fetch(`/api/agents/branches?project=${encodeURIComponent(project)}`));
+export async function fetchBranches(project: string, signal?: AbortSignal): Promise<string[]> {
+  const data = await sendGet(`/api/agents/branches?project=${encodeURIComponent(project)}`, unwrap<Unchecked<AgentBranchesPayload>>, signal);
   const list = data.branches;
   if (!Array.isArray(list)) return [];
   return list.filter((b): b is string => typeof b === 'string' && b !== '');
 }
 
-export async function fetchMergeCheck(project: string): Promise<MergeCheckResult> {
-  const data = await unwrap<MergeCheckResult>(await fetch(`/api/agents/merge-check?project=${encodeURIComponent(project)}`));
+export async function fetchMergeCheck(project: string, signal?: AbortSignal): Promise<MergeCheckResult> {
+  const data = await sendGet(`/api/agents/merge-check?project=${encodeURIComponent(project)}`, unwrap<MergeCheckResult>, signal);
   // Thrown, not returned-anyway, mirroring fetchAgentsStatus /
   // fetchOrchestratorRuns above: a caller gets a clean rejection rather
   // than a payload that looks real until the render that reads `.covered`
@@ -633,10 +634,9 @@ function isUncommittedItems(data: unknown): data is UncommittedItems {
  * `main` as the default either way, and an always-present parameter is one
  * URL shape rather than two (#254).
  */
-export async function fetchUncommitted(project: string, base: string): Promise<UncommittedItems> {
-  const data = await unwrap<UncommittedItems>(
-    await fetch(`/api/items/uncommitted?project=${encodeURIComponent(project)}&base=${encodeURIComponent(base)}`)
-  );
+export async function fetchUncommitted(project: string, base: string, signal?: AbortSignal): Promise<UncommittedItems> {
+  const query = `project=${encodeURIComponent(project)}&base=${encodeURIComponent(base)}`;
+  const data = await sendGet(`/api/items/uncommitted?${query}`, unwrap<UncommittedItems>, signal);
   if (!isUncommittedItems(data)) {
     throw new Error('malformed /api/items/uncommitted response');
   }
@@ -681,7 +681,7 @@ function isWatchdogStatus(data: unknown): data is WatchdogStatus {
  *  unguarded on the server side (like `fetchAgentsStatus`'s own route), so
  *  this is a plain GET with no body to compose. Rejects with the abort's reason when `signal` aborts (the poller's deadline, #758). */
 export async function fetchWatchdog(signal?: AbortSignal): Promise<WatchdogStatus> {
-  const data = await unwrap<WatchdogStatus>(await fetch('/api/agents/watchdog', { signal }));
+  const data = await sendGet('/api/agents/watchdog', unwrap<WatchdogStatus>, signal);
   // Thrown, not returned-anyway, mirroring every other shape-guarded fetch
   // above: a caller gets a clean rejection rather than a payload that looks
   // real until the Settings group's own render reads the wrong field off it.

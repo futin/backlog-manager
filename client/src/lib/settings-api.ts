@@ -1,5 +1,5 @@
 import { unwrap } from './agents';
-import { errorOf, postJson, sendJson } from './http';
+import { errorOf, postJson, sendGet, sendJson } from './http';
 import { parseHeadlessConfig, parseReviewConfig } from '../../../shared/agent';
 import type { ColumnWidths, TableColumnsValue, TableId } from '../../../shared/table-columns';
 import type { HeadlessConfig, HeadlessSetting, ReviewConfig, ReviewSetting, SyncInterval, TimeZoneSetting } from '../../../shared/types';
@@ -19,8 +19,8 @@ function isTimeZoneSetting(data: unknown): data is TimeZoneSetting {
 }
 
 /** `GET /api/settings/timezone` — unguarded, a plain GET. */
-export async function fetchTimeZone(): Promise<TimeZoneSetting> {
-  const data = await unwrap<TimeZoneSetting>(await fetch('/api/settings/timezone'));
+export async function fetchTimeZone(signal?: AbortSignal): Promise<TimeZoneSetting> {
+  const data = await sendGet('/api/settings/timezone', unwrap<TimeZoneSetting>, signal);
   if (!isTimeZoneSetting(data)) throw new Error('malformed /api/settings/timezone response');
   return data;
 }
@@ -38,8 +38,8 @@ export async function updateTimeZone(timeZone: string | null): Promise<TimeZoneS
 }
 
 /** `GET /api/settings/table-columns` — the whole saved value, `{}` when nothing is stored. Each entry is read through `readEntry` by the caller, not here. */
-export async function fetchTableColumns(): Promise<TableColumnsValue> {
-  const data = await unwrap<unknown>(await fetch('/api/settings/table-columns'));
+export async function fetchTableColumns(signal?: AbortSignal): Promise<TableColumnsValue> {
+  const data = await sendGet('/api/settings/table-columns', unwrap<unknown>, signal);
   if (typeof data !== 'object' || data === null || Array.isArray(data)) throw new Error('malformed /api/settings/table-columns response');
   return data as TableColumnsValue;
 }
@@ -55,8 +55,8 @@ export async function updateTableColumns(tableId: TableId, widths: ColumnWidths 
  * `parseReviewConfig` the server and the skill's twin use, after `fileError` is set aside: a body the board cannot read as a config fails the read rather than
  * drawing pickers over a shape nobody wrote.
  */
-export async function fetchReviewSetting(): Promise<ReviewSetting> {
-  const data = await unwrap<unknown>(await fetch('/api/settings/review'));
+export async function fetchReviewSetting(signal?: AbortSignal): Promise<ReviewSetting> {
+  const data = await sendGet('/api/settings/review', unwrap<unknown>, signal);
   if (typeof data !== 'object' || data === null) throw new Error('malformed /api/settings/review response');
   const { fileError, ...rest } = data as Record<string, unknown>;
   const parsed = parseReviewConfig(rest);
@@ -83,8 +83,8 @@ export async function updateReviewSetting(config: ReviewConfig): Promise<ReviewC
  * host, plus where it came from. Validated with the strict `parseHeadlessConfig` the server and the tool's twin use, so a body the board cannot read as a
  * config fails the read rather than drawing chips over a shape nobody wrote.
  */
-export async function fetchHeadlessSetting(): Promise<HeadlessSetting> {
-  const data = await unwrap<unknown>(await fetch('/api/settings/headless'));
+export async function fetchHeadlessSetting(signal?: AbortSignal): Promise<HeadlessSetting> {
+  const data = await sendGet('/api/settings/headless', unwrap<unknown>, signal);
   if (typeof data !== 'object' || data === null) throw new Error('malformed /api/settings/headless response');
   const { config, source, error } = data as Record<string, unknown>;
   const parsed = parseHeadlessConfig(config);
