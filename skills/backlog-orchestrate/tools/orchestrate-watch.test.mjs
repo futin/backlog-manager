@@ -257,6 +257,30 @@ test('watch skips a malformed leading line and still finds the session id on the
   assert.equal(after.queue.find((q) => q.id === 'task-15').sessionId, 'deadbeef-1111-4fff-8fff-222222222222');
 });
 
+// The normal order for a fresh dispatch: the transcript is empty (or holds half a line) on the first check and gains its init event later. A watch that
+// scanned only once would leave `sessionId` null, and `reconcile` would then suggest redispatching where it could have resumed.
+test('watch picks up the session id from an init event appended after its first check', async (t) => {
+  const fx = watchFixture(t);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-jsonl-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const jsonl = path.join(dir, 'task-9.jsonl');
+  const init = fs.readFileSync(STREAM_INIT, 'utf8');
+  fs.writeFileSync(jsonl, init.slice(0, 20));
+  const child = spawnChild(t, 60_000);
+  const before = readRunFile(fx).updatedAt;
+
+  const watching = startCli(t, fx, {}, 'watch', 'task-9', '--pid', String(child.pid), '--jsonl', jsonl, '--interval-ms', '20', '--budget-ms', '30000');
+  // A heartbeat proves a check has already run over the incomplete file.
+  await until(() => readRunFile(fx).updatedAt !== before, 'the watch never ticked');
+  assert.equal(readRunFile(fx).queue[0].sessionId, null);
+  fs.appendFileSync(jsonl, init.slice(20));
+  await until(() => readRunFile(fx).queue[0].sessionId === 'a1b2c3d4-5e6f-4a1b-8c2d-9f0e1a2b3c4d', 'the appended init event was never read');
+
+  child.kill('SIGKILL');
+  const out = await watching.done;
+  assert.equal(out.status, 0, out.stderr);
+});
+
 // Supplementary: a `--jsonl` file that never gets created is tolerated for
 // exactly one interval (the child may not have opened it yet) but is a
 // hard exit-1 the moment a SECOND check still finds it missing.
@@ -391,6 +415,8 @@ test('watch exits 1 when --jsonl names something unreadable as a file at all (a 
   const out = run(project, home, 'watch', 'task-14', '--pid', String(child.pid), '--jsonl', dirAsJsonl, '--interval-ms', '30', '--budget-ms', '5000');
 
   assert.equal(out.status, 1);
+  // The message, not the status alone: an uncaught exception exits 1 too.
+  assert.match(out.stderr, /could not be read .* parse wedge/);
   child.kill('SIGKILL');
 });
 
@@ -418,6 +444,24 @@ test('watch missing --pid or --jsonl exits 1', (t) => {
 
   assert.equal(run(project, home, 'watch', 'task-1', '--jsonl', STREAM_INIT).status, 1);
   assert.equal(run(project, home, 'watch', 'task-1', '--pid', '123').status, 1);
+});
+
+// The dead pid ends a watch that accepted a bad value on its first check, so a lost refusal shows as a wrong status rather than a hang.
+test('watch refuses a --pid, --interval-ms or --budget-ms that is not a positive integer, writing nothing', async (t) => {
+  const { home, project } = watchFixture(t);
+  const before = fs.readFileSync(runFile(home, project), 'utf8');
+  const gone = String(await deadPid(t));
+
+  for (const flag of ['--pid', '--interval-ms', '--budget-ms']) {
+    for (const value of ['0', '-1', '1.5', 'abc']) {
+      const flags = { '--pid': gone, '--jsonl': STREAM_INIT, '--interval-ms': '20', '--budget-ms': '200', [flag]: value };
+      const out = run(project, home, 'watch', 'task-9', ...Object.entries(flags).flat());
+
+      assert.equal(out.status, 1, `${flag} ${value}: ${out.stderr}`);
+      assert.match(out.stderr, new RegExp(`${flag} must be a positive integer`), `${flag} ${value}`);
+    }
+  }
+  assert.equal(fs.readFileSync(runFile(home, project), 'utf8'), before);
 });
 
 // --- Task 5: verify ---------------------------------------------------------
@@ -496,6 +540,46 @@ test('verify prefers pnpm run when pnpm-lock.yaml is present, and orders test/ty
   );
 });
 
+// No lockfile in the verified directory (a workspace member, say), so `packageManager` alone has to pick the runner. Both runners are stubs on PATH: the case
+// is about which one is called, and a real pnpm asked for a pinned version would reach the network through corepack.
+test('verify takes the runner from package.json\'s packageManager when there is no pnpm lockfile', (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-3', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-bin-'));
+  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  for (const runner of ['npm', 'pnpm']) fs.writeFileSync(path.join(bin, runner), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+
+  for (const [packageManager, expected] of [
+    ['pnpm@9.0.0', 'pnpm run test'],
+    ['npm@10.0.0', 'npm run test']
+  ]) {
+    const worktree = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-verify-'));
+    t.after(() => fs.rmSync(worktree, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(worktree, 'package.json'), JSON.stringify({ packageManager, scripts: { test: 'true' } }));
+
+    const out = spawnSync('node', [SCRIPT, 'verify', 'task-3', '--cwd', worktree, '--json'], {
+      encoding: 'utf8',
+      cwd: project,
+      maxBuffer: CLI_MAX_BUFFER,
+      env: {
+        ...process.env,
+        PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+        BM_ORCH_HOME: home,
+        BM_ORCH_CONTROL_HOME: `${home}-control`,
+        CLAUDE_CODE_SESSION_ID: TEST_SESSION_ID
+      }
+    });
+
+    assert.equal(out.status, 0, out.stderr);
+    assert.deepEqual(
+      JSON.parse(out.stdout).map((r) => r.cmd),
+      [expected],
+      packageManager
+    );
+  }
+});
+
 // Test case 6: nothing resolvable at all → exit 5, zero rows written.
 test('verify with nothing resolvable exits 5 and writes zero verification rows', (t) => {
   const { home, project } = orchFixture(t);
@@ -567,6 +651,31 @@ test('verify.json with a non-string commands entry exits 1 with a clean message,
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))), 'run.json must be untouched on a malformed verify.json');
 });
 
+// The other two ways verify.json can be unusable are NOT refusals: a file that does not parse, or whose `commands` is not an array, gives way to the
+// package.json scripts.
+test('verify falls back to the package.json scripts when verify.json does not parse or its commands is not an array', (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-6', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+
+  for (const content of ['{ "commands": [', JSON.stringify({ commands: 'node -e "process.exit(1)"' })]) {
+    const worktree = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-verify-'));
+    t.after(() => fs.rmSync(worktree, { recursive: true, force: true }));
+    fs.mkdirSync(path.join(worktree, 'backlog'), { recursive: true });
+    fs.writeFileSync(path.join(worktree, 'backlog', 'verify.json'), content);
+    fs.writeFileSync(path.join(worktree, 'package.json'), JSON.stringify({ scripts: { test: 'node -e "process.exit(0)"' } }));
+
+    const out = run(project, home, 'verify', 'task-6', '--cwd', worktree, '--json');
+
+    assert.equal(out.status, 0, `${content}: ${out.stderr}`);
+    assert.deepEqual(
+      JSON.parse(out.stdout).map((r) => r.cmd),
+      ['npm run test'],
+      content
+    );
+  }
+});
+
 // Final-review Important 4: Node's default spawnSync maxBuffer is 1 MiB, and
 // a PASSING command that prints more than that is SIGTERMed — `status` comes
 // back `null`, so `status === 0` is false and a green suite is recorded red.
@@ -596,6 +705,20 @@ test('verify records a passing command that prints more than 1 MiB as passing, n
   // The row is still a TAIL, not the whole 1.6 MiB — the bigger buffer buys
   // an honest exit status, it does not widen what gets stored on the run.
   assert.ok(rows[0].tail.split('\n').length <= 20);
+});
+
+// The tail has a second limit beside the 20 lines: a few very long lines must not put megabytes on the run file. The END is what is kept.
+test('verify keeps only the last 8 KiB characters of a tail whose lines are very long', (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-7', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  const worktree = verifyWorktree(t, ['node -e "for (let i = 0; i < 5; i++) console.log(String(i).repeat(4000))"']);
+
+  const out = run(project, home, 'verify', 'task-7', '--cwd', worktree, '--json');
+
+  assert.equal(out.status, 0, out.stderr);
+  const printed = [0, 1, 2, 3, 4].map((i) => String(i).repeat(4000)).join('\n');
+  assert.equal(JSON.parse(out.stdout)[0].tail, printed.slice(-8192));
 });
 
 // Same finding, the other half: `result.error` is "we could not run this
@@ -648,7 +771,9 @@ test('verify kills a command that outlives BM_VERIFY_TIMEOUT_MS and records it a
   const worktree = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-verify-'));
   t.after(() => fs.rmSync(worktree, { recursive: true, force: true }));
   fs.mkdirSync(path.join(worktree, 'backlog'), { recursive: true });
-  const hang = 'node -e "setInterval(() => {}, 1000)"';
+  // It ignores SIGTERM, so only a SIGKILL ends it inside the bound: `spawnSync` signals once and then waits. The shell's `trap` is in force before anything
+  // runs and survives `exec`, and the sleep ends by itself past the outer timeout, so a regression leaves no process behind.
+  const hang = "trap '' TERM; exec sleep 40";
   fs.writeFileSync(path.join(worktree, 'backlog', 'verify.json'), JSON.stringify({ commands: [hang, 'node -e "process.exit(0)"'] }));
 
   const started = Date.now();
@@ -762,6 +887,7 @@ test('verify without --cwd exits 1', (t) => {
   const out = run(project, home, 'verify', 'task-1');
 
   assert.equal(out.status, 1);
+  assert.match(out.stderr, /usage: orchestrate\.mjs verify <itemId> --cwd <dir>/);
 });
 
 // --- Task 5: reconcile -------------------------------------------------
@@ -1004,6 +1130,28 @@ test('reconcile also skips a branched item — branched is a true exit like merg
 
   assert.equal(out.status, 0, out.stderr);
   assert.deepEqual(JSON.parse(out.stdout), []);
+});
+
+// Every terminal stage by name, each on its own item, beside one still in flight: a stage dropped from the set, or added to it, shows as a wrong list of ids.
+test('reconcile skips an item at each of the seven terminal stages and reports the one still in flight', (t) => {
+  const { home, project } = orchFixture(t);
+  const stages = ['merged', 'branched', 'failed', 'skipped', 'needs-answers', 'ungroomed', 'parked', 'verifying'];
+  const ids = stages.map((_, i) => `task-${60 + i}`);
+  for (const id of ids) seedReadyTask(project, id, 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  // Set on disk: reaching every exit through `stage` would test `stage`'s own preconditions, not reconcile's filter.
+  const data = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
+  for (const item of data.queue) item.stage = stages[ids.indexOf(item.id)];
+  assert.equal(data.queue.length, stages.length);
+  fs.writeFileSync(runFile(home, project), JSON.stringify(data, null, 2));
+
+  const out = run(project, home, 'reconcile', '--json');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(
+    JSON.parse(out.stdout).map((r) => r.id),
+    ['task-67']
+  );
 });
 
 test('reconcile with no run exits 3', (t) => {
@@ -1638,6 +1786,33 @@ test('keepalive ends `run` on a run that is not running, and `stage` on an item 
     assert.deepEqual(end, { id: 'task-9', beats: 0, ended });
     assert.equal(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'), before);
   }
+});
+
+test('keepalive ends `run` when a different running run has taken run.json, and stamps nothing on it', async (t) => {
+  const fx = reviewingFixture(t);
+  // `--max-ms` ends a helper that wrongly keeps beating, so that shows as `cap` instead of an hour's wait.
+  const helper = startCli(t, fx, fx.env, 'keepalive', 'task-9', '--interval-ms', '20', '--max-ms', '15000');
+  await beats(fx, 1);
+
+  // Swapped under the run lock, so a beat already in progress cannot write the old run back over the new one.
+  const lock = runLockFile(fx.home, fx.project);
+  await until(() => {
+    try {
+      fs.writeFileSync(lock, `${process.pid}\n${new Date().toISOString()}\n`, { flag: 'wx' });
+      return true;
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      return false;
+    }
+  }, 'the run lock never came free');
+  const next = readRunFile(fx);
+  next.runId = `${next.runId}-next`;
+  const replaced = `${JSON.stringify(next, null, 2)}\n`;
+  fs.writeFileSync(runFile(fx.home, fx.project), replaced);
+  fs.rmSync(lock);
+
+  assert.equal(endOf(await helper.done).ended, 'run');
+  assert.equal(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'), replaced);
 });
 
 test('keepalive refuses with exit 7 when another session leads the run, writing nothing', async (t) => {

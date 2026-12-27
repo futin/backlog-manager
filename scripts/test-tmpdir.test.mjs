@@ -71,3 +71,21 @@ test('the launcher runs its files from a directory whose path holds a space and 
   assert.notEqual(bad.status, 0, bad.stdout + bad.stderr)
   assert.match(bad.stdout, /probe-under-space/)
 })
+
+// The two calls main() makes besides the redirect, seen from outside: a dead run's root seeded under the launcher's TMPDIR is gone afterwards, and the runner
+// the test file was spawned by carries the capped concurrency flag. The probe reads that off its parent's command line, the one place it always appears.
+test('the launcher sweeps dead roots and caps how many files run at once', () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'launch-'))
+  const dead = spawnSync(process.execPath, ['-e', '']).pid
+  fs.mkdirSync(path.join(work, `bm-nodetest-${dead}-seed`))
+  const file = path.join(work, 'probe.test.mjs')
+  fs.writeFileSync(
+    file,
+    "import { test } from 'node:test'\nimport { execFileSync } from 'node:child_process'\n" +
+      "test('p', () => { console.log('PARENT=' + execFileSync('ps', ['-ww', '-o', 'args=', '-p', String(process.ppid)], { encoding: 'utf8' })) })\n"
+  )
+  const ok = spawnSync(process.execPath, [LAUNCHER, file], { encoding: 'utf8', env: { ...cleanEnv, TMPDIR: work } })
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr)
+  assert.match(ok.stdout, new RegExp(`PARENT=.*--test-concurrency=${testConcurrency()}(\\s|$)`, 'm'))
+  assert.deepEqual(fs.readdirSync(work), ['probe.test.mjs'])
+})

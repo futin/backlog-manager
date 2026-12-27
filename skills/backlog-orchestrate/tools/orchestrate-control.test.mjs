@@ -631,6 +631,7 @@ test('a stop is refused by the same two clauses a pause is — wrong runId, or o
 test('a stop refuses EVERY stage transition with exit 10, writing nothing — where a pause refuses only two', (t) => {
   const { home, project } = orchFixture(t);
   seedReadyTask(project, 'task-5', 'Some task');
+  seedReadyTask(project, 'task-6', 'Still pending');
   assert.equal(run(project, home, 'init', '--project', project).status, 0);
   assert.equal(run(project, home, 'stage', 'task-5', 'preflight').status, 0);
   assert.equal(run(project, home, 'stage', 'task-5', 'dispatched', '--worktree', '/w', '--branch', 'b').status, 0);
@@ -646,9 +647,12 @@ test('a stop refuses EVERY stage transition with exit 10, writing nothing — wh
   assert.match(merged.stderr, /--abort/);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))), 'run.json was modified by a refused stage');
 
-  // And the two the pause gate does cover.
+  // Two more the pause gate lets through for an item already past `dispatched`.
   assert.equal(run(project, home, 'stage', 'task-5', 'inspecting').status, 10);
   assert.equal(run(project, home, 'stage', 'task-5', 'reviewing').status, 10);
+  // And the two the pause gate does cover, each as a real TRANSITION (a re-stamp is pinned by the `--pid` case below).
+  assert.equal(run(project, home, 'stage', 'task-5', 'preflight').status, 10);
+  assert.equal(run(project, home, 'stage', 'task-6', 'dispatched', '--worktree', '/w6', '--branch', 'b6').status, 10);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))), 'run.json was modified by a refused stage');
 });
 
@@ -1042,6 +1046,15 @@ function spawnFakeClaude(t, home) {
   return child;
 }
 
+// `ChildProcess.killed` is set only by `.kill()` in this process, never by a signal `abort` sent from its own, so it cannot answer "was this
+// signalled". The exit can: end the process here with SIGKILL, and a SIGTERM that reached it first is what it died of instead.
+async function assertNotSignalled(child) {
+  const exited = once(child, 'exit');
+  child.kill('SIGKILL');
+  const [, signal] = await exited;
+  assert.equal(signal, 'SIGKILL', 'the process had already been signalled');
+}
+
 test('abort signals a live recorded pid whose process is a claude session', async (t) => {
   const { home, project } = orchFixture(t);
   seedReadyTask(project, 'task-5', 'Some task');
@@ -1057,7 +1070,7 @@ test('abort signals a live recorded pid whose process is a claude session', asyn
   assert.equal(signal, 'SIGTERM');
 });
 
-test('abort refuses to signal a live pid whose process is NOT a claude session — the pid-reuse guard', (t) => {
+test('abort refuses to signal a live pid whose process is NOT a claude session — the pid-reuse guard', async (t) => {
   const { home, project } = orchFixture(t);
   seedReadyTask(project, 'task-5', 'Some task');
   assert.equal(run(project, home, 'init', '--project', project).status, 0);
@@ -1079,10 +1092,10 @@ test('abort refuses to signal a live pid whose process is NOT a claude session �
   const out = run(project, home, 'abort');
   assert.equal(out.status, 0, out.stderr);
   assert.match(out.stdout, /signalled 0 live session\(s\)/);
-  assert.equal(stranger.killed, false);
+  await assertNotSignalled(stranger);
 });
 
-test('abort leaves a TERMINAL item\'s recorded pid alone, however alive that pid now is', (t) => {
+test('abort leaves a TERMINAL item\'s recorded pid alone, however alive that pid now is', async (t) => {
   const { home, project } = orchFixture(t);
   seedReadyTask(project, 'task-5', 'Some task');
   assert.equal(run(project, home, 'init', '--project', project).status, 0);
@@ -1096,7 +1109,7 @@ test('abort leaves a TERMINAL item\'s recorded pid alone, however alive that pid
   const out = run(project, home, 'abort');
   assert.equal(out.status, 0, out.stderr);
   assert.match(out.stdout, /signalled 0 live session\(s\)/);
-  assert.equal(child.killed, false);
+  await assertNotSignalled(child);
 });
 
 
@@ -1191,7 +1204,7 @@ test('the log file wins over a stale recorded pid, and the run file records what
   );
 });
 
-test("abort leaves a TERMINAL item's log-file pid alone, however alive it is", (t) => {
+test("abort leaves a TERMINAL item's log-file pid alone, however alive it is", async (t) => {
   const { home, project } = orchFixture(t);
   seedReadyTask(project, 'task-5', 'Some task');
   assert.equal(run(project, home, 'init', '--project', project).status, 0);
@@ -1204,10 +1217,10 @@ test("abort leaves a TERMINAL item's log-file pid alone, however alive it is", (
   const out = run(project, home, 'abort');
   assert.equal(out.status, 0, out.stderr);
   assert.match(out.stdout, /signalled 0 live session\(s\)/);
-  assert.equal(child.killed, false);
+  await assertNotSignalled(child);
 });
 
-test('the pid-reuse guard still binds a pid that came out of the log file', (t) => {
+test('the pid-reuse guard still binds a pid that came out of the log file', async (t) => {
   const { home, project } = orchFixture(t);
   seedReadyTask(project, 'task-5', 'Some task');
   assert.equal(run(project, home, 'init', '--project', project).status, 0);
@@ -1229,7 +1242,7 @@ test('the pid-reuse guard still binds a pid that came out of the log file', (t) 
   const out = run(project, home, 'abort');
   assert.equal(out.status, 0, out.stderr);
   assert.match(out.stdout, /signalled 0 live session\(s\)/);
-  assert.equal(stranger.killed, false);
+  await assertNotSignalled(stranger);
 });
 
 test('unreadable contents in the pid file are no answer, never an error', (t) => {

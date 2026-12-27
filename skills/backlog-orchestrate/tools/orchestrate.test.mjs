@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   ARCHIVED_SIDECARS_KEPT,
   RUN_STALE_MS,
@@ -23,8 +24,11 @@ import {
 } from './orchestrate.mjs';
 import { planHash, planSection } from './drift-lib.mjs';
 import {
+  SCRIPT,
+  STREAM_INIT,
   TASK_9_BODY,
   TASK_9_REL,
+  TEST_SESSION_ID,
   commitEverything,
   git,
   leftover,
@@ -75,6 +79,27 @@ function seedReadyBug(project, id, title) {
 // as a confusing staleness bug months later.
 test('RUN_STALE_MS is exactly 900000ms (15 minutes) — twin of shared/types.ts RUN_STALE_MS', () => {
   assert.equal(RUN_STALE_MS, 900000);
+});
+
+// The same hand copy twice more: `stage` validates against RUN_STAGES and `init --question-mode` against QUESTION_MODES, and neither may import shared/. Read
+// from both sources, as orchestrate-pr.test.mjs does for MERGE_MODES. `RunStage` is a type union with no value beside it, so its members are read out of the
+// declaration; the order is compared too, since shared/types.ts says it is the pipeline's.
+test('the tool’s RUN_STAGES and QUESTION_MODES copies equal shared/types.ts’s, read from both sources', () => {
+  const tool = fs.readFileSync(SCRIPT, 'utf8');
+  const types = fs.readFileSync(path.join(path.dirname(SCRIPT), '..', '..', '..', 'shared', 'types.ts'), 'utf8');
+  const wordsOf = (source, pattern) => {
+    const m = pattern.exec(source);
+    assert.ok(m, `no declaration matching ${pattern}`);
+    return [...m[1].matchAll(/'([^']+)'/g)].map((word) => word[1]);
+  };
+
+  const stages = wordsOf(types, /^export type RunStage =((?:\s*\| '[^']+')+);$/m);
+  assert.ok(stages.includes('pending') && stages.includes('parked'), `the union was not read whole: ${stages.join(', ')}`);
+  assert.deepEqual(wordsOf(tool, /^const RUN_STAGES = \[([^\]]*)\];$/m), stages);
+
+  const modes = wordsOf(types, /^export const QUESTION_MODES: readonly QuestionMode\[\] = \[([^\]]*)\];$/m);
+  assert.deepEqual(wordsOf(tool, /^const QUESTION_MODES = \[([^\]]*)\];$/m), modes);
+  assert.deepEqual(modes, ['decide', 'park']);
 });
 
 // --- Test case 1: init's shape matches the contract fixture exactly --------
@@ -186,6 +211,30 @@ test('init --project must be an absolute path — a relative one is a usage erro
 
   assert.equal(out.status, 1);
   assert.equal(fs.existsSync(runFile(home, project)), false);
+  // A write keyed by the path as GIVEN would land under `<home>/not%2Fabsolute/`, which the line above never looks at.
+  assert.deepEqual(fs.readdirSync(home), [], 'init must write nothing anywhere under BM_ORCH_HOME');
+});
+
+// A run.json that does not parse was hand-edited or damaged: this tool is its only writer, so reading it as "no run" would let `init` overwrite the one record
+// of what happened. Two different exits — `init` cannot proceed as given (1), every other command finds no run it can act on (3).
+test('a run.json that does not parse is refused and left byte for byte: init exits 1, a command that reads the run exits 3', (t) => {
+  const { home, project } = orchFixture(t);
+  const file = runFile(home, project);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const damaged = '{"runId": "run-2026';
+  fs.writeFileSync(file, damaged);
+
+  for (const [status, ...args] of [
+    [1, 'init', '--project', project],
+    [3, 'heartbeat'],
+    [3, 'stage', 'task-1', 'preflight']
+  ]) {
+    const out = run(project, home, ...args);
+    assert.equal(out.status, status, `${args[0]}: ${out.stderr}`);
+    assert.match(out.stderr, /exists but does not parse as JSON/);
+    assert.equal(fs.readFileSync(file, 'utf8'), damaged, `${args[0]} must not touch the file`);
+  }
+  assert.equal(fs.existsSync(runsDir(home, project)), false, 'nothing is archived either');
 });
 
 // --- Test case 2: a fresh running lock refuses a second init, untouched ----
@@ -1585,13 +1634,29 @@ test("stage, heartbeat, attention, finish, and status all resolve the project fr
   const { home, project } = orchFixture(t);
   const nested = path.join(project, 'a', 'b');
   fs.mkdirSync(nested, { recursive: true });
+  seedReadyTask(project, 'task-1', 'a task');
   assert.equal(run(project, home, 'init', '--project', project).status, 0);
 
   // Run from a subdirectory of the same repo — resolveProjectRoot must walk
   // up to the same root `init` was given, or this would 404 the run.
-  const out = run(nested, home, 'heartbeat');
+  // `finish` last: it ends the run the four before it need.
+  for (const args of [
+    ['heartbeat'],
+    ['stage', 'task-1', 'preflight'],
+    ['attention', 'task-1', '--kind', 'parked', '--detail', 'merge conflict'],
+    ['status', '--json'],
+    ['finish', '--status', 'done']
+  ]) {
+    const out = run(nested, home, ...args);
+    assert.equal(out.status, 0, `${args[0]}: ${out.stderr}`);
+  }
 
-  assert.equal(out.status, 0, out.stderr);
+  // All of it landed in the run `init` wrote, and nothing was keyed by the subdirectory.
+  const written = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
+  assert.equal(written.queue[0].stage, 'preflight');
+  assert.equal(written.attention.length, 1);
+  assert.equal(written.status, 'done');
+  assert.deepEqual(fs.readdirSync(home), [encodeURIComponent(project)]);
 });
 
 // --- Task 4: `plan` — the queue builder + refusal gate ----------------------
@@ -1703,6 +1768,13 @@ test('gateBug and gateTask find a ## Fix / ## Plan heading whatever its case (#6
   assert.match(placeholder[0], /## Fix is still a placeholder/);
   assert.deepEqual(gateTask('## Goal\n\ng\n\n## plan\n\nstep one\n').reasons, []);
   assert.deepEqual(gateTask('## Goal\n\ng\n\n## Plan\n\nstep one\n').reasons, []);
+});
+
+// The task half of the same refusal: a `## Plan` left at the capture placeholder has a heading and has content, so only this clause stops it reading as ready.
+test('gateTask refuses a Plan that is still the "unknown" placeholder', () => {
+  const { reasons } = gateTask('## Goal\n\ng\n\n## Plan\n\nunknown\n\n## Done when\n');
+  assert.equal(reasons.length, 1);
+  assert.match(reasons[0], /## Plan is still the "unknown" placeholder/);
 });
 
 test('the gate\'s UNKNOWN is a copy of server/src/items/parse.util.ts\'s', () => {
@@ -2446,6 +2518,34 @@ test('isZombieStatState treats a leading Z (zombie/defunct) as dead, everything 
   assert.equal(isZombieStatState('R+'), false);
   assert.equal(isZombieStatState('D'), false);
   assert.equal(isZombieStatState(''), false);
+});
+
+// The classifier above proves the string check; this proves `pidAlive` ASKS it. The pid is a live child, and the `ps` first on PATH decides what state it is
+// reported in — a real zombie cannot be made deterministically, and `watch` sees exactly the same two answers either way.
+test('watch treats a pid that ps reports as a zombie as gone, and one it reports as sleeping as alive', (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-9', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { stdio: 'ignore' });
+  t.after(() => child.kill());
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-ps-'));
+  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+
+  const watch = (state, budgetMs) => {
+    fs.writeFileSync(path.join(bin, 'ps'), `#!/bin/sh\necho '${state}'\n`, { mode: 0o755 });
+    return spawnSync(
+      process.execPath,
+      [SCRIPT, 'watch', 'task-9', '--pid', String(child.pid), '--jsonl', STREAM_INIT, '--interval-ms', '20', '--budget-ms', String(budgetMs)],
+      { cwd: project, encoding: 'utf8', env: { ...process.env, BM_ORCH_HOME: home, BM_ORCH_CONTROL_HOME: `${home}-control`, CLAUDE_CODE_SESSION_ID: TEST_SESSION_ID, PATH: `${bin}${path.delimiter}${process.env.PATH}` } }
+    );
+  };
+
+  // Exit 0 is "the child is gone"; exit 3 is "the budget ran out with it still there". The zombie's budget is generous so a slow machine cannot turn one into
+  // the other: a `watch` that asks returns on its first tick.
+  const zombie = watch('Z+', 5000);
+  assert.equal(zombie.status, 0, zombie.stderr);
+  const sleeping = watch('S+', 100);
+  assert.equal(sleeping.status, 3, sleeping.stderr);
 });
 
 // #705: the gate reads an item's `## Plan`, `## Fix` and `## Done when` through drift-lib's `extractSection`, the one the plan hash already used. A private

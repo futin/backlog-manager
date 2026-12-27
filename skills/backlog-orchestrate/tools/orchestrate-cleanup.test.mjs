@@ -518,6 +518,19 @@ test('cleanup 12: argv and item refusals — exit 1 with nothing written', (t) =
   assert.equal(fs.existsSync(path.join(fx.project, '.worktrees', CL_ID)), true);
 });
 
+// `cleanup` removes a worktree and deletes a branch, so a session that does not hold the run's lease must be turned away before either.
+test('cleanup 13: a session that is not the run\'s driver is refused with exit 7 — the worktree, the branch and the run file stay', (t) => {
+  const fx = mergedFixture(t);
+  const before = fs.readFileSync(runFile(fx.home, fx.project), 'utf8');
+
+  const out = runAs('sess-other', fx.project, fx.home, 'cleanup', CL_ID);
+
+  assert.equal(out.status, 7, `${out.stdout}${out.stderr}`);
+  assert.equal(fs.existsSync(path.join(fx.project, '.worktrees', CL_ID)), true);
+  assert.ok(branchList(fx.project).includes(`backlog/${CL_ID}`));
+  assert.equal(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'), before);
+});
+
 test('cleanup never forces a removal and never merges or pushes — the tool runs no `--force`, `git merge` or `git push` of its own on this path', () => {
   const source = fs.readFileSync(SCRIPT, 'utf8');
   const start = source.indexOf('function cmdCleanup(');

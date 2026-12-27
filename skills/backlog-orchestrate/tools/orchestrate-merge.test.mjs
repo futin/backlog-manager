@@ -180,6 +180,38 @@ test('merge-check 8: a dirty file the branch does not touch is not an overlap โ€
   assert.equal(fs.readFileSync(path.join(verifyDir, `${MC_ID}.dirty-paths`), 'utf8').trim(), 'README.md');
 });
 
+test('merge-check 8f: a staged rename of a file the branch edits is an overlap, named by its OLD path', (t) => {
+  const fx = mergeCheckFixture(t);
+  // With rename detection the probe would list only `src/b.ts`, which the branch never touched, and the merge would read as clean.
+  gitOk(fx.project, 'mv', 'src/a.ts', 'src/b.ts');
+
+  const out = mergeCheck(fx, MC_ID);
+
+  assert.equal(out.status, 0, out.stderr);
+  const verdict = JSON.parse(out.stdout.trim());
+  assert.equal(verdict.verdict, 'overlap');
+  assert.deepEqual(verdict.paths, ['src/a.ts']);
+});
+
+// Outcome 1 with a tree that is neither the project root nor one the run made: a person's own worktree. `created: true` here would hand ยง10 the
+// authority to remove it.
+test('merge-check 8g: a base held by a worktree a person made is the base tree, with created false', (t) => {
+  const fx = mergeCheckFixture(t, { base: 'feature/x' });
+  const theirs = path.join(fx.project, '.worktrees', 'my-own-tree');
+  gitOk(fx.project, 'worktree', 'add', theirs, 'feature/x');
+  const trees = treeListing(fx.project);
+
+  const out = mergeCheck(fx, MC_ID);
+
+  assert.equal(out.status, 0, out.stderr);
+  const verdict = JSON.parse(out.stdout.trim());
+  assert.equal(verdict.verdict, 'merge');
+  assert.equal(verdict.baseTree, theirs);
+  assert.equal(verdict.created, false);
+  assert.deepEqual(readRunJson(fx).baseTree, { path: theirs, created: false });
+  assert.deepEqual(treeListing(fx.project), trees, 'a second base worktree was created');
+});
+
 // Cases 6-8 run on the default base, where the base tree IS the project root, so a probe that read the root would pass all three. 8b-8e split the
 // two trees with `--base`: the dirt that can refuse a merge is the dirt in the tree being WRITTEN to, and dirt in the root says nothing about it.
 
@@ -627,6 +659,27 @@ test('leftover/worktree 5c: when the archive diff fails the park detail is fixed
   assert.match(probe.gitError, /feature\/x|fatal|unknown revision/);
   assert.ok(!probe.detail.includes(probe.gitError), 'git\'s line must not be inside the detail the body puts on a command line');
   assert.equal(worktreeCmd(fx, LW_ID).status, 1);
+});
+
+test('leftover/worktree 8b: when `git worktree add` itself refuses, exit 1 quotes git\'s fatal line and nothing is recorded', (t) => {
+  const fx = leftoverFixture(t);
+  seedItemBranch(fx, LW_ID);
+  // The branch is checked out somewhere else, which the leftover probe does not look for: the verdict is still `reattach`, and git says no.
+  gitOk(fx.project, 'worktree', 'add', path.join(fx.project, '.worktrees', 'elsewhere'), `backlog/${LW_ID}`);
+  assert.equal(verdictOf(leftover(fx, LW_ID)).verdict, 'reattach');
+  const file = runFile(fx.home, fx.project);
+  const before = fs.readFileSync(file);
+
+  const out = worktreeCmd(fx, LW_ID);
+
+  const tree = path.join(fx.project, '.worktrees', LW_ID);
+  assert.equal(out.status, 1, out.stdout);
+  assert.equal(out.stdout, '');
+  assert.ok(out.stderr.includes(`git worktree add ${tree} backlog/${LW_ID} failed (git: fatal: `), out.stderr);
+  assert.match(out.stderr, /elsewhere/);
+  assert.match(out.stderr, /Nothing was recorded/);
+  assert.ok(before.equals(fs.readFileSync(file)), 'the refusal wrote the run file');
+  assert.equal(fs.existsSync(tree), false);
 });
 
 test('leftover/worktree 9: a tracker project has no item file, so no presence probe runs and nothing parks', async (t) => {

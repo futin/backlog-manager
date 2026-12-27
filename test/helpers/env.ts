@@ -162,6 +162,18 @@ process.env.BM_TABLE_COLUMNS_FILE = join(mkdtempSync(join(tmpdir(), 'bm-table-co
 process.env.BM_JIRA_MENTIONS_FILE = join(mkdtempSync(join(tmpdir(), 'bm-jira-mentions-')), 'jira-mentions.json');
 
 /**
+ * `BM_REVIEW_FILE`, `BM_HEADLESS_FILE`, `BM_TICK_FILE` — three more settings files the server WRITES (`POST /api/settings/review`, `/api/settings/headless`,
+ * `/api/ticks/config`), so a suite that posts to one without an override would overwrite the developer's real `~/.backlog-manager/settings/…`; and
+ * `BM_TICK_HOME`, the per-project tick state the server only reads, which `GET /api/ticks` would otherwise answer from the developer's real machine. A path
+ * under a fresh temp directory that does not exist yet reads as that store's empty state. `=`, not `||=`, as above: an exported path is exactly the real one.
+ * `test/guards/env-isolation.test.ts` pins this list against the variables `server/src` reads.
+ */
+process.env.BM_REVIEW_FILE = join(mkdtempSync(join(tmpdir(), 'bm-review-')), 'review.json');
+process.env.BM_HEADLESS_FILE = join(mkdtempSync(join(tmpdir(), 'bm-headless-')), 'headless.json');
+process.env.BM_TICK_FILE = join(mkdtempSync(join(tmpdir(), 'bm-tick-file-')), 'tick.json');
+process.env.BM_TICK_HOME = join(mkdtempSync(join(tmpdir(), 'bm-tick-home-')), 'tick');
+
+/**
  * `BM_MONGO_URL` — this suite file's own database on the run's memory replica set (`global-setup.ts` starts it and exports its base). `=`, not `||=`, for the
  * reason the credential block above gives: a developer's exported `BM_MONGO_URL` is exactly the value that must not reach a test, and the untouched default
  * is the real compose database on `127.0.0.1:27018`. The name is unique per suite file (`bm-<worker>-<random>`) so two suites never see each other's

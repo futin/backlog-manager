@@ -83,6 +83,8 @@ const CASES = [
   ['out-of-scope item stays bookkeeping', [m('backlog/out-of-scope/x.md', 2, 0), m('README.md', 1, 0)], true, 'docs'],
   ['nested path under a leaf denied', [m('backlog/bugs/open/sub/x.md', 1, 0)], false, null, 'backlog/bugs/open/sub/x.md is never low-risk'],
   ['item renamed out of backlog/', [other('R', 'notes/x.md', { oldPath: 'backlog/bugs/open/x.md' })], false, null, 'backlog/bugs/open/x.md renamed'],
+  // The mirror: a source file moved INTO an item directory is a source file removed, not bookkeeping.
+  ['source renamed into an item dir', [other('R', 'backlog/bugs/open/a.md', { oldPath: 'src/a.ts' }), m('README.md', 3, 1)], false, null, 'src/a.ts renamed'],
   // #911: a file is one of the listed kinds or the change is refused. The first 18 each came out as low risk before that.
   ...[
     'compose.yaml', 'compose.yml', 'docker-compose.yaml', '.npmrc', '.husky/pre-push', 'Makefile', 'Jenkinsfile', '.circleci/config.yml',

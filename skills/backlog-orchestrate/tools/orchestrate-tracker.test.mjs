@@ -955,6 +955,25 @@ test('C-1: finish stamps finished on the last-touched claimed item, and only tha
   assert.equal(beats[0].body.finished.at, run.updatedAt, 'the stamp and the journal name one instant');
 });
 
+// C-1's last-touched item is also its last in the queue. Here it is the middle one — the shape a resumed earlier item leaves — so neither queue end passes.
+test('C-1: finish stamps the claim touched last, wherever it sits in the queue', async (t) => {
+  const { home, project } = await seededTrackerRun(t, [
+    { id: '3', stage: 'merged', at: '2026-09-19T10:00:00.000Z', claim: 503 },
+    { id: '5', stage: 'merged', at: '2026-09-19T10:05:00.000Z', claim: 505 },
+    { id: '7', stage: 'skipped', at: '2026-09-19T10:02:00.000Z', claim: 507 },
+  ]);
+
+  const { out, requests } = await withApi({ '/api/items/heartbeat': { status: 201, body: { commentId: 505, record: { v: 1 } } } }, (port) =>
+    runApi(project, home, port, 'finish', '--status', 'done'),
+  );
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(
+    posts(requests, 'heartbeat').map((r) => r.body.commentId),
+    [505],
+  );
+});
+
 test('C-2: finish with the API down exits 0, says so once, and the run file still reads done', async (t) => {
   const { home, project } = await seededTrackerRun(t, [{ id: '3', stage: 'merged', claim: 503 }]);
   const port = await closedPort();
@@ -990,6 +1009,23 @@ test('C-3: attention posts one marker comment mentioning the token-s user, and s
   assert.equal(bare.length, 1);
   assert.doesNotMatch(bare[0].body.body, /@/);
 });
+
+for (const [what, port, line] of [
+  ['refused', null, /attention comment on #5 was refused: github said no/],
+  ['unreachable', closedPort, /attention comment on #5 could not be sent: /],
+]) {
+  test(`C-3: an attention comment that is ${what} is one stderr line, exit 0, and the entry is still recorded`, async (t) => {
+    const { home, project } = await seededTrackerRun(t, [{ id: '5', stage: 'parked', claim: 505 }]);
+    const attention = (p) => runApi(project, home, p, 'attention', '5', '--kind', 'parked', '--detail', 'x');
+    const routes = { '/api/trackers': TRACKERS('futin'), '/api/items/comment': { status: 502, body: { error: 'github said no' } } };
+
+    const out = port === null ? (await withApi(routes, attention)).out : await attention(await port());
+
+    assert.equal(out.status, 0, out.stderr);
+    assert.match(out.stderr, line);
+    assert.deepEqual(JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).attention, [{ id: '5', kind: 'parked', detail: 'x' }]);
+  });
+}
 
 test('C-4: heartbeat keeps every claim the run still holds alive, and none it released', async (t) => {
   const { home, project } = await seededTrackerRun(t, [
@@ -1238,6 +1274,38 @@ test('C-5: reconcile reads who holds each item, and another run-s live claim mea
   const down = await runApi(project, home, await closedPort(), 'reconcile', '--json');
   assert.equal(down.status, 0, down.stderr);
   assert.deepEqual(JSON.parse(down.stdout).map((r) => r.claim), ['unknown', 'unknown']);
+});
+
+test('C-6: a stale claim from another run and a released one read released, no claim reads none, and none of them skips', async (t) => {
+  const { home, project } = await seededTrackerRun(t, [
+    { id: '3', stage: 'reviewing', claim: 503 },
+    { id: '5', stage: 'reviewing', claim: 505 },
+    { id: '7', stage: 'reviewing', claim: 507 },
+  ]);
+  const stale = new Date(Date.now() - 20 * 60_000).toISOString();
+  const other = { runId: 'run-20260101-000000' };
+  const records = {
+    // A crashed machine's claim: unreleased, another run's, past the stale window.
+    '#3': { v: 1, session: 'B', heartbeat: stale, run: other },
+    // Given back, with a heartbeat that would still read live.
+    '#5': { v: 1, session: 'B', heartbeat: new Date().toISOString(), run: other, released: { at: stale } },
+    '#7': null,
+  };
+
+  const { out } = await withApi({ '/api/items/claim': (_body, url) => ({ body: { commentId: 9, record: records[url.searchParams.get('id')] } }) }, (port) =>
+    runApi(project, home, port, 'reconcile', '--json'),
+  );
+
+  assert.equal(out.status, 0, out.stderr);
+  const rows = JSON.parse(out.stdout);
+  assert.deepEqual(
+    rows.map((r) => [r.id, r.claim, r.suggestion]),
+    [
+      ['3', 'released', 'park'],
+      ['5', 'released', 'park'],
+      ['7', 'none', 'park'],
+    ],
+  );
 });
 
 // --- Q-1 … Q-7: `orchestrator:queued`, the driver's half (task-55) -----------

@@ -48,6 +48,8 @@ test('lockSnapshot: free, held inside the ttl, stale past it, stale when unreada
   assert.deepEqual(lockSnapshot(dir, at, ttl), { state: 'free', raw: null });
   writeLock(dir, lock('bug-1'));
   assert.deepEqual(lockSnapshot(dir, at + ttl - 1, ttl), { state: 'held', lock: lock('bug-1'), raw: bytes() });
+  // the boundary itself: held FOR ttlMs, stale from then on
+  assert.equal(lockSnapshot(dir, at + ttl, ttl).state, 'stale');
   assert.deepEqual(lockSnapshot(dir, at + ttl + 1, ttl), { state: 'stale', lock: lock('bug-1'), raw: bytes() });
   fs.writeFileSync(path.join(dir, 'lock'), 'not json');
   assert.equal(lockSnapshot(dir, at, ttl).state, 'stale');
@@ -122,6 +124,15 @@ test('contentHash of a tracker body never normalises, even when it opens and clo
   // an LF body keeps the hash it always had, and a file's text is what it was without the option
   assert.equal(contentHash(ITEM, { tracker: true }), contentHash(ITEM));
   assert.notEqual(contentHash(body), contentHash(body, { tracker: true }));
+});
+
+// No closing `---` means there is no frontmatter to leave lines out of: the whole text is hashed, so any edit, a bookkeeping-looking one included, moves it.
+test('contentHash of frontmatter that never closes hashes the whole text', () => {
+  const open = '---\ntitle: A thing\nupdated: 2026-10-02\n## Plan\nDo it.\n';
+  for (const text of [open, open.replace(/\n/g, '\r\n')]) {
+    assert.equal(contentHash(text), createHash('sha256').update(text).digest('hex'));
+  }
+  assert.notEqual(contentHash(open.replace('updated: 2026-10-02', 'updated: 2027-01-01')), contentHash(open));
 });
 
 test('recordOutcome keeps the last 50', (t) => {

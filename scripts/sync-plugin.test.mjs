@@ -254,7 +254,7 @@ test('pruneOldVersions answers nothing when the versions directory does not exis
 // repo this case commits, because that is the half of main() the digests compare.
 const HEAD = 'feedfacecafe0000000000000000000000000000';
 
-function mainFixture(t, { dirty = '', install: onInstall = 'copy' } = {}) {
+function mainFixture(t, { dirty = '', ahead = 0, behind = 0, install: onInstall = 'copy' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sync-plugin-main-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const repo = join(dir, 'repo');
@@ -297,7 +297,12 @@ function mainFixture(t, { dirty = '', install: onInstall = 'copy' } = {}) {
     gitReads.push(args.join(' '));
     if (args[0] === 'rev-parse') return HEAD;
     if (args[0] === 'status') return dirty;
-    if (args[0] === 'rev-list') return '0';
+    // Answered by range, so a main() that counts any other one gets a throw rather than a clean '0'.
+    if (args[0] === 'rev-list') {
+      const counts = { 'origin/main..HEAD': ahead, 'HEAD..origin/main': behind };
+      assert.ok(Object.hasOwn(counts, args.at(-1)), `unexpected rev-list range: ${args.join(' ')}`);
+      return String(counts[args.at(-1)]);
+    }
     return '';
   };
   const out = { log: [], error: [], warn: [] };
@@ -338,6 +343,18 @@ test('main refuses before the uninstall when the tree cannot be published, and w
   assert.equal(missing.run(), 1);
   assert.deepEqual(missing.calls, []);
   assert.ok(missing.out.error[0].includes('is not installed'), missing.out.error.join('\n'));
+});
+
+test('main refuses before the uninstall when HEAD is ahead of origin/main, or behind it', (t) => {
+  for (const [counts, needle] of [
+    [{ ahead: 2 }, 'HEAD is 2 commit(s) ahead of origin/main'],
+    [{ behind: 3 }, 'HEAD is 3 commit(s) behind origin/main']
+  ]) {
+    const fx = mainFixture(t, counts);
+    assert.equal(fx.run(), 1, needle);
+    assert.deepEqual(fx.calls, [], needle);
+    assert.ok(fx.out.error.some((line) => line.startsWith(needle)), fx.out.error.join('\n'));
+  }
 });
 
 // The one window that leaves the machine with no plugin: the uninstall ran and the install did not. The message has to say so and hand over the fix, and

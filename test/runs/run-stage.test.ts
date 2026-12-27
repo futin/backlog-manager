@@ -93,9 +93,16 @@ describe('run stage tones', () => {
     for (const stage of ALL_STAGES) {
       expect(stageGlyph(stage).length).toBeGreaterThan(0);
     }
-    expect(stageGlyph('merged')).toBe(stageGlyph('merged'));
-    expect(stageGlyph('merged')).not.toBe(stageGlyph('failed'));
-    expect(stageGlyph('pending')).not.toBe(stageGlyph('verifying'));
+    // One glyph per tone, both ways: every stage of a tone draws the same mark, and no two tones share one.
+    const byTone = new Map<string, Set<string>>();
+    for (const stage of ALL_STAGES) {
+      const glyphs = byTone.get(STAGE_TONE[stage]) ?? new Set<string>();
+      byTone.set(STAGE_TONE[stage], glyphs.add(stageGlyph(stage)));
+    }
+    for (const [tone, glyphs] of byTone) {
+      expect({ tone, glyphs: glyphs.size }).toEqual({ tone, glyphs: 1 });
+    }
+    expect(new Set([...byTone.values()].flatMap((g) => [...g])).size).toBe(byTone.size);
   });
 });
 

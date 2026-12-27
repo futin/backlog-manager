@@ -166,7 +166,19 @@ describe('useParentRead — one read per parent key', () => {
     expect(urls).toHaveLength(1);
     expect((await rb)?.key).toBe('P-1');
     expect(b.result.current.read.state).toBe('ready');
+    // One of the two holders letting go drops nothing: the next surface is answered from the store, with no second request.
     a.unmount();
+    const held = renderHook(() => useParentRead('P-1'));
+    let rHeld: Promise<JiraIssue | null> = Promise.resolve(null);
+    act(() => {
+      rHeld = held.result.current.ask();
+    });
+    expect(urls).toHaveLength(1);
+    await act(async () => {
+      await rHeld;
+    });
+    expect((await rHeld)?.key).toBe('P-1');
+    held.unmount();
     b.unmount();
     const c = renderHook(() => useParentRead('P-1'));
     act(() => {
