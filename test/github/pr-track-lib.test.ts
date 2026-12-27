@@ -62,6 +62,12 @@ describe('Merge cell', () => {
     ['armed beats draft', { ...armed, draft: true }, {}, idle, 'run', 'auto · squash'],
     ['draft beats failing', { draft: true, checks: 'failure' }, {}, idle, 'na', 'draft'],
     ['failing', { checks: 'failure' }, {}, idle, 'na', 'blocked'],
+    ['failing, unstable: GitHub would merge it', { checks: 'failure', mergeState: 'unstable' }, {}, idle, 'warn', 'can override'],
+    ['failing, blocked by GitHub', { checks: 'failure', mergeState: 'blocked' }, {}, idle, 'na', 'blocked'],
+    ['failing, unstable, no method', { checks: 'failure', mergeState: 'unstable' }, { methods: [] }, idle, 'na', 'blocked'],
+    ['armed beats the override', { ...armed, checks: 'failure', mergeState: 'unstable' }, {}, idle, 'run', 'auto · squash'],
+    ['merging beats the override', { checks: 'failure', mergeState: 'unstable' }, {}, { merging: true, updating: false }, 'run', 'merging…'],
+    ['draft beats the override', { draft: true, checks: 'failure', mergeState: 'unstable' }, {}, idle, 'na', 'draft'],
     ['conflicting beats no method', { mergeable: 'conflicting' }, { methods: [] }, idle, 'na', 'blocked'],
     ['no method beats changes', { review: 'changes-requested' }, { methods: [] }, idle, 'na', 'no method'],
     ['changes beat behind', { review: 'changes-requested', mergeState: 'behind' }, {}, idle, 'na', 'after changes'],
@@ -116,6 +122,8 @@ describe('nextMove', () => {
     ['no methods', {}, { methods: [] }, {}, 'blocked', 'Blocked', 'no merge method allowed', false],
     ['sync off, behind', { mergeState: 'behind' }, { syncOff: 'sync is off' }, {}, 'blocked', 'Blocked', 'sync off', false],
     ['failing, not behind', { checks: 'failure' }, {}, {}, 'blocked', 'Blocked', 'checks failing', false],
+    // The override lives in the menu only: one press on the main half must never merge a red PR.
+    ['failing, unstable', { checks: 'failure', mergeState: 'unstable' }, {}, {}, 'blocked', 'Blocked', 'checks failing', false],
     ['pending, arm allowed', { checks: 'pending' }, {}, {}, 'arm', 'Auto-merge', null, false],
     ['pending, arm not allowed', { checks: 'pending' }, { autoMergeAllowed: false }, {}, 'merge', 'Merge', null, false],
     ['clean', {}, {}, {}, 'merge', 'Merge', null, true],
@@ -183,6 +191,69 @@ describe('mergeMenuRows', () => {
     expect(line(open, 'update')).toBe('merge main into groom/655');
     expect(line(open, 'resolve')).toBe('merge main in with a headless session');
     expect(line(rows(armedPr), 'auto-merge')).toBe('GitHub stops waiting to merge');
+  });
+  describe('the override rows, on a red PR GitHub would merge', () => {
+    const red = { checks: 'failure', mergeState: 'unstable' } as const;
+    const mergeRows = (r: ReturnType<typeof rows>) => r.filter((x) => x.id.startsWith('merge'));
+
+    it('one method → one live Merge anyway row, unticked, its method kept', () => {
+      const r = mergeRows(rows(red, { methods: ['rebase'] }));
+      expect(r).toEqual([
+        { id: 'merge', label: 'Merge anyway', line: 'checks failing · merges into main now', block: null, ticked: false, override: true, method: 'rebase' }
+      ]);
+    });
+
+    it('several methods → one row each, none ticked and none called the default', () => {
+      const r = mergeRows(rows(red, three));
+      expect(r.map((x) => [x.id, x.label, x.method])).toEqual([
+        ['merge:squash', 'Squash and merge anyway', 'squash'],
+        ['merge:merge', 'Create a merge commit anyway', 'merge'],
+        ['merge:rebase', 'Rebase and merge anyway', 'rebase']
+      ]);
+      expect(r.map((x) => [x.line, x.block, x.ticked, x.override])).toEqual(Array(3).fill(['checks failing · merges into main now', null, false, true]));
+    });
+
+    it.each([
+      ['the only check', { total: 1, failing: 1, running: 0 }, '1 check failing · merges into main now'],
+      ['one of three', { total: 3, failing: 1, running: 0 }, '1 of 3 checks failing · merges into main now'],
+      ['both of two', { total: 2, failing: 2, running: 0 }, '2 checks failing · merges into main now'],
+      ['no counts', null, 'checks failing · merges into main now']
+    ] as const)('sizes the failure from the tally: %s', (_n, checkCounts, line) => {
+      expect(mergeRows(rows({ ...red, checkCounts }))[0]!.line).toBe(line);
+    });
+
+    it("names the PR's own base", () => {
+      expect(mergeRows(rows({ ...red, base: 'release/2' }))[0]!.line).toBe('checks failing · merges into release/2 now');
+    });
+
+    it('leaves arming auto-merge closed: GitHub would wait on the same checks', () => {
+      expect(rows(red).find((x) => x.id === 'auto-merge')).toMatchObject({ label: 'Enable auto-merge', block: 'checks failing', override: false });
+    });
+
+    it('an armed PR keeps its ticked disarm beside the live override rows', () => {
+      const r = rows({ ...red, ...armedPr });
+      expect(mergeRows(r).map((x) => [x.block, x.ticked, x.override])).toEqual(Array(2).fill([null, false, true]));
+      expect(r.find((x) => x.id === 'auto-merge')).toMatchObject({ label: 'Disable auto-merge', block: null, ticked: true, override: false });
+    });
+
+    it("keeps the ordinary names and the reason when GitHub's own word is blocked", () => {
+      const r = mergeRows(rows({ ...red, mergeState: 'blocked' }));
+      expect(r.map((x) => [x.label, x.block, x.override])).toEqual([
+        ['Squash and merge', 'checks failing', false],
+        ['Create a merge commit', 'checks failing', false]
+      ]);
+    });
+
+    it('a repo with no method has nothing to override with', () => {
+      expect(mergeRows(rows(red, { methods: [] }))).toEqual([
+        { id: 'merge', label: 'Merge', line: 'no merge method allowed', block: 'checks failing', ticked: false, override: false }
+      ]);
+    });
+
+    it('a clean PR has no override row', () => {
+      expect(rows({ mergeable: 'conflicting' }, three, { resolveGate: 'shown' }).map((x) => x.override)).toEqual(Array(6).fill(false));
+      expect(rows({}, three).map((x) => x.override)).toEqual(Array(5).fill(false));
+    });
   });
   it('carries each block reason in place of its line', () => {
     const r = rows({ draft: true }, three);
