@@ -70,7 +70,8 @@ a hand copy as its outermost gate in both queue builders, and a twin guard runs 
 - Produces elsewhere: `now: number`, required, on `OrchestrateSheet`'s props and `useOrchestrateDraft`'s input; `inProgress: number` on `OrchestrateDraft`.
   `draft.queue` is the FREE queue, so the points split, the rows, the order and the uncommitted fates already work on what is left. The ticks do not: the three
   `setSelected` updaters take the ids of ALL open rows as their `queueIds`, so a held row keeps its tick or its untick, and `select all` ticks the held rows
-  too, so it still collapses to `null`.
+  too, so it still collapses to `null`. `select none` under `any` unticks them as well, on purpose: whoever ticks rows by hand after it chose a list.
+  `draft.queueIds` is the ids of all open rows.
 
 - [ ] **Step 1: Write the failing derivation tests** in `orchestrate-draft.test.ts`:
   - `splitInProgress`: of three rows (no stamp; files stamp with phase `groom`; tracker claim beaten 1 minute ago with phase `execute`) only the first is in
@@ -78,7 +79,8 @@ a hand copy as its outermost gate in both queue builders, and a twin guard runs 
     with `dispatched: true`, each counts as in progress; an empty list gives two empty lists; order is kept with a blocked row between two free ones.
   - `resolveSelection`: visible `[A]`, held `[B]`: `selected` null → not narrowed; `{A, B}` → not narrowed; `{A}` → narrowed, `selectedIds` `[A]`.
   - `hiddenText`: `(1, 0, 0, null)` → `1 hidden: 1 in progress`; `(1, 2, 0, 5)` → `3 hidden: 1 in progress, 2 above 5`; `(1, 2, 3, 5)` →
-    `6 hidden: 1 in progress, 2 above 5, 3 not scored`; `(0, 0, 0, null)` → `null`. The existing cases keep their answers with a leading `0`.
+    `6 hidden: 1 in progress, 2 above 5, 3 not scored`; `(0, 0, 0, null)` → `null`. The existing cases keep their answers with a leading `0`, and the existing
+    `resolveSelection` calls with a trailing `[]`.
   - `selectionRefusal`: `(0, 0, 0, null, 2)` and `(0, 0, 0, 5, 2)` → `ALL_IN_PROGRESS`; `(0, 0, 0, null, 0)` → `null`; `(0, 0, 0, 5, 0)` → the existing
     `nothing in this queue is scored 5 or below…` sentence; `(2, 2, 0, null, 1)` → the existing `pick at least one item, or select all…` sentence.
 - [ ] **Step 2: Write the failing view tests.**
@@ -86,15 +88,16 @@ a hand copy as its outermost gate in both queue builders, and a twin guard runs 
     `1 hidden: 1 in progress` under `any`; an item both in progress and scored above the limit is counted once, as in progress; all in progress draws
     `ALL_IN_PROGRESS` exactly once, and neither `nothing groomed and open in this project` nor a `hidden:` line, under `any` and under a limit of 5; no items at
     all still draws `nothing groomed and open in this project`. Order step over an all-in-progress queue draws `ALL_IN_PROGRESS`, and over a queue where nothing
-    is ticked the `pick at least one item…` refusal.
+    is ticked under `any` the `pick at least one item…` refusal.
   - `orchestrator-start-ui.test.tsx`, through the real sheet: with one free and one in-progress item, no checkbox is named `select <held id>`, and an untouched
     walk to Start posts a body with no `ids` key; with every item in progress, `next` is disabled; the person ticks only item A, then `rerender` hands A over
     stamped: `next` is disabled and nothing was posted; the person unticks B, then `rerender` hands B over stamped: Start posts `ids` with A alone, and with the
-    stamp cleared B is back, unticked; select none then select all with C held posts no `ids`; over an untouched selection an item stamped on `rerender` leaves
-    the list and comes back ticked when its stamp is cleared.
+    stamp cleared B is back, unticked; with C held and B unticked then ticked again, Start posts no `ids` key, and with C's stamp cleared before Start C is
+    back, ticked; select none then select all with C held posts no `ids` either; over an untouched selection an item stamped on `rerender` leaves the list and
+    comes back ticked when its stamp is cleared.
 - [ ] **Step 3: Run them and see them fail.**
       `pnpm exec jest test/orchestrator/orchestrate-draft.test.ts test/orchestrator/orchestrate-steps.test.tsx test/orchestrator/orchestrator-start-ui.test.tsx`
-      Expected: the new cases fail on the missing export and the missing prop.
+      Expected: the new cases fail, on a missing export, the missing prop or a wrong value.
 - [ ] **Step 4: Implement.** `useOrchestrateDraft` splits right after `orchestrateQueue`. The Items step draws the sentence once: in the empty branch, with the
       line at ~270 left out in that one state. The Order step's empty line shows the refusal whenever there is one, under `any` too: Start is refused in that
       state, so `this run will drain whatever the gate finds` would be false.
@@ -127,13 +130,14 @@ a hand copy as its outermost gate in both queue builders, and a twin guard runs 
 
 - [ ] **Step 1: Write the failing twin guard** `test/guards/progress-block-twin.test.ts`, on `execute-held-twin.test.ts`'s pattern (`runMjs`, every answer
       stated by hand, one fixed `NOW` passed to both sides). Each row uses its own session id. On every claim row, here and in Step 2, `started` differs from
-      `heartbeat` and is on the other side of the 15-minute line, so a copy that ages or prints the wrong stamp fails. Cases and answers:
+      `heartbeat` and is on the other side of the 15-minute line, so a copy that ages or prints the wrong stamp fails (the `not a date` row takes a recent
+      `started`). Cases and answers:
   - no `started`, and `started: ''` → `null`
   - files, phase `groom` / `execute` / `''` → the first sentence with `grooming` / `executing` / `in progress`
   - tracker, `started`, no `holder` → the first sentence
   - tracker hand claim, heartbeat 1 ms under 15 minutes → the first sentence; exactly 15 minutes → `null`; `not a date` → `null`
   - tracker claim 15 minutes old with `run` → the first sentence; with `dispatched: true` → the second sentence with that session id
-- [ ] **Step 2: Write the failing runner tests** in `orchestrate-tracker.test.mjs`.
+- [ ] **Step 2: Write the failing runner tests** in `orchestrate-tracker.test.mjs`, save the one case that names another file.
   - Files (`planGitFixture`, beside the execute-held block), stamping `task-1` or `bug-7` in the working copy without committing: the item reads `ungroomed`,
     `reasons[0]` is the sentence with `executing`, `questions` is `[]`, and the sibling stays `ready`; `plan --max 1` with `bug-7` stamped leaves `task-1` not
     beyond the cap; `plan --ids task-1` lists it with the reason and exits 0; a stamp beside a working-copy `runner-fix: true` and a changed `points:` does not
@@ -146,7 +150,8 @@ a hand copy as its outermost gate in both queue builders, and a twin guard runs 
     stays `ready`; a hand claim 16 minutes old stays `ready`; a run-held claim 16 minutes old is gated; in review plus a live claim reads in progress, then
     `a PR is open for this item`.
 - [ ] **Step 3: Run both and see them fail.** `pnpm exec jest test/guards/progress-block-twin.test.ts` and
-      `node scripts/test-tmpdir.mjs skills/backlog-orchestrate/tools/orchestrate-tracker.test.mjs`. Expected: the new cases fail, the old ones pass.
+      `node scripts/test-tmpdir.mjs skills/backlog-orchestrate/tools/orchestrate-tracker.test.mjs skills/backlog-orchestrate/tools/orchestrate.test.mjs`.
+      Expected: the new cases fail, the old ones pass.
 - [ ] **Step 4: Implement.** `parseItemForGate`'s `frontmatter` also keeps `started` and `phase`, absent when the file has none, and its comment names the
       second reader. Both content branches of `gateEntry` wrap the existing gates in `inProgressGate`; the `<base>` branch takes the two keys from
       `readItemForGate(entry.path)` and nothing else from it. The `committed === null` branch does not change. `trackerCandidates` wraps `inReviewGate`. The
