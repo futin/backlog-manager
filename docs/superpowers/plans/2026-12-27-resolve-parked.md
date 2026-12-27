@@ -120,8 +120,8 @@ If this run may not start sessions, hand the user the exact request and carry on
 
 **Files:**
 - Create: `skills/backlog-execute/tools/carry.mjs`, `skills/backlog-execute/tools/carry.test.mjs`
-- Modify: `scripts/run-as-main.test.mjs` (its row, and the list of scripts that use `isMain`), `skills/backlog/tools/backlog.test.mjs` (`CLI_SOURCES` and
-  `ENTRY_SHAPES`)
+- Modify: `scripts/run-as-main.test.mjs` (its row; the constant `ELEVEN` is derived from the rows, so only its name needs changing),
+  `skills/backlog/tools/backlog.test.mjs` (`CLI_SOURCES` and `ENTRY_SHAPES`)
 
 **Interfaces:**
 - Consumes: `cutCommit` (Task 2); run files under `$BM_ORCH_HOME`, else `~/.backlog-manager/orchestrator/`: `<encodeURIComponent(project)>/run.json` and
@@ -267,24 +267,27 @@ reads `Item:`, an optional `#`, the id, then the end of the line or any characte
   - `resolve.mjs set <id> --run <runId> --state <state> [--note <text>] [--pr <url>] [--loop <k>] [--loops <n>]`.
   - `resolve.mjs finish --run <runId>` → releases the lock. An item still `checking`, `asks` or `working` becomes `left` with the note `not finished`.
 - `Facts`:
-  `{ id, title, issue: 'open'|'closed'|'unknown', claim, inReview, sourceRun, kind, reason, fixLoops, verificationRed, refusals: [{ tool, input, message }], from, diverged, carry }`,
-  where `carry` is `inspect`'s whole line, or null when `from` is null.
+  `{ id, title, issue: 'open'|'closed'|'unknown', claim, inReview, sourceRun, kind, reason, fixLoops, fixLoopLimit, verificationRed, refusals: [{ tool, input, message }], from, diverged, carry }`,
+  where `carry` is `inspect`'s whole line, or null when `from` is null, and `fixLoopLimit` is the limit of the run its loops come from.
 - **Progress file:** `{ project, runId, sessionId, startedAt, updatedAt, questions, items: [{ id, state, note, pr, loop, loops, at }] }`. States exactly
   `checking`, `asks`, `working`, `pr-open`, `closed`, `held`, `left`.
 
-**Rules it holds.** The server keeps a copy of the first three, of `limit`, of `verificationRed`, and of whether saved blocking refusals exist and where; Task 7
+**Rules it holds.** The server keeps a copy of the first four, of `limit`, of `verificationRed`, and of whether saved blocking refusals exist and where; Task 7
 pins them all:
 - An item belongs to the **newest** run it is parked in, and to none when a later run finished it (`merged` or `branched`). `start` lists only the items for
   which that is `<runId>`, in queue order.
+- Runs are told apart by file, not by id, and ordered by `startedAt`, then by the file's `-<n>` suffix. When two files carry the same run id, that id means the
+  newer one.
 - Its reason, kind, loops, branch and logs come from the newest run that recorded a branch for it, else from `<runId>`.
 - The reason is the detail of that run's newest `parked` or `fix-exhausted` entry for it that `abort` did not write. Abort's entries are the ones whose text
   says `KEPT by abort`, with `cmdAbort`'s wording pinned by a test that reads `orchestrate.mjs`.
-- `target` is the run's `prTarget`, else its `base`. `limit` is its `fixLoopLimit`, else 2.
+- `target` is `<runId>`'s `prTarget`, else its `base`. `limit`, the number offered again and passed on, is `<runId>`'s `fixLoopLimit`, else 2. Whether an item's
+  loops are spent is judged against the limit of the run they come from.
 - `verificationRed`: for each distinct `cmd` in the item's `verification`, its last row decides; one red is red.
 - `refusals`: the `blocking` entries of `<id>.refused.json` and `<id>-fix-<n>.refused.json` under the source run's logs, newest file last. The directory follows
   the run file's own name, not the run id: `run.json` → `logs/`, `runs/<stem>.json` → `runs/<stem>/logs/`, and a stem can end in `-2`.
 - Lock: `pr-resolve`'s rules, copied by hand: `wx` create, a 3 hour limit measured from the last write, `--reclaim` honoured only for the named session, release
-  only by its owner. Every `ask` and `set` renews it, and refuses with exit `3` when another session holds it.
+  only by its owner. Every `ask` and `set` renews it, and refuses with exit `3` unless this session holds it.
 
 - [ ] **Step 1: Write the failing tests**
   - `start`: a malformed run id → exit `2`; a run not on disk, a live or paused run, a file-backed project, no item left → exit `3`, each with its own `why`. No
@@ -295,15 +298,16 @@ pins them all:
   - An item parked in run A and `branched` in the newer run C is in neither list. One that C only had as `queued`, `skipped` or `ungroomed` is still A's.
   - Attention for one item, in order: `fix-exhausted` "one", `fix-exhausted` "two", `parked` abort text → reason "two". Only an abort entry → reason null.
   - A file without `fixLoopLimit` → `limit: 2`; with `4` → `4`. `prTarget: 'develop'` and `base: 'backlog/run-…'` → `target: 'develop'`.
-  - `refusals`: found for a current run, for an archived one, and for one archived as `<runId>-2.json`, whose logs differ from those of `<runId>.json`; a run
-    without saved logs → an empty list.
+  - `refusals`: found for a current run, for an archived one, and for one archived as `<runId>-2.json`, beside a `<runId>.json` with the same id in which the
+    item is parked too, with other refusals: the `-2` file's are found; a run without saved logs → an empty list.
   - `verificationRed`: rows `a red, b ok, a ok, b ok` → false; `a red, b ok, a red, b ok` → true; no rows → false.
   - Second `start` while the lock is held → exit `3`, the first session's file unchanged. The same with `--reclaim <that id>` → taken. With another id → exit
     `3`. A lock 3 h 1 min old → taken; one renewed by `set` after 2 h 59 min → held.
   - `set` with an unknown state, an id not in the file, `--loop 0`, `--loop 5 --loops 4`, or a `--pr` that is not `https://github.com/<owner>/<repo>/pull/<n>` →
     exit `2`, file unchanged.
   - `set --state working` clears `note`; `--state left` without `--note` → exit `2`: a left item always says why.
-  - `finish` twice → exit `0`, and the second changes nothing. `ask`, `set` and `finish` by a session that does not hold the lock → exit `3`, file unchanged.
+  - While another session holds the lock: `ask`, `set` and `finish` → exit `3`, file unchanged. When there is no lock: `finish` by the session named in the file
+    → exit `0`, file unchanged (a second `finish`); `finish` by any other session, and every `ask` or `set` → exit `3`, file unchanged.
   - A crash between writes never leaves a half file (temp file and rename, in the same directory).
   - `check` when `backlog.mjs show` fails for one of two items → that item's `issue: 'unknown'`, the other complete.
 - [ ] **Step 2: Run** `node scripts/test-tmpdir.mjs skills/backlog-resolve/tools/resolve.test.mjs` — Expected: FAIL.
@@ -346,8 +350,8 @@ pins them all:
   - **Which table row an item is in** follows from `Facts`, and the skill says how: `issue: closed`; an open pull request (`gh pr list` for `Closes`, `Fixes` or
     `Refs #<id>`); `inReview` with the latest one closed unmerged; a fresh claim by another session; `refusals`; `carry.verdict` `on-base`, `on-local-base`,
     `conflict`, `wrong-cut`, `unknown-cut`, `nothing`; `inRunPull` with that pull request open; `sharedPaths` or `conflict` while the run's pull request is
-    unmerged; `diverged`; `fixLoops` at the limit with `verificationRed` true or false; `from: null`. An item that fits several rows takes the first in the
-    table's order, save that a risky refused call is always asked about.
+    unmerged; `diverged`; `fixLoops` at the item's own `fixLoopLimit` with `verificationRed` true or false; `from: null`. An item that fits several rows takes
+    the first in the table's order, save that a risky refused call is always asked about.
   - **On the target** (`on-base`, or `inRunPull` with that pull request `MERGED`, and nothing dirty): claim, comment what was found, close, release: the calls
     `backlog-execute` uses to archive a tracker item. The note names the commit.
   - **`on-local-base`:** `left`, with `git push origin <base>` for the user to run.
@@ -378,7 +382,8 @@ pins them all:
 
 **Files:**
 - Create: `server/src/agents/resolve-parked.util.ts`, `resolve-parked.service.ts`, `resolve-parked.controller.ts`
-- Modify: `server/src/agents/agents.module.ts`, `server/src/tracker/poller.service.ts` (two small public reads), `shared/types.ts`
+- Modify: `server/src/agents/agents.module.ts`, `server/src/agents/agents.service.ts` (the check inside `homeOrchestrateLocks`),
+  `server/src/tracker/poller.service.ts` (two small public reads), `shared/types.ts`
 - Create: `test/agents/agents-resolve-parked.test.ts`, `test/guards/resolve-parked-twin.test.ts`
 - Modify: `test/agents/agents-origin-guard.test.ts`, `test/server/outage.test.ts`, `test/agents/spawn-outcome.test.ts` (sixth launch),
   `test/guards/wire-types.test.ts`, `test/guards/env-isolation.test.ts` (`BM_RESOLVE_PARKED_HOME` joins `READ_ONLY`)
@@ -386,7 +391,7 @@ pins them all:
   reads"), `.claude/rules/dispatch-watchdog.md`, `.claude/rules/tracker.md`
 
 **Interfaces:**
-- Consumes: Task 5's file shapes and first three rules; Task 6's trigger.
+- Consumes: Task 5's file shapes and the rules it lists as copied; Task 6's trigger.
 - Produces, in `shared/types.ts`:
   - `ResolveParkedState` (the seven states) and `ResolveParkedRequest { project: string; runId: string }`.
   - `ResolveParkedItem { id: string; title: string; reason: string | null; hint: string; issue: 'open' | 'closed' | 'unknown'; pr: { number: number; url: string } | null; counts: boolean; state: ResolveParkedState | 'stopped' | null; note: string | null; loop: number | null; loops: number | null }`.
@@ -441,7 +446,8 @@ pins them all:
     | checks red | `will re-run the tests` |
     | anything else | `will look into it` |
 
-    With a run limit of 4, an item at 2 loops with red checks reads `will re-run the tests`, and one at 4 reads `will ask: more fix loops?`.
+    With a limit of 4 in the run its loops come from, an item at 2 loops with red checks reads `will re-run the tests`, and one at 4 reads
+    `will ask: more fix loops?`.
 
   - Twin suite, by running the tool: home, project directory, file and lock names, the run-id rule, the state list, the lock's time limit, abort's marker text;
     and one shared set of run files on which the tool and the server pick the same newest run, source run, reason, limit, red checks and saved refusals for at
@@ -453,8 +459,9 @@ pins them all:
   reservation on an unknown outcome; delete an entry only while it is still the map's. The reservation is keyed by project path. Liveness is `isLive`'s ladder,
   except that no file ends it early: `finish` removes the lock, and a removed lock plus a file from that session is the end. Share what can be shared with
   `pr-resolve` only if that stays smaller than two copies. The progress file and the refusal files are read with a size cap and parsed only when their stat
-  changed. Runs come from `OrchestratorService.archive()`, and the live or starting check is the one `AgentsService.orchestrate` makes inline today: pull it out
-  into a method both call.
+  changed. Runs come from `OrchestratorService.archive()`, and the live or starting check is the one inside `AgentsService.homeOrchestrateLocks`. Pull its two
+  conditions out into one method that answers and does not throw. `homeOrchestrateLocks` calls it and keeps its own two sentences and `RUN_IN_PROGRESS_CODE`;
+  the new route calls it and answers with the table's sentence, without that code.
 - [ ] **Step 4: Run** Step 2's command,
   `pnpm exec jest test/server/outage.test.ts test/guards/wire-types.test.ts test/guards/env-isolation.test.ts test/guards/claude-rules.test.ts $(grep -rl "TrackerPollerService\|AgentsModule" test)`
   and `pnpm run typecheck` — Expected: PASS.
@@ -527,8 +534,8 @@ Live, the number is every item in the session's file; otherwise it is the items 
   Expected: FAIL.
 - [ ] **Step 3: Implement** with the tokens and components `.claude/DESIGN.md` names; the amber card is the mock's. Poll through `useRefreshing`, like its
   neighbours. At 390 px the pill or hint goes under the reason and the button under the head.
-- [ ] **Step 4: Run** Step 2's command, `pnpm run typecheck`, and every hit of `grep -rl "RunsView\|RunDetail\|useRefreshing\|styles.css" test/` — Expected:
-  PASS.
+- [ ] **Step 4: Run** Step 2's command, `pnpm run typecheck`, `pnpm exec jest test/guards/claude-rules.test.ts`, and every hit of
+  `grep -rl "RunsView\|RunDetail\|useRefreshing\|styles.css" test/` — Expected: PASS.
 - [ ] **Step 5: Commit** — `feat(runs): resolve a run's parked items from its detail`
 
 ### Task 9: Run it once for real, then look at it — `/ui-verify`
