@@ -43,7 +43,7 @@ import { WatchdogStateService } from '../orchestrator/watchdog-state.service';
 import { RemoteStartingService } from '../orchestrator/remote-starting.service';
 import { StartingRunsService } from '../orchestrator/starting-runs.service';
 import { RemoteRunsService } from '../orchestrator/remote-runs.service';
-import { RESUME_LOCKED_CODE, RUN_IN_PROGRESS_CODE, RUN_STALE_MS } from '../../../shared/types';
+import { FIX_LOOP_LIMIT_DEFAULT, RESUME_LOCKED_CODE, RUN_IN_PROGRESS_CODE, RUN_STALE_MS } from '../../../shared/types';
 import type { AgentAction } from '../../../shared/agent';
 import type { SyncInterval } from '../../../shared/types';
 import type {
@@ -104,7 +104,7 @@ const PROMPT_MAX = 8_000;
 
 /**
  * The base of every prompt `orchestrate()` will ever send — never accepted
- * from the request body. What a caller can influence is exactly five things,
+ * from the request body. What a caller can influence is exactly six things,
  * enumerated here and composed in `orchestrate()` and nowhere else:
  *
  *   1. **`ids`** — a list `resolveIds` has already proved name open bugs or
@@ -116,15 +116,17 @@ const PROMPT_MAX = 8_000;
  *      tracker project.
  *   3. **` --question-mode decide`** — appended when `resolveQuestionMode`
  *      (task-19) resolved `questionMode` to `'decide'`.
- *   4. **` --base <ref>`** — appended when `resolveBase` (task-44) resolved
+ *   4. **` --fix-loops <n>`** — appended when `resolveFixLoopLimit` resolved
+ *      `fixLoopLimit` to anything other than the default of 2.
+ *   5. **` --base <ref>`** — appended when `resolveBase` (task-44) resolved
  *      `base` to anything other than `'main'`.
- *   5. **the `--review-*` flags** — appended last, after `--base`, when the
+ *   6. **the `--review-*` flags** — appended last, after `--base`, when the
  *      request carried a `review` that `parseReviewConfig` accepted; they are
  *      `reviewFlags` of the VALIDATED config, never the caller's text.
  *
  * Each is appended only off its own guard and each default appends nothing,
  * so a request written before any of these fields existed composes the
- * byte-identical prompt it always did. All five are flags `orchestrate.mjs`
+ * byte-identical prompt it always did. All six are things `orchestrate.mjs`
  * takes and SKILL.md documents on the trigger, so composing them here is
  * speaking the skill's own invocation surface rather than inventing a
  * channel.
@@ -134,18 +136,20 @@ const PROMPT_MAX = 8_000;
  * text each can append is one of a few compile-time constants (`branch` or
  * `pr` for the merge mode, `decide` for the question mode) selected
  * by a guard, so no caller-supplied character reaches the prompt through
- * either channel at all. An id (1) is looser — caller text that passed a
+ * either channel at all. The fix-loop limit (4) is as tight by another road: it
+ * is no literal, but a number the server checked against 1 to 6 and printed
+ * itself, so again no character of the caller's is in it. An id (1) is looser — caller text that passed a
  * shape check and was then proved against a closed vocabulary, this project's
- * own open items. A base (4) is looser still in form and is the reason this
+ * own open items. A base (5) is looser still in form and is the reason this
  * comment can no longer say "no caller text reaches the prompt": it appends
  * the caller's own string. What makes it acceptable is that it, too, is
  * proved against a closed vocabulary before composition — the branches that
  * exist in this one project — plus a ref-name check that runs first precisely
  * so the value cannot be read as an option. An earlier version of this
  * comment claimed every appended flag was a compile-time literal; that was
- * true of two of the three flags and is now true of two of four, and a
+ * true of two of the three flags and is now true of two of five, and a
  * comment that lists some of the influences is worse than one that lists
- * none. The review flags (5) sit with 2 and 3, not with 4: every token is
+ * none. The review flags (6) sit with 2, 3 and 4, not with 5: every token is
  * either a fixed flag name or a member `parseReviewConfig` checked against a
  * closed list (model, effort, mode) or an integer range (`smallMaxLines`), so
  * a caller picks among values but never supplies a character.
@@ -162,7 +166,7 @@ const PROMPT_MAX = 8_000;
  * for why that is exactly the threat these POST routes exist to prevent). A
  * `prompt` in the body is therefore dropped the same way dispatch drops any
  * field outside AgentDispatchRequest: by never being read. The asymmetry that
- * makes all five members above acceptable where a `prompt` would not be is
+ * makes all six members above acceptable where a `prompt` would not be is
  * the same one in every case: a prompt is free text and there is no check
  * that could make it safe, while each of these is checked against something
  * the server can enumerate for itself.
@@ -227,7 +231,7 @@ const ACCOUNT_REFUSALS = new Set([
 /**
  * Body of `POST /api/agents/orchestrate`, already reduced to exactly the fields that survive the controller's field-by-field rebuild — see
  * AgentsController.orchestrate(). The WIDENED twin of the client's `StartOrchestrateRequest` (shared/types.ts, where every field is documented): the same
- * keys, with the five a body this service cannot trust could hold anything in widened to what it actually might hold. Every other field — `project`,
+ * keys, with the six a body this service cannot trust could hold anything in widened to what it actually might hold. Every other field — `project`,
  * `model`, `effort`, `base`, `machine` — is the shared field itself, so the two cannot drift apart on a field neither side narrows; and
  * `OrchestrateRequestKeysMatch` below fails the typecheck the moment the key sets differ, in either direction.
  */
@@ -246,6 +250,11 @@ export interface AgentOrchestrateRequest extends Omit<StartOrchestrateRequest, O
    */
   questionMode?: string;
   /**
+   * `unknown` rather than `number`: a JSON body can hold anything here, and `resolveFixLoopLimit` is the one place this is read and the one place it becomes a
+   * number. Present but not a whole number on the scale is a 400, like its two neighbours above.
+   */
+  fixLoopLimit?: unknown;
+  /**
    * `unknown` rather than `string[]`: this arrives straight off a request body, and the narrowing is the point — see `resolveIds`, which is the only place
    * this value is read and the only place it is allowed to become a string. An explicitly EMPTY array is not the same as an absent one and is refused rather
    * than folded into "everything"; that is the same distinction `parseIdsArg` keeps in orchestrate.mjs, for the same reason, one layer down.
@@ -258,8 +267,8 @@ export interface AgentOrchestrateRequest extends Omit<StartOrchestrateRequest, O
   review?: unknown;
 }
 
-/** The five fields `AgentOrchestrateRequest` widens. Everything else it takes from `StartOrchestrateRequest` as is. */
-type OrchestrateWidenedKey = 'permissionMode' | 'mergeMode' | 'questionMode' | 'ids' | 'review';
+/** The six fields `AgentOrchestrateRequest` widens. Everything else it takes from `StartOrchestrateRequest` as is. */
+type OrchestrateWidenedKey = 'permissionMode' | 'mergeMode' | 'questionMode' | 'fixLoopLimit' | 'ids' | 'review';
 
 /**
  * Compile-time only, and required rather than optional: `Omit` alone does not couple the two key sets, because omitting a key the shared type no longer has
@@ -1273,8 +1282,10 @@ export class AgentsService {
     // with what the run should contain, not with whether it may start, so
     // the coded RUN_IN_PROGRESS_CODE 409 must still win over it.
     const questionMode = this.orchestrateArgs.resolveQuestionMode(req.questionMode);
-    // Beside the other two resolvers and after the lock, for the identical
-    // reason both comments above give: a base naming no branch is a problem
+    // Same place, same reason: a malformed limit is about what the run should contain, so the coded 409 wins over its 400.
+    const fixLoopLimit = this.orchestrateArgs.resolveFixLoopLimit(req.fixLoopLimit);
+    // Beside the other resolvers and after the lock, for the identical
+    // reason the comments above give: a base naming no branch is a problem
     // with what the run should contain, not with whether it may start, so the
     // coded RUN_IN_PROGRESS_CODE 409 must still win over it.
     const base = await this.orchestrateArgs.resolveBase(req.base, req.project);
@@ -1286,10 +1297,10 @@ export class AgentsService {
       // The composition, and the whole of what a caller can influence: a
       // bare constant for a full-queue, merge-mode, main-based run, that same
       // constant followed by ids that have each been proved to name an open
-      // bug or task in THIS project, and then up to four flag groups (the first of them one of two merge-mode literals, the last the review flags), each
+      // bug or task in THIS project, and then up to five flag groups (the first of them one of two merge-mode literals, the last the review flags), each
       // appended only off its own guard and each default appending nothing.
       // Nothing a caller sends is ever concatenated in unchecked — see
-      // resolveIds, resolveMergeMode, resolveBase, and ORCHESTRATE_PROMPT's
+      // resolveIds, resolveMergeMode, resolveFixLoopLimit, resolveBase, and ORCHESTRATE_PROMPT's
       // own comment for why a `prompt` field remains unreadable rather than
       // merely validated.
       //
@@ -1305,7 +1316,7 @@ export class AgentsService {
         // unreviewed. `merge` appends nothing — the default.
         ...(mergeMode === 'branch' ? ['--merge-mode', 'branch'] : []),
         ...(mergeMode === 'pr' ? ['--merge-mode', 'pr'] : []),
-        // Last of the three, and `park` appends nothing at all — which is
+        // `park` appends nothing at all — which is
         // what keeps every prompt this endpoint composed before task-19 a
         // byte-exact PREFIX of what it composes now. The silent value is
         // inverted from merge mode's (`merge` there, `park` here) because
@@ -1314,7 +1325,10 @@ export class AgentsService {
         // compile-time literals selected by a guard, so no caller-supplied
         // character reaches the prompt through this channel either.
         ...(questionMode === 'decide' ? ['--question-mode', 'decide'] : []),
-        // The third, and the ONE place caller-supplied text reaches
+        // The default appends nothing, and that is load-bearing beyond byte-identity: a skill installed before this flag existed reads a bare number as an
+        // issue number, so only a launch that raised or lowered the limit may carry one. The number is the server's own print of a value it checked.
+        ...(fixLoopLimit === FIX_LOOP_LIMIT_DEFAULT ? [] : ['--fix-loops', String(fixLoopLimit)]),
+        // After the modes, and the ONE place caller-supplied text reaches
         // this prompt. `resolveBase` has already proved it is a legal ref
         // name AND an existing local branch in this project, which is why it
         // can be appended at all; `'main'` appends nothing, so a request

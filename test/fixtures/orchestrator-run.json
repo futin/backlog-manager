@@ -12,6 +12,7 @@
   "prTarget": null,
   "prUrl": null,
   "questionMode": "park",
+  "fixLoopLimit": 2,
   "driver": null,
   "queue": [
     {

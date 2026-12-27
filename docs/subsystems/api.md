@@ -546,7 +546,8 @@ answers 404 for it. In a plausible run:
   is malformed. Absent, they stay absent, because absent means "not recorded" and an empty list would mean "recorded, empty";
 - an `attention` entry without a text `id` and `kind` is dropped. One short only of its `detail` stays and says `no readable detail in the run file`, because
   the entry can be the only sign on the page that a person is wanted;
-- the merge fields, `base`, `prTarget`, `prUrl` and `reviewConfig` are resolved by `sanitizeMergeFields`.
+- the merge fields, `base`, `prTarget`, `prUrl`, `fixLoopLimit` and `reviewConfig` are resolved by `sanitizeMergeFields`; a run without a usable `fixLoopLimit`
+  reads as 2, the two loops every run had before the limit could be picked.
 
 The other fields pass through unchecked, because no page prints or walks them. So a damaged entry costs itself, and not the other runs on the page.
 

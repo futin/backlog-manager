@@ -247,16 +247,34 @@ function trackValue(
   return { text: '—', modifier: 'none' };
 }
 
+/**
+ * The fix-loop pill's two texts: what it reads, and the sentence a hover or a screen reader gets.
+ *
+ * Against a known limit it reads `2 of 4`, because the question the pill answers is how close the item is to being handed over. A run from another machine
+ * publishes no limit, and there it stays the bare `×2`: a figure this board assumed must not be drawn as one the run recorded. A count PAST the limit is real,
+ * since a person who answers the hand-over with "keep fixing" earns the item another loop, and `3 of 2` would read as a mistake — so the pill goes back to the
+ * count and the sentence names the limit. The plural follows the number that is read last.
+ */
+function loopsReading(fixLoops: number, limit: number | undefined): { text: string; name: string } {
+  const loops = (n: number): string => `fix loop${n === 1 ? '' : 's'}`;
+  if (limit === undefined) return { text: `×${fixLoops}`, name: `${fixLoops} ${loops(fixLoops)}` };
+  if (fixLoops > limit) return { text: `×${fixLoops}`, name: `${fixLoops} ${loops(fixLoops)}, limit ${limit}` };
+  return { text: `${fixLoops} of ${limit}`, name: `${fixLoops} of ${limit} ${loops(limit)}` };
+}
+
 export function StageTrack({
   item,
   now,
   live,
-  mergeModeEffective
+  mergeModeEffective,
+  fixLoopLimit
 }: {
   item: Pick<RunQueueItem, 'id' | 'stage' | 'stageAt' | 'fixLoops'>;
   now: number | null;
   live: boolean;
   mergeModeEffective: MergeMode;
+  /** The run's own fix-loop limit. Required, so no caller forgets it, and `undefined` for a remote run, which publishes none. */
+  fixLoopLimit: number | undefined;
 }): JSX.Element | null {
   const { zone } = useTimeZone();
   if (item.stage === 'ungroomed') return null;
@@ -270,6 +288,7 @@ export function StageTrack({
 
   const dots = stepperDots(item, live, terminal, zone);
   const spans = itemStageSpans(item);
+  const loops = loopsReading(item.fixLoops, fixLoopLimit);
   const lastVisited = dots.reduce((last, dot, i) => (dot.state !== 'hollow' ? i : last), -1);
 
   return (
@@ -301,6 +320,10 @@ export function StageTrack({
             data-out={dataOut}
           >
             <span className={`run-track-dot run-track-dot-${drawn}`} aria-hidden="true" />
+            <span className={`run-track-name run-track-name-${drawn}`}>{dot.stage}</span>
+            <span className={valueClass} data-testid={`run-track-${item.id}-${dot.stage}-val`}>
+              {value.text}
+            </span>
             {dot.stage === 'fixing' && item.fixLoops > 0 && (
               <span
                 className="run-track-loops"
@@ -311,16 +334,12 @@ export function StageTrack({
                 // a name, changes nothing visually or in layout, and leaves
                 // `title` as the sighted-hover affordance it already was.
                 role="img"
-                title={`${item.fixLoops} fix loop${item.fixLoops === 1 ? '' : 's'}`}
-                aria-label={`${item.fixLoops} fix loop${item.fixLoops === 1 ? '' : 's'}`}
+                title={loops.name}
+                aria-label={loops.name}
               >
-                ×{item.fixLoops}
+                {loops.text}
               </span>
             )}
-            <span className={`run-track-name run-track-name-${drawn}`}>{dot.stage}</span>
-            <span className={valueClass} data-testid={`run-track-${item.id}-${dot.stage}-val`}>
-              {value.text}
-            </span>
           </div>
         );
       })}

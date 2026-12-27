@@ -121,11 +121,10 @@ Then run `merge` again with exactly the arguments of step 3 plus `--retry <repor
 
 ## 4b. Check each new finding and each clean claim
 
-A reviewer judges its own findings, and one wrong Critical or Important costs a whole fix loop — or parks a correct item after two. It judges its own clean
-claims too, and a wrong one about a risk path ships the defect with a note saying somebody looked. So before the verdict stands, each new finding and each
-`[risk]` claim gets a second, cheaper look. Run this after the last `merge` of §3/§4 when `check` or `claims` is non-empty and the verdict is not
-`incomplete` — `approve` included, since an approve is exactly the verdict a wrong clean claim hides behind. Skip it only for `incomplete`, and when both
-lists are empty.
+A reviewer judges its own findings, and one wrong Critical or Important costs a whole fix loop — or parks a correct item after its last one. It judges its own
+clean claims too, and a wrong one about a risk path ships the defect with a note saying somebody looked. So before the verdict stands, each new finding and each
+`[risk]` claim gets a second, cheaper look. Run this after the last `merge` of §3/§4 when `check` or `claims` is non-empty and the verdict is not `incomplete` —
+`approve` included, since an approve is exactly the verdict a wrong clean claim hides behind. Skip it only for `incomplete`, and when both lists are empty.
 
 Read the findings to check out of the findings file `merge` wrote beside the manifest, and the claims out of the claims file beside it — only those ids, never
 the report. Skip the line whose id list is empty:

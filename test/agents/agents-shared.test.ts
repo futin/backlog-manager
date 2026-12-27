@@ -26,6 +26,7 @@ import {
   isAgentAction,
   isExecuteFinish,
   isItemId,
+  isFixLoopLimit,
   isMergeMode,
   isPrUrl,
   isQuestionMode,
@@ -246,6 +247,14 @@ describe('the question mode vocabulary', () => {
   it('fails the build the day a third member lands unclassified', () => {
     const everyMode: Record<QuestionMode, true> = { decide: true, park: true };
     expect(Object.keys(everyMode).sort()).toEqual([...QUESTION_MODES].sort());
+  });
+});
+
+describe('the fix-loop limit', () => {
+  it('accepts a whole number from 1 to 6 and nothing else', () => {
+    // The one check behind both halves of the route: a launch request's `fixLoopLimit`, which is a 400 when this says no, and a run file's, which reads as 2.
+    for (const ok of [1, 2, 6]) expect(isFixLoopLimit(ok)).toBe(true);
+    for (const bad of [0, 7, -1, 2.5, NaN, Infinity, '2', '', null, undefined, [2]]) expect(isFixLoopLimit(bad)).toBe(false);
   });
 });
 

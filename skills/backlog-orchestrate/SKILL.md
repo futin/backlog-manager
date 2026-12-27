@@ -26,12 +26,13 @@ Two things make this skill different from its three siblings, and both are worth
   rather than block, never `reset --hard` — is there because the failure it prevents would otherwise happen silently, hours after anyone could have caught it.
 
 The trigger carries the whole invocation surface:
-`/backlog-orchestrate [ids…] [--max N] [--base <ref>] [--merge-mode branch|pr] [--question-mode decide] [--review-mode same|split --review-… <value>…] [--resume] [--abort]`.
+`/backlog-orchestrate [ids…] [--max N] [--base <ref>] [--merge-mode branch|pr] [--question-mode decide] [--fix-loops <n>] [--review-mode same|split --review-… <value>…] [--resume] [--abort]`.
 Ids and `--max` shape the queue (section 1); `--base` names the branch this run gates at, cuts worktrees from and merges into, defaulting to `main`
 (section 2); `--merge-mode` decides whether a verified item is merged into that base or stops at its reviewed branch (section 2), and `pr` merges it into a
 run branch cut from that base and opens one pull request at the end (sections 2 and 10);
 `--question-mode` decides what happens to an item whose open questions nobody is there to answer — `park` (the default: record them, skip the item, keep
-draining) or `decide` (answer them yourself, write the answers into the item, record what you assumed, and execute it), section 3; the review flags —
+draining) or `decide` (answer them yourself, write the answers into the item, record what you assumed, and execute it), section 3;
+`--fix-loops` is how many fix loops an item gets before it is handed to a human, 1 to 6, 2 when absent (section 7); the review flags —
 `--review-mode` and the `--review-…` model, effort and line-limit flags beside it, spelled as `review.mjs config` takes them — pick the models and efforts §7's
 reviewers run on, recorded once at `init` (section 2); `--resume` takes over a run
 that was interrupted and `--abort` ends one (section 10). With none of them, the run is every ready item in the project's backlog, in the board's own order,
@@ -283,6 +284,9 @@ When the trigger carries `--question-mode decide`, add that flag to the `init` a
 behaviour byte for byte. Kept as its own sentence rather than merged into the one above deliberately: a run reading this on turn 300 skims, and a compound
 sentence about two flags is where one of them gets dropped. The mode is run-level — set at `init`, applied to the whole queue, and only ever moved one way
 afterwards (`merge` or `pr` → `branch`, below). `status --json` carries it as `mergeModeEffective`, which is where a resumed session reads it.
+
+When the trigger carries `--fix-loops <n>`, add `--fix-loops <n>` to `init` above as well, and change nothing else. Absent, an item gets two — today's
+behaviour byte for byte. Its own sentence for the reason just given. `init` records the number as `fixLoopLimit`, and §7 reads it from there.
 
 - **`merge`** — each verified item is merged into the run's base, then its worktree and branch are cleaned up (§9).
 - **`branch`** — each verified item stops at its reviewed `backlog/<id>` branch and the base is never written. Review and verification are unchanged: the mode
@@ -870,11 +874,11 @@ report path. That stdout is the review's whole result in this session: never rea
   node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" fix-mode <id>
   ```
 
-  `--fix-loop` is the only valueless flag on `stage`; it increments this item's `fixLoops` and echoes the new value back, so the line prints
-  `{"id":"<id>","stage":"fixing","fixLoops":1}`. The second line, on the same invocation so it costs no turn, decides how this loop is spent and prints
-  `{"id":"<id>","mode":"resume"|"fresh","from":…,"loop":…,"sessionId":…,"peak":…,"threshold":150000}`. Copy its `mode` and `sessionId`; never compare the
-  numbers yourself. It reads the item's last recorded session (the last entry `usage` wrote — execute, retry or an earlier fix loop) and answers `fresh` when
-  that session peaked at or above the threshold or has no id to resume, `resume` otherwise, including when no peak was recorded.
+  `--fix-loop` is the only valueless flag on `stage`; it increments this item's `fixLoops` and echoes the new value back beside the run's limit, so the line
+  prints `{"id":"<id>","stage":"fixing","fixLoops":1,"fixLoopLimit":2}`. The second line, on the same invocation so it costs no turn, decides how this loop is
+  spent and prints `{"id":"<id>","mode":"resume"|"fresh","from":…,"loop":…,"sessionId":…,"peak":…,"threshold":150000}`. Copy its `mode` and `sessionId`; never
+  compare the numbers yourself. It reads the item's last recorded session (the last entry `usage` wrote — execute, retry or an earlier fix loop) and answers
+  `fresh` when that session peaked at or above the threshold or has no id to resume, `resume` otherwise, including when no peak was recorded.
 
   `fix-mode` decides fresh or resume, and the decision is the tool's so that a `--resume`d driver reaches the answer the crashed one would have, from the run file
   alone (`references/rationale.md`, §7).
@@ -935,19 +939,22 @@ report path. That stdout is the review's whole result in this session: never rea
   **This is the same gate step 5 runs, and it is not optional here.** A fix loop is a headless session under `--permission-mode auto` exactly like the first
   one, so it can be refused a call exactly like the first one — and this path reaches Commit without passing through step 5, so nothing else on it would ever
   look. A refused fix session is the worst-placed denial in the whole loop: it has already been told what is wrong, so whatever it produced instead of the
-  refused command looks like a response to the review, and the next reviewer reads a diff that was shaped by a command that never ran. `blocking` above zero means
-  **do not commit this loop's work** — treat it as the fix loop failing, and take it to the exhausted-loop path in `references/check-failures.md` rather than spending the second loop on a
-  session that was not actually able to work. `blocking` at `0`, whatever `count` says, commits and re-reviews as usual, with `refusedFile` as the re-review's
-  `refused calls file` when it is not `null`.
+  refused command looks like a response to the review, and the next reviewer reads a diff that was shaped by a command that never ran. `blocking` above zero
+  means **do not commit this loop's work** — treat it as the fix loop failing, and take it to the exhausted-loop path in `references/check-failures.md` rather
+  than spending another loop on a session that could not work. `blocking` at `0`, whatever `count` says, commits and re-reviews as usual, with `refusedFile` as
+  the re-review's `refused calls file` when it is not `null`.
 
-**At most two fix loops per item, counted in the run file — not in your own head.** `fixLoops` is what `--fix-loop` maintains, and reading the ceiling off it
-(from the echoed value, or from `status --json`) is what makes it survive the thing most likely to break it: a crash and a `--resume`, after which the session
-that was counting is gone and a fresh one takes over an item that has already burned both its loops. A ceiling held in a session's memory silently resets there;
-one held in the run file does not. It is also the number the run drawer renders, so an item that took two loops says so afterwards.
+**At most <limit> fix loops per item, counted in the run file — not in your own head.** `<limit>` is the run file's `fixLoopLimit`: read it from the line
+`stage --fix-loop` echoes, or from `status --json` whenever you have not seen that line, before the first loop or after a `--resume`;
+a run file without `fixLoopLimit` reads as `2`. Never take it from the trigger you remember, because a resumed driver never saw one. `fixLoops` is what
+`--fix-loop` maintains, and reading both numbers off the run file is what makes the ceiling survive the thing most likely to break it: a crash and a `--resume`,
+after which the session that was counting is gone and a fresh one takes over an item that has already burned some of its loops. A ceiling held in a session's
+memory silently resets there; one held in the run file does not. The run drawer renders the same two numbers, so an item says afterwards how many loops it took
+and how many it had.
 
-When a review says `fix` with `fixLoops` already at `2`, stop looping and read `references/check-failures.md` in full: the item is handed to a human, never
-merged silently because the loop ran out — "merge anyway" is a decision a person makes, not a default — and that menu belongs to an unresolved review verdict
-and to nothing else.
+When a review says `fix` with `fixLoops` at or past the run's `fixLoopLimit`, stop looping and read `references/check-failures.md` in full: the item is handed
+to a human, never merged silently because the loop ran out — "merge anyway" is a decision a person makes, not a default — and that menu belongs to an unresolved
+review verdict and to nothing else.
 
 ## 8. Verify
 
@@ -1024,7 +1031,7 @@ call as the launch.
   the run file exactly as it found it and a fresh attempt simply appends a fresh set of rows — the merge gate never sees a half-written verification, only a
   complete one or none. **The gate is the exit code of the last attempt that produced one**, and no `.status` means there is none.
 - **exit `0`** — every command passed. Merge.
-- **exit `1` or `5`** — when `verify` exits non-zero, read `references/check-failures.md` in full. Red rows feed a fix loop that shares §7's two-loop ceiling;
+- **exit `1` or `5`** — when `verify` exits non-zero, read `references/check-failures.md` in full. Red rows feed a fix loop that shares §7's ceiling;
   when the ceiling runs out with verification still red the item parks, with a channel or without one; exit `5` (nothing to verify with) parks at once. **Never
   merge red** — nothing green-lights a merge except the commands passing.
 - **exit `11`** — a tracker item's `## Done when` names a command no allowlist approves and `stage <id> preflight` did not record (added since, or no record — `--body-hash`, §3):

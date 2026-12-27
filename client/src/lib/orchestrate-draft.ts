@@ -336,6 +336,7 @@ export interface StartInputs {
   /** `RunOnState.request` — `{ machine }` for any pick but Home (a remote, or a second entry of this machine), `{}` on Home. */
   machine: { machine?: string };
   questionMode: QuestionMode;
+  fixLoopLimit: number;
   base: string;
   narrowed: boolean;
   /** Whether a `max points` limit is set. */
@@ -351,7 +352,7 @@ export interface StartInputs {
 
 /** The body `start` (hooks/useOrchestrateDraft.ts) posts to `POST /api/agents/orchestrate`. */
 export function buildStartRequest(input: StartInputs): StartOrchestrateRequest {
-  const { project, model, effort, mergeMode, machine, questionMode, base, narrowed, limited, order, arranged, mode, reviewSeed, review } = input;
+  const { project, model, effort, mergeMode, machine, questionMode, fixLoopLimit, base, narrowed, limited, order, arranged, mode, reviewSeed, review } = input;
   return {
     project,
     // Absent-not-empty, the convention every launch sheet shares — see `modelEffortFlags`.
@@ -374,7 +375,9 @@ export function buildStartRequest(input: StartInputs): StartOrchestrateRequest {
     // different claim from "nobody said". The sheet always knows which of
     // the two it is, so it always says.
     questionMode,
-    // Unconditional for the same reason as its two neighbours above, with
+    // Unconditional for `questionMode`'s reason: the figure ends up in `run.json`, where "the run was told 2" and "nobody said" are different facts.
+    fixLoopLimit,
+    // Unconditional for the same reason as its three neighbours above, with
     // one extra consequence of its own: which branch a run wrote to is not
     // recoverable from anything afterwards, so a launch that stayed silent
     // about it would leave the archive unable to answer where that work

@@ -1459,6 +1459,21 @@ const MERGE_MODES = ['merge', 'branch', 'pr'];
 // guard pins it.
 const QUESTION_MODES = ['decide', 'park'];
 
+// The fix-loop limit's range and default, by hand from shared/types.ts like the two lists above and pinned to it by the same suite. The limit is how many fix
+// loops the driver gives one item, review findings and failing checks counted together, before it parks the item. The default is also what a run file with no
+// `fixLoopLimit` means: every run begun before the field existed was promised two.
+const FIX_LOOP_LIMIT_MIN = 1;
+const FIX_LOOP_LIMIT_MAX = 6;
+const FIX_LOOP_LIMIT_DEFAULT = 2;
+
+// `--fix-loops`' text as the limit it names, or null when it names none. Matched as text and never handed to `Number()`, which reads `''` as 0, `' 3 '` and
+// `3.0` as 3 and `0x2` as 2: the flag is one digit by contract, so another spelling is a hand call that did not mean what it typed.
+function parseFixLoopLimit(text) {
+  if (typeof text !== 'string' || !/^\d$/.test(text)) return null;
+  const limit = Number.parseInt(text, 10);
+  return limit >= FIX_LOOP_LIMIT_MIN && limit <= FIX_LOOP_LIMIT_MAX ? limit : null;
+}
+
 // Builds one full RunQueueItem from just an id and a title, with every
 // other field at the shape's own documented default: `pending` is the
 // stage every item starts in (shared/types.ts's own words), the three
@@ -3104,17 +3119,21 @@ function applyQueueItemFields(item, { stage, session, pid, worktree, branch, not
     }
   }
   // `fixLoops` is the ONLY counter in a queue item, and this is the only
-  // place it ever moves. It exists because the skill's own ceiling ("at most
-  // two fix loops per item") has to survive the thing most likely to break
-  // it: a crash and a `--resume`, after which the session enforcing that
-  // ceiling from memory is gone and a brand-new one takes over. Counted in
-  // the run file, the ceiling is still there after the resume; counted in
-  // the orchestrator's head, an item could loop forever, two loops at a
-  // time. Deliberately a separate boolean rather than being inferred from
-  // `stage === 'fixing'`: the run file records first ARRIVAL at a stage
-  // (see stageAt above), so a second visit to `fixing` is indistinguishable
-  // from the first by stage alone, and a caller that re-stages an item for
-  // any other reason must not silently spend one of its two loops.
+  // place it ever moves. It exists because the skill's own ceiling (the run's
+  // recorded `fixLoopLimit`, per item) has to survive the thing most likely
+  // to break it: a crash and a `--resume`, after which the session enforcing
+  // that ceiling from memory is gone and a brand-new one takes over. Counted
+  // in the run file, the ceiling is still there after the resume; counted in
+  // the orchestrator's head, an item could loop forever, one full limit at a
+  // time. Counted, never refused: this tool moves the number past the limit
+  // when asked, because the limit is where the DRIVER stops on its own and a
+  // person reading a parked item may still say "keep fixing" — a refusal here
+  // would leave that loop out of the count, not stop it. Deliberately a
+  // separate boolean rather than being inferred from `stage === 'fixing'`:
+  // the run file records first ARRIVAL at a stage (see stageAt above), so a
+  // second visit to `fixing` is indistinguishable from the first by stage
+  // alone, and a caller that re-stages an item for any other reason must not
+  // silently spend one of its loops.
   if (fixLoop) {
     // Guarded rather than a bare `+ 1` because a non-integer would go
     // through JSON.stringify as `null` (NaN has no JSON form) and silently
@@ -3578,7 +3597,7 @@ function mintRunBranch(projectRoot, target) {
 // inside cmdStage and not spread across a bigger switch.
 
 const INIT_USAGE =
-  'usage: orchestrate.mjs init --project <abs path> [--ids a,b,c] [--max N] [--base <ref>] [--merge-mode <merge|branch|pr>] [--question-mode <decide|park>] [--review-config <json>]';
+  'usage: orchestrate.mjs init --project <abs path> [--ids a,b,c] [--max N] [--base <ref>] [--merge-mode <merge|branch|pr>] [--question-mode <decide|park>] [--fix-loops <1-6>] [--review-config <json>]';
 
 function cmdInit(argv) {
   let project;
@@ -3609,7 +3628,10 @@ function cmdInit(argv) {
   // board that has been working for a fortnight to keep behaving the way it
   // always has.
   let questionMode = 'park';
-  // NOT defaulted, unlike the three above: an absent flag leaves `reviewConfig` off the run file altogether, which is how SKILL.md §7 and the board tell a
+  // Held as text until the check below: `undefined` from a flag with no value has to stay distinguishable from a flag that was never given, so the default is
+  // spelled here in the flag's own form instead of being filled in afterwards.
+  let fixLoopsArg = String(FIX_LOOP_LIMIT_DEFAULT);
+  // NOT defaulted, unlike the four above: an absent flag leaves `reviewConfig` off the run file altogether, which is how SKILL.md §7 and the board tell a
   // run begun before the reviewer config existed (review on the defaults, show `Reviewer: default`) from one that recorded its config.
   let reviewConfigArg;
   let reviewConfigGiven = false;
@@ -3620,6 +3642,7 @@ function cmdInit(argv) {
     else if (argv[i] === '--base') base = argv[++i];
     else if (argv[i] === '--merge-mode') mergeMode = argv[++i];
     else if (argv[i] === '--question-mode') questionMode = argv[++i];
+    else if (argv[i] === '--fix-loops') fixLoopsArg = argv[++i];
     else if (argv[i] === '--review-config') {
       reviewConfigGiven = true;
       reviewConfigArg = argv[++i];
@@ -3694,6 +3717,16 @@ function cmdInit(argv) {
     );
   }
 
+  // Here with the other flags for the reason --question-mode's comment gives: `init` archives the old run before it writes the new one. Never clamped: a clamp
+  // would start an unattended run on a limit nobody chose.
+  const fixLoopLimit = parseFixLoopLimit(fixLoopsArg);
+  if (fixLoopLimit === null) {
+    throw new OrchestrateError(
+      `--fix-loops must be a whole number from ${FIX_LOOP_LIMIT_MIN} to ${FIX_LOOP_LIMIT_MAX} (got ${fixLoopsArg === undefined ? 'no value' : fixLoopsArg})`,
+      1
+    );
+  }
+
   // The reviewer config `review.mjs config` printed, recorded so every `scope` of this run — a resumed driver's included — reviews on the models the run
   // began with. Checked here, in the pre-write block, for the reason --question-mode's comment above gives: init archives an existing run before writing.
   // Only "is a JSON object" is checked: `review.mjs scope` validates the members on every use, and this tool imports nothing from another skill's tools,
@@ -3717,9 +3750,9 @@ function cmdInit(argv) {
   // comment directly above gives in full: cmdInit ARCHIVES any existing
   // run.json before it writes the new one, so a base validated after that
   // point would destroy a real run's file on behalf of a call that was never
-  // going to succeed. It goes last of the four because it is the only one that
-  // touches the filesystem — the other three are membership tests against
-  // constants — and there is no reason to shell out to git twice before a
+  // going to succeed. It goes last because it is the only one of them that
+  // runs git — the flag checks above only look at the value they were
+  // given — and there is no reason to shell out to git twice before a
   // misspelled --merge-mode has even been caught.
   //
   // Re-checked here rather than trusted from the caller because this tool is
@@ -3945,6 +3978,9 @@ function cmdInit(argv) {
     // for the fuller rationale this file may not import but must uphold byte
     // for byte.
     questionMode,
+    // How many fix loops the driver gives each item before it parks it, a number. One field for `questionMode`'s reason: nothing moves it mid-run, and a loop a
+    // person asks for past it moves the item's `fixLoops`, not this.
+    fixLoopLimit,
     // Absent when init was given no --review-config (spread, never `undefined`, so the key is not written at all): see the flag's parse above.
     ...(reviewConfig === undefined ? {} : { reviewConfig }),
     queue,
@@ -4400,12 +4436,18 @@ function cmdStage(argv, out = console.log) {
     if (CLAIM_RELEASE_STAGES.has(stage) && item.claim === undefined) trackerQueueLabel(run, [item], false);
   }
   // The new count is echoed back only when this call actually incremented it,
-  // so the caller enforcing the two-loop ceiling reads it straight off the
+  // so the caller enforcing the run's fix-loop limit reads it straight off the
   // command that spent the loop rather than making a second `status --json`
   // round trip (and rather than counting in its own head, which a crash and
-  // a `--resume` would reset). Every other stage call keeps the exact
-  // two-key line it has always printed.
-  out(JSON.stringify(fixLoop ? { id: itemId, stage, fixLoops: item.fixLoops } : { id: itemId, stage }));
+  // a `--resume` would reset). The limit goes out beside it, so both halves of
+  // that comparison come off one line. A run file without one, begun before the
+  // field existed, reads as the default and is not repaired here. Every other
+  // stage call keeps the exact two-key line it has always printed.
+  out(
+    JSON.stringify(
+      fixLoop ? { id: itemId, stage, fixLoops: item.fixLoops, fixLoopLimit: run.fixLoopLimit ?? FIX_LOOP_LIMIT_DEFAULT } : { id: itemId, stage }
+    )
+  );
   return 0;
 }
 
@@ -6978,8 +7020,8 @@ function formatVerifyTimeout(ms) {
 // green suite is recorded red — with a tail of perfectly ordinary passing
 // output. Unattended that is worse than a crash: backlog-orchestrate's §8
 // feeds the "failure" into a fix loop, asks the executor session to fix tests
-// that were never broken, spends the second loop the same way, and parks the
-// item on a healthy tree. And it would do that to EVERY item in the queue,
+// that were never broken, spends every loop the run allows the same way, and
+// parks the item on a healthy tree. And it would do that to EVERY item in the queue,
 // because the cause is the project's output volume, not the item's code.
 //
 // `result.error` is then its own outcome, never folded into "the command

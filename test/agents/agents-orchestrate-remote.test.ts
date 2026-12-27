@@ -275,6 +275,13 @@ describe('POST /api/agents/orchestrate with a machine', () => {
       expect((JSON.parse(spawnsOf(pro)[0].body) as { prompt: string }).prompt).toBe('/backlog-orchestrate --merge-mode pr');
     });
 
+    // The default is absent from the prompt on every machine, which is the case above: a skill on Pro that predates the flag is never handed one unasked.
+    it('fixLoopLimit travels as --fix-loops after --merge-mode pr', async () => {
+      await start();
+      await post({ project: trackerPath, machine: 'Pro', fixLoopLimit: 4 }).expect(201, { sessionId: 'sess-pro' });
+      expect((JSON.parse(spawnsOf(pro)[0].body) as { prompt: string }).prompt).toBe('/backlog-orchestrate --merge-mode pr --fix-loops 4');
+    });
+
     // The override is validated HERE and travels to Pro as trigger text; Pro's own review.json applies only when none is sent (the case above).
     it('a review travels as flags after --merge-mode pr', async () => {
       await start();

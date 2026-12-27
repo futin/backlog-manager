@@ -3952,17 +3952,15 @@ button.rail-count { cursor: pointer }
 }
 .run-track-val-none { color: var(--ink3); font-weight: 400 }
 .run-track-val-when { color: var(--ink2); font-weight: 400 }
-/* Absolutely positioned beside the dot rather than laid out inline with it:
-   the badge only ever appears on one column out of seven (`fixing`), and
-   reserving space for it on every node so the seven names/values still line
-   up under one another would waste the other six columns' worth of it on a
-   badge they can never show. An 11/500 pill on the node it counts, because
-   the number is a property of that stage and nowhere else. */
+/* An 11/500 pill on the node it counts, because the number is a property of
+   that stage and nowhere else. It is the last line of its own column, under
+   the duration: `2 of 4` is about 40 px wide, and beside the dot it hid the
+   next node's wherever the columns are narrow (44 px each in the detail pane
+   of a 1101 px window). Only an item that ran a fix loop is a line taller. */
 .run-track-loops {
-  position: absolute; left: calc(50% + 10px); top: -4px;
   font-size: 11px; font-weight: 500; color: var(--ink);
   background: var(--strip-hi); border-radius: 999px;
-  padding: 0 6px; line-height: 16px; z-index: 2;
+  padding: 0 6px; line-height: 16px; white-space: nowrap;
 }
 @media (max-width: 700px) {
   /* The value is what can least afford to wrap or truncate on a seven-column
@@ -3971,8 +3969,8 @@ button.rail-count { cursor: pointer }
   .run-track-val { font-size: 11px }
   /* Seven equal columns still (§8.4.3), but each at least as wide as the longest stage word plus its gutter: at 390 px a `minmax(0, 1fr)` column is about
      39 px and `dispatched` alone is 54 px at the 11 px floor, so the words clipped (#474). The track scrolls sideways inside itself instead, the way the
-     old PRs Matrix did. `overflow-x: auto` turns the y-axis to `auto` too, which would clip the `×N` fix-loop pill (`top: -4px`), so 6 px of the base
-     `margin-top: 12px` moves into `padding-top`: the pill stays inside the scroll box and the spacing is unchanged. */
+     old PRs Matrix did. `overflow-x: auto` turns the y-axis to `auto` too, which would clip the current dot's ring, so 6 px of the base
+     `margin-top: 12px` moves into `padding-top`: the ring stays inside the scroll box and the spacing is unchanged. */
   .run-track {
     grid-template-columns: repeat(7, minmax(64px, 1fr)); overflow-x: auto; overscroll-behavior-x: contain;
     margin-top: 6px; padding-top: 6px;

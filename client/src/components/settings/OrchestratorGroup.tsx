@@ -1,15 +1,17 @@
 import { SettingsGroup, SettingsRow } from '../ui/SettingsRow';
 import { GlyphTile } from '../ui/GlyphTile';
 import { Glyph, type GlyphName } from '../ui/Glyphs';
+import { NumberField } from '../ui/NumberField';
 import { Select } from '../ui/Select';
 import { useSettings } from '../../hooks/useSettings';
 import { mergeModeOptionLabels } from '../../lib/merge-mode';
+import { FIX_LOOP_LADDER, LIMITS } from '../../lib/settings';
 import { MERGE_MODES } from '../../../../shared/types';
 import type { MergeMode, QuestionMode } from '../../../../shared/types';
 
 /*
- * The Orchestrator card (.claude/DESIGN.md §8.6) — the two run-scoped defaults the Orchestrate sheet seeds its pickers from, saved in this browser. Moved out of
- * `SettingsView` (settings-by-product task 2) so Runs › Settings can draw it; its behaviour, copy and storage keys are unchanged.
+ * The Orchestrator card (.claude/DESIGN.md §8.6) — the three run-scoped defaults the Orchestrate sheet seeds its pickers from, saved in this browser. Moved
+ * out of `SettingsView` (settings-by-product task 2) so Runs › Settings can draw it; its behaviour, copy and storage keys are unchanged.
  */
 
 /**
@@ -23,9 +25,9 @@ const MERGE_CARDS: Record<MergeMode, { title: string; line: string; glyph: Glyph
 };
 
 /**
- * The two run-scoped defaults the Orchestrate sheet seeds its own pickers
+ * The three run-scoped defaults the Orchestrate sheet seeds its own pickers
  * from. A group of its own rather than more rows on `AgentsGroup` below: that
- * group answers "how does dispatch behave on this device", and neither of
+ * group answers "how does dispatch behave on this device", and none of
  * these is a dispatch default. `Default model` and `Default effort` stayed
  * there for exactly that reason — they genuinely are dispatch defaults, and
  * the orchestrate sheet borrowing them is not a reason to move them.
@@ -107,6 +109,21 @@ export function OrchestratorGroup() {
             { value: 'park' as QuestionMode, label: 'Skip the item for me' }
           ]}
           onChange={(orchestrateDefaultQuestionMode) => update({ orchestrateDefaultQuestionMode })}
+        />
+      </SettingsRow>
+
+      <SettingsRow
+        name="Fix loops per item"
+        hint="review and test failures share it · 1 to 6 · overridable per launch"
+        more="Each time a review or the project's checks send an item back to be fixed is one loop. An item that still fails after its last loop is parked for you, and the run goes on with the next one. A single item you run from its card keeps its own two rounds."
+      >
+        <NumberField
+          label="Fix loops per item"
+          value={settings.orchestrateDefaultFixLoops}
+          min={LIMITS.orchestrateDefaultFixLoops.min}
+          max={LIMITS.orchestrateDefaultFixLoops.max}
+          ladder={FIX_LOOP_LADDER}
+          onCommit={(orchestrateDefaultFixLoops) => update({ orchestrateDefaultFixLoops })}
         />
       </SettingsRow>
     </SettingsGroup>
