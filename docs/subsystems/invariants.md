@@ -205,8 +205,9 @@ tell", and the one an older installed skill writes, so every reader counts it fo
 account it asks for counts every file: starting on a spent account loses a session, waiting costs minutes. A server older than the per-account files does not
 see them, so the stack is rebuilt before `pnpm run plugin:sync`.
 
-Every reader is a twin (`readHoldFile` in the server, `readUsageHoldTwin` in `tick.mjs`), because a skill's tools import
-nothing from `server/` and the server imports nothing from a skill, and every reader treats a missing, corrupt or past file as no hold: failing open costs at
+Every reader is a twin (`readHoldFiles` in the server, `readUsageHoldTwin` in the tick's `tick-hold.mjs`, run side by side by
+`test/guards/usage-hold-twin.test.ts`), because a skill's tools import nothing from `server/` and the server imports nothing from a skill, and every
+reader treats a missing, corrupt or past file as no hold: failing open costs at
 most one cut-off session, which writes the hold again. Nothing clears a file but a person deleting it, and nothing needs to — a past `until` is no hold.
 
 A hold counts against nothing. `watch`'s exit `12` is its own, and a limited item is staged nowhere, records no attention entry and moves no retry slot or

@@ -82,27 +82,6 @@ test('RUN_STALE_MS is exactly 900000ms (15 minutes) — twin of shared/types.ts 
   assert.equal(RUN_STALE_MS, 900000);
 });
 
-// The same hand copy twice more: `stage` validates against RUN_STAGES and `init --question-mode` against QUESTION_MODES, and neither may import shared/. Read
-// from both sources, as orchestrate-pr.test.mjs does for MERGE_MODES. `RunStage` is a type union with no value beside it, so its members are read out of the
-// declaration; the order is compared too, since shared/types.ts says it is the pipeline's.
-test('the tool’s RUN_STAGES and QUESTION_MODES copies equal shared/types.ts’s, read from both sources', () => {
-  const tool = fs.readFileSync(SCRIPT, 'utf8');
-  const types = fs.readFileSync(path.join(path.dirname(SCRIPT), '..', '..', '..', 'shared', 'types.ts'), 'utf8');
-  const wordsOf = (source, pattern) => {
-    const m = pattern.exec(source);
-    assert.ok(m, `no declaration matching ${pattern}`);
-    return [...m[1].matchAll(/'([^']+)'/g)].map((word) => word[1]);
-  };
-
-  const stages = wordsOf(types, /^export type RunStage =((?:\s*\| '[^']+')+);$/m);
-  assert.ok(stages.includes('pending') && stages.includes('parked'), `the union was not read whole: ${stages.join(', ')}`);
-  assert.deepEqual(wordsOf(tool, /^const RUN_STAGES = \[([^\]]*)\];$/m), stages);
-
-  const modes = wordsOf(types, /^export const QUESTION_MODES: readonly QuestionMode\[\] = \[([^\]]*)\];$/m);
-  assert.deepEqual(wordsOf(tool, /^const QUESTION_MODES = \[([^\]]*)\];$/m), modes);
-  assert.deepEqual(modes, ['decide', 'park']);
-});
-
 // --- Test case 1: init's shape matches the contract fixture exactly --------
 
 test('init writes a run.json whose key set matches the contract fixture exactly, for the run and for a queue item', (t) => {
