@@ -13,7 +13,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const USAGE = [
-  'usage: review.mjs config [--review-mode same|split] [--review-config <json>] [--review-model|--review-effort ...] | config --defaults',
+  'usage: review.mjs config [--review-mode same|split] [--review-config <json>] [--review-model|--review-effort ...]',
+  '                         [--review-max-groups <n>] | config --defaults',
   '       review.mjs scope --tree <dir> --base <ref> --out <manifest.json> [--item <path>] [--mode full|incremental] [--state <file>]',
   '                        [--previous <manifest.json>] [--review-config <json> | review flags]',
   '       review.mjs merge --manifest <manifest.json> --out <report.md> [--reports <g.md>…] [--carried <g.md>…]',
@@ -26,6 +27,8 @@ const MODELS = ['opus', 'sonnet', 'haiku', 'fable'];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const SMALL_MAX_LINES_MIN = 1;
 const SMALL_MAX_LINES_MAX = 10000;
+const MAX_GROUPS_MIN = 1;
+const MAX_GROUPS_MAX = 50;
 
 // Twin of `DEFAULT_REVIEW_CONFIG` in `shared/agent.ts`. A function, not a constant, so no caller can mutate the shared defaults.
 function defaultConfig() {
@@ -40,8 +43,8 @@ function defaultConfig() {
 
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-function exactKeys(object, keys, where) {
-  const extra = Object.keys(object).filter((k) => !keys.includes(k));
+function exactKeys(object, keys, where, optional = []) {
+  const extra = Object.keys(object).filter((k) => !keys.includes(k) && !optional.includes(k));
   const missing = keys.filter((k) => !Object.hasOwn(object, k));
   if (extra.length) throw new Error(`${where} has unknown key ${extra.join(', ')}`);
   if (missing.length) throw new Error(`${where} is missing ${missing.join(', ')}`);
@@ -49,10 +52,14 @@ function exactKeys(object, keys, where) {
 
 // Twin of `parseReviewConfig` in `shared/agent.ts`. Returns the normalised config (all five keys, in a fixed order) or throws an Error
 // whose message says what is wrong; the caller decides whether that is a warning (a file) or an exit 1 (an argument).
+//
+// `maxGroups` is the one OPTIONAL key: a review.json or a run file written before the cap existed has no such key, and refusing it would silently drop the
+// person's models for the defaults. Absent and `null` both mean no cap, and the normalised config then has no key at all, so a config without a cap stays
+// readable by an older installed review.mjs, which refuses a key it does not know.
 function validateConfig(value) {
   if (!isObject(value)) throw new Error('not an object');
-  // Exactly the five keys, pairs exactly model/effort: the TS twin rejects anything else, so the CLI must not honour what the server would refuse.
-  exactKeys(value, ['mode', 'same', 'big', 'small', 'smallMaxLines'], 'config');
+  // Exactly the five keys and at most `maxGroups` beside them, pairs exactly model/effort: the TS twin rejects anything else, so the CLI must not honour what the server would refuse.
+  exactKeys(value, ['mode', 'same', 'big', 'small', 'smallMaxLines'], 'config', ['maxGroups']);
   if (value.mode !== 'same' && value.mode !== 'split') throw new Error('mode must be "same" or "split"');
   const pair = (name) => {
     const p = value[name];
@@ -66,10 +73,16 @@ function validateConfig(value) {
   if (!Number.isInteger(n) || n < SMALL_MAX_LINES_MIN || n > SMALL_MAX_LINES_MAX) {
     throw new Error(`smallMaxLines must be an integer ${SMALL_MAX_LINES_MIN}-${SMALL_MAX_LINES_MAX}`);
   }
-  return { mode: value.mode, same: pair('same'), big: pair('big'), small: pair('small'), smallMaxLines: n };
+  const cap = value.maxGroups ?? null;
+  if (cap !== null && (!Number.isInteger(cap) || cap < MAX_GROUPS_MIN || cap > MAX_GROUPS_MAX)) {
+    throw new Error(`maxGroups must be an integer ${MAX_GROUPS_MIN}-${MAX_GROUPS_MAX}`);
+  }
+  const config = { mode: value.mode, same: pair('same'), big: pair('big'), small: pair('small'), smallMaxLines: n };
+  return cap === null ? config : { ...config, maxGroups: cap };
 }
 
-// One flag per config member. `mode` says which reviewer mode the flag belongs to; `set` writes the already-validated value into the config.
+// One flag per config member. `mode` says which reviewer mode the flag belongs to, `null` for both; `kind: 'integer'` takes a whole number `min`-`max`;
+// `set` writes the already-validated value into the config.
 const FLAGS = {
   '--review-model': { mode: 'same', kind: 'model', set: (c, v) => (c.same.model = v) },
   '--review-effort': { mode: 'same', kind: 'effort', set: (c, v) => (c.same.effort = v) },
@@ -77,16 +90,15 @@ const FLAGS = {
   '--review-big-effort': { mode: 'split', kind: 'effort', set: (c, v) => (c.big.effort = v) },
   '--review-small-model': { mode: 'split', kind: 'model', set: (c, v) => (c.small.model = v) },
   '--review-small-effort': { mode: 'split', kind: 'effort', set: (c, v) => (c.small.effort = v) },
-  '--review-small-max-lines': { mode: 'split', kind: 'lines', set: (c, v) => (c.smallMaxLines = v) },
+  '--review-small-max-lines': { mode: 'split', kind: 'integer', min: SMALL_MAX_LINES_MIN, max: SMALL_MAX_LINES_MAX, set: (c, v) => (c.smallMaxLines = v) },
+  '--review-max-groups': { mode: null, kind: 'integer', min: MAX_GROUPS_MIN, max: MAX_GROUPS_MAX, set: (c, v) => (c.maxGroups = v) },
 };
 
-// `default` is how a flag says "unset": the agent's own model or effort.
-function flagValue(flag, kind, raw) {
-  if (kind === 'lines') {
+// `default` is how a model or effort flag says "unset": the agent's own. A number has no such word; no cap is no `--review-max-groups`.
+function flagValue(flag, { kind, min, max }, raw) {
+  if (kind === 'integer') {
     const n = /^\d+$/.test(raw) ? Number(raw) : NaN;
-    if (!Number.isInteger(n) || n < SMALL_MAX_LINES_MIN || n > SMALL_MAX_LINES_MAX) {
-      throw new Error(`${flag} must be an integer ${SMALL_MAX_LINES_MIN}-${SMALL_MAX_LINES_MAX}, got "${raw}"`);
-    }
+    if (!Number.isInteger(n) || n < min || n > max) throw new Error(`${flag} must be an integer ${min}-${max}, got "${raw}"`);
     return n;
   }
   if (raw === 'default') return null;
@@ -166,8 +178,8 @@ export function resolveConfig({ flags = new Map(), reviewConfigJson, file, warn 
   for (const [flag, raw] of flags) {
     if (flag === '--review-mode') continue;
     const spec = FLAGS[flag];
-    if (spec.mode !== mode) throw new Error(`${flag} belongs to --review-mode ${spec.mode}, not ${mode}`);
-    spec.set(config, flagValue(flag, spec.kind, raw));
+    if (spec.mode !== null && spec.mode !== mode) throw new Error(`${flag} belongs to --review-mode ${spec.mode}, not ${mode}`);
+    spec.set(config, flagValue(flag, spec, raw));
   }
   return config;
 }
@@ -202,7 +214,8 @@ function configCommand(args) {
 // `<base>...HEAD` diffs from; incremental mode takes it from the branch's state file instead (the `to` of the last complete review).
 
 // Soft constants, one place each. Above either SPLIT_* the reviewable files are partitioned; each group is then capped at the GROUP_* pair — except one
-// file, or one test/source pair, over it, which becomes a group of its own: the cap is exceeded rather than a file split or a pair broken.
+// file, or one test/source pair, over it, which becomes a group of its own: the cap is exceeded rather than a file split or a pair broken. The config's
+// `maxGroups` outranks the GROUP_* pair too: a count the person set is kept, and the groups grow instead of a file going unread.
 const SPLIT_MAX_FILES = 12;
 const SPLIT_MAX_LINES = 1200;
 const GROUP_MAX_FILES = 10;
@@ -437,9 +450,39 @@ function chunkUnits(units) {
   return chunks;
 }
 
-// The grouping algorithm, deterministic, in the plan's order: one group under both thresholds; else pair, bucket, split over the cap, fold one-file
-// buckets into the nearest bucket (previous, else next) while the cap allows, order by first path. Returns [{ label, files, lines }] without n/model.
-function partition(reviewable) {
+const joinGroups = (a, b) => ({ files: [...a.files, ...b.files], lines: a.lines + b.lines });
+
+// Folds neighbours together, filling each group from the left while the result stays inside the GROUP_* pair. A reviewer costs about the same whatever it
+// reads, so the number of groups is the cost, and for groups that may only join a neighbour no other rule ends with fewer. Joining the smallest pair first
+// does not: on one 83-file change it left 11 groups where this leaves 10.
+function foldGroups(groups) {
+  const out = [];
+  for (const group of groups) {
+    const last = out.at(-1);
+    if (last && fits(last, group.files.length, group.lines)) out[out.length - 1] = joinGroups(last, group);
+    else out.push(group);
+  }
+  return out;
+}
+
+// Joins the smallest neighbouring pair until at most `maxGroups` are left, past the GROUP_* pair when it must. A pair's size is the larger of its share of
+// GROUP_MAX_FILES and its share of GROUP_MAX_LINES, both scaled to whole numbers so no rounding can decide; a tie goes to the earlier pair.
+function capGroups(groups, maxGroups) {
+  const out = [...groups];
+  const size = (g) => Math.max(g.files.length * GROUP_MAX_LINES, g.lines * GROUP_MAX_FILES);
+  while (out.length > maxGroups) {
+    const joined = out.slice(1).map((group, i) => joinGroups(out[i], group));
+    const sizes = joined.map(size);
+    const at = sizes.indexOf(Math.min(...sizes));
+    out.splice(at, 2, joined[at]);
+  }
+  return out;
+}
+
+// The grouping algorithm, deterministic: one group under both thresholds; else pair, bucket, split each bucket over the GROUP_* pair, fold neighbours
+// together in bucket order, join further down to `maxGroups` when one is set, order by first path. Whole groups are joined, so no file and no test/source
+// pair is ever split. Returns [{ label, files, lines }] without n/model.
+function partition(reviewable, maxGroups = Infinity) {
   const sorted = [...reviewable].sort((a, b) => byPath(a.path, b.path));
   const total = sorted.reduce((sum, f) => sum + f.added + f.deleted, 0);
   if (sorted.length <= SPLIT_MAX_FILES && total <= SPLIT_MAX_LINES) return [{ label: 'all files', files: sorted.map((f) => f.path), lines: total }];
@@ -450,24 +493,11 @@ function partition(reviewable) {
     for (const f of unit.files) keyOf.set(f, unit.key);
     byKey.set(unit.key, [...(byKey.get(unit.key) ?? []), unit]);
   }
-  const buckets = [...byKey.keys()].sort(byPath).map((key) => ({ key, chunks: chunkUnits(byKey.get(key)) }));
-  for (let i = 0; i < buckets.length; i++) {
-    const { chunks } = buckets[i];
-    if (chunks.length !== 1 || chunks[0].files.length !== 1) continue;
-    const [only] = chunks;
-    const previous = buckets.slice(0, i).findLast((b) => b.chunks.length)?.chunks.at(-1);
-    const next = buckets.slice(i + 1).find((b) => b.chunks.length)?.chunks[0];
-    const target = [previous, next].find((g) => g && fits(g, 1, only.lines));
-    if (!target) continue;
-    target.files.push(only.files[0]);
-    target.lines += only.lines;
-    buckets[i].chunks = [];
-  }
-  return buckets
-    .flatMap((b) => b.chunks)
-    .map((chunk) => {
-      const files = [...chunk.files].sort(byPath);
-      return { label: keyOf.get(files[0]), files, lines: chunk.lines };
+  const chunks = [...byKey.keys()].sort(byPath).flatMap((key) => chunkUnits(byKey.get(key)));
+  return capGroups(foldGroups(chunks), maxGroups)
+    .map((group) => {
+      const files = [...group.files].sort(byPath);
+      return { label: keyOf.get(files[0]), files, lines: group.lines };
     })
     .sort((a, b) => byPath(a.files[0], b.files[0]));
 }
@@ -480,7 +510,7 @@ function groupFiles(files, hasItem, config) {
   let groups;
   if (files.length === 0) groups = [];
   else if (reviewable.length === 0) groups = hasItem ? [EMPTY_GROUP_1] : [];
-  else groups = partition(reviewable);
+  else groups = partition(reviewable, config.maxGroups);
   return groups.map((g, i) => dispatchGroup(g, i, config));
 }
 
@@ -675,7 +705,8 @@ function readPrevious(file) {
 // `--carried` report still maps to its group by number. Each group keeps only the files still reviewable in this diff (a file reverted to the base or
 // deleted by the fix is nobody's to read); a file new to the diff joins group 1. A group re-runs when it is group 1, or when a file it held changed
 // between the previous snapshot and this one — and still has a file to read. A previous round with no groups (nothing was reviewable) has no partition
-// to keep, so this one is partitioned afresh.
+// to keep, so this one is partitioned afresh. `maxGroups` is read only there: joining kept groups would renumber them and credit a `--carried` report to files
+// it never covered, and the count cannot grow here, so a loop that began under a cap stays under it.
 function previousGroups(top, previous, to, files, hasItem, config) {
   if (previous.groups.length === 0) return groupFiles(files, hasItem, config);
   const reviewable = new Set(files.filter((f) => f.decision === 'review').map((f) => f.path));

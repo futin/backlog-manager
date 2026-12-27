@@ -1199,6 +1199,8 @@ export const REVIEW_MODELS = ['opus', 'sonnet', 'haiku', 'fable'] as const satis
 export const REVIEW_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const satisfies readonly ReviewEffort[];
 export const REVIEW_SMALL_MAX_LINES_MIN = 1;
 export const REVIEW_SMALL_MAX_LINES_MAX = 10000;
+export const REVIEW_MAX_GROUPS_MIN = 1;
+export const REVIEW_MAX_GROUPS_MAX = 50;
 
 /** Split: big groups on the agent's default, small ones on Sonnet, "small" meaning 300 changed lines or fewer. `same` is stored so a mode switch keeps it. */
 export const DEFAULT_REVIEW_CONFIG: ReviewConfig = {
