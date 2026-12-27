@@ -6,7 +6,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 
 import { useOrchestrateDraft } from '../../client/src/hooks/useOrchestrateDraft';
 import { SettingsProvider } from '../../client/src/hooks/useSettings';
-import { daysAgoDate } from '../helpers/dates';
+import { daysAgoDate, daysAgoStamp } from '../helpers/dates';
 import { homeOnly } from '../helpers/offers';
 import type { BacklogItem, PermissionMode, Points } from '../../shared/types';
 
@@ -47,7 +47,7 @@ const wrapper = ({ children }: { children: ReactNode }) => <SettingsProvider>{ch
 function renderDraft(spawnMaxPermission: PermissionMode | null) {
   return renderHook(
     ({ ceiling }: { ceiling: PermissionMode | null }) =>
-      useOrchestrateDraft({ project: '/abs/alpha', source: 'files', items: [], spawnMaxPermission: ceiling, refresh: () => {}, onClose: () => {} }),
+      useOrchestrateDraft({ project: '/abs/alpha', source: 'files', items: [], spawnMaxPermission: ceiling, now: Date.now(), refresh: () => {}, onClose: () => {} }),
     { wrapper, initialProps: { ceiling: spawnMaxPermission } }
   );
 }
@@ -111,7 +111,7 @@ describe('useOrchestrateDraft — the points limit', () => {
     const onClose = jest.fn();
     const view = renderHook(
       (props: { items: BacklogItem[] }) =>
-        useOrchestrateDraft({ project: '/abs/alpha', source: 'github', items: props.items, spawnMaxPermission: 'acceptEdits', refresh: () => {}, onClose }),
+        useOrchestrateDraft({ project: '/abs/alpha', source: 'github', items: props.items, spawnMaxPermission: 'acceptEdits', now: Date.now(), refresh: () => {}, onClose }),
       { wrapper, initialProps: { items } }
     );
     await waitFor(() => expect(view.result.current.runOn.loading).toBe(false));
@@ -205,5 +205,32 @@ describe('useOrchestrateDraft — the points limit', () => {
     expect(draft().arranged).toEqual(['#1', '#3', '#2']);
     limit(null);
     expect(draft().arranged).toEqual(['#1', '#3', '#2', '#4', '#5', '#6']);
+  });
+
+  // `#3` fits the limit and `#4` does not, so only the first is one of the rows `select none` and `select all` speak about, in progress or not.
+  it('gives select none and select all the held rows the limit would show, and leaves the others their tick', async () => {
+    const { limit, draft, ticked, rerender } = await open();
+    const stamped = SIX.map((i) => (i.id === '#3' || i.id === '#4' ? { ...i, started: daysAgoStamp(0) } : i));
+    rerender({ items: stamped });
+    limit(5);
+    act(() => draft().selectNone());
+    expect(ticked()).toEqual(['#4', '#5', '#6']);
+    rerender({ items: SIX });
+    expect(draft().selectedIds).toEqual([]);
+
+    act(() => draft().toggle('#4'));
+    rerender({ items: stamped });
+    act(() => draft().selectAll());
+    expect(draft().narrowed).toBe(false);
+    expect(ticked()).toEqual(['#1', '#2', '#3', '#5', '#6']);
+  });
+
+  it('unticks a held row with select none under "any", so it does not join a list picked by hand', async () => {
+    const { draft, rerender } = await open();
+    rerender({ items: SIX.map((i) => (i.id === '#3' ? { ...i, started: daysAgoStamp(0) } : i)) });
+    act(() => draft().selectNone());
+    act(() => draft().toggle('#1'));
+    rerender({ items: SIX });
+    expect(draft().selectedIds).toEqual(['#1']);
   });
 });

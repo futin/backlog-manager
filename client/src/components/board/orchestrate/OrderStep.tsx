@@ -79,9 +79,10 @@ export function OrderStep({ draft }: StepProps) {
         })}
       </div>
 
-      {/* Under a limit an empty list is a refused run, never one that drains: the queue is polled and can empty while this step is open. */}
+      {/* An empty list with a refusal is a run that cannot start, never one that drains: the queue is polled, so it can empty while this step is open, or
+          the last ticked item can be picked up by a session. */}
       {arranged.length === 0 && (
-        <div className="drawer-empty">{limited && refusal !== null ? refusal : 'nothing to arrange — this run will drain whatever the gate finds'}</div>
+        <div className="drawer-empty">{refusal !== null ? refusal : 'nothing to arrange — this run will drain whatever the gate finds'}</div>
       )}
 
       {/* §7.4. The note must NOT claim to know which item hoists:

@@ -181,6 +181,10 @@ view under `board/orchestrate/` over the one `OrchestrateDraft` the hook returns
    points, `—` for an item nobody scored, and `max points` above the list shows and runs only the items up to the value picked. A hidden row is not in the run
    and keeps its tick for when the limit is lifted; an item without a score is hidden by every limit, because nobody can say it is under one. The line beside
    the picker counts the ticked rows and their points, and a second line says how many rows are hidden and why. With a limit set the sheet always posts `ids`.
+   An item a session is grooming or executing is left out as well, limit or not, by the rule that disables its card's Run button (`splitInProgress` over
+   `progressBlock`), and the hidden line counts it first: `3 hidden: 1 in progress, 2 above 5`. An untouched sheet still posts no `ids` for it, because the
+   runner gates the same item itself. It keeps its tick, or its untick, for when it is released, and an unticked one makes the sheet post `ids`, so it cannot
+   come back through a whole-queue run. When every open bug and task is in progress the sheet says so in place of the list and refuses to go on.
 2. **Order.** Hand-orders that selection with ↑/↓ and a reset (`order: string[] | null`, `null` meaning queue order, reconciled against the live queue every
    render, never stored resolved). Under a points limit it lists only the items in the run, and says that a
    reset does not lift the limit. The screen says a `runner-fix:` item may still hoist above the chosen order, and that it cannot tell which.

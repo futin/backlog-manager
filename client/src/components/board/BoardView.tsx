@@ -852,6 +852,7 @@ export default function BoardView({ source }: { source: SourceSection }) {
           source={registered.find((p) => p.path === orchestrating)?.source ?? null}
           items={all.filter((i) => i.projectPath === orchestrating)}
           spawnMaxPermission={agents?.spawnMaxPermission ?? null}
+          now={now}
           onClose={() => setOrchestrating(null)}
           refresh={refreshRuns}
         />
