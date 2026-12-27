@@ -72,7 +72,7 @@ import { SuggestCard } from './SuggestCard';
  * sheet, `list` under the detail head, `suggest` in the Suggest card — and changes nothing locally. One write is in flight at a time — the guard is a ref
  * and `busy` is the rendering, both `useAction`'s (bug-19, #822), so a double click cannot send an add twice.
  *
- * **The threshold's commit-on-blur and its re-seed after a refusal** are the Suggest card's paragraph now — `SuggestCard.tsx`'s header, beside the field.
+ * **The threshold's commit-on-blur and its re-seed after a refusal** are the field's own (`ui/NumberField.tsx`); `SuggestCard.tsx`'s header says so.
  *
  * The view is read as the card read it — `useDashboards` once on mount, deliberately no focus trigger, plus each write's answer — so another tab's edit
  * shows on the next reload.
@@ -95,8 +95,6 @@ export function DashboardsPage() {
   const [editing, setEditing] = useState<Editing>(null);
   const [asking, setAsking] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ scope: Scope; message: string } | null>(null);
-  // Bumped when a threshold is refused, to re-mount the field so it shows the stored value rather than the refused one.
-  const [thresholdNonce, setThresholdNonce] = useState(0);
   // The machine the person last picked; `null` until they pick one, and `pickSelected` falls back to the first while it is not listed.
   const [wanted, setWanted] = useState<string | null>(null);
 
@@ -127,10 +125,10 @@ export function DashboardsPage() {
   const locked = busy;
 
   /**
-   * One write at a time. `landed` runs when the server stored it and the page is still mounted; the sentence for a refusal goes where `scope` says, and
-   * `refused` runs after it. A write while one is out sends nothing and leaves the notice on screen as it is.
+   * One write at a time. `landed` runs when the server stored it and the page is still mounted; the sentence for a refusal goes where `scope` says.
+   * A write while one is out sends nothing and leaves the notice on screen as it is.
    */
-  function write(scope: Scope, send: () => Promise<DashboardsView>, on: { landed?: () => void; refused?: () => void } = {}): void {
+  function write(scope: Scope, send: () => Promise<DashboardsView>, on: { landed?: () => void } = {}): void {
     run(
       () => {
         setNotice(null);
@@ -146,10 +144,7 @@ export function DashboardsPage() {
           void reloadMachines();
         },
         onError: (e) => {
-          if (mounted.current) {
-            setNotice({ scope, message: e instanceof Error ? e.message : 'the dashboards were not saved' });
-            on.refused?.();
-          }
+          if (mounted.current) setNotice({ scope, message: e instanceof Error ? e.message : 'the dashboards were not saved' });
           return true;
         }
       }
@@ -280,9 +275,8 @@ export function DashboardsPage() {
         strategy={view.strategy}
         threshold={view.threshold}
         locked={locked}
-        thresholdKey={thresholdNonce}
         onStrategy={(s) => write('suggest', () => saveSuggestion({ strategy: s }))}
-        onThreshold={(v) => write('suggest', () => saveSuggestion({ threshold: v }), { refused: () => setThresholdNonce((n) => n + 1) })}
+        onThreshold={(v) => write('suggest', () => saveSuggestion({ threshold: v }))}
         notice={noticeFor('suggest')}
       />
 

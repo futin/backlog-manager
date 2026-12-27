@@ -1,5 +1,6 @@
 import { formatSpan, isTerminalStage, itemDoneClock, itemDurationMs } from '../../lib/run-time';
-import type { RunQueueItem, RunStage } from '../../../../shared/types';
+import { isNotRun } from '../../../../shared/agent';
+import type { RunQueueItem } from '../../../../shared/types';
 import { useTimeZone } from '../../hooks/TimeZoneContext';
 
 /**
@@ -46,18 +47,6 @@ import { useTimeZone } from '../../hooks/TimeZoneContext';
  */
 
 /**
- * The stages a row prints no time at all for.
- *
- * `ungroomed` and `skipped` are the two exits where no work happened: the gate
- * turned the item away, or the run never got to it. A duration measured across
- * either is a measurement of nothing — the seconds the orchestrator spent
- * reading a file and deciding not to queue it — and printing one would put a
- * number in the same column where its neighbours carry real work, inviting the
- * comparison. Blank is the honest reading; the row's chip already says why.
- */
-export const TIMELESS_STAGES: readonly RunStage[] = ['ungroomed', 'skipped'];
-
-/**
  * The row's right-hand time reading: what a person scanning the queue wants
  * without opening anything — how long each item took, and when the finished
  * ones finished.
@@ -100,7 +89,10 @@ export function RowTime({
   testIdPrefix?: string;
 }): JSX.Element | null {
   const { zone } = useTimeZone();
-  if (TIMELESS_STAGES.includes(item.stage)) return null;
+  // No time at all for an item the run never worked: a duration measured across either exit is a measurement of nothing — the seconds the orchestrator spent
+  // reading a file and deciding not to queue it — and printing one would put a number in the column where its neighbours carry real work, inviting the
+  // comparison. Blank is the honest reading; the row's chip already says why.
+  if (isNotRun(item.stage)) return null;
 
   if (item.stage === 'pending') {
     return (

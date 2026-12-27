@@ -133,7 +133,30 @@ const RULES: readonly Rule[] = [
       needles: ["=== 'running' && !run.fresh", "=== 'running' && !r.fresh"],
       use: 'isCrashed in shared/agent.ts'
     })
-  )
+  ),
+  /*
+    #936: four more behaviours that had been copied by hand. The priority glyph's ternary was in three files and only one of them knew the empty name.
+  */
+  {
+    what: 'the priority tone to glyph choice',
+    scope: 'client/src',
+    home: 'client/src/components/ui/PriorityPill.tsx',
+    needles: ["=== 'high' ? 'up'"]
+  },
+  {
+    what: "a departed pull request's outcome line",
+    scope: 'client/src',
+    home: 'client/src/components/github/PrOutcomeLine.tsx',
+    needles: ['prs-outcome-error']
+  },
+  // `NOT_RUN_STAGES` lives in `shared/`, outside both scanned trees, so neither has a home of its own.
+  ...(['client/src', 'server/src'] as const).map((scope): Rule => ({
+    what: `the list of stages a run never worked (${scope})`,
+    scope,
+    home: null,
+    use: 'isNotRun in shared/agent.ts',
+    needles: ["['ungroomed', 'skipped']", "['skipped', 'ungroomed']"]
+  }))
 ];
 
 /** Every file in `scope` other than `home` whose comment-stripped source carries a needle. */
@@ -196,6 +219,23 @@ describe('one home per copied behaviour (#658)', () => {
         .map((file) => `${file}: 1`)
         .sort()
     );
+  });
+
+  /*
+    #936: an element that opens a ticket takes its click, its middle-click and its title from `pageClickProps`; six had written the three by hand and the
+    lane header's title had only the click. The two `<tr>` surfaces keep a handler, because a row asks first whether the press was on a control inside it
+    (`rowOpens`), and `CardPress` only stops the event. Each handler is pinned by its name, an inline arrow by its `(`, so a second one in a listed file fails too.
+  */
+  it('onAuxClick is written by pageClickProps, the two table rows and CardPress only (#936)', () => {
+    const found = sourceFiles(CLIENT).flatMap((file) =>
+      [...stripComments(readFileSync(file, 'utf8')).matchAll(/onAuxClick\s*[=:]\s*\{?\s*(\w+|\()/g)].map((m) => `${rel(file)}: ${m[1]}`)
+    );
+    expect(found.filter((f) => !f.startsWith('client/src/lib/open-intent.ts: ')).sort()).toEqual([
+      'client/src/components/jira/JiraIssueList.tsx: onRowAux',
+      'client/src/components/jira/JiraSessionList.tsx: onRowAux',
+      'client/src/components/ui/CardPress.tsx: stop'
+    ]);
+    expect(found.some((f) => f.startsWith('client/src/lib/open-intent.ts: '))).toBe(true);
   });
 
   /*

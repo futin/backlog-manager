@@ -109,7 +109,7 @@ unconfigured, then ask the poller — so a malformed request never reads as an e
 | `GET /api/jira/prompt?key&action&repo&mode&branch&base&openMr&review&target&mrProject&mrIid&half&mrUrl&mrSource&mrTarget` | `text/plain`: `composeJiraPrompt`'s answer (`mrProject`, `mrIid` and `half` for `action=review`, the iid a string here; a skill takes the five `mrProject`, `mrIid`, `mrUrl`, `mrSource`, `mrTarget` and no `half`). Refusals in order: 400 `invalid issue key`, 400 `action must be execute, context, review, reply or skill:<id>`, 400 `repo is required`, for `action=review` 400 `mr must be { project, iid }` and 400 `half must be request, fix or trigger`, for a skill 400 `half is the review bot's only` and, when any `mr*` key is sent, 400 `mr must be { project, iid, url, source, target }`, for `action=reply` 400 `a reply takes mode none, no assign, no transition and no edited prompt` (`REPLY_SHAPE_ERROR`, when the branch fields are wider than mode `none`), the branch choice's 400s (`parseBranchChoice`, [below](#branch-and-worktree-the-repobranch-work)), 503 (not configured, or `database unavailable`), 400 `unknown skill <id>` and a skill's group/MR pairing (400 `<name> is a review skill and needs an MR` / `<name> is a run skill and takes no MR`), the issue read (§8), 400 `<repo> is not mapped to <PROJECT>` (`repos[detail.project.key]`, repo normalised like a stored path) — for `action=reply` 400 `<repo> is not mapped to any Jira project` instead (`anyProjectRepoOrThrow`) — the refs' 409s (`resolveWorkspace`), 400 `prompt too long` |
 | `GET /api/jira/refs?repo&key`     | `JiraRepoRefs` for one mapped repo, as of its last fetch. 400 `repo is required`, 400 `invalid issue key` (`key` is optional), 503 (not configured, or `database unavailable`), 400 `<repo> is not mapped`; an unreadable repo is a 200 with `available: false` and its reason |
 | `GET /api/jira/worktrees`         | `{ worktrees, unavailable }` — every working tree of every distinct mapped path, and each repo that could not be read with its reason; never an error for one repo |
-| `GET /api/jira/sessions?open=1`   | `JiraSessionsPayload` — every link, live and ended, with its derived `state`, the dashboard's `row` (`null` for an ended link or a live one the dashboard does not list) and `stateSince`, plus `reachable`, `rowsAt` and `saveError` (the link store's latest failed save, `null` once one lands; the List draws it as an amber line above the rows); memory only, and answered while unconfigured (no 503). `?open=1` marks a Jira page open, which quickens the reconciler |
+| `GET /api/jira/sessions?open=1`   | `JiraSessionsPayload` — every link, live and ended, with its derived `state`, the dashboard's `row` (`null` for an ended link or a live one the dashboard does not list), `stateSince` and `folders` (the folders a live link's session counts for, by its `repo` and by its row's path; `null` for an ended one), plus `reachable`, `rowsAt` and `saveError` (the link store's latest failed save, `null` once one lands; the List draws it as an amber line above the rows); no outbound call — memory, plus each live link's `.git` files for `folders` — and answered while unconfigured (no 503). `?open=1` marks a Jira page open, which quickens the reconciler |
 
 Every route but the first, `/sessions` and the mentions pair answers 503 `Jira is not configured` while unconfigured; `GET /mentions` answers 200 `{ configured: false,
 detail }` and `POST /mentions/sweep` answers 409 (the dismiss, restore, draft, discard and reply writes and `GET /issue/:key/thread` stay 503, after their 400s). `GET /api/jira` fills `live` from the link store in the
@@ -350,7 +350,8 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   (`hooks/persistedStore.ts`), and switched by the rail's tree or by `onOpenJiraPage` — the tree's own pair, built in `App` and handed down — never by an
   in-page control. `ticket` (Jira detail tabs spec §2) is one ticket read by key at the main area's width, the key held by `hooks/useJiraTicketKey.ts`, in the
   address as `/?section=jira&ticket=<KEY>` (Jira ticket URL spec; nothing persisted, no rail row); it is a page only while a key is held, and the modal's `Open
-  full page ↗` or a Cmd-, Ctrl- or middle-click on a card, list row or Sessions title opens it, by `pushState` with the origin in `history.state`, so the
+  full page ↗` or a Cmd-, Ctrl- or middle-click on a card, lane header title, list row or Sessions title opens it, by `pushState` with the origin in
+  `history.state`, so the
   browser's Back returns to the page it was opened from. The rule and its reasons are
   [invariants.md](invariants.md#the-jira-sections-five-pages-are-switched-by-the-rails-tree-and-the-section-is-drawn-only-when-configured).
 - **The provider and the hooks.** `JiraProvider` (`hooks/JiraContext.tsx`) holds the shell's ONE `useJira`, beside `TrackersProvider`, so the rail, the chip,
@@ -633,12 +634,13 @@ the sheet`. The prompt (`reviewText`) names the CACHED MR and half, carries no f
 
 Step 4b is the branch gate, synchronous with `live.reserve`: `branchBusy` answers `hold` while another review hold (`branchHolds`, memory only, keyed `<main
 checkout>\0<branch>`, released on a failed spawn and on a no-id desktop launch, and held for `RUN_STALE_MS` after a spawn whose outcome is unknown) exists, and
-`session` when a live link is on that branch — judged by its dashboard row (`JiraLiveService.locate`: `gitBranch` and `projectPath`, `mainCheckoutOf` of the
-path) when a fresh row places it, else by its stored branch and repo — or an active dashboard row that belongs to no link is. Where a session is elsewhere it no
-longer blocks (the TIMIFY-28671 case). A `hold` refuses every review; a `session` refuses `fix` and skills and turns `request` into a trigger-only review
-([spec](../superpowers/specs/2026-11-30-review-gate-mr-changes-design.md)): the half `trigger` posts the review trigger and stops, in mode `none`, with no
-branch hold and no edited prompt, and its link carries `triggerOnly`. Dispatch also refuses `request` and skills on an MR whose `GitlabMr.changes.files` is 0
-(409 `!<iid> has no changes yet`). The links and the dashboard rows can be 15 to 60 s stale; the spec accepts that, because the second session would only add
+`session` when a live link is on that branch — judged by its dashboard row (`JiraLiveService.locate`: `gitBranch` and `projectPath`) when a fresh row
+places it, else by its stored branch and repo — or an active dashboard row that belongs to no located link is: one nobody linked, or one of a live link the
+rows cannot place because the dashboard is unreachable. A path is in a candidate when any folder `sessionFolders` lists for it is one: the folder itself, those
+above it in the same repository, and the main checkout of a linked worktree; the browser's half of the gate reads the same lists as each link's `folders`. Where a session is elsewhere it no longer blocks (the TIMIFY-28671 case). A `hold` refuses every review; a `session` refuses `fix`
+and skills and turns `request` into a trigger-only review ([spec](../superpowers/specs/2026-11-30-review-gate-mr-changes-design.md)): the half `trigger` posts
+the review trigger and stops, in mode `none`, with no branch hold and no edited prompt, and its link carries `triggerOnly`. Dispatch also refuses `request` and
+skills on an MR whose `GitlabMr.changes.files` is 0 (409 `!<iid> has no changes yet`). The links and the dashboard rows can be 15 to 60 s stale; the spec accepts that, because the second session would only add
 its own comment.
 
 ### The review skill action

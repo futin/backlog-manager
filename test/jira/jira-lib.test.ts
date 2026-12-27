@@ -93,7 +93,7 @@ import {
   foldProgress,
   modalTree
 } from '../../client/src/lib/jira-lanes';
-import { defaultModeFor, jiraWritesStand, runChipState, runBlockTitle } from '../../client/src/lib/jira-actions';
+import { defaultModeFor, jiraWritesStand, runChipState, runBlockTitle, runHoldSince } from '../../client/src/lib/jira-actions';
 import type { JiraLane, JiraLanes, JiraLaneFolds, JiraLaneView } from '../../client/src/lib/jira-lanes';
 import { DELIVERY_FILTER_LABELS, effectiveDeliveryFilter } from '../../client/src/lib/delivery';
 import {
@@ -109,7 +109,7 @@ import {
 import { launchFootLine } from '../../client/src/lib/jira-branch-choice';
 import { modelEffortFlags } from '../../client/src/lib/agents';
 import { isJiraPage, JIRA_PAGE_KEY, JIRA_PAGES } from '../../client/src/lib/jira-page';
-import { boardAgents, childSessions, deckCrumb, deckGroup, deckTally, endedByKey, endedLine, sessionCells } from '../../client/src/lib/jira-deck';
+import { boardAgents, childSessions, deckCrumb, deckGroup, deckTally, endedByKey, endedLine, filteredBoard, sessionCells } from '../../client/src/lib/jira-deck';
 import { offBoardIssue, offBoardLaneIssues } from '../../client/src/lib/jira-list';
 import { elapsedSince, formatCreated } from '../../client/src/lib/item-age';
 import { JIRA_POLL_MS } from '../../shared/types';
@@ -1452,10 +1452,78 @@ describe('runChipState', () => {
       ]);
     });
 
+    // #936: the age came from the newest open Run and the title from the one that holds the key, so the chip could read `Running · 10m` over a title about a
+    // Run three hours old.
+    describe('runHoldSince — when the session the title names started', () => {
+      it('is the holding Run’s start, not a newer quiet Run’s', () => {
+        // The entry is the NEWEST live Run's, as `JiraLiveService.snapshot` sends it, so its start is not the holding Run's.
+        const st = payload({ repos: mapped, live: { 'PAY-1': { ...session, sessionId: 'b', startedAt: at(50) } } });
+        const ss = sessions([link({ sessionId: 'a', startedAt: at(0), ...working }), link({ sessionId: 'b', startedAt: at(50) })]);
+        expect(runBlockTitle(issue(), st, ss)).toBe('a Run on PAY-1 is still working');
+        expect(runHoldSince(issue(), st, ss)).toBe(at(0));
+      });
+
+      it('is the reservation’s own start while it has no link', () => {
+        const starting = { 'PAY-1': { ...session, sessionId: null, starting: true, startedAt: at(7) } } as unknown as ReturnType<typeof live>;
+        expect(runHoldSince(issue(), payload({ repos: mapped, live: starting }), sessions([link()]))).toBe(at(7));
+        expect(runHoldSince(issue(), payload({ repos: mapped, live: starting }), null)).toBe(at(7));
+      });
+
+      it('is null for a chip that is not live', () => {
+        expect(runHoldSince(issue(), payload({ repos: mapped, live: live('s1') }), sessions([link()]))).toBeNull();
+        expect(runHoldSince(issue(), payload({ repos: {}, live: live('s1') }), sessions([link(working)]))).toBeNull();
+      });
+    });
+
     it('a working branch link never holds it, and an unmapped project is still no-repo', () => {
       expect(both(payload({ repos: mapped }), sessions([link({ how: 'branch', ...working })]))).toEqual(['ready', null]);
       expect(both(payload({ repos: {}, live: live('s1') }), sessions([link(working)]))).toEqual(['no-repo', null]);
     });
+  });
+});
+
+/*
+  #936: the board's filter composition, called directly. The case is `jira-board.test.tsx`'s "keeps an off-board parent's card only while a filter leaves its
+  lane drawn": a session on a parent the board draws only as a lane head has no loaded issue for the predicate, so its deck card stands with its lane.
+*/
+describe('filteredBoard', () => {
+  const under = (key: string, summary: string, parent: string): JiraIssue =>
+    issue({ key, summary, parent: { key: parent, summary: `${parent} summary`, type: null, status: null } });
+  const issues = [under('PAY-131', 'Refund partial captures', 'PAY-99'), under('PAY-191', 'Ledger export', 'PAY-998')];
+  const lanes = laneBoard(issues);
+  const liveOn = (key: string): JiraLiveSession => ({ sessionId: `s-${key}`, name: key, startedAt: '2026-10-19T10:00:00.000Z', repo: '/r', starting: true });
+  const board = (search: string) =>
+    filteredBoard({
+      issues,
+      lanes,
+      offBoard: offBoardLaneIssues(lanes, 'acme.atlassian.net'),
+      sessions: null,
+      live: { 'PAY-99': liveOn('PAY-99'), 'PAY-998': liveOn('PAY-998') },
+      filters: { ...NO_JIRA_FILTERS, search },
+      me: null,
+      deliveryIndex: null,
+      now: Date.parse('2026-10-19T12:00:00.000Z')
+    });
+  const deckKeys = (b: ReturnType<typeof board>): string[] => b.deck.map((e) => e.issue.key).sort();
+
+  it('with no filter keeps every issue, lane and live session', () => {
+    const b = board('');
+    expect(deckKeys(b)).toEqual(['PAY-99', 'PAY-998']);
+    expect([...b.drawnOff].sort()).toEqual(['PAY-99', 'PAY-998']);
+    expect(b.matching).toEqual(issues);
+    expect(b.views).toHaveLength(2);
+  });
+
+  it.each([
+    ['partial captures', 'PAY-131', 'PAY-99'],
+    ['Ledger export', 'PAY-191', 'PAY-998']
+  ])('a search for `%s` keeps %s, and of the off-board parents’ sessions only %s’s', (search, match, parent) => {
+    const b = board(search);
+    expect(b.matching.map((i) => i.key)).toEqual([match]);
+    expect([...b.drawnOff]).toEqual([parent]);
+    expect(deckKeys(b)).toEqual([parent]);
+    // A card a filter keeps still reads its session from the whole board's list.
+    expect(b.agents).toHaveLength(2);
   });
 });
 

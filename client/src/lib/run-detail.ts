@@ -1,6 +1,6 @@
-import { isPrUrl, parseReviewConfig, reviewerLabel } from '../../../shared/agent';
+import { isNotRun, isPrUrl, parseReviewConfig, reviewerLabel } from '../../../shared/agent';
 import { pickAuthority } from './run-authority';
-import { ACTIVE_RUN_STAGES, mergeModeLabel, runDotTone, runStatusChip, STAGE_TONE } from './run-stage';
+import { ACTIVE_RUN_STAGES, mergeModeLabel, runDotTone, runStatusChip } from './run-stage';
 import { formatTurns, formatUsd, runUsageTotals, runWallMs } from './run-stats';
 import { isCrashed } from './run-watchdog';
 import { crashedNow, formatClock, formatDatedClock, inFlightItemId, runClockMs, runIsLive } from './run-time';
@@ -83,14 +83,6 @@ export interface DetailRow {
    *  carries no key at all (`?? null` at both mapping sites, so a missing key never reaches the JSX as `undefined`). The detail sheet hangs the item's
    *  `Subagents` disclosure on it, so an item with no session draws none. */
   sessionId: string | null;
-}
-
-/**
- * True for an item this run let go of without ever working it — the `muted` tone in `STAGE_TONE` (lib/run-stage.ts): `ungroomed` (the preflight gate refused
- * it) and `skipped` (another run held its claim). Reading the tone rather than a second stage list keeps "which stages are never-worked" one decision.
- */
-export function isNotRun(stage: RunStage): boolean {
-  return STAGE_TONE[stage] === 'muted';
 }
 
 /**

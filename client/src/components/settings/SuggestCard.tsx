@@ -16,8 +16,8 @@ import { SettingsGroup, SettingsRow } from '../ui/SettingsRow';
  * The lines read "the prefer order" where the old card said "the order above": the list is no longer above them, it is under them, in its own column.
  *
  * The threshold is a `NumberField`, which commits on blur; what was typed is rounded and clamped into `DASHBOARD_THRESHOLD_LIMITS` before it is posted
- * (`normaliseThreshold`), so a refusal is never about the number. One that comes anyway (the store down) re-seeds the field from the stored value through
- * `thresholdKey`, so the number shown is the number in force. The card owns no state and sends nothing itself: every write is the page's one
+ * (`normaliseThreshold`), so a refusal is never about the number. After one that comes anyway (the store down) the field re-seeds itself from the stored
+ * value, so the number shown is the number in force. The card owns no state and sends nothing itself: every write is the page's one
  * single-flight `write`, handed down as `onStrategy` / `onThreshold`, so a strategy click and a list move can never be in flight together.
  */
 
@@ -39,17 +39,14 @@ export function SuggestCard({
   strategy,
   threshold,
   locked,
-  thresholdKey,
   onStrategy,
   onThreshold,
   notice
 }: {
   strategy: SuggestStrategy;
   threshold: number;
-  /** A write in flight: every control is disabled. A refusal locks nothing — `thresholdKey` and `notice` carry it. */
+  /** A write in flight: every control is disabled. A refusal locks nothing — `notice` carries it. */
   locked: boolean;
-  /** Bumped by the page when a threshold is refused, re-mounting the field so it shows the stored value rather than the refused one. */
-  thresholdKey: number;
   onStrategy: (s: SuggestStrategy) => void;
   onThreshold: (v: number) => void;
   /** The `suggest`-scope refusal row, in the server's words, or nothing. */
@@ -86,7 +83,7 @@ export function SuggestCard({
         </div>
       </div>
       <SettingsRow name="Threshold" hint="A machine is under it when both its 5 h and its weekly use are below this percent.">
-        <span key={thresholdKey} className="dash-threshold">
+        <span className="dash-threshold">
           <NumberField
             label="Threshold"
             value={threshold}

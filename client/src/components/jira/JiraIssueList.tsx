@@ -10,18 +10,18 @@ import type { JiraAction, JiraIssue } from '../../../../shared/types';
 import { deliveryLook, ticketDelivery, type DeliveryIndex } from '../../lib/delivery';
 import { elapsedSince } from '../../lib/item-age';
 import { LANE_INDENT_CAP, type JiraLaneView, type JiraLanes } from '../../lib/jira-lanes';
-import { browseUrl, priorityTone, statusTone } from '../../lib/jira';
+import { browseUrl, statusTone } from '../../lib/jira';
 import { laneCountText } from '../../lib/jira-copy';
 import type { SessionCell } from '../../lib/jira-deck';
 import { rowOpens } from '../../lib/jira-list';
-import { browserPlatform, fullPageTitle, wantsPage, wantsPageAux } from '../../lib/open-intent';
+import { browserPlatform, fullPageTitle, pageClickProps, wantsPage, wantsPageAux } from '../../lib/open-intent';
 import { sessionTone } from '../../lib/tones';
 import { pollAge } from '../../lib/tracker';
 import { DeliveryTrack } from '../ui/DeliveryTrack';
 import { FoldMark } from '../ui/FoldMark';
-import { Glyph } from '../ui/Glyphs';
 import { IssueTypeTile } from '../ui/IssueTypeTile';
 import { InitialsDisc } from '../ui/PersonMark';
+import { PriorityPill } from '../ui/PriorityPill';
 import { LaneChevron } from './JiraLaneHeader';
 import { JiraMentionMarkFor } from './JiraMentionMarkFor';
 import { JiraRunMenu } from './JiraRunMenu';
@@ -396,16 +396,14 @@ function IssueRow({
   };
   const updated = elapsedSince(issue.updated, now);
   const age = cell === null ? null : pollAge(cell.since, now);
-  const prio = priorityTone(issue.priority);
   const isHead = head !== null;
   const title = (
     <button
       type="button"
       className="jira-issues-title"
-      onClick={open}
-      onAuxClick={(e) => {
-        if (onOpenPage !== undefined && wantsPageAux(e)) onOpenPage(issue);
-      }}
+      {...pageClickProps(() => onOpenIssue(issue), onOpenPage && (() => onOpenPage(issue)))}
+      // The row carries the page title, and the cell the full summary: a title here would hide the summary behind the hint.
+      title={undefined}
     >
       {issue.summary}
     </button>
@@ -474,11 +472,8 @@ function IssueRow({
       </td>
       <td className={issue.sprint === null ? 'jira-issues-muted' : undefined}>{issue.sprint ?? '—'}</td>
       <td>
-        {/* The card's pill, with the grey `low` look and no glyph for an issue Jira left unprioritised: the cell is never blank, so the column reads as a column. */}
-        <span className="jira-card-prio jira-issues-prio" data-tone={prio ?? 'low'} title={`priority ${issue.priority ?? 'none'}`}>
-          {prio !== null && prio !== 'other' && <Glyph name={prio === 'high' ? 'up' : prio === 'med' ? 'equals' : 'down'} size={10} />}
-          {issue.priority ?? 'Not prioritised'}
-        </span>
+        {/* The card's pill, with words for an issue Jira left unprioritised: the cell is never blank, so the column reads as a column. */}
+        <PriorityPill priority={issue.priority} fallback="Not prioritised" />
       </td>
       <td className="jira-issues-act">
         <JiraRunMenu issue={issue} onPick={onRun} />

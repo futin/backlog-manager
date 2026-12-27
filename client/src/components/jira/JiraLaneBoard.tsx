@@ -313,6 +313,7 @@ export function JiraLaneBoard({
           site={site}
           read={read}
           onOpenIssue={onOpenIssue}
+          onOpenPage={onOpenPage}
           onRun={onRun}
         />
         {open && (

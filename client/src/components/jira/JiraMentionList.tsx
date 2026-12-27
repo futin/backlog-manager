@@ -4,7 +4,7 @@ import { useResizableTable } from '../../hooks/useResizableTable';
 import { elapsedSince } from '../../lib/item-age';
 import { statusTone } from '../../lib/jira';
 import { excerptParts, type JiraMentionRow } from '../../lib/jira-mentions';
-import { browserPlatform, fullPageTitle, wantsPage, wantsPageAux } from '../../lib/open-intent';
+import { pageClickProps } from '../../lib/open-intent';
 import { Chip } from '../ui/Chip';
 import { Glyph } from '../ui/Glyphs';
 import { IssueTypeTile } from '../ui/IssueTypeTile';
@@ -55,7 +55,7 @@ export function JiraMentionList({
   onDismiss: (issue: JiraMentionIssue) => void;
   onRestore: (issue: JiraMentionIssue) => void;
   onOpen: (row: JiraMentionRow) => void;
-  /** Opens the ticket's full page: the `Open ticket page` icon chip, and a Cmd-, Ctrl- or middle-click on the key (`wantsPage`). */
+  /** Opens the ticket's full page: the `Open ticket page` icon chip, and a Cmd-, Ctrl- or middle-click on the key (`pageClickProps`). */
   onOpenPage: (issue: JiraMentionIssue) => void;
 }) {
   const { tableProps, headerProps, handle } = useResizableTable('jira-mentions', MENTION_COLUMN_KEYS);
@@ -131,7 +131,7 @@ function MentionRow({
   onDismiss: (issue: JiraMentionIssue) => void;
   onRestore: (issue: JiraMentionIssue) => void;
   onOpen: (row: JiraMentionRow) => void;
-  /** Opens the ticket's full page: the `Open ticket page` icon chip, and a Cmd-, Ctrl- or middle-click on the key (`wantsPage`). */
+  /** Opens the ticket's full page: the `Open ticket page` icon chip, and a Cmd-, Ctrl- or middle-click on the key (`pageClickProps`). */
   onOpenPage: (issue: JiraMentionIssue) => void;
 }) {
   const { issue, mention, dismissed } = row;
@@ -141,11 +141,7 @@ function MentionRow({
         <button
           type="button"
           className="jira-mentions-open"
-          title={fullPageTitle(browserPlatform())}
-          onClick={(e) => (wantsPage(e) ? onOpenPage(issue) : onOpen(row))}
-          onAuxClick={(e) => {
-            if (wantsPageAux(e)) onOpenPage(issue);
-          }}
+          {...pageClickProps(() => onOpen(row), () => onOpenPage(issue))}
         >
           {issue.key}
         </button>

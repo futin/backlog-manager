@@ -1,30 +1,13 @@
 import { MERGE_MODES, QUESTION_MODES } from '../../../../../shared/types';
 import type { MergeMode, PermissionMode, QuestionMode } from '../../../../../shared/types';
 import { prRequiredText } from '../../../lib/dashboards';
+import { QUESTION_MODE_LABELS } from '../../../lib/merge-mode';
 import { FIX_LOOP_LADDER, LIMITS } from '../../../lib/settings';
 import { NumberField } from '../../ui/NumberField';
 import { ReviewerFields } from '../../ui/ReviewerFields';
 import { RunOn } from '../../ui/RunOn';
 import { Select } from '../../ui/Select';
 import type { StepProps } from './types';
-
-/**
- * The question-mode picker's own words (design §7), built the same way
- * `mergeModeOptionLabels` (`lib/merge-mode.ts`) is and for the identical
- * reason: a `Record<QuestionMode, string>` stops this file compiling the day
- * `QuestionMode` gains a third member and nobody has decided what this
- * control calls it, which an ordered pair of literal strings would not.
- *
- * Both labels name what the RUN will do, never the flag a caller would type.
- * `park`'s in particular is written from the person's side — "skip the item
- * for me" — rather than the tool's `--question-mode park`, because the whole
- * decision this control asks for is what should happen to an item nobody is
- * there to answer a question about.
- */
-const QUESTION_MODE_LABELS: Record<QuestionMode, string> = {
-  decide: 'Decide and continue',
-  park: 'Skip the item for me'
-};
 
 /**
  * The exact JSON the setup hint (§6) tells a reader to paste: the rules merge-check reports `missing`, which are the part of `mergeAllowRules` (shared/agent.ts)

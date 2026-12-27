@@ -1257,7 +1257,10 @@ export function isJiraBuiltin(raw: unknown): raw is JiraBuiltin {
   return typeof raw === 'string' && (JIRA_BUILTINS as readonly string[]).includes(raw);
 }
 
-/** The built-ins' menu words (spec §7), one home so the menu, the launch sheet's Action select and a test read the same strings. */
+/**
+ * The built-ins' full names (spec §7): the Run menu's rows, the Skills card's, and a link's label on Sessions and the List. The launch sheet's tiles are the
+ * one surface with shorter words of its own, `JIRA_BUILTIN_TILE_LABELS`.
+ */
 export const JIRA_BUILTIN_LABELS: Record<JiraBuiltin, string> = {
   execute: 'Work it end to end',
   context: 'Open with the ticket loaded',
@@ -1265,6 +1268,15 @@ export const JIRA_BUILTIN_LABELS: Record<JiraBuiltin, string> = {
   review: 'Review the MR',
   // Like `review`, a link label and never a menu row: a reply draft starts from the mention on Jira › Mentions, not from Run ▾.
   reply: 'Draft a reply'
+};
+
+/**
+ * The launch sheet's tile titles for the two built-ins it offers (DESIGN.md §8.9.5): shorter than the menu's names, because a tile draws a glyph over the title
+ * and says the rest on its own line under it. `review` and `reply` have none — a review sheet's one tile is named by its half, and a reply never opens it.
+ */
+export const JIRA_BUILTIN_TILE_LABELS: Record<Extract<JiraBuiltin, 'execute' | 'context'>, string> = {
+  execute: 'End to end',
+  context: 'Ticket loaded'
 };
 
 /** Which half of the review a `review` Run does: ask CodeRabbit to review, or fix what it found (spec 6). The server derives it and 409s a mismatch.
@@ -1497,9 +1509,14 @@ export interface JiraLink {
  * throws is logged and costs nothing else by contract, so without this the store can run memory-only for its whole life and a restart drops every link and
  * unlink with nobody told: 2026-11-04, a path in the compose stack's read-only mount. Optional in the type only so older fixtures stay valid; the route always
  * sends it, and the client reads an absent one as `null`.
+ *
+ * `folders` is every folder a live link's session counts for, once for the link's `repo` and once for its row's `projectPath` (`[]` with no row or no path):
+ * the folder and those above it in the same repository, and the main checkout a linked worktree was cut from. The server lists them (`sessionFolders`)
+ * because that takes reading `.git` on disk, and the review gate compares them with the MR's candidate repos. `null` for an ended link; absent only from a
+ * server older than the field.
  */
 export interface JiraSessionsPayload {
-  links: (JiraLink & { state: JiraSessionState; row: DashboardRow | null; stateSince: string })[];
+  links: (JiraLink & { state: JiraSessionState; row: DashboardRow | null; stateSince: string; folders?: { repo: string[]; row: string[] } | null })[];
   reachable: boolean;
   rowsAt: string | null;
   saveError?: JiraSaveError | null;
