@@ -196,3 +196,7 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   report beside it (the body's size against its baselines, via `t.diagnostic`) is informational and must never become an assertion: a hard budget is how a
   load-bearing rule gets compressed away. Why:
   [invariants.md](docs/subsystems/invariants.md#a-new-orchestrate-rule-enters-skillmd-as-one-statement-its-story-and-its-rare-branches-go-to-references)
+- **`--continue-from`, `--fix-rounds` and `--open-with-findings` are legal only beside `--finish pr` on a tracker project, and each loosens one rule of execute's
+  pr mode for that session alone.** The parked worktree, its index and its branch are only read, through `carry.mjs`; an `execute/<id>` left empty is removed,
+  because the next press would continue it; `--open-with-findings` needs `--fix-rounds 0`, green checks and a complete review, and is refused beside either
+  auto-merge flag. The flow is `skills/backlog-execute/references/continue-from.md`.

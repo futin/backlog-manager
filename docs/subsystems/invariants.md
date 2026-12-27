@@ -917,6 +917,28 @@ refuses the whole change. It used to list the risky paths and pass the rest, so 
 click, a file wrongly accepted merges unseen — so a new kind is added to a list on purpose, never by default. The lists are described in
 [skills.md](skills.md).
 
+**Continuing parked work keeps every limit above and loosens three habits, each only on its own flag.** An item an orchestrator run gave up on often holds
+finished or nearly finished work, and before `--continue-from` the only ways on were by hand or from nothing. The flag lets execute start from the parked
+`backlog/<id>` or from an earlier `execute/<id>`; what it may do to git does not grow — its own tree, its own branch, no force, no merge into a base. Four
+choices in it are not obvious:
+
+- **The tree is cut from the fetched `origin/<base>`, where an ordinary run cuts from local `<base>`.** Local is right for a freshly groomed item, committed there
+  and nowhere else. A parked item is a tracker item, and right after its run's pull request merges on GitHub the local base lacks the code the item was built
+  on: cutting there would turn finished work into conflicts. The review measures against the same commit, or that code would read as this item's change.
+- **The parked change arrives as one commit, not as its history.** The parked branch was cut from a run branch, so its history carries other items' commits, and
+  none of them has the `Execute-Base:` line a takeover on another machine demands. `carry.mjs` works out which part is the item's own; the parked worktree is only
+  ever read, because it may hold the one copy of edits nobody committed.
+- **A second press merges instead of squashing**, because by then the branch may be on the remote, and rewriting it would need the force-push this skill never
+  makes. That merge may resolve a mechanical conflict and the takeover's may not: a person asked for this item to be finished, while a takeover happens
+  unasked, between two sessions neither of which chose the other.
+- **An empty `execute/<id>` never stays behind.** When the change cannot be brought over, the tree and branch go: the next press prefers `execute/<id>` over the
+  parked branch, and an empty one would hide the work it was meant to continue.
+
+`--fix-rounds` counts a red check as a round, where §7 stops at once, because that is how the orchestrator counted when it parked the item, and the number a
+person picks on **Resolve parked** has to mean the same thing in both places. `--open-with-findings` opens a pull request its own review rejects, which only a
+person can decide: it carries a yes already given, so it demands `--fix-rounds 0`, still demands green checks and a complete review, marks what that person had
+not seen, and is refused beside auto-merge, which would merge the findings unseen.
+
 **A Jira Run's push is not a skill's, so it does not contradict this rule** (Jira repo/branch, spec §6). This rule is about this plugin's skills operating on
 backlog items. A Jira Run started with **Open MR when done** ticked is told by its prompt to push its branch and open one merge request once the work is done:
 that push is the spawned session following its prompt, in a foreign repository the board only maps, and only when the person ticked the switch — without it
@@ -1278,7 +1300,8 @@ and a reader must not treat that as corrupt.
 **A claim carries no limit.** `ClaimRun`, the run block a claim comment publishes, is read by machines on other versions, and nothing there acts on the limit.
 So another machine's run is served without the field, and its loop count is shown alone: a default filled in would state a limit that run may not have.
 
-A single-item run (`backlog-execute --finish pr`, a tick's execute) is no orchestrator run, has no run file, and keeps its own two fix rounds.
+A single-item run (`backlog-execute --finish pr`, a tick's execute) is no orchestrator run, has no run file, and keeps its own two fix rounds unless
+`--fix-rounds` gives it another number.
 
 ## `orchestrate.mjs` is always invoked from the project root, never from inside a per-item worktree
 

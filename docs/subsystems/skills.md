@@ -72,6 +72,16 @@ gives well-known names a clearer reason.
 The classifier counts only item files under `backlog/<leaf dir>/` as the skill's own bookkeeping; any other path under `backlog/` (`verify.json`, `source.json`)
 is behaviour and denies like `skills/` or `.github/` (#759). Source under a test directory counts as a test only by its name (`*.test.*`, `*.spec.*`,
 `*_test.*`, `test_*.*`); without one it is harness — `test/helpers/env.ts` — and answers to the small-patch limits (#806).
+`--continue-from <branch>`, `--fix-rounds <n>` and `--open-with-findings` finish an item an orchestrator run parked; `backlog-resolve` types them, one item at a
+time. All three are legal only beside `--finish pr` on a tracker project, stop execute by name anywhere else, and are ignored under an `[orchestrator-run`
+marker. **`--continue-from`** takes the item's own `backlog/<id>` or `execute/<id>`. From the parked branch it cuts `.worktrees/execute-<id>` from a freshly
+fetched `origin/<base>` and brings the item's change over with `carry.mjs apply`, committed as one commit whose `Execute-Base:` line a later takeover accepts;
+from `execute/<id>` it cuts nothing and squashes nothing, commits what an earlier session left in that tree and merges the fetched base in. Both measure the
+review against the fetched commit, never local `<base>`, and both resolve a conflict only when it is mechanical by `pr-resolve`'s classification. Then the item's
+checks decide: green goes straight to a full review, red continues the work. **`--fix-rounds`** (1 to 6) replaces the two rounds with one count that red checks
+spend too. **`--open-with-findings`**, only with `--fix-rounds 0`, opens the pull request on a `fix` verdict when the checks are green, every open finding at the
+top of its body and one nobody had listed marked `new`; it is refused beside either auto-merge flag. The body and the last message name the work continued:
+`Continued from <branch> at <sha>`. The flow is `skills/backlog-execute/references/continue-from.md`, read only with that flag.
 `skills/backlog-execute/references/pr-mode.md` is the whole flow, and
 [invariants.md](invariants.md#backlog-orchestrate-is-the-only-skill-that-merges-into-a-base-execute-and-groom-commit-and-push-only-in-pr-mode-and-may-arm-github-auto-merge)
 the reasoning.
