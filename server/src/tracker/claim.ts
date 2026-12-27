@@ -335,6 +335,17 @@ export function newestClaim(claims: readonly ParsedClaim[]): ParsedClaim | null 
   return newest;
 }
 
+/**
+ * The most recent claim that EXECUTED the item, or `null` when none did — whose machine did the work an `in-review` label guards (#995).
+ *
+ * Not `newestClaim`: a groom taken after the execute is newer, and would name the machine that read the issue rather than the one holding the work. Released
+ * or not, and whatever the reason: a session killed after it set the label never released its claim, and an `aborted` one may have left work behind. Only a
+ * `LOST_REASON` release is skipped, by `newestClaim` itself — a claim that lost the race did none.
+ */
+export function newestExecuteClaim(claims: readonly ParsedClaim[]): ParsedClaim | null {
+  return newestClaim(claims.filter((c) => c.record.phase === 'execute'));
+}
+
 /** The claims still held at `nowMs`. */
 export function liveClaims(claims: readonly ParsedClaim[], nowMs: number): ParsedClaim[] {
   return claims.filter((c) => isLive(c.record, nowMs));

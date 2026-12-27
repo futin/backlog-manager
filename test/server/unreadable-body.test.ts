@@ -52,6 +52,7 @@ const GITHUB: Row<GithubClient> = {
     issues: (c) => c.issues(REPO, TOKEN),
     comments: (c) => c.comments(REPO, TOKEN),
     labels: (c) => c.labels(REPO, TOKEN),
+    executeRefs: (c) => c.executeRefs(REPO, TOKEN),
     page: (c) => c.page('https://api.github.com/repositories/1/issues?page=2', TOKEN),
     issue: (c) => c.issue(REPO, 1, TOKEN),
     pull: (c) => c.pull(REPO, 1, TOKEN),
@@ -77,7 +78,7 @@ const GITHUB: Row<GithubClient> = {
     mergePull: { why: LANDED, call: (c) => c.mergePull(REPO, 1, { merge_method: 'squash', sha: SHA }, TOKEN) },
     updatePullBranch: { why: LANDED, call: (c) => c.updatePullBranch(REPO, 1, SHA, TOKEN) }
   },
-  lists: ['issues', 'comments', 'labels', 'issueComments', 'page'],
+  lists: ['issues', 'comments', 'labels', 'executeRefs', 'issueComments', 'page'],
   internal: ['rate', 'graphqlRate', 'callStats', 'list', 'request', 'exchange', 'record', 'tally']
 };
 

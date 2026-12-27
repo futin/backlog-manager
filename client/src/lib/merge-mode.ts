@@ -1,9 +1,9 @@
-import type { MergeMode } from '../../../shared/types';
+import type { MergeMode, QuestionMode } from '../../../shared/types';
 
 /**
- * merge-mode.ts — the words the merge-mode PICKER puts on its three options
- * (design §2.2), on both surfaces that draw one: the Orchestrate sheet's
- * per-launch control and Settings' default.
+ * The words the merge-mode PICKER puts on its three options (design §2.2) where
+ * the option is a line of text: the Orchestrate sheet's per-launch control. The
+ * Settings cards use the short `MERGE_MODE_TITLES` below instead.
  *
  * Each label names the OUTCOME a successful run ends in, never the flag a
  * caller would type — "why would I pick 'branch'" is a worse question for
@@ -22,11 +22,10 @@ import type { MergeMode } from '../../../shared/types';
  * while the note directly beneath it correctly named a feature branch).
  *
  * `base` is `string | null`, and `null` means "no base is knowable at this
- * point" — never "main". Settings picks a DEFAULT, before any run and so
- * before any base exists; answering `main` there would reinstate this same
- * bug on the one surface that genuinely cannot know the destination, which
- * is why the base-less wording names the base branch as a role rather than
- * guessing which branch fills it.
+ * point" — never "main": a caller that cannot name the destination gets the
+ * base branch as a role, not a guess at which branch fills it. Settings was
+ * that caller, picking a DEFAULT before any run has a base, until its text
+ * began to quote its own cards' titles (`MERGE_MODE_TITLES`, #936).
  *
  * Not to be confused with `mergeModeLabel` (`lib/run-stage.ts`), whose name
  * is one character away: that one is the short BADGE word for a run that has
@@ -44,3 +43,27 @@ export function mergeModeOptionLabels(base: string | null): Record<MergeMode, st
     pr: base === null ? 'Open a PR into the base branch' : `Open a PR into ${base}`
   };
 }
+
+/**
+ * The same three choices as the titles of Runs › Settings' merge cards (DESIGN.md §8.6): short, because each card draws a glyph and a one-line explanation
+ * beside its title, and with no base in them, because a default is picked before any run has one. The card row's `ⓘ more` text quotes these, the words on the
+ * cards it explains, rather than the sheet's longer labels. A `Record`, for the reason `mergeModeOptionLabels` gives.
+ */
+export const MERGE_MODE_TITLES: Record<MergeMode, string> = {
+  merge: 'Merge into base',
+  branch: 'Leave branches',
+  pr: 'Open a PR'
+};
+
+/**
+ * The question-mode picker's words (design §7), for the Orchestrate sheet's per-launch select and Settings' default alike. A `Record`, so a third
+ * `QuestionMode` stops this file compiling until somebody has decided what both controls call it.
+ *
+ * Both labels name what the RUN will do, never the flag a caller would type. `park`'s in particular is written from the person's side — "skip the item for
+ * me" — rather than the tool's `--question-mode park`, because the whole decision this control asks for is what should happen to an item nobody is there to
+ * answer a question about.
+ */
+export const QUESTION_MODE_LABELS: Record<QuestionMode, string> = {
+  decide: 'Decide and continue',
+  park: 'Skip the item for me'
+};

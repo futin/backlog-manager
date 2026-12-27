@@ -29,6 +29,20 @@ export async function postSweep(service: SweepService, target?: string): Promise
   }
 }
 
+/**
+ * When a notice made of these refusals stops being true: the LATEST `retryAt`, and only while every one of them is a 429 that names a time. One 502 beside a
+ * 429 makes the line hold a failure no clock ends, so it stays until the next ask; likewise a 429 with no readable time. `null` is "does not expire".
+ */
+export function refusalUntil(refusals: readonly Extract<SweepOutcome, { ok: false }>[]): string | null {
+  let latest: { at: number; iso: string } | null = null;
+  for (const { status, retryAt } of refusals) {
+    const at = status === 429 && retryAt !== null ? Date.parse(retryAt) : NaN;
+    if (retryAt === null || Number.isNaN(at)) return null;
+    if (latest === null || at > latest.at) latest = { at, iso: retryAt };
+  }
+  return latest?.iso ?? null;
+}
+
 /** The sentence a refused sweep prints: a 429 names the clock it may be retried at, in the board's zone; anything else is the server's own words. */
 export function refusalText(service: SweepService, outcome: Extract<SweepOutcome, { ok: false }>, zone: string): string {
   if (outcome.status === 429 && outcome.retryAt !== null) {

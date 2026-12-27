@@ -11,6 +11,7 @@ import {
   currentClaim,
   isLive,
   newestClaim,
+  newestExecuteClaim,
   parseClaim,
   renderClaim,
   unresolvedClaimants,
@@ -322,6 +323,39 @@ describe('newestClaim and winner', () => {
 
   it('answers null for an issue nobody has claimed', () => {
     expect(newestClaim([])).toBeNull();
+  });
+});
+
+/** Whose machine did the work an `in-review` label guards (#995): the newest claim that EXECUTED, whatever became of it. */
+describe('newestExecuteClaim', () => {
+  const released = (reason: string): Partial<ClaimRecord> => ({ released: { at: '2026-09-18T11:00:00Z', reason, by: 'A' } });
+  const execute = (commentId: number, over: Partial<ClaimRecord> = {}): { commentId: number; record: ClaimRecord } => ({
+    commentId,
+    record: record({ phase: 'execute', ...over })
+  });
+
+  it('is not hidden by a later groom claim', () => {
+    const claims = [execute(10, { host: 'mac' }), { commentId: 20, record: record({ host: 'linux' }) }];
+    expect(newestExecuteClaim(claims)?.commentId).toBe(10);
+  });
+
+  it('picks the highest id, whatever the list order', () => {
+    expect(newestExecuteClaim([execute(30), execute(10)])?.commentId).toBe(30);
+    expect(newestExecuteClaim([execute(10), execute(30)])?.commentId).toBe(30);
+  });
+
+  it('skips a lost claim, which did no work', () => {
+    expect(newestExecuteClaim([execute(10), execute(30, released('lost'))])?.commentId).toBe(10);
+  });
+
+  it('counts an unreleased claim and an aborted one: either may have left work', () => {
+    expect(newestExecuteClaim([execute(10)])?.commentId).toBe(10);
+    expect(newestExecuteClaim([execute(10, released('aborted'))])?.commentId).toBe(10);
+  });
+
+  it('answers null when nobody executed the item', () => {
+    expect(newestExecuteClaim([{ commentId: 20, record: record() }])).toBeNull();
+    expect(newestExecuteClaim([])).toBeNull();
   });
 });
 

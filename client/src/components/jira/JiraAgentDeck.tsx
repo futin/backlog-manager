@@ -7,7 +7,7 @@ import { openDesktopJira } from '../../lib/jira-api';
 import { knownSkills } from '../../lib/jira-config';
 import { deckCrumb, deckTally, type DeckEntry } from '../../lib/jira-deck';
 import { openButtons, stripTitle } from '../../lib/jira-sessions';
-import { browserPlatform, fullPageTitle, wantsPage, wantsPageAux } from '../../lib/open-intent';
+import { pageClickProps } from '../../lib/open-intent';
 import { sessionTone } from '../../lib/tones';
 import { pollAge } from '../../lib/tracker';
 import { STATE_LABEL } from '../../../../shared/jira-sessions';
@@ -113,11 +113,7 @@ function DeckCard({
         <button
           type="button"
           className="jira-deck-title"
-          title={onOpenPage === undefined ? undefined : fullPageTitle(browserPlatform())}
-          onClick={(e) => (onOpenPage !== undefined && wantsPage(e) ? onOpenPage(issue) : onOpenIssue(issue))}
-          onAuxClick={(e) => {
-            if (onOpenPage !== undefined && wantsPageAux(e)) onOpenPage(issue);
-          }}
+          {...pageClickProps(() => onOpenIssue(issue), onOpenPage && (() => onOpenPage(issue)))}
         >
           {issue.summary}
         </button>

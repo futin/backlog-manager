@@ -7,9 +7,9 @@ import type { DashboardRow, JiraLink } from '../../../shared/types';
 import { JiraConfigRepository } from '../jira/jira-config.repository';
 import { JiraLiveService } from '../jira/live.service';
 import { JiraPollerService } from '../jira/poller.service';
+import { mainCheckoutOf } from '../jira/worktree-main.util';
 import { dashboardSessionRows } from './dashboard-sessions.util';
 import { readAgentsConfig } from './config.util';
-import { mainCheckoutOf } from './worktree-main.util';
 
 /** How often the reconciler asks the dashboard when no Jira page is open (spec §3, §6). */
 export const JIRA_RECONCILE_MS = 60_000;

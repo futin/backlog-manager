@@ -5,7 +5,7 @@ paths: ["server/src/tracker/**"]
 # Rules scoped to these paths, mechanism included — CLAUDE.md repeats only the cross-cutting ones' headlines; the reasoning is in docs/subsystems/invariants.md
 
 - **The claim protocol is one comment per session per issue, and the LOWEST live comment id wins.** `server/src/tracker/claim.ts` is the one implementation of
-  what a claim IS (render, parse, `claimsFor`, `isLive`, `newestClaim`, `winner`, `currentClaim`, `heldClaim`);
+  what a claim IS (render, parse, `claimsFor`, `isLive`, `newestClaim`, `newestExecuteClaim`, `winner`, `currentClaim`, `heldClaim`);
   `GithubSource.claim` is the one implementation of taking one. **`parseClaim` trusts no comment on its say-so** (#266): a comment `trustedAssociation`
   refuses is not a claim — anything but `OWNER`, or a `MEMBER`/`COLLABORATOR` GitHub has confirmed can write (#595; absent is trusted — only a hand-built
   comment lacks it) — nor is a record whose fields lack the shape
@@ -134,6 +134,12 @@ paths: ["server/src/tracker/**"]
   still-labelled OPEN `in-review` issue's `decidingPull` — the LATEST closed referencing PR, none open — a `404` skipped without touching `access`, and so is
   every other failed read that is not a limit (#421), while a limit is recorded and stops the rest of the sync), and
   `reviewLifted` is what `mapIssue` drops `inReview` on.
+  **`RepoState.executeRefs` is the `execute/<n>` branches on origin** (#995): one conditional `GET /git/matching-refs/heads/execute/` per sync
+  (`learnExecuteRefs`, after `pullBases`), sent only while an open `in-review` issue is neither lifted nor has an open PR — otherwise nothing is sent and the
+  set is dropped. A closed issue never asks, a rejected one included, because `inReviewBlock` is null on anything not open. Paged to the end, its ETag kept
+  only for a one-page answer. Any failure, a page that is not a list included, drops the set, and so does a sync that ends before this read (`sweep`), so
+  `executeOnOrigin` answers `null` (unknown), never `false`; `false` is said only of an issue in `asked`, the ones the read was made for, renewed on a `304`.
+  A limit is also recorded and stops the rest of the sync, any other failure leaves `access` alone.
   Rate limits are values, never exceptions: a sleeping repo gets no request at all, and `detail` names the reset TIME. The seventeen labels
   live in `server/src/tracker/labels.ts`, are created idempotently on a repo's first successful sync — phase 2's one write to GitHub — and agree with
   `connect`'s issue forms by a source-reading guard (`test/tracker/tracker-labels.test.ts`), never an import. Six of them are `points:<n>`, one per value of

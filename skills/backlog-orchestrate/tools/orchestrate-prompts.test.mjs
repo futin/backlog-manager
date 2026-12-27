@@ -855,6 +855,20 @@ test('references/recovery.md still bills a resumed session rather than abandonin
   assert.ok(text.includes('`--abandon` is not used'), 'recovery.md no longer states that a resumed session is billed, not abandoned');
 });
 
+test('every call that may wait 300 s on git tells the session to raise the Bash timeout', () => {
+  // The default ends a call at 120 s, so without this the tool's own timeout branch — the park, the attention entry, the run's ending — is never reached.
+  const files = [SKILL_MD, ...fs.readdirSync(REFERENCES).filter((f) => f.endsWith('.md')).map((f) => path.join(REFERENCES, f))];
+  const call = /orchestrate\.mjs" (?:worktree|merge-check|cleanup|abort)\b.*\n(?:.*\n)*?```\n([\s\S]{0,200})/g;
+  let calls = 0;
+  for (const file of files) {
+    for (const match of fs.readFileSync(file, 'utf8').matchAll(call)) {
+      calls += 1;
+      assert.ok(match[1].includes('timeout: 600000'), `${path.basename(file)}: nothing raises the Bash timeout after ${match[0].split('\n')[0]}`);
+    }
+  }
+  assert.equal(calls, 7, 'a call was added or removed: the scan above has to reach every one');
+});
+
 test('the body keeps the rules whose stories moved to references/', () => {
   // One assertion per rule, each naming the rule rather than the string, so a
   // failure says which rule was lost instead of "substring not found". Every
@@ -896,6 +910,10 @@ test('the body keeps the rules whose stories moved to references/', () => {
     ['do **not** "tighten" it to `dontAsk`', '`auto` is not tightened to dontAsk plus an allowlist'],
     ['Substitute `<dir>` once, into `env`', "step 8's launcher substitutes <dir> once"],
     ['`branch -d` runs in the base tree, never `$PWD`', 'cleanup commands that follow a merge run in the tree the merge happened in'],
+    ["**Make this call, and §9's `merge-check` and `cleanup`, with the Bash tool's `timeout: 600000`.**", 'the three calls that wait 300 s on git raise the Bash timeout'],
+    ['never report the second as a missing item', 'a worktree park has two causes, and a check that hit its limit is not a missing item'],
+    ['which says nothing about whether a branch or a tree exists', 'a worktree exit 1 can be a probe read that hit its limit'],
+    ['git gave no answer: that is no evidence about the merge', 'a cleanup whose git hit its limit says nothing about whether the merge happened'],
     ['The entries are **never committed**', "the runner's own exclude entries are never committed"],
     ['`node_modules` is listed **bare**', 'the node_modules exclude entry is bare, so it matches a symlink'],
     ['walked by this skill and', 'the merge, the only door back into the base, is walked by the orchestrator and never by the session'],

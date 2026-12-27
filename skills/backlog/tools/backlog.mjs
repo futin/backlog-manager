@@ -34,7 +34,7 @@ import {
 
 // Groom drift (#322): the `groomed-at` anchor and `planDrift`. A module of its own because `orchestrate.mjs` needs the same function and may not import
 // this file — so it imports a byte-identical copy beside itself, and `drift-lib.test.mjs` holds the two together. See that module's header.
-import { headSha, stampGroomedAt, parseGroomedAtFooter, planDrift, driftLine } from './drift-lib.mjs'
+import { SpawnTimeoutError, headSha, stampGroomedAt, parseGroomedAtFooter, planDrift, driftLine } from './drift-lib.mjs'
 import { stampFromEnv } from './origin-stamp.mjs'
 
 // The sections whose plan a `groomed-at` anchor dates: the two `backlog-execute` works. An idea, a refactor or an out-of-scope item has no plan to drift.
@@ -318,6 +318,30 @@ export class BacklogError extends Error {
   }
 }
 
+// 60 s for a local git read (#913), inside the two-minute Bash timeout a session runs this under. `BM_SPAWN_TIMEOUT_MS` is the tests' knob, `drift-lib.mjs`'s
+// one: read per call, ignored unless a positive integer.
+const SPAWN_TIMEOUT_MS = 60_000
+
+function spawnTimeoutMs() {
+  const raw = Number(process.env.BM_SPAWN_TIMEOUT_MS)
+  return Number.isInteger(raw) && raw > 0 ? raw : SPAWN_TIMEOUT_MS
+}
+
+// The one place this file starts a program (#913), so nothing here can hang on a git that never exits. No positive `timeout` is a programming error and throws
+// before anything starts. A child past its limit is killed and throws, naming the command and the limit: its `status` is `null` and its stdout empty, which
+// a caller could read as an answer. Every other result comes back untouched, a child killed by somebody else's signal included, so a caller whose empty stdout
+// means something checks the status first (`gitImportState` does).
+// `test/guards/skill-spawn-bound.test.ts` fails on a program started anywhere else in this file.
+export function runBounded(command, args, { timeout, ...options } = {}) {
+  if (!Number.isInteger(timeout) || timeout <= 0) throw new TypeError(`${command} was started without a time limit`)
+  const result = spawnSync(command, args, { ...options, timeout })
+  if (result.error?.code === 'ETIMEDOUT') {
+    const limit = timeout % 1000 === 0 ? `${timeout / 1000} s` : `${timeout} ms`
+    throw new BacklogError(`${[command, ...args].join(' ').slice(0, 200)} did not finish within ${limit}`, 1)
+  }
+  return result
+}
+
 // Walks up from `startDir` looking for a `.git` entry (a directory for a
 // normal clone, a file for a worktree or submodule — existsSync covers
 // both). Throws rather than falling back to `startDir` when none is found:
@@ -500,10 +524,11 @@ export function parseOriginRepo(url) {
 // git-plumbing parsers (`resolveRoot`'s walk and `linkedWorktreeInfo`'s gitdir chase), each of which exists only because there was no cheap way to ask git
 // instead. There is one here, so it is used.
 //
-// Every failure is null, never a throw: git missing from PATH (status null and `error` set), no origin configured (exit 2), a repository git refuses to read.
+// Every failure is null, never a throw, save a git that did not answer in time (`runBounded`): git missing from PATH (status null and `error` set), no origin
+// configured (exit 2), a repository git refuses to read.
 // The caller turns all of them into one refusal that tells the operator to pass `owner/repo` explicitly, which is a working answer in every one of those cases.
 function originRemoteUrl(root) {
-  const out = spawnSync('git', ['-C', root, 'remote', 'get-url', 'origin'], { encoding: 'utf8' })
+  const out = runBounded('git', ['-C', root, 'remote', 'get-url', 'origin'], { encoding: 'utf8', timeout: spawnTimeoutMs() })
   if (out.status !== 0) return null
   const url = (out.stdout ?? '').trim()
   return url === '' ? null : url
@@ -553,6 +578,12 @@ export function backlogItemFiles(backlog) {
   return found.sort()
 }
 
+function gitReadFailed(args, out) {
+  const why = out.error?.message ?? (out.signal ? `was killed by ${out.signal}` : `exited ${out.status}`)
+  const said = (out.stderr ?? '').trim()
+  return new BacklogError(`git ${args.join(' ')} gave no answer: ${why}${said === '' ? '' : ` (${said})`} — nothing was imported`, 1)
+}
+
 // The git facts `import` refuses on, read in one place because all three of them are about the same thing: whether the files this command is about to delete are
 // recoverable from the repository afterwards.
 //
@@ -566,11 +597,19 @@ export function backlogItemFiles(backlog) {
 // `sha` and `pushed` are about the truncation link. A body over `IMPORT_BODY_CAP` keeps its first whole sections and links the rest at this exact commit, so a
 // commit no remote has is a link that 404s for everybody but this machine — and by then the file it pointed at is deleted. `branch -r --contains HEAD` is the
 // question "does some remote-tracking ref contain this commit", asked of git's own refs rather than of the network, so it costs nothing and works offline.
+//
+// Every one of these answers can be empty, and an empty one is what lets the deletion go ahead: `dirty: ''` from a `git status` the OOM killer took would delete
+// uncommitted work. So a read counts only when git exited 0, and anything else refuses the import by name.
 function gitImportState(root, files) {
-  const status = spawnSync('git', ['-C', root, 'status', '--porcelain', '--', 'backlog'], { encoding: 'utf8' })
+  const read = (...args) => {
+    const out = runBounded('git', ['-C', root, ...args], { encoding: 'utf8', timeout: spawnTimeoutMs() })
+    if (out.status !== 0) throw gitReadFailed(args, out)
+    return out
+  }
+  const status = read('status', '--porcelain', '--', 'backlog')
   const dirty = (status.stdout ?? '').replace(/\n+$/, '')
 
-  const listed = spawnSync('git', ['-C', root, 'ls-files', '--', 'backlog'], { encoding: 'utf8' })
+  const listed = read('ls-files', '--', 'backlog')
   const tracked = new Set(
     (listed.stdout ?? '')
       .split('\n')
@@ -579,11 +618,13 @@ function gitImportState(root, files) {
   )
   const untracked = files.filter((rel) => !tracked.has(rel))
 
-  const head = spawnSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' })
+  // Not `read`: here a non-zero exit is an answer, a repository with no commit yet. No exit code at all is not.
+  const head = runBounded('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: spawnTimeoutMs() })
+  if (head.status === null) throw gitReadFailed(['rev-parse', 'HEAD'], head)
   const sha = head.status === 0 ? (head.stdout ?? '').trim() : null
   let pushed = false
   if (sha !== null) {
-    const contains = spawnSync('git', ['-C', root, 'branch', '-r', '--contains', 'HEAD'], { encoding: 'utf8' })
+    const contains = read('branch', '-r', '--contains', 'HEAD')
     pushed = (contains.stdout ?? '')
       .split('\n')
       .map((line) => line.replace(/^[*+ ]+/, '').trim())
@@ -2534,6 +2575,19 @@ const BODY_USAGE = `usage: backlog.mjs body <id> --body <file> --if-updated-at <
 // every asynchronous thing this file starts is awaited to completion before `main` returns, and the one socket it opens is closed by `connection: close`. See
 // that guard's own comment.
 export async function main(argv) {
+  try {
+    return await runCommand(argv)
+  } catch (e) {
+    /* A git call that hit its limit (#913), from here or from `drift-lib.mjs`, can come from a command with no `catch` of its own around that call. It is one
+       sentence and exit 1 whichever command it was, and it is always raised before that command's own write, because every git read here precedes one.
+       Anything else is a bug and keeps its stack. */
+    if (!(e instanceof BacklogError) && !(e instanceof SpawnTimeoutError)) throw e
+    console.error(e.message)
+    return e.code
+  }
+}
+
+async function runCommand(argv) {
   const [cmd] = argv
 
   if (cmd === 'root') {
@@ -4254,11 +4308,12 @@ function isMain(url) {
 // and a `--json` payload is cut at exactly 65,536 bytes, while a `> file.json`
 // redirect — synchronous on POSIX — stays perfectly fine, which is why every
 // hand check passed. Safe for THIS file specifically because nothing in it
-// holds the event loop open: every file read is synchronous `fs`, its git
-// children are all `spawnSync`, reaped before the call returns, and there is no
-// server anywhere in it. Each API request's `AbortSignal.timeout` (#586) is a
-// timer Node unrefs, so it bounds a hung request without holding the loop open
-// once main returns, and the import's pacing `setTimeout` is awaited.
+// holds the event loop open: every file read is synchronous `fs`, its one kind
+// of child process (a git read, through `runBounded`) is a `spawnSync` that is
+// reaped before the call returns, and there is no server anywhere in it. Each
+// API request's `AbortSignal.timeout` (#586) is a timer Node unrefs, so it
+// bounds a hung request without holding the loop open once main returns, and
+// the import's pacing `setTimeout` is awaited.
 // A future edit that adds one must close its handle rather than restore
 // `process.exit()`, which would bring the truncation back with it.
 //

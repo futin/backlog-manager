@@ -7,6 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import * as tool from './pr-resolve.mjs';
+import { SpawnTimeoutError, runBounded } from './pr-resolve.mjs';
 import { claimStale, fileKey, parseKey, parseTarget, paths, prResolveHome, releaseLock, takeLock, writeOutcome } from './pr-resolve-lib.mjs';
 
 const CLI = fileURLToPath(new URL('./pr-resolve.mjs', import.meta.url));
@@ -309,4 +311,75 @@ test('CLI refusals: an unknown --outcome, a missing --reason or --from, and lock
     assert.equal(r.stderr.split('\n')[0], sentence, args.join(' '));
   }
   assert.deepEqual(fs.readdirSync(home), [], 'no outcome file and no lock were written');
+});
+
+// --- #913: every program this tool starts has a time limit -----------------------------------------------------------------------------------------------
+
+test('the runner refuses a call without a limit, kills a late child by name, and hands back a failure that came in time', () => {
+  assert.throws(() => runBounded('git', ['--version'], { encoding: 'utf8' }), /git was started without a time limit/);
+  assert.throws(() => runBounded('sleep', ['30'], { timeout: 300 }), (e) => e instanceof SpawnTimeoutError && e.message === 'sleep 30 did not finish within 300 ms');
+  const failed = runBounded('sh', ['-c', 'echo said >&2; exit 3'], { encoding: 'utf8', timeout: 20_000 });
+  assert.equal(failed.status, 3);
+  assert.equal(failed.stderr, 'said\n');
+});
+
+// The lock is already this session's when the cleanup starts, so a removal that hangs must cost a message and never the lock: a throw here would leave the PR
+// locked for three hours under a session that was told it had failed.
+for (const [pattern, said] of [
+  ['worktree remove', /^git worktree remove --force .*pr-resolve-12 did not finish within 2 s$/],
+  ['worktree prune', /^git worktree prune did not finish within 2 s$/],
+]) {
+  test(`CLI lock take --reclaim: a hanging \`git ${pattern}\` still takes the lock and is named in cleanup`, (t) => {
+    const home = tmp(t);
+    const repo = tmp(t);
+    git(repo, 'init', '-q');
+    git(repo, 'commit', '-q', '--allow-empty', '-m', 'init');
+    const p = paths(repo, home, parseTarget('acme/web#12'));
+    git(repo, 'worktree', 'add', '-q', p.tree, '-b', 'pr-resolve-12');
+    fs.mkdirSync(path.dirname(p.lockFile), { recursive: true });
+    fs.writeFileSync(p.lockFile, JSON.stringify({ sessionId: 's1', at: new Date().toISOString() }));
+    const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+    const bin = tmp(t);
+    // `exec`, so the limit kills the sleep itself and no orphan outlives the case.
+    fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"${pattern}"*) exec sleep 30;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+
+    const env = { CLAUDE_CODE_SESSION_ID: 's2', PATH: `${bin}${path.delimiter}${process.env.PATH}`, BM_WORKTREE_TIMEOUT_MS: '2000' };
+    const r = cli(home, ['lock', 'take', 'acme/web#12', '--reclaim', 's1'], env, repo);
+    assert.equal(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.deepEqual([out.taken, out.recovered], [true, true]);
+    assert.equal(out.cleanup.length, 1, JSON.stringify(out.cleanup));
+    assert.match(out.cleanup[0], said);
+    assert.equal(JSON.parse(fs.readFileSync(p.lockFile, 'utf8')).sessionId, 's2');
+  });
+}
+
+// Three calls of 300 s would pass the ten minutes the Bash tool allows at most, and a call it cuts off prints nothing about a lock it already took.
+test('lock take --reclaim: the cleanup calls share one budget, and a stall after it is spent gets ten seconds', (t) => {
+  assert.equal(tool.cleanupLimit(300_000, 420_000), 300_000, 'the first stall gets the ordinary limit');
+  assert.equal(tool.cleanupLimit(300_000, 120_000), 120_000, 'the second gets what is left');
+  assert.equal(tool.cleanupLimit(300_000, -5), 10_000, 'an overspent budget still leaves a healthy tree time to go');
+  assert.equal(tool.cleanupLimit(2_000, 120_000), 2_000, "never more than the call's own limit");
+
+  const home = tmp(t);
+  const repo = tmp(t);
+  git(repo, 'init', '-q');
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'init');
+  const p = paths(repo, home, parseTarget('acme/web#12'));
+  fs.mkdirSync(path.dirname(p.lockFile), { recursive: true });
+  fs.writeFileSync(p.lockFile, JSON.stringify({ sessionId: 's1', at: new Date().toISOString() }));
+  const bin = tmp(t);
+  fs.writeFileSync(path.join(bin, 'git'), '#!/bin/sh\nexec sleep 40\n', { mode: 0o755 });
+  const env = { CLAUDE_CODE_SESSION_ID: 's2', PATH: `${bin}${path.delimiter}${process.env.PATH}`, BM_CLEANUP_BUDGET_MS: '1', BM_WORKTREE_TIMEOUT_MS: '30000' };
+  const r = cli(home, ['lock', 'take', 'acme/web#12', '--reclaim', 's1'], env, repo);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout), { taken: true, recovered: true, cleanup: ['git worktree prune did not finish within 10 s'] });
+});
+
+test('SKILL.md raises the Bash timeout on every `lock take`, and says what a call cut off anyway leaves', () => {
+  const text = fs.readFileSync(fileURLToPath(new URL('../SKILL.md', import.meta.url)), 'utf8');
+  const calls = [...text.matchAll(/pr-resolve\.mjs" lock take .*\n```\n([\s\S]{0,900})/g)];
+  assert.equal(calls.length, 1, 'a call was added or removed: the scan above has to reach every one');
+  assert.match(calls[0][1], /timeout: 600000/);
+  assert.match(calls[0][1], /cut off/);
 });

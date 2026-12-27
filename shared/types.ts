@@ -329,12 +329,24 @@ export interface BacklogItem {
   /**
    * Set beside `inReview` when no PR that references this issue is OPEN (`TrackerPollerService.reviewPullOpen`): nothing referenced it, the latest one closed
    * unmerged, merged into a non-default base, or merged with its base not learned yet. The label then guards work no PR carries — unpushed on some machine,
-   * or lost — so `inReviewBlock` says `IN_REVIEW_NO_PR_REASON` instead of claiming a PR is open, and the item modal offers **Lift review**. Never lifts by
-   * itself: in-place work unpushed on another machine leaves nothing here to see, and the label is the one guard that works across machines.
+   * or lost — so `inReviewBlock` says `IN_REVIEW_NO_PR_REASON` (and `reviewWork` below) instead of claiming a PR is open, and the item modal offers **Lift
+   * review**. Never lifts by itself: in-place work unpushed on another machine leaves nothing here to see, and the label is the one guard that works across machines.
    *
    * **Optional, `true` or absent, and never `false`,** `inReview`'s rule; the mapper is the only writer, and never sets it without `inReview`.
    */
   inReviewNoPr?: true;
+  /**
+   * Where the work an `inReviewNoPr` label guards was last seen (#995) — what `inReviewBlock` ends its sentence with, so finished work nobody pushed does not
+   * read the same as work that is lost. Present exactly when `inReviewNoPr` is, absent otherwise; the mapper is its only writer.
+   *
+   * `host` is the newest execute claim's machine as that claim spelled it (`newestExecuteClaim`), `null` when no execute claim recorded one. It is never
+   * compared with this server's own name: the board is also read from other machines and from a phone, where "this machine" is ambiguous.
+   *
+   * `onOrigin` is whether `execute/<n>` is among origin's branches (`TrackerPollerService.executeOnOrigin`). **`null` means origin was not read, which is
+   * never the same as `false`** — a failed read must not say a branch is missing. Origin is read for open issues only, so do not read this on a closed item;
+   * `inReviewBlock` is null there.
+   */
+  reviewWork?: { host: string | null; onOrigin: boolean | null };
   /**
    * A plan written unattended (backlog-tick) that a human has not yet approved: a tracker issue carrying the `plan-review` label, or a files item whose
    * frontmatter has a `plan-review: true` line. Removing the label, or the line, is the approval. Gates will read it — the dispatch ladders, the queue
@@ -1257,7 +1269,10 @@ export function isJiraBuiltin(raw: unknown): raw is JiraBuiltin {
   return typeof raw === 'string' && (JIRA_BUILTINS as readonly string[]).includes(raw);
 }
 
-/** The built-ins' menu words (spec §7), one home so the menu, the launch sheet's Action select and a test read the same strings. */
+/**
+ * The built-ins' full names (spec §7): the Run menu's rows, the Skills card's, and a link's label on Sessions and the List. The launch sheet's tiles are the
+ * one surface with shorter words of its own, `JIRA_BUILTIN_TILE_LABELS`.
+ */
 export const JIRA_BUILTIN_LABELS: Record<JiraBuiltin, string> = {
   execute: 'Work it end to end',
   context: 'Open with the ticket loaded',
@@ -1265,6 +1280,15 @@ export const JIRA_BUILTIN_LABELS: Record<JiraBuiltin, string> = {
   review: 'Review the MR',
   // Like `review`, a link label and never a menu row: a reply draft starts from the mention on Jira › Mentions, not from Run ▾.
   reply: 'Draft a reply'
+};
+
+/**
+ * The launch sheet's tile titles for the two built-ins it offers (DESIGN.md §8.9.5): shorter than the menu's names, because a tile draws a glyph over the title
+ * and says the rest on its own line under it. `review` and `reply` have none — a review sheet's one tile is named by its half, and a reply never opens it.
+ */
+export const JIRA_BUILTIN_TILE_LABELS: Record<Extract<JiraBuiltin, 'execute' | 'context'>, string> = {
+  execute: 'End to end',
+  context: 'Ticket loaded'
 };
 
 /** Which half of the review a `review` Run does: ask CodeRabbit to review, or fix what it found (spec 6). The server derives it and 409s a mismatch.
@@ -1497,9 +1521,14 @@ export interface JiraLink {
  * throws is logged and costs nothing else by contract, so without this the store can run memory-only for its whole life and a restart drops every link and
  * unlink with nobody told: 2026-11-04, a path in the compose stack's read-only mount. Optional in the type only so older fixtures stay valid; the route always
  * sends it, and the client reads an absent one as `null`.
+ *
+ * `folders` is every folder a live link's session counts for, once for the link's `repo` and once for its row's `projectPath` (`[]` with no row or no path):
+ * the folder and those above it in the same repository, and the main checkout a linked worktree was cut from. The server lists them (`sessionFolders`)
+ * because that takes reading `.git` on disk, and the review gate compares them with the MR's candidate repos. `null` for an ended link; absent only from a
+ * server older than the field.
  */
 export interface JiraSessionsPayload {
-  links: (JiraLink & { state: JiraSessionState; row: DashboardRow | null; stateSince: string })[];
+  links: (JiraLink & { state: JiraSessionState; row: DashboardRow | null; stateSince: string; folders?: { repo: string[]; row: string[] } | null })[];
   reachable: boolean;
   rowsAt: string | null;
   saveError?: JiraSaveError | null;
