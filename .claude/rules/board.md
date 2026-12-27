@@ -286,8 +286,8 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   hand — the JSON POST init, clipboard write, review-button label, settings error row, issue-type tile and initials disc (#658), four more from #739,
   five from #822 and the `fetch` call itself (#915) — are pinned to theirs by `test/guards/one-home.test.ts`, which names each.
 - **Every write body is named by a request type in `shared/`.** The client's literal ends in `satisfies <Type>`, or its variable is declared as one, and the
-  route reads the body as `Unchecked<Type>`, never through an inline type or a plain record. `test/guards/wire-types.test.ts` finds every call and read itself:
-  a new function that passes its body on goes in its `WRAPPERS`, a new variable in `TYPED_VARIABLES`, and a route no client calls in `EXCEPTIONS` with a reason.
+  route reads the body as `Unchecked<Type>` of that one type, never an inline type or a plain record. `test/guards/wire-types.test.ts` finds the sends, and the
+  reads of a `body` or `raw`: a function that passes its body on goes in `WRAPPERS`, a variable in `TYPED_VARIABLES`, a route no client calls in `EXCEPTIONS`.
 - **A points limit on the Orchestrate sheet always sends `ids`, even when every row passes it.** Without them the request is the whole queue, and an item
   groomed a minute later joins the run above the limit. A row the limit hides, unscored ones included, is not in the run; its tick survives. The limit opens on
   `any` and is stored nowhere. `resolveSelection` and every count take the VISIBLE queue (`splitByPoints`, `lib/orchestrate-draft.ts`).

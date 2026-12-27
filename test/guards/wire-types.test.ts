@@ -1,6 +1,16 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
-import { problemText, scanClient, scanServer, variableKey, wrapperKey, type Problem, type SourceText, type TypedVariable, type Wrapper } from '../helpers/wire-bodies';
+import {
+  problemText,
+  scanClient,
+  scanServer,
+  variableKey,
+  wrapperKey,
+  type Problem,
+  type SourceText,
+  type TypedVariable,
+  type Wrapper
+} from '../helpers/wire-bodies';
 
 /**
  * Guards #375: every wire shape that crosses the HTTP boundary between `server/src/` and `client/src/` is declared ONCE, in `shared/`, and both sides
@@ -186,7 +196,7 @@ const TYPED_VARIABLES: readonly TypedVariable[] = [
 /** `at` is the function the finding is in, and one row covers every finding in it. */
 type Exception = { file: string; at: string; reason: string };
 
-const SKILL_ONLY = 'only the skills\' tools call this route, and a tool imports nothing from shared/, so a shared type would couple one side to nobody';
+const SKILL_ONLY = "only the skills' tools call this route, and a tool imports nothing from shared/, so a shared type would couple one side to nobody";
 const NOT_A_REQUEST = 'not a request body: ';
 
 const EXCEPTIONS: readonly Exception[] = [
@@ -195,10 +205,18 @@ const EXCEPTIONS: readonly Exception[] = [
   {
     file: 'server/src/agents/agents.controller.ts',
     at: 'orchestrate',
-    reason: 'typed by the server\'s own AgentOrchestrateRequest, which OrchestrateRequestKeysMatch holds to the shared StartOrchestrateRequest key by key'
+    reason: "typed by the server's own AgentOrchestrateRequest, which OrchestrateRequestKeysMatch holds to the shared StartOrchestrateRequest key by key"
   },
-  { file: 'server/src/tracker/pulls.controller.ts', at: 'fieldsOf', reason: 'generic: each call names its shared type, and a call that names none has no field to read' },
-  { file: 'shared/types.ts', at: 'parseJiraAction', reason: 'one field of a body, whose reader answers it as the shared JiraAction, so a rename fails its own return' },
+  {
+    file: 'server/src/tracker/pulls.controller.ts',
+    at: 'fieldsOf',
+    reason: 'generic: each call names its shared type, and a call that names none has no field to read'
+  },
+  {
+    file: 'shared/types.ts',
+    at: 'parseJiraAction',
+    reason: 'one field of a body, whose reader answers it as the shared JiraAction, so a rename fails its own return'
+  },
   { file: 'server/src/agents/dashboards/account-list.util.ts', at: 'readList', reason: `${NOT_A_REQUEST}a dashboard's answer to the accounts read` },
   { file: 'server/src/agents/jira-dispatch.service.ts', at: 'reworded', reason: `${NOT_A_REQUEST}the body of an HttpException this server threw` },
   { file: 'server/src/agents/watchdog.service.ts', at: 'resumeErrorCode', reason: `${NOT_A_REQUEST}the body of an HttpException this server threw` },
@@ -318,7 +336,9 @@ describe('every write body is named by a shared type on both sides (#824, #935)'
       expect(messages(code, { variables: [{ file: FILE, name: 'req', type: 'Other' }] })).toHaveLength(1);
       // Listing cannot launder a type that is not shared.
       const local = code.replace('Shared', 'Local');
-      expect(messages(local, { variables: [{ file: FILE, name: 'req', type: 'Local' }] })).toEqual([expect.stringContaining('which no shared/ module exports')]);
+      expect(messages(local, { variables: [{ file: FILE, name: 'req', type: 'Local' }] })).toEqual([
+        expect.stringContaining('which no shared/ module exports')
+      ]);
     });
 
     it('refuses a new wrapper until it is listed, and then reads its callers instead', () => {
@@ -338,7 +358,13 @@ describe('every write body is named by a shared type on both sides (#824, #935)'
     it.each([
       ['Unchecked of a shared type', route('body: Unchecked<Shared> | undefined', 'return body?.a;')],
       ['unknown, cast to Unchecked of a shared type', route('body: unknown', 'return (body as Unchecked<Shared>).a;')],
-      ['unknown, cast to Unchecked of two', route('body: unknown', 'return (body as Unchecked<Shared | Other> | null)?.a;')],
+      ['unknown, cast to Unchecked of a shared type or null', route('body: unknown', 'return (body as Unchecked<Shared> | null)?.a;')],
+      ['a fallback, cast to Unchecked of a shared type', route('body: unknown', 'return ((body ?? {}) as Unchecked<Shared>).a;')],
+      [
+        'a variable declared as Unchecked of a shared type',
+        route('raw: unknown', "const sent: Unchecked<Shared> = typeof raw === 'object' && raw !== null ? raw : {};")
+      ],
+      ['a variable filled from something else', route('raw: unknown', 'const sent: { a?: unknown } = other(raw);')],
       ['unknown, handed to a parser', route('body: unknown', 'return parse(body);')]
     ])('accepts %s', (_, code) => expect(messages(code)).toEqual([]));
 
@@ -348,6 +374,15 @@ describe('every write body is named by a shared type on both sides (#824, #935)'
       ['a type no shared module exports', route('body: Unchecked<Local>')],
       ['an inline cast', route('body: unknown', 'return (body as { a?: unknown }).a;')],
       ['an inline cast of raw', route('raw: unknown', 'return (raw as { a?: unknown }).a;')],
+      ['an inline cast of a fallback', route('raw: unknown', 'return ((raw ?? {}) as { a?: unknown }).a;')],
+      ['an inline cast through unknown', route('raw: unknown', 'return (raw as unknown as { a?: unknown }).a;')],
+      [
+        'a record cast of a conditional',
+        route('raw: unknown', "const sent = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;")
+      ],
+      ['a variable with an inline type', route('raw: unknown', "const sent: { a?: unknown } = typeof raw === 'object' && raw !== null ? raw : {};")],
+      ['fields destructured into an inline type', route('raw: unknown', 'const { a }: { a?: unknown } = raw ?? {};')],
+      ['Unchecked of two types at once', route('body: unknown', 'return (body as Unchecked<Shared | Other> | null)?.a;')],
       ['a field read behind a record guard', route('body: unknown', 'if (isRecord(body)) return body.a;')],
       ['a field destructured behind a record guard', route('body: unknown', 'if (isRecord(body)) { const { a } = body; }')]
     ])('refuses %s', (_, code) => expect(messages(code)).toHaveLength(1));

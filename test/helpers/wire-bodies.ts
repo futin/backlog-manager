@@ -231,7 +231,10 @@ const PLAIN = new Set([
   ts.SyntaxKind.BooleanKeyword
 ]);
 
-/** `true` when every object a type names is a shared one: `Unchecked<X>`, `Partial<X>` or `X` itself. Collects the names of X. */
+/**
+ * `true` when every object a type names is a shared one: `Unchecked<X>`, `Partial<X>` or `X` itself. Collects the names of X. `Unchecked` of a union is refused:
+ * it holds the keys of every arm, so a field two request types share goes on compiling when only one of them renames it.
+ */
 function readsShared(type: ts.TypeNode, shared: ReadonlySet<string>, into: Set<string>): boolean {
   if (PLAIN.has(type.kind)) return true;
   if (ts.isLiteralTypeNode(type)) return true;
@@ -241,7 +244,7 @@ function readsShared(type: ts.TypeNode, shared: ReadonlySet<string>, into: Set<s
   if (ts.isTypeReferenceNode(type) && type.typeName.getText() === 'Unchecked') {
     const names = type.typeArguments?.[0] === undefined ? null : sharedNames(type.typeArguments[0], shared);
     names?.forEach((n) => into.add(n));
-    return names !== null;
+    return names?.length === 1;
   }
   const names = sharedNames(type, shared);
   names?.forEach((n) => into.add(n));
@@ -252,10 +255,27 @@ function readsShared(type: ts.TypeNode, shared: ReadonlySet<string>, into: Set<s
 const BODY_NAMES = new Set(['body', 'raw']);
 
 /**
- * Reads every request body the server takes, by the names above: a parser that calls its parameter anything else is the reviewer's to catch. Three spellings
- * lose the shared type: a `@Body()` parameter typed as anything else, a `body`/`raw` cast to anything else, and a field read straight off one declared
- * `unknown` — which compiles only behind a type guard that made it a plain record, where every field name is accepted. That third reading takes `raw` in a
- * controller alone, because outside one `raw` is what this server calls a stored document or an upstream answer.
+ * The `body` or `raw` an expression answers, seen through what a read puts around one: parentheses, `!`, `as unknown`, a fallback (`raw ?? {}`) and either
+ * branch of a conditional (`typeof raw === 'object' && raw !== null ? raw : {}`, whose test is not looked at). `null` when it answers something else, a cast to
+ * any other type included: that cast names a type itself and is judged where it stands.
+ */
+function bodyIn(e: ts.Expression): ts.Identifier | null {
+  if (ts.isIdentifier(e)) return BODY_NAMES.has(e.text) ? e : null;
+  if (ts.isParenthesizedExpression(e) || ts.isNonNullExpression(e)) return bodyIn(e.expression);
+  if (ts.isAsExpression(e)) return e.type.kind === ts.SyntaxKind.UnknownKeyword ? bodyIn(e.expression) : null;
+  if (ts.isConditionalExpression(e)) return bodyIn(e.whenTrue) ?? bodyIn(e.whenFalse);
+  if (!ts.isBinaryExpression(e)) return null;
+  const op = e.operatorToken.kind;
+  if (op === ts.SyntaxKind.AmpersandAmpersandToken) return bodyIn(e.right);
+  return op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.BarBarToken ? (bodyIn(e.left) ?? bodyIn(e.right)) : null;
+}
+
+/**
+ * Reads every request body the server takes, by the names above: a body under any other name — a parser's own parameter, a variable copied from `raw`, one
+ * field's value handed on — is the reviewer's to catch. Four spellings lose the shared type: a `@Body()` parameter typed as anything else, a `body`/`raw` cast
+ * to anything else, a variable annotated as anything else and filled from one, and a field read straight off one declared `unknown` — which compiles only behind
+ * a type guard that made it a plain record, where every field name is accepted. That last reading takes `raw` in a controller alone, because outside one `raw`
+ * is what this server calls a stored document or an upstream answer.
  */
 export function scanServer(files: readonly SourceText[], shared: ReadonlySet<string>): { problems: Problem[]; types: string[] } {
   const problems: Problem[] = [];
@@ -263,7 +283,6 @@ export function scanServer(files: readonly SourceText[], shared: ReadonlySet<str
   for (const text of files) {
     const sf = parse(text);
     const fail = (node: ts.Node, message: string): void => void problems.push({ file: text.file, at: enclosing(node), line: lineOf(sf, node), message });
-    const isBody = (e: ts.Node): e is ts.Identifier => ts.isIdentifier(e) && BODY_NAMES.has(e.text);
     const isUnknown = (id: ts.Identifier): boolean => {
       if (id.text === 'raw' && !text.file.endsWith('.controller.ts')) return false;
       const d = declarationOf(id);
@@ -274,18 +293,24 @@ export function scanServer(files: readonly SourceText[], shared: ReadonlySet<str
         const decorated = (ts.getDecorators(node) ?? []).some((d) => ts.isCallExpression(d.expression) && d.expression.expression.getText() === 'Body');
         if (decorated && (node.type === undefined || !readsShared(node.type, shared, types)))
           fail(node, `takes its body as ${squash(node.type?.getText() ?? 'no type')}, not Unchecked<shared type>`);
-      } else if (ts.isAsExpression(node) && isBody(node.expression)) {
-        if (!readsShared(node.type, shared, types)) fail(node, `casts \`${node.expression.text}\` to ${squash(node.type.getText())}, not Unchecked<shared type>`);
+      } else if (ts.isAsExpression(node)) {
+        const body = bodyIn(node.expression);
+        if (body !== null && !readsShared(node.type, shared, types))
+          fail(node, `casts \`${body.text}\` to ${squash(node.type.getText())}, not Unchecked<shared type>`);
       } else if (ts.isVariableDeclaration(node) && node.initializer !== undefined) {
-        // `const sent: Unchecked<X> = … ? raw : {}` names the type by annotation, with no cast to read above.
-        if (node.type !== undefined && ts.isTypeReferenceNode(node.type) && node.type.typeName.getText() === 'Unchecked') readsShared(node.type, shared, types);
-        if (ts.isObjectBindingPattern(node.name) && isBody(node.initializer) && isUnknown(node.initializer))
-          fail(node, `reads ${squash(node.name.getText())} off \`${node.initializer.text}\` with no Unchecked<shared type>`);
-      } else if (ts.isCallExpression(node) && node.typeArguments !== undefined && node.arguments.some(isBody)) {
+        const body = bodyIn(node.initializer);
+        if (body === null) return;
+        // `const sent: Unchecked<X> = … ? raw : {}` names the type by annotation, with no cast to read above; so does an inline type in its place.
+        if (node.type !== undefined) {
+          if (!readsShared(node.type, shared, types)) fail(node, `reads \`${body.text}\` as ${squash(node.type.getText())}, not Unchecked<shared type>`);
+        } else if (ts.isObjectBindingPattern(node.name) && isUnknown(body))
+          fail(node, `reads ${squash(node.name.getText())} off \`${body.text}\` with no Unchecked<shared type>`);
+      } else if (ts.isCallExpression(node) && node.typeArguments !== undefined && node.arguments.some((a) => bodyIn(a) !== null)) {
         // `fieldsOf<X>(body)`: the generic reader is told the type at each call, so the call is where it is named.
         for (const t of node.typeArguments) sharedNames(t, shared)?.forEach((n) => types.add(n));
-      } else if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && isBody(node.expression) && isUnknown(node.expression)) {
-        fail(node, `reads \`${squash(node.getText())}\` with no Unchecked<shared type>`);
+      } else if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+        const body = bodyIn(node.expression);
+        if (body !== null && isUnknown(body)) fail(node, `reads \`${squash(node.getText())}\` with no Unchecked<shared type>`);
       }
     });
   }

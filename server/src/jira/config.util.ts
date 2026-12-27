@@ -351,7 +351,7 @@ export function parseSkillWrite(body: unknown): Parsed<JiraSkillWrite> {
     return { ok: false, error: `prompt must be 1–${JIRA_SKILL_PROMPT_MAX_CHARS} characters` };
   }
   if (sent.group !== undefined && !isSkillGroup(sent.group)) return { ok: false, error: 'group must be run or review' };
-  const pair = parseModelEffort(sent);
+  const pair = parseModelEffort(sent.model, sent.effort);
   if (!pair.ok) return pair;
   const { model, effort } = pair.value;
   const value: JiraSkillWrite = { name: sent.name.trim(), prompt: sent.prompt.trim() };
@@ -364,11 +364,12 @@ export function parseSkillWrite(body: unknown): Parsed<JiraSkillWrite> {
 
 /**
  * The `model` / `effort` of a write body, shared by the skills route and the built-ins' one so both answer the same sentences. `null` and `''` are the editor's
- * "Settings default" and read as absent, like a missing key; anything else must be one of `MODELS` / `EFFORTS`.
+ * "Settings default" and read as absent, like a missing key; anything else must be one of `MODELS` / `EFFORTS`. It takes the two VALUES, not the body: each caller
+ * reads them through its own request type, so a rename in either type breaks that caller, where a parameter both bodies fit would drop the value in silence.
  */
-function parseModelEffort(sent: Unchecked<JiraModelEffort>): Parsed<{ model?: string; effort?: string }> {
-  const model = sent.model === null || sent.model === '' ? undefined : sent.model;
-  const effort = sent.effort === null || sent.effort === '' ? undefined : sent.effort;
+function parseModelEffort(rawModel: unknown, rawEffort: unknown): Parsed<{ model?: string; effort?: string }> {
+  const model = rawModel === null || rawModel === '' ? undefined : rawModel;
+  const effort = rawEffort === null || rawEffort === '' ? undefined : rawEffort;
   if (model !== undefined && !(typeof model === 'string' && MODELS.includes(model))) return { ok: false, error: `model must be one of ${MODELS.join(', ')}` };
   if (effort !== undefined && !(typeof effort === 'string' && EFFORTS.includes(effort))) {
     return { ok: false, error: `effort must be one of ${EFFORTS.join(', ')}` };
@@ -388,7 +389,7 @@ export function parseBuiltinModelsWrite(body: unknown): Parsed<JiraBuiltinModels
   const sent = body as Unchecked<JiraBuiltinModelsRequest>;
   const builtin = JIRA_BUILTIN_MODEL_KEYS.find((k) => k === sent.builtin);
   if (builtin === undefined) return { ok: false, error: 'builtin must be execute, context or review' };
-  const pair = parseModelEffort(sent);
+  const pair = parseModelEffort(sent.model, sent.effort);
   if (!pair.ok) return pair;
   return { ok: true, value: { builtin, ...pair.value } };
 }

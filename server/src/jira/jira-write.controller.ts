@@ -14,7 +14,7 @@ import type {
   JiraSkill,
   JiraStatusPayload,
   SweepRefusal,
-  Unchecked,
+  Unchecked
 } from '../../../shared/types';
 import { SameOriginPostGuard } from '../origin.guard';
 import {
@@ -249,7 +249,7 @@ export class JiraWriteController {
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
   async assignIssue(@Body() body: unknown): Promise<JiraIssueWriteResult> {
-    const key = this.issueKey(body);
+    const key = this.issueKey((body as Unchecked<JiraIssueAssignRequest> | null)?.key);
     this.requireConfigured();
     return jiraWriteOrThrow(await this.poller.assignToMe(key));
   }
@@ -263,8 +263,9 @@ export class JiraWriteController {
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
   async transitionIssue(@Body() body: unknown): Promise<JiraIssueWriteResult> {
-    const key = this.issueKey(body);
-    const id = (body as Unchecked<JiraIssueTransitionRequest>).transitionId;
+    const sent = body as Unchecked<JiraIssueTransitionRequest> | null;
+    const key = this.issueKey(sent?.key);
+    const id = sent?.transitionId;
     if (typeof id !== 'string' || id === '' || id.length > JIRA_TRANSITION_ID_MAX_CHARS) {
       throw new HttpException({ error: 'transitionId must be a non-empty string' }, 400);
     }
@@ -273,11 +274,10 @@ export class JiraWriteController {
   }
 
   /**
-   * The body's `key`, or the 400 every `:key` gets (`isJiraKey`, case-sensitive: the one shape that is safe to put into a path and a JQL). Read through
-   * `Unchecked<JiraIssueTransitionRequest>` — whose `key` is the assign body's too — so renaming the shared field breaks this read at compile time.
+   * The body's `key`, or the 400 every `:key` gets (`isJiraKey`, case-sensitive: the one shape that is safe to put into a path and a JQL). It takes the VALUE,
+   * read by each route through its own request type: a read here through both types at once would go on compiling when `key` is renamed in only one of them.
    */
-  private issueKey(body: unknown): string {
-    const key = typeof body === 'object' && body !== null ? (body as Unchecked<JiraIssueAssignRequest | JiraIssueTransitionRequest>).key : undefined;
+  private issueKey(key: unknown): string {
     if (typeof key !== 'string' || !isJiraKey(key)) throw new HttpException({ error: 'invalid issue key' }, 400);
     return key;
   }
