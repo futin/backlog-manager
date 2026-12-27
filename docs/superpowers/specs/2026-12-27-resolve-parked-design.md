@@ -9,8 +9,8 @@ answer, and turns each item into its own pull request, reusing the work that is 
 The user also wants control over how many fix loops an item gets: "2 is by default and user has no way to change it currently".
 
 **What the runs show** (this machine, 104 runs, 39 parks). Since 2026-12-23, outside aborted runs, 14 items parked: 7 over a refused call, 5 with both fix loops
-spent, 1 over flaky tests, 1 over an incomplete review. Since 2026-11-15, 10 items that used two loops merged and 5 parked, so a third loop may be worth
-having. Rescues by hand sometimes redo the work: futin/backlog-manager#959 and claude-agents-dashboard's 904 were both written without using the parked branch.
+spent, 1 over flaky tests, 1 over an incomplete review. Since 2026-11-15, 10 items that used two loops merged and 5 parked, so a third loop may be worth having.
+Rescues by hand sometimes redo the work: futin/backlog-manager#959 and claude-agents-dashboard's 904 were both written without using the parked branch.
 
 This ships as **two pull requests, in this order**: Part 1, the fix-loop limit; Part 2, the parked-items helper. Part 2 uses the limit Part 1 adds.
 
@@ -27,6 +27,8 @@ This ships as **two pull requests, in this order**: Part 1, the fix-loop limit; 
 - Live runs. The user: "it can be too messy. Let's show the button after the run is done."
 - `needs-answers`, `ungroomed` and `skipped` items. The first two go to `backlog-groom`, as today.
 - Runs on another machine: the worktrees are local to the machine that ran them.
+- File-backed projects, in this version. On a parked branch their item file has already moved to `done/`, which `backlog-execute` refuses, and all eight
+  projects registered on this machine are tracker-backed. They get no button.
 - Changing what parks an item (#968), or detecting a foreign session in a worktree (#680).
 - Merging, or arming auto-merge.
 
@@ -83,9 +85,13 @@ The user picked design 1 plus the list marker from design 3.
 - The mocks use a real run (`run-20261223-134153`), but their after-press states and pull request numbers are invented.
 - The Attention section stays last in the detail, unchanged.
 
-**When it shows:** the run ended (`done`, `failed` or `aborted`), it ran on this machine, and at least one item is still parked and still open. Items closed
-since stay in the block as "closed since", muted, and count for nothing. When every parked item is closed, there is no button and no marker. If an item parked
-in several runs, only the newest one counts it.
+**When it shows:** the project is tracker-backed, the run ended (`done`, `failed` or `aborted`), it ran on this machine, and at least one item still counts as
+parked. An item stops counting when its issue is closed ("closed since", muted) or while a pull request for it is open (its link instead). If that pull request
+is closed without merging, the item counts again. When nothing counts, there is no button and no marker.
+
+An item parked in several runs counts only in the newest. The newest is not always the run that did the work: a later run often parks an item again just because
+its old worktree is in the way, and records no branch, session or loops for it (863 and 866 did exactly that). So the **reason, the loops, the branch and the
+logs come from the newest run that recorded a branch for the item**.
 
 **"What will happen" is a hint, not a promise.** The reason is free text; only the attention kind, `fixLoops`, `verification` and the saved refused calls are
 structured. The hint comes from those, and falls back to "will look into it". The session decides from what it finds.
@@ -97,8 +103,8 @@ trigger from the run it reads itself, holds an in-memory reservation, and starts
 with remote control **on**, because it has to ask questions.
 
 Refused, with a sentence the button can show: a malformed body (400); an unknown run (404); a run that has not ended, a live or starting run in the same
-project, a resolve session already live in the same project, no open parked item left, or sync switched off for the repo (409); the dashboard gate's own answers
-(409, or 502 when it is unreachable).
+project, a resolve session already live in the same project, no open parked item left, a file-backed project, or sync switched off for the repo (409); the
+dashboard gate's own answers (409, or 502 when it is unreachable).
 
 `GET /api/agents/resolve-parked` is what the block and the marker poll: always 200, one entry per ended run with parked items, holding the live session if any
 and each item's state.
@@ -120,10 +126,13 @@ writes nothing there.
 | --- | --- | --- |
 | Item already closed | Recorded `closed` | Once for all: remove their worktrees and branches? |
 | A pull request is already open for it | Recorded `pr-open` with its link | No |
+| Its pull request was closed without merging | Continue from that branch, or leave it. Continuing takes the `in-review` label off | Yes |
 | Another session holds the claim | Recorded `held`, left alone | No |
 | Parked over a refused call | Reads the call. Harmless: goes on, and the pull request names the call | Only when the call looks risky |
 | Checks were red or flaky | Runs them again on the continued work; red ones become fix loops | No |
+| Reviewed and green, but its push or its bookkeeping failed | Treated as finished work: goes on to its pull request | No |
 | The item's session died or ran out of time | Continues from what is there. This session has no time cap of its own | No |
+| Nothing was built yet | Starts from scratch | No |
 | Fix loops spent, checks still red | More loops, or leave it parked | Yes |
 | Fix loops spent, only review findings left | More loops, open the pull request with the findings listed, or leave it | Yes |
 | The old work conflicts with today's code | Mechanical conflicts are resolved. Otherwise: redo on today's code with the old work as reference, or leave it | Only when not mechanical |
@@ -131,7 +140,9 @@ writes nothing there.
 | No checks to run, branch or worktree missing, or anything unclear | Says what it found and offers the sensible ways on | Yes |
 
 "Looks risky" means the call, or what the item would need it for, could change something outside the item's own worktree: deleting, publishing, credentials,
-other repos, settings. When unsure, ask.
+other repos, settings. When unsure, ask. The answers offered are: go on without that call, run it once and then go on, or leave the item parked. **Only the main
+session runs an approved call**, once, because a subagent could not ask again. If it is refused again, nothing works around the refusal: the item is recorded
+`left`, with the command for the user to run by hand.
 
 **2. Ask everything in one round**, through `AskUserQuestion`. Items with the same problem share a question ("290 and 300 both used their 2 fix loops. Allow
 more?"). Each question names the item, says what was found and puts the recommended answer first. For more loops, the offers are the run's own limit again, or a
@@ -140,36 +151,54 @@ larger number up to 6.
 **A question nobody answers does not block the rest.** The dashboard holds a question for a limited time (10 minutes by default). When it comes back unanswered,
 those items are recorded `left` with "needs your answer", and the others are finished. Pressing the button again asks again.
 
-**3. Finish the items one at a time**, each in its own subagent, which runs `backlog-execute <id> --finish pr --base <target>` with the two new flags below.
-`<target>` is the branch the run was meant for: `prTarget` for a run in PR mode, else its `base`. One at a time because the project's checks share one machine,
-and load is what made the tests flaky in the measured case. A failed item is recorded `left` with its reason, and the session moves on.
+**3. Finish the items one at a time**, each in its own subagent, which runs `backlog-execute <id> --finish pr --base <target>` with the flags below. `<target>`
+is the branch the run was meant for: `prTarget` for a run in PR mode, else its `base`. One at a time because the project's checks share one machine, and load is
+what made the tests flaky in the measured case. A failed item is recorded `left` with its reason, and the session moves on.
 
 **4. Report**: one line per item, with each pull request's link.
 
 ### What `backlog-execute` learns
 
-Two flags, legal only beside `--finish pr`, refused by name otherwise, like the other flags there:
+Three flags, legal only beside `--finish pr` on a tracker project, refused by name otherwise, like the other flags there. Without them nothing changes.
 
 - **`--continue-from <branch>`** starts from parked work instead of from nothing. Its worktree and branch are the usual `.worktrees/execute-<id>` and
-  `execute/<id>`, cut from `<base>`. The item's own change is brought in as **one commit** with the usual subject and `Execute-Base:` line, so a later takeover
-  on another machine still accepts the branch. From there it is the existing takeover rule (`references/pr-mode.md` §3, step 4): run the item's checks; green
-  skips the build and goes to a full review, red continues the work from here. The pull request says which branch and commit it continued from.
-- **`--fix-rounds <n>`**, 1 to 6, replaces the fixed two rounds of §7. Absent means two.
+  `execute/<id>`, but cut from a freshly fetched `origin/<base>`, and the review measures against that same commit. The local base is never used or moved: right
+  after the run's pull request merges on GitHub, it lacks the very code the item was built on. The item's own change is brought in as **one commit** with the
+  usual subject and `Execute-Base:` line, so a later takeover on another machine still accepts the branch. From there it is the existing takeover rule
+  (`references/pr-mode.md` §3, step 4): run the item's checks; green skips the build and goes to a full review, red continues the work from here. The pull
+  request says which branch and commit it continued from.
+- **`--fix-rounds <n>`**, 1 to 6, replaces the fixed two rounds of §7 and makes them one shared count, as in the orchestrator: red checks spend a round too,
+  where today they stop the session at once. Red with no round left still opens no pull request.
+- **`--open-with-findings`** carries the user's yes to a pull request with known findings. When the review still says `fix` with no round left and the checks
+  are green, the pull request opens with every open Critical and Important finding at the top of its body. The review runs fresh, so it may find something the
+  user had not seen when they said yes; those are marked as new. It never arms auto-merge.
 
 **The item's own change** is what the parked worktree holds beyond the point the item was cut from, **including edits never committed**: a refused-call park
 happens before the orchestrator commits, so finished work often sits uncommitted. It is read without touching the parked worktree, its index or its branch.
 
-The cut point is the later of two merge-bases: the parked branch with the run branch, and the parked branch with the target. Neither is enough alone. Checked on
-the real run:
+**The cut point.** From this change on, the orchestrator records on the queue item the commit it cut the worktree from. For runs older than that, it is worked
+out, using the head of the run's pull request (`refs/pull/<n>/head`, which outlives the branch), or the run branch itself when the run opened none. A run
+branch's name alone is not enough, because names are reused: two runs here are both `backlog/run-2026-12-24-1`. When a later run took the same name and there is
+no pull request, the point counts as unknown.
 
-| Item | Shape | Own commits | Commits over `main` |
+The cut point is then the later of that commit's merge-base with the parked branch and the target's merge-base with it. Neither is enough alone. Checked on real
+parked items:
+
+| Item | Shape | Own commits | What goes wrong otherwise |
 | --- | --- | --- | --- |
-| 290 | cut from the run branch | 6 | 8 |
-| 300 | cut from the run branch after other items merged into it | 3 | 7 |
-| 301 | later moved onto newer `main` | 2 | 2; the run branch alone would say 4 |
+| audit-manager 290 | cut from the run branch | 6 | 8 if measured from `main` |
+| audit-manager 300 | cut after other items merged into the run branch | 3 | 7 if measured from `main` |
+| audit-manager 301 | later moved onto newer `main` | 2 | 4 if measured from the run branch |
+| backlog-manager 863 | nothing committed, 5 changed paths in its worktree | 0 | 12, all from other items, if the reused branch name is trusted |
+| backlog-manager 877 | already merged into the run branch, then parked | 2, found by their `Item:` line | 0: finished work read as nothing |
 
-When the run branch is gone, `refs/pull/<n>/head` of the run's pull request still holds the same commit (checked for audit-manager's 329). When neither can be
-read, the item is a question, not a guess.
+**Two safety checks**, both on the `Item: <id>` line the orchestrator writes into its commits. Real commits spell it three ways, and all three must be read:
+`Item: 290`, `Item: #290` and `Item: #290, fix loop 2`.
+
+- A commit in the item's own change that names **another** item means the cut point is wrong. The item becomes a question; nothing is opened. A commit with no
+  such line is fine: 290 has three, picked in by hand to steady flaky tests.
+- When the change comes out empty, the commits naming this item inside the run branch are its work. When there are none either, nothing was built, and the item
+  starts from scratch without `--continue-from`.
 
 **A second press continues the first.** If an earlier resolve left `execute/<id>`, that is the work to continue, in its own tree. This lifts the "already
 exists: stop" rule only for the branch named in `--continue-from`; without the flag the rule stands.
@@ -185,7 +214,6 @@ exists: stop" rule only for the branch named in `--continue-from`; without the f
 - The server writes no git and no item files. All of that is the session's.
 - A subagent can start its own reviewer subagents but has no way to ask the user, which is why every question is asked by the main session first. Checked in a
   desktop session on 2026-12-27; the first task of Part 2 proves it again in a dashboard-started one, before anything is built on it.
-- Works for tracker and file-backed projects alike, since `backlog-execute --finish pr` does.
 - Skill changes reach nobody until they are pushed and `pnpm run plugin:sync` runs.
 
 ## My calls, not the user's
@@ -196,14 +224,18 @@ Everything above not marked as the user's is my call. The ones most worth checki
 2. A question left unanswered leaves its item parked, and the rest go on.
 3. Items are finished one at a time, so four items take as long as four single runs.
 4. No launch sheet: one press starts it, on the default model.
-5. When every parked item is closed, there is no button, so leftover worktrees are then cleaned up with `/git-sync`.
-6. Opening a pull request with known review findings is offered, but only with green checks and only as an answer the user gives.
+5. When no item counts as parked any more, there is no button, so leftover worktrees are then cleaned up with `/git-sync`.
+6. A pull request with known review findings is offered, but only with green checks and only as the user's own answer. Findings that turn up after that answer
+   are listed and marked as new, not asked about again.
+7. A risky refused call can be run once after the user's yes, by the main session. A second refusal is final.
+8. File-backed projects wait for a later version.
 
 ## Left to the builder
 
 - Module, component and file names beyond those given; the tool's commands; the exact git calls; wording of hints and refusals within the meaning above.
 - How each item's open or closed state is read for display. It only decorates, so it may degrade to "open": the session reads it fresh.
-- Tests, with these cases required: the three cut-point shapes above, an uncommitted-only park, a missing run branch, a second press, two presses at once, an
-  unanswered question, and a run file without `fixLoopLimit`.
+- Tests, with these cases required: the five cut-point shapes above, a run branch that is gone, a reused run-branch name with no pull request, a commit naming
+  another item, a second press, two presses at once, an item parked again only over its leftovers, a pull request closed without merging, an unanswered
+  question, a stale local base, and a run file without `fixLoopLimit`.
 - Docs: `docs/subsystems/skills.md`, `api.md`, `board.md` and `invariants.md`, the matching `.claude/rules/` files, and the skill count in `CLAUDE.md`. #251
   closes with Part 2.
