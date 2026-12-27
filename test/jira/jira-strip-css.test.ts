@@ -1,12 +1,12 @@
-import { readFileSync } from 'fs';
+import { readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
 
 /**
  * The summary strip spreads its cells across the band (spec "Spread strip"). jsdom never lays anything out, so the contract is read from the sheet: the cell
- * grows, and nothing on the strip or the page frame becomes a container — a container would be the containing block of `Run ▾`'s and the Move-to panel's
- * `position: fixed` phone-shape panels.
+ * grows.
  */
-const css = readFileSync(join(__dirname, '../../client/src/styles.css'), 'utf8');
+const SRC = join(__dirname, '../../client/src');
+const css = readFileSync(join(SRC, 'styles.css'), 'utf8');
 const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ selector: m[1].replace(/\/\*[\s\S]*?\*\//g, '').trim(), body: m[2] }));
 
 describe('Jira summary strip spread', () => {
@@ -15,29 +15,59 @@ describe('Jira summary strip spread', () => {
     expect(cell).toBeDefined();
     expect(cell!.body).toContain('flex: 1 1 auto');
   });
+});
 
-  it('sets no container-type on the strip, its frame, the ticket page or the boxes inside its tabs', () => {
-    // The ticket's two frames are the page and the modal (`.jira-detail-head` / `-acts` hold its `Run ▾`), and the `container` shorthand sets the type too.
-    // The modal's own boxes (`.ui-modal`, `-head`, `-body`) sit around both, so a container there catches the same panels. So do the tab panel and the Delivery
-    // pane's boxes: its next-step row opens the review, `Run ▾` and session-open popovers from inside them.
-    const framed = rules.filter((r) => /jira-strip|jira-page|jira-detail|jira-modal|jira-tabpanel|jira-dlv|\.ui-modal/.test(r.selector));
-    expect(framed.map((r) => r.selector)).toEqual(
-      expect.arrayContaining([
-        '.jira-strip-cell',
-        '.jira-page',
-        '.jira-detail-head',
-        '.jira-detail-acts',
-        '.ui-modal',
-        '.ui-modal-head',
-        '.ui-modal-body',
-        '.jira-tabpanel',
-        '.jira-dlv',
-        '.jira-dlv-next',
-        '.jira-dlv-next-btns'
-      ])
-    );
-    const hits = framed.filter((r) => /(^|[;\s])container(-type)?\s*:/.test(r.body.replace(/\/\*[\s\S]*?\*\//g, '')));
-    expect(hits).toEqual([]);
+/**
+ * The only boxes allowed to be containers, each with why nothing `position: fixed` is caught under it. A container is the containing block of every fixed
+ * descendant, so on any box above a menu, a sheet or a modal — the ticket's head, a modal's body, the page itself — it pins that panel to the box instead of
+ * the viewport, which no test that never lays out can see. A new container needs its reason here; the longer ones are the comments beside each rule.
+ */
+const CONTAINERS: Record<string, string> = {
+  '.jira-list-frame': 'holds only the session table, and goes back to normal at 700px, where the row menus become fixed bottom sheets',
+  '.jira-issues-frame': 'holds only the issue table, and goes back to normal at 700px for the same menus; the item modal and launch sheet render outside it',
+  '.watchdog-monitor > .tick-frame': 'its rows hold a plain Reset button, and nothing under it is fixed',
+  '.runs-frame': 'wraps the Runs section alone, and whatever becomes fixed under it portals to body',
+  '.ui-subagents': 'a list of read-only rows behind a disclosure, with nothing fixed under it'
+};
+
+/** The selector of every rule in `source` that makes its box a container, by `container-type` or by the type in the `container` shorthand. */
+function containerSelectors(source: string): string[] {
+  const sheet = source.replace(/\/\*[\s\S]*?\*\//g, '');
+  return [...sheet.matchAll(/(?<=[;{\s])container(-type)?\s*:([^;}]*)/gi)]
+    .filter(([, longhand, value]) => {
+      const type = (longhand ? value : (value.split('/')[1] ?? 'normal')).replace(/!\s*important/i, '').trim();
+      return type.toLowerCase() !== 'normal';
+    })
+    .map(({ index }) => {
+      // Back to the brace that opened this declaration's own block, past any nested block closed before it.
+      let open = index;
+      for (let depth = 1; depth > 0 && open > 0; ) {
+        open--;
+        if (sheet[open] === '}') depth++;
+        else if (sheet[open] === '{') depth--;
+      }
+      return sheet.slice(0, open).split(/[{};]/).pop()!.trim().replace(/\s+/g, ' ');
+    });
+}
+
+describe('containers in the stylesheets', () => {
+  it('makes a container of the listed boxes and of nothing else', () => {
+    const sheets = readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.css'));
+    expect(sheets).toContain('styles.css');
+    const found = new Set(sheets.flatMap((f) => containerSelectors(readFileSync(join(SRC, f), 'utf8'))));
+    // Both ways: a box that is not listed fails, and so does a listed one that no rule makes a container any more.
+    expect([...found].sort()).toEqual(Object.keys(CONTAINERS).sort());
+  });
+
+  it('reads the shorthand and nested rules, and leaves names and `normal` alone', () => {
+    const sheet = `
+      .a { container: head / inline-size }
+      .b { color: red; .c { gap: 0 } container-type: size !important }
+      @media (max-width: 1px) { .d { container-type: scroll-state } .e { container-type: normal } }
+      .f { container: head } .g { container-name: head } .h { container: head / normal }
+      /* .i { container-type: size } */
+      @container (max-width: 1px) { .j { gap: 0 } }`;
+    expect(containerSelectors(sheet)).toEqual(['.a', '.b', '.d']);
   });
 });
 
