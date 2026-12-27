@@ -296,6 +296,38 @@ test("step 8's verify launcher carries its paths in named env variables", () => 
   // code into .status — a merge gate reading the wrong command's answer.
   assert.ok(line.includes("sh -c 'node"), `verify launcher's script body is no longer single-quoted: ${line}`);
 });
+
+// #951: a review runs in the foreground of the driver's own session, so nothing else stamps the run while it lasts. Asked of every block of every Markdown file
+// of the skill, not of §7 by name, so a second place that starts a review cannot be written without its helper.
+function fencedBlocks(text) {
+  const blocks = [];
+  let last = null;
+  for (const { line, text: content } of fencedLines(text)) {
+    if (last === null || line !== last + 1) blocks.push([]);
+    blocks.at(-1).push(content);
+    last = line;
+  }
+  return blocks.map((lines) => lines.join('\n'));
+}
+
+test('every block that starts a review starts the keepalive helper, and no block takes it for the session of the item', () => {
+  const blocks = filesUnder(path.dirname(SKILL_MD))
+    .filter((f) => f.endsWith('.md'))
+    .flatMap((file) => fencedBlocks(fs.readFileSync(file, 'utf8')).map((block) => ({ file, block })));
+  const reviews = blocks.filter(({ block }) => block.includes('stage <id> reviewing'));
+  assert.ok(reviews.length > 0, 'no fenced block runs `stage <id> reviewing` any more — this guard is reading nothing');
+  for (const { file, block } of reviews) {
+    const launcher = block.split('\n').find((l) => l.includes('keepalive <id>'));
+    assert.ok(launcher, `${file}: a review is started without \`keepalive <id>\`, so one longer than fifteen minutes reads as a crashed run:\n${block}`);
+    assert.ok(/^\s*nohup env .*&$/.test(launcher), `${file}: the keepalive helper is not detached, so the review would wait an hour for it: ${launcher}`);
+    assert.ok(launcher.includes('logs/<id>.keepalive.out"'), `${file}: the keepalive helper's output has no file of its own: ${launcher}`);
+  }
+  // `--abort` signals the pid in logs/<id>.pid as the item's `claude` session.
+  for (const { file, block } of blocks.filter(({ block: b }) => b.includes('keepalive <id>'))) {
+    assert.ok(!block.includes('logs/<id>.pid'), `${file}: a block that starts the keepalive helper writes logs/<id>.pid, which --abort reads as the item's session`);
+  }
+});
+
 const STREAM_NO_DENIALS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'stream-no-denials.jsonl');
 const STREAM_DENIAL_PARTIAL_TAIL = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'stream-denial-partial-tail.jsonl');
 const STREAM_TWO_RESULTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'stream-two-results.jsonl');
@@ -877,6 +909,9 @@ test('the body keeps the rules whose stories moved to references/', () => {
     ['--carried', "a fix loop's re-review passes the groups it does not re-run as carried reports"],
     ["`merge`'s finding lines, verbatim", "the fix prompt file holds merge's resolved finding lines and the merged report path"],
     ['skills/backlog-review/references/procedure.md', '§7 delegates the dispatch to the backlog-review procedure'],
+    // The review's heartbeat: two statements; why a helper, and why it looks for the driver's process, in references/rationale.md §7.
+    ['**Both commands in one Bash call, before every review, a re-review included.**', 'every review starts keepalive, which stamps the run while its reviewers run'],
+    ['Nothing waits for it, stops it or records its pid', "the keepalive helper ends itself and is never taken for the item's session"],
     // questionMode decide: the one statement §3 gained; the rule itself (research, decide, the five stop reasons) lives in references/questions.md.
     ['park only for the five stop reasons', 'under decide the run decides what a follow-up commit can undo and parks only for the five stop reasons'],
     // The usage limit: two statements, the continuation and its story in references/usage-limit.md.

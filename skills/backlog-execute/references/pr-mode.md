@@ -241,7 +241,7 @@ before §6 the work sits uncommitted in `<tree>`, after it the work is committed
 
 The reviewer dispatch in §7 is one message of parallel reviewer calls — one per group, the review as long as its slowest group — plus at most one coverage
 retry message after `merge`, and no heartbeat lands while either runs. That is accepted: the claim only goes stale (contestable), it is never
-released, and the reviewer is bounded — the same race the orchestrator already accepts. Do not split the dispatch to squeeze one in.
+released, and the reviewer is bounded. Do not split the dispatch to squeeze one in.
 
 ## 4. Verification fails
 

@@ -9,7 +9,12 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   under `$BM_ORCH_HOME` or `~/.backlog-manager/orchestrator/`. The server re-derives that path with its own copy of the same function and never writes it.
   `run.json` is read fresh on every request and never cached. An archived `runs/*.json` is parsed once per `(mtimeMs, size)` by `archive()`, with a `stat` per
   request (`archiveMemo`, #761), and `GET /api/orchestrator/archive/run` reads its one file fresh. Only DIRECTORIES under `orchHome()` are project dirs
-  (`projectDirNames`), since the `usage-hold*.json` files live there too. Why:
+  (`projectDirNames`), since the `usage-hold*.json` files live there too. A command that can run beside another one of the same run writes through `mutateRun`
+  (`run.json.lock` across a fresh read and the write, no subprocess or network call under it): `watch`, `verify`, `abort`, `finish`, `stage`, `attention`,
+  `assume`, `heartbeat` and `keepalive`. `keepalive <id>`, started detached by SKILL.md §7 beside `stage <id> reviewing`, stamps `updatedAt` every 60 s for a
+  driver whose process it finds in Claude Code's session registry (`sessionProcessEvidence`, a twin of `backlog.mjs`'s `holdingSessionEvidence` pinned by
+  `test/guards/session-registry-twin.test.ts`); no such process at the start is exit `1`, and it ends itself, exit `0`, on the first of: that process gone, the
+  run not `running`, a stop, the item not `reviewing`, an hour. Why:
   [invariants.md](docs/subsystems/invariants.md#the-orchestrators-run-file-has-exactly-one-writer-one-reader--the-same-relationship-the-registry-has)
 - **Remote runs ride beside `runs`, never in it** (task-48). `OrchestratorRunsPayload.remote` is other machines' runs on a tracker project, derived by
   `RemoteRunsService` from the poller's cached claim comments — never from a file, no cache or request of its own. `OrchestratorService.runs()` fills `[]` and
@@ -102,7 +107,8 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `[orchestrator-run … outcome <path>]` marker names, and `orchestrate.mjs snapshot <n>` turns that plus the issue body into the one file the reviewer and
   `verify` read. Inside a run a tracker item's id is its **bare issue number**. Task-48 added three publishes, all best-effort: `finish` stamps
   `finished` on the last-touched claimed item, `attention` posts a `<!-- bm:attention kind=… run=… -->` comment with an `@mention` (its marker and the
-  server's `ATTENTION_LINE` agree through a source-reading guard, never an import), and `heartbeat` heartbeats every claim the run still holds. `reconcile`
+  server's `ATTENTION_LINE` agree through a source-reading guard, never an import), and `heartbeat`, like every beat of `keepalive`, heartbeats every claim the
+  run still holds. `reconcile`
   reads each item's claim and suggests `skip` for another run's live one; a files run's output is byte-identical. Why:
   [invariants.md](docs/subsystems/invariants.md#the-driver-owns-a-tracker-items-claim-for-the-whole-item)
 - **The merge happens in whichever tree holds the base, and the run removes only the tree it made.** git refuses one branch in two trees and `--force` is not

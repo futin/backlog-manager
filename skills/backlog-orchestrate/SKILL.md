@@ -825,7 +825,13 @@ list is what keeps that scaffolding out of this `add -A`. A run that adds a new 
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" stage <id> reviewing
+nohup env BM_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT}" BM_RUN_DIR="<dir>" sh -c 'exec node "$BM_PLUGIN_ROOT/skills/backlog-orchestrate/tools/orchestrate.mjs" keepalive <id> > "$BM_RUN_DIR/logs/<id>.keepalive.out" 2>&1' > /dev/null 2>&1 &
 ```
+
+**Both commands in one Bash call, before every review, a re-review included.** `keepalive` stamps the run once a minute while the reviewers run in this
+session's foreground, and one start covers the whole review: every group, the coverage retry and the finding checkers.
+Nothing waits for it, stops it or records its pid — it ends itself once the item leaves `reviewing`, and `<dir>/logs/<id>.pid` stays the item's session's
+(`references/rationale.md`, §7).
 
 **Review through `skills/backlog-review/references/procedure.md`, and never describe the dispatch yourself** — read that file in full before this run's
 first review (a reference file, so replace `${CLAUDE_PLUGIN_ROOT}` in its commands as above), and follow it with these parameters:
@@ -907,7 +913,8 @@ report path. That stdout is the review's whole result in this session: never rea
   session id with the fixer's — which is what the next loop's `fix-mode`, and `references/recovery.md`'s `resume-session`, then resume.
 
   **Both modes continue identically.** `watch` it out as in step 4, **check that transcript for denials before committing anything**, commit again (step 6), in
-  a tracker project re-run §5's `snapshot <n>`, and review again with the next `<k>` through the procedure's re-review branch:
+  a tracker project re-run §5's `snapshot <n>`, run the two commands at the top of this section again, and review with the next `<k>` through the procedure's
+  re-review branch:
   `scope --previous <the latest manifest>` (`<dir>/reviews/<id>-<k-1>.manifest.json`), dispatch only the groups it marks `rerun`, and pass the others' latest
   reports to `merge` as `--carried`.
 
@@ -1254,8 +1261,8 @@ merge and was refused, the work is green, and those branches are what it produce
 still finishes `--status done`; nothing about it failed.
 
 Long steps in between deserve a heartbeat. `watch` stamps one every interval — through the dispatched session in step 4 and through the detached verification in
-step 8, which is precisely why neither of those two can make a healthy run read as stale any more — but review and merge still can outlast the fifteen-minute
-freshness threshold on their own, and a run whose heartbeat goes stale reads to the board (and to a later `init`) as crashed:
+step 8 — and `keepalive` does the same through a review, which is precisely why none of those three can make a healthy run read as stale any more. A long merge
+still can outlast the fifteen-minute freshness threshold on its own, and a run whose heartbeat goes stale reads to the board (and to a later `init`) as crashed:
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" heartbeat
