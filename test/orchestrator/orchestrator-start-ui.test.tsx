@@ -10,7 +10,7 @@ import { OrchestrateSheet } from '../../client/src/components/board/OrchestrateS
 import { SettingsProvider } from '../../client/src/hooks/useSettings';
 import type { SourceSection } from '../../client/src/lib/sources';
 import rawFixture from '../fixtures/orchestrator-run.json';
-import { daysAgoDate } from '../helpers/dates';
+import { daysAgoDate, daysAgoStamp } from '../helpers/dates';
 import { pickProject } from '../helpers/filter-bar';
 import { homeOffer, homeOnly, proOffer, proSuggested } from '../helpers/offers';
 import { NO_MACHINE_TEXT } from '../../client/src/lib/dashboards';
@@ -577,6 +577,7 @@ describe('OrchestrateSheet', () => {
           source="github"
           items={[]}
           spawnMaxPermission="acceptEdits"
+          now={Date.now()}
           onClose={onClose}
           refresh={refresh}
           {...props}
@@ -1177,6 +1178,103 @@ describe('OrchestrateSheet', () => {
       base: 'main',
       ids: ['bug-2']
     });
+  });
+
+  // --- Items somebody is already working on -------------------------------
+  // The queue leaves them out, but the ticks still speak about them: `selected` covers every open row, so an item that is picked up and put down again while
+  // the sheet is open comes back exactly as the person left it, and their untick can never be lost into a whole-queue request.
+
+  /** `item` with a session's stamp on it, as the board's next poll would hand it over. */
+  const stamped = (item: BacklogItem): BacklogItem => ({ ...item, started: daysAgoStamp(0), phase: 'execute' });
+  const [BUG_1, TASK_1, TASK_2] = THREE;
+  /** From step 1 to a posted request; answers its body. */
+  async function launch(calls: { url: string; body: unknown }[]): Promise<StartOrchestrateRequest> {
+    await toModes();
+    await userEvent.click(screen.getByRole('button', { name: 'start' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    return calls[0].body as StartOrchestrateRequest;
+  }
+
+  it('offers no checkbox for an item in progress, and an untouched launch still sends no ids', async () => {
+    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
+    await renderSheet({ items: [BUG_1, stamped(TASK_1)] });
+    expect(boxFor('bug-1')).toBeChecked();
+    expect(screen.queryByRole('checkbox', { name: 'select task-1' })).not.toBeInTheDocument();
+    expect('ids' in (await launch(calls))).toBe(false);
+  });
+
+  it('refuses next when every item is in progress', async () => {
+    await renderSheet({ items: THREE.map(stamped) });
+    expect(screen.getByRole('button', { name: 'next' })).toBeDisabled();
+    expect(screen.getByText('every open bug and task here is already being worked on.')).toBeInTheDocument();
+  });
+
+  it('refuses next once the only ticked item goes in progress, and starts nothing', async () => {
+    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
+    const { rerender } = await renderSheet({ items: THREE });
+    await userEvent.click(screen.getByRole('button', { name: 'select none' }));
+    await userEvent.click(boxFor('task-1'));
+    expect(screen.getByRole('button', { name: 'next' })).toBeEnabled();
+
+    rerender({ items: [BUG_1, stamped(TASK_1), TASK_2] });
+
+    expect(screen.getByRole('button', { name: 'next' })).toBeDisabled();
+    expect(screen.getByText('pick at least one item, or select all to drain the queue.')).toBeInTheDocument();
+    expect(calls).toHaveLength(0);
+  });
+
+  it('refuses start when the only ticked item goes in progress on step 3', async () => {
+    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
+    const { rerender } = await renderSheet({ items: THREE });
+    await userEvent.click(screen.getByRole('button', { name: 'select none' }));
+    await userEvent.click(boxFor('task-1'));
+    await toModes();
+
+    rerender({ items: [BUG_1, stamped(TASK_1), TASK_2] });
+
+    expect(screen.getByRole('button', { name: 'start' })).toBeDisabled();
+    expect(calls).toHaveLength(0);
+  });
+
+  it('sends the ids of the rest when an unticked item goes in progress, never the whole queue', async () => {
+    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
+    const { rerender } = await renderSheet({ items: [BUG_1, TASK_1] });
+    await userEvent.click(boxFor('task-1'));
+    rerender({ items: [BUG_1, stamped(TASK_1)] });
+    expect((await launch(calls)).ids).toEqual(['bug-1']);
+  });
+
+  it('brings a released item back the way the person left it: unticked, or ticked when nothing was touched', async () => {
+    const { rerender } = await renderSheet({ items: [BUG_1, TASK_1] });
+    rerender({ items: [BUG_1, stamped(TASK_1)] });
+    expect(screen.queryByRole('checkbox', { name: 'select task-1' })).not.toBeInTheDocument();
+    rerender({ items: [BUG_1, TASK_1] });
+    expect(boxFor('task-1')).toBeChecked();
+
+    await userEvent.click(boxFor('task-1'));
+    rerender({ items: [BUG_1, stamped(TASK_1)] });
+    rerender({ items: [BUG_1, TASK_1] });
+    expect(boxFor('task-1')).not.toBeChecked();
+  });
+
+  it('is the whole-queue request again after an untick and a re-tick, whatever is in progress', async () => {
+    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
+    const { rerender } = await renderSheet({ items: [BUG_1, TASK_1, stamped(TASK_2)] });
+    await userEvent.click(boxFor('task-1'));
+    await userEvent.click(boxFor('task-1'));
+    // The first untick wrote the whole queue out as a list. Had that list left the held row out, it would come back unticked here.
+    rerender({ items: THREE });
+    expect(boxFor('task-2')).toBeChecked();
+    rerender({ items: [BUG_1, TASK_1, stamped(TASK_2)] });
+    expect('ids' in (await launch(calls))).toBe(false);
+  });
+
+  it('is the whole-queue request again after select none and select all, whatever is in progress', async () => {
+    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
+    await renderSheet({ items: [BUG_1, TASK_1, stamped(TASK_2)] });
+    await userEvent.click(screen.getByRole('button', { name: 'select none' }));
+    await userEvent.click(screen.getByRole('button', { name: 'select all' }));
+    expect('ids' in (await launch(calls))).toBe(false);
   });
 
   /* The existing disclaimer promises the run may re-gate an item to a

@@ -1,4 +1,5 @@
 import {
+  ALL_IN_PROGRESS,
   arrangeOrder,
   branchOptions,
   buildStartRequest,
@@ -11,6 +12,7 @@ import {
   selectionRefusal,
   selectVisible,
   splitByPoints,
+  splitInProgress,
   toggleSelected,
   uncommittedFates,
   withinPoints,
@@ -18,7 +20,8 @@ import {
   type StartInputs
 } from '../../client/src/lib/orchestrate-draft';
 import { DEFAULT_REVIEW_CONFIG } from '../../shared/agent';
-import type { BacklogItem, Points } from '../../shared/types';
+import { CLAIM_STALE_MS } from '../../shared/types';
+import type { BacklogItem, ItemHolder, Points } from '../../shared/types';
 
 /**
  * #306 — the Orchestrate sheet's derivations, out of its render body and into `lib/orchestrate-draft.ts`. Node env on purpose: the point of the move is that
@@ -73,19 +76,72 @@ describe('orchestrateQueue', () => {
   });
 });
 
+describe('splitInProgress', () => {
+  const NOW = Date.parse('2026-12-27T12:00:00Z');
+  const stamp = (ageMs: number): string => new Date(NOW - ageMs).toISOString();
+  const split = (items: BacklogItem[]) => {
+    const { free, inProgress } = splitInProgress(orchestrateQueue(items), NOW);
+    return { free: free.map((r) => r.item.id), inProgress: inProgress.map((r) => r.item.id) };
+  };
+  /** A tracker item claimed two hours ago whose holder last beat `beatMs` ago: `started` is old on purpose, so only the heartbeat can make the claim live. */
+  const claimed = (id: string, beatMs: number, over: Partial<ItemHolder> = {}): BacklogItem =>
+    item({
+      id,
+      path: `gh:futin/alpha${id}`,
+      source: 'github',
+      started: stamp(2 * 60 * 60 * 1000),
+      phase: 'execute',
+      holder: { session: `session-${id}`, heartbeat: stamp(beatMs), ...over }
+    });
+
+  it('leaves out a files stamp and a live tracker claim, and keeps the item nobody holds', () => {
+    expect(
+      split([item({ id: 'task-1', path: '/t1' }), item({ id: 'task-2', path: '/t2', started: stamp(60_000), phase: 'groom' }), claimed('#3', 60_000)])
+    ).toEqual({ free: ['task-1'], inProgress: ['task-2', '#3'] });
+  });
+
+  it('offers a hand claim again once it is stale, and never one a run or the board still holds', () => {
+    expect(
+      split([
+        claimed('#1', CLAIM_STALE_MS),
+        claimed('#2', CLAIM_STALE_MS, { run: 'run-1' }),
+        claimed('#3', CLAIM_STALE_MS, { dispatched: true }),
+        claimed('#4', CLAIM_STALE_MS - 1)
+      ])
+    ).toEqual({ free: ['#1'], inProgress: ['#2', '#3', '#4'] });
+  });
+
+  it('keeps the queue order on both sides, and answers an empty queue with two empty lists', () => {
+    expect(
+      split([item({ id: 'a', path: '/a' }), item({ id: 'b', path: '/b', started: stamp(0) }), item({ id: 'c', path: '/c' }), item({ id: 'd', path: '/d', started: stamp(0) })])
+    ).toEqual({ free: ['a', 'c'], inProgress: ['b', 'd'] });
+    expect(split([])).toEqual({ free: [], inProgress: [] });
+  });
+});
+
 describe('resolveSelection', () => {
   it('reads null as the whole queue, not narrowed', () => {
-    const s = resolveSelection(['a', 'b', 'c'], null);
+    const s = resolveSelection(['a', 'b', 'c'], null, []);
     expect(s.selectedIds).toEqual(['a', 'b', 'c']);
     expect(s.narrowed).toBe(false);
   });
 
   it('does not call a full explicit set narrowed — the strict-subset rule', () => {
-    expect(resolveSelection(['a', 'b', 'c'], new Set(['a', 'b', 'c'])).narrowed).toBe(false);
+    expect(resolveSelection(['a', 'b', 'c'], new Set(['a', 'b', 'c']), []).narrowed).toBe(false);
   });
 
   it('ignores an id that has left the queue', () => {
-    expect(resolveSelection(['a', 'b'], new Set(['a', 'gone'])).selectedIds).toEqual(['a']);
+    expect(resolveSelection(['a', 'b'], new Set(['a', 'gone']), []).selectedIds).toEqual(['a']);
+  });
+
+  // Without this, unticking an item that somebody then picks up would leave every visible row ticked: the request would lose its `ids`, become the whole
+  // queue, and take the unticked item back the moment it was released.
+  it('is narrowed by an unticked row that is in progress, though that row is not in the queue', () => {
+    expect(resolveSelection(['a'], null, ['b']).narrowed).toBe(false);
+    expect(resolveSelection(['a'], new Set(['a', 'b']), ['b']).narrowed).toBe(false);
+    const s = resolveSelection(['a'], new Set(['a']), ['b']);
+    expect(s.narrowed).toBe(true);
+    expect(s.selectedIds).toEqual(['a']);
   });
 });
 
@@ -129,13 +185,20 @@ describe('splitByPoints', () => {
 
 describe('hiddenText', () => {
   it('names each reason that hides something and leaves out a zero one', () => {
-    expect(hiddenText(2, 1, 5)).toBe('3 hidden: 2 above 5, 1 not scored');
-    expect(hiddenText(2, 0, 5)).toBe('2 hidden: 2 above 5');
-    expect(hiddenText(0, 1, 13)).toBe('1 hidden: 1 not scored');
+    expect(hiddenText(0, 2, 1, 5)).toBe('3 hidden: 2 above 5, 1 not scored');
+    expect(hiddenText(0, 2, 0, 5)).toBe('2 hidden: 2 above 5');
+    expect(hiddenText(0, 0, 1, 13)).toBe('1 hidden: 1 not scored');
+  });
+
+  it('counts the items in progress first, with or without a limit', () => {
+    expect(hiddenText(1, 0, 0, null)).toBe('1 hidden: 1 in progress');
+    expect(hiddenText(1, 2, 0, 5)).toBe('3 hidden: 1 in progress, 2 above 5');
+    expect(hiddenText(1, 2, 3, 5)).toBe('6 hidden: 1 in progress, 2 above 5, 3 not scored');
   });
 
   it('is null when nothing is hidden', () => {
-    expect(hiddenText(0, 0, 5)).toBeNull();
+    expect(hiddenText(0, 0, 0, 5)).toBeNull();
+    expect(hiddenText(0, 0, 0, null)).toBeNull();
   });
 });
 
@@ -161,19 +224,29 @@ describe('pointsSummary', () => {
 
 describe('selectionRefusal', () => {
   it('says nothing is under the limit when nothing is visible, an empty queue included', () => {
-    expect(selectionRefusal(6, 0, 0, 1)).toBe('nothing in this queue is scored 1 or below. Raise the limit, or pick any.');
-    expect(selectionRefusal(0, 0, 0, 5)).toBe('nothing in this queue is scored 5 or below. Raise the limit, or pick any.');
+    expect(selectionRefusal(6, 0, 0, 1, 0)).toBe('nothing in this queue is scored 1 or below. Raise the limit, or pick any.');
+    expect(selectionRefusal(0, 0, 0, 5, 0)).toBe('nothing in this queue is scored 5 or below. Raise the limit, or pick any.');
   });
 
   it('asks for one item when rows are visible and none is ticked', () => {
-    expect(selectionRefusal(6, 3, 0, 5)).toBe('pick at least one item.');
-    expect(selectionRefusal(6, 6, 0, null)).toBe('pick at least one item, or select all to drain the queue.');
+    expect(selectionRefusal(6, 3, 0, 5, 0)).toBe('pick at least one item.');
+    expect(selectionRefusal(6, 6, 0, null, 0)).toBe('pick at least one item, or select all to drain the queue.');
   });
 
   it('refuses nothing for a ticked row, or for an empty queue without a limit', () => {
-    expect(selectionRefusal(6, 3, 2, 5)).toBeNull();
-    expect(selectionRefusal(6, 6, 6, null)).toBeNull();
-    expect(selectionRefusal(0, 0, 0, null)).toBeNull();
+    expect(selectionRefusal(6, 3, 2, 5, 0)).toBeNull();
+    expect(selectionRefusal(6, 6, 6, null, 0)).toBeNull();
+    expect(selectionRefusal(0, 0, 0, null, 0)).toBeNull();
+  });
+
+  it('says everything is being worked on when that is why the queue is empty, limit or not', () => {
+    expect(ALL_IN_PROGRESS).toBe('every open bug and task here is already being worked on.');
+    expect(selectionRefusal(0, 0, 0, null, 2)).toBe(ALL_IN_PROGRESS);
+    expect(selectionRefusal(0, 0, 0, 5, 2)).toBe(ALL_IN_PROGRESS);
+  });
+
+  it('keeps the plain refusal while something is still free', () => {
+    expect(selectionRefusal(2, 2, 0, null, 1)).toBe('pick at least one item, or select all to drain the queue.');
   });
 });
 
