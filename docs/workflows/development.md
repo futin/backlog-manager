@@ -127,8 +127,10 @@ flag only ever affects the host.
 
 Suites run on jest's worker pool (one worker per core, less one), on a pinned timezone, with `BM_WATCHDOG=off` defaulted for every suite (`test/helpers/env.ts`,
 wired through `setupFiles`). That default is not tidiness: any suite that builds `AppModule` arms the watchdog's bootstrap scan, which reads the developer's
-real orchestrator state directory unless the suite overrode `BM_ORCH_HOME` — and with `BM_AGENTS` genuinely on in that shell, a crashed run sitting there would
-have `pnpm test` start a real agent session against the developer's own repo. A `setupFilesAfterEnv` entry, `test/helpers/jira-links-env.ts`, likewise points
+real orchestrator state directory wherever `BM_ORCH_HOME` is unset — and with `BM_AGENTS` genuinely on in that shell, a crashed run sitting there would
+have `pnpm test` start a real agent session against the developer's own repo. The same file gives every `BM_*_FILE` and `BM_*_HOME` the server reads a temp path,
+`BM_ORCH_HOME` included, so no suite reads or writes the real `~/.backlog-manager` (`test/guards/env-isolation.test.ts`).
+A `setupFilesAfterEnv` entry, `test/helpers/jira-links-env.ts`, likewise points
 `BM_JIRA_LINKS_FILE` (and `BM_JIRA_MENTIONS_FILE` beside it) at a fresh per-case temp path before every test: the link store is Mongo now and the file is only
 its first-boot import source, but the import reads it and renames it once imported, so a path shared by the whole process would hand the first case's file to
 whichever case imports next; a suite that sets the variable in its own `beforeEach` still wins. A second entry, `test/helpers/act-guard.ts`, fails any test that

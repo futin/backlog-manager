@@ -85,26 +85,6 @@ export const STAGE_TONE: Record<RunStage, StageTone> = {
 };
 
 /**
- * One glyph per tone, so colour is never the only carrier of state — the
- * same rule the board already follows for the live bar (the words beside it
- * always say what the colour says). Monochrome text glyphs rather than emoji:
- * they inherit the chip's own colour and font metrics, where an emoji would
- * bring its own palette and blow the chip's 9.5px line box open.
- */
-const TONE_GLYPH: Record<StageTone, string> = {
-  active: '●', // ● — filled: something is happening
-  done: '✓', // ✓
-  bad: '✕', // ✕
-  warn: '⚠', // ⚠
-  idle: '○', // ○ — hollow: the same dot, not yet filled in
-  muted: '–' // – — an en dash: nothing happened here
-};
-
-export function stageGlyph(stage: RunStage): string {
-  return TONE_GLYPH[STAGE_TONE[stage]];
-}
-
-/**
  * The chip's class list. `active` returns the bare base class rather than a
  * `-active` modifier, and `warn`/`bad` keep the exact names they already had:
  * both the card suite and the strip suite assert on those literal strings
@@ -133,7 +113,7 @@ export function stagePillTone(stage: RunStage): PillTone {
  * purpose, and must never share one map ----
  *
  * `RUN_STATUS_GLYPH`/`RUN_STATUS_CLASS` below look like they could just be
- * `stageGlyph`/`stageChipClass` again, and that similarity is exactly the
+ * `STAGE_TONE`/`stageChipClass` again, and that similarity is exactly the
  * trap: they answer a different question about a different value. Every
  * export above this comment keys on `RunStage` — the fifteen-member,
  * per-ITEM pipeline union (`pending`, `reviewing`, `merged`, ...). These two
@@ -142,7 +122,7 @@ export function stagePillTone(stage: RunStage): PillTone {
  * spelling (`failed`) with `RunStage` and means something different even
  * there: an item's `failed` is one queue entry that could not be fixed, a
  * run's `failed` is the whole orchestrator process dying. Calling
- * `stageGlyph(run.status)` would not compile without a cast, and with one it
+ * `stageChipClass(run.status)` would not compile without a cast, and with one it
  * would silently read `undefined` out of `STAGE_TONE` for `running`, `done`
  * and `aborted` — none of which are `RunStage` members at all.
  *

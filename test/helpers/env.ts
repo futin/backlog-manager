@@ -24,6 +24,10 @@ import { MONGO_CONNECT_OPTIONS } from '../../server/src/database/mongo-url.util'
  * this feature landed nothing in the server ever acted on what it found
  * there.
  *
+ * `BM_ORCH_HOME` has a temp default of its own further down now, so a suite
+ * has to delete or repoint it to reach the real directory. The switch stays
+ * as the second guard: it holds whatever path the sweeper would read.
+ *
  * Two things go wrong without this file, and the second is much worse than
  * the first:
  *
@@ -168,12 +172,21 @@ process.env.BM_JIRA_MENTIONS_FILE = join(mkdtempSync(join(tmpdir(), 'bm-jira-men
  * `/api/ticks/config`), so a suite that posts to one without an override would overwrite the developer's real `~/.backlog-manager/settings/…`; and
  * `BM_TICK_HOME`, the per-project tick state the server only reads, which `GET /api/ticks` would otherwise answer from the developer's real machine. A path
  * under a fresh temp directory that does not exist yet reads as that store's empty state. `=`, not `||=`, as above: an exported path is exactly the real one.
- * `test/guards/env-isolation.test.ts` pins this list against the variables `server/src` reads.
  */
 process.env.BM_REVIEW_FILE = join(mkdtempSync(join(tmpdir(), 'bm-review-')), 'review.json');
 process.env.BM_HEADLESS_FILE = join(mkdtempSync(join(tmpdir(), 'bm-headless-')), 'headless.json');
 process.env.BM_TICK_FILE = join(mkdtempSync(join(tmpdir(), 'bm-tick-file-')), 'tick.json');
 process.env.BM_TICK_HOME = join(mkdtempSync(join(tmpdir(), 'bm-tick-home-')), 'tick');
+
+/**
+ * `BM_REGISTRY_FILE`, `BM_ORCH_HOME`, `BM_PR_RESOLVE_HOME` — what the skills write and the server only reads: the project list, the run files and the PR
+ * resolve outcomes. Nothing is damaged when a suite reads the developer's own, but its answer then depends on which projects and runs that machine happens to
+ * have. A path under a fresh temp directory that does not exist yet reads as no projects, no runs and no outcomes. `=`, not `||=`, as above.
+ * `test/guards/env-isolation.test.ts` requires a line in this file for every `BM_*_FILE` and `BM_*_HOME` that `server/src` names.
+ */
+process.env.BM_REGISTRY_FILE = join(mkdtempSync(join(tmpdir(), 'bm-registry-')), 'registry.json');
+process.env.BM_ORCH_HOME = join(mkdtempSync(join(tmpdir(), 'bm-orch-')), 'orchestrator');
+process.env.BM_PR_RESOLVE_HOME = join(mkdtempSync(join(tmpdir(), 'bm-pr-resolve-')), 'pr-resolve');
 
 /**
  * `BM_MONGO_URL` — this suite file's own database on the run's memory replica set (`global-setup.ts` starts it and exports its base). `=`, not `||=`, for the

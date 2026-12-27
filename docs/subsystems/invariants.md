@@ -3113,8 +3113,9 @@ nothing from `shared/` — pinned by `test/guards/headless-twin.test.ts`.
 Two switches guard the watchdog, and they answer different questions. `WatchdogConfig.enabled` (the setting's own field, read fresh on every tick) is the
 _user's_ switch: a disabled watchdog still arms, ticks and reports the crashed run it would have resumed — it only withholds the spawn, which is what keeps the
 strip's "off — resume by hand" clause an honest fact rather than a guess produced by nothing watching at all. `BM_WATCHDOG=off` is the _operator's_ switch: no
-timer, no reads, no spawn, full stop. It exists for one concrete, verified reason — the sweeper's boot-time scan reads `orchHome()`, which for any jest suite
-that leaves `BM_ORCH_HOME` unset resolves to the developer's _real_ orchestrator directory. This was not a hypothetical: while implementing the sweeper, a read
+timer, no reads, no spawn, full stop. It exists for one concrete, verified reason — the sweeper's boot-time scan reads `orchHome()`, which for a jest suite
+with `BM_ORCH_HOME` unset (`test/helpers/env.ts` gives it a temp default since #941) resolves to the developer's _real_ orchestrator directory.
+This was not a hypothetical: while implementing the sweeper, a read
 of that real directory (read-only, no writes) turned up a live, currently-heartbeating run — `run-20260904-210004`, heartbeat 28 seconds old at the time, which
 was the very run executing this feature's own implementation plan. Had `test/helpers/env.ts` not defaulted `BM_WATCHDOG=off` for every suite first, any test
 that builds `AppModule` with `BM_AGENTS` on would have armed a live sweeper against that directory for the length of every `pnpm test` run — not a stubbed
