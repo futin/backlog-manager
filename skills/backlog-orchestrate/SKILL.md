@@ -441,7 +441,7 @@ and then record it. The Write tool rather than a shell line for §4's reason: a 
 a question is prose.
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" attention <id> --kind needs-answers --detail "asked, no channel — skipped" --questions-json "<dir>/questions/<id>.json"
+node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" attention <id> --kind needs-answers --detail "<the decision that is open, your words>" --questions-json "<dir>/questions/<id>.json"
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" stage <id> needs-answers
 ```
 
@@ -449,8 +449,12 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" st
 flag and validate it, then ignore its content. Both lines: the `attention` entry is what the run drawer surfaces to the user, the `stage` is what stops this
 item being treated as still in flight. Then continue with the next item; a `needs-answers` item is not a failed run.
 
+`--detail` is the reason a person reads, on the board and on the issue, while the item waits for them — so it names what has to be decided, never that nobody
+answered.
+
 Tracker: every `attention` call also comments on the issue, so `--detail` is published text — your own words, never a quote (`references/tracker.md` §3,
-_`attention` becomes a comment_).
+_`attention` becomes a comment_). `stage <id> needs-answers` and `stage <id> parked` also claim an issue this run has not claimed yet, so either can print
+`"stage":"skipped"` like `preflight` does (_A stop claims too_, same section).
 
 **Not answered, `questionMode: decide`** → decide everything a follow-up commit can undo, park only for the five stop reasons in `references/questions.md`,
 and record what you decided. When a question goes unanswered under `decide`, read

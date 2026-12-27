@@ -4393,18 +4393,32 @@ function cmdStage(argv, out = console.log) {
      and same won/held/throw handling as `preflight`; a move from `parked` to
      another release stage holds nothing, so claims nothing. */
   const leavingParked = seenItem.stage === 'parked' && !CLAIM_RELEASE_STAGES.has(stage);
-  if (tracker && ((stage === 'preflight' && seenItem.stage !== stage) || leavingParked)) {
-    const claimed = trackerClaim(seen, seenItem);
-    if (!claimed.won) {
+  /* **A stop for a person claims too**, when this run never claimed the item: a parked leftover or an unanswered question is staged straight from
+     `pending`. The hold every later run, tick and execute reads is derived from the claim comment, so a stop that leaves none holds nothing, and the next
+     run stops on the same decision again. `claim` absent is the whole condition — a claimed item's stop is already on its comment — and an item whose
+     claim was refused at `preflight` and is then parked gets its one retry here. */
+  const stopping = stage === 'parked' || stage === 'needs-answers';
+  if (tracker && ((stage === 'preflight' && seenItem.stage !== stage) || leavingParked || (stopping && seenItem.claim === undefined))) {
+    let claimed = null;
+    try {
+      claimed = trackerClaim(seen, seenItem);
+    } catch (e) {
+      /* A stop must never fail because the tracker does: an item left `pending` would be dispatched next, on the very question the driver stopped for. So
+         the stage is written as asked and the line says what is missing. Any other stage lets this through to exit `9`, because it is about to spend work on
+         an item it does not know it holds. */
+      if (!stopping || !(e instanceof OrchestrateError)) throw e;
+      console.error(`${itemId} is staged '${stage}' without a claim, so nothing on the issue holds it for later runs: ${e.message}`);
+    }
+    if (claimed !== null && !claimed.won) {
       /* Another run holds it. The item is SKIPPED and the loop moves on, exit
          `0` — a refusal here is information about the world, not a failure of
          this call. This is the one place a `stage` command writes a stage
          other than the one it was given, and it says so in the note. An item
-         leaving `parked` already has a worktree and a branch, which this
-         leaves in place and names, so whoever reads the skip knows what is
-         still on disk. */
+         leaving `parked`, or being stopped, can already have a worktree and a
+         branch, which this leaves in place and names, so whoever reads the
+         skip knows what is still on disk. */
       const kept = [seenItem.worktree ?? worktree, seenItem.branch ?? branch].filter((v) => typeof v === 'string' && v !== '');
-      const note = leavingParked && kept.length > 0 ? `${claimed.note}; left in place: ${kept.join(', ')}` : claimed.note;
+      const note = (leavingParked || stopping) && kept.length > 0 ? `${claimed.note}; left in place: ${kept.join(', ')}` : claimed.note;
       const skipped = mutateRun(dir, (current) => {
         applyQueueItemFields(findQueueItem(current, itemId), { stage: 'skipped', note });
         current.updatedAt = nowISO();
@@ -4415,12 +4429,13 @@ function cmdStage(argv, out = console.log) {
       out(JSON.stringify({ id: itemId, stage: 'skipped', note }));
       return 0;
     }
-    newClaim = { commentId: claimed.commentId };
+    if (claimed !== null) newClaim = { commentId: claimed.commentId };
     /* #267: what the new claim's seed already carries of this item's spend. The server seeds a claim from the newest claim's counters, which on leaving
        `parked` are the ones the park's release wrote — this item's `usage` as it stood then — so the release that ends this claim must bill only what
        comes after. Recorded on every claim this command takes, so a second park and re-claim moves it forward rather than keeping the first. Only
-       here and never in `cmdClaim`: a resumed driver's re-claim takes over a claim that was never released, whose seed has billed none of it. */
-    if (seenItem.usage !== undefined && seenItem.usage.length > 0) newClaimBilled = usageTotals(seenItem.usage);
+       here and never in `cmdClaim`: a resumed driver's re-claim takes over a claim that was never released, whose seed has billed none of it. Nor for a
+       claim that was not taken, or for the first claim a stop takes: that seed is another run's bill, so this item's spend is still unbilled in it. */
+    if (claimed !== null && !(stopping && seenItem.claim === undefined) && seenItem.usage !== undefined && seenItem.usage.length > 0) newClaimBilled = usageTotals(seenItem.usage);
   }
 
   /* **`merged` closes the issue, and it happens BEFORE the stage is written.**

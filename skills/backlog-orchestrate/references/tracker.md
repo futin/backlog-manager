@@ -19,8 +19,8 @@ What differs is gathered here, and each item names the section it belongs to. A 
 - **Ids are bare issue numbers inside a run: `31`, never `#31`.** Every `<id>` placeholder in `SKILL.md` is that number, in every command and in the dispatch
   prompt. `#` opens a comment in a shell, and a `#31` substituted into one of these fenced blocks would swallow the rest of the line.
 - **The stack must be up.** Exit `8` from any command means it is not; start it and retry the same call. There is no offline mode on purpose.
-- **The driver holds the item's claim, not the execute session** (§3, §9). The run claims the issue at `stage <n> preflight`, before the worktree exists, and
-  releases it at the item's terminal stage — or at `finish`, which releases everything the run still holds (a `needs-answers` item's claim, say) on every
+- **The driver holds the item's claim, not the execute session** (§3, §9). The run claims the issue at `stage <n> preflight`, before the worktree exists —
+  or at the stop, for an item it stops before that (§3, _A stop claims too_) — and releases it at the item's terminal stage, or at `finish`, which releases everything the run still holds (a `needs-answers` item's claim, say) on every
   status but `paused`, `abort` included (§10). A `parked` item carried forward by hand (`stage <n> inspecting` and on) claims again on that first
   `stage` out of `parked`, because the park released it (#250); a refusal there skips it, leaving its worktree and branch in place. The dispatched session
   never runs `start`, `stop`, `move` or `heartbeat` on the item — its SKILL.md says so.
@@ -108,6 +108,18 @@ Three outcomes, and the tool prints which:
 - **exit `9`** — the claim was refused for some other reason (no token, a 502 from GitHub). Nothing was written and the run cannot know whether it holds the
   item, so it must not proceed: `attention <n> --kind parked --detail "the claim for this item was refused — <what the API refused, your
   words>"`, `stage <n> parked`, and continue with the next item.
+
+## §3 Pre-flight, per item — A stop claims too
+
+**`stage <n> parked` and `stage <n> needs-answers` claim the issue first when this run never did**, because the claim comment is the only record of the stop that
+outlives the run: the board's band, the next run's gate and a tick's pick are all read off it. Without one the stop leaves nothing to hold, and the next run
+takes the item again and stops on the same decision. The claim is `preflight`'s own, and two of its outcomes read the same here:
+
+- **`"stage":"skipped"`**, exit `0` — somebody else holds the issue, so it is theirs and not this run's to stop. Move to the next item.
+- **A claim refused for any other reason does not stop the stop.** The stage is written as asked, exit `0`, with one stderr line saying the issue carries no hold.
+  Do not retry it: the item is out of this run either way, and `attention` has already told the person.
+
+An issue this run already claimed is not claimed again. A `parked` item's claim is released at once and a `needs-answers` one at `finish`; the hold outlives both.
 
 ## §3 Pre-flight, per item — Hunt for open questions: `attention` becomes a comment
 

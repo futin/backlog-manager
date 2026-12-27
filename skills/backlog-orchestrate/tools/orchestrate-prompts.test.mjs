@@ -2016,6 +2016,8 @@ const NOTE_PLACEHOLDERS = new Map([
   // them: the tool composes those from git's own output now, and its cases pin
   // the exact wording — including git's quoted refusal, merge-check 12.)
   ['<base>', "the run's own recorded base branch"],
+  // What a person has to decide before the item can go on, summarised by the driver — the question itself travels in `--questions-json`, a file.
+  ['<the decision that is open, your words>', 'the driver-s own summary of the open question'],
   // Composed by the tool in this repo, not by a model: `plan --json`'s own
   // fixed refusal strings.
   ["<the gate's own reason>", "the ungroomed gate's own fixed wording"],
@@ -2106,6 +2108,19 @@ test("every --detail and --note value is the driver's own words", () => {
   // A guard on the scan itself: a regex that quietly stopped matching would
   // make every assertion above vacuous.
   assert.ok(count >= 15, `only ${count} --detail/--note values found — the scan is no longer reaching them`);
+});
+
+// The `--detail` of a stop is what the board and the issue show a person as the reason the item waits. A fixed `asked, no channel — skipped` said how the
+// question was asked and nothing about what is open, so everybody had to open the run to learn what to decide.
+test('a needs-answers stop says which decision is open, in the driver-s own words', () => {
+  const canned = 'asked, no channel — skipped';
+  for (const file of filesUnder(SKILLS_ROOT).filter((f) => f.endsWith('.md'))) {
+    assert.ok(!fs.readFileSync(file, 'utf8').includes(canned), `${path.relative(SKILLS_ROOT, file)} still hands the driver "${canned}"`);
+  }
+  const text = fs.readFileSync(SKILL_MD, 'utf8');
+  assert.ok(text.includes('attention <id> --kind needs-answers --detail "<the decision that is open, your words>"'), 'the needs-answers command lost its placeholder');
+  // The detail is published on the issue, so asking for the decision must not turn into pasting the item's own sentence.
+  assert.ok(text.replace(/\s+/g, ' ').includes('`--detail` is published text — your own words, never a quote'), 'SKILL.md lost the rule against quoting');
 });
 
 // #244. The scan above checks the --detail values a file spells out; it cannot see a park instruction that spells out no value at all and
