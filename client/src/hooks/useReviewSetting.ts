@@ -26,7 +26,7 @@ export interface ReviewSettingState {
  * launch sheets, which seed their picker from it and must not have the seed move under a pick the person already made.
  *
  * `save` follows `TimeZoneContext`'s contract — `saveError` cleared before the await, the screen redrawn from the POST's answer (the config the server
- * wrote), and a refusal showing the server's value, which is what the error row says — with three additions the Settings card needs because it has six fields
+ * wrote), and a refusal showing the server's value, which is what the error row says — with three additions the Settings card needs because it has several fields
  * where the time zone has one, so a second edit can be made while the first save is still in flight (task-11 review, Minor 1; bug #508):
  *  - The edit is shown at once, from an optimistic copy (`pending`) set BEFORE anything waits. The card builds every next config from the `config` it was
  *    handed, so without this a second edit is built from the last server answer and its POST silently drops the first edit's change.

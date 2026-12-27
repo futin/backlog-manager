@@ -189,7 +189,8 @@ and a byte ratchet on the model-invocable total (4,911 B before #557, 2,398 B af
   them, once, refusing to overwrite.
 - - `skills/backlog-review/tools/review.mjs` — the review's tool, shared by `/backlog-review` and both gates through `references/procedure.md`. `scope` writes
   the manifest of reviewer groups to `--out`, folding neighbouring groups up to 10 files and 800 changed lines and then, past those limits when it must, down to
-  the config's `maxGroups` (`--previous` keeps an earlier round's groups for a fix loop, whatever the cap); `merge` reads the group reports, proves every
+  the config's `maxGroups`, and only then picking each group's model by `smallMaxLines` (`--previous` keeps an earlier round's groups for
+  a fix loop, whatever the cap); `merge` reads the group reports, proves every
   reviewed file appears under some report's `## Coverage`, resolves each finding's `anchor:` quote against `to`, computes the verdict (`approve`, `fix`, or
   `incomplete` when a file went unreviewed or nobody did the item checks of a change that has an item (#868); Minors, counted per kind `bug`, `test`, `docs`,
   `trivial`, never change it) and records the branch's review state, open Minors included, under `~/.backlog-manager/reviews/` (`$BM_REVIEW_HOME`), the one

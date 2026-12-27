@@ -21,7 +21,7 @@ export interface HeadlessSettingState {
 /**
  * The plugin allowlist on the API host (`~/.backlog-manager/settings/headless.json`, #625): one GET on mount, and the Settings card's save.
  *
- * Simpler than `useReviewSetting` on purpose. That hook keeps an optimistic copy and a queue because the reviewer card has six fields a person edits in quick
+ * Simpler than `useReviewSetting` on purpose. That hook keeps an optimistic copy and a queue because the reviewer card has several fields a person edits in quick
  * succession (bug #508); this card has a switch, a remove per chip and one add field, so it disables them while a save is out instead — one POST at a time by
  * construction, and the screen always shows the server's answer. A refusal leaves the last answer on screen and says so in `saveError`. A successful save
  * also clears an `unreadable` source, since the server only writes over a file it could read.

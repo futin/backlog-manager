@@ -58,7 +58,8 @@ The first line is the pair every reviewer diffs, the mode and the resolved revie
 
 `scope` decides how many groups there are; never join, split or drop one here. It folds neighbouring groups while the result stays within 10 files and 800
 changed lines, then, when the config sets `maxGroups` (`--review-max-groups`), joins the smallest neighbours until that many are left. The cap wins over both
-limits: a group past them is expected, and every reviewed file is still in exactly one group.
+limits: a group past them is expected, and every reviewed file is still in exactly one group. In `split` mode the model is picked after the joining, so small
+neighbours that together pass `smallMaxLines` go to the big pair, with or without a cap.
 
 ## 2. Dispatch every group in one message
 

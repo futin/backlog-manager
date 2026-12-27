@@ -7,8 +7,9 @@ import { Segmented } from './Segmented';
 import { Select } from './Select';
 import { SettingsRow } from './SettingsRow';
 
-const LIMIT_HINT = 'Groups with at most this many changed lines use the small pair. The first group always uses the big pair.';
-const MAX_GROUPS_HINT = 'Max reviewers is how many one review may run: with fewer, each reads more files. Empty means no limit.';
+const LIMIT_HINT =
+  'Groups with at most this many changed lines use the small pair. Small neighbours are joined first, and the first group always uses the big pair.';
+const MAX_GROUPS_HINT = 'Max reviewers is how many group reviewers one review may run: with fewer, each reads more files. Empty means no limit.';
 
 type PairName = 'same' | 'big' | 'small';
 

@@ -75,7 +75,16 @@ describe('ReviewerGroup', () => {
     expect(small.value).toBe('sonnet');
     expect(small.selectedOptions[0]).toHaveTextContent('Sonnet');
     expect(screen.getByRole('spinbutton', { name: 'Small group limit' })).toHaveValue(300);
-    expect(screen.getByText('Groups with at most this many changed lines use the small pair. The first group always uses the big pair.')).toBeInTheDocument();
+    // Both hints name what a person would otherwise find out from the bill: joining groups first puts many past the small limit, and the cap is on group
+    // reviewers, not on the finding checkers a review dispatches after them.
+    expect(
+      screen.getByText(
+        'Groups with at most this many changed lines use the small pair. Small neighbours are joined first, and the first group always uses the big pair.'
+      )
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Max reviewers is how many group reviewers one review may run: with fewer, each reads more files. Empty means no limit.')
+    ).toBeInTheDocument();
     for (const name of ['Big groups — model', 'Big groups — effort', 'Small groups — effort']) {
       expect(screen.getByRole('combobox', { name })).toBeInTheDocument();
     }
