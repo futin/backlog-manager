@@ -679,6 +679,98 @@ test('in-review, unvetted and plan-review together read in that order', async (t
   assert.deepEqual(rows.find((r) => r.id === '4').reasons, [UNVETTED_REASON, PLAN_REVIEW_REASON]);
 });
 
+// --- the hold: an item a run stopped for a person ----------------------------
+//
+// The server derives `hold` from the item's own claim comment and leaves it on the row until a person clears it. The plan is still groomed, so to `gateItem`
+// the item reads ready, and a second run would spend itself on the same open decision. `unvettedGate`'s twin, with one difference: it speaks only for a
+// GROOMED item. An ungroomed one is refused already, and grooming it is one of the ways to answer what it stopped on, so the sentence would send a person to
+// the wrong place.
+
+const HOLD_REASON = 'a run stopped this item for a person — clear the hold first';
+const HELD = { groomed: true, hold: { kind: 'parked', at: '2026-12-20T09:05:00.000Z', commentId: 100, run: 'run-20261220-090000' } };
+
+test('plan on a tracker project gates a held issue, and leaves its free sibling ready', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const items = [apiItem(project, 3, HELD), apiItem(project, 4, { groomed: true })];
+  const bodies = { 3: GROOMED_TASK_BODY, 4: GROOMED_TASK_BODY };
+
+  const { out } = await withApi(gateRoutes(items, bodies), (port) => runApi(project, home, port, 'plan', '--project', project, '--json'));
+
+  assert.equal(out.status, 0, out.stderr);
+  const rows = JSON.parse(out.stdout);
+  assert.deepEqual(
+    rows.filter((r) => r.gate === 'ready').map((r) => r.id),
+    ['4'],
+  );
+  const gated = rows.find((r) => r.id === '3');
+  assert.equal(gated.gate, 'ungroomed');
+  assert.deepEqual(gated.reasons, [HOLD_REASON]);
+  assert.deepEqual(gated.questions, []);
+});
+
+test('--ids naming a held issue gates it rather than dropping it', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const items = [apiItem(project, 3, HELD), apiItem(project, 4, { groomed: true })];
+  const bodies = { 3: GROOMED_TASK_BODY, 4: GROOMED_TASK_BODY };
+
+  const { out } = await withApi(gateRoutes(items, bodies), (port) => runApi(project, home, port, 'plan', '--project', project, '--ids', '3', '--json'));
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(
+    JSON.parse(out.stdout).map((r) => [r.id, r.gate, r.reasons[0]]),
+    [['3', 'ungroomed', HOLD_REASON]],
+  );
+});
+
+test('a hold reads after in-review and before unvetted and plan-review', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const items = [apiItem(project, 3, { ...HELD, inReview: true }), apiItem(project, 4, { ...HELD, unvetted: true, planReview: true })];
+  const bodies = { 3: GROOMED_TASK_BODY, 4: GROOMED_TASK_BODY };
+
+  const { out } = await withApi(gateRoutes(items, bodies), (port) => runApi(project, home, port, 'plan', '--project', project, '--json'));
+
+  assert.equal(out.status, 0, out.stderr);
+  const rows = JSON.parse(out.stdout);
+  assert.deepEqual(rows.find((r) => r.id === '3').reasons, [IN_REVIEW_REASON, HOLD_REASON]);
+  assert.deepEqual(rows.find((r) => r.id === '4').reasons, [HOLD_REASON, UNVETTED_REASON, PLAN_REVIEW_REASON]);
+});
+
+test('a held issue that is not groomed keeps the ordinary reasons and never the hold', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const items = [apiItem(project, 3, { ...HELD, groomed: false }), apiItem(project, 4, { groomed: false })];
+  const bodies = { 3: UNGROOMED_TASK_BODY, 4: UNGROOMED_TASK_BODY };
+
+  const { out } = await withApi(gateRoutes(items, bodies), (port) => runApi(project, home, port, 'plan', '--project', project, '--json'));
+
+  assert.equal(out.status, 0, out.stderr);
+  const [held, free] = JSON.parse(out.stdout);
+  assert.equal(held.gate, 'ungroomed');
+  assert.ok(held.reasons.length > 0);
+  assert.deepEqual(held.reasons, free.reasons);
+});
+
+// `init` writes membership, not verdicts: a gated item enters the run `pending` and the driver stages it `ungroomed` at its own pre-flight, off the same
+// `plan --json` verdict the cases above pin. What must hold is that a held item is treated exactly as an in-review one, and that a groomed item gated by the
+// hold can be staged `ungroomed` with the gate's reason.
+test('init queues a held issue as it queues an in-review one, and the driver stages it ungroomed with the reason', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const items = [apiItem(project, 3, HELD), apiItem(project, 4, { groomed: true, inReview: true })];
+  const bodies = { 3: GROOMED_TASK_BODY, 4: GROOMED_TASK_BODY };
+
+  const { out } = await withApi(gateRoutes(items, bodies), async (port) => {
+    const started = await runApi(project, home, port, 'init', '--project', project);
+    assert.equal(started.status, 0, started.stderr);
+    const [held, inReview] = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue;
+    assert.deepEqual([held.id, held.stage], ['3', 'pending']);
+    assert.equal(inReview.stage, held.stage);
+    return runApi(project, home, port, 'stage', '3', 'ungroomed', '--note', HOLD_REASON);
+  });
+
+  assert.equal(out.status, 0, out.stderr);
+  const [held] = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue;
+  assert.deepEqual([held.stage, held.note], ['ungroomed', HOLD_REASON]);
+});
+
 // --- G-2a … G-2e: the cache a tracker queue is built from (bug-41) ----------
 //
 // `GET /api/items` is served from the poller's cache for a tracker project,

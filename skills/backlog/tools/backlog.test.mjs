@@ -3639,6 +3639,21 @@ test('backlog-execute reads the tracker refusal the same two ways backlog-groom 
   }
 })
 
+test('backlog-execute refuses a held item, names both ways to clear it, and lets a --fix-rounds trigger through', () => {
+  // The mark is the only thing that says a run stopped here for a person: the plan reads groomed and the issue is unclaimed.
+  const section = executeSection('## The refusal gate')
+  const RULES = [
+    ['"hold":', 'the field in `show --json` the refusal reads'],
+    ['a run stopped this item for a person — clear the hold first', 'the shared sentence'],
+    ['`Clear hold`', "the board's way out"],
+    ['`backlog.mjs unhold <id>`', "the terminal's way out"],
+    ['`--fix-rounds`', 'the one trigger that may work on a held item'],
+  ]
+  for (const [needle, rule] of RULES) {
+    assert.ok(section.includes(needle), `backlog-execute/SKILL.md lost the rule: ${rule} (${needle})`)
+  }
+})
+
 // --- execute's `pr` finish mode: which tree it commits in, and what it removes --
 //
 // `pr` mode is the first time `backlog-execute` runs `git add -A` and pushes, and both are safe only because of the tree they run in: one that holds this

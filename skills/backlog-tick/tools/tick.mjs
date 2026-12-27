@@ -807,9 +807,10 @@ function filesExecuteCandidate({ root }, base, state, maxPoints) {
 }
 
 // Tracker: the API's own rows for this project. The body is fetched only for an issue that passed every other check, and one whose body cannot be read is
-// passed over this tick — its failure record cannot be checked against it. Three API marks take an issue out besides an ungroomed body: `planReview` (a plan
-// nobody has approved), `inReview` (a PR already open) and `unvetted` (#341 — filed from outside the repo and not yet pinned by a trusted groom, so its plan is
-// a stranger's text; the server's `UNVETTED_REASON` gate says the same). An unvetted groomed bug is no groom candidate either (`groomed` is true), so a tick
+// passed over this tick — its failure record cannot be checked against it. Four API marks take an issue out besides an ungroomed body: `planReview` (a plan
+// nobody has approved), `inReview` (a PR already open), `unvetted` (#341 — filed from outside the repo and not yet pinned by a trusted groom, so its plan is
+// a stranger's text; the server's `UNVETTED_REASON` gate says the same), and `hold` (a run stopped it for a person, who has not cleared it — skipped before the
+// points counts, so it is never reported as held back by a limit). An unvetted groomed bug is no groom candidate either (`groomed` is true), so a tick
 // never vets one: that is a person's or a trusted session's groom.
 async function trackerExecuteCandidate({ root }, mine, state, maxPoints) {
   const items = mine
@@ -817,7 +818,7 @@ async function trackerExecuteCandidate({ root }, mine, state, maxPoints) {
     .map((it) => ({ ...it, runnerFix: it.runnerFix === true }));
   const held = { above: 0, unscored: 0 };
   for (const it of orderExecute(items)) {
-    if (it.groomed !== true || it.planReview === true || it.inReview === true || it.unvetted === true) continue;
+    if (it.groomed !== true || it.planReview === true || it.inReview === true || it.unvetted === true || it.hold !== undefined) continue;
     if (executeTaken(root, it.id)) continue;
     // A row with no `points` key (nobody scored it, or an older server) is not scored.
     const why = heldByPoints(pointsOf(it.points), maxPoints);

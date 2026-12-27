@@ -1355,6 +1355,16 @@ describe('holdBlock', () => {
   it('is null without a hold', () => {
     expect(holdBlock({ groomed: true })).toBeNull();
   });
+
+  it('is the same sentence the orchestrator gate carries by hand', () => {
+    const tool = readFileSync(join(__dirname, '..', '..', 'skills', 'backlog-orchestrate', 'tools', 'orchestrate.mjs'), 'utf8');
+    expect(tool).toContain(`const HOLD_REASON = '${HOLD_REASON}';`);
+  });
+
+  it('is the same sentence backlog-execute refuses with', () => {
+    const skill = readFileSync(join(__dirname, '..', '..', 'skills', 'backlog-execute', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ');
+    expect(skill).toContain(HOLD_REASON);
+  });
 });
 
 /*

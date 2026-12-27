@@ -2279,10 +2279,11 @@ function trackerById(mine) {
 //   * `hoisted` reads `item.runnerFix`, the label, where the files walk reads
 //     a frontmatter key.
 //
-// And two additions the files walk has no counterpart for: `item.inReview`, the
+// And three additions the files walk has no counterpart for: `item.inReview`, the
 // `in-review` label, gates the item through `inReviewGate` (execute `pr` mode),
-// and `item.unvetted`, an outsider-filed issue no trusted groom has pinned,
-// gates it through `unvettedGate` (#341).
+// `item.hold`, a stop a person has not cleared, gates it through `holdGate`, and
+// `item.unvetted`, an outsider-filed issue no trusted groom has pinned, gates it
+// through `unvettedGate` (#341).
 //
 // Ordering is bugs then tasks, oldest ISSUE NUMBER first — the same rule the
 // files walk applies to its own `<prefix>-<n>` numbers, and for the same
@@ -2384,11 +2385,12 @@ function trackerCandidates(projectRoot, { ids, drift = false, base = BASE_REF_DE
       title: item.title,
       points: pointsOrNull(item.points),
       hoisted: item.runnerFix === true,
-      // Four per-item marks, innermost applied first so each outer one puts its reason in front: plan-review, then unvetted (#341), then in-review, then
-      // in progress. The reasons therefore read in progress, in-review, unvetted, plan-review — the order the card's Run button checks them in.
+      // Five per-item marks, innermost applied first so each outer one puts its reason in front: plan-review, then unvetted (#341), then the hold, then
+      // in-review, then in progress. The reasons therefore read in progress, in-review, hold, unvetted, plan-review — the order the card's Run button checks
+      // them in.
       ...inProgressGate(
         progressBlock(item, now),
-        inReviewGate(item, unvettedGate(item, planReviewGate(item.planReview === true, gateItem(item.section, text, projectRoot))))
+        inReviewGate(item, holdGate(item, unvettedGate(item, planReviewGate(item.planReview === true, gateItem(item.section, text, projectRoot)))))
       ),
       planHash: planHash(planSection(text, item.section) ?? ''),
       // `plan`'s two extras. `bodyHash` (#887) says which body this verdict is about, for `stage <id> preflight --body-hash` (`recordGateDoneWhen`).
@@ -2500,12 +2502,27 @@ const UNVETTED_REASON = 'filed from outside the repo — groom it to vet the pla
 // machine's tools — so it reads ready to `gateItem` and must not reach dispatch. Shaped exactly like `planReviewGate` — `ungroomed`, the reason first,
 // `questions` emptied, membership untouched — so no new verdict reaches `RunStage`, and `--ids` naming one says why rather than silently running nothing.
 // It reads the item, not a flag, because only the tracker path can carry it: a files item is written into the repo by somebody with commit access, so the
-// files walk never calls it. The caller applies it OVER `planReviewGate` and UNDER `inReviewGate`, so an item with all three marks reads in-review, then
-// unvetted, then plan-review: an open PR is the strongest fact, and "a stranger wrote this" outranks "a person has not read it yet" because approving a
+// files walk never calls it. The caller applies it OVER `planReviewGate` and UNDER `holdGate` and `inReviewGate`, so an item with those marks reads in-review,
+// then the hold, then unvetted, then plan-review: an open PR is the strongest fact, and "a stranger wrote this" outranks "a person has not read it yet" because approving a
 // plan-review mark does not vet the body — only a trusted groom's `body` write, which pins it, does.
 function unvettedGate(item, verdict) {
   if (item.unvetted !== true) return verdict;
   return { ...verdict, gate: 'ungroomed', reasons: [UNVETTED_REASON, ...verdict.reasons], questions: [] };
+}
+
+// The hold's sentence — the fourth HAND-KEPT copy, of `HOLD_REASON` in `shared/agent.ts`, for the same reason as the three above: this file cannot import it.
+// The board's Run button, the server's plan/dispatch ladder, this gate and backlog-execute's own refusal all say it.
+const HOLD_REASON = 'a run stopped this item for a person — clear the hold first';
+
+// An item an earlier run stopped for a person (`parked`, `needs-answers`) carries `hold` on the API item until that person clears it. Its plan is still
+// groomed and nobody holds its claim, so it reads ready to `gateItem`, and a second run would spend itself on the decision the first one could not make.
+// Shaped like `unvettedGate` — `ungroomed`, the reason first, `questions` emptied, membership untouched — and, like it, tracker only: the hold is read off
+// the claim comment a files item does not have. It speaks only for an item the SERVER calls groomed, the condition `holdBlock` reads: an ungroomed one is
+// refused already, and grooming it is a way to answer what it stopped on. The caller applies it OVER `unvettedGate` and UNDER `inReviewGate`: an open PR is
+// what the work became after the stop, so it is the stronger fact, and a mark on the plan matters only once a person has said the item may run at all.
+function holdGate(item, verdict) {
+  if (item.hold === undefined || item.groomed !== true) return verdict;
+  return { ...verdict, gate: 'ungroomed', reasons: [HOLD_REASON, ...verdict.reasons], questions: [] };
 }
 
 // --- the claim, as this machine's state on a tracker item (task-47) ------

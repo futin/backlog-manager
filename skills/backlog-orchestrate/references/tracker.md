@@ -97,6 +97,9 @@ the cache could not show: a claim made since the last poll. A hand claim silent 
 session holds does not pass, however old, so a claim left behind by a run that has ended keeps its issue out of every run until a person clears it with
 `backlog.mjs start <n>`, then `backlog.mjs stop <n> --abandon`.
 
+It has also skipped an issue an earlier run stopped for a person (`a run stopped this item for a person — clear the hold first`, staged `ungroomed` too). Leave
+it: only a person clears a hold, with `Clear hold` in the item on the board or `backlog.mjs unhold <n>`, and a run never does either.
+
 Three outcomes, and the tool prints which:
 
 - **`{"id":"<n>","stage":"preflight"}`** — the run holds it. Carry on.

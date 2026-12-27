@@ -619,6 +619,26 @@ test('tracker: an unvetted groomed bug is never the execute pick, and a trusted 
   assert.equal(beside.id, '#13');
 });
 
+// An item a run stopped for a person stays out of every tick until that person clears the hold, whatever its plan says. The hold refuses an execute only: an
+// ungroomed item that carries one is still a groom candidate, because a new plan is one way to answer what the run stopped on.
+test('tracker: a held groomed bug is never the execute pick, and a held ungroomed one is still groomed', async (t) => {
+  const fx = project(t, { tracker: true });
+  const hold = { kind: 'needs-answers', at: '2026-12-20T09:05:00.000Z', commentId: 100, run: 'run-20261220-090000' };
+  const pick = (list) => withApi(trackerRoutes(fx, list), (port) => decide(fx, ['--dry-run'], { port }));
+
+  const beside = await pick([apiItem(fx, 12, { hold }), apiItem(fx, 13)]);
+  assert.equal(beside.verdict, 'execute');
+  assert.equal(beside.id, '#13');
+
+  const alone = await pick([apiItem(fx, 12, { hold })]);
+  assert.equal(alone.verdict, 'idle');
+  assert.equal(alone.reason, 'nothing to do: no ready bug or task; no ungroomed bug or refactor');
+
+  const raw = await pick([apiItem(fx, 12, { hold, groomed: false })]);
+  assert.equal(raw.verdict, 'groom');
+  assert.equal(raw.id, '#12');
+});
+
 test('tracker: a groom/<n> branch or .worktrees/groom-<n> tree skips the issue for groom', async (t) => {
   const fx = project(t, { tracker: true });
   const items = [apiItem(fx, 12, { groomed: false }), apiItem(fx, 13, { section: 'refactors', groomed: null })];

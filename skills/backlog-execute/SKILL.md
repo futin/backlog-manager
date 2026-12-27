@@ -225,6 +225,10 @@ whole execute session spent on it. The section check is what makes the gate tota
   `filed from outside the repo — groom it to vet the plan`. The issue was filed by someone outside the repo and its body is not yet pinned by a trusted groom,
   so its plan is a stranger's text; lifting it is a trusted groom's `body` write under its own claim, which pins the body — never this skill's, and never a
   removal of `plan-review`.
+- **Either, in a tracker project, in either finish mode:** refuse an item whose `show <id> --json` carries `"hold":`, with
+  `a run stopped this item for a person — clear the hold first` — an orchestrator run parked it or left it on open questions, and nobody has settled that yet.
+  Name both ways to clear it: `Clear hold` in the item on the board, or `backlog.mjs unhold <id>`. Clearing is the person's act, never this skill's. One
+  exception: a trigger carrying `--fix-rounds` goes on, because it was started to finish exactly such an item; it leaves the hold as it is.
 
 `## Cause` isn't part of this gate on its own — but `superpowers:systematic-debugging` re-confirms it live before any change is made anyway (see Dispatch
 below), so an unreliable cause doesn't slip through even though the gate itself doesn't inspect it.
