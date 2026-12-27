@@ -3418,6 +3418,12 @@ button.rail-count { cursor: pointer }
 .runs-count-done { font-size: 13px; font-weight: 500; color: var(--ink) }
 .runs-count-total { font-size: 13px; color: var(--ink3) }
 .runs-row-wall { flex: none; font-size: 12px; color: var(--ink3); font-variant-numeric: tabular-nums }
+/* What an ended run left parked (§8.4.1): a strip under the row's head, inside the row, in the parked block's own amber so the two
+   read as one thing. */
+.runs-row-parked {
+  margin-top: 5px; padding: 4px 8px; border-radius: 2px; font-size: 12px;
+  color: var(--amber-ink); background: color-mix(in srgb, var(--amber-solid) 8%, var(--strip)); font-variant-numeric: tabular-nums;
+}
 /* The Live card (spec §4.6) is a `.runs-row` wearing the `ui-stripe` edge, so it keeps the row's hairline, padding and hover. Three things differ. Its
    progress line sits 4 px under the meta line. The stripe and the selection marker both want `box-shadow`, and the selected row's inset 2 px ink rule
    (`.runs-row[aria-current]`, earlier) would otherwise replace the stripe: the card keeps the stripe and draws the selection as an ink outline inside it.
@@ -3695,6 +3701,31 @@ button.rail-count { cursor: pointer }
 .run-detail-sub {
   margin-left: auto;
   font-weight: 400;
+}
+
+/* The parked block (§8.4.1, body item 5): a card of its own on the run's sheet, because it is the one part of an ended run that still asks for something. The
+   amber is `.run-drawer-attn`'s stroke, and the tint stays on the head: twelve tinted rows would read as twelve alarms. */
+.parked-block { margin: 20px 0 0; border: 1px solid color-mix(in srgb, var(--amber-solid) 35%, var(--hairline)); border-radius: 12px; background: var(--strip); overflow: hidden }
+.parked-head { display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: color-mix(in srgb, var(--amber-solid) 8%, var(--strip)) }
+.parked-head-text { flex: 1 1 auto; min-width: 0 }
+.parked-title { font-size: 15px; font-weight: 500; color: var(--ink) }
+.parked-sub { font-size: 13px; color: var(--ink2); line-height: 1.45; font-variant-numeric: tabular-nums }
+.parked-error { margin: 0; padding: 8px 14px; font-size: 12px; line-height: 1.45; color: var(--red); border-top: 1px solid var(--hairline); overflow-wrap: anywhere }
+.parked-rows { list-style: none; margin: 0; padding: 0 }
+.parked-row { display: grid; grid-template-columns: minmax(40px, auto) minmax(0, 1fr) auto; column-gap: 12px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--hairline) }
+.parked-row-id { align-self: start; font-size: 13px; line-height: 1.45; color: var(--ink3); font-variant-numeric: tabular-nums }
+.parked-row-main { min-width: 0 }
+.parked-row-title { font-size: 13px; line-height: 1.45; color: var(--ink); overflow-wrap: anywhere }
+/* Three lines of what can be a page of a session's words; the title attribute holds the rest. */
+.parked-row-reason {
+  margin-top: 2px; font-size: 12px; line-height: 1.5; color: var(--ink2); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+}
+.parked-row-end { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; max-width: 180px; text-align: right; font-size: 12px; color: var(--ink3) }
+@media (max-width: 700px) {
+  .parked-head { flex-direction: column; align-items: stretch }
+  .parked-row { grid-template-columns: minmax(40px, auto) minmax(0, 1fr); row-gap: 6px }
+  .parked-row-end { grid-column: 2; justify-content: flex-start; max-width: none; text-align: left }
 }
 
 /* The one failure this pane can hit on its own (the tail fetch — the list

@@ -19,10 +19,11 @@ import type { GlyphName } from '../ui/Glyphs';
 import { Pill } from '../ui/Pill';
 import { SheetHead } from '../ui/Sheet';
 import { SubagentDisclosure } from '../ui/SubagentList';
+import { ResolveParkedBlock } from './ResolveParkedBlock';
 import { RowTime } from './RunRowTime';
 import { StageBars } from './StageBars';
 import { StageTrack } from './StageTrack';
-import type { OrchestratorArchiveRun, OrchestratorRun } from '../../../../shared/types';
+import type { OrchestratorArchiveRun, OrchestratorRun, ResolveParkedRequest, ResolveParkedRun } from '../../../../shared/types';
 import { useTimeZone } from '../../hooks/TimeZoneContext';
 
 /**
@@ -108,6 +109,7 @@ export function RunDetail({
   machine = null,
   invisibleElsewhere = false,
   agentsOn = false,
+  parked = null,
   gate,
   resuming,
   onChanged
@@ -140,6 +142,9 @@ export function RunDetail({
    *  disclosure: with agents off the subagents route answers 409, so the button could only ever open an error. Defaults to `false`, so a caller that
    *  forgets draws nothing rather than a disclosure that fails. */
   agentsOn?: boolean;
+  /** What this run left parked and the press that starts a session on it, or `null` when there is nothing to draw (`parkedFor`, lib/resolve-parked.ts). Decided
+   *  by the caller, which owns the one poll and draws the same entry's marker on the row. */
+  parked?: { run: ResolveParkedRun; onResolve: (req: ResolveParkedRequest) => Promise<void> } | null;
   /** task-17: the resume gate, from the same `resumeGate` call every host of
    *  `RunControls` has made — one host today (this sheet's head), and the
    *  prop stays so the component never reaches for a data source itself. */
@@ -525,6 +530,9 @@ export function RunDetail({
           </div>
         </>
       )}
+
+      {/* Body item 5, above the list it is about: the one thing on this sheet that still wants a person, once the run is over. */}
+      {parked !== null && <ResolveParkedBlock run={parked.run} gate={gate} onResolve={parked.onResolve} />}
 
       <div className="run-detail-heading">Items</div>
       <div className="run-drawer-queue" data-testid="run-detail-items">

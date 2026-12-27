@@ -284,6 +284,8 @@ threshold, so the rail appears only with content width set to full. Watchdog ren
   pill, in either sheet.
 - **The History sheet** holds one row per finished run under day kickers, newest first, behind a counted `load more` in pages of 25 — a render decision over a
   corpus the client already holds whole, exactly as the staleness window is. A row **selects**; nothing opens, and there is no run modal anywhere in the app.
+  A run that left items parked carries a second line, `4 parked · worktrees kept`, or `Resolving · 2 of 4 done` while a session works on them: text only,
+  because the row is a button already and the press belongs to the detail it opens.
 - **The detail sheet** shows the selected run whole. `RunControls` sit under the status pill: Pause, Cancel with its `Pausing after <id>` note, Stop beside both
   — and on a crashed run too, which is the run a person most needs to end — Resume for a paused run with Stop beside it (#305, drawn even when the environment
   ladder hides the Resume), and Resume for a crashed one exactly when `watchdogStoodDown` says the sweeper will not. Stop asks first (bug-53): the chip is
@@ -306,6 +308,11 @@ threshold, so the rail appears only with content width set to full. Watchdog ren
   says `Not visible from other machines: this run has not claimed an issue yet.` — `lib/remote-run.ts` holds these derivations, and
   `hooks/useProjectSources.ts` reads the project sources once on mount. A remote run's row and the `completed / queued` tile count over the queue length its
   claims publish (`queueTotalOf`); one from a driver too old to publish it reads `N of M claimed` on its Live card, since M is then only what it has reached.
+- **The parked block** (`ResolveParkedBlock`, #251) stands between the branch list and the items on an ended run of this machine that left items parked in a
+  tracker project: each item with its reason and what a session would do with it, and one `Resolve parked` button that starts one `backlog-resolve` session for
+  all of them ([skills.md](skills.md)). While that session is live the button is `Open session`, the head counts (`checking 4 items`, `3 questions are waiting
+  for you`, `2 of 4 done`) and each row carries the session's own word on it. The button follows the dispatch gate `RunControls` follows; the items stay
+  readable without it. The block and the row's marker appear and go together, since `parkedFor` (`lib/resolve-parked.ts`) answers for both.
 
 Cost rides all three surfaces — the History row's foot line, the detail head's `$ · N turns · N sessions`, and each item's own line under its track — absent
 rather than zeroed for a run that predates the recording. Empty states are `no runs yet` and `no runs in this range`, the figure strip hidden alongside the
@@ -638,6 +645,8 @@ column already renders nothing when `GET /api/items/uncommitted` answers `known:
   project alone, having no `startedAt` to put in a range. Live and History are split after both, so a filter that hides the only live run leaves no empty Live
   sheet, and the project select is built from the unfiltered list, so no filter removes the option that undoes it. The window (task-16) is over History alone, so
   `load more` moves no figure. The archive is read again when the set of fresh runs changes, never on a poll that changed nothing.
+- `lib/resolve-parked.ts` (#251) — every word and number of the parked block and the history marker, from one entry of `GET /api/agents/resolve-parked`. With a
+  session live, "2 of 4" counts the items in that session's file, finished ones included; without one it counts what still counts as parked.
 - `lib/time-zone.ts` (#241) — every function that reads a date takes the zone as a required argument, never a default, and so does every `lib/` function that
   calls one, so a caller cannot fall back to the browser's zone by forgetting it. A calendar date's first instant is right on a DST day and on a day that skips
   midnight, and a clock that may be days old names its day (`09:12`, `Mon 09:12`, `12 oct 09:12`).
@@ -679,6 +688,9 @@ column already renders nothing when `GET /api/items/uncommitted` answers `known:
   `starting` or `remoteStarting` entry is present, plus a grace window after a Resume click. An open Watchdog page calls its `refresh` on its own poll (#851).
 - `hooks/useOrchestratorArchive.ts` — mount and window focus only; history moves at run boundaries, not on a heartbeat. Coalesced since #285: a focus or
   `refresh()` mid-flight folds into one follow-up.
+- `hooks/useResolveParked.ts` (#251) — the runs page's one read of parked items, for the block and every row's marker. Mount and window focus, plus a 5 s poll
+  while a session is live and a 60 s one otherwise, never disarmed: a session can be started from another tab. A press settles only once the page has been read
+  again, failed or not, so the button never returns before the answer that would replace it. A failed read keeps the last answer.
 - `hooks/useWatchdog.ts` — mounted by the Watchdog page alone; the runs payload it annotates comes in as a prop. Mount and window focus, plus a 5s poll
   while the sweeper reads `armed` and a 15s one otherwise (#270 — armed-only left an idle page blind to a run starting); Settings' `live: false` polls at
   neither.

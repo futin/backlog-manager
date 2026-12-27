@@ -134,7 +134,8 @@ describe('dispatch-pr-resolve answers the shared AgentDispatchResult', () => {
     join('client', 'src', 'lib', 'prs-api.ts'),
     // `dispatch-resolve-parked` (#251) is the same shape of launch.
     join('server', 'src', 'agents', 'resolve-parked.controller.ts'),
-    join('server', 'src', 'agents', 'resolve-parked.service.ts')
+    join('server', 'src', 'agents', 'resolve-parked.service.ts'),
+    join('client', 'src', 'lib', 'resolve-parked-api.ts')
   ];
 
   it.each(SIDES)('%s carries no inline { sessionId: string } type', (file) => {
@@ -188,6 +189,7 @@ const TYPED_VARIABLES: readonly TypedVariable[] = [
   { file: SETTINGS_API, name: 'config', type: 'HeadlessConfig' },
   { file: PRS_API, name: 'request', type: 'PrMergeRequest | PrAutoMergeRequest | PrUpdateBranchRequest' },
   { file: PRS_API, name: 'req', type: 'PrResolveRequest' },
+  { file: 'client/src/lib/resolve-parked-api.ts', name: 'req', type: 'ResolveParkedRequest' },
   { file: API, name: 'req', type: 'JiraDispatchRequest' },
   { file: API, name: 'write', type: 'JiraBoardWrite' },
   { file: API, name: 'write', type: 'JiraReposWrite' },

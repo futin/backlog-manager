@@ -9,6 +9,7 @@ import { useNow } from '../../hooks/useNow';
 import { useProjectSources } from '../../hooks/useProjectSources';
 import { machineLabelByHost } from '../../lib/dashboards';
 import { projectLabel } from '../../lib/project-label';
+import { parkedFor, parkedMarker } from '../../lib/resolve-parked';
 import { pickAuthority } from '../../lib/run-authority';
 import { runInvisibleElsewhere } from '../../lib/remote-run';
 import { startingOnText } from '../../lib/remote-starting';
@@ -18,6 +19,7 @@ import { runTone } from '../../lib/tones';
 import type { StateTone } from '../../lib/tones';
 import { RANGE_BUTTON, RANGE_SCOPE, RUN_RANGES } from '../../lib/run-range';
 import { RUN_STATUS_GLYPH, runDotTone, runStatusChip } from '../../lib/run-stage';
+import { useResolveParked } from '../../hooks/useResolveParked';
 import { useRunsMode } from '../../hooks/useRunsMode';
 import { aggregateRuns, formatUsd, runStageTotals, runUsageTotals, runWallMs, sumStageTotals } from '../../lib/run-stats';
 import { formatSpanCompact, lastReportedEntry } from '../../lib/run-time';
@@ -40,7 +42,7 @@ import { RunsSettings } from './RunsSettings';
 import { WatchdogMonitor } from './WatchdogMonitor';
 import type { RunRange } from '../../lib/run-range';
 import { resumeGate } from '../../../../shared/agent';
-import type { DashboardsView, RemoteStarting, StartingRun } from '../../../../shared/types';
+import type { DashboardsView, RemoteStarting, ResolveParkedRun, StartingRun } from '../../../../shared/types';
 import { useTimeZone } from '../../hooks/TimeZoneContext';
 
 /**
@@ -381,7 +383,20 @@ function StartingRow({ starting, now }: { starting: StartingRun; now: number }):
  * A row **selects** the run into the detail sheet. Nothing opens: there is no
  * run modal on this page and none anywhere in this redesign.
  */
-function HistoryRow({ row, now, isSelected, onSelect }: { row: MergedRun; now: number; isSelected: boolean; onSelect: () => void }): JSX.Element {
+function HistoryRow({
+  row,
+  now,
+  isSelected,
+  onSelect,
+  parked = null
+}: {
+  row: MergedRun;
+  now: number;
+  isSelected: boolean;
+  onSelect: () => void;
+  /** What this run left parked, or `null` for no marker (`parkedOf` below). Text only: the row is a button, and the press is in the detail it opens. */
+  parked?: ResolveParkedRun | null;
+}): JSX.Element {
   const { run } = row;
   const authority = pickAuthority([row.live], run);
   const status = runStatusChip(authority.status, row.live);
@@ -432,6 +447,7 @@ function HistoryRow({ row, now, isSelected, onSelect }: { row: MergedRun; now: n
           </span>
         )}
       </span>
+      {parked !== null && <span className="runs-row-parked">{parkedMarker(parked)}</span>}
     </button>
   );
 }
@@ -544,6 +560,10 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
   // component that reached for the hook itself would be a second place the
   // gate could be derived.
   const { status: agents } = useAgents();
+  // The parked items of this machine's ended runs, read once for the page: the selected run's block and every row's marker come from the same answer.
+  const { runs: parkedRuns, resolve: resolveParked } = useResolveParked();
+  const parkedOf = (row: MergedRun): ResolveParkedRun | null =>
+    parkedFor(parkedRuns, { project: row.run.project, runId: row.run.runId, remote: row.remote, status: pickAuthority([row.live], row.run).status });
   // Which of the section's two PAGES is showing. Persisted, unlike the two
   // filters below it — see `lib/runs-mode.ts` for why a view is section-like
   // where a filter is not — and read back through `isRunsMode` because
@@ -650,6 +670,7 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
   // Reading order top to bottom, and the selection resolved against it UNWINDOWED — `pickSelected` says why the visible list and not `merged`.
   const orderedRows = [...liveRows, ...history];
   const selectedRow = pickSelected(orderedRows, selected);
+  const selectedParked = selectedRow === undefined ? null : parkedOf(selectedRow);
 
   // Fix round 3: this used to be `filtered.map((m) => m.run)` — the
   // ARCHIVE record for every run, live-backed or not. A re-review caught
@@ -699,7 +720,7 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
   // rows are genuinely different shapes at the same width (§8.4.1) and a
   // single component forking on "am I live" would be one element carrying
   // both designs — the thing this redraw split apart.
-  const renderRows = (rows: readonly MergedRun[], Row: typeof LiveRow): JSX.Element[] =>
+  const renderRows = (rows: readonly MergedRun[], Row: typeof HistoryRow | typeof LiveRow): JSX.Element[] =>
     rows.map((row) => (
       <Row
         key={runKey(row.run.project, row.run.runId)}
@@ -707,6 +728,7 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
         now={now}
         isSelected={selectedRow !== undefined && selectedRow.run.project === row.run.project && selectedRow.run.runId === row.run.runId}
         onSelect={() => setSelected({ project: row.run.project, runId: row.run.runId })}
+        parked={parkedOf(row)}
       />
     ));
 
@@ -1114,6 +1136,7 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
                         projectSources.get(selectedRow.run.project)
                       )}
                       agentsOn={agents !== null && agents.enabled}
+                      parked={selectedParked === null ? null : { run: selectedParked, onResolve: resolveParked }}
                       gate={resumeGate(agents, selectedRow.run.project)}
                       resuming={resuming.has(selectedRow.run.project)}
                       onChanged={(kind) => {

@@ -38,6 +38,8 @@ import type {
   OrchestratorArchiveRun,
   OrchestratorRun,
   OrchestratorRunsPayload,
+  ResolveParkedPayload,
+  ResolveParkedRun,
   TicksPayload,
   RemoteStarting,
   RunQueueItem,
@@ -135,6 +137,18 @@ jest.mock('../../client/src/lib/settings-api', () => ({
 jest.mock('../../client/src/hooks/useDashboards', () => ({
   __esModule: true,
   useDashboards: () => ({ view: mockDashboardsView.current, error: null, refresh: () => Promise.resolve() })
+}));
+
+/*
+  The parked block's read and press, held by the case that wants them. An empty answer is what every other case ran in before the feature existed: no block, no
+  marker, no request of its own to settle.
+*/
+const mockParked = jest.fn<Promise<ResolveParkedPayload>, [AbortSignal?]>();
+const mockResolveParked = jest.fn<Promise<unknown>, [unknown]>();
+jest.mock('../../client/src/lib/resolve-parked-api', () => ({
+  __esModule: true,
+  fetchResolveParked: (signal?: AbortSignal) => mockParked(signal),
+  dispatchResolveParked: (req: unknown) => mockResolveParked(req)
 }));
 
 const mockArchive = fetchOrchestratorArchive as jest.Mock;
@@ -550,6 +564,7 @@ beforeEach(() => {
   localStorage.clear();
   // Inert default for every case that does not care about the monitor: idle,
   // nothing watched, no events.
+  mockParked.mockResolvedValue({ runs: [] });
   mockWatchdog.mockResolvedValue(watchdogStatus());
   // A safe, inert default for every test in this file that does not care
   // about the detail pane's own fetch: RunDetail (Task 7) now mounts behind
@@ -3080,6 +3095,100 @@ describe('RunsView · a remote run (task-48)', () => {
  * The run is three days old rather than a literal date — the convention for a jsdom fixture (`test/helpers/dates.ts`) — and the expected headings are
  * spelled off the stamp's UTC date by hand rather than through `dayLabel`, so the case does not grade the function with itself.
  */
+/*
+  The parked block and its marker (.claude/DESIGN.md §8.4.1). The words are `resolve-parked.test.ts`'s; these are about which run they land on.
+*/
+describe('RunsView · parked items', () => {
+  const parked = (run: OrchestratorArchiveRun, over: Partial<ResolveParkedRun> = {}): ResolveParkedRun => ({
+    project: run.project,
+    runId: run.runId,
+    live: null,
+    questions: 0,
+    items: ['851', '852'].map((id) => ({
+      id,
+      title: `Issue ${id}`,
+      reason: null,
+      hint: 'will look into it',
+      issue: 'open',
+      pr: null,
+      counts: true,
+      state: null,
+      note: null,
+      loop: null,
+      loops: null
+    })),
+    ...over
+  });
+  const row = (run: { runId: string }): HTMLElement => screen.getByTestId(`runs-row-${run.runId}`);
+
+  it('marks the one row it is about, as text inside the row’s own button', async () => {
+    mockParked.mockResolvedValue({ runs: [parked(RUN_DONE_ALPHA)] });
+    const { container } = await renderRunsView(ARCHIVE_RUNS, LIVE_RUNS);
+
+    expect(await within(row(RUN_DONE_ALPHA)).findByText('2 parked · worktrees kept')).toBeInTheDocument();
+    expect(container.querySelectorAll('.runs-row-parked')).toHaveLength(1);
+    // The row is a button already, so a second control inside it would be one no keyboard can reach.
+    expect(row(RUN_DONE_ALPHA).querySelector('button, a')).toBeNull();
+  });
+
+  it('counts a live session’s progress on the row', async () => {
+    const value = parked(RUN_DONE_ALPHA, { live: { sessionId: 's-1' } });
+    value.items[0] = { ...value.items[0], state: 'closed', counts: false };
+    value.items[1] = { ...value.items[1], state: 'working' };
+    mockParked.mockResolvedValue({ runs: [value] });
+    await renderRunsView(ARCHIVE_RUNS, LIVE_RUNS);
+    expect(await within(row(RUN_DONE_ALPHA)).findByText('Resolving · 1 of 2 done')).toBeInTheDocument();
+  });
+
+  it('draws the block in the selected run’s detail only, over one read for the whole page', async () => {
+    mockParked.mockResolvedValue({ runs: [parked(RUN_DONE_ALPHA)] });
+    await renderRunsView(ARCHIVE_RUNS, LIVE_RUNS);
+    await within(row(RUN_DONE_ALPHA)).findByText('2 parked · worktrees kept');
+    expect(screen.queryByTestId('resolve-parked')).toBeNull();
+
+    await userEvent.click(row(RUN_DONE_ALPHA));
+    expect(screen.getByTestId('resolve-parked')).toHaveTextContent('Issue 851');
+    await userEvent.click(row(RUN_DONE_BETA));
+    expect(screen.queryByTestId('resolve-parked')).toBeNull();
+    expect(mockParked).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends the selected run on a press, under the page’s own dispatch gate', async () => {
+    mockParked.mockResolvedValue({ runs: [parked(RUN_DONE_ALPHA)] });
+    mockResolveParked.mockResolvedValue({ sessionId: 's-1' });
+    await renderRunsView(ARCHIVE_RUNS, LIVE_RUNS);
+    await userEvent.click(row(RUN_DONE_ALPHA));
+    await userEvent.click(await screen.findByRole('button', { name: 'Resolve parked' }));
+    expect(mockResolveParked.mock.calls).toEqual([[{ project: RUN_DONE_ALPHA.project, runId: RUN_DONE_ALPHA.runId }]]);
+  });
+
+  it('says nothing on a run that is still going, or on another machine’s run of the same id', async () => {
+    const remote: OrchestratorRunsPayload['remote'][number] = {
+      ...LIVE_RUNS[0],
+      runId: 'run-20260919-110000',
+      project: '/abs/gamma',
+      status: 'done',
+      driver: null,
+      queue: [{ ...liveQueueItem('3', 'parked'), claim: { commentId: 501 } }],
+      fresh: false,
+      remote: true,
+      repo: 'futin/x',
+      host: null,
+      queueTotal: null
+    };
+    mockParked.mockResolvedValue({ runs: [parked(RUN_LIVE), parked({ ...RUN_LIVE, runId: remote.runId, project: remote.project })] });
+    const { container } = await renderRunsView(ARCHIVE_RUNS, LIVE_RUNS, [], [remote]);
+    await settle();
+    expect(mockParked).toHaveBeenCalled();
+    expect(row(remote)).toBeInTheDocument();
+    expect(container.querySelector('.runs-row-parked')).toBeNull();
+    for (const each of [RUN_LIVE, remote]) {
+      await userEvent.click(row(each));
+      expect(screen.queryByTestId('resolve-parked')).toBeNull();
+    }
+  });
+});
+
 describe('RunsView · the shared time zone (#241)', () => {
   const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
   const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
