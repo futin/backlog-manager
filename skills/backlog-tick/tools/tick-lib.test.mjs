@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { UNKNOWN, apiBase, deriveGroomed, isMarked, itemNumber, orchHome, orderExecute, orderGroom, projectDir, projectSource, readFrontmatter, tickHome } from './tick-lib.mjs';
+import { UNKNOWN, apiBase, deriveGroomed, hostIdentity, isMarked, itemNumber, orchHome, orderExecute, orderGroom, projectDir, projectSource, readFrontmatter, tickHome } from './tick-lib.mjs';
 
 const PARSE_UTIL = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'server', 'src', 'items', 'parse.util.ts');
 
@@ -16,6 +16,8 @@ test('deriveGroomed matches the server', () => {
   assert.equal(deriveGroomed('bugs', bug('The loop never exits.', 'unknown')), false);
   assert.equal(deriveGroomed('bugs', bug('The loop never exits.', '**Unknown.** maybe X')), false);
   assert.equal(deriveGroomed('bugs', bug('', 'Break out of it.')), false);
+  // the deferral check covers the Cause too: a filled Fix does not make up for a cause nobody found
+  assert.equal(deriveGroomed('bugs', bug('unknown', 'Break out of it.')), false);
   assert.equal(deriveGroomed('tasks', '## Plan\n1. do it\n'), true);
   assert.equal(deriveGroomed('tasks', '## Plan\n\n## Notes\nx\n'), false);
   assert.equal(deriveGroomed('tasks', 'no plan heading at all'), false);
@@ -96,6 +98,28 @@ test('orderGroom: bugs by number, then refactors by number', () => {
     orderGroom(input).map((i) => i.id),
     ['bug-2', 'bug-4', 'ref-1', 'ref-5']
   );
+});
+
+test('orderGroom never hoists a runner-fix item', () => {
+  const input = [
+    { id: 'ref-1', section: 'refactors', runnerFix: true },
+    { id: 'bug-4', section: 'bugs', runnerFix: true },
+    { id: 'bug-2', section: 'bugs', runnerFix: false }
+  ];
+  assert.deepEqual(
+    orderGroom(input).map((i) => i.id),
+    ['bug-2', 'bug-4', 'ref-1']
+  );
+});
+
+// The default spells out the OS username and hostname on a public repo's issue, so the override has to be honoured, and a blank one must not publish nothing.
+test('hostIdentity is BM_MACHINE_NAME, a blank one read as unset, else user@host', () => {
+  const fallback = `${os.userInfo().username}@${os.hostname()}`;
+  assert.equal(hostIdentity({ BM_MACHINE_NAME: 'build-box' }), 'build-box');
+  assert.equal(hostIdentity({ BM_MACHINE_NAME: '  build-box  ' }), 'build-box');
+  assert.equal(hostIdentity({ BM_MACHINE_NAME: '' }), fallback);
+  assert.equal(hostIdentity({ BM_MACHINE_NAME: '   ' }), fallback);
+  assert.equal(hostIdentity({}), fallback);
 });
 
 test('readFrontmatter splits key: value lines and returns the body', () => {

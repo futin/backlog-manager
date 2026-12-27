@@ -709,7 +709,8 @@ test('with enough measured sessions the sweep fits rates and prices the driver',
   // pre-bug-19 runs are the majority and would drown every other note.
   const noLease = sweep.caveats.filter((c) => c.kind === 'no-lease');
   assert.equal(noLease.length, 1);
-  assert.ok(noLease[0].detail.includes('1'), noLease[0].detail);
+  // Anchored: the sentence's fixed text ("bug-19") holds a `1` of its own.
+  assert.match(noLease[0].detail, /^1 run\(s\) recorded no driver lease/);
 });
 
 test('too few measured sessions leave every derived dollar null, with a caveat saying so', (t) => {
@@ -921,15 +922,28 @@ test('--text marks the driver figure as estimated once there is a fit', (t) => {
 test('--project scopes the sweep, and refuses a path with no run state', (t) => {
   const fx = totalsFixture(t);
   seedRun(fx, PROJECT_B, { runId: 'RB', status: 'done', queue: [queueItem('task-9')] });
+  // The other project has a session, its cost and a review of its own, so a sweep that reads past its scope shows it.
+  seedLog(fx, PROJECT_B, 'task-9.jsonl', { sessionId: 's-other', contexts: [30000], result: okResult(100) });
+  const otherReviews = path.join(fx.home, encodeURIComponent(PROJECT_B), 'reviews');
+  fs.mkdirSync(otherReviews, { recursive: true });
+  fs.writeFileSync(path.join(otherReviews, 'task-9-1.md'), '# Review\n\nverdict: approve\n');
 
   const all = sweepJson(fx);
   assert.equal(all.projects.length, 2);
+  assert.equal(all.sessions.filter((s) => s.project === PROJECT_B).length, 1);
+  assert.equal(all.reviews.filter((r) => r.project === PROJECT_B).length, 1);
+  assert.equal(all.totals.costUsd.measured, 115);
 
   const scoped = sweepJson(fx, '--project', PROJECT_A);
   assert.equal(scoped.projects.length, 1);
   assert.ok(scoped.runs.every((r) => r.project === PROJECT_A));
   assert.ok(scoped.items.every((i) => i.project === PROJECT_A));
   assert.equal(scoped.scope, PROJECT_A);
+  assert.equal(scoped.sessions.length, all.sessions.length - 1);
+  assert.ok(scoped.sessions.every((s) => s.project === PROJECT_A));
+  assert.equal(scoped.reviews.length, all.reviews.length - 1);
+  assert.ok(scoped.reviews.every((r) => r.project === PROJECT_A));
+  assert.equal(scoped.totals.costUsd.measured, 15);
 
   const missing = run(fx, 'sweep', '--project', '/nowhere');
   assert.equal(missing.status, 1);
@@ -1088,6 +1102,19 @@ test('record writes the record and the report beside it', (t) => {
   const printed = JSON.parse(r.stdout);
   assert.equal(printed.record, jsonPath);
   assert.equal(printed.report, mdPath);
+});
+
+// The accepting half of validation: every status and kind SKILL.md tells a session to write goes through, and lands in the record as written.
+test('record accepts declined and deferred statuses and task and idea kinds', (t) => {
+  const fx = retroFixture(t);
+  const candidate = (kind, status) => ({ title: `${kind} ${status}`, kind, project: 'P', status });
+  const labels = { reviews: {}, candidates: [candidate('task', 'declined'), candidate('idea', 'deferred'), candidate('bug', 'filed')] };
+  const inputs = recordInputs(t, { labels });
+
+  const r = runWith(fx, {}, 'record', '--sweep', inputs.sweep, '--labels', inputs.labels, '--report', inputs.report);
+
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fx.retro, `${STEM}.json`), 'utf8')).labels, labels);
 });
 
 test('record without a session id in the environment says so rather than guessing', (t) => {
