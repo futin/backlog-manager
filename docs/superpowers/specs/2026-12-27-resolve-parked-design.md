@@ -8,7 +8,7 @@ answer, and turns each item into its own pull request, reusing the work that is 
 
 The user also wants control over how many fix loops an item gets: "2 is by default and user has no way to change it currently".
 
-**What the runs show** (this machine, 104 runs, 39 parks). Since 2026-12-23, outside aborted runs, 14 items parked: 7 over a refused call, 5 with both fix loops
+**What the runs show** (this machine, 103 runs, 39 parks). Since 2026-12-23, outside aborted runs, 14 items parked: 7 over a refused call, 5 with both fix loops
 spent, 1 over flaky tests, 1 over an incomplete review. Since 2026-11-15, 10 items that used two loops merged and 5 parked, so a third loop may be worth having.
 Rescues by hand sometimes redo the work: futin/backlog-manager#959 and claude-agents-dashboard's 904 were both written without using the parked branch.
 
@@ -56,16 +56,22 @@ Decided by the user: a setting, default 2, **one shared limit per item** (review
 **Shape.** `fixLoopLimit`, a whole number from 1 to 6. It is run-scoped and travels exactly the way merge mode does: setting → Orchestrate sheet → request →
 prompt flag → `init` flag → run file → `status --json`. The flag is `--fix-loops <n>` in both the prompt and `init`.
 
-- **Setting:** "Fix loops per item" in Runs › Settings, Orchestrator card, stored per browser like merge mode. Mock:
+- **Setting:** "Fix loops per item" in Runs › Settings, Orchestrator card, stored per browser like merge mode. A stored number outside 1 to 6 reads as the
+  nearest end, anything else as 2. Mock:
   [fix-loop-setting.png](2026-12-27-resolve-parked-mockups/fix-loop-setting.png).
 - **Override:** the same stepper in the Orchestrate sheet's modes step, starting at the setting. It has no mock; it follows the sheet's existing mode rows.
 - **Absent** means 2 at every hop, and the default appends nothing to the prompt, so a default launch is unchanged. **Present and invalid** is a 400 from the
   server and exit `1` from `init`, nothing written.
 - **Resume** keeps the run file's value. A run file without the field reads as 2.
-- **The skill reads the limit from the run file.** Every place in `backlog-orchestrate` that states the ceiling as the literal 2 now names the recorded limit:
-  `SKILL.md` §7 and §8, `references/check-failures.md` and `references/merge-failures.md`. The count stays in `fixLoops`, still written only by `stage
-  --fix-loop`.
-- **Run detail** shows an item's loops as "2 of 4".
+- **The skill reads the limit from the run file.** Every place that states the orchestrator's ceiling as the literal 2 now names the recorded limit:
+  `backlog-orchestrate`'s `SKILL.md` §7 and §8 and `references/check-failures.md`, `agents/backlog-reviewer.md` and
+  `skills/backlog-review/references/procedure.md`. The guards that pin the old wording (`orchestrate-prompts.test.mjs`) pin the new one. The count stays in
+  `fixLoops`, still written only by `stage --fix-loop`.
+- **Run detail:** the badge on an item's `fixing` step, `×2` today, reads "2 of 4", and its title says the same. A run on another machine publishes only the
+  count, so there the badge stays `×2`.
+- **Rollout.** The number goes into the prompt as a bare token, and a skill that predates the flag could read it as an issue number. The default sends nothing,
+  so the order is: merge, `pnpm run plugin:sync` on every machine that runs the orchestrator, and only then raise the setting. The review flags already
+  carry the same risk and are sent to remote machines too; this one follows them.
 
 Left alone: a board-started single-item run keeps its own two fix rounds. The setting is about orchestrator runs.
 
@@ -82,8 +88,12 @@ The user picked design 1 plus the list marker from design 3.
 - **Marker on the history row:** a small amber "4 parked · worktrees kept", later "Resolving · 2 of 4 done". See the strip in
   [design-3-in-place-before.png](2026-12-27-resolve-parked-mockups/design-3-in-place-before.png); the rest of that image was not picked, and its button does not
   belong in the list.
-- The mocks use a real run (`run-20261223-134153`), but their after-press states and pull request numbers are invented.
-- The Attention section stays last in the detail, unchanged.
+- The mocks use a real run (`run-20261223-134153`), but their after-press states and pull request numbers are invented. **One mix in the after-press mock cannot
+  happen:** a question still waiting while other items already have pull requests, because every question is asked before the work starts. The head really shows,
+  in order: "checking N items"; "N questions are waiting for you", with no item worked on yet; "K of N done", with one row at "fix loop 3 of 4" at most; and after
+  the session, the block as before the press with what is still parked. "Done" counts `pr-open` and `closed`. The loop count is this session's own, out of what
+  the item was given.
+- The block goes right above Items, below the branch-mode list when there is one. The Attention section stays the last section, unchanged.
 
 **When it shows:** the project is tracker-backed, the run ended (`done`, `failed` or `aborted`), it ran on this machine, and at least one item still counts as
 parked. An item stops counting when its issue is closed ("closed since", muted) or while a pull request for it is open (its link instead). If that pull request
@@ -91,7 +101,8 @@ is closed without merging, the item counts again. When nothing counts, there is 
 
 An item parked in several runs counts only in the newest. The newest is not always the run that did the work: a later run often parks an item again just because
 its old worktree is in the way, and records no branch, session or loops for it (863 and 866 did exactly that). So the **reason, the loops, the branch and the
-logs come from the newest run that recorded a branch for the item**.
+logs come from the newest run that recorded a branch for the item**. Within that run an item can hold several entries. The reason shown is the newest one of kind
+`parked` or `fix-exhausted` that `abort` did not add: aborting a run adds a fixed "KEPT by abort" line for every item it leaves, which says nothing about why.
 
 **"What will happen" is a hint, not a promise.** The reason is free text; only the attention kind, `fixLoops`, `verification` and the saved refused calls are
 structured. The hint comes from those, and falls back to "will look into it". The session decides from what it finds.
@@ -100,20 +111,31 @@ structured. The hint comes from those, and falls back to "will look into it". Th
 
 `POST /api/agents/dispatch-resolve-parked` with `{ project, runId }`. It follows "Resolve conflicts" (`server/src/agents/pr-resolve.*`): the server composes the
 trigger from the run it reads itself, holds an in-memory reservation, and starts one session without a launch sheet. Unlike that feature, the session starts
-with remote control **on**, because it has to ask questions.
+with remote control **on**, because it has to ask questions. A start whose outcome is unknown (a timeout, a dropped connection) keeps the reservation for as long
+as the other launches do, since the session may be up.
 
 Refused, with a sentence the button can show: a malformed body (400); an unknown run (404); a run that has not ended, a live or starting run in the same
 project, a resolve session already live in the same project, no open parked item left, a file-backed project, or sync switched off for the repo (409); the
-dashboard gate's own answers (409, or 502 when it is unreachable).
+dashboard gate's own answers (409, or 502 when it is unreachable). "No open parked item left" is judged from the server's cached issues, and an item it cannot
+read counts as open: the worst case is a session that finds nothing to do and says so.
 
 `GET /api/agents/resolve-parked` is what the block and the marker poll: always 200, one entry per ended run with parked items, holding the live session if any
 and each item's state.
 
 **Where progress lives.** The skill's tool writes one file per run under `~/.backlog-manager/resolve-parked/`, keyed by project and run id: the session id, and
-per item a state, a one-line note, the pull request URL and the current fix loop. The server only reads it. The finished run file is never written: the next
-run's `init` archives it, and it is the record of what the run did.
+per item a state, a one-line note, the pull request URL, the current fix loop and how many it was given. The server only reads it. The finished run file is never
+written: the next run's `init` archives it, and it is the record of what the run did. The directory follows the rules of its siblings: written by temp file and
+rename, an environment variable to move it, no import across the skill and server line, and a test that ties the server's copy of its path and key rules to the
+tool's.
 
-Item states: `checking`, `asks`, `working`, `pr-open`, `closed`, `held` (another session has it), `left` (stays parked, with why).
+**One session per project, also by hand.** The in-memory reservation covers two presses, but not a typed session or a server restart. So the tool takes a lock per
+project before anything else, with the same rules as `pr-resolve`'s: a second session stops and says who holds it, and a dead session's lock is reclaimed by the
+server naming it in the trigger, or after 3 hours without a write. Every progress write renews it.
+
+**When the session is gone.** Live is judged as for `pr-resolve`: a short grace after the start, then the dashboard's answer about that one session, and an
+unknown answer counts as live. Once it is dead, `checking`, `asks` and `working` read as "stopped", the item counts as parked again, and the button returns.
+
+Item states: `checking`, `asks` (shown as "needs your answer"), `working`, `pr-open`, `closed`, `held` (another session has it), `left` (stays parked, with why).
 
 ### The session
 
@@ -130,7 +152,10 @@ writes nothing there.
 | Another session holds the claim | Recorded `held`, left alone | No |
 | Parked over a refused call | Reads the call. Harmless: goes on, and the pull request names the call | Only when the call looks risky |
 | Checks were red or flaky | Runs them again on the continued work; red ones become fix loops | No |
-| Reviewed and green, but its push or its bookkeeping failed | Treated as finished work: goes on to its pull request | No |
+| Its commits are already on the target branch | Only the bookkeeping failed. Closes the issue, opens nothing, recorded `closed` | No |
+| Its commits are in the run's own pull request, still open | Recorded `pr-open` with that link, nothing opened | No |
+| Merged into the local target branch, never pushed | Recorded `left`, with the push command for the user. A second pull request would split the two copies | No |
+| Merged into a run branch that never became a pull request | Treated as finished work: goes on to its own pull request | No |
 | The item's session died or ran out of time | Continues from what is there. This session has no time cap of its own | No |
 | Nothing was built yet | Starts from scratch | No |
 | Fix loops spent, checks still red | More loops, or leave it parked | Yes |
@@ -144,14 +169,16 @@ other repos, settings. When unsure, ask. The answers offered are: go on without 
 session runs an approved call**, once, because a subagent could not ask again. If it is refused again, nothing works around the refusal: the item is recorded
 `left`, with the command for the user to run by hand.
 
-**2. Ask everything in one round**, through `AskUserQuestion`. Items with the same problem share a question ("290 and 300 both used their 2 fix loops. Allow
-more?"). Each question names the item, says what was found and puts the recommended answer first. For more loops, the offers are the run's own limit again, or a
-larger number up to 6.
+**2. Ask everything in one round**, through `AskUserQuestion`. Items share a question only when they are in the same row above and get the same offers ("852 and
+862 both used their 2 fix loops and have one finding left. Allow more?"). Each question names the item, says what was found and puts the recommended answer first.
+For more loops, the offers are the run's own limit again, or a larger number up to 6. One call holds four questions, so a longer round is several calls straight
+after each other, before any work starts: the items' questions first, in queue order, and the clean-up question last.
 
 **A question nobody answers does not block the rest.** The dashboard holds a question for a limited time (10 minutes by default). When it comes back unanswered,
-those items are recorded `left` with "needs your answer", and the others are finished. Pressing the button again asks again.
+the items in that call are recorded `left` with "not answered", and the others are finished. Pressing the button again asks again.
 
-**3. Finish the items one at a time**, each in its own subagent, which runs `backlog-execute <id> --finish pr --base <target>` with the flags below. `<target>`
+**3. Finish the items one at a time**, each in its own subagent, which runs `backlog-execute <id> --finish pr --base <target>` with the flags below. `--fix-rounds`
+is always passed: the number the user chose, else the run's own `fixLoopLimit` (2 when the run has none), counted from zero. `<target>`
 is the branch the run was meant for: `prTarget` for a run in PR mode, else its `base`. One at a time because the project's checks share one machine, and load is
 what made the tests flaky in the measured case. A failed item is recorded `left` with its reason, and the session moves on.
 
@@ -200,8 +227,14 @@ parked items:
 - When the change comes out empty, the commits naming this item inside the run branch are its work. When there are none either, nothing was built, and the item
   starts from scratch without `--continue-from`.
 
-**A second press continues the first.** If an earlier resolve left `execute/<id>`, that is the work to continue, in its own tree. This lifts the "already
-exists: stop" rule only for the branch named in `--continue-from`; without the flag the rule stands.
+**Which work is continued, when there is more than one.** 877 has a parked `backlog/877`, a local `execute/877` and a pushed one. The order is: `execute/<id>`
+when it exists, locally or on the remote, because an earlier attempt already took the parked work into it; else the parked `backlog/<id>`. A local and a
+remote `execute/<id>` where neither contains the other is a question.
+
+**A second press continues the first.** `--continue-from execute/<id>` cuts nothing and squashes nothing. It works in that branch's own tree, made again if it is
+gone, takes in what the remote copy has beyond it, and merges the freshly fetched `origin/<base>` in, as the takeover rule does; the review measures against that
+same commit. An uncommitted edit left in that tree is committed first, since the tree is this flow's own. This lifts the "already exists: stop" rule only for the
+branch named in the flag. Without the flag, or naming `backlog/<id>` while `execute/<id>` exists, the rule stands.
 
 ### Beside other sessions
 
@@ -236,6 +269,8 @@ Everything above not marked as the user's is my call. The ones most worth checki
 - How each item's open or closed state is read for display. It only decorates, so it may degrade to "open": the session reads it fresh.
 - Tests, with these cases required: the five cut-point shapes above, a run branch that is gone, a reused run-branch name with no pull request, a commit naming
   another item, a second press, two presses at once, an item parked again only over its leftovers, a pull request closed without merging, an unanswered
-  question, a stale local base, and a run file without `fixLoopLimit`.
+  question, a stale local base, a run file without `fixLoopLimit`, the four merged-then-parked shapes, an aborted run's extra reason line, more than four
+  questions, a session that died half-way, a typed session beside a pressed one, a start whose outcome is unknown (the sixth launch in
+  `test/agents/spawn-outcome.test.ts`), and a local and a remote `execute/<id>` that differ.
 - Docs: `docs/subsystems/skills.md`, `api.md`, `board.md` and `invariants.md`, the matching `.claude/rules/` files, and the skill count in `CLAUDE.md`. #251
   closes with Part 2.
