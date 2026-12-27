@@ -271,12 +271,12 @@ Behaviour: on a tracker project, `stage <id> parked` and `stage <id> needs-answe
   `server/src/items/sources/github.source.ts` (beside `points` 1198 and `editClaim` 1421),
   `server/src/items/items-write.controller.ts`, `skills/backlog/tools/backlog.mjs` (usage ~2465, verbs ~4089-4155)
 - Modify (comments only): the total of item write routes goes from twelve to thirteen, and the count without `abort` (which `agents/` serves) from eleven to
-  twelve. Totals: `server/src/tracker/poller.service.ts:767`, `server/src/items/write-gate.util.ts:18,21`,
-  `items-write.controller.ts:31`, `github.source.ts:1186`, `source.ts:274`,
-  `test/tracker/tracker-write.test.ts`, `test/agents/agents-origin-guard.test.ts:152`. Without `abort`:
+  twelve. Totals: `server/src/tracker/poller.service.ts:767`, `server/src/items/write-gate.util.ts:18,20-21`,
+  `items-write.controller.ts:31`. Without `abort`:
   `items-write.controller.ts:31,39,222,396`, `server/src/items/items.service.ts:328,389`, `source.ts:141`, `write-gate.util.ts:7`, `shared/types.ts:4003`,
-  `agents-origin-guard.test.ts:102`, `test/server/outage.test.ts:46`, `test/tracker/tracker-cold-cache.test.ts:328`. Ordinals stay: `plan-review` is the
-  eleventh route and `points` the twelfth. Docs are Task 10's.
+  `agents-origin-guard.test.ts:102`, `test/server/outage.test.ts:46`, `test/tracker/tracker-cold-cache.test.ts:328`. `plan-review` stays the
+  eleventh route and `points` the twelfth; the lists that name each route in order gain `unhold`, the thirteenth: `items-write.controller.ts:31-32`,
+  `test/tracker/tracker-write.test.ts:24-28`, `test/agents/agents-origin-guard.test.ts:150-152`. Docs are Task 10's.
 - Test: `test/tracker/{tracker-hold,tracker-write,tracker-sync-refusals}.test.ts`, `test/agents/agents-origin-guard.test.ts:181`,
   `test/guards/{wire-types,server-write-paths}.test.ts`, `skills/backlog/tools/backlog.test.mjs`
 
@@ -378,7 +378,7 @@ Draws a view. The spec's "On screen" (Modal) and "Clear" sections give content a
 
 **Interfaces:**
 - Consumes: `POST /api/items/unhold`, `ItemUnholdRequest`, `NO_REASON`, `useAction`, `Confirm`.
-- Produces: `clearHold(item: BacklogItem): Promise<ItemUnholdResult>`, sending
+- Produces: `clearHold(item: BacklogItem & { hold: ItemHold }): Promise<ItemUnholdResult>`, sending
   `{ project: item.projectPath, id: item.id, commentId: item.hold.commentId }` with `satisfies
   ItemUnholdRequest` and no `session`; `HoldClear({ item, onCleared? })`; an `ItemModal` prop `onCleared?`.
 
@@ -396,7 +396,7 @@ with accept label `Confirm` and the text below; success calls `onCleared`; a fai
   - Confirm sends exactly `{ project, id, commentId }` once and calls `onCleared` once. Two quick presses → one request, no error (Review Focus 5).
   - A 409 `#31 was stopped again since — reload and read the new reason` is shown, and `onCleared` is not called.
   - A reason of three lines containing `<b>x</b>` renders as that literal text, line breaks kept, in the element with class
-    `.hold-reason`. A stylesheet case in this suite (`readStyles`, `ruleBlock`) pins `white-space: pre-wrap` and `overflow-wrap: anywhere` on that class (Review
+    `hold-reason`. A stylesheet case in this suite (`readStyles`, `ruleBlock`) pins `white-space: pre-wrap` and `overflow-wrap: anywhere` on that class (Review
     Focus 4).
   - Both mounts pass `onCleared` (the archive suite's shared-prop guard, with no new exception).
 - [ ] **Step 2: Run and see them fail:** `pnpm exec jest test/agents/hold-clear.test.tsx test/items/item-modal.test.tsx test/items/archive.test.tsx`
