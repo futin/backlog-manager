@@ -9,6 +9,7 @@ import { Fact } from '../ui/Fact';
 import { Modal } from '../ui/Modal';
 import { ClaimRelease } from './ClaimRelease';
 import { DispatchButton } from './DispatchButton';
+import { HoldClear } from './HoldClear';
 import { PlanApprove } from './PlanApprove';
 import { ReviewLift } from './ReviewLift';
 import { useItemBody } from '../../hooks/useItemBody';
@@ -69,6 +70,7 @@ export function ItemModal({
   onReleased,
   onApproved,
   onLifted,
+  onCleared,
   remoteHosts = NO_REMOTE_HOSTS
 }: {
   item: BacklogItem;
@@ -118,6 +120,9 @@ export function ItemModal({
   /** The board's re-read after `ReviewLift` removed an `in-review` label no open PR answered for, so the dispatch chip enables. Like `onApproved`, its
    *  presence is what draws the control. */
   onLifted?: () => void;
+  /** The board's re-read after `HoldClear` cleared the hold of an item a run stopped for a person, so the dispatch chip enables. Its presence draws the
+   *  control alone: the reason is shown either way. */
+  onCleared?: () => void;
   /** Multi-dashboard task 10 — the hosts the configured remotes own, for the claim control: a claim held on one offers Stop & release. Absent means no
    *  remotes. */
   remoteHosts?: ReadonlySet<string>;
@@ -239,6 +244,7 @@ export function ItemModal({
           <DispatchButton item={item} status={agents ?? null} onDispatch={onDispatch} runBlock={runBlock} reverify={reverify} />
         </div>
       )}
+      <HoldClear item={item} onCleared={onCleared} />
       {onLifted && <ReviewLift item={item} onLifted={onLifted} />}
       {onApproved && <PlanApprove item={item} plan={{ body, hash, failed }} onApproved={onApproved} />}
       {onReleased && <ClaimRelease item={item} onReleased={onReleased} remoteHosts={remoteHosts} />}

@@ -802,6 +802,8 @@ export default function BoardView({ source }: { source: SourceSection }) {
           onApproved={refetch}
           // A lifted in-review label reads on the next payload, the same way.
           onLifted={refetch}
+          // A cleared hold too: the band goes and the dispatch chip comes back.
+          onCleared={refetch}
           remoteHosts={remoteHosts}
         />
       )}

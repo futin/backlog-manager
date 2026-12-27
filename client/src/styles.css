@@ -1350,6 +1350,8 @@ button.rail-count { cursor: pointer }
 .item-facts-dispatch { display: flex }
 /* #225's claim control, under the dispatch one: the chip, or the inline confirm that replaces it, with a refusal on the line below. */
 .item-facts-claim { display: flex; flex-direction: column; align-items: flex-start; gap: 6px }
+/* Why a run stopped this item, in the run's own words: its line breaks kept, and a path or a command longer than the column broken rather than widening it. */
+.hold-reason { white-space: pre-wrap; overflow-wrap: anywhere }
 .item-claim-note { margin: 0; font-size: 12px; color: var(--ink3) }
 .item-plan-prompt { font-size: 12px; color: var(--ink2); user-select: all; overflow-wrap: anywhere }
 

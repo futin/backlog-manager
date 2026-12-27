@@ -5,15 +5,19 @@ import type {
   AgentPlan,
   AgentPlanRequest,
   AgentsStatus,
+  BacklogItem,
   ExecuteFinish,
   ItemAbortRequest,
   ItemAbortResult,
   ItemDispatchResult,
   ItemHeld,
+  ItemHold,
   ItemPlanReviewRequest,
   ItemPlanReviewResult,
   ItemReviewRequest,
   ItemReviewResult,
+  ItemUnholdRequest,
+  ItemUnholdResult,
   LaunchSurface,
   MergeCheckResult,
   OrchestratorArchivePayload,
@@ -423,6 +427,17 @@ export async function readHeld(project: string, id: string, signal?: AbortSignal
 export async function liftReview(project: string, id: string): Promise<ItemReviewResult> {
   return unwrap<ItemReviewResult>(
     await sendJson('/api/items/review', { project, id, inReview: false } satisfies ItemReviewRequest)
+  );
+}
+
+/**
+ * The item modal's **Clear hold** — `POST /api/items/unhold`, letting runs take an item an orchestrator run stopped for a person. `liftReview`'s shape and
+ * its reasons, plus the id of the claim comment the hold on screen came from: the server reads the issue fresh and refuses when another stop decides by then,
+ * so a click never clears a reason nobody has read. No `session`, which only the command line has to give.
+ */
+export async function clearHold(item: BacklogItem & { hold: ItemHold }): Promise<ItemUnholdResult> {
+  return unwrap<ItemUnholdResult>(
+    await sendJson('/api/items/unhold', { project: item.projectPath, id: item.id, commentId: item.hold.commentId } satisfies ItemUnholdRequest)
   );
 }
 
