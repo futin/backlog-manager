@@ -12,11 +12,11 @@ merge from the board whenever GitHub's API would accept it.
 
 `mergeStateStatus` is on every row (`PullRequestRow.mergeState`) and separates the two cases:
 
-| `mergeState` with `checks: failure` | Meaning                                                | Board           |
+| `mergeState` with `checks: failure` | Meaning                                                | Merge from here |
 | ----------------------------------- | ------------------------------------------------------ | --------------- |
 | `unstable`                          | red, but nothing requires the check: GitHub will merge | offers override |
 | `blocked`                           | a required check or review stops it                    | stays blocked   |
-| `behind`                            | the base's up-to-date rule stops it                    | `Update` first  |
+| `behind`                            | the base's up-to-date rule stops it                    | no, `Update`    |
 | `unknown`, or anything else         | GitHub has not said it would merge                     | stays blocked   |
 
 Read on 2026-12-27: ixray, lookout and release-kit have no required checks. audit-manager, backlog-manager, claude-agents-dashboard, guide-manager and ui-kit
@@ -25,7 +25,7 @@ require `ci / checks`, `ci / pr-title` and `ci / skills` through a ruleset nobod
 ## Goals
 
 - A PR whose ONLY obstacle is failing checks, and which GitHub reports `unstable`, can be merged from the Merge menu.
-- The row stops claiming `blocked` about a PR GitHub would merge.
+- The Merge cell stops claiming `blocked` about a PR GitHub would merge.
 
 ## Non-goals
 
@@ -51,19 +51,21 @@ auto-merge keep their answers.
 **Merge cell** (`mergeCell`, `client/src/lib/pr-track.ts`): `can override`, tone `warn`, in place of `blocked`, only when the predicate holds. The checks before
 it (merging, sync off, armed, draft) still win.
 
-**Main half** (`nextMove`): unchanged. `Blocked`, dashed, reason `checks failing`, a click does nothing.
+**Main half** (`nextMove`): unchanged. On an unarmed PR that is `Blocked`, dashed, reason `checks failing`, and a click does nothing; an armed one keeps
+`Auto-merge on`.
 
-**Menu rows** (`mergeMenuRows`): when the predicate holds, each merge row has `block: null`, is never ticked, and carries a new `override: true`.
+**Menu rows** (`mergeMenuRows`): when the predicate holds, each merge row has `block: null`, is never ticked, and carries a new `override: true`; every other
+row carries `false`.
 
 - Label, one method: `Merge anyway`. Several: `Squash and merge anyway`, `Create a merge commit anyway`, `Rebase and merge anyway`.
-- Line: `1 check failing · merges into main now`, or `1 of 3 checks failing · …`; with no usable counts, `checks failing · …`. No `· default` suffix: nothing is
-  ticked, so no row repeats the main half.
+- Line: `checkTally(pr)`'s `<count> <noun> failing · merges into <base> now`, so `1 check failing · …`, `1 of 3 checks failing · …`, `3 checks failing · …` when
+  all three fail; with no tally, `checks failing · …`. No `· default` suffix: nothing is ticked, so no row repeats the main half.
 
-**The row's look** (`PrActions`): an override row's tile is `red`, never `green`.
+**The row's look** (`PrActions`): every override row's tile is `red`, never `green`, however many methods there are.
 
 **Focus.** Opening the menu focuses the first enabled row today. An override row must not take that focus, or Enter twice on the chevron would merge a red PR.
 Focus goes to the first enabled row that is not an override; with none, to the first blocked row, which is focusable and does nothing. This is `Confirm`'s rule:
-the safe answer holds the focus.
+the safe answer holds the focus. On a PR like #490 that is `Enable auto-merge`, below the override row, and Shift+Tab reaches `Merge anyway`.
 
 **After the press.** The ordinary merge path: head SHA sent, `merging…`, merged in place, receipt. If GitHub refuses (a rule added since the read, a moved
 head), its sentence is the row's outcome line, as for any merge.
@@ -75,4 +77,5 @@ half still inert; focus; a `blocked` PR's rows still refuse). Then `/ui-verify` 
 
 ## Docs
 
-`.claude/DESIGN.md` (the key strip; Actions and their reasons) and `docs/subsystems/board.md` (Merge merges at once).
+`.claude/DESIGN.md` (the key strip; Actions and their reasons; The track, which lists the Merge cell's words), `docs/subsystems/board.md` (Merge merges at
+once), and the header comments in `pr-track.ts` and `PrActions.tsx` that restate them.
