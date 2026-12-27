@@ -115,8 +115,10 @@ Expected: FAIL, on the missing guard and on prompts without the flag.
 truncate-then-`JSON.stringify` convention as `resolveQuestionMode`. Unlike that neighbour, `''` is refused: no request ever sent an empty string for a number.
 Call it beside `resolveQuestionMode`, after the run lock. `AgentOrchestrateRequest.fixLoopLimit` is `unknown`, and `OrchestrateWidenedKey` gains the key; also
 correct the counts in the comments beside both, and the numbered composition comment above `ORCHESTRATE_PROMPT` (the flag becomes item 4, `--base` 5, the review
-flags 6; "up to four flag groups" becomes five). The controller passes the field through unjudged. In `sanitizeMergeFields`, anything failing `isFixLoopLimit`
-becomes 2.
+flags 6; "up to four flag groups" becomes five). The paragraphs below that list name its members by number and count ("All five", "A base (4)", "two of four",
+"The review flags (5) sit with 2 and 3, not with 4", "all five members above"): every one follows the renumbering, and the block says which kind of safe the new
+member is, a number the server checked against 1 to 6 and printed itself. The controller passes the field through unjudged. In `sanitizeMergeFields`, anything
+failing `isFixLoopLimit` becomes 2.
 
 - [ ] **Step 4: Run the tests and the type check**
 
@@ -200,8 +202,8 @@ In `orchestrate-prompts.test.mjs`:
 - The body needle `At most two fix loops per item` becomes `At most <limit> fix loops per item`.
 - New: `SKILL.md`, `check-failures.md`, `merge-failures.md`, `agents/backlog-reviewer.md` and `backlog-review/references/procedure.md` together match none of
   `/two(?:-| )(?:fix )?loops?\b/i`, `/both (?:its )?loops/i`, `/\b2 fix loops/i`, `/fixLoops`? (?:is )?already (?:at )?`?2/i`, `/second loop on/i`,
-  `/one of two chances/i`, `/parks a correct item after two/i`, on whitespace-flattened text.
-- New: `SKILL.md` contains these two sentences: ``a run file without `fixLoopLimit` reads as `2` `` and
+  `/two (?:review|verify) loops/i`, `/one of two chances/i`, `/parks a correct item after two/i`, on whitespace-flattened text.
+- New: `SKILL.md`, on whitespace-flattened text, contains these two sentences word for word: ``a run file without `fixLoopLimit` reads as `2` `` and
   ``When the trigger carries `--fix-loops <n>`, add `--fix-loops <n>` to `init` ``.
 
 - [ ] **Step 2: Run to see them fail**
@@ -247,8 +249,8 @@ mock and follows the sheet's own fields.
 - Modify: `client/src/components/settings/OrchestratorGroup.tsx`
 - Modify: `client/src/hooks/useOrchestrateDraft.ts`, `client/src/lib/orchestrate-draft.ts` (`StartInputs`, `buildStartRequest`),
   `client/src/components/board/orchestrate/ModesStep.tsx`
-- Modify: `docs/subsystems/board.md` (the "Modes" paragraph: seven pickers, five of them seeded from Settings); the header comment of `OrchestratorGroup.tsx`
-  ("the two run-scoped defaults" becomes three)
+- Modify: `docs/subsystems/board.md` (the "Modes" paragraph: seven pickers, five of them seeded from Settings); the two comments in `OrchestratorGroup.tsx` that
+  say "the two run-scoped defaults" (three now)
 - Test: `test/settings/settings.test.ts`, `test/runs/runs-settings.test.tsx`, `test/orchestrator/orchestrate-draft.test.ts`, `orchestrate-steps.test.tsx`,
   `orchestrator-start-ui.test.tsx`, `orchestrate-uncommitted.test.tsx`
 
@@ -286,7 +288,7 @@ Expected: FAIL on the new cases and the extended bodies.
 - The request field is unconditional, for `questionMode`'s reason: the value is written into the run file, and "told 2" differs from "nobody said".
 
 - [ ] **Step 4: Run Step 2's command, `pnpm run typecheck`, and every hit of
-  `grep -rl "OrchestrateSheet\|OrchestratorGroup\|ModesStep\|buildStartRequest\|NumberField" test/`** — Expected: PASS.
+  `grep -rl "OrchestrateSheet\|useOrchestrateDraft\|OrchestratorGroup\|ModesStep\|buildStartRequest\|NumberField" test/`** — Expected: PASS.
 
 - [ ] **Step 5: Commit** — `feat(board): set the fix loops an orchestrated item gets`
 
@@ -296,7 +298,7 @@ Expected: FAIL on the new cases and the extended bodies.
 - Modify: `client/src/components/runs/StageTrack.tsx` (props; the `run-track-loops` badge), `client/src/components/runs/RunDetail.tsx` (the `<StageTrack …>`
   call)
 - Modify: `client/src/styles.css` (`.run-track-loops`, only if the longer text needs it); `.claude/DESIGN.md` (the two places that show the fix-loop badge),
-  `docs/subsystems/api.md` (near 538: `fixLoopLimit` joins the fields that get a default)
+  `docs/subsystems/api.md` (near 544: `fixLoopLimit` joins the fields `sanitizeMergeFields` gives a default)
 - Test: `test/runs/stage-track.test.tsx`, `test/runs/run-detail.test.tsx`
 
 **Interfaces:**
