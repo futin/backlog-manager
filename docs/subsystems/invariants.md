@@ -4072,8 +4072,9 @@ lost-update behaviour (the later of two concurrent writes won), and a document s
 opened with `bufferCommands: false` and a two-second server-selection timeout, with a background retry for a first failed attempt. A stopped Mongo is therefore a state
 the board shows (`GET /api/health` carries `db: 'unavailable'`, `ok` stays true), not a failed boot, and a call made while disconnected fails at once instead of
 hanging, and a connect attempt gives up after two seconds. A Mongo that is connected and answers nothing (a paused container, a full disk) is the third state,
-and the one neither setting reaches: a read then held its request for about 40 seconds (#879). So every operation has five seconds in all (`timeoutMS`), retry
-included, and ends in the same 503; only `MigrationService`'s own long work (collections and indexes, the import, a tier-1 resend) has a minute. The rule for
+and the one neither setting reaches: a read then held its request for about 40 seconds (#879). So every wait on a socket or a
+connection is bounded, which adds up to five seconds with the retry included, and ends in the same 503; only `MigrationService`'s own long work (indexes, the
+import's retries, a tier-1 resend) has a minute. The rule for
 what that failure means is one sentence: a read that GATES a write, a spawn or an outbound call fails closed — 503 `database unavailable`, nothing done — and a
 read that only DECORATES a display degrades to the value a missing file always gave. `POST /api/agents/stop` and `jira-stop` are the recovery paths that work
 through an outage; the abort's and release's dashboard read falls back to home alone, but on a tracker project both are still gated by the sync read (503).

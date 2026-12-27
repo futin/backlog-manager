@@ -1,7 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import os, { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+import { MONGO_CONNECT_OPTIONS } from '../../server/src/database/mongo-url.util';
 
 /**
  * env.ts — the one process-wide environment guard every jest suite in this
@@ -189,3 +191,10 @@ if (mongoBase) {
   // once, so such a suite gets the 503 path instead; jsdom suites run this file too but never boot DatabaseModule, so they are unaffected.
   process.env.BM_MONGO_URL = 'mongodb://127.0.0.1:1/bm-no-test-mongo?directConnection=true';
 }
+
+/**
+ * The driver loads `os` for its handshake through a dynamic `import()` (since 7.9). Jest's module sandbox refuses one without `--experimental-vm-modules`, the
+ * driver swallows that error, and the server then rejects every connection: `Missing required sub-document 'driver' in the client metadata document`. The
+ * driver's own option for handing the module in is the way round it. Set here and not in `MONGO_CONNECT_OPTIONS` itself, because the server needs none of it.
+ */
+MONGO_CONNECT_OPTIONS.runtimeAdapters = { os };

@@ -15,6 +15,7 @@ import { JiraMentionsRepository } from '../../server/src/jira/mentions.repositor
 import { JIRA_MENTION_DISMISSAL_MODEL, JIRA_MENTION_DRAFT_MODEL, JIRA_MENTION_MARK_MODEL } from '../../server/src/jira/mentions.schemas';
 import { JiraPollerService } from '../../server/src/jira/poller.service';
 import { JiraMentionsStore, PRUNE_GRACE_MS, jiraMentionsFile } from '../../server/src/jira/mentions.store';
+import type { JiraDismissal, JiraDraftEntry } from '../../server/src/jira/mentions.store';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { JIRA_MENTIONS_WINDOW_DAYS } from '../../shared/types';
 import { listenLoopback } from '../helpers/app';
@@ -44,9 +45,9 @@ async function build(raw?: unknown): Promise<{ app: INestApplication; store: Jir
   return { app, store: app.get(JiraMentionsStore), conn: app.get<Connection>(getConnectionToken()) };
 }
 
-const dismissalDocs = (conn: Connection) => conn.model(JIRA_MENTION_DISMISSAL_MODEL).find().lean();
-const draftDocs = (conn: Connection) => conn.model(JIRA_MENTION_DRAFT_MODEL).find().lean();
-const ids = (docs: Array<Record<string, unknown>>) => docs.map((d) => d.commentId as string).sort();
+const dismissalDocs = (conn: Connection) => conn.model<JiraDismissal>(JIRA_MENTION_DISMISSAL_MODEL).find().lean();
+const draftDocs = (conn: Connection) => conn.model<JiraDraftEntry>(JIRA_MENTION_DRAFT_MODEL).find().lean();
+const ids = (docs: JiraDismissal[]) => docs.map((d) => d.commentId).sort();
 /** What a restart loads, from Mongo alone. */
 const reloaded = (app: INestApplication) => app.get(JiraMentionsRepository).loadAll();
 

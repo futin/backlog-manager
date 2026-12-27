@@ -12,7 +12,7 @@ import { MigrationService } from '../../server/src/database/migration.service';
 import type { MigrationDoc } from '../../server/src/database/migration.schemas';
 import { MIGRATION_MODEL } from '../../server/src/database/migration.schemas';
 import { JIRA_LINK_MODEL, JIRA_LINK_PAIR_MODEL } from '../../server/src/jira/jira-links.schemas';
-import type { JiraLinkPairDoc } from '../../server/src/jira/jira-links.schemas';
+import type { JiraLinkPairDoc, JiraPairKind } from '../../server/src/jira/jira-links.schemas';
 import { JiraLinksRepository } from '../../server/src/jira/links.repository';
 import { JiraLiveService } from '../../server/src/jira/live.service';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
@@ -85,8 +85,8 @@ async function reloadFromMongo(app: INestApplication): Promise<void> {
   expect(loaded.neverLink).toHaveLength(5);
 }
 
-const links = (conn: Connection) => conn.model(JIRA_LINK_MODEL).find().lean();
-const pairs = (conn: Connection, kind: string) => conn.model<JiraLinkPairDoc>(JIRA_LINK_PAIR_MODEL).find({ kind }).sort({ seq: 1 }).lean();
+const links = (conn: Connection) => conn.model<JiraLink>(JIRA_LINK_MODEL).find().lean();
+const pairs = (conn: Connection, kind: JiraPairKind) => conn.model<JiraLinkPairDoc>(JIRA_LINK_PAIR_MODEL).find({ kind }).sort({ seq: 1 }).lean();
 const addBranch = (live: JiraLiveService, key: string, sessionId: string) =>
   live.addLink({
     key,
