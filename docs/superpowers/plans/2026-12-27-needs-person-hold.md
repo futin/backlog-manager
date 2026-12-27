@@ -70,15 +70,15 @@ A move with no behaviour change, so that `tracker/` can read a claim's stage wit
 **Files:**
 - Create: `server/src/tracker/claim-state.ts`, `server/src/tracker/attention.ts`
 - Modify: `server/src/orchestrator/remote-runs.util.ts:44-290`, `server/src/orchestrator/orchestrator.service.ts:11`, `server/src/tracker/poller.service.ts:18`
-- Modify (comments naming the old home): `skills/backlog-orchestrate/tools/orchestrate.mjs:4539-4542, 5519, 7847`,
+- Modify (comments naming the old home): `shared/types.ts:4234`, `skills/backlog-orchestrate/tools/orchestrate.mjs:4539-4542, 5519, 7847`,
   `skills/backlog-orchestrate/tools/orchestrate-tracker.test.mjs:1185`
 - Test: `test/guards/marker-readers.test.ts:32-57`, `test/tracker/{marker-reader,tracker-poll}.test.ts`, `test/runs/remote-runs.test.ts`
 
 **Interfaces:**
 - Produces, from `claim-state.ts`: `isString`, `isObject`, `isRunVerification`, `readStageAt`, `isFixLoops`, `isRunSessionUsage`, `isRunAssumption`,
   `readClaimState(raw: unknown): ClaimState`,
-  `stageOf(record: ClaimRecord, state: ClaimState): RunStage`, `stageAtOf(record: ClaimRecord, state: ClaimState): Partial<Record<RunStage, string>>`, with
-  their private helpers.
+  `stageOf(record: ClaimRecord, state: ClaimState): RunStage`, `stageAtOf(record: ClaimRecord, state: ClaimState): Partial<Record<RunStage, string>>`, and
+  `ms(stamp: unknown): number | null`, which `remote-runs.util.ts` keeps using and now imports. Their other helpers move with them and stay private.
 - Produces, from `attention.ts`: `ATTENTION_PREFIX`, `ATTENTION_LINE`, `ParsedAttention`, `parseAttention` — signatures unchanged.
 
 - [ ] **Step 1: Point the tests at the new homes.** Update the imports in the three suites above. In `marker-readers.test.ts`'s `FILES`, give
@@ -132,7 +132,8 @@ Rules `deriveHold` implements, in order:
   fails.
   - Released `parked` → a hold with every field: kind, `at` from `stageAt.parked` (a different value from `released.at`), comment id, run, host, branch,
     worktree, reason.
-  - A table over every `RunStage` as the release reason (typed `Record<RunStage, boolean>`): only `parked` holds. `needs-answers` as state stage, released
+  - A table over every `RunStage` as the release reason (typed `Record<RunStage, boolean>`): `true` for `parked` and
+    `needs-answers`, each giving its own kind, `false` for the other thirteen. `needs-answers` as state stage, released
     `finished` and released `aborted` → hold.
     State stage `executing`, released `aborted` → none.
   - No `stageAt` entry → `at` is `released.at`.
@@ -192,7 +193,7 @@ Rules `deriveHold` implements, in order:
 ### Task 4: The skills' gates
 
 **Files:**
-- Modify: `skills/backlog-orchestrate/tools/orchestrate.mjs:2275-2460`, `skills/backlog-tick/tools/tick.mjs:800-830`, `skills/backlog-execute/SKILL.md:214-227`,
+- Modify: `skills/backlog-orchestrate/tools/orchestrate.mjs:2275-2475`, `skills/backlog-tick/tools/tick.mjs:800-830`, `skills/backlog-execute/SKILL.md:214-227`,
   `skills/backlog-execute/references/backlog-tick.md:21`, `skills/backlog-orchestrate/references/tracker.md`
 - Test: `skills/backlog-orchestrate/tools/orchestrate-tracker.test.mjs`, `skills/backlog-tick/tools/tick.test.mjs`, `skills/backlog/tools/backlog.test.mjs`,
   `test/agents/agents-shared.test.ts`
@@ -208,7 +209,8 @@ Rules `deriveHold` implements, in order:
     it; a second, free item stays ready. Held + in-review →
     in-review's reason first. Held + unvetted → the hold's reason first. Held + ungroomed → the ordinary ungroomed reasons, without the sentence.
   - `init` with a held item: it is not dispatched and is recorded `ungroomed` as an in-review one is.
-  - Tick: a held groomed item and a free one → the free one is picked; only held ones → no execute, reason `no ready bug or task`; a held ungroomed item is
+  - Tick: a held groomed item and a free one → the free one is picked; only held ones → no execute, and the execute half of the reason reads
+    `no ready bug or task`; a held ungroomed item is
     still a groom candidate.
   - Twin: `agents-shared.test.ts` finds `const HOLD_REASON = '<sentence>';` in `orchestrate.mjs`, and the sentence in `backlog-execute/SKILL.md`.
   - Prose, in `backlog.test.mjs`: execute's refusal gate names `"hold":`, `Clear hold`, `backlog.mjs unhold` and `--fix-rounds`.
@@ -268,10 +270,13 @@ Behaviour: on a tracker project, `stage <id> parked` and `stage <id> needs-answe
 - Modify: `shared/types.ts` (after `ItemPointsResult`), `server/src/tracker/hold.ts`, `server/src/items/sources/source.ts:271`,
   `server/src/items/sources/github.source.ts` (beside `points` 1198 and `editClaim` 1421),
   `server/src/items/items-write.controller.ts`, `skills/backlog/tools/backlog.mjs` (usage ~2465, verbs ~4089-4155)
-- Modify: every "twelve"/"twelfth" count in code comments: `server/src/tracker/poller.service.ts:767`, `server/src/items/write-gate.util.ts:18,21`,
+- Modify (comments only): the total of item write routes goes from twelve to thirteen, and the count without `abort` (which `agents/` serves) from eleven to
+  twelve. Totals: `server/src/tracker/poller.service.ts:767`, `server/src/items/write-gate.util.ts:18,21`,
   `items-write.controller.ts:31`, `github.source.ts:1186`, `source.ts:274`,
-  `test/tracker/tracker-write.test.ts`, `test/agents/agents-origin-guard.test.ts:152`. The twelfth route stays the twelfth; totals become thirteen. Docs are
-  Task 10's.
+  `test/tracker/tracker-write.test.ts`, `test/agents/agents-origin-guard.test.ts:152`. Without `abort`:
+  `items-write.controller.ts:31,39,222,396`, `server/src/items/items.service.ts:328,389`, `source.ts:141`, `write-gate.util.ts:7`, `shared/types.ts:4003`,
+  `agents-origin-guard.test.ts:102`, `test/server/outage.test.ts:46`, `test/tracker/tracker-cold-cache.test.ts:328`. Ordinals stay: `plan-review` is the
+  eleventh route and `points` the twelfth. Docs are Task 10's.
 - Test: `test/tracker/{tracker-hold,tracker-write,tracker-sync-refusals}.test.ts`, `test/agents/agents-origin-guard.test.ts:181`,
   `test/guards/{wire-types,server-write-paths}.test.ts`, `skills/backlog/tools/backlog.test.mjs`
 
@@ -356,7 +361,7 @@ Draws a view. The mock is the card sketch in the spec's "On screen" section; the
 - [ ] **Step 2: Run and see them fail:** `pnpm exec jest test/runs/live-bar.test.ts test/board/board-sort.test.ts test/board/board-live-cards.test.tsx
   test/board/queued-strip-style.test.ts test/items/item-stale.test.ts test/tracker/tracker-board.test.tsx`
 - [ ] **Step 3: Implement.** The band sits where the queued band does, and long text is cut with an ellipsis on one line. Update `liveRank`'s reader list and
-  the numbered rules in `item-stale.ts` (six now).
+  add the held rule to `isStale`'s comment in `item-stale.ts`.
 - [ ] **Step 4: Run again plus `test/board/board.test.tsx test/items/archive.test.tsx test/guards/design-guards.test.ts`, and typecheck.** Expect PASS.
 - [ ] **Step 5: Commit** `feat(board): mark a card that a run stopped for a person`.
 
@@ -373,7 +378,8 @@ Draws a view. The spec's "On screen" (Modal) and "Clear" sections give content a
 
 **Interfaces:**
 - Consumes: `POST /api/items/unhold`, `ItemUnholdRequest`, `NO_REASON`, `useAction`, `Confirm`.
-- Produces: `clearHold(item: BacklogItem): Promise<ItemUnholdResult>`, sending `{ project, id, commentId: item.hold.commentId }` with `satisfies
+- Produces: `clearHold(item: BacklogItem): Promise<ItemUnholdResult>`, sending
+  `{ project: item.projectPath, id: item.id, commentId: item.hold.commentId }` with `satisfies
   ItemUnholdRequest` and no `session`; `HoldClear({ item, onCleared? })`; an `ItemModal` prop `onCleared?`.
 
 Behaviour: nothing without a hold. With one: the reason in full (or `NO_REASON`), then run, machine (the claim's `host` as recorded), worktree and branch, each
@@ -389,7 +395,9 @@ with accept label `Confirm` and the text below; success calls `onCleared`; a fai
     nothing.
   - Confirm sends exactly `{ project, id, commentId }` once and calls `onCleared` once. Two quick presses → one request, no error (Review Focus 5).
   - A 409 `#31 was stopped again since — reload and read the new reason` is shown, and `onCleared` is not called.
-  - A reason of three lines containing `<b>x</b>` renders as that literal text, line breaks kept, in an element whose style wraps long words (Review Focus 4).
+  - A reason of three lines containing `<b>x</b>` renders as that literal text, line breaks kept, in the element with class
+    `.hold-reason`. A stylesheet case in this suite (`readStyles`, `ruleBlock`) pins `white-space: pre-wrap` and `overflow-wrap: anywhere` on that class (Review
+    Focus 4).
   - Both mounts pass `onCleared` (the archive suite's shared-prop guard, with no new exception).
 - [ ] **Step 2: Run and see them fail:** `pnpm exec jest test/agents/hold-clear.test.tsx test/items/item-modal.test.tsx test/items/archive.test.tsx`
 - [ ] **Step 3: Implement.** `HoldClear` goes above `ReviewLift` in the modal. Its header comment cites its `.claude/DESIGN.md` subsection. Both mounts pass
@@ -453,12 +461,13 @@ refused with `every item in this queue is on hold. Clear a hold first.`
   never-claimed item. `tick.md` and `skills.md`: the marks a tick and an execute refuse on. `docs/subsystems/*`: the same facts, the `hold` field, the `unhold`
   route and verb. DESIGN §8.3: the held band and the band order.
 - [ ] **Step 4: Count the write routes as thirteen** in `CLAUDE.md:94`, `README.md:94`, `docs/overview.md:81`, `docs/subsystems/api.md:95`,
-  `docs/subsystems/invariants.md` (872-873, 2124, 4768, 4784, 4884), `.claude/rules/items.md:7,51`, `.claude/rules/skills.md:131`. The heading at 4768 changes
-  its anchor,
+  `docs/subsystems/invariants.md` (872-873, 2124, 4768, 4784, 4884), `.claude/rules/items.md:7,51`, `.claude/rules/skills.md:131`. The count
+  without `abort` becomes twelve in `docs/subsystems/api.md:57,180`, `docs/subsystems/invariants.md:4173`, `.claude/rules/items.md:12` and
+  `.claude/rules/tracker.md:175`. The heading at 4768 changes its anchor,
   so change every link to `#the-twelve-item-write-routes-…` with it, and keep any CLAUDE.md headline byte-equal with its rule-file copy.
-- [ ] **Step 5: Check.** `git grep -niE "twel(ve|fth)" -- . ':!docs/superpowers' ':!audits'` and read each hit: none may still count the item write routes as
-  twelve (`server/src/jira/jira-write.controller.ts:38`, `test/board/board.test.tsx`, `test/items/item-stale.test.ts` and
-  `orchestrate.mjs:2779` count other things). Then `pnpm exec jest test/guards`. Expect PASS.
+- [ ] **Step 5: Check.** `git grep -niE "eleven|twel(ve|fth)" -- . ':!docs/superpowers' ':!audits'` and read each hit: none may still give twelve as the total
+  of item write routes, or eleven as the count without `abort`. Many hits count other things (labels, popovers, Jira routes) and stay. Then
+  `pnpm exec jest test/guards`. Expect PASS.
 - [ ] **Step 6: Commit** `docs: describe the hold on an item a run stopped for a person`.
 
 ### Task 11: `/ui-verify`
