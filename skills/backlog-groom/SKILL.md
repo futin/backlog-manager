@@ -366,6 +366,9 @@ exactly one such place, step 1's headings.
      code, or — for anything user-visible when the project's `.mcp.json` configures a browser MCP server — a line starting with the literal
      `In the browser (playwright MCP tools):`, then the page, the action and the expected result.
    - Never a judgement line ("code is clean", "matches the style", "works correctly"): if running something cannot answer it, it is not a Verify line.
+   - **Run each command once before you write its line**, and read what it prints: a test command must name the cases it ran. When the file or the case does not
+     exist yet, run the same command on a suite that does. A command that exits `0` and prints nothing proves nothing, however broken the fix is. One you cannot
+     run here (it needs another machine, or it publishes) says so on its own line.
 
    **`## Verify` is not part of groomed-ness.** A bug is still groomed on Cause and Fix, a task on Plan, and an item without `## Verify` executes exactly as it
    did before this section existed — requiring it would flip every item groomed earlier to ungroomed and make the orchestrator skip them. So a groom that
