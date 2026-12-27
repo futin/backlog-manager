@@ -591,7 +591,25 @@ export function executeBranchName(id: string): string {
 export const EXECUTE_HELD_REASON = 'an execute branch or worktree already holds this item';
 
 /**
- * The unvetted guard's one sentence (#341), ONE string everywhere like the two around it: the board's Run button, the server's plan/dispatch ladder, the
+ * The hold's one sentence, ONE string everywhere like its neighbours: the board's Run button, the server's plan/dispatch ladder, the Orchestrate sheet's row,
+ * the orchestrator's gate reason and execute's refusal. `orchestrate.mjs` carries a hand-kept copy and execute's SKILL.md quotes it, both pinned to this
+ * constant by jest twin tests, so a change here is a change in both.
+ */
+export const HOLD_REASON = 'a run stopped this item for a person — clear the hold first';
+
+/**
+ * Why this item cannot be executed because an orchestrator run stopped it for a person and nobody has cleared that, or null. Without this rung the item reads
+ * ready again the moment the run ends, and the next run stops at the same worktree or the same question.
+ *
+ * It speaks only for a GROOMED item. The next step of an ungroomed one is a groom, which is a way to answer what the run stopped on, so a hold must not stand
+ * in its way. A `Pick` rather than a whole item, because the Orchestrate sheet asks it of rows too.
+ */
+export function holdBlock(item: Pick<BacklogItem, 'hold' | 'groomed'>): string | null {
+  return item.hold !== undefined && item.groomed === true ? HOLD_REASON : null;
+}
+
+/**
+ * The unvetted guard's one sentence (#341), ONE string everywhere like the ones around it: the board's Run button, the server's plan/dispatch ladder, the
  * orchestrator's gate reason, backlog-tick's skip and execute's refusal. `orchestrate.mjs` carries a hand-kept copy pinned to this constant by a jest twin
  * test, and execute's SKILL.md quotes it, so a change here is a change in both.
  */
@@ -630,12 +648,13 @@ export function planReviewBlock(item: BacklogItem): string | null {
 }
 
 /**
- * The per-item ladder: the first of the four blocks this item carries, or null. The one home of their order (#468) — the client's `DispatchButton` and the
+ * The per-item ladder: the first of the five blocks this item carries, or null. The one home of their order (#468) — the client's `DispatchButton` and the
  * server's `plan` and `dispatch` re-check all read this, so a new rung is added here and reaches all three in the right position, where it used to be written
  * out by hand in each and only comments kept them in step.
  *
  * - **In-review first:** a PR is the strongest fact. The plan was already approved and executed, so an item carrying anything else as well says the PR.
  * - **Execute-held next:** it is in-review's files half — this work has been done on a branch already.
+ * - **The hold next:** it is a decision about work a run already began, and vetting or approving the plan would not make it.
  * - **Unvetted before plan-review:** approving a plan does not vet it, so an item carrying both must say the reason the approval would not clear.
  *
  * The rungs outside it each need something the item alone does not carry: `dispatchBlock`/`dispatchGate` the status, `progressBlock` a clock (and it is the
@@ -648,7 +667,7 @@ export function planReviewBlock(item: BacklogItem): string | null {
  * its payload carries no such read and the button must not learn it.
  */
 export function itemLadderBlock(item: BacklogItem, executeHeld: string | null): string | null {
-  return inReviewBlock(item) ?? executeHeld ?? unvettedBlock(item) ?? planReviewBlock(item);
+  return inReviewBlock(item) ?? executeHeld ?? holdBlock(item) ?? unvettedBlock(item) ?? planReviewBlock(item);
 }
 
 /**

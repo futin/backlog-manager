@@ -15,6 +15,8 @@ import {
   reviewFlags,
   finishClause,
   EXECUTE_HELD_REASON,
+  HOLD_REASON,
+  holdBlock,
   IN_REVIEW_NO_PR_REASON,
   IN_REVIEW_REASON,
   inReviewBlock,
@@ -44,7 +46,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import { ATTENTION_RUN_STAGES, EXECUTE_FINISHES, MERGE_MODES, QUESTION_MODES, RUN_CLAIMED_STAGES } from '../../shared/types';
-import type { AgentsStatus, BacklogItem, OrchestratorRun, OrchestratorRunsPayload, QuestionMode, RunQueueItem, RunStage, StartingRun } from '../../shared/types';
+import type { AgentsStatus, BacklogItem, ItemHold, OrchestratorRun, OrchestratorRunsPayload, QuestionMode, RunQueueItem, RunStage, StartingRun } from '../../shared/types';
 
 function fakeItem(over: Partial<BacklogItem> = {}): BacklogItem {
   const base: BacklogItem = {
@@ -1335,15 +1337,42 @@ describe('EXECUTE_HELD_REASON', () => {
   });
 });
 
+const HOLD: ItemHold = { kind: 'parked', at: '2026-12-20T09:05:00.000Z', commentId: 100, run: 'run-20261220-090000' };
+
+/* An item a run stopped for a person. It speaks only for an item whose next step is an execute: grooming one is a way to answer the questions it stopped on. */
+describe('holdBlock', () => {
+  it('names the hold and the way out for a groomed item', () => {
+    expect(HOLD_REASON).toBe('a run stopped this item for a person — clear the hold first');
+    expect(holdBlock({ hold: HOLD, groomed: true })).toBe(HOLD_REASON);
+    expect(holdBlock({ hold: { ...HOLD, kind: 'needs-answers' }, groomed: true })).toBe(HOLD_REASON);
+  });
+
+  it('is null for an ungroomed held item, so it can still be groomed', () => {
+    expect(holdBlock({ hold: HOLD, groomed: false })).toBeNull();
+    expect(holdBlock({ hold: HOLD, groomed: null })).toBeNull();
+  });
+
+  it('is null without a hold', () => {
+    expect(holdBlock({ groomed: true })).toBeNull();
+  });
+});
+
 /*
- * The per-item ladder (#468): the one home of the order of in-review, execute-held, unvetted and plan-review. A PR first, then the branch that is its files
- * half, then the vetting, then the review — approving a plan does not vet it, so an item holding both must say the reason the approval would not clear.
+ * The per-item ladder (#468): the one home of the order of in-review, execute-held, hold, unvetted and plan-review. A PR first, then the branch that is its
+ * files half, then the stop a person must clear, then the vetting, then the review — approving a plan does not vet it, so an item holding both must say the
+ * reason the approval would not clear.
  */
 describe('itemLadderBlock', () => {
   const held = EXECUTE_HELD_REASON;
+  const hold = { hold: HOLD, groomed: true };
   it.each<[string, Partial<BacklogItem>, string | null, string | null]>([
     ['no flags, not held', {}, null, null],
     ['no flags, held', {}, held, EXECUTE_HELD_REASON],
+    ['hold alone', hold, null, HOLD_REASON],
+    ['in-review over hold', { ...hold, inReview: true }, null, IN_REVIEW_REASON],
+    ['execute-held over hold', hold, held, EXECUTE_HELD_REASON],
+    ['hold over unvetted', { ...hold, unvetted: true }, null, HOLD_REASON],
+    ['hold over plan-review', { ...hold, planReview: true }, null, HOLD_REASON],
     ['plan-review alone', { planReview: true }, null, PLAN_REVIEW_REASON],
     ['unvetted over plan-review', { unvetted: true, planReview: true }, null, UNVETTED_REASON],
     ['held over unvetted and plan-review', { unvetted: true, planReview: true }, held, EXECUTE_HELD_REASON],
@@ -1362,7 +1391,7 @@ describe('itemLadderBlock', () => {
     const service = read('server', 'src', 'agents', 'agents.service.ts');
     const button = read('client', 'src', 'components', 'board', 'DispatchButton.tsx');
 
-    it.each(['inReviewBlock(', 'unvettedBlock(', 'planReviewBlock('])('neither calls %s directly', (call) => {
+    it.each(['inReviewBlock(', 'holdBlock(', 'unvettedBlock(', 'planReviewBlock('])('neither calls %s directly', (call) => {
       expect(count(service, call)).toBe(0);
       expect(count(button, call)).toBe(0);
     });
