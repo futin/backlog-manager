@@ -201,7 +201,8 @@ In `orchestrate-prompts.test.mjs`:
 - New: `SKILL.md`, `check-failures.md`, `merge-failures.md`, `agents/backlog-reviewer.md` and `backlog-review/references/procedure.md` together match none of
   `/two(?:-| )(?:fix )?loops?\b/i`, `/both (?:its )?loops/i`, `/\b2 fix loops/i`, `/fixLoops`? (?:is )?already (?:at )?`?2/i`, `/second loop on/i`,
   `/one of two chances/i`, `/parks a correct item after two/i`, on whitespace-flattened text.
-- New: `SKILL.md` contains `a run file without `fixLoopLimit` reads as `2`` and `When the trigger carries `--fix-loops <n>`, add `--fix-loops <n>` to `init``.
+- New: `SKILL.md` contains these two sentences: ``a run file without `fixLoopLimit` reads as `2` `` and
+  ``When the trigger carries `--fix-loops <n>`, add `--fix-loops <n>` to `init` ``.
 
 - [ ] **Step 2: Run to see them fail**
 
