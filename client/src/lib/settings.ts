@@ -13,7 +13,18 @@
  */
 
 import { EFFORTS, MODELS, PERMISSION_LADDER } from '../../../shared/agent';
-import { EXECUTE_FINISHES, MERGE_MODES, QUESTION_MODES, type ExecuteFinish, type MergeMode, type PermissionMode, type QuestionMode } from '../../../shared/types';
+import {
+  EXECUTE_FINISHES,
+  FIX_LOOP_LIMIT_DEFAULT,
+  FIX_LOOP_LIMIT_MAX,
+  FIX_LOOP_LIMIT_MIN,
+  MERGE_MODES,
+  QUESTION_MODES,
+  type ExecuteFinish,
+  type MergeMode,
+  type PermissionMode,
+  type QuestionMode
+} from '../../../shared/types';
 import { SECTIONS, type Section } from './sections';
 
 export const THEMES = [
@@ -130,6 +141,12 @@ export interface Settings {
    */
   orchestrateDefaultQuestionMode: QuestionMode;
   /**
+   * Seeds the orchestrate sheet's `Fix loops per item` stepper; overridable for that one launch, like the two modes above. It is how many times a run may send
+   * one item back to be fixed, review findings and failing checks counted together, before the item is handed over to a person. `2` is what every run did
+   * before the limit could be picked, so a board that has never touched this setting keeps behaving exactly as it does today.
+   */
+  orchestrateDefaultFixLoops: number;
+  /**
    * Preselected in the board's `execute` launch sheet's Finish select; overridable for that one launch. The same shape as `orchestrateDefaultMergeMode`
    * above, for the same reasons: a default you set once in a row you can read, never the sheet remembering the last launch's pick.
    *
@@ -205,6 +222,7 @@ export const DEFAULT_SETTINGS: Settings = {
   dispatchDefaultEffort: '',
   orchestrateDefaultMergeMode: 'merge',
   orchestrateDefaultQuestionMode: 'park',
+  orchestrateDefaultFixLoops: FIX_LOOP_LIMIT_DEFAULT,
   executeDefaultFinish: 'in-place',
   groomDefaultFinish: 'in-place',
   prAutoMergeDefault: false,
@@ -234,8 +252,16 @@ export const LIMITS = {
    * which "archive on staleness" has been turned off — and a value that
    * large means exactly that, so it is honoured rather than rejected.
    */
-  staleDays: { min: 1, max: 3650 }
+  staleDays: { min: 1, max: 3650 },
+  /**
+   * The shared bounds themselves, not a copy: the server answers a launch outside them with a 400, so what `clampSettings` lets through and what the server
+   * takes have to be one range.
+   */
+  orchestrateDefaultFixLoops: { min: FIX_LOOP_LIMIT_MIN, max: FIX_LOOP_LIMIT_MAX }
 } as const;
+
+/** Every fix-loop limit there is, one rung each: the ladder both steppers draw, Runs › Settings' row and the orchestrate sheet's field. */
+export const FIX_LOOP_LADDER: readonly number[] = Array.from({ length: FIX_LOOP_LIMIT_MAX - FIX_LOOP_LIMIT_MIN + 1 }, (_, i) => FIX_LOOP_LIMIT_MIN + i);
 
 /** The stops the Text size row offers. A subset of LIMITS, not its definition. */
 export const FONT_SCALES = [90, 100, 110, 120];
@@ -398,6 +424,12 @@ export function clampSettings(raw: unknown): Settings {
     dispatchDefaultEffort: pickOne(s.dispatchDefaultEffort, DISPATCH_EFFORTS, DEFAULT_SETTINGS.dispatchDefaultEffort),
     orchestrateDefaultMergeMode: pickOne(s.orchestrateDefaultMergeMode, MERGE_MODES, DEFAULT_SETTINGS.orchestrateDefaultMergeMode),
     orchestrateDefaultQuestionMode: pickOne(s.orchestrateDefaultQuestionMode, QUESTION_MODES, DEFAULT_SETTINGS.orchestrateDefaultQuestionMode),
+    orchestrateDefaultFixLoops: clampInt(
+      s.orchestrateDefaultFixLoops,
+      DEFAULT_SETTINGS.orchestrateDefaultFixLoops,
+      LIMITS.orchestrateDefaultFixLoops.min,
+      LIMITS.orchestrateDefaultFixLoops.max
+    ),
     executeDefaultFinish: pickOne(s.executeDefaultFinish, EXECUTE_FINISHES, DEFAULT_SETTINGS.executeDefaultFinish),
     groomDefaultFinish: pickOne(s.groomDefaultFinish, EXECUTE_FINISHES, DEFAULT_SETTINGS.groomDefaultFinish),
     prAutoMergeDefault: pickBool(s.prAutoMergeDefault, DEFAULT_SETTINGS.prAutoMergeDefault),

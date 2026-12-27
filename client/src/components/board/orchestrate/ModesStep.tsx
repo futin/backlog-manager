@@ -2,6 +2,8 @@ import { mergeAllowRules } from '../../../../../shared/agent';
 import { MERGE_MODES, QUESTION_MODES } from '../../../../../shared/types';
 import type { MergeMode, PermissionMode, QuestionMode } from '../../../../../shared/types';
 import { prRequiredText } from '../../../lib/dashboards';
+import { FIX_LOOP_LADDER, LIMITS } from '../../../lib/settings';
+import { NumberField } from '../../ui/NumberField';
 import { ReviewerFields } from '../../ui/ReviewerFields';
 import { RunOn } from '../../ui/RunOn';
 import { Select } from '../../ui/Select';
@@ -38,7 +40,7 @@ function mergeAllowSnippet(project: string): string {
 
 /**
  * ModesStep — the Orchestrate sheet's step 3, `modes` (.claude/DESIGN.md §8.7 Overlays): where the run goes and how it runs — machine, permission, model,
- * effort, merge mode, question mode and base — with the notes and the setup hint those picks earn. Presentational over the `OrchestrateDraft` it is handed
+ * effort, merge mode, question mode, fix loops and base — with the notes and the setup hint those picks earn. Presentational over the `OrchestrateDraft` it is handed
  * (#306): the picks are the hook's state, the merge-check answer its read, and `error` is `start`'s, so the step renders alone in a test.
  */
 export function ModesStep({ draft }: StepProps) {
@@ -53,6 +55,8 @@ export function ModesStep({ draft }: StepProps) {
     mergeModeLabels,
     questionMode,
     setQuestionMode,
+    fixLoopLimit,
+    setFixLoopLimit,
     base,
     setBase,
     branches,
@@ -119,7 +123,21 @@ export function ModesStep({ draft }: StepProps) {
           />
         </label>
 
-        {/* The base picker (task-44), beside its two neighbours
+        {/* A `<div>` where every other field here is a `<label>`, on purpose: a label hands a click on its words to the first control inside it, and the
+            stepper's first control is `−`, so clicking the name would take a loop away. The stepper names itself through `label`. */}
+        <div className="sheet-field">
+          <span className="set-name">Fix loops per item</span>
+          <NumberField
+            label="Fix loops per item"
+            value={fixLoopLimit}
+            min={LIMITS.orchestrateDefaultFixLoops.min}
+            max={LIMITS.orchestrateDefaultFixLoops.max}
+            ladder={FIX_LOOP_LADDER}
+            onCommit={setFixLoopLimit}
+          />
+        </div>
+
+        {/* The base picker (task-44), beside its neighbours
             because it answers the same "how should this run" question
             they do — but seeded from neither Settings nor the last
             launch; see the `base` state's own comment for why a

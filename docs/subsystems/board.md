@@ -184,10 +184,11 @@ view under `board/orchestrate/` over the one `OrchestrateDraft` the hook returns
 2. **Order.** Hand-orders that selection with ↑/↓ and a reset (`order: string[] | null`, `null` meaning queue order, reconciled against the live queue every
    render, never stored resolved). Under a points limit it lists only the items in the run, and says that a
    reset does not lift the limit. The screen says a `runner-fix:` item may still hoist above the chosen order, and that it cannot tell which.
-3. **Modes.** Six pickers — permission mode, model, effort, merge mode, question mode, base branch. Four of the six seed from Settings: model and effort off the
-   same `dispatchDefaultModel` / `dispatchDefaultEffort` keys the launch sheet reads, merge and question mode off the two orchestrator defaults. The other two
+3. **Modes.** Seven pickers — permission mode, model, effort, merge mode, question mode, fix loops per item, base branch. Five of the seven seed from Settings:
+   model and effort off the same `dispatchDefaultModel` / `dispatchDefaultEffort` keys the launch sheet reads, merge mode, question mode and the fix loops (a
+   stepper from 1 to 6, `orchestrateDefaultFixLoops`) off the three orchestrator defaults. The other two
    deliberately do not, for opposite reasons. Permission mode has no stored default and starts at `auto`, clamped down to whatever ceiling the picked
-   machine's dashboard reports (#884). **Base branch seeds from the literal `'main'`, never from Settings** (task-44): its two neighbours have permanently sensible values, while a base
+   machine's dashboard reports (#884). **Base branch seeds from the literal `'main'`, never from Settings** (task-44): its three neighbours have permanently sensible values, while a base
    names one experiment's branch, so a stored one would outlive that experiment and silently send a later run onto a stale feature branch. Its options come from
    `GET /api/agents/branches`, fetched once per sheet open, falling back to `['main']` alone on any failure and never blocking a launch. Plus, in merge and PR
    mode (a PR run asks the classifier for the same merge at every item), a setup hint fed by `GET /api/agents/merge-check` when no settings file allows every git merge

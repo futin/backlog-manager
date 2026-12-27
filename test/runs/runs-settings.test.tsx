@@ -51,14 +51,14 @@ describe('RunsSettings', () => {
       the design deliberately dropped is worse than no test at all.
 
       What survives is the half that is still true and still worth pinning:
-      the card exists on Runs › Settings and holds its own two rows rather than having
+      the card exists on Runs › Settings and holds its own three rows rather than having
       shed them into the Dispatch card beside it.
     */
-    it('holds its own two rows on Runs › Settings', async () => {
+    it('holds its own three rows on Runs › Settings', async () => {
       await renderView();
 
       expect(groupTitles()).toContain('Orchestrator');
-      expect(rowNamesIn('Orchestrator')).toEqual(['Default merge mode', 'Default question mode']);
+      expect(rowNamesIn('Orchestrator')).toEqual(['Default merge mode', 'Default question mode', 'Fix loops per item']);
     });
 
     // Starts on `park` — what every run did before the mode existed — and
@@ -74,6 +74,25 @@ describe('RunsSettings', () => {
       await userEvent.selectOptions(select, 'decide');
       const stored = JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}');
       expect(stored.orchestrateDefaultQuestionMode).toBe('decide');
+    });
+
+    it('steps the fix loops an item gets up from 2, and stores the pick', async () => {
+      await renderView();
+      expect(screen.getByLabelText('Fix loops per item')).toHaveTextContent(/^2$/);
+
+      await userEvent.click(screen.getByRole('button', { name: 'Increase Fix loops per item' }));
+      expect(screen.getByLabelText('Fix loops per item')).toHaveTextContent(/^3$/);
+      expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').orchestrateDefaultFixLoops).toBe(3);
+    });
+
+    it.each([
+      [6, 'Increase', 'Decrease'],
+      [1, 'Decrease', 'Increase']
+    ])('stops the fix-loop stepper at %i', async (stored, stopped, open) => {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ orchestrateDefaultFixLoops: stored }));
+      await renderView();
+      expect(screen.getByRole('button', { name: `${stopped} Fix loops per item` })).toBeDisabled();
+      expect(screen.getByRole('button', { name: `${open} Fix loops per item` })).toBeEnabled();
     });
 
     const pressedMode = (): string[] =>

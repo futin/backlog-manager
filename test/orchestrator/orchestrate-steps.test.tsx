@@ -114,6 +114,8 @@ function makeDraft(
     mergeModeLabels: mergeModeOptionLabels('main'),
     questionMode: 'park',
     setQuestionMode: jest.fn(),
+    fixLoopLimit: 2,
+    setFixLoopLimit: jest.fn(),
     base: 'main',
     setBase: jest.fn(),
     branches: ['main'],
@@ -279,6 +281,24 @@ describe('ModesStep', () => {
     unmount();
     render(<ModesStep draft={makeDraft({ mergeCoverage: uncovered, mergeMode: 'branch' })} />);
     expect(screen.queryByText('/abs/alpha/.claude/settings.local.json')).not.toBeInTheDocument();
+  });
+
+  it('steps the draft’s fix-loop limit', () => {
+    const draft = makeDraft({ fixLoopLimit: 4 });
+    render(<ModesStep draft={draft} />);
+    expect(screen.getByLabelText('Fix loops per item')).toHaveTextContent(/^4$/);
+    fireEvent.click(screen.getByRole('button', { name: 'Increase Fix loops per item' }));
+    expect(draft.setFixLoopLimit).toHaveBeenCalledTimes(1);
+    expect(draft.setFixLoopLimit).toHaveBeenCalledWith(5);
+  });
+
+  // Every other field here is a `<label>`, and a label passes a click on its words to the first control inside it. Around a stepper that control is `−`, so
+  // reading the field's name with a finger would take a loop away.
+  it('changes nothing when the words "Fix loops per item" are clicked', () => {
+    const draft = makeDraft({ fixLoopLimit: 4 });
+    render(<ModesStep draft={draft} />);
+    fireEvent.click(screen.getByText('Fix loops per item'));
+    expect(draft.setFixLoopLimit).not.toHaveBeenCalled();
   });
 
   it('shows start’s error', () => {

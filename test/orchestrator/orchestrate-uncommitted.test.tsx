@@ -387,6 +387,7 @@ describe('OrchestrateSheet — the uncommitted flag', () => {
       permissionMode: 'acceptEdits',
       mergeMode: 'merge',
       questionMode: 'park',
+      fixLoopLimit: 2,
       // task-44: the sheet sends its base on every launch, `'main'` included.
       base: 'main'
     });
@@ -418,6 +419,7 @@ describe('OrchestrateSheet — the uncommitted flag', () => {
       permissionMode: 'acceptEdits',
       mergeMode: 'merge',
       questionMode: 'park',
+      fixLoopLimit: 2,
       // task-44: the sheet sends its base on every launch, `'main'` included.
       base: 'main',
       ids: ['bug-1', 'task-3']

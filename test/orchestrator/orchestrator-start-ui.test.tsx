@@ -16,7 +16,15 @@ import { homeOffer, homeOnly, proOffer, proSuggested } from '../helpers/offers';
 import { NO_MACHINE_TEXT } from '../../client/src/lib/dashboards';
 import { DEFAULT_REVIEW_CONFIG } from '../../shared/agent';
 import { RUN_IN_PROGRESS_CODE } from '../../shared/types';
-import type { AgentsStatus, BacklogItem, OrchestratorRun, OrchestratorRunsPayload, ProjectOffers, ProjectSummary } from '../../shared/types';
+import type {
+  AgentsStatus,
+  BacklogItem,
+  OrchestratorRun,
+  OrchestratorRunsPayload,
+  ProjectOffers,
+  ProjectSummary,
+  StartOrchestrateRequest
+} from '../../shared/types';
 import { OrchestratorRunsProvider } from '../../client/src/hooks/OrchestratorRunsContext';
 import { settle } from '../helpers/settle';
 
@@ -814,7 +822,7 @@ describe('OrchestrateSheet', () => {
       effort: 'high',
       permissionMode: 'plan',
       mergeMode: 'merge',
-      questionMode: 'park', base: 'main'
+      questionMode: 'park', fixLoopLimit: 2, base: 'main'
     });
     expect(onClose).toHaveBeenCalled();
   });
@@ -868,7 +876,9 @@ describe('OrchestrateSheet', () => {
     await toModes();
     await userEvent.click(screen.getByRole('button', { name: 'start' }));
     await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].body).toEqual({ project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', base: 'main' });
+    expect(calls[0].body).toEqual({
+      project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', fixLoopLimit: 2, base: 'main'
+    });
   });
 
   // --- Test case 7 ---------------------------------------------------
@@ -1021,7 +1031,9 @@ describe('OrchestrateSheet', () => {
     await userEvent.click(screen.getByRole('button', { name: 'start' }));
 
     await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].body).toEqual({ project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', base: 'main' });
+    expect(calls[0].body).toEqual({
+      project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', fixLoopLimit: 2, base: 'main'
+    });
   });
 
   it('sends exactly the still-checked ids, in board order, once one is unchecked', async () => {
@@ -1038,6 +1050,7 @@ describe('OrchestrateSheet', () => {
       permissionMode: 'acceptEdits',
       mergeMode: 'merge',
       questionMode: 'park',
+      fixLoopLimit: 2,
       base: 'main',
       ids: ['bug-1', 'task-2']
     });
@@ -1092,6 +1105,7 @@ describe('OrchestrateSheet', () => {
       permissionMode: 'acceptEdits',
       mergeMode: 'merge',
       questionMode: 'park',
+      fixLoopLimit: 2,
       base: 'main',
       ids: ['task-2']
     });
@@ -1114,7 +1128,9 @@ describe('OrchestrateSheet', () => {
     await userEvent.click(screen.getByRole('button', { name: 'start' }));
 
     await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].body).toEqual({ project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', base: 'main' });
+    expect(calls[0].body).toEqual({
+      project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', fixLoopLimit: 2, base: 'main'
+    });
   });
 
   /* An ungroomed item is a legal pick. The run really will queue it, gate
@@ -1149,6 +1165,7 @@ describe('OrchestrateSheet', () => {
       permissionMode: 'acceptEdits',
       mergeMode: 'merge',
       questionMode: 'park',
+      fixLoopLimit: 2,
       base: 'main',
       ids: ['bug-2']
     });
@@ -1200,7 +1217,9 @@ describe('OrchestrateSheet', () => {
     await userEvent.click(screen.getByRole('button', { name: 'start' }));
 
     await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].body).toEqual({ project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', base: 'main' });
+    expect(calls[0].body).toEqual({
+      project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', fixLoopLimit: 2, base: 'main'
+    });
   });
 
   // =====================================================================
@@ -1261,7 +1280,9 @@ describe('OrchestrateSheet', () => {
     await userEvent.click(screen.getByRole('button', { name: 'start' }));
 
     await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].body).toEqual({ project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'pr', questionMode: 'park', base: 'main' });
+    expect(calls[0].body).toEqual({
+      project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'pr', questionMode: 'park', fixLoopLimit: 2, base: 'main'
+    });
   });
 
   // A files project, one with no `backlog/`, and one whose marker the build cannot read all have a source that is not `github`, and the server refuses `pr`
@@ -1282,7 +1303,9 @@ describe('OrchestrateSheet', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'start' }));
     await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].body).toEqual({ project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', base: 'main' });
+    expect(calls[0].body).toEqual({
+      project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', fixLoopLimit: 2, base: 'main'
+    });
   });
 
   // A stored `branch` default is valid for every source and must survive the fallback untouched.
@@ -1309,7 +1332,9 @@ describe('OrchestrateSheet', () => {
     await userEvent.click(screen.getByRole('button', { name: 'start' }));
 
     await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].body).toEqual({ project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', base: 'main' });
+    expect(calls[0].body).toEqual({
+      project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', fixLoopLimit: 2, base: 'main'
+    });
   });
 
   // --- Test case 3 -----------------------------------------------------
@@ -1326,7 +1351,9 @@ describe('OrchestrateSheet', () => {
     await userEvent.click(screen.getByRole('button', { name: 'start' }));
 
     await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].body).toEqual({ project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', base: 'main' });
+    expect(calls[0].body).toEqual({
+      project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', fixLoopLimit: 2, base: 'main'
+    });
   });
 
   // --- Test case 4 -----------------------------------------------------
@@ -1617,8 +1644,8 @@ describe('OrchestrateSheet', () => {
     expect(screen.queryByRole('button', { name: 'back' })).not.toBeInTheDocument();
   });
 
-  it('puts all five pickers on step 3 and none of them before it', async () => {
-    const labels = ['Permission mode', 'Model', 'Effort', 'Merge mode', 'Question mode'];
+  it('puts all six pickers on step 3 and none of them before it', async () => {
+    const labels = ['Permission mode', 'Model', 'Effort', 'Merge mode', 'Question mode', 'Fix loops per item'];
     await renderSheet({ items: THREE });
 
     for (const label of labels) expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
@@ -1707,8 +1734,55 @@ describe('OrchestrateSheet', () => {
       project: '/abs/alpha',
       permissionMode: 'acceptEdits',
       mergeMode: 'merge',
-      questionMode: 'decide', base: 'main'
+      questionMode: 'decide', fixLoopLimit: 2, base: 'main'
     });
+  });
+
+  // --- The fix-loop stepper ---
+
+  const fixLoops = (): string | null => screen.getByLabelText('Fix loops per item').textContent;
+
+  it('seeds the fix loops from Settings and posts them untouched', async () => {
+    localStorage.setItem('backlog-manager.settings', JSON.stringify({ orchestrateDefaultFixLoops: 4 }));
+    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
+    await renderSheet();
+    await toModes();
+    expect(fixLoops()).toBe('4');
+
+    await userEvent.click(screen.getByRole('button', { name: 'start' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect((calls[0].body as StartOrchestrateRequest).fixLoopLimit).toBe(4);
+  });
+
+  // One launch's pick, never a new default: the sheet does not write Settings.
+  it('posts the stepped fix loops and leaves the stored setting alone', async () => {
+    localStorage.setItem('backlog-manager.settings', JSON.stringify({ orchestrateDefaultFixLoops: 4 }));
+    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
+    await renderSheet();
+    await toModes();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Fix loops per item' }));
+    expect(fixLoops()).toBe('5');
+    await userEvent.click(screen.getByRole('button', { name: 'start' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect((calls[0].body as StartOrchestrateRequest).fixLoopLimit).toBe(5);
+    expect(JSON.parse(localStorage.getItem('backlog-manager.settings') ?? '{}').orchestrateDefaultFixLoops).toBe(4);
+  });
+
+  // A hand-edited figure off the scale would be a 400 from the server. What the stepper shows is what is sent, and both are on the scale.
+  it.each([
+    [99, 6],
+    ['abc', 2]
+  ])('shows and posts a stored fix-loop setting of %p as %i', async (stored, expected) => {
+    localStorage.setItem('backlog-manager.settings', JSON.stringify({ orchestrateDefaultFixLoops: stored }));
+    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
+    await renderSheet();
+    await toModes();
+    expect(fixLoops()).toBe(String(expected));
+
+    await userEvent.click(screen.getByRole('button', { name: 'start' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect((calls[0].body as StartOrchestrateRequest).fixLoopLimit).toBe(expected);
   });
 
   // =====================================================================
@@ -1768,6 +1842,7 @@ describe('OrchestrateSheet', () => {
       permissionMode: 'acceptEdits',
       mergeMode: 'merge',
       questionMode: 'park',
+      fixLoopLimit: 2,
       base: 'main',
       ids: ['task-1', 'bug-1', 'task-2']
     });
@@ -1796,7 +1871,7 @@ describe('OrchestrateSheet', () => {
       project: '/abs/alpha',
       permissionMode: 'acceptEdits',
       mergeMode: 'merge',
-      questionMode: 'park', base: 'main'
+      questionMode: 'park', fixLoopLimit: 2, base: 'main'
     });
   });
 
@@ -1830,6 +1905,7 @@ describe('OrchestrateSheet', () => {
       permissionMode: 'acceptEdits',
       mergeMode: 'merge',
       questionMode: 'park',
+      fixLoopLimit: 2,
       base: 'main',
       ids: ['bug-1', 'task-2', 'task-3']
     });
@@ -1959,7 +2035,9 @@ describe('OrchestrateSheet', () => {
       await waitFor(() => expect(screen.getByRole('button', { name: 'start' })).toBeEnabled());
       await userEvent.click(screen.getByRole('button', { name: 'start' }));
       await waitFor(() => expect(calls).toHaveLength(1));
-      expect(calls[0].body).toEqual({ project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', base: 'main' });
+      expect(calls[0].body).toEqual({
+        project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', fixLoopLimit: 2, base: 'main'
+      });
       expect(calls[0].body).not.toHaveProperty('machine');
     });
 
@@ -1990,6 +2068,7 @@ describe('OrchestrateSheet', () => {
         permissionMode: 'acceptEdits',
         mergeMode: 'pr',
         questionMode: 'park',
+        fixLoopLimit: 2,
         base: 'main',
         machine: 'Pro'
       });
