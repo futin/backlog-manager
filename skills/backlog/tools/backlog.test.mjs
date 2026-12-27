@@ -3189,6 +3189,7 @@ test('backlog-groom writes a 3–8 line ## Verify that is not part of groomed-ne
   const RULES = [
     ['## Verify', 'groom writes a `## Verify` section'],
     ['3–8 lines', 'the 3–8 line bound'],
+    ['Run each command once before you write its line', 'a check that passes without testing anything is caught by the groom, not published'],
     ['`## Verify` is not part of groomed-ness', 'Verify never decides groomed-ness'],
     ['`## Goal`, `## Plan`, `## Test cases`, `## Done when`, `## Verify`, `## Points`', 'a promoted task gets all six headings'],
   ]
