@@ -39,6 +39,7 @@ import {
   readRunJson,
   run,
   runApi,
+  runAs,
   runFile,
   runsDir,
   seedReadyTask,
@@ -326,6 +327,47 @@ test('pr 3.7: the mint’s ls-remote spawn carries a timeout, and asks for the d
   const { args, options } = orch.runBranchLsRemote('/some/root', '2026-10-15');
   assert.deepEqual(args, ['-C', '/some/root', 'ls-remote', '--heads', 'origin', 'backlog/run-2026-10-15-*']);
   assert.ok(Number.isFinite(options.timeout) && options.timeout > 0, `timeout must be a positive number, got ${options.timeout}`);
+  // An origin that wants credentials would otherwise prompt on the terminal of a hand-run `init`.
+  assert.equal(options.env?.GIT_TERMINAL_PROMPT, '0');
+});
+
+test('pr 3.7: the run branch gets no upstream under branch.autoSetupMerge=always', async (t) => {
+  const fx = prFixture(t);
+  // With `always`, a local start point becomes the new branch's upstream unless the mint passes `--no-track`.
+  gitOk(fx.project, 'config', 'branch.autoSetupMerge', 'always');
+
+  const out = await initPr(fx);
+
+  assert.equal(out.status, 0, out.stderr);
+  const [runBranch] = runBranches(fx.project);
+  assert.equal(gitOk(fx.project, 'for-each-ref', '--format=%(upstream)', `refs/heads/${runBranch}`).trim(), '');
+});
+
+test('pr 3.7: a tag sharing the target’s name is not what the run branch is cut from', async (t) => {
+  const fx = prFixture(t);
+  // git resolves a bare `feature/x` to the tag before the branch, so only `refs/heads/feature/x` names the branch.
+  gitOk(fx.project, 'tag', 'feature/x');
+  fs.writeFileSync(path.join(fx.project, 'later.txt'), 'later\n');
+  commitEverything(fx.project, 'later on main');
+  gitOk(fx.project, 'branch', 'feature/x');
+
+  const out = await initPr(fx, ['--base', 'feature/x']);
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(tipOf(fx.project, readRunJson(fx).base), tipOf(fx.project, 'refs/heads/feature/x'));
+});
+
+test('pr 3.7: git refusing to create the run branch is exit 1, and no run file is written', async (t) => {
+  const fx = prFixture(t);
+  // A branch named plain `backlog` occupies the ref path, so git cannot create `refs/heads/backlog/run-…`.
+  gitOk(fx.project, 'branch', 'backlog', 'main');
+
+  const out = await initPr(fx);
+
+  assert.equal(out.status, 1, out.stderr);
+  assert.match(out.stderr, /could not create the run branch/);
+  assert.match(out.stderr, /Nothing was written/);
+  assert.equal(fs.existsSync(runFile(fx.home, fx.project)), false);
 });
 
 // 3.8
@@ -734,18 +776,20 @@ test('pr 4.7: pr-draft refuses a non-pr run, a run with nothing merged, and a ru
       (fx) => {
         patchRun(fx, { mergeMode: 'merge', mergeModeEffective: 'merge', base: 'main', prTarget: null });
         setQueue(fx, { 'task-1': 'merged' });
-      }
+      },
+      /pr-draft is for a pr-mode run/
     ],
-    ['nothing merged', (fx) => setQueue(fx, { 'task-1': 'branched' })],
+    ['nothing merged', (fx) => setQueue(fx, { 'task-1': 'branched' }), /no item in this run is merged/],
     [
       'prUrl set',
       (fx) => {
         setQueue(fx, { 'task-1': 'merged' });
         patchRun(fx, { prUrl: 'https://github.com/futin/backlog-manager/pull/275' });
-      }
+      },
+      /this run's PR already exists/
     ]
   ];
-  for (const [name, arrange] of cases) {
+  for (const [name, arrange, reason] of cases) {
     const fx = handPrRun(t);
     arrange(fx);
     const before = fs.readFileSync(fx.file);
@@ -754,6 +798,8 @@ test('pr 4.7: pr-draft refuses a non-pr run, a run with nothing merged, and a ru
 
     assert.equal(out.status, 1, `${name}: ${out.stdout}`);
     assert.equal(out.stdout, '', name);
+    // The reason as well as the status: a later `git log` over a null target also exits 1 with nothing written.
+    assert.match(out.stderr, reason, name);
     assert.equal(fs.existsSync(prDir(fx)), false, `${name}: nothing may be written under <dir>/pr/`);
     assert.ok(before.equals(fs.readFileSync(fx.file)), `${name}: the run file must be unchanged`);
   }
@@ -809,6 +855,29 @@ test('pr 4.8: pr --url on a run degraded to branch mode still records the URL', 
 
   assert.equal(out.status, 0, out.stderr);
   assert.equal(readRunJson(fx).prUrl, 'https://github.com/o/r/pull/7');
+});
+
+// The driver lease over the two PR commands: `pr --url` writes the run file so it is leased; `pr-draft` writes only `<dir>/pr/body.md`, and an aborted
+// run's summary runs it from whichever session did the abort.
+test('pr 4.8: pr --url refuses a session that is not the driver with exit 7, and writes nothing', (t) => {
+  const fx = handPrRun(t);
+  const before = fs.readFileSync(fx.file);
+
+  const out = runAs('sess-other', fx.project, fx.home, 'pr', '--url', 'https://github.com/o/r/pull/7');
+
+  assert.equal(out.status, 7, out.stderr);
+  assert.match(out.stderr, new RegExp(TEST_SESSION_ID));
+  assert.ok(before.equals(fs.readFileSync(fx.file)), 'the run file must be unchanged');
+});
+
+test('pr 4.8: pr-draft drafts for a session that is not the driver', (t) => {
+  const fx = handPrRun(t);
+  setQueue(fx, { 'task-1': 'merged' });
+
+  const out = runAs('sess-other', fx.project, fx.home, 'pr-draft');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.ok(fs.existsSync(path.join(prDir(fx), 'body.md')));
 });
 
 // 4.9
@@ -898,6 +967,48 @@ test('pr 5.3: a _base- worktree still holding the run branch keeps it, with one 
   assert.equal(lines.length, 1, out.stderr);
   assert.ok(lines[0].includes(fx.runBranch), lines[0]);
 });
+
+// The other three ways git can answer badly. Each is housekeeping after the status write, so each says so once and `finish` still exits 0.
+for (const [what, arrange, line, branchKept] of [
+  [
+    'a run branch that cannot be read',
+    (fx) => gitOk(fx.project, 'update-ref', '-d', `refs/heads/${fx.runBranch}`),
+    /was not removed: it could not be read/,
+    false
+  ],
+  [
+    'a range that cannot be counted',
+    (fx) => {
+      const written = JSON.parse(fs.readFileSync(fx.file, 'utf8'));
+      written.prTarget = 'no-such-target';
+      fs.writeFileSync(fx.file, `${JSON.stringify(written, null, 2)}\n`);
+    },
+    /was kept: its commits beyond no-such-target could not be counted/,
+    true
+  ],
+  [
+    'an update-ref git refuses',
+    // A held ref lock: every read still works and only the delete fails.
+    (fx) => fs.writeFileSync(path.join(fx.project, '.git', 'refs', 'heads', `${fx.runBranch}.lock`), ''),
+    /was kept: git refused to delete it/,
+    true
+  ]
+]) {
+  test(`pr 5.3: ${what} is reported once, naming the branch, and finish still exits 0`, (t) => {
+    const fx = handPrRun(t);
+    arrange(fx);
+
+    const out = run(fx.project, fx.home, 'finish', '--status', 'done');
+
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(readRunJson(fx).status, 'done');
+    assert.deepEqual(runBranches(fx.project), branchKept ? [fx.runBranch] : []);
+    // Not a line count: git's own words follow in the same message and run over several lines.
+    const said = stderrLines(out).filter((l) => l.startsWith(`run branch ${fx.runBranch} `));
+    assert.equal(said.length, 1, out.stderr);
+    assert.match(said[0], line);
+  });
+}
 
 // 5.4
 test('pr 5.4: paused never deletes; done, failed and aborted (directly and through abort) do', (t) => {

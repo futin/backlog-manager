@@ -361,6 +361,13 @@ test('readPermissionDenials takes the LAST result event when a resumed transcrip
   assert.equal(denials[0].tool_use_id, 'toolu_01ResumedRunDenial');
 });
 
+test('readPermissionDenials takes a clean LAST result over an earlier refused one', (t) => {
+  // The other order: keeping the last NON-EMPTY list would report a resumed session that finished clean as denied.
+  const file = writeRefusals(path.join(refusalDir(t), 's.jsonl'), [CLASSIFIER_REFUSAL], []);
+
+  assert.deepEqual(readPermissionDenials(file), []);
+});
+
 test('readPermissionDenials returns no denials for a transcript that has no result event at all', () => {
   // The crashed-session shape watch already knows about: the child died
   // before it could summarise anything. "No denials recorded" is the honest
@@ -831,7 +838,8 @@ test('references/recovery.md keeps all six reconcile verdicts', () => {
   // other file saying what that word means.
   const text = fs.readFileSync(path.join(REFERENCES, 'recovery.md'), 'utf8');
   for (const verdict of ['resume-after-limit', 'resume-session', 'redispatch-after-stop', 'inspect', 'park', 'skip']) {
-    assert.ok(text.includes(verdict), `recovery.md no longer explains the "${verdict}" verdict`);
+    // Its own bullet, not the bare word: "inspection", "parked" and "skips" are all over the rest of the file.
+    assert.match(text, new RegExp(`^- \\*\\*\`${verdict}\`\\*\\* — `, 'm'), `recovery.md no longer explains the "${verdict}" verdict`);
   }
 });
 
@@ -1404,9 +1412,15 @@ const BACKGROUND_RULE =
   'before the turn ends.';
 
 test('the background rule names its one exception with the recorded-pid kill and the turn-end deadline', () => {
-  assert.ok(BACKGROUND_RULE.includes('never end a turn with one still running'), 'the rule no longer bans ending a turn with a background process alive');
-  assert.ok(BACKGROUND_RULE.includes('killed by that pid, never by pattern'), 'the exception no longer names the recorded-pid kill');
-  assert.ok(BACKGROUND_RULE.includes('before the turn ends'), 'the exception no longer says the server dies before the turn ends');
+  // Read from SKILL.md, every copy it carries (fresh dispatch, fix loop, retry), not from the constant above: a check of the constant cannot fail.
+  const flat = fs.readFileSync(SKILL_MD, 'utf8').replace(/\s*\n\s*/g, ' ');
+  const copies = flat.split('Never run a command in the background').slice(1).map((rest) => rest.slice(0, 400));
+  assert.ok(copies.length >= 3, `expected the rule in at least three prompts, found ${copies.length}`);
+  for (const copy of copies) {
+    assert.ok(copy.includes('never end a turn with one still running'), 'the rule no longer bans ending a turn with a background process alive');
+    assert.ok(copy.includes('killed by that pid, never by pattern'), 'the exception no longer names the recorded-pid kill');
+    assert.ok(copy.includes('before the turn ends'), 'the exception no longer says the server dies before the turn ends');
+  }
 });
 
 test('the fix-loop prompt file is told to carry the same background rule', () => {
@@ -2437,6 +2451,19 @@ test('every project-root git command in SKILL.md is on the HEAD-independent allo
     const rest = line.slice(at + marker.length);
     if (!allowed.some((a) => a.re.test(rest))) offenders.push(line);
   }
+  // A bare `git …` runs in the project root too: the driver never leaves it. Fenced commands only, so prose that names a command is not read as one, and
+  // quoted strings are blanked first so a `;` or a `git` inside a -m message is text.
+  const bareAllowed = [
+    { why: '§2 merge probe: HEAD into itself changes nothing', re: /^merge --no-ff --no-edit HEAD$/ },
+    { why: '§2 tracker merge probe: HEAD into itself changes nothing', re: /^merge --no-ff( -m "")+ HEAD$/ },
+    { why: '§10 summary: printed for the person to run later, never run by the driver', re: /^merge --no-ff backlog\/<id>$/ },
+  ];
+  for (const command of fencedCommands(text)) {
+    const bare = command.replace(/"[^"]*"/g, '""').replace(/'[^']*'/g, "''");
+    for (const [, , rest] of bare.matchAll(/(^|[(;&|])\s*git\s+(?!-C\s)([^;&|)]*)/g)) {
+      if (!bareAllowed.some((a) => a.re.test(rest.trim()))) offenders.push(command);
+    }
+  }
   assert.deepEqual(
     offenders,
     [],
@@ -2464,7 +2491,12 @@ test('SKILL.md carries the tracker push and pull, and leaves the files merge lin
   // tracker-shaped edit that also rewrote the ordinary merge would pass every
   // assertion above.
   assert.ok(text.includes('git -C "<base tree>" merge --no-ff --no-edit backlog/<id>'), 'the files merge line changed');
-  assert.ok(!/files[^\n]*\bgit push\b/i.test(text), 'a files-path push appeared in SKILL.md');
+  // Matched as this skill writes a push, `git -C "<tree>" push …`. The two below are the tracker ones; a third is a push no tracker rule covers.
+  assert.deepEqual(
+    fencedCommands(text).filter((l) => /\bgit(\s+-[cC]\s+("[^"]*"|'[^']*'|\S+))*\s+push\b/.test(l)),
+    ['git -C "$PWD/.worktrees/<n>" push -u origin backlog/<n>', 'git -C "<base tree>" push origin <base>'],
+    'a files-path push appeared in SKILL.md'
+  );
 });
 
 test('SKILL.md says a classifier-denied PUSH parks, in the push paragraph itself', () => {

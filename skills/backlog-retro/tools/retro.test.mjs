@@ -74,6 +74,27 @@ test('retro.mjs rejects an unknown command', (t) => {
   assert.ok(r.stderr.includes('unknown command: bogus'), r.stderr);
 });
 
+// A mistyped flag that was silently dropped would sweep the whole machine and report it as the one project asked for; a value flag with nothing after it, or
+// with another flag after it, is the same mistake.
+test('retro.mjs refuses an unknown option and a value flag with no value, on every command', (t) => {
+  const fx = retroFixture(t);
+  const cases = [
+    [['sweep', '--porject', '/x'], 'unknown option: --porject'],
+    [['record', '--swep', 's.json'], 'unknown option: --swep'],
+    [['last', '--json'], 'unknown option: --json'],
+    [['sweep', '--project'], '--project needs a value'],
+    [['sweep', '--project', '--text'], '--project needs a value'],
+    [['record', '--sweep'], '--sweep needs a value'],
+    [['last', '--home'], '--home needs a value']
+  ];
+  for (const [args, needle] of cases) {
+    const r = run(fx, ...args);
+    assert.equal(r.status, 1, `${args.join(' ')}: ${r.stderr}`);
+    assert.ok(r.stderr.includes(needle), `${args.join(' ')}: ${r.stderr}`);
+    assert.equal(r.stdout, '', args.join(' '));
+  }
+});
+
 // --- Task 2: run files ---------------------------------------------------
 
 // Writes a run file exactly where orchestrate.mjs would: `run.json` for the
@@ -1110,8 +1131,7 @@ test('record refuses a candidate whose kind is outside the three', (t) => {
     labels: { reviews: {}, candidates: [{ title: 'x', kind: 'refactor', project: 'P', status: 'filed' }] }
   });
   const r = runWith(fx, {}, 'record', '--sweep', inputs.sweep, '--labels', inputs.labels, '--report', inputs.report);
-  assert.equal(r.status, 1);
-  assert.ok(r.stderr.includes('refactor'), r.stderr);
+  assertRecordRefused(fx, r, 'refactor', 'a kind outside the three');
   assert.deepEqual(fs.readdirSync(fx.retro), []);
 });
 

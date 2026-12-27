@@ -167,6 +167,26 @@ for (const [name, lib] of COPIES) {
     assert.match(lib.driftLine(r), /^unknown — /)
   })
 
+  // Cases 11 and 12 each hold one half: here the sha is one this clone lacks (a deleted branch, another machine) AND `created:` is there to fall back to.
+  test(`[${name}] case 12b: groomed-at names a sha this repo lacks → falls back to created:`, (t) => {
+    const dir = repo(t)
+    const before = commit(dir, { 'src/a.ts': 'a\n' }, 'before', '2026-05-01T12:00:00Z')
+    commit(dir, { 'src/a.ts': 'a2\n' }, 'after', '2026-05-03T12:00:00Z')
+    const missing = 'deadbeef'.repeat(5)
+    const args = { projectRoot: dir, body: taskBody('Edit `src/a.ts`.'), section: 'tasks', base: 'main' }
+
+    const r = lib.planDrift({ ...args, frontmatter: { 'groomed-at': missing, created: '2026-05-02' } })
+    assert.equal(r.status, 'drifted')
+    assert.equal(r.anchor, before)
+    assert.equal(r.anchorSource, 'created')
+    assert.equal(r.commits, 1)
+
+    // And when `created:` gives no commit either, the reason names the sha that could not be found.
+    const none = lib.planDrift({ ...args, frontmatter: { 'groomed-at': missing, created: '2026-04-01' } })
+    assert.equal(none.status, 'unknown')
+    assert.equal(none.reason, 'groomed-at deadbee is not in this repository and created: gives no commit')
+  })
+
   test(`[${name}] case 13: a plan naming no path → unknown, and the reason says so`, (t) => {
     const dir = repo(t)
     const c1 = commit(dir, { 'src/a.ts': 'a\n' }, 'c1')

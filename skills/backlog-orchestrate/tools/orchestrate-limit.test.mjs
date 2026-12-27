@@ -103,6 +103,31 @@ test('detectUsageLimit: a missing file is not a limit and does not throw', () =>
   assert.equal(detectUsageLimit(path.join(FIXTURES, 'no-such-file.jsonl')).limited, false);
 });
 
+// The mirror of the limit fixtures: the session DID end in an error, and it was not the usage limit. Reading it as one would write an account-wide hold
+// that stops ticks and other runs, and `inspect` would answer `limit` for an item that simply failed.
+test('detectUsageLimit: a session that ended in another error is not a limit', (t) => {
+  const home = holdHome(t);
+  const init = { type: 'system', subtype: 'init', session_id: 'sess-err' };
+  const text = [{ type: 'text', text: 'API Error: 500' }];
+  const cases = [
+    [
+      'a 500 from the API',
+      [
+        { type: 'assistant', message: { content: text }, error: 'server_error', api_error_status: 500 },
+        { type: 'result', subtype: 'success', is_error: true, api_error_status: 500, result: 'API Error: 500' }
+      ]
+    ],
+    ['an error result with no status and no assistant error', [{ type: 'result', subtype: 'error_max_turns', is_error: true }]]
+  ];
+  for (const [label, events] of cases) {
+    const file = path.join(home, 'other-error.jsonl');
+    fs.writeFileSync(file, [init, ...events].map((e) => JSON.stringify(e) + '\n').join(''));
+    const got = detectUsageLimit(file);
+    assert.equal(got.limited, false, label);
+    assert.equal(got.sessionId, 'sess-err', `${label}: the transcript was not read`);
+  }
+});
+
 // --- writeUsageHold / readUsageHold ---------------------------------------
 
 test('usageHoldPath sits directly under orchHome()', (t) => {
@@ -125,6 +150,8 @@ test('writeUsageHold clamps a reset more than 8 days out to mtime + 8 days', (t)
   const file = transcriptAt(t, home, '2027-01-15T07:00:00Z');
   const hold = writeUsageHold(input(file, { resetsAt: '2027-01-24T07:00:00.000Z' }), at('2027-01-15T07:01:00Z'));
   assert.equal(hold.until, '2027-01-23T07:00:00.000Z');
+  // The clamped time is not the published reset, so it must be shown as an estimate.
+  assert.equal(hold.resetKnown, false);
 });
 
 test('writeUsageHold stores the first 300 characters of a long message', (t) => {
@@ -152,6 +179,15 @@ test('writeUsageHold never shortens a hold that is later and still in the future
   assert.equal(fs.readFileSync(usageHoldPath(), 'utf8'), bytes);
   assert.equal(hold.until, '2027-01-15T10:00:00.000Z');
   assert.equal(hold.source.itemId, 'bug-3');
+});
+
+test('writeUsageHold extends a hold that is still in the future and ends earlier', (t) => {
+  const home = holdHome(t);
+  const file = transcriptAt(t, home, '2027-01-15T07:00:00Z');
+  const now = at('2027-01-15T07:00:00Z');
+  writeUsageHold(input(file, { resetsAt: '2027-01-15T07:30:00.000Z' }), now);
+  assert.equal(writeUsageHold(input(file), now).until, '2027-01-15T08:00:00.000Z');
+  assert.equal(readUsageHold(now).until, '2027-01-15T08:00:00.000Z');
 });
 
 test('writeUsageHold replaces a hold that is already past', (t) => {

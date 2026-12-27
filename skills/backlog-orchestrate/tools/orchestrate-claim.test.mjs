@@ -573,6 +573,66 @@ test('a resumed driver skips an item another run now holds, and leaves its workt
   assert.equal(fs.existsSync(worktree), true);
 });
 
+// The third answer a re-claim can get: neither won nor held by somebody else, but refused outright. The run cannot know whether it holds the item, so it stops
+// (exit 9) and gives nothing up — and the same command, run again once the API answers, takes every item back.
+test('a resumed driver whose second re-claim the API refuses exits 9, skips and releases nothing, and a second claim recovers', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const gate = gateRoutes([apiItem(project, 3), apiItem(project, 4)], { 3: GROOMED_TASK_BODY, 4: GROOMED_TASK_BODY });
+  let posted = 0;
+  // Posts 1 and 2 are the two preflights and 3 is the resume's first re-claim; 4, its second, is the one refused.
+  const downOnce = {
+    ...gate,
+    '/api/items/claim': (_body, _url, method) => {
+      if (method === 'GET') return { body: null };
+      posted += 1;
+      return posted === 4 ? { status: 503, body: { error: 'no token' } } : { status: 201, body: { commentId: 500 + posted, record: { v: 1 } } };
+    },
+  };
+
+  const { requests } = await withApi(claimRoutes(project, downOnce), async (port) => {
+    assert.equal((await runApi(project, home, port, 'init', '--project', project)).status, 0);
+    assert.equal((await runApi(project, home, port, 'stage', '3', 'preflight')).status, 0);
+    assert.equal((await runApi(project, home, port, 'stage', '4', 'preflight')).status, 0);
+
+    const refused = await runApi(project, home, port, 'claim');
+    assert.equal(refused.status, 9, refused.stderr);
+    assert.match(refused.stderr, /claiming #4 was refused: no token/);
+    const after = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
+    assert.deepEqual(after.queue.map((q) => q.stage), ['preflight', 'preflight'], 'a refusal is not another run holding the item');
+    assert.deepEqual(after.queue[1].claim, { commentId: 502 }, 'the refused item keeps the claim it had');
+
+    const again = await runApi(project, home, port, 'claim');
+    assert.equal(again.status, 0, again.stderr);
+  });
+
+  assert.equal(posts(requests, 'release').length, 0);
+  const written = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
+  assert.deepEqual(written.queue.map((q) => q.claim), [{ commentId: 505 }, { commentId: 506 }]);
+});
+
+// A release bills the item's running totals, which it reads off the claim first. A read that FAILED is not four zeros: the route takes an absent `counters` as
+// "nothing to bill" and leaves the claim's totals alone, where zeros would overwrite every earlier session's work on the item.
+test('a release whose counter read failed sends no counters key at all', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const unreadable = {
+    '/api/items/claim': (_body, _url, method) =>
+      method === 'GET' ? { status: 503, body: { error: 'rate limited' } } : { status: 201, body: { commentId: 501, record: { v: 1 } } },
+  };
+
+  const { out, requests } = await withApi(claimRoutes(project, unreadable), async (port) => {
+    assert.equal((await runApi(project, home, port, 'init', '--project', project)).status, 0);
+    assert.equal((await runApi(project, home, port, 'stage', '3', 'preflight')).status, 0);
+    return runApi(project, home, port, 'stage', '3', 'parked');
+  });
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stderr, /releasing without billing/);
+  const released = posts(requests, 'release');
+  assert.equal(released.length, 1);
+  assert.equal(released[0].body.commentId, 501);
+  assert.equal('counters' in released[0].body, false, JSON.stringify(released[0].body));
+});
+
 // --- I-1 … I-3: the snapshot, and the sidecars ------------------------------
 
 test('snapshot writes the issue body and the session-s Outcome to one file', async (t) => {
