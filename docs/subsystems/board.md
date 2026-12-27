@@ -715,8 +715,9 @@ column already renders nothing when `GET /api/items/uncommitted` answers `known:
   `lockedFor`, `narrowTo`, `defaultMachine` and the usage wording; `lib/remote-starting.ts` the `Starting on` readings.
 - `hooks/useBoard.ts` — mount and window focus, plus a 15s poll while any registered project's `source` is a tracker whose sync is not `off`
   (`hasSyncingTracker`, #17): a tracker's items move on the server's poll clock, which this tab has no event for. No syncing tracker means no timer at all.
-- `hooks/useTrackers.ts` — the shell's one instance, provided by `TrackersProvider` (`hooks/TrackersContext.tsx`) and read by the chip, by the Shared
-  Settings Sources card and by GitHub › Settings' Sync card through `useTrackersContext`. Mount and window focus, plus a timer on the server's poll clock: `nextDelay` arms the next read
+- `hooks/useTrackers.ts` — the shell's one instance, provided by `TrackersProvider` (`hooks/TrackersContext.tsx`) and read by the chip, by the
+  Sources card on Settings › General and by GitHub › Settings' Sync card through `useTrackersContext`. Mount and window focus, plus a timer on the server's poll
+  clock: `nextDelay` arms the next read
   `TRACKER_FETCH_SLACK_MS` after the newest stamp's cycle ends, drops to a 1 s floor while any `ok` repo of the same sweep is still due (the server stamps repos
   one after another, so the newest stamp lands before the sweep does), and waits one whole cycle — never the floor — once the newest deadline has passed with
   nothing due (overdue or failing stamps do not move) and after an error. No github row means no timer at all. Since #17 each row counts on its own
@@ -742,10 +743,11 @@ column already renders nothing when `GET /api/items/uncommitted` answers `known:
 - `components/github/` — `GithubSettingsView` (GitHub › Settings), `GithubSyncGroup`, its `Sync` card, and `GithubAccessGroup`, its `Access` card;
   `PullRequestsView` (GitHub › PRs) and the two layouts it switches between — `PrList`, `PrCards` — over the shared `PrRow`, `PrTrack` and `PrActions` (merge,
   auto-merge, update, resolve conflicts, open), `PrResolveLine` (the resolve status line under the strip),
-  `PrSubLines` (why-line, resolve line, outcome line) and `PrRepoNotes`; `components/settings/SourcesGroup.tsx` is the Shared report.
+  `PrSubLines` (why-line, resolve line, outcome line) and `PrRepoNotes`; `components/settings/SourcesGroup.tsx` is the Sources card on
+  Settings › General.
 - `lib/prs.ts`, `lib/pr-track.ts`, `lib/pr-merge-flow.ts`, `lib/pr-run.ts`, `lib/pr-resolve.ts`, `lib/prs-api.ts` and `hooks/usePullRequests.ts` — the PRs page's derivations (the track cells and `nextMove`, the merge hold and fold, the three write
   blocks, the default method, `UpdateMark`, `whyLine`, `outcomeLine`), its run-in-progress warning, its resolve helpers (`resolveBlock`,
-  `resolveGateFor`, `shownOutcome`, `resolveIndex`), its six fetchers and its one 60 s read (mounted once, by the shell);
+  `resolveGateFor`, `shownOutcome`, `resolveIndex`), its fetchers and its one 60 s read (mounted once, by the shell);
   `lib/pr-layouts.ts` is the layout key, its
   options (`PR_LAYOUT_OPTIONS`) and stored choice, `splitReach` (which hides the repos the token cannot read), `cardRepos` and `emptyRepoNote`, `byRepoName`, `byCreated`, the List's `prGroup` and `PR_GROUPS`, and the
   `needsYouCount` and `levelCounts` the rail's amber count still reads.

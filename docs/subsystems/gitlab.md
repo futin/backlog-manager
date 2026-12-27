@@ -58,7 +58,7 @@ anything else. One value per machine, not per repo, because one sweep reads ever
 `retryAt`. `off` sets no timer and marks the poller `parked`: still armed, so `Sync now` and a repos save still sweep (the cold-boot sweep still runs
 too, since `arm()` sweeps before it schedules), and the status keeps reading `connected` — only the automatic sweeps stop. `POST /api/gitlab/sync`
 `{ interval }` is the setting's one writer (`GitlabSyncRepository.writeInterval`, a compare-and-set: a lost race is a 409, an unavailable database or a refused import a 503, nothing written); after a write it calls `reschedule()`, which drops a pending timer (or the parked mark) and schedules again from the new value, so a change
-takes effect now, not after the old interval runs out. It does nothing while a sweep is in flight (that sweep's `finally` schedules from the new value) or
+takes effect now, not after the old interval runs out. It does nothing while a sweep is in flight (that sweep schedules from the new value as it ends) or
 while the poller is disarmed. The status carries the effective value as `interval`, in every state.
 
 **Per project, per sweep**: the opened MRs, then merged and closed MRs updated within `GITLAB_FINISHED_DAYS` (30), each `order_by=updated_at&sort=desc`, at
@@ -150,5 +150,5 @@ suites that mount `SettingsView` (whose Sources card needs the provider) without
   sources:
     - server/src/gitlab
   kind: subsystem
-  verified: 73b5a6cee0dc22feea54d8d9b0ae34c879c66851
+  verified: 677ee012c2639d9cf57569a3bfa2a3d7a03f7e7c
 -->
