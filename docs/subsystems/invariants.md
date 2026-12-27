@@ -58,6 +58,13 @@ read once, spend its whole teardown in subprocesses, and write that read back â€
 applies those to a fresh read. A session id fills an empty field and never replaces one, because the file's value is the newer fact. `finish` is a plain
 `mutateRun`, with its branch removal and tracker publishes outside it. A lock past its deadline is exit `1` before abort signals or removes anything.
 
+**The run file says where each item was cut from** (#251). `RunQueueItem.cutCommit` is the full sha of the base at the moment `worktree <id>` made the item's
+branch. A session that continues a parked item later has to tell the item's own commits from the ones its base already held, and nothing else says that
+reliably: a `pr` run's branch is deleted once its pull request is merged, a squash merge leaves none of its commits on the target, and the run branch's name
+may be used again. It is read inside the new tree right after the add, not at `init`, because the base moves while a run works. A reattached branch is never
+recorded: its tip already holds the item's work, so recording it would make that work look like the base's. `null`, and the field's absence in an older file,
+both mean unknown, and a failed read leaves `null` with one stderr line, because nothing in the run itself depends on it.
+
 `stage`, `attention`, `assume` and `heartbeat` joined them with `keepalive` (#951), the helper that stamps the run while a review holds the driver's
 foreground. Until then the driver was their only caller and nothing ran beside them; now a beat can land between any one's read and its write, and either blind
 write loses the other's â€” a `stage` put back to `reviewing`, a `fixLoops` count undone, an attention entry gone. Each still validates, spawns and calls the API

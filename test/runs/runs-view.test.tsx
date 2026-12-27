@@ -3325,8 +3325,8 @@ describe('a damaged run file, read through the server', () => {
    * Read through all three doors a local run has: the History list and its opened sheet (the archive routes), the Live sheet, and the Watchdog mode.
    */
   const EVERY_ITEM_FIELD: Record<Exclude<keyof RunQueueItem, 'id' | 'stage'>, true> = {
-    title: true, sessionId: true, worktree: true, branch: true, pid: true, permissionMode: true, fixLoops: true, stageAt: true, verification: true,
-    questions: true, note: true, assumptions: true, usage: true, claim: true, claimBilled: true, points: true
+    title: true, sessionId: true, worktree: true, branch: true, cutCommit: true, pid: true, permissionMode: true, fixLoops: true, stageAt: true,
+    verification: true, questions: true, note: true, assumptions: true, usage: true, claim: true, claimBilled: true, points: true
   };
   const EVERY_RUN_FIELD: Record<Exclude<keyof OrchestratorRun, 'runId' | 'project' | 'status' | 'updatedAt' | 'queue'>, true> = {
     startedAt: true, unpausedAt: true, maxItems: true, base: true, baseTree: true, mergeMode: true, mergeModeEffective: true, mergeModeNote: true,

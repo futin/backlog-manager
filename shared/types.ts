@@ -2757,6 +2757,14 @@ export interface RunQueueItem {
   /** The item's working branch name, or `null` for the same reasons as `sessionId`. */
   branch: string | null;
   /**
+   * The full sha the item's worktree was cut at: the base's commit when `orchestrate.mjs worktree` made a NEW branch, so what a later session subtracts to
+   * find the item's own change. `null` until then, for a branch that was only checked out again (its tip holds work), and when git could not say.
+   *
+   * Optional for `points`' reason: a run file older than the field has no such key, and a reader treats absent and `null` alike — the cut point is then worked
+   * out from the run's pull request or its run branch.
+   */
+  cutCommit?: string | null;
+  /**
    * The `--permission-mode` the headless session was dispatched under, or
    * `null` before dispatch and for an item skipped before it (same reasons
    * as `sessionId`). Recorded because the mode can now vary between runs: it

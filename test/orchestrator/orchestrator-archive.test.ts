@@ -578,6 +578,7 @@ describe('a run file short of a field a reader dereferences (#885)', () => {
   const COMPLETE_ITEM: Required<RunQueueItem> = {
     ...queueItem({ note: 'merged clean', assumptions: [{ question: 'q', answer: 'a' }], questions: ['why?'], fixLoops: 1 }),
     points: 5,
+    cutCommit: '02c1f4f0f24f0b497055212e84b1533cd1cbe2f9',
     usage: [
       {
         kind: 'execute',
@@ -624,6 +625,7 @@ describe('a run file short of a field a reader dereferences (#885)', () => {
     pid: { absent: 'its one reader is the tool; the type says absent and null mean the same' },
     worktree: { absent: 'no client reader' },
     branch: { absent: 'drawn as `row.branch ?? backlog/<id>`' },
+    cutCommit: { absent: 'no client reader; `backlog-resolve` reads the file itself and takes absent for unknown' },
     permissionMode: { absent: 'no client reader' },
     note: { absent: 'no client reader dereferences it' },
     assumptions: { absent: 'run-detail reads it as `?? []`' },
