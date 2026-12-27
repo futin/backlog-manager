@@ -84,6 +84,7 @@ describe('the orchestrator-run fixture', () => {
     pid: 'required',
     worktree: 'required',
     branch: 'required',
+    cutCommit: 'optional',
     permissionMode: 'required',
     fixLoops: 'required',
     stageAt: 'required',

@@ -7,7 +7,7 @@ import '@testing-library/jest-dom';
 import { fetchArchivedRun } from '../../client/src/lib/agents';
 import { RunDetail } from '../../client/src/components/runs/RunDetail';
 import { formatClock, formatDatedClock, formatSpanCompact } from '../../client/src/lib/run-time';
-import type { ArchiveQueueItem, OrchestratorArchiveRun, OrchestratorRun, RunQueueItem, RunStage, VerificationSummary } from '../../shared/types';
+import type { ArchiveQueueItem, OrchestratorArchiveRun, OrchestratorRun, ResolveParkedRun, RunQueueItem, RunStage, VerificationSummary } from '../../shared/types';
 
 /**
  * The zone every reading below is taken in (#241) — the global `TZ` pin (`test/helpers/global-setup.ts`), so the expected values written before the zone
@@ -1289,6 +1289,48 @@ describe('RunDetail · body order (2026-09-17)', () => {
     render(<RunDetail summary={summary} live={null} {...CONTROL_PROPS} />);
 
     expect(headings()).toEqual(['Branches to merge', 'Items', 'Machine time by stage', 'Attention']);
+  });
+
+  it('puts the parked block between the branch list and the items, and leaves attention last', () => {
+    mockFetchArchivedRun.mockImplementation(() => new Promise(() => {}));
+    const summary: OrchestratorArchiveRun = {
+      ...primarySummary(),
+      mergeMode: 'branch',
+      mergeModeEffective: 'branch',
+      queue: [archiveItem('h-1', 'branched', { branch: 'backlog/h-1' }), archiveItem('h-2', 'parked', { branch: 'backlog/h-2' })]
+    };
+    const parked: ResolveParkedRun = {
+      project: summary.project,
+      runId: summary.runId,
+      live: null,
+      questions: 0,
+      items: [
+        {
+          id: 'h-2',
+          title: 'h-2 title',
+          reason: 'one finding left',
+          hint: 'will look into it',
+          issue: 'open',
+          pr: null,
+          counts: true,
+          state: null,
+          note: null,
+          loop: null,
+          loops: null
+        }
+      ]
+    };
+    const { rerender } = render(<RunDetail summary={summary} live={null} parked={{ run: parked, onResolve: () => Promise.resolve() }} {...CONTROL_PROPS} />);
+
+    const block = screen.getByTestId('resolve-parked');
+    const [branches, items] = ['Branches to merge', 'Items'].map((name) => screen.getByText(name));
+    expect(precedes(branches, block)).toBe(true);
+    expect(precedes(block, items)).toBe(true);
+    // The block is a card with a head of its own, not another section of the sheet: the section labels are what they were.
+    expect(headings()).toEqual(['Branches to merge', 'Items', 'Machine time by stage', 'Attention']);
+
+    rerender(<RunDetail summary={summary} live={null} {...CONTROL_PROPS} />);
+    expect(screen.queryByTestId('resolve-parked')).toBeNull();
   });
 
   it('keeps the empty attention state at the foot', () => {

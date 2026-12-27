@@ -3046,7 +3046,7 @@ test('backlog-groom still gates the stamp on confirmation, and the gate still pr
 //
 // In THIS file rather than beside the skill it covers, like those cases and for
 // the same reason: `test:skills`'s glob is `skills/*/tools/*.test.mjs`, and
-// the suites in `backlog-execute/tools/` cover `low-risk.mjs` alone — none of
+// the suites in `backlog-execute/tools/` cover its two CLIs alone — none of
 // them reads the skill's prose. `agents/backlog-reviewer.md` is further still from any tool, and
 // is read here because the contract is between the two files, so one suite
 // asserting both halves is the only shape that can catch them drifting apart.
@@ -3835,6 +3835,123 @@ test('pr mode adds only .worktrees/ and node_modules to info/exclude', () => {
   assert.ok(commit.includes('cannot be told apart from the work'), 'pr-mode.md no longer stops on an untracked path it cannot attribute')
 })
 
+// --- execute continues parked work: `--continue-from`, `--fix-rounds`, `--open-with-findings` --------------------------------------------------------
+//
+// The three flags `backlog-resolve` types for a parked item. Each one loosens a rule pr mode otherwise holds without exception — an `execute/<id>` that
+// already exists is a stop, two fix rounds are the most, a `fix` verdict opens no PR — so what is pinned here is both halves: what the flag allows, and that
+// nothing is loosened without it. A flag refused quietly, or read in a mode that cannot honour it, would do the ordinary thing under the caller's belief
+// that it did the other one.
+const CONTINUE_FROM_MD = new URL('../../backlog-execute/references/continue-from.md', import.meta.url)
+
+const assertRules = (text, file, rules) => {
+  for (const [needle, rule] of rules) assert.ok(text.includes(needle), `${file} lost the rule: ${rule} (${needle})`)
+}
+
+test('backlog-execute refuses each parked-work flag where it cannot be honoured, by name', () => {
+  assertRules(proseSection(EXECUTE_SKILL_MD, '## Finish mode', '## Pick an item'), 'backlog-execute/SKILL.md Finish mode', [
+    ['`--continue-from <branch>`, `--fix-rounds <n>` and `--open-with-findings` are read in the same pass', 'the three flags are read once, with the others'],
+    ['Any of the three without `--finish pr`, or in a files project → stop and name that rule', 'each flag needs pr mode and a tracker project'],
+    ["`--continue-from` takes `backlog/<id>` or `execute/<id>` with this item's own id; any other value → stop", 'the branch is one of two, and this item’s'],
+    ['`--fix-rounds` outside 1 to 6 → stop, except `0` beside `--open-with-findings`', 'the range, and the one case for 0'],
+    ['`--open-with-findings` without `--fix-rounds 0` → stop', 'opening with findings means no more loops'],
+    ['`--open-with-findings` beside `--auto-merge` or `--low-risk-auto-merge` → stop', 'a PR with known findings is never armed to merge itself'],
+    ['Under an `[orchestrator-run` marker all three are ignored', 'a run owns its own rounds and its own git'],
+    ['references/continue-from.md', 'the reference that holds the first flag’s flow is named'],
+    ['never read it without the flag', 'an ordinary run does not pay for the reference']
+  ])
+})
+
+test('pr-mode keeps its rules when none of the parked-work flags is there', () => {
+  assertRules(prModeSection('### Otherwise, cut a new one'), 'pr-mode §2', [
+    ['already exists → stop and say so. Never reuse it from here and never delete it', 'an execute branch that exists still stops an ordinary run'],
+    ['Only `--continue-from execute/<id>` lifts this', 'the one flag, and the one value of it, that lifts the stop']
+  ])
+  assertRules(prModeSection('## 4. Verification fails'), 'pr-mode §4', [
+    ['**no commit, no push, no PR.**', 'red still stops an ordinary run at once'],
+    ['With `--fix-rounds <n>` and a round left, a red check is a fix round instead (§7)', 'the flag is what makes red a round']
+  ])
+  assertRules(prModeSection('## 7. Review'), 'pr-mode §7', [
+    ['a fix round, at most two', 'two rounds stay the limit without the flag'],
+    ['Without `--fix-rounds` nothing in this paragraph applies', 'the shared count belongs to the flag alone']
+  ])
+})
+
+test('pr-mode §3 leaves the takeover check out when the branch was already chosen', () => {
+  assertRules(prModeSection('## 3. Pick an item'), 'pr-mode §3', [
+    ['With `--continue-from` this whole check is skipped', 'the caller chose the branch, so the remote is not asked for another'],
+    ['An item carrying `inReview: true` is refused by the gate in either mode', 'the in-review refusal stands, flag or not']
+  ])
+})
+
+test('pr-mode §7 counts red checks and review findings in one number under --fix-rounds', () => {
+  assertRules(prModeSection('## 7. Review'), 'pr-mode §7', [
+    ['one count for red checks and review findings, starting at zero in this session', 'one shared count, from zero'],
+    ['fix loop <k> of <n>', 'each round is announced'],
+    ['Red with no round left opens no PR', 'a red check never becomes a PR'],
+    ['Never a second count, and never a round beyond `<n>`', 'no counter resets between build and review']
+  ])
+})
+
+test('pr-mode opens a PR with known findings only on the flag, green checks and a real verdict', () => {
+  assertRules(prModeSection('## 7. Review'), 'pr-mode §7', [
+    ['With `--open-with-findings`, a `"verdict":"fix"` with every check green goes to §8 instead', 'green and fix opens the PR'],
+    ['Red checks still open nothing', 'the flag does not cover a red check'],
+    ['an incomplete review, or no verdict at all, still opens nothing', 'the flag does not cover a review that proved nothing']
+  ])
+  assertRules(prModeSection('## 8. Push, open the PR'), 'pr-mode §8', [
+    ['a `## Open findings` section above `## Outcome`', 'the findings come first in the PR body'],
+    ['every open Critical and Important line', 'all of them, not a pick'],
+    ['marked `new`', 'a finding the person had not seen when they said yes is told apart'],
+    ['Continued from <branch> at <sha>', 'the PR body names the work it continues']
+  ])
+  assertRules(prModeSection('## 9. Leave the tree'), 'pr-mode §9', [
+    ['Continued from <branch> at <sha>', 'the final message names it too']
+  ])
+})
+
+test('continue-from.md: a first press carries the parked change in as one commit on a fresh base', () => {
+  assertRules(proseSection(CONTINUE_FROM_MD, '## From `backlog/<id>`', '## From `execute/<id>`'), 'continue-from.md', [
+    ['worktree add <root>/.worktrees/execute-<id> -b execute/<id> origin/<base>', 'the tree is cut from the fetched base'],
+    ['never local `<base>`', 'every place that measures against the base measures against the same commit'],
+    ['`execute/<id>` already exists, here or on origin → stop and say so', 'naming the parked branch while an earlier attempt exists is refused'],
+    ['carry.mjs" apply <id> --from backlog/<id> --base <base> --into <tree>', 'the one command that brings the change in'],
+    ['**one commit**', 'the parked history does not come along'],
+    ['continued from backlog/<id> at <sha>, tree <tree>', 'a later press can tell what this one took over'],
+    ['Execute-Base: <base>', 'a later takeover on another machine still accepts the branch'],
+    ['green skips the build and goes to a full review; red continues the work', '§3 step 4 decides from there'],
+    ['When one is not mechanical, put the tree back and remove it', 'an empty execute branch left behind would read as an earlier attempt'],
+    ['The parked worktree, its index and its branch are never changed', 'the parked work is read, never touched']
+  ])
+})
+
+test('continue-from.md: a second press never cuts, never squashes, and merges the fetched base in', () => {
+  assertRules(proseSection(CONTINUE_FROM_MD, '## From `execute/<id>`', '## What the PR and the last message say'), 'continue-from.md', [
+    ['Never cut, never squash', 'an earlier attempt is continued as it is'],
+    ['add it again when it is gone', 'a removed tree is no reason to start over'],
+    ['Commit what lies uncommitted there first', 'edits left in that tree are this flow’s own'],
+    ["§3's `Execute-Base:` proof", 'the pushed copy is proved before it is merged'],
+    ['neither contains the other → stop', 'two diverged copies were a question for the caller'],
+    ['merge -m "<subject>" -m "Execute-Base: <base>" --no-edit origin/<base>', 'the merge can title the PR and passes a later takeover'],
+    ["not §3's takeover merge", 'the merge that never resolves a conflict is another one'],
+    ['merge --abort', 'a conflict that is not mechanical is aborted'],
+    ['ends the session with the paths', 'and the caller is told where']
+  ])
+})
+
+test('continue-from.md: the PR and the last message name the branch and the commit', () => {
+  const text = flat(CONTINUE_FROM_MD)
+  assertRules(text, 'continue-from.md', [
+    ['git -C <root> fetch origin <base>', 'the base is fetched, because the local one may lack the code the item was built on'],
+    ['pr-resolve/references/classify.md', 'mechanical means what pr-resolve says it means'],
+    ['or that this session is not sure about** → resolve nothing', 'one doubtful hunk stops the whole carry'],
+    ['Use that commit, never local `<base>`, wherever', 'every rule that measures against the base measures against the fetched one'],
+    ['Continued from <branch> at <sha>', 'the one line both carry'],
+    ['The refusal gate stays as it is, `in-review` included', 'the flag lifts no gate']
+  ])
+  const raw = fs.readFileSync(CONTINUE_FROM_MD, 'utf8')
+  assert.deepEqual(raw.split('\n').filter((l) => /git push[^\n]*(--force|\s-f\b|\s\+)/.test(l)), [], 'continue-from.md has a git push line that forces')
+})
+
 // --- task-44: the orchestrator hands the reviewer its base -------------------
 //
 // Another two-files-one-contract seam, the same shape as the pair above and
@@ -4227,6 +4344,10 @@ const CLI_SOURCES = {
   'pr-resolve.mjs': fileURLToPath(new URL('../../pr-resolve/tools/pr-resolve.mjs', import.meta.url)),
   // backlog-execute's classifier. It prints one JSON verdict line a skill reads off a pipe, so the same truncation guard applies.
   'low-risk.mjs': fileURLToPath(new URL('../../backlog-execute/tools/low-risk.mjs', import.meta.url)),
+  // backlog-execute's carrier. Its one JSON line lists every commit and path a parked item holds, so it can outgrow a pipe's buffer.
+  'carry.mjs': fileURLToPath(new URL('../../backlog-execute/tools/carry.mjs', import.meta.url)),
+  // backlog-resolve's CLI. `check` prints every parked item's facts on one line, each with `carry.mjs`'s whole answer inside.
+  'resolve.mjs': fileURLToPath(new URL('../../backlog-resolve/tools/resolve.mjs', import.meta.url)),
 }
 
 // Comment lines are stripped before matching because retro.mjs's own note
@@ -4260,6 +4381,8 @@ const ENTRY_SHAPES = {
   'review.mjs': ['process.exitCode = main('],
   'pr-resolve.mjs': ['process.exitCode = main('],
   'low-risk.mjs': ['process.exitCode = main('],
+  'carry.mjs': ['process.exitCode = main('],
+  'resolve.mjs': ['process.exitCode = main('],
 }
 
 test('every skill CLI ends through process.exitCode, never process.exit', () => {

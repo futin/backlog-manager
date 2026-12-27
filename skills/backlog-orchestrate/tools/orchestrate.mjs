@@ -1557,6 +1557,8 @@ function makeQueueItem(id, title, points, stamp) {
     pid: null,
     worktree: null,
     branch: null,
+    // Null until `worktree <id>` cuts a new tree for this item, and still null for one whose branch was only checked out again: see `recordCutCommit`.
+    cutCommit: null,
     fixLoops: 0,
     stageAt: { pending: stamp },
     verification: [],
@@ -5056,6 +5058,23 @@ export function ensureExcludeLines(commonDir, patterns) {
   return missing;
 }
 
+// The commit a freshly cut item branch started at, on its queue item. A session that continues a parked item needs it to tell the item's own change from what
+// the base already held: the run branch may be gone by then, and its name may belong to a later run. Read inside the new tree, before anything is committed
+// there, so it is the base as it was at the add and not as it was at `init`. Only for a NEW branch: a reattached one carries the item's work, and its tip
+// recorded here would hide that work. The field helps a later reader and nothing in this run, so a failure is one stderr line and never fails the item.
+function recordCutCommit(dir, itemId, target) {
+  try {
+    const head = runBounded('git', ['-C', target, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: spawnTimeoutMs() });
+    const sha = (head.stdout || '').trim();
+    if (head.status !== 0 || !/^[0-9a-f]{40,64}$/.test(sha)) throw new Error((head.stderr || '').trim().split('\n')[0] || `git rev-parse exited ${head.status}`);
+    mutateRun(dir, (run) => {
+      findQueueItem(run, itemId).cutCommit = sha;
+    });
+  } catch (e) {
+    console.error(`orchestrate: could not record the commit ${itemId} was cut from (${e.message}) — the worktree stands`);
+  }
+}
+
 function cmdWorktree(argv) {
   const itemId = leftoverItemArg(argv, WORKTREE_USAGE);
   const root = resolveProjectRoot();
@@ -5094,6 +5113,7 @@ function cmdWorktree(argv) {
     const said = lines.find((l) => l.startsWith('fatal:')) ?? lines[lines.length - 1] ?? `exit ${added.status}`;
     throw new OrchestrateError(`worktree ${itemId}: git ${addArgs.join(' ')} failed (git: ${said}). Nothing was recorded.`, 1);
   }
+  if (created === 'new') recordCutCommit(dir, itemId, target);
 
   // Prove the item survived the checkout: the worktree holds `<base>`'s COMMIT, not the working copy, so an item groomed
   // but never committed — the normal state of an item the moment grooming finishes — exists only in the main tree, and a

@@ -131,7 +131,11 @@ describe('dispatch-pr-resolve answers the shared AgentDispatchResult', () => {
   const SIDES = [
     join('server', 'src', 'agents', 'pr-resolve.controller.ts'),
     join('server', 'src', 'agents', 'pr-resolve.service.ts'),
-    join('client', 'src', 'lib', 'prs-api.ts')
+    join('client', 'src', 'lib', 'prs-api.ts'),
+    // `dispatch-resolve-parked` (#251) is the same shape of launch.
+    join('server', 'src', 'agents', 'resolve-parked.controller.ts'),
+    join('server', 'src', 'agents', 'resolve-parked.service.ts'),
+    join('client', 'src', 'lib', 'resolve-parked-api.ts')
   ];
 
   it.each(SIDES)('%s carries no inline { sessionId: string } type', (file) => {
@@ -185,6 +189,7 @@ const TYPED_VARIABLES: readonly TypedVariable[] = [
   { file: SETTINGS_API, name: 'config', type: 'HeadlessConfig' },
   { file: PRS_API, name: 'request', type: 'PrMergeRequest | PrAutoMergeRequest | PrUpdateBranchRequest' },
   { file: PRS_API, name: 'req', type: 'PrResolveRequest' },
+  { file: 'client/src/lib/resolve-parked-api.ts', name: 'req', type: 'ResolveParkedRequest' },
   { file: API, name: 'req', type: 'JiraDispatchRequest' },
   { file: API, name: 'write', type: 'JiraBoardWrite' },
   { file: API, name: 'write', type: 'JiraReposWrite' },
@@ -224,6 +229,8 @@ const EXCEPTIONS: readonly Exception[] = [
   { file: 'server/src/agents/watchdog.service.ts', at: 'resumeErrorMessage', reason: `${NOT_A_REQUEST}the body of an HttpException this server threw` },
   { file: 'server/src/agents/pr-resolve.util.ts', at: 'readOutcome', reason: `${NOT_A_REQUEST}the outcome file a pr-resolve session wrote` },
   { file: 'server/src/agents/pr-resolve.util.ts', at: 'readLock', reason: `${NOT_A_REQUEST}a pr-resolve lock file` },
+  { file: 'server/src/agents/resolve-parked.util.ts', at: 'parseItem', reason: `${NOT_A_REQUEST}one item of that session's progress file` },
+  { file: 'server/src/agents/resolve-parked.util.ts', at: 'parseProgress', reason: `${NOT_A_REQUEST}the progress file a backlog-resolve session wrote` },
   { file: 'server/src/gitlab/gitlab.client.ts', at: 'errorMessage', reason: `${NOT_A_REQUEST}GitLab's refusal` },
   { file: 'server/src/gitlab/gitlab-sync.repository.ts', at: 'writeInterval', reason: `${NOT_A_REQUEST}the stored settings document` },
   { file: 'server/src/gitlab/sync-config.util.ts', at: 'gitlabIntervalOf', reason: `${NOT_A_REQUEST}the stored settings document` },

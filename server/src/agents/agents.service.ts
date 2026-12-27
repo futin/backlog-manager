@@ -1127,11 +1127,22 @@ export class AgentsService {
     }
   }
 
-  /** `orchestrate`'s two home locks, unchanged since bug-21 — extracted only so the remote's pair can sit beside them under one `m.home` branch. */
-  private homeOrchestrateLocks(project: string): void {
+  /**
+   * Whether an orchestrator run holds this project on this machine: the live run's id, `starting` from the launch's reservation until its run file exists, or
+   * `null`. One question for every launch that must not work beside a run; each says it in its own sentence.
+   */
+  homeRunLock(project: string): { runId: string } | 'starting' | null {
     const { runs, starting } = this.orchestrator.runs();
     const activeRun = runs.find((r) => r.project === project && r.fresh);
-    if (activeRun) {
+    if (activeRun) return { runId: activeRun.runId };
+    // An orchestrate of this project still between these locks and its spawn's answer (#719) is a starting entry not yet written — the same refusal.
+    return starting.some((s) => s.project === project) || this.starting.isReserved(project) ? 'starting' : null;
+  }
+
+  /** `orchestrate`'s two home locks, unchanged since bug-21 — extracted only so the remote's pair can sit beside them under one `m.home` branch. */
+  private homeOrchestrateLocks(project: string): void {
+    const activeRun = this.homeRunLock(project);
+    if (activeRun !== null && activeRun !== 'starting') {
       throw new HttpException(
         {
           error: `a run is already in progress for this project (${activeRun.runId})`,
@@ -1189,8 +1200,7 @@ export class AgentsService {
        requestedAt and nothing else — there is no runId until `init` mints
        one. That is also why the block it produces everywhere else is
        project-wide rather than per-item (see `runClaimBlock`). */
-    // An orchestrate of this project still between these locks and its spawn's answer (#719) is a starting entry not yet written — the same refusal.
-    if (starting.some((s) => s.project === project) || this.starting.isReserved(project)) {
+    if (activeRun === 'starting') {
       throw new HttpException({ error: 'a run is already starting for this project', code: RUN_IN_PROGRESS_CODE }, 409);
     }
   }

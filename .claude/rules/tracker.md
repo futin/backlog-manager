@@ -133,7 +133,8 @@ paths: ["server/src/tracker/**"]
   `open`, `merged_at`, `closed_at` and `pullRefs(body)` per PR, `pullBases` one `GET /pulls/<n>` answer per merged PR for the process (asked only for a
   still-labelled OPEN `in-review` issue's `decidingPull` — the LATEST closed referencing PR, none open — a `404` skipped without touching `access`, and so is
   every other failed read that is not a limit (#421), while a limit is recorded and stops the rest of the sync), and
-  `reviewLifted` is what `mapIssue` drops `inReview` on.
+  `reviewLifted` is what `mapIssue` drops `inReview` on. `openPull` (the newest open one referencing an issue) and `syncedAt` read the same cache for Resolve
+  parked.
   **`RepoState.executeRefs` is the `execute/<n>` branches on origin** (#995): one conditional `GET /git/matching-refs/heads/execute/` per sync
   (`learnExecuteRefs`, after `pullBases`), sent only while an open `in-review` issue is neither lifted nor has an open PR — otherwise nothing is sent and the
   set is dropped. A closed issue never asks, a rejected one included, because `inReviewBlock` is null on anything not open. Paged to the end, its ETag kept

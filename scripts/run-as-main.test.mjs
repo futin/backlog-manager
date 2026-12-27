@@ -22,7 +22,7 @@ after(() => fs.rmSync(work, { recursive: true, force: true }))
 const PROBE = path.join(work, 'probe.test.mjs')
 fs.writeFileSync(PROBE, "import { test } from 'node:test'\ntest('probe-through-a-link', () => {})\n")
 
-// `sync-plugin.mjs` is the eleventh copy and has no row: started as a process its main() reinstalls the plugin, so no test may ever start it that way — its
+// `sync-plugin.mjs` holds a copy too and has no row: started as a process its main() reinstalls the plugin, so no test may ever start it that way — its
 // `sync-plugin.test.mjs` calls main() directly with a fake `claude` instead. The source guards below are its isMain coverage.
 const ROWS = [
   { script: 'skills/backlog/tools/backlog.mjs', args: ['zzz-nope'], status: 1, output: 'unknown command: zzz-nope' },
@@ -35,10 +35,12 @@ const ROWS = [
   { script: 'scripts/ci-scope.mjs', args: ['--dry-run', '--files', 'README.md'], status: 0, output: 'ci-scope: docs-only' },
   { script: 'scripts/test-tmpdir.mjs', args: [PROBE], status: 0, output: 'probe-through-a-link' },
   { script: 'skills/pr-resolve/tools/pr-resolve.mjs', args: ['zzz-nope'], status: 2, output: 'unknown subcommand' },
-  { script: 'skills/backlog-execute/tools/low-risk.mjs', args: [], status: 2, output: 'usage: low-risk.mjs' }
+  { script: 'skills/backlog-execute/tools/low-risk.mjs', args: [], status: 2, output: 'usage: low-risk.mjs' },
+  { script: 'skills/backlog-execute/tools/carry.mjs', args: [], status: 2, output: 'usage: carry.mjs' },
+  { script: 'skills/backlog-resolve/tools/resolve.mjs', args: [], status: 2, output: 'usage: resolve.mjs' }
 ]
 
-const ELEVEN = [...ROWS.map((row) => row.script), 'scripts/sync-plugin.mjs'].sort()
+const GUARDED = [...ROWS.map((row) => row.script), 'scripts/sync-plugin.mjs'].sort()
 
 function run(argv) {
   const result = spawnSync(process.execPath, argv, { encoding: 'utf8', cwd: work, env: { ...cleanEnv, TMPDIR: work } })
@@ -89,7 +91,7 @@ function sourcesUnder(dir) {
     .map((entry) => path.join(dir, entry.name))
 }
 
-// Every non-test `.mjs` a guard could live in: directly under scripts/, and under each skill's tools/ and tools/lib/. A guard added in a tenth file, or a copy
+// Every non-test `.mjs` a guard could live in: directly under scripts/, and under each skill's tools/ and tools/lib/. A guard added in a new file, or a copy
 // reverted in `sync-plugin.mjs`, shows up here and nowhere else.
 function everySource() {
   const files = sourcesUnder('scripts')
@@ -111,11 +113,11 @@ test('no script still compares an unresolved argv[1] with its own module path', 
 
 test('exactly the listed scripts guard with isMain(import.meta.url)', () => {
   const using = everySource().filter((file) => fs.readFileSync(path.join(REPO, file), 'utf8').includes('isMain(import.meta.url)'))
-  assert.deepEqual(using.sort(), ELEVEN)
+  assert.deepEqual(using.sort(), GUARDED)
 })
 
 test('every isMain resolves both sides and treats a failure as not main', () => {
-  for (const file of ELEVEN) {
+  for (const file of GUARDED) {
     const source = fs.readFileSync(path.join(REPO, file), 'utf8')
     const body = source.slice(source.indexOf('function isMain(url)'), source.indexOf('isMain(import.meta.url)'))
     assert.match(body, /realpathSync\(process\.argv\[1\]\) === (fs\.)?realpathSync\(fileURLToPath\(url\)\)/, file)

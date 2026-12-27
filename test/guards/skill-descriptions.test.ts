@@ -7,9 +7,9 @@ import { join } from 'node:path';
  * skill does, the phrases a person or a dispatch prompt actually uses, and at most one "Not for X — that is /Y" line. Mechanism and guarantees live in the
  * SKILL.md body, which loads only when the skill runs. Reasoning: docs/subsystems/skills.md, "Descriptions carry routing only".
  *
- * Two skills are typed-only (`disable-model-invocation: true`): nothing chooses them by description, so their description is not preloaded at all.
+ * Three skills are typed-only (`disable-model-invocation: true`): nothing chooses them by description, so their description is not preloaded at all.
  * `backlog-tick` is started only by the dashboard's routines, as a typed `/backlog-manager:backlog-tick`; `backlog-retro` is typed by a person and invoked by
- * nothing in `server/`, `client/` or another skill. Four others MUST stay model-invocable, because something reaches them by natural language or the Skill
+ * nothing in `server/`, `client/` or another skill; `backlog-resolve` is started by the board's Resolve parked, as a typed trigger. Four others MUST stay model-invocable, because something reaches them by natural language or the Skill
  * tool, and flagging one would break that caller silently — the skill would simply never load.
  *
  * Frontmatter is read by regex, not a YAML parser: the repo carries no direct YAML dependency, and the shape this guard pins (a `>`/`>-` block scalar of
@@ -84,7 +84,7 @@ const MUST_STAY_INVOCABLE: Record<string, string> = {
 
 describe('skill and agent descriptions', () => {
   it('reads every skill and both agents', () => {
-    expect(FILES.filter((f) => f.startsWith('skills/')).length).toBe(10);
+    expect(FILES.filter((f) => f.startsWith('skills/')).length).toBe(11);
     expect(FILES.filter((f) => f.startsWith('agents/')).sort()).toEqual(['agents/backlog-finding-checker.md', 'agents/backlog-reviewer.md']);
   });
 
@@ -96,8 +96,8 @@ describe('skill and agent descriptions', () => {
     expect(foldedDescription(frontmatterOf(file)) ?? '').not.toContain('Trigger:');
   });
 
-  it('backlog-tick and backlog-retro are typed-only, and no other skill is', () => {
-    expect(ENTRIES.filter((e) => e.typedOnly).map((e) => e.name).sort()).toEqual(['backlog-retro', 'backlog-tick']);
+  it('backlog-resolve, backlog-retro and backlog-tick are typed-only, and no other skill is', () => {
+    expect(ENTRIES.filter((e) => e.typedOnly).map((e) => e.name).sort()).toEqual(['backlog-resolve', 'backlog-retro', 'backlog-tick']);
   });
 
   it.each(Object.entries(MUST_STAY_INVOCABLE))('%s stays model-invocable', (name, caller) => {

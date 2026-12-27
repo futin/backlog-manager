@@ -11,6 +11,8 @@ import { MachinesService } from './dashboards/machines.service';
 import { OffersService } from './dashboards/offers.service';
 import { PrResolveController } from './pr-resolve.controller';
 import { PrResolveService } from './pr-resolve.service';
+import { ResolveParkedController } from './resolve-parked.controller';
+import { ResolveParkedService } from './resolve-parked.service';
 import { OrchestrateArgsService } from './orchestrate-args.service';
 import { UsageHoldService } from './dashboards/usage-hold.service';
 import { UsageService } from './dashboards/usage.service';
@@ -107,11 +109,14 @@ import { SettingsModule } from '../settings/settings.module';
  * `AgentsService`; `GET /api/agents/pr-resolve` is the live map plus the skill's outcome files. The state lives here and not in `TrackerModule` because
  * `GET /api/prs` cannot read it without the edge running tracker → agents, a cycle Nest cannot construct; the client joins the two reads instead,
  * and that second request is the accepted cost of keeping the module graph acyclic.
+ *
+ * `ResolveParkedController` / `ResolveParkedService` (#251) are the board's Resolve parked action, the same pair of routes for an ended run's parked items: the
+ * runs come from `OrchestratorService`, what became of an item from the tracker poller's cache, and the session is spawned through `AgentsService`.
  */
 @Module({
   // `TrackerModule` for the poller's `syncOffBlock` (#17) — no cycle: it imports only `RegistryModule`.
   imports: [RegistryModule, ItemsModule, OrchestratorModule, TrackerModule, JiraModule, GitlabModule, SettingsModule],
-  controllers: [AgentsController, DashboardsController, ItemsAbortController, JiraAgentsController, PrResolveController],
+  controllers: [AgentsController, DashboardsController, ItemsAbortController, JiraAgentsController, PrResolveController, ResolveParkedController],
   providers: [
     AgentsService,
     DashboardStatusService,
@@ -125,6 +130,7 @@ import { SettingsModule } from '../settings/settings.module';
     OffersService,
     OrchestrateArgsService,
     PrResolveService,
+    ResolveParkedService,
     UsageHoldService,
     UsageService,
     WatchdogService

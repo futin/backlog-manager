@@ -43,6 +43,13 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   The one thing a file can put in the prompt is a lock's session id for `--reclaim`, and only `RECLAIMABLE_ID` passes; the live map is memory only and its
   liveness rule asks the dashboard for ONE session's row (`dashboardSessionRow`), never the capped list. The server reads the skill's lock and outcome files and
   writes neither. Why: [invariants.md](docs/subsystems/invariants.md#dispatch-derives-the-action-it-never-accepts-one)
+- **Resolve parked starts one session per project from the run file and the lock; the session decides, and the server writes nothing.** `ResolveParkedService`
+  (`POST /api/agents/dispatch-resolve-parked` `{ project, runId }`, `GET /api/agents/resolve-parked`) keeps `PrResolveService`'s shape: a derived ladder, no
+  `await` between the reservation's check and its `set`, `homeRunLock` asked again right before it, a dead lock owner named by `--reclaim`. The reservation is
+  keyed by PROJECT. A session is over when its lock is gone and the progress file carries its id. Which item counts is the tracker cache's word, except a
+  `pr-open` or `closed` newer than the last sync, and a recorded pull request that is still open (`outcomeOf`). `resolve-parked.util.ts` copies
+  `resolve-lib.mjs`'s rules; change both, and `test/guards/resolve-parked-twin.test.ts` proves it. Why:
+  [invariants.md](docs/subsystems/invariants.md#resolving-parked-items-the-session-decides-the-server-only-starts-it-and-reads)
 - **`isItemId` accepts three shapes, and `#` is the one metacharacter among them.** `[a-z]+-\d+` (a files id), `#\d+` and the URN
   `gh:<owner>/<repo>#\d+` — still no whitespace, no newline, no quote, no `;`, no `$`. `#` is safe because nothing this predicate guards reaches a shell: the
   dispatch prompt is prose handed over JSON, and the ONE composition that concatenates caller text — the orchestrate prompt — **never carries a `#` because
@@ -123,12 +130,13 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
 - **A spawn whose outcome is unknown keeps the reservation its launch took; only one that started nothing drops it.** `launch()` (`agents.service.ts`) is the
   one place that decides: a non-2xx answer, or a connection never made (`neverConnected`, a closed set of `cause.code`s that leaves `ETIMEDOUT` out), started
   nothing and throws a plain `HttpException`; a timeout, a dropped connection, a 2xx with no session id and a desktop answer to a headless launch throw
-  `SpawnOutcomeUnknown` (`spawn-outcome.util.ts`), still a 502, whose sentence ends in `SPAWN_UNKNOWN_SUFFIX`. All five launches read it through
+  `SpawnOutcomeUnknown` (`spawn-outcome.util.ts`), still a 502, whose sentence ends in `SPAWN_UNKNOWN_SUFFIX`. All six launches read it through
   `spawnOutcomeUnknown`, never by its text: an item dispatch keeps `itemSpawning` (home; let go early by `launchLanded`: the item's derived action changed, or a
   claim above the floor made since the launch) or marks `remoteStarting` (a remote), an orchestrate is marked
   `starting`/`remoteStarting` by the controller before the error goes on, a resume keeps `resumeSpawnAt`, a Jira launch keeps its key and branch hold
-  (`keepUnanswered`, `until`) and a pull request resolve its entry — each for `RUN_STALE_MS` at most. `test/agents/spawn-outcome.test.ts` runs one table of
-  failures through all five; a sixth launch joins it. Why: [invariants.md](docs/subsystems/invariants.md#a-spawn-whose-outcome-is-unknown-keeps-its-reservation)
+  (`keepUnanswered`, `until`), and a pull request resolve and a parked-items resolve their entry — each for `RUN_STALE_MS` at most.
+  `test/agents/spawn-outcome.test.ts` runs one table of failures through all six; a seventh launch joins it. Why:
+  [invariants.md](docs/subsystems/invariants.md#a-spawn-whose-outcome-is-unknown-keeps-its-reservation)
 - **The sweeper's prune keeps `paused` runs, because an entry is no longer only its bookkeeping.** `resumeSpawnAt` lives for `RUN_STALE_MS`, not "while the
   sweeper is interested"; the keep set is built in `sweep()`, not decided inside `prune()`. Why:
   [invariants.md](docs/subsystems/invariants.md#a-resume-is-serialized-at-three-layers)

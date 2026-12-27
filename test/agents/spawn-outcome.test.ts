@@ -30,6 +30,7 @@ import { item, makeProject, makeRegistry, writeRunFile } from '../helpers/store'
  */
 
 const PR_REPO = 'acme/web';
+const PARKED_RUN = 'run-20261223-134153';
 const UNKNOWN = '— a session may have started; look for it in the dashboard before you start another';
 const GROOMED_BUG = item('bug-2', 'a known bug', '## Symptom\n\nx\n\n## Cause\n\na typo\n\n## Fix\n\nfix it\n');
 
@@ -132,6 +133,16 @@ const LAUNCHES: Launch[] = [
     name: 'PR resolve',
     send: () => post('/api/agents/dispatch-pr-resolve', { repo: PR_REPO, number: 7 }),
     refusal: () => `a resolve of ${PR_REPO}#7 is already running`
+  },
+  {
+    name: 'Resolve parked',
+    // The one launch that starts from a run on disk: an ended one of `web` with an item still parked. No token here, so the issue is unknown, and counts.
+    setup: () => {
+      const queue = [{ ...rawRun.queue[0], id: '41', stage: 'parked' }];
+      writeRunFile(process.env.BM_ORCH_HOME as string, web, { ...rawRun, runId: PARKED_RUN, project: web, status: 'done', queue, attention: [] });
+    },
+    send: () => post('/api/agents/dispatch-resolve-parked', { project: web, runId: PARKED_RUN }),
+    refusal: () => 'parked items of this project are already being resolved'
   }
 ];
 
@@ -143,6 +154,7 @@ describe('every launch agrees on what a failed spawn means', () => {
       BM_ORCH_HOME: join(root, 'orchestrator'),
       BM_ORCH_CONTROL_HOME: join(root, 'orchestrator-control'),
       BM_PR_RESOLVE_HOME: join(root, 'pr-resolve'),
+      BM_RESOLVE_PARKED_HOME: join(root, 'resolve-parked'),
       BM_WATCHDOG: 'off',
       BM_AGENTS: 'on',
       BM_AGENTS_URL: 'http://dash.test:4173',

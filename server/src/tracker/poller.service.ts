@@ -807,6 +807,33 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
   }
 
   /**
+   * The number of the pull request open for this issue, off the same index as `reviewPullOpen`; the newest when several are. `null` for none, and also before
+   * the first finished sync, where that method answers `true`: this one names a pull request, and there is none to name.
+   */
+  openPull(repo: string, number: number): number | null {
+    const state = this.repos.get(repo);
+    if (state === undefined || state.polledAt === null) return null;
+    let newest: number | null = null;
+    for (const [pr, pull] of state.pulls) if (pull.open && pull.refs.includes(number) && pr > (newest ?? 0)) newest = pr;
+    return newest;
+  }
+
+  /**
+   * Whether this pull request itself is open, whatever its body references: a run's own pull request names no item, so `openPull` never answers it. `false` for a
+   * number the index does not hold, and before the first finished sync.
+   */
+  pullOpen(repo: string, pr: number): boolean {
+    const state = this.repos.get(repo);
+    return state !== undefined && state.polledAt !== null && state.pulls.get(pr)?.open === true;
+  }
+
+  /** When this process last finished a sync of the repo, in epoch ms, or `null`: how old `openPull` and `issue` are, for a reader that has a newer word. */
+  syncedAt(repo: string): number | null {
+    const at = this.repos.get(repo)?.polledAt ?? null;
+    return at === null ? null : Date.parse(at);
+  }
+
+  /**
    * Whether the branch `execute/<number>` is on origin (#995), as of the last sync — or `null` when that was not read: a repo never synced, a read that
    * failed, a repo with nothing flagged, which asks nothing (`learnExecuteRefs`), or an issue flagged since the read, whose push may be newer than it.
    * `null` is never `false`: the sentence `inReviewBlock` builds then leaves the branch out rather than saying it is missing.

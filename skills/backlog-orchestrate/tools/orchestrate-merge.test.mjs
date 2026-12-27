@@ -15,6 +15,7 @@ import * as orch from './orchestrate.mjs';
 import {
   GROOMED_BUG_BODY,
   MC_ID,
+  TEST_SESSION_ID,
   apiItem,
   assertRefused,
   basedFixture,
@@ -695,6 +696,79 @@ test('leftover/worktree 9: a tracker project has no item file, so no presence pr
   assert.equal(out.verdict, undefined, 'a tracker worktree must not park for a missing item file');
   assert.ok(treeListing(fx.project).includes(path.join(fx.project, '.worktrees', '3')));
   assert.deepEqual(readRunJson(fx).attention ?? [], []);
+});
+
+// --- the commit an item was cut from ------------------------------------------
+//
+// `cutCommit` is what a later session needs to tell an item's own change from what its base already held, once the run branch is gone or its name is
+// taken again. It is only ever the base's commit at the moment the tree was made: a reattached branch carries work, so its tip would be a wrong answer.
+
+const cutOf = (fx, id = LW_ID) => readRunJson(fx).queue.find((q) => q.id === id).cutCommit;
+
+test('worktree cutCommit 1: a new worktree records the base sha at the call, not the one at init, on the run it belongs to only', (t) => {
+  const fx = leftoverFixture(t, { ids: ['task-1', 'task-2'] });
+  const atInit = gitOk(fx.project, 'rev-parse', 'main').trim();
+  assert.deepEqual([cutOf(fx, 'task-1'), cutOf(fx, 'task-2')], [null, null], 'init writes null on every item');
+  fs.writeFileSync(path.join(fx.project, 'moved.txt'), 'the base moved\n');
+  commitEverything(fx.project, 'base moves after init');
+  const atCall = gitOk(fx.project, 'rev-parse', 'main').trim();
+  assert.notEqual(atCall, atInit);
+
+  const out = verdictOf(worktreeCmd(fx, 'task-2'));
+
+  assert.deepEqual(out, { worktree: path.join(fx.project, '.worktrees', 'task-2'), branch: 'backlog/task-2', created: 'new' }, 'the printed line is unchanged');
+  assert.equal(cutOf(fx, 'task-2'), atCall);
+  assert.match(cutOf(fx, 'task-2'), /^[0-9a-f]{40}$/);
+  assert.equal(cutOf(fx, 'task-1'), null);
+});
+
+test('worktree cutCommit 2: a reattached branch leaves the field as it was — a null stays null, an earlier value stays', (t) => {
+  const fx = leftoverFixture(t, { ids: ['task-1', 'task-2'] });
+  seedItemBranch(fx, 'task-1');
+  assert.equal(verdictOf(worktreeCmd(fx, 'task-1')).created, 'reattached');
+  assert.equal(cutOf(fx, 'task-1'), null, 'a reattached branch tip is never recorded');
+
+  assert.equal(verdictOf(worktreeCmd(fx, 'task-2')).created, 'new');
+  const cut = cutOf(fx, 'task-2');
+  const tree = path.join(fx.project, '.worktrees', 'task-2');
+  fs.writeFileSync(path.join(tree, 'work.txt'), 'work\n');
+  commitEverything(tree, 'item work');
+  gitOk(fx.project, 'worktree', 'remove', tree);
+  assert.equal(verdictOf(worktreeCmd(fx, 'task-2')).created, 'reattached');
+  assert.equal(cutOf(fx, 'task-2'), cut);
+});
+
+test('worktree cutCommit 3: a rev-parse that fails or hangs after the add keeps the worktree, leaves null, says so once on stderr and exits 0', (t) => {
+  for (const [act, said] of [
+    ['echo "fatal: shim" >&2; exit 128', /could not record the commit task-1 was cut from \(fatal: shim\)/],
+    ['exec sleep 30', /could not record the commit task-1 was cut from \(git .*rev-parse HEAD did not finish within 5 s\)/]
+  ]) {
+    const fx = leftoverFixture(t);
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'cut-shim-'));
+    t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+    const real = spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim();
+    fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"rev-parse HEAD"*) ${act};; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+
+    const out = spawnSync('node', [path.join(path.dirname(new URL(import.meta.url).pathname), 'orchestrate.mjs'), 'worktree', LW_ID], {
+      cwd: fx.project,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        BM_ORCH_HOME: fx.home,
+        BM_ORCH_CONTROL_HOME: `${fx.home}-control`,
+        CLAUDE_CODE_SESSION_ID: TEST_SESSION_ID,
+        PATH: `${bin}:${process.env.PATH}`,
+        BM_SPAWN_TIMEOUT_MS: '5000'
+      }
+    });
+
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(JSON.parse(out.stdout.trim()).created, 'new');
+    assert.ok(fs.existsSync(path.join(fx.project, '.worktrees', LW_ID)));
+    assert.equal(cutOf(fx), null);
+    assert.equal(out.stderr.trim().split('\n').length, 1, out.stderr);
+    assert.match(out.stderr, said);
+  }
 });
 
 test('leftover/worktree 10: no run exits 3, a foreign lease 7, a usage error or an unknown id 1 — and none of them touches the run file or git', (t) => {
