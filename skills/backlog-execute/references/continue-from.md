@@ -97,7 +97,8 @@ A later press, or work another session of this skill left. **Never cut, never sq
    the local branch lacks, run §3's `Execute-Base:` proof over exactly those, `rev-list origin/execute/<id> --not execute/<id> origin/<base>` (without
    `execute/<id>` when there is no local branch): one commit without the line stops the session with its sha.
 2. Local and remote, where neither contains the other → stop and name both shas, before the claim: which of the two to continue is a question for whoever typed
-   the flag. Judge it on the two tips as they are now, before step 4 commits anything.
+   the flag. Judge it on the two tips as they are now, before step 4 commits anything. The one thing that answers it is the sentence
+   `Merge both copies of execute/<id>.` among the words that came with the trigger: go on, and step 5's first merge joins them.
 3. The tree is `<root>/.worktrees/execute-<id>`: use it, or add it again when it is gone, then set it up as §2 does.
 
    ```bash

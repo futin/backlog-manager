@@ -1,16 +1,16 @@
 # The skills
 
-Ten skills under `skills/` — eight backlog skills, `jira` and `pr-resolve` — two agents under `agents/`, and the CLIs beneath the skills, each the only writer
+Eleven skills under `skills/` — nine backlog skills, `jira` and `pr-resolve` — two agents under `agents/`, and the CLIs beneath the skills, each the only writer
 of what it owns: `backlog.mjs` (items and the registry), `orchestrate.mjs` (the run file), `tick.mjs` (the tick home), `pr-resolve.mjs` (the pr-resolve home),
-`retro.mjs` (the retro home) and `review.mjs` (the review home); `jira.mjs` writes no file of its own and reaches Jira only through the local API, its one git
-command (`worktree`) aside. `orchestrate.mjs` also runs one single-purpose helper as a child (`api-call.mjs`, task-47), and `backlog-execute` carries
+`resolve.mjs` (the resolve-parked home), `retro.mjs` (the retro home) and `review.mjs` (the review home); `jira.mjs` writes no file of its own and reaches Jira
+only through the local API, its one git command (`worktree`) aside. `orchestrate.mjs` also runs one single-purpose helper as a child (`api-call.mjs`, task-47), and `backlog-execute` carries
 `low-risk.mjs`, the read-only diff classifier its `--low-risk-auto-merge` runs once a PR is open, and `carry.mjs`, which finds the change a parked item made on its
 own and stages it in a fresh worktree without writing to the parked one. This is the plugin's skill root — never duplicated under
 `.claude/skills/`, which would load the same skills twice and drift.
 
 ## Mechanism
 
-### The ten
+### The eleven
 
 | skill                 | what it does                                                                                                                                                                                                                                |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -19,6 +19,7 @@ own and stages it in a fresh worktree without writing to the parked one. This is
 | `backlog-groom`       | promotes an idea or refactor into a task with a plan, fills a bug's cause and fix, or closes something out as decided against                                                                                                               |
 | `backlog-execute`     | does the work on a groomed bug or task, then archives it once verification proves it worked — or, when its trigger says `--finish pr`, commits it in its own worktree, has it reviewed, pushes and opens a pull request |
 | `backlog-orchestrate` | drains a project's groomed queue unattended, one item per git worktree, each reviewed and verified before it merges                                                                                                                         |
+| `backlog-resolve`     | finishes what an ended orchestrator run left parked, started by the board's Resolve parked: checks every parked item without changing anything, asks the person everything in one round, then takes the items one at a time, each in its own subagent, through `backlog-execute` to its own pull request — which it never merges |
 | `backlog-retro`       | sweeps every orchestrator run on the machine into a report of what the pipeline cost, where the time went and how much was rework, proposes backlog items from what it finds, and records the sweep for the next one to be measured against |
 | `backlog-tick`        | one unattended unit of work per scheduled tick, started by a dashboard job: only when the project is idle, it executes a ready bug or task to a PR, or grooms an ungroomed bug or a refactor into a plan marked `plan-review` |
 | `backlog-review`      | reviews the change in a checkout against its base — committed, uncommitted and untracked work alike — with one `backlog-reviewer` per file group in parallel, proves every changed file covered, pins every finding to a quoted line, offers to fix and never commits; its `references/procedure.md` is also the review the orchestrator and `pr`-mode execute follow |
@@ -119,15 +120,16 @@ cost in its
 Every model-invocable skill's and agent's `description:` is preloaded into every Claude Code session on a machine with the plugin installed, in any
 project, so it carries routing and nothing else: one clause on what the skill does, the phrases a person or a dispatch prompt actually uses, and at most one
 "Not for X — that is /Y" line where two skills are easily confused. Mechanism and guarantees ("never commits unless …") live in the SKILL.md body, which loads
-only when the skill runs, and the `Trigger: /x` trailer is gone — the `trigger:` key already holds it. Two skills are typed-only
+only when the skill runs, and the `Trigger: /x` trailer is gone — the `trigger:` key already holds it. Three skills are typed-only
 (`disable-model-invocation: true`), so their descriptions are not preloaded at all: `backlog-tick`, which only the dashboard's routines start, as a typed
-`/backlog-manager:backlog-tick`, and `backlog-retro`, which nothing in `server/`, `client/` or another skill invokes. `backlog-groom`, `backlog-execute`
+`/backlog-manager:backlog-tick`, `backlog-retro`, which nothing in `server/`, `client/` or another skill invokes, and `backlog-resolve`,
+which only the board's button starts, as a typed trigger. `backlog-groom`, `backlog-execute`
 and `backlog-capture` must stay model-invocable — the board's dispatch prompt names them in natural language (`server/src/agents/prompt.util.ts`) and
 `backlog-tick` step 2 invokes groom and execute through the Skill tool — and so must `jira`, whose Run prompts say `Use the backlog-manager:jira skill`
 (`server/src/jira/prompt.util.ts`). `backlog-orchestrate` and `pr-resolve` are started by the board through typed triggers but stay model-invocable: people
 ask to "drain the backlog". `backlog-reviewer` and `backlog-finding-checker` are dispatched by `subagent_type`, never chosen by their descriptions, so each
 description is one sentence.
-`test/guards/skill-descriptions.test.ts` pins all of it — the block-scalar form, no trailer, exactly those two typed-only, the four that must stay invocable,
+`test/guards/skill-descriptions.test.ts` pins all of it — the block-scalar form, no trailer, exactly those three typed-only, the four that must stay invocable,
 and a byte ratchet on the model-invocable total (4,911 B before #557, 2,398 B after), lowered when a trim lands and raised only with a reason in the PR.
 
 ### The CLIs
@@ -149,6 +151,10 @@ and a byte ratchet on the model-invocable total (4,911 B before #557, 2,398 B af
   the target's worktree, lock and outcome paths; `lock take|release` holds one resolve per PR (exit `3` refused); `outcome` writes the record the board reads.
   The merge of the PR's base into its head is the skill's, never the tool's.
   See [`pr-resolve`](#pr-resolve) below.
+- `skills/backlog-resolve/tools/resolve.mjs` — `backlog-resolve`'s own CLI, and the resolve-parked home's only writer. `start` takes the project's lock and
+  opens the run's progress file, `check` prints the facts about every parked item and writes nothing, `ask` and `set` record where the session is and renew the
+  lock, `finish` releases it. It reads issues through `backlog.mjs show` and branches through `carry.mjs`, both as child processes. See
+  [`backlog-resolve`](#backlog-resolve) below.
 - `skills/backlog-orchestrate/tools/api-call.mjs` — one HTTP request and nothing else, run by `orchestrate.mjs` with `spawnSync` (task-47). It exists so the
   parent can stay synchronous: `fetch` is asynchronous and `orchestrate.mjs`'s entry guard rests on nothing holding the event loop open, so the asynchrony is
   exiled into a child that is reaped before the parent's call returns. Its exit codes are private (`0`/`3`/`5`/`6`) and `apiCall` maps them onto the tool's own
@@ -455,6 +461,39 @@ groom's `pr` modes, that writes git outside an orchestrator run — into a PR's 
 
 ### `backlog-resolve`
 
+The board's **Resolve parked** on an ended run spawns `/backlog-manager:backlog-resolve --run <runId>` in the project's main checkout, headless and with remote
+control on, because it has to ask questions; a terminal can run the same trigger. Only a tracker-backed project, only a run that ended (`done`, `failed`,
+`aborted`) on this machine, one session per project at a time. It works in the order start, check, ask, finish, report.
+
+**Which items, and whose record.** An item parked in several runs belongs to the newest of them, and to none once a later run finished it. That newest run often
+did no work of its own — it parked the item again because the old worktree was in the way — so the reason, the loops, the branch, the refused calls and the last
+review report come from the newest run that recorded a branch for it. `resolve-lib.mjs` holds these rules, and the server's copies are pinned to them.
+
+**The check changes nothing.** `resolve.mjs check` prints, per item, its issue, its claim, what the run recorded and what `carry.mjs` says about its branch; the
+skill adds the pull requests from `gh`. `SKILL.md` then places each item in one of seventeen rows, each with what happens and whether it asks. Rows that settle
+an item (closed, a pull request already open, held by another session, already on the target, in the run's own open pull request, on a local target nobody
+pushed) come first; then the ones that say the work cannot simply be brought over; then the spent fix loops.
+
+**One round of questions, before any work.** Items share a question only in the same row with the same offers, four questions to a call, the clean-up question
+last. A question nobody answers gives up on the items of that call and of the calls not yet asked — `left`, "not answered" — and the others are finished.
+Nothing is cleaned up without a yes. A refused call that could change something outside the item's worktree is always asked about, and only the main session
+runs an approved one, once.
+
+**One item at a time, each in its own subagent**, which reads `references/finish-item.md` and runs `backlog-execute <id> --finish pr --base <target>` with
+`--fix-rounds` always, and `--continue-from` and `--open-with-findings` as the check and the answers say ([above](#backlog-execute)). An answer without a flag
+travels as a sentence beside the trigger. `<target>` is the run's `prTarget`, else its `base`. The subagent's last line — a pull request's URL, `held` or `left:
+<why>` — is what the main session records. An item whose change is already on the target needs no session: the main session closes its issue with a comment that
+names the commit.
+
+**State lives in `~/.backlog-manager/resolve-parked/`** (`$BM_RESOLVE_PARKED_HOME`): per project, `<encodeURIComponent(main checkout)>/`, one progress file a
+run, `<runId>.json` (`{ project, runId, sessionId, startedAt, updatedAt, questions, items }`, an item being `{ id, state, note, pr, loop, loops, at }`), and one
+`lock`. The states are `checking`, `asks`, `working`, `pr-open`, `closed`, `held` and `left`. The lock follows `pr-resolve`'s rules — exclusive create, free
+after 3 hours without a write, or when `--reclaim` names its session — and every progress write renews it, the subagent's included: it writes before every check
+run, review and fix loop, so the longest silence is one of those. The run file is never written.
+
+**Its own git writes are the clean-up alone**: `git worktree remove` without `--force` and `git branch -d`, for the worktrees and branches the person said yes
+to. Everything else on git is `backlog-execute`'s, in its own worktree. It merges nothing.
+
 **What a dashboard-started session may do (checked on 2026-12-27 with a session started by the board's own spawn request: headless, permission mode `auto`,
 remote control on).** A subagent of the main session may start its own subagent: the inner one answered. A subagent has `Agent` and `Skill` and has no
 `AskUserQuestion`, so only the main session can ask the user anything. A question of the main session reaches the dashboard, and the pick comes back as the
@@ -486,6 +525,9 @@ marker) and `skills/backlog-groom/references/backlog-tick.md` (read in full, bef
 `skills/pr-resolve/references/classify.md` (the worked examples of a mechanical and a judgment conflict, read in full at the classifying step every time — the
 line between the two is that skill's main content) and `skills/jira/references/review.md` (how a Jira Execute Run with `review` on reviews its own commit before
 the ticket moves or anything is pushed, read only when the prompt sends the session there) are each their skill's one reference.
+
+`skills/backlog-resolve/references/finish-item.md` is read by a subagent, not by the session that runs the skill: the brief every parked item's own session
+starts from, kept out of the main session's context.
 
 `skills/backlog-review/references/procedure.md` is the other way round: not a rare branch of one skill but the one description of how any change is reviewed —
 scope, dispatch every group in one message, merge, one coverage retry, a check of each new finding and `[risk]` clean claim, and the `--previous` re-review a
@@ -532,6 +574,8 @@ readable leaves its finding confirmed and its claim standing. Both agents are pu
   `settings/tick.json`, which `decide` and `status` read.
 - **The pr-resolve home** — `pr-resolve.mjs` writes `~/.backlog-manager/pr-resolve/` (`$BM_PR_RESOLVE_HOME`) and nothing else does: the outcome files and
   the per-PR locks. The server reads both, per request, and writes neither.
+- **The resolve-parked home** — `resolve.mjs` writes `~/.backlog-manager/resolve-parked/` (`$BM_RESOLVE_PARKED_HOME`) and nothing else does: one progress file a
+  run and one lock per project. The server reads both, per request, and writes neither.
 - **The review home** — `review.mjs` writes `~/.backlog-manager/reviews/` (`$BM_REVIEW_HOME`) and nothing else does; only the next review of the same branch
   reads it. The server neither reads nor writes it.
 - **The plugin install** — a run resolves its own skill files through the plugin-root path its skill text was loaded with,

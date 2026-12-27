@@ -121,27 +121,38 @@ export function verificationRed(item) {
   return [...last.values()].includes(false);
 }
 
-/** Where a run's logs are: `archiveSidecars` in `orchestrate.mjs` moves them into the directory named after the archived FILE, not after the run id. */
-function logsDir(file) {
+/** Where a run keeps its side files: `archiveSidecars` in `orchestrate.mjs` moves them into the directory named after the archived FILE, not the run id. */
+function sidecarDir(file, name) {
   const dir = path.dirname(file);
-  return path.basename(file) === 'run.json' ? path.join(dir, 'logs') : path.join(dir, path.basename(file, '.json'), 'logs');
+  return path.basename(file) === 'run.json' ? path.join(dir, name) : path.join(dir, path.basename(file, '.json'), name);
+}
+
+function namesIn(dir) {
+  try {
+    return fs.readdirSync(dir);
+  } catch (e) {
+    if (e.code === 'ENOENT') return [];
+    throw e;
+  }
+}
+
+/** The report of an item's last review, `reviews/<id>-<k>.md` with the highest `<k>`, or null. The files beside it are one group's or one check's. */
+export function reviewOf({ file }, id) {
+  const dir = sidecarDir(file, 'reviews');
+  const rounds = namesIn(dir).map((name) => (name.startsWith(`${id}-`) ? Number(/^(\d+)\.md$/.exec(name.slice(id.length + 1))?.[1] ?? 0) : 0));
+  const last = Math.max(0, ...rounds);
+  return last ? path.join(dir, `${id}-${last}.md`) : null;
 }
 
 /** The refused calls that parked an item, as `denials --save` wrote them for its execute session and then for each fix session. */
 export function refusalsOf({ file }, id) {
-  const logs = logsDir(file);
-  let names = [];
-  try {
-    names = fs.readdirSync(logs);
-  } catch (e) {
-    if (e.code !== 'ENOENT') throw e;
-  }
+  const logs = sidecarDir(file, 'logs');
   const session = (name) => {
     if (name === `${id}.refused.json`) return 0;
     return name.startsWith(`${id}-fix-`) ? Number(/^(\d+)\.refused\.json$/.exec(name.slice(`${id}-fix-`.length))?.[1] ?? NaN) : NaN;
   };
   const found = [];
-  for (const name of names.filter((name) => !Number.isNaN(session(name))).sort((a, b) => session(a) - session(b))) {
+  for (const name of namesIn(logs).filter((name) => !Number.isNaN(session(name))).sort((a, b) => session(a) - session(b))) {
     try {
       for (const call of JSON.parse(fs.readFileSync(path.join(logs, name), 'utf8'))) {
         if (call.blocking) found.push({ tool: call.tool_name, input: call.tool_input, message: call.message });

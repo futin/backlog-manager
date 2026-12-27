@@ -597,9 +597,14 @@ test('check gathers what the item, the run and the branch say, and one unreadabl
   const cutCommit = withOrigin(fx, ['41', '43']);
   const verification = [{ cmd: 'pnpm test', ok: false }];
   const attention = [{ id: '41', kind: 'fix-exhausted', detail: 'still red' }];
-  save(fx, runOf(A, [row('41', { fixLoops: 3, verification, cutCommit }), row('42', { branch: null, title: 'From the run' })], { fixLoopLimit: 3, attention }));
+  const prUrl = 'https://github.com/o/r/pull/9';
+  const run = { fixLoopLimit: 3, attention, prUrl };
+  save(fx, runOf(A, [row('41', { fixLoops: 3, verification, cutCommit, worktree: '/w/41' }), row('42', { branch: null, title: 'From the run' })], run));
   save(fx, runOf(B, [row('41', { branch: null }), row('42', { branch: null, title: 'From the run' }), row('43', { cutCommit })]));
   saveRefused(fx, path.join('runs', A), '41', [refused('git push')]);
+  const reviews = path.join(fx.state, 'runs', A, 'reviews');
+  fs.mkdirSync(reviews);
+  for (const name of ['41-2.md', '41-10.md', '41-10.g1.md', '41-11.check-C1.md', '141-12.md']) fs.writeFileSync(path.join(reviews, name), '');
   const heartbeat = claimOf('s7', MINUTE);
   const port = await api(
     t,
@@ -626,6 +631,10 @@ test('check gathers what the item, the run and the branch say, and one unreadabl
     fixLoopLimit: 3,
     verificationRed: true,
     refusals: [{ tool: 'Bash', input: { command: 'git push' }, message: 'no git push' }],
+    runPull: prUrl,
+    review: path.join(reviews, '41-10.md'),
+    branch: 'backlog/41',
+    worktree: '/w/41',
     from: 'backlog/41',
     diverged: false
   });
@@ -643,6 +652,10 @@ test('check gathers what the item, the run and the branch say, and one unreadabl
     fixLoopLimit: 2,
     verificationRed: false,
     refusals: [],
+    runPull: null,
+    review: null,
+    branch: null,
+    worktree: null,
     from: null,
     diverged: false,
     carry: null

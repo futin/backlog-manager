@@ -47,6 +47,10 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   none of either. Its copies of the tool's rules — `prResolveHome`, `fileKey`, `parseFileKey` (the tool's `parseKey`, which the outcome prune uses), the target grammar, the outcome list and the lock TTL, all in
   `server/src/agents/pr-resolve.util.ts` — are pinned against the tool by `test/guards/pr-resolve-twin.test.ts`, and a change to one is a change to both. Why:
   [invariants.md](docs/subsystems/invariants.md#backlog-managerpr-resolve-has-exactly-one-writer-and-the-server-only-reads-it)
+- **`~/.backlog-manager/resolve-parked/` has exactly one writer, `resolve.mjs`; the server only reads it.** One progress file a run, `<project
+  key>/<runId>.json`, and one `lock` per project beside it, every write a temp file plus a rename; `$BM_RESOLVE_PARKED_HOME` overrides the home. The lock
+  follows `pr-resolve`'s rules, every write renews it, and a session without it writes nothing. The run file is never written. The skill and its states are in
+  `docs/subsystems/skills.md`.
 - **A tick does at most one unit of work, only when the project is idle, and never executes a plan that still carries `plan-review`.** `tick.mjs decide` prints
   ONE verdict — `execute`, `groom`, `recover`, `busy` or `idle` — and writes the lock only for the first two; the skill carries that verdict out in its own
   session and ends with `record`, which releases it. Busy is any of: a `running` or `paused` orchestrator run, a board-started run with no run file yet (read
@@ -172,8 +176,8 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   `retro.mjs`'s is the long-form copy. `backlog.test.mjs`'s `CLI_SOURCES` is where the list of files lives — never a count in prose — and it is the only one of
   the cases that covers an entry point nobody has written yet. Why:
   [invariants.md](docs/subsystems/invariants.md#every-skill-cli-exits-through-processexitcode-never-processexit)
-- **A skill or agent `description:` carries routing only, as a `>-` block scalar with no `Trigger:` trailer; only `backlog-tick` and `backlog-retro` are
-  typed-only.** Guarantees go in the SKILL.md body; `test/guards/skill-descriptions.test.ts` pins the shape and a byte ratchet. Why:
+- **A skill or agent `description:` carries routing only, as a `>-` block scalar with no `Trigger:` trailer; only `backlog-tick`, `backlog-retro` and
+  `backlog-resolve` are typed-only.** Guarantees go in the SKILL.md body; `test/guards/skill-descriptions.test.ts` pins the shape and a byte ratchet. Why:
   [skills.md](docs/subsystems/skills.md#descriptions-carry-routing-only)
 - **Editing `skills/` changes nothing until it is committed, pushed, and `pnpm run plugin:sync` runs.** An install is a copy of the pushed HEAD, never the
   working tree; the sync refuses dirty/unpushed/behind states. New skills load on the next Claude Code restart. Why:

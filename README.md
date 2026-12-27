@@ -65,7 +65,7 @@ tasks. Items that were decided against are not on the board at all: out-of-scope
 ### The skills
 
 Each skill's trigger, what it refuses and the CLI beneath it (`backlog.mjs`, `orchestrate.mjs`, `tick.mjs`, `retro.mjs`, `review.mjs`, `jira.mjs`,
-`pr-resolve.mjs`) are in [the skills doc](docs/subsystems/skills.md#the-ten).
+`pr-resolve.mjs`, `resolve.mjs`) are in [the skills doc](docs/subsystems/skills.md#the-eleven).
 
 The plugin also ships two agents, `backlog-manager:backlog-reviewer` and `backlog-manager:backlog-finding-checker`, both read-only ([the
 agents](docs/subsystems/skills.md#agents)). Every review — the orchestrator's before a merge, `/backlog-execute`'s before a `pr`-mode push, a Jira Execute Run's
@@ -131,7 +131,7 @@ nothing else, never your working tree ([publishing](docs/workflows/publishing.md
 ```
 
 That gives every project `/backlog`, `/backlog-capture`, `/backlog-groom`, `/backlog-execute`, `/backlog-orchestrate`, `/backlog-tick`, `/backlog-retro`,
-`/backlog-review`, `/jira` and `/backlog-manager:pr-resolve`, plus the two read-only agents `backlog-manager:backlog-reviewer` and
+`/backlog-review`, `/jira`, `/backlog-manager:pr-resolve` and `/backlog-manager:backlog-resolve`, plus the two read-only agents `backlog-manager:backlog-reviewer` and
 `backlog-manager:backlog-finding-checker`. (An install carries `agents/` because a marketplace with no `sparsePaths` clones the whole repo; if your own
 declaration in `~/.claude/settings.json` pins that key, it has to list `agents` alongside `skills` or the agents are invisible in the install.)
 
@@ -335,7 +335,7 @@ on it, and drop the image at `docs/board.png`._
 Everything lives in `.env`, and `.env.example` documents each key — except the rows marked "Not in `.env.example`" below (`BM_ORCH_HOME`,
 `BM_ORCH_CONTROL_HOME`, `BM_TRACKER_SYNC_FILE`, `BM_GITLAB_SYNC_FILE`, `BM_JIRA_FILE`, `BM_TICK_FILE`, `BM_TICK_HOME`, `BM_DASHBOARDS_FILE`, `BM_TIMEZONE_FILE`,
 `BM_TABLE_COLUMNS_FILE`, `BM_JIRA_LINKS_FILE`, `BM_JIRA_MENTIONS_FILE`, `BM_REVIEW_FILE`, `BM_REVIEW_HOME`, `BM_HEADLESS_FILE`, `BM_PR_RESOLVE_HOME`,
-`BM_GITLAB_REVIEW_BOT`, `BM_RETRO_HOME`, `BM_CLAUDE_PROJECTS` and `BM_AGENTS_TOKEN_<NAME>`), which are read straight from the process environment. The two that
+`BM_RESOLVE_PARKED_HOME`, `BM_GITLAB_REVIEW_BOT`, `BM_RETRO_HOME`, `BM_CLAUDE_PROJECTS` and `BM_AGENTS_TOKEN_<NAME>`), which are read straight from the process environment. The two that
 only `retro.mjs` reads, `BM_RETRO_HOME` and `BM_CLAUDE_PROJECTS`, come from the shell that runs it, not from `.env`. So does `BM_REVIEW_HOME`, which only
 `review.mjs` reads; `BM_REVIEW_FILE` moves the file only for the process it is set in, so the server and the skill's shell each need it, and the same holds
 for `BM_HEADLESS_FILE`, which the server and `orchestrate.mjs` both read. The tables leave
@@ -421,6 +421,7 @@ Paths the tools and the server keep their state in, or read another tool's state
 | `BM_REVIEW_HOME`       | `~/.backlog-manager/reviews/`                       | Where `review.mjs` keeps each branch's last review, which an incremental re-review measures from — its one writer and its one reader; the server never touches it. Not in `.env.example` |
 | `BM_HEADLESS_FILE`     | `~/.backlog-manager/settings/headless.json`         | Which plugins an orchestrator run's per-item sessions keep (Runs › Settings › Orchestrator plugins; `backlog-manager` and `superpowers` when absent). The server is its one writer, through `POST /api/settings/headless`, and refuses to replace a file that exists but is not a valid config; `orchestrate.mjs headless-settings` reads the same path, honouring the same variable, and trims nothing when it cannot use it. Not in `.env.example` |
 | `BM_PR_RESOLVE_HOME`   | `~/.backlog-manager/pr-resolve/`                    | One outcome file and one lock per pull request a `pr-resolve` session worked. `pr-resolve.mjs` is its one writer; the server only reads it, to answer the board and derive a dispatch (`server/src/agents/pr-resolve.util.ts`). Comes from the shell that runs the skill as well as the server's process. Not in `.env.example` |
+| `BM_RESOLVE_PARKED_HOME` | `~/.backlog-manager/resolve-parked/`              | One progress file per run and one lock per project a `backlog-resolve` session worked. `resolve.mjs` is its one writer; the server only reads it, to answer the board and derive a dispatch (`server/src/agents/resolve-parked.util.ts`). Comes from the shell that runs the skill as well as the server's process. Not in `.env.example` |
 
 </details>
 
@@ -471,7 +472,7 @@ Releases are nightly rollups: `.github/workflows/release.yml` runs at 04:17 UTC 
 
 - [**The API**](docs/subsystems/api.md) — Nest, every route under `/api`, the GitHub › PRs cache and the guarded writes.
 - [**The board**](docs/subsystems/board.md) — the React SPA: five lazy sections behind a side rail.
-- [**The skills**](docs/subsystems/skills.md) — the ten published skills, their CLIs and the two agents.
+- [**The skills**](docs/subsystems/skills.md) — the eleven published skills, their CLIs and the two agents.
 - [**Jira**](docs/subsystems/jira.md) — the Jira Cloud integration, its read and write routes, the Run half and the `jira` skill.
 - [**GitLab**](docs/subsystems/gitlab.md) — the read-only GitLab connection behind the Jira views' merge requests and CodeRabbit review.
 - [**Releases**](docs/subsystems/releases.md) — the rail's version chip and its What's new drawer.

@@ -26,6 +26,7 @@ import {
   refusalsOf,
   renewLock,
   resolveHome,
+  reviewOf,
   rowOf,
   runById,
   sourceOf,
@@ -128,11 +129,11 @@ function carried(project, id, target) {
   // `inspect` answers a parked tree it cannot read with `{ applied: false, verdict: null, why }`. A git that does not answer at all is told in the same words,
   // so that "nothing is there" and "nobody could look" never read alike.
   const unread = (why) => ({ applied: false, verdict: null, why });
-  if (!source.ok) return { from: null, diverged: false, carry: unread(source.why) };
-  const { from, diverged } = source.line;
-  if (from === null) return { from, diverged, carry: null };
+  if (!source.ok) return { branch: null, worktree: null, from: null, diverged: false, carry: unread(source.why) };
+  const { branch, worktree, from, diverged } = source.line;
+  if (from === null) return { branch, worktree, from, diverged, carry: null };
   const inspected = ask(CARRY, project, ['inspect', id, '--from', from, '--base', target]);
-  return { from, diverged, carry: inspected.line ?? unread(inspected.why) };
+  return { branch, worktree, from, diverged, carry: inspected.line ?? unread(inspected.why) };
 }
 
 function factsOf(project, runs, entry, id) {
@@ -153,6 +154,8 @@ function factsOf(project, runs, entry, id) {
     fixLoopLimit: limitOf(source.run),
     verificationRed: verificationRed(item),
     refusals: refusalsOf(source, id),
+    runPull: source.run.prUrl ?? null,
+    review: reviewOf(source, id),
     ...carried(project, id, targetOf(entry.run))
   };
 }
