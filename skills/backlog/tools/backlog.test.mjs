@@ -3045,7 +3045,7 @@ test('backlog-groom still gates the stamp on confirmation, and the gate still pr
 //
 // In THIS file rather than beside the skill it covers, like those cases and for
 // the same reason: `test:skills`'s glob is `skills/*/tools/*.test.mjs`, and
-// the suites in `backlog-execute/tools/` cover `low-risk.mjs` alone — none of
+// the suites in `backlog-execute/tools/` cover its two CLIs alone — none of
 // them reads the skill's prose. `agents/backlog-reviewer.md` is further still from any tool, and
 // is read here because the contract is between the two files, so one suite
 // asserting both halves is the only shape that can catch them drifting apart.
@@ -4225,6 +4225,8 @@ const CLI_SOURCES = {
   'pr-resolve.mjs': fileURLToPath(new URL('../../pr-resolve/tools/pr-resolve.mjs', import.meta.url)),
   // backlog-execute's classifier. It prints one JSON verdict line a skill reads off a pipe, so the same truncation guard applies.
   'low-risk.mjs': fileURLToPath(new URL('../../backlog-execute/tools/low-risk.mjs', import.meta.url)),
+  // backlog-execute's carrier. Its one JSON line lists every commit and path a parked item holds, so it can outgrow a pipe's buffer.
+  'carry.mjs': fileURLToPath(new URL('../../backlog-execute/tools/carry.mjs', import.meta.url)),
 }
 
 // Comment lines are stripped before matching because retro.mjs's own note
@@ -4258,6 +4260,7 @@ const ENTRY_SHAPES = {
   'review.mjs': ['process.exitCode = main('],
   'pr-resolve.mjs': ['process.exitCode = main('],
   'low-risk.mjs': ['process.exitCode = main('],
+  'carry.mjs': ['process.exitCode = main('],
 }
 
 test('every skill CLI ends through process.exitCode, never process.exit', () => {

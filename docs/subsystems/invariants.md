@@ -1632,7 +1632,7 @@ orchestrate case goes into the file for its topic; a file that grows past ~60 s 
 
 Cases that pin a skill's PROSE — `backlog-groom`'s stamp order and its closing `Groomed on disk only` line, `backlog-execute`'s pre-review checks and the
 `agents/backlog-reviewer.md` half that reads them — have no suite of their own to sit in: `backlog-groom` has no `tools/`, the suites in
-`backlog-execute/tools/` cover `low-risk.mjs` alone, and `agents/` is not under `skills/` at all, so no suite of theirs reads the prose. They live in
+`backlog-execute/tools/` cover its two CLIs alone, and `agents/` is not under `skills/` at all, so no suite of theirs reads the prose. They live in
 `skills/backlog/tools/backlog.test.mjs`, which the node runner does reach,
 rather than in a `tools/` directory invented to hold a test for prose no tool reads. The `Groomed on disk only` cases go one step further and assert
 `skills/backlog-orchestrate/SKILL.md`'s half of the seam in that same suite although orchestrate has `orchestrate*.test.mjs` of its own, because the rule is

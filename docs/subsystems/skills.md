@@ -4,7 +4,8 @@ Ten skills under `skills/` — eight backlog skills, `jira` and `pr-resolve` —
 of what it owns: `backlog.mjs` (items and the registry), `orchestrate.mjs` (the run file), `tick.mjs` (the tick home), `pr-resolve.mjs` (the pr-resolve home),
 `retro.mjs` (the retro home) and `review.mjs` (the review home); `jira.mjs` writes no file of its own and reaches Jira only through the local API, its one git
 command (`worktree`) aside. `orchestrate.mjs` also runs one single-purpose helper as a child (`api-call.mjs`, task-47), and `backlog-execute` carries
-`low-risk.mjs`, the read-only diff classifier its `--low-risk-auto-merge` runs once a PR is open. This is the plugin's skill root — never duplicated under
+`low-risk.mjs`, the read-only diff classifier its `--low-risk-auto-merge` runs once a PR is open, and `carry.mjs`, which finds the change a parked item made on its
+own and stages it in a fresh worktree without writing to the parked one. This is the plugin's skill root — never duplicated under
 `.claude/skills/`, which would load the same skills twice and drift.
 
 ## Mechanism
@@ -232,7 +233,7 @@ that arrived through `| jq` as 65,536 bytes and a parse error, while a `> file.j
 `backlog.mjs`, `api-call.mjs`, `jira.mjs` and `tick.mjs` end `process.exitCode = await main(...)`: the rule is that nothing holds the event loop open when
 `main` returns, and each awaits every `fetch` to completion with `connection: close`; their request timeouts are an unref'd `AbortSignal.timeout` and every
 child `tick.mjs` runs is `spawnSync`. The source guard accepts the awaited form for those four and requires the synchronous one of `orchestrate.mjs`,
-`retro.mjs`, `review.mjs`, `pr-resolve.mjs` and `low-risk.mjs`; `backlog.test.mjs`'s `CLI_SOURCES` is where the list of files lives, never a count in prose.
+`retro.mjs`, `review.mjs`, `pr-resolve.mjs`, `low-risk.mjs` and `carry.mjs`; `backlog.test.mjs`'s `CLI_SOURCES` is where the list of files lives, never a count in prose.
 
 Every `git worktree add` in `orchestrate.mjs` (`worktree`, `merge-check`) goes through `worktreeAddArgs`: bounded at 300 s with terminal prompts off, because a
 `post-checkout` hook or git-lfs smudge could otherwise block the synchronous driver forever. A killed add is exit `1` (`worktree`) or a park (`merge-check`), and
