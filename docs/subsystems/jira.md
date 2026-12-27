@@ -831,16 +831,6 @@ rule](invariants.md#a-jira-branch-name-obeys-one-rule-and-jiramjs-carries-its-on
   the modal's own row (`JiraWorktreeRow`) and its copy-only `Remove`; `treeLiveKey` disables a row a live key's branch is on. The launch sheet says a Continue
   on such a branch (`continueOffTicket`) in one note, `this tree won't show on the card — it's listed under the repo in Setup`; it refuses nothing.
 
-## Tests
-
-jest in `test/jira/` (the routes that live in `agents/` have `agents-*` suites; the review state suites are in `test/gitlab/`), none reaching a real Jira;
-`skills/jira/tools/jira.test.mjs` (node) covers `worktree` over real temp repos and its own Tables A and B, and holds the source guard that the CLI carries no
-credential. `test/helpers/jira.ts` is `FakeJira`, an in-memory Jira over the endpoints above with a call log and a per-request failure hook;
-`test/helpers/env.ts` blanks the three keys so no suite inherits a developer's credentials; `test/guards/compose-env.test.ts` pins the compose passthrough.
-`test/helpers/jira-links-env.ts` gives every test its own `BM_JIRA_LINKS_FILE` and `BM_JIRA_MENTIONS_FILE` in a temp directory, so none touches a developer's
-real ones; the link store is Mongo now and the file is only its first-boot import source, but the import renames it once imported, so a shared path would
-hand one case's file to whichever case imports next.
-
 <!-- docs-sync:
   sources:
     - server/src/jira

@@ -693,7 +693,7 @@ untouched. Unlike `review.json`, a file that exists but cannot be read is NOT re
 by hand — the tool reads such a file as "trim nothing", and a board write over it would silently turn trimming back on with a list nobody chose. Not an
 outbound-calling module.
 
-### `health/`, `static.ts`, `security.ts`, `allowed-hosts.ts`
+### `health/`, `static.ts`, `security.ts`, `allowed-hosts.ts`, `atomic-write.util.ts`, `outbound.util.ts`
 
 `GET /api/health` is liveness plus a `bootedAt` boot stamp, which `tick.mjs` compares by identity to tell a restarted API from a live one, plus `db: 'connected' |
 'unavailable'` (always 200 — a stopped Mongo is a state the board shows, not a failed probe). `static.ts` serves
@@ -708,6 +708,16 @@ to `agents/` because the read routes are exposed to the same page ([security.md]
 
 `origin.guard.ts` is that origin guard, `SameOriginPostGuard`: at the server root because every module with a POST names it in `@UseGuards`, and listed in no
 module's `providers:`. What it checks and why is in [invariants.md](invariants.md#every-agents-post-is-guarded-by-content-type-and-origin).
+
+`atomic-write.util.ts`'s `writeJsonAtomic` is the one way this server replaces a JSON file it owns: `tick.json`, `review.json`, `headless.json` and the
+per-project control files. It writes a temp file beside the target and renames it, so a reader sees the old file or the new one and never half of either; a
+failed write removes the temp file and rethrows its own error. It never reads the target, so refusing an unreadable file, and merging, are the caller's. A
+`renameSync` anywhere else in `server/src` fails `test/server/atomic-write.test.ts`, but for the first-boot import's rename to `.migrated-<ISO>`.
+
+`outbound.util.ts` holds the request helpers the GitHub, Jira and GitLab clients and pollers share, with the reads `agents/` makes of a dashboard or a remote
+board. They have one home because each client's own copy drifted, and a fix reached only the copy somebody had open (#643): the header read that never answers a
+negative `retry-after`, the transport message that names its cause, the bounded wait on a sweep route, the request deadline (#705) and the release of a body
+nobody reads, which would otherwise hold its socket. It has no `fetch` of its own, so it is not a fifth outbound-calling module.
 
 ### `database/` — the state store
 

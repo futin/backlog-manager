@@ -34,8 +34,8 @@ inside the compose stack they are fixed. `pnpm run tailnet` reads `BM_WEB_PORT` 
 
 ## Layout
 
-One line per seam; the full description of each is in [docs/overview.md](docs/overview.md#every-seam-in-detail), the mechanism in the subsystem docs linked
-there, and the reasoning behind the rules below in [docs/subsystems/invariants.md](docs/subsystems/invariants.md).
+One line per seam; the mechanism is in the subsystem docs linked there, and the reasoning behind the rules below in
+[docs/subsystems/invariants.md](docs/subsystems/invariants.md).
 
 - `server/src/` — Nest, every route under `/api`, one module per directory: `health/`, `database/`, `items/`, `agents/`, `tracker/`, `jira/`, `gitlab/`, `orchestrator/`,
   `hub/`, `releases/`, `tick/`, `settings/`, `registry/`; plus `static.ts`, `security.ts`, `allowed-hosts.ts`, `origin.guard.ts`, `git-run.util.ts`,
