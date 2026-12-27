@@ -9,7 +9,7 @@ answer, and turns each item into its own pull request, reusing the work that is 
 The user also wants control over how many fix loops an item gets: "2 is by default and user has no way to change it currently".
 
 **What the runs show** (this machine, 104 runs, 39 parks). Since 2026-12-23, outside aborted runs, 14 items parked: 7 over a refused call, 5 with both fix loops
-spent, 1 over flaky tests, 1 over an incomplete review. Since 2026-11-15, 10 items that used two loops merged and 5 parked, so a third loop would often be worth
+spent, 1 over flaky tests, 1 over an incomplete review. Since 2026-11-15, 10 items that used two loops merged and 5 parked, so a third loop may be worth
 having. Rescues by hand sometimes redo the work: futin/backlog-manager#959 and claude-agents-dashboard's 904 were both written without using the parked branch.
 
 This ships as **two pull requests, in this order**: Part 1, the fix-loop limit; Part 2, the parked-items helper. Part 2 uses the limit Part 1 adds.
@@ -17,7 +17,7 @@ This ships as **two pull requests, in this order**: Part 1, the fix-loop limit; 
 ## Goals
 
 - One press on an ended run handles all its parked items, in one session.
-- Every question for the user comes in one round, before the work starts. Items that need no answer do not wait for one that does.
+- Every question for the user comes in one round, before the work starts. A question nobody answers never stops the items that need no answer.
 - Each item that can be finished ends as its own open pull request. The user merges.
 - Finished or half-finished work in a parked worktree is continued, not redone.
 - The fix-loop limit is a setting with a per-launch override.
