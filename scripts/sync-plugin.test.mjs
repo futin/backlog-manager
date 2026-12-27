@@ -346,14 +346,24 @@ test('main refuses before the uninstall when the tree cannot be published, and w
 });
 
 test('main refuses before the uninstall when HEAD is ahead of origin/main, or behind it', (t) => {
-  for (const [counts, needle] of [
-    [{ ahead: 2 }, 'HEAD is 2 commit(s) ahead of origin/main'],
-    [{ behind: 3 }, 'HEAD is 3 commit(s) behind origin/main']
+  for (const [counts, needle, remedy] of [
+    [{ ahead: 2 }, 'HEAD is 2 commit(s) ahead of origin/main', 'git push'],
+    [{ behind: 3 }, 'HEAD is 3 commit(s) behind origin/main', 'git pull --ff-only']
   ]) {
     const fx = mainFixture(t, counts);
     assert.equal(fx.run(), 1, needle);
     assert.deepEqual(fx.calls, [], needle);
-    assert.ok(fx.out.error.some((line) => line.startsWith(needle)), fx.out.error.join('\n'));
+    assert.ok(fx.out.error.some((line) => line.startsWith(needle) && line.endsWith(`\n  ${remedy}`)), fx.out.error.join('\n'));
+  }
+});
+
+test('main counts both ranges only after the fetch, so a stale origin/main never judges the tree', (t) => {
+  const fx = mainFixture(t);
+  assert.equal(fx.run(), 0, fx.out.error.join('\n'));
+  const fetched = fx.gitReads.indexOf('fetch --quiet origin main');
+  assert.ok(fetched >= 0, 'it never fetched');
+  for (const range of ['origin/main..HEAD', 'HEAD..origin/main']) {
+    assert.ok(fx.gitReads.indexOf(`rev-list --count ${range}`) > fetched, `${range} was not read after the fetch:\n${fx.gitReads.join('\n')}`);
   }
 });
 
