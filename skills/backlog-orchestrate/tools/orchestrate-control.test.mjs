@@ -21,6 +21,7 @@ import {
 import {
   SCRIPT,
   STREAM_INIT,
+  assertRefused,
   commitEverything,
   effectiveStop,
   orchFixture,
@@ -275,8 +276,7 @@ test('unpause refuses any status but paused, writing nothing', (t) => {
 
     const out = run(project, home, 'unpause');
 
-    assert.equal(out.status, 1, `unpause on a ${status} run: ${out.stderr}`);
-    assert.match(out.stderr, new RegExp(status));
+    assertRefused(out, 1, new RegExp(`this run is ${status}, not paused — nothing to unpause`), `unpause on a ${status} run`);
     assert.ok(before.equals(fs.readFileSync(runFile(home, project))), `run.json was modified by unpause on a ${status} run`);
     // Leave the file non-running so the next iteration's init can archive it.
     if (status === 'running') assert.equal(run(project, home, 'finish', '--status', 'done').status, 0);
@@ -632,9 +632,11 @@ test('a stop refuses EVERY stage transition with exit 10, writing nothing — wh
   const { home, project } = orchFixture(t);
   seedReadyTask(project, 'task-5', 'Some task');
   seedReadyTask(project, 'task-6', 'Still pending');
+  seedReadyTask(project, 'task-7', 'Checked, not yet dispatched');
   assert.equal(run(project, home, 'init', '--project', project).status, 0);
   assert.equal(run(project, home, 'stage', 'task-5', 'preflight').status, 0);
   assert.equal(run(project, home, 'stage', 'task-5', 'dispatched', '--worktree', '/w', '--branch', 'b').status, 0);
+  assert.equal(run(project, home, 'stage', 'task-7', 'preflight').status, 0);
   effectiveStop(home, project);
   const before = fs.readFileSync(runFile(home, project));
 
@@ -647,13 +649,17 @@ test('a stop refuses EVERY stage transition with exit 10, writing nothing — wh
   assert.match(merged.stderr, /--abort/);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))), 'run.json was modified by a refused stage');
 
-  // Two more the pause gate lets through for an item already past `dispatched`.
-  assert.equal(run(project, home, 'stage', 'task-5', 'inspecting').status, 10);
-  assert.equal(run(project, home, 'stage', 'task-5', 'reviewing').status, 10);
-  // And the two the pause gate does cover, each as a real TRANSITION (a re-stamp is pinned by the `--pid` case below).
-  assert.equal(run(project, home, 'stage', 'task-5', 'preflight').status, 10);
-  assert.equal(run(project, home, 'stage', 'task-6', 'dispatched', '--worktree', '/w6', '--branch', 'b6').status, 10);
-  assert.ok(before.equals(fs.readFileSync(runFile(home, project))), 'run.json was modified by a refused stage');
+  for (const args of [
+    // Two more the pause gate lets through for an item already past `dispatched`.
+    ['task-5', 'inspecting'],
+    ['task-5', 'reviewing'],
+    // And the two the pause gate does cover, each as the TRANSITION a run really makes (a re-stamp is pinned by the `--pid` case below).
+    ['task-6', 'preflight'],
+    ['task-7', 'dispatched', '--worktree', '/w7', '--branch', 'b7']
+  ]) {
+    assertRefused(run(project, home, 'stage', ...args), 10, /stop was requested/, args.join(' '));
+    assert.ok(before.equals(fs.readFileSync(runFile(home, project))), `run.json was modified by the refused stage ${args.join(' ')}`);
+  }
 });
 
 test('under a PAUSE, stage still exits 6 at the two gates and 0 everywhere else — bug-39 changed nothing here', (t) => {
@@ -1016,8 +1022,7 @@ test('stage <id> dispatched --pid records the pid, and a later stage without the
   // A malformed pid is refused rather than dropped: the one thing worse than
   // no recorded pid is a wrong one.
   const bad = run(project, home, 'stage', 'task-5', 'reviewing', '--pid', 'nope');
-  assert.equal(bad.status, 1, bad.stderr);
-  assert.match(bad.stderr, /--pid must be a positive integer/);
+  assertRefused(bad, 1, /--pid must be a positive integer/);
   assert.equal(queued().stage, 'inspecting', 'a refused stage was written anyway');
 });
 
@@ -1047,13 +1052,31 @@ function spawnFakeClaude(t, home) {
 }
 
 // `ChildProcess.killed` is set only by `.kill()` in this process, never by a signal `abort` sent from its own, so it cannot answer "was this
-// signalled". The exit can: end the process here with SIGKILL, and a SIGTERM that reached it first is what it died of instead.
+// signalled". The exit can: end the process here with SIGKILL, and a SIGTERM that reached it first is what it died of instead. A child whose exit was already
+// reported is not waited for again — its `exit` event has been and gone.
 async function assertNotSignalled(child) {
-  const exited = once(child, 'exit');
-  child.kill('SIGKILL');
-  const [, signal] = await exited;
-  assert.equal(signal, 'SIGKILL', 'the process had already been signalled');
+  if (child.exitCode === null && child.signalCode === null) {
+    const exited = once(child, 'exit');
+    child.kill('SIGKILL');
+    await exited;
+  }
+  assert.equal(child.signalCode, 'SIGKILL', 'the process had already been signalled');
 }
+
+test('assertNotSignalled fails for a child killed from outside this process, before or after its exit is reported', async (t) => {
+  const unreported = spawn('sleep', ['30'], { stdio: 'ignore' });
+  const reported = spawn('sleep', ['30'], { stdio: 'ignore' });
+  t.after(() => [unreported, reported].forEach((child) => child.kill('SIGKILL')));
+
+  const exited = once(reported, 'exit');
+  assert.equal(spawnSync('kill', ['-TERM', String(reported.pid)]).status, 0);
+  await exited;
+  await assert.rejects(assertNotSignalled(reported), /already been signalled/);
+
+  // `spawnSync` blocks the event loop, so this exit has not been reported when the helper starts — the state every case below calls it in.
+  assert.equal(spawnSync('kill', ['-TERM', String(unreported.pid)]).status, 0);
+  await assert.rejects(assertNotSignalled(unreported), /already been signalled/);
+});
 
 test('abort signals a live recorded pid whose process is a claude session', async (t) => {
   const { home, project } = orchFixture(t);
@@ -1486,13 +1509,10 @@ test('#427: a run lock a live holder keeps past the deadline refuses abort with 
 
   const out = runEnv(project, home, { BM_RUN_LOCK_TIMEOUT_MS: '100' }, 'abort');
 
-  assert.equal(out.status, 1, out.stderr);
-  assert.match(out.stderr, /run\.json\.lock/);
+  assertRefused(out, 1, /run\.json\.lock: held by another process past 100 ms/);
   assert.equal(fs.readFileSync(file, 'utf8'), before);
   assert.ok(fs.existsSync(worktree), 'the teardown ran');
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  assert.equal(child.exitCode, null, 'the session was signalled');
-  assert.equal(child.signalCode, null, 'the session was signalled');
+  await assertNotSignalled(child);
 });
 
 test('#427: a run lock a dead pid left behind is broken, and abort ends the run', (t) => {
@@ -1514,8 +1534,7 @@ test('#427: finish goes through the run lock too — a live holder past the dead
 
   const out = runEnv(project, home, { BM_RUN_LOCK_TIMEOUT_MS: '100' }, 'finish', '--status', 'done');
 
-  assert.equal(out.status, 1, out.stderr);
-  assert.match(out.stderr, /run\.json\.lock/);
+  assertRefused(out, 1, /run\.json\.lock: held by another process past 100 ms/);
   assert.equal(fs.readFileSync(file, 'utf8'), before);
 });
 

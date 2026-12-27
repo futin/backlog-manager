@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-import { SCRIPT, orchFixture, addWorktree } from './orchestrate-test-lib.mjs';
+import { SCRIPT, orchFixture, addWorktree, assertRefused } from './orchestrate-test-lib.mjs';
 
 const INVENTORY = [
   { id: 'backlog-manager@bm', scope: 'user', enabled: true },
@@ -192,7 +192,7 @@ test('10. run from a linked worktree it refuses, like every verb but init', (t) 
   fs.writeFileSync(path.join(f.project, 'README.md'), 'seed\n'); // git worktree add needs a commit, and an empty repo has nothing to commit
   const wt = addWorktree(f.project, 'task-7', 'backlog/task-7');
   const r = runVerb(f, { cwd: wt });
-  assert.equal(r.status, 1);
+  assertRefused(r, 1, /linked git worktree/);
   assert.equal(r.stdout, '');
   assert.match(r.stderr, /linked git worktree/);
 });
@@ -244,7 +244,7 @@ test('a malformed item id is a usage error, nothing written', (t) => {
   const f = fixture(t);
   for (const id of ['../x', '-x', 'a/b']) {
     const r = runVerb(f, { id });
-    assert.equal(r.status, 1, id);
+    assertRefused(r, 1, /^usage: orchestrate\.mjs headless-settings <itemId>/m, id);
     assert.equal(r.stdout, '');
   }
   assert.ok(!fs.existsSync(path.join(f.home, encodeURIComponent(f.project), 'headless')));

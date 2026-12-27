@@ -20,6 +20,7 @@ import {
   SCRIPT,
   TEST_SESSION_ID,
   apiItem,
+  assertRefused,
   basedFixture,
   claimRoutes,
   commitEverything,
@@ -259,8 +260,7 @@ test('pr 3.5: init --merge-mode pr on a files project exits 1 naming the tracker
 
   const out = run(project, home, 'init', '--project', project, '--merge-mode', 'pr');
 
-  assert.equal(out.status, 1, out.stdout);
-  assert.match(out.stderr, /tracker/);
+  assertRefused(out, 1, /--merge-mode pr needs a tracker project/);
   assert.deepEqual(runBranches(project), []);
   assert.equal(fs.readFileSync(runFile(home, project), 'utf8'), before, 'the done run must be neither archived nor replaced');
   assert.equal(fs.existsSync(runsDir(home, project)), false);
@@ -271,7 +271,7 @@ test('pr 3.5: on a project with no run yet, the files refusal leaves no run file
 
   const out = run(project, home, 'init', '--project', project, '--merge-mode', 'pr');
 
-  assert.equal(out.status, 1);
+  assertRefused(out, 1, /--merge-mode pr needs a tracker project/);
   assert.deepEqual(fs.readdirSync(home), []);
 });
 
@@ -364,8 +364,7 @@ test('pr 3.7: git refusing to create the run branch is exit 1, and no run file i
 
   const out = await initPr(fx);
 
-  assert.equal(out.status, 1, out.stderr);
-  assert.match(out.stderr, /could not create the run branch/);
+  assertRefused(out, 1, /could not create the run branch/);
   assert.match(out.stderr, /Nothing was written/);
   assert.equal(fs.existsSync(runFile(fx.home, fx.project)), false);
 });
@@ -416,7 +415,7 @@ test('pr 3.10: merge-mode branch on a pr run degrades the effective mode only, a
 
   const again = run(fx.project, fx.home, 'merge-mode', 'branch', '--note', 'y');
 
-  assert.equal(again.status, 1);
+  assertRefused(again, 1, /merge mode cannot move from 'branch' to 'branch'/);
   assert.ok(before.equals(fs.readFileSync(runFile(fx.home, fx.project))));
 });
 
@@ -427,7 +426,7 @@ test('pr 3.10: merge-mode pr is never a target — the only move is to branch', 
 
   const out = run(fx.project, fx.home, 'merge-mode', 'pr', '--note', 'x');
 
-  assert.equal(out.status, 1);
+  assertRefused(out, 1, /merge mode cannot move from 'pr' to 'pr'/);
   assert.ok(before.equals(fs.readFileSync(runFile(fx.home, fx.project))));
 });
 
@@ -796,10 +795,8 @@ test('pr 4.7: pr-draft refuses a non-pr run, a run with nothing merged, and a ru
 
     const out = run(fx.project, fx.home, 'pr-draft');
 
-    assert.equal(out.status, 1, `${name}: ${out.stdout}`);
+    assertRefused(out, 1, reason, name);
     assert.equal(out.stdout, '', name);
-    // The reason as well as the status: a later `git log` over a null target also exits 1 with nothing written.
-    assert.match(out.stderr, reason, name);
     assert.equal(fs.existsSync(prDir(fx)), false, `${name}: nothing may be written under <dir>/pr/`);
     assert.ok(before.equals(fs.readFileSync(fx.file)), `${name}: the run file must be unchanged`);
   }
@@ -819,11 +816,11 @@ test('pr 4.8: pr --url records a GitHub pull request URL, and refuses anything e
   ];
   for (const url of bad) {
     const out = run(fx.project, fx.home, 'pr', '--url', url);
-    assert.equal(out.status, 1, `${JSON.stringify(url)}: ${out.stdout}`);
+    assertRefused(out, 1, /--url must be a GitHub pull request URL/, JSON.stringify(url));
     assert.ok(before.equals(fs.readFileSync(fx.file)), `${JSON.stringify(url)}: the run file must be unchanged`);
   }
   const missing = run(fx.project, fx.home, 'pr');
-  assert.equal(missing.status, 1);
+  assertRefused(missing, 1, /^usage: orchestrate\.mjs pr --url/m);
   assert.ok(before.equals(fs.readFileSync(fx.file)));
 
   const out = run(fx.project, fx.home, 'pr', '--url', 'https://github.com/futin/backlog-manager/pull/275');
@@ -842,7 +839,7 @@ test('pr 4.8: pr --url on a run that is not in pr mode exits 1 and writes nothin
 
   const out = run(project, home, 'pr', '--url', 'https://github.com/futin/backlog-manager/pull/275');
 
-  assert.equal(out.status, 1, out.stdout);
+  assertRefused(out, 1, /pr --url is for a pr-mode run — this one's merge mode is 'merge'/);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
 });
 
@@ -1194,18 +1191,15 @@ test('#322 stage 16: --plan-stale on any stage but ungroomed, with a --note, or 
 
   // No Outcome yet: there is no marker for the tool to read, so there is no mark to file.
   const noMarker = markStale(fx);
-  assert.equal(noMarker.status, 1);
-  assert.match(noMarker.stderr, /does not open with a `Plan no longer holds:` line/);
+  assertRefused(noMarker, 1, /does not open with a `Plan no longer holds:` line/);
 
   writeStaleOutcome(fx, 'Plan no longer holds: X');
   const merged = run(fx.project, fx.home, 'stage', STALE_ID, 'merged', '--plan-stale');
-  assert.equal(merged.status, 1);
-  assert.match(merged.stderr, /--plan-stale is only for `stage <id> ungroomed`/);
+  assertRefused(merged, 1, /--plan-stale is only for `stage <id> ungroomed`/);
 
   // The marker is the session's prose, which never rides a command line: the tool reads it, and refuses to be handed it.
   const withNote = run(fx.project, fx.home, 'stage', STALE_ID, 'ungroomed', '--plan-stale', '--note', 'Plan no longer holds: X');
-  assert.equal(withNote.status, 1);
-  assert.match(withNote.stderr, /--plan-stale takes no --note/);
+  assertRefused(withNote, 1, /--plan-stale takes no --note/);
 
   assert.equal(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'), before);
   assert.equal(fs.existsSync(staleMarks(fx.home, fx.project)), false);
@@ -1220,8 +1214,7 @@ test('#322 stage 16b: --plan-stale for an item with no file in the project is ex
   const before = fs.readFileSync(runFile(fx.home, fx.project), 'utf8');
 
   const out = markStale(fx);
-  assert.equal(out.status, 1, out.stderr);
-  assert.match(out.stderr, new RegExp(`--plan-stale: no item file for ${STALE_ID} under .* to hash the plan of`));
+  assertRefused(out, 1, new RegExp(`--plan-stale: no item file for ${STALE_ID} under .* to hash the plan of`));
   assert.equal(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'), before);
   assert.equal(fs.existsSync(staleMarks(fx.home, fx.project)), false);
 });
@@ -1382,8 +1375,7 @@ test('#322 tracker: --plan-stale for an item gone from the cache, or whose body 
     // The issue was closed under the run: the cache holds no open item 3.
     routes['/api/items'] = { body: { items: [apiItem(project, 3, { status: 'done' })], errors: [] } };
     const gone = await runApi(project, home, port, 'stage', '3', 'ungroomed', '--plan-stale');
-    assert.equal(gone.status, 1, gone.stderr);
-    assert.match(gone.stderr, /--plan-stale: no open item 3 in the tracker cache to hash the plan of/);
+    assertRefused(gone, 1, /--plan-stale: no open item 3 in the tracker cache to hash the plan of/);
     unwritten('closed');
 
     // The item is there, but the API refuses its body.
