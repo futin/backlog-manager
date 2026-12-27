@@ -557,12 +557,16 @@ export const IN_REVIEW_NO_PR_REASON = 'in review, but no open PR references this
  * merge closes nothing, so the mapper drops the flag itself once such a PR has landed on the default branch (#411) — this rung never sees a stale label. Without this
  * rung that open, unclaimed issue reads ready to every gate, and a click would start a second execution of work already waiting on a reviewer.
  *
+ * Null on anything not open: a closed issue is never executed, but nothing takes its label off, and a rejected one still derives `capture`, which files a NEW
+ * item and repeats no work. Blocking that left the Archive card's capture disabled with no way out, since Lift is drawn on an open item only. It is also why
+ * the poller reads neither PR bases nor `execute/*` branches for a closed issue: no sentence here would use the answer.
+ *
  * Per-item, beside `runClaimBlock`, and the first rung of `itemLadderBlock`, which holds the order and is how the client and the server read this.
  * `dispatchGate`/`dispatchBlock` stay project-level and never learn about it. A files item never carries the
  * flag — its nearest guard is a new tree's execute branch or directory, `EXECUTE_HELD_REASON` below — so this reads the flag alone and does not re-check the source.
  */
 export function inReviewBlock(item: BacklogItem): string | null {
-  if (item.inReview !== true) return null;
+  if (item.inReview !== true || item.status !== 'open') return null;
   if (item.inReviewNoPr !== true) return IN_REVIEW_REASON;
   const where = reviewWhere(item);
   return where === null ? IN_REVIEW_NO_PR_REASON : `${IN_REVIEW_NO_PR_REASON} — ${where}`;

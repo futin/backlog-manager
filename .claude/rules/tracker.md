@@ -136,8 +136,10 @@ paths: ["server/src/tracker/**"]
   `reviewLifted` is what `mapIssue` drops `inReview` on.
   **`RepoState.executeRefs` is the `execute/<n>` branches on origin** (#995): one conditional `GET /git/matching-refs/heads/execute/` per sync
   (`learnExecuteRefs`, after `pullBases`), sent only while an open `in-review` issue is neither lifted nor has an open PR — otherwise nothing is sent and the
-  set is dropped. Paged to the end, its ETag kept only for a one-page answer. Any failure, a page that is not a list included, drops the set, so `executeOnOrigin` answers `null`
-  (unknown), never `false`; a limit is also recorded and stops the rest of the sync, any other failure leaves `access` alone.
+  set is dropped. A closed issue never asks, a rejected one included, because `inReviewBlock` is null on anything not open. Paged to the end, its ETag kept
+  only for a one-page answer. Any failure, a page that is not a list included, drops the set, and so does a sync that ends before this read (`sweep`), so
+  `executeOnOrigin` answers `null` (unknown), never `false`; `false` is said only of an issue in `asked`, the ones the read was made for, renewed on a `304`.
+  A limit is also recorded and stops the rest of the sync, any other failure leaves `access` alone.
   Rate limits are values, never exceptions: a sleeping repo gets no request at all, and `detail` names the reset TIME. The seventeen labels
   live in `server/src/tracker/labels.ts`, are created idempotently on a repo's first successful sync — phase 2's one write to GitHub — and agree with
   `connect`'s issue forms by a source-reading guard (`test/tracker/tracker-labels.test.ts`), never an import. Six of them are `points:<n>`, one per value of

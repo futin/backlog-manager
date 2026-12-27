@@ -446,9 +446,10 @@ interface RepoState {
   /**
    * The issue numbers whose `execute/<n>` branch was on origin at the last read (#995), and that read's ETag — `null` when the answer took more than one page.
    * The whole field is `null` for "not read", which `executeOnOrigin` passes on. Replaced whole or dropped, never merged: a branch deleted on origin has to
-   * leave the set.
+   * leave the set. `asked` is the issues that read was made for, the only ones an absence from `numbers` says anything about. Every successful read stores a
+   * new object, a `304` included, which is how `sweep` tells a sync that read origin from one that stopped before it.
    */
-  executeRefs: { etag: string | null; numbers: ReadonlySet<number> } | null;
+  executeRefs: { etag: string | null; numbers: ReadonlySet<number>; asked: ReadonlySet<number> } | null;
   /**
    * Per login, the last permission verdict read for it and when (#595) — what `writer` answers and what the trust rule reads for a `MEMBER` or
    * `COLLABORATOR`. Filled by `resolveWriters` only, re-asked after `WRITER_TTL_MS`. Lost on restart like the rest of this state: the first sync resolves
@@ -807,11 +808,14 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
 
   /**
    * Whether the branch `execute/<number>` is on origin (#995), as of the last sync — or `null` when that was not read: a repo never synced, a read that
-   * failed, or a repo with nothing flagged, which asks nothing (`learnExecuteRefs`). `null` is never `false`: the sentence `inReviewBlock` builds then leaves
-   * the branch out rather than saying it is missing.
+   * failed, a repo with nothing flagged, which asks nothing (`learnExecuteRefs`), or an issue flagged since the read, whose push may be newer than it.
+   * `null` is never `false`: the sentence `inReviewBlock` builds then leaves the branch out rather than saying it is missing.
    */
   executeOnOrigin(repo: string, number: number): boolean | null {
-    return this.repos.get(repo)?.executeRefs?.numbers.has(number) ?? null;
+    const refs = this.repos.get(repo)?.executeRefs ?? null;
+    if (refs === null) return null;
+    if (refs.numbers.has(number)) return true;
+    return refs.asked.has(number) ? false : null;
   }
 
   /** One cached issue, or `undefined` — the body route's whole lookup. */
@@ -1134,10 +1138,15 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         const state = this.stateOf(repo);
         // The asleep early return in `syncRepo` makes no request, so it must not count as an attempt — see `lastSyncAt`.
         const asleep = this.asleep(state);
+        const refsBefore = state.executeRefs;
         try {
           await this.syncRepo(repo, token);
         } finally {
           if (!asleep) state.lastSyncAt = Date.now();
+          // Still the object from before: this sync ended ahead of `learnExecuteRefs`, by any of its early returns or a throw, so origin was not read and the
+          // old answer could say "not on origin" of a branch pushed since — for as long as the earlier read keeps failing. Here, not at each return, so a
+          // return added later cannot forget it. An asleep repo made no request and keeps what its last sync read, as every other cache does.
+          if (!asleep && state.executeRefs === refsBefore) state.executeRefs = null;
           this.owed.delete(repo);
         }
       }
@@ -1427,7 +1436,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * Learn the base of the one PR that could lift an `in-review` label (#411): for each cached issue carrying the label, ask `GET /pulls/<n>` of its
    * `decidingPull` when that PR merged and this process does not know its base yet. An issue without the label costs nothing, an issue with an open
    * referencing PR or a latest PR closed unmerged costs nothing (it cannot be lifted whatever the bases say), a CLOSED issue costs nothing (no gate reads the
-   * flag on a done item), and a PR is asked about once — so a quiet repo spends zero requests here.
+   * flag on one), and a PR is asked about once — so a quiet repo spends zero requests here.
    *
    * Only a limit (`failureVerdict`'s non-null `sleepUntil`, hourly or secondary) goes through `handleFailure` and returns `false`, asking about no further PR
    * this tick: it is a fact about the whole repo's budget, and a limited repo must not spend more requests. Every other failed answer — a `404`, a 5xx, a
@@ -1439,8 +1448,8 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     for (const issue of [...state.issues.values()].sort((a, b) => a.number - b.number)) {
       if (!hasLabel(issue, IN_REVIEW_LABEL)) continue;
       // Open issues only (2026-12-10). The label is lifted by derivation and never removed, so every merged item keeps it forever, and with the answers
-      // held in memory each restart re-asked them all: 401 of a cold boot's 473 REST calls. No gate reads `inReview` on a closed item (Run and Lift are
-      // open-only), so it reads the label as it stands; a reopened issue is asked on the sync that sees it open.
+      // held in memory each restart re-asked them all: 401 of a cold boot's 473 REST calls. No gate reads `inReview` on a closed item (`inReviewBlock`
+      // and Lift are open-only), so it reads the label as it stands; a reopened issue is asked on the sync that sees it open.
       if (issue.state !== 'open') continue;
       const deciding = decidingPull(state.pulls, issue.number);
       if (deciding === null || deciding === 'open') continue;
@@ -1467,23 +1476,31 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * Asked only while some open issue is in exactly that state, once per sync however many are, and conditionally — a `304` costs no budget. When nothing
    * needs it the last answer is dropped as well as the request: kept, it would be served to an item flagged later, from before that item's push.
    *
+   * Open issues only, a rejected one (closed `not_planned`, label still on) included in "closed": the answer's one reader is `inReviewBlock`'s sentence, and
+   * that rung is null on anything not open. Asking for them would cost a request per sync for good, since nothing takes the label off a closed issue.
+   *
    * Every failure drops the answer too, because keeping it would go on saying "not on origin" after a push. A limit is then recorded and returns `false`, as
    * in `learnReviewBases`; any other failure is this read's alone, so `access` and `detail` stay as the repo-wide reads left them, the sentence falls back to
    * the machine, and the next sync asks again — which is also how a token that may not read Contents behaves. A page that is not a list is a failure, never
    * an empty one.
    */
   private async learnExecuteRefs(repo: string, token: string, state: RepoState): Promise<boolean> {
-    const needed = [...state.issues.values()].some(
-      (i) => i.state === 'open' && hasLabel(i, IN_REVIEW_LABEL) && !this.reviewLifted(repo, i.number) && !this.reviewPullOpen(repo, i.number)
-    );
+    const asked = new Set<number>();
+    for (const i of state.issues.values()) {
+      if (i.state === 'open' && hasLabel(i, IN_REVIEW_LABEL) && !this.reviewLifted(repo, i.number) && !this.reviewPullOpen(repo, i.number)) asked.add(i.number);
+    }
     const known = state.executeRefs;
-    if (!needed) {
+    if (asked.size === 0) {
       state.executeRefs = null;
       return true;
     }
 
     const first = await this.client.executeRefs(repo, { token, etag: known?.etag });
-    if (first.status === 304 && known !== null) return true;
+    if (first.status === 304 && known !== null) {
+      // The same branches, read again now: so the answer covers every issue flagged by now, not only those of the read it repeats.
+      state.executeRefs = { ...known, asked };
+      return true;
+    }
 
     const numbers = new Set<number>();
     let page = first;
@@ -1503,7 +1520,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       page = await this.client.page<GithubRef[]>(page.next, { token });
     }
     // A `304` on page 1 says nothing about page 2, so only a one-page answer is worth asking about conditionally.
-    state.executeRefs = { etag: page === first ? first.etag : null, numbers };
+    state.executeRefs = { etag: page === first ? first.etag : null, numbers, asked };
     return true;
   }
 

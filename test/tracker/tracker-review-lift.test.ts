@@ -3,12 +3,12 @@ import { rmSync } from 'node:fs';
 import { GithubSource } from '../../server/src/items/sources/github.source';
 import type { DispatchRecordsService } from '../../server/src/items/dispatch-records.service';
 import { fakeSyncStore } from '../helpers/tracker-sync';
-import { GithubClient } from '../../server/src/tracker/github.client';
+import { GithubClient, type GithubIssue } from '../../server/src/tracker/github.client';
 import { renderClaim } from '../../server/src/tracker/claim';
 import { pullRefs, TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { TRACKER_LABELS } from '../../server/src/tracker/labels';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
-import { inReviewBlock } from '../../shared/agent';
+import { deriveAction, inReviewBlock } from '../../shared/agent';
 import { makeProject } from '../helpers/store';
 import type { RegistryService } from '../../server/src/registry/registry.service';
 
@@ -608,7 +608,7 @@ describe('executeOnOrigin', () => {
   it('reads only refs that are exactly execute/<digits>', async () => {
     const { poller: p } = poller([
       [REFS, { status: 200, body: refs('execute/266', 'execute/2660', 'execute/task-3', 'execute/267/x') }],
-      issues(issue(266), issue(267))
+      issues(issue(266), issue(267), issue(3))
     ]);
     await p.tick();
     expect(p.executeOnOrigin(REPO, 266)).toBe(true);
@@ -746,6 +746,58 @@ describe('executeOnOrigin', () => {
     p.disarm();
   });
 
+  /* The set answers only for the issues it was read for. #267 is flagged by a write absorbed between two syncs, so its push may be newer than the read: absent
+     from the set says nothing about it, until a read made while it was flagged does — a `304` counts as one. */
+  it('answers unknown for an issue flagged after the read, and false once a read covers it, a 304 included', async () => {
+    const { poller: p } = poller([
+      [REFS, (n) => (n === 1 ? { status: 200, body: [], headers: { etag: '"r1"' } } : { status: 304 })],
+      ['/issues?', (n) => ({ status: 200, body: n === 1 ? [issue(266), issue(267, { labels: [] })] : [issue(267)] })]
+    ]);
+    await p.tick();
+    p.absorbIssue(REPO, issue(267) as unknown as GithubIssue);
+    expect(p.reviewPullOpen(REPO, 267)).toBe(false);
+    expect(p.executeOnOrigin(REPO, 266)).toBe(false);
+    expect(p.executeOnOrigin(REPO, 267)).toBeNull();
+    await p.tick();
+    expect(p.executeOnOrigin(REPO, 267)).toBe(false);
+    p.disarm();
+  });
+
+  /* A sync that ends before the refs read has not read origin, whatever ended it: the older set would go on saying "not on origin" of a branch pushed since,
+     for as long as the earlier read keeps failing. #267 is flagged by the failing sync itself; #266 was in the old set's question. */
+  const claimOn = (number: number): Record<string, unknown> => {
+    const at = '2026-10-19T00:00:00Z';
+    const counters = { groomElapsed: 0, executeElapsed: 0, groomTokens: 0, executeTokens: 0 };
+    const body = renderClaim({ v: 1, session: 'A', host: 'linux', phase: 'execute', at, heartbeat: at, counters });
+    const issue_url = `https://api.github.com/repos/futin/x/issues/${number}`;
+    return { id: 10, issue_url, body, html_url: '', user: { login: 'futin' }, created_at: at, updated_at: at };
+  };
+  it.each([
+    ['the repo-wide comments read fails', [['/issues/comments?', (n) => (n === 1 ? { status: 200, body: [] } : { status: 500, body: {} })]]],
+    [
+      'one claimed issue’s comments read fails',
+      [
+        ['/issues/comments?', { status: 200, body: [claimOn(31)] }],
+        ['/issues/31/comments', (n) => (n === 1 ? { status: 200, body: [claimOn(31)] } : { status: 500, body: {} })]
+      ]
+    ],
+    ['the base read is limited', [['/pulls/362', LIMIT]]]
+  ] as [string, [string, Canned | ((call: number) => Canned)][]][])('answers unknown, never "not on origin", when %s before the refs read', async (_name, rules) => {
+    const { poller: p, calls } = poller([
+      ...rules,
+      [REFS, { status: 200, body: [] }],
+      ['/issues?', (n) => ({ status: 200, body: n === 1 ? [issue(266)] : [issue(266), issue(267), issue(40), pr(362, 'Refs #40', MERGED)] })]
+    ]);
+    await p.tick();
+    expect(p.executeOnOrigin(REPO, 266)).toBe(false);
+    await p.tick();
+    expect(refCalls(calls)).toHaveLength(1);
+    expect(p.reviewPullOpen(REPO, 267)).toBe(false);
+    expect(p.executeOnOrigin(REPO, 267)).toBeNull();
+    expect(p.executeOnOrigin(REPO, 266)).toBeNull();
+    p.disarm();
+  });
+
   /* Both callers of `mapIssue`: `list` draws the card, `find` answers `plan` and `dispatch`. One that forgets the poller's answer says a different thing. */
   it('reaches the item the same way through GithubSource.list and GithubSource.find', async () => {
     const root = githubProject();
@@ -775,6 +827,23 @@ describe('executeOnOrigin', () => {
 });
 
 describe('end to end — the #266 shape through GithubSource.list', () => {
+  /* An issue rejected while still labelled (#995): the poller asks nothing about a closed issue, and the rung it would answer for does not speak on one, so
+     the Archive card's capture is offered rather than blocked behind a sentence with a fact missing and no Lift to clear it. */
+  it('does not block the capture of a rejected issue still labelled in-review, and reads no refs for it', async () => {
+    const root = githubProject();
+    const { poller: p, client, calls } = poller([['/issues?', { status: 200, body: [issue(266, { state: 'closed', state_reason: 'not_planned' })] }]], root);
+    await p.tick();
+    const source = new GithubSource(p, client, { get: () => null } as unknown as DispatchRecordsService);
+    const { items } = await source.list({ name: 'p0', path: root, createdAt: '2026-08-26T00:00:00.000Z' }, { kind: 'github', repo: 'futin/x' });
+    p.disarm();
+
+    const rejected = items.find((i) => i.id === '#266');
+    expect(rejected?.section).toBe('out-of-scope');
+    expect(deriveAction(rejected!)).toBe('capture');
+    expect(inReviewBlock(rejected!)).toBeNull();
+    expect(calls.filter((c) => c.url.includes('/git/matching-refs/'))).toEqual([]);
+  });
+
   it('drops inReview once a Refs PR merged into the default branch, so no gate refuses', async () => {
     const root = githubProject();
     const { poller: p, client } = poller(

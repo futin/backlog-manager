@@ -343,7 +343,8 @@ export interface BacklogItem {
    * compared with this server's own name: the board is also read from other machines and from a phone, where "this machine" is ambiguous.
    *
    * `onOrigin` is whether `execute/<n>` is among origin's branches (`TrackerPollerService.executeOnOrigin`). **`null` means origin was not read, which is
-   * never the same as `false`** — a failed read must not say a branch is missing.
+   * never the same as `false`** — a failed read must not say a branch is missing. Origin is read for open issues only, so do not read this on a closed item;
+   * `inReviewBlock` is null there.
    */
   reviewWork?: { host: string | null; onOrigin: boolean | null };
   /**

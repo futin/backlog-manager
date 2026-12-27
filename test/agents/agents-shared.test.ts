@@ -883,6 +883,17 @@ describe('inReviewBlock', () => {
     expect(inReviewBlock(fakeItem({ source: 'github', inReviewNoPr: true }))).toBeNull();
   });
 
+  /* The rung stops a second execution, and only an open item is executed. A rejected issue keeps its label and still derives `capture`, which files a new
+     item, so the label must not disable it (#995). */
+  it.each([
+    ['a PR open', {}],
+    ['no PR open', { inReviewNoPr: true as const, reviewWork: { host: 'linux', onOrigin: null } }]
+  ])('is null on a closed item, with %s', (_name, over) => {
+    const closed = { source: 'github' as const, inReview: true as const, groomed: null, ...over };
+    expect(inReviewBlock(fakeItem({ ...closed, section: 'out-of-scope', status: 'terminal' }))).toBeNull();
+    expect(inReviewBlock(fakeItem({ ...closed, status: 'done' }))).toBeNull();
+  });
+
   /* `orchestrate.mjs` cannot import this module (a plugin skill's `tools/` is a standalone copy of what was pushed), so its gate carries a hand-kept
      copy of the sentence. This is what keeps the "one string everywhere" constraint mechanical rather than a promise. */
   it('is the same sentence the orchestrator gate carries by hand', () => {

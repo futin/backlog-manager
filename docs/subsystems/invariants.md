@@ -2117,19 +2117,22 @@ answer:
   the server reads it too, through `itemLadderBlock`, the one home of the order of these rungs — `plan` and `dispatch()` refuse with the same sentence, `a PR is
   open for this item`, or `in review, but no open PR references this item` (`IN_REVIEW_NO_PR_REASON`) when the mapper's `inReviewNoPr` says no open PR
   references the issue — the label set by an in-place execute, or left by a PR closed unmerged, guards work no PR carries, and saying a PR is open sent a
-  person looking for one that did not exist (ixray #214); since #995 that sentence ends with whether `execute/<n>` is on origin and which machine last executed
-  the item, because finished work nobody pushed read the same as work that was lost (two items sat so for a day on 2026-12-05). It never says "unpushed": an
-  in-place execute may have left its work uncommitted or on another branch, a PR closed unmerged may have had its branch deleted, and the server cannot see
-  another machine's git, so "not on origin, last executed on X" is all it knows. Origin is one `matching-refs` read per sync, sent only while an item needs
-  it, and a failed read leaves the branch out of the sentence rather than calling it missing — because the label is on the tracker, where
-  any machine's spawn can see it. A files item never carries the flag; its guard is the next entry's. **The guard ends when the work lands, label or
+  person looking for one that did not exist (ixray #214) — because the label is on the tracker, where any machine's spawn can see it. Since #995 the no-PR
+  sentence ends with whether `execute/<n>` is on origin and which machine last executed the item, because finished work nobody pushed read the same as work that
+  was lost (two items sat so for a day on 2026-12-05). It never says "unpushed": an in-place execute may have left its work uncommitted or on another branch, a PR
+  closed unmerged may have had its branch deleted, and the server cannot see another machine's git, so "not on origin, last executed on X" is all it knows. Origin
+  is one `matching-refs` read per sync, sent only while an item needs it, and a failed read, a sync that ends before the read, or an issue flagged since it leaves
+  the branch out of the sentence rather than calling it missing. A files item never carries the flag; its guard is the next entry's. **It speaks on an open item
+  only** (#995): it exists to stop a second execution, and a closed issue has none. A rejected issue keeps its label for good and still derives `capture`, which
+  files a new item, so the rung used to disable that chip in Archive with nothing on the board to clear it, Lift being drawn on open items alone. **The guard ends
+  when the work lands, label or
   no label** (#411): a partial fix ships as `Refs #<n>`, which closes nothing, so after #362 merged #266 kept its label and read "a PR is open" with none
   open, until a person noticed. The mapper now drops `inReview` while `TrackerPollerService.reviewLifted` holds — a PR whose body references the issue after a
   keyword (`pullRefs`: GitHub's closing words plus `ref`/`refs`; a bare `#n` mention never counts) merged into the repo's default branch, no referencing PR
   is open, and that merge is the most recently closed referencing PR (`decidingPull`). The latest, never any: groom's `pr`-mode plan PR says `Refs #<n>` and
   merges into main before execute runs, so "any merged PR" would lift the guard over an execute PR later closed unmerged and run the item twice. Derived, never written: the server's tracker writes are the twelve guarded routes and a merge the poller sees is not one, so the label stays on the
   issue and `review <n> off` stays the person's tidy-up. The issues read already carries every PR with `merged_at`; only the BASE needs `GET /pulls/<n>`, made
-  once per merged PR that could lift a still-labelled OPEN issue and cached for the process (a closed issue is never asked about: no gate reads the flag on a done item, and its label is never removed, so asking cost every restart ~400 calls, 2026-12-10), a failure leaving the guard on. A latest merge into a feature branch, a
+  once per merged PR that could lift a still-labelled OPEN issue and cached for the process (a closed issue is never asked about: no gate reads the flag on a closed item, and its label is never removed, so asking cost every restart ~400 calls, 2026-12-10), a failure leaving the guard on. A latest merge into a feature branch, a
   latest PR closed unmerged and a base not yet learned all keep it — the first two because the work has not reached the default branch.
 - **An execute branch or tree already holds this files item** — `executeHeldBlock` (`server/src/agents/execute-held.util.ts`, #427), right after the in-review rung
   and server-side only: `plan` and `dispatch()` refuse with `an execute branch or worktree already holds this item`, and `DispatchButton` stays enabled because the
