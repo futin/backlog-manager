@@ -173,6 +173,19 @@ test('verificationFailures strips ANSI and extracts files, test names and error 
   });
 });
 
+// A real failing tail is thousands of lines, and what this returns is stored in the record and quoted in the report: three error lines, the FIRST three, and
+// 120 characters of a test name. A name of exactly 120 is whole.
+test('verificationFailures keeps the first three error lines and 120 characters of a test name', async () => {
+  const { verificationFailures } = await import('./lib/run-files.mjs');
+  const whole = 'w'.repeat(120);
+  const tail = [`  ● ${whole}`, `  ● ${'c'.repeat(120)}X`, 'TypeError: one', 'a line that is not one', '  Cannot find module two', 'ENOENT: three', 'Timeout four', 'Error: five'];
+  assert.deepEqual(verificationFailures(tail.join('\n')), {
+    files: [],
+    tests: [whole, 'c'.repeat(120)],
+    errors: ['TypeError: one', 'Cannot find module two', 'ENOENT: three']
+  });
+});
+
 // --- Task 3: session logs ------------------------------------------------
 
 // A stream-json transcript in the shape `claude -p --output-format
@@ -848,6 +861,21 @@ test('newestRecord, given a scope, picks the newest record taken at that same sc
   // The scope-less legacy record stands in for `null` once the newer machine-wide one is gone.
   fs.rmSync(path.join(dir, '2026-09-09T00-00-00-000Z.json'));
   assert.ok(newestRecord(dir, { scope: null }).file.endsWith('2026-09-06T00-00-00-000Z.json'));
+});
+
+// One damaged record must not hide the history behind it: the scoped search is for a record that MATCHES, and a corrupt file matches nothing, so it is passed
+// over. `last`'s unscoped question is about the newest file itself, so there a corrupt newest is no answer rather than an older record passed off as the newest.
+test('newestRecord skips an unparseable record when given a scope, and answers null for one without', async (t) => {
+  const { newestRecord } = await import('./lib/totals.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-retro-rec-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const older = writeRecord(dir, '2026-09-06T00:00:00.000Z', RECORD_TOTALS, { reviews: {}, candidates: [] });
+  fs.writeFileSync(path.join(dir, '2026-09-07T00-00-00-000Z.json'), '{"sweep":{"generatedAt":');
+  assert.equal(newestRecord(dir, { scope: null })?.file, older);
+  assert.equal(newestRecord(dir), null);
+  // Nothing readable left behind the damaged one.
+  fs.rmSync(older);
+  assert.equal(newestRecord(dir, { scope: null }), null);
 });
 
 test('computePrevious differences every headline measure against the record', async (t) => {
