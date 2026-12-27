@@ -58,6 +58,10 @@ test('lockSnapshot: free, held inside the ttl, stale past it, stale when unreada
   assert.equal(lockSnapshot(dir, at, ttl).state, 'stale');
   fs.writeFileSync(path.join(dir, 'lock'), JSON.stringify(lock('bug-1', { at: 'yesterday' })));
   assert.equal(lockSnapshot(dir, at, ttl).state, 'stale');
+  // something is at the lock path and its bytes cannot be read (a directory fails for root too, unlike a permission bit): only a missing file is free
+  fs.rmSync(path.join(dir, 'lock'));
+  fs.mkdirSync(path.join(dir, 'lock'));
+  assert.deepEqual(lockSnapshot(dir, at, ttl), { state: 'stale', lock: {}, raw: null });
 });
 
 test('releaseLock only releases its own id', (t) => {
@@ -180,6 +184,21 @@ test('readState: missing file is empty, a malformed one throws and is left untou
   fs.writeFileSync(file, '{"items":[],"recent":{}}');
   assert.throws(() => readState(dir), /state\.json/);
   assert.equal(fs.readFileSync(file, 'utf8'), '{"items":[],"recent":{}}');
+});
+
+// Read as empty, a file that is there but cannot be read would be replaced by the next record's rename, which needs no permission on the file itself.
+test('readState: a file that cannot be read throws, and recordOutcome leaves its bytes alone', (t) => {
+  if (process.getuid?.() === 0) return t.skip('root ignores the 0000 mode that makes the read fail');
+  const dir = fixture(t);
+  recordOutcome(dir, 'bug-1', { outcome: 'failed', kind: 'execute', reason: 'x', at: AT, hash: 'h' });
+  const file = path.join(dir, 'state.json');
+  const before = fs.readFileSync(file, 'utf8');
+  fs.chmodSync(file, 0o000);
+  assert.throws(() => readState(dir), /state\.json: cannot be read/);
+  assert.throws(() => recordOutcome(dir, 'bug-2', { outcome: 'ok', kind: 'groom', reason: 'r', at: AT }), /state\.json: cannot be read/);
+  fs.chmodSync(file, 0o600);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  assert.deepEqual(fs.readdirSync(dir), ['state.json']);
 });
 
 test('isSkipped is true for a failed record of the same kind, or a failed groom, whose hash still matches', () => {

@@ -805,6 +805,30 @@ test('pr 4.7: pr-draft refuses a non-pr run, a run with nothing merged, and a ru
   }
 });
 
+// Past every check on the run file, git itself has the last word: a title composed over a range that does not resolve would be a guess, and the head or
+// target printed beside it would name a branch `gh pr create` cannot find.
+test('pr 4.7: pr-draft refuses when the run branch or the target branch is gone — exit 1 naming the range, nothing written', (t) => {
+  const cases = [
+    ['run branch deleted', (fx) => gitOk(fx.project, 'branch', '-D', fx.runBranch)],
+    ['target branch renamed', (fx) => gitOk(fx.project, 'branch', '-m', 'main', 'trunk')]
+  ];
+  for (const [name, breakRange] of cases) {
+    const fx = handPrRun(t);
+    setQueue(fx, { 'task-1': 'merged' });
+    breakRange(fx);
+    const before = fs.readFileSync(fx.file);
+
+    const out = run(fx.project, fx.home, 'pr-draft');
+
+    assert.equal(out.status, 1, `${name}: ${out.stdout}`);
+    assert.equal(out.stdout, '', name);
+    assert.ok(out.stderr.includes(`git log refs/heads/main..refs/heads/${fx.runBranch} failed in `), `${name}: ${out.stderr}`);
+    assert.match(out.stderr, /Nothing was written/, name);
+    assert.equal(fs.existsSync(prDir(fx)), false, `${name}: nothing may be written under <dir>/pr/`);
+    assert.ok(before.equals(fs.readFileSync(fx.file)), `${name}: the run file must be unchanged`);
+  }
+});
+
 // 4.8
 test('pr 4.8: pr --url records a GitHub pull request URL, and refuses anything else with the run unchanged', (t) => {
   const fx = handPrRun(t);
@@ -1250,6 +1274,26 @@ test('#322 stage 17 + plan 18: the mark is the plan hash AT BASE, and plan then 
   assert.equal(item.gate, 'ungroomed');
   assert.match(item.reasons[0], new RegExp(`^plan no longer holds \\(run ${fx.runId}, \\d{4}-\\d{2}-\\d{2}\\): `));
   assert.ok(item.reasons[0].endsWith("): the handler's `$(gone)` was deleted — re-groom it"), item.reasons[0]);
+});
+
+// The other verdict that would let the item through: answering the question would still dispatch a plan its last session reported broken, so the mark has
+// to win over `needs-answers` too, and the question goes with it — there is nothing left to answer until the plan is re-groomed.
+test('#322 plan 18b: a mark on a plan with an open question turns needs-answers into ungroomed, the question dropped', (t) => {
+  const question = 'Should the old route stay?';
+  const fx = staleRun(t, `Edit the handler and add a case for it, in enough detail to count as groomed.\n\n${question}\n`);
+  const before = planJson(fx);
+  assert.equal(before.gate, 'needs-answers');
+  assert.deepEqual(before.questions, [question]);
+
+  writeStaleOutcome(fx, 'Plan no longer holds: X');
+  const out = markStale(fx);
+  assert.equal(out.status, 0, out.stderr);
+
+  const marked = planJson(fx);
+  assert.equal(marked.gate, 'ungroomed');
+  assert.equal(marked.reasons.length, 1);
+  assert.match(marked.reasons[0], /^plan no longer holds \(run .*\): X — re-groom it$/);
+  assert.deepEqual(marked.questions, []);
 });
 
 test('#322 plan 19: a re-groom that changes the plan clears the mark; a CRLF-to-LF rewrite of the same words does not', (t) => {

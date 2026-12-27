@@ -1093,6 +1093,21 @@ test('reconcile: a stale stamp — a newer continuation ended cleanly — falls 
   assert.equal(row.limitTranscript, undefined);
 });
 
+// `watch --jsonl` takes any path, so the stamp can be the only thing that knows where the session's transcript is: a scan of `logs/` alone would miss it
+// and send the item down the ladder for a session that simply died. The older file in `logs/` shows the stamped one competes on mtime like any other.
+test('reconcile: a stamped limit transcript outside logs/ is still found, and is resume-after-limit on that file', (t) => {
+  const fx = limitReconcileFixture(t, 'task-47', { sessionId: 'EXEC', marker: true });
+  fx.transcript('healthy.jsonl', 'task-47.jsonl', 30, 'EXEC');
+  const { file } = limitTranscriptAs(t, 'limit-five-hour.jsonl', 'elsewhere.jsonl');
+  fx.stamp(file);
+
+  const row = fx.reconcileRow();
+
+  assert.equal(row.suggestion, 'resume-after-limit');
+  assert.equal(row.limitTranscript, file);
+  assert.equal(row.limitSessionId, 'sess-limit');
+});
+
 test('reconcile: a limit transcript with no init event has no session to resume — the suggestion is unchanged', (t) => {
   const marked = limitReconcileFixture(t, 'task-45', { marker: true });
   marked.transcript('limit-no-init.jsonl', 'task-45.jsonl', 5);

@@ -539,6 +539,42 @@ test('a resumed driver re-claims its own run-s in-flight items under the same ru
   assert.equal(written.queue[0].stage, 'dispatched');
 });
 
+// The queue a resume really meets is mixed. A finished item keeps its `claim` in the run file after the release, so only its stage says it is over: taking
+// it back would put a live claim on a closed issue, and a refusal there would rewrite `merged` to `skipped`. A pending item was never claimed at all, and
+// claiming it now would hold an issue no session is working.
+test('a resumed driver re-claims only what is in flight: a merged item and a pending one are left as they are', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const gate = gateRoutes(
+    [3, 4, 5].map((n) => apiItem(project, n)),
+    { 3: GROOMED_TASK_BODY, 4: GROOMED_TASK_BODY, 5: GROOMED_TASK_BODY },
+  );
+  const outcome = path.join(project, 'outcome.md');
+  fs.writeFileSync(outcome, '## Outcome\n\nmerged before the driver died.\n');
+  let before;
+  let claimedBefore;
+
+  const { requests } = await withApi(claimRoutes(project, gate), async (port, seen) => {
+    assert.equal((await runApi(project, home, port, 'init', '--project', project)).status, 0);
+    assert.equal((await runApi(project, home, port, 'stage', '3', 'preflight')).status, 0);
+    const merged = await runApi(project, home, port, 'stage', '3', 'merged', '--outcome', outcome);
+    assert.equal(merged.status, 0, merged.stderr);
+    assert.equal((await runApi(project, home, port, 'stage', '4', 'preflight')).status, 0);
+    before = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue;
+    claimedBefore = posts(seen, 'claim').length;
+
+    const out = await runApi(project, home, port, 'claim');
+    assert.equal(out.status, 0, out.stderr);
+    assert.deepEqual(JSON.parse(out.stdout).reclaimed, [{ id: '4', stage: 'preflight' }]);
+  });
+
+  assert.deepEqual(before.map((q) => q.stage), ['merged', 'preflight', 'pending']);
+  assert.deepEqual(before[0].claim, { commentId: 501 }, 'the merged item still carries its claim, so only its stage can exclude it');
+  assert.deepEqual(posts(requests, 'claim').slice(claimedBefore).map((r) => r.body.id), ['#4']);
+  const after = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue;
+  assert.deepEqual([after[0], after[2]], [before[0], before[2]]);
+  assert.deepEqual(after[1].claim, { commentId: 503 });
+});
+
 test('a resumed driver skips an item another run now holds, and leaves its worktree alone', async (t) => {
   const { home, project } = trackerFixture(t);
   const worktree = path.join(project, '.worktrees', '3');

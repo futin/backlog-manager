@@ -289,6 +289,19 @@ test('scope gives each skip reason, and reviews a plain file', () => {
   assert.deepEqual(r.manifest.groups.map((grp) => grp.files), [['keep.mjs']]);
 });
 
+// The name rules behind `lockfile` and `generated`, at any depth. The last three only look alike: a rule loosened to a substring would skip real source.
+test('scope skips every lockfile name, minified scripts and source maps, and not files named like them', () => {
+  const lockfiles = ['package-lock.json', 'web/yarn.lock', 'Cargo.lock', 'poetry.lock', 'go.sum', 'Gemfile.lock', 'composer.lock'];
+  const generated = ['public/app.min.js', 'public/app.css.map'];
+  const reviewedFiles = ['src/lock.mjs', 'src/map.mjs', 'src/min.js'];
+  const repo = repoWith({}, Object.fromEntries([...lockfiles, ...generated, ...reviewedFiles].map((p) => [p, 'x\n'])));
+  const r = scope(repo);
+  assert.equal(r.status, 0, r.stderr);
+  for (const p of lockfiles) assert.deepEqual([fileOf(r.manifest, p)?.decision, fileOf(r.manifest, p)?.reason], ['skip', 'lockfile'], p);
+  for (const p of generated) assert.deepEqual([fileOf(r.manifest, p)?.decision, fileOf(r.manifest, p)?.reason], ['skip', 'generated'], p);
+  for (const p of reviewedFiles) assert.equal(fileOf(r.manifest, p)?.decision, 'review', p);
+});
+
 // Every work-tree file (outside .git) with its bytes, for a before/after comparison.
 function treeBytes(repo) {
   const out = {};
@@ -784,6 +797,26 @@ test('detached HEAD is always full', () => {
   assert.equal(detached.stderr, FULL_REASON('no earlier review'));
 });
 
+// A branch reviewed in a linked worktree and then checked out in the main tree is the same branch, so its review is found there: the state is keyed on the git
+// common dir, the one path both trees share. The state goes where the tool itself said (`statePath`), so the case depends on the key and not on its spelling.
+test('a review recorded in a linked worktree is found from the main tree', () => {
+  const repo = repoWith({}, { 'x.mjs': 'x\n' });
+  g(repo, 'checkout', '-q', 'main');
+  const tree = path.join(fs.mkdtempSync(path.join(root, `tree${counter++}-`)), 'feat');
+  g(repo, 'worktree', 'add', '-q', tree, 'feat');
+  const home = fs.mkdtempSync(path.join(root, `home${counter++}-`));
+  const first = scope(tree, ['--mode', 'full'], undefined, home);
+  assert.equal(first.status, 0, first.stderr);
+  writeJson(first.manifest.statePath, stateFrom(first.manifest));
+  write(tree, 'y.mjs', 'y\n');
+  commitAll(tree, 'second');
+  g(repo, 'worktree', 'remove', tree);
+  g(repo, 'checkout', '-q', 'feat');
+  const fromMain = scope(repo, [], undefined, home);
+  assert.equal(fromMain.manifest.statePath, first.manifest.statePath);
+  assert.deepEqual([fromMain.manifest.mode, fromMain.manifest.from], ['incremental', first.manifest.to], fromMain.stderr);
+});
+
 const earlierIds = (m) => m.groups.map((grp) => grp.earlier.map((f) => f.id));
 
 test('earlier findings are assigned', () => {
@@ -1055,6 +1088,27 @@ test('earlier finding marks', () => {
   assert.deepEqual(unmarked.lines, ['a.mjs:1 — Critical: finding E2 (earlier)']);
 });
 
+// Two reports that disagree about one earlier finding, in either order. Each kind goes to its own safe side: a Critical/Important closed by a reviewer who did
+// not look at the right code is the costlier mistake, so `open` wins; a Minor never touches the verdict, so `resolved` wins and the list can shrink.
+test('two reports disagreeing on an earlier finding: open wins for a Critical or Important, resolved for a Minor', () => {
+  const run = (earlier, marks) => {
+    const fx = mergeFixture({ groups: [{ files: ['a.mjs'], earlier: [earlier] }, { files: ['b.mjs'] }] });
+    const reports = marks.map((mark, i) =>
+      reportFile(fx.dir, `task-1-1.g${i + 1}.md`, { coverage: clean(['a.mjs', 'b.mjs'][i]), earlier: [`${earlier.id} — ${mark} — says group ${i + 1}`] }));
+    const r = merge(fx, ['--reports', ...reports]);
+    assert.equal(r.status, 0, r.stderr);
+    return r.summary;
+  };
+  for (const marks of [['open', 'resolved'], ['resolved', 'open']]) {
+    for (const severity of ['Critical', 'Important']) {
+      const s = run(finding('E1', 'a.mjs', { severity }), marks);
+      assert.deepEqual([s.verdict, s.stillOpen], ['fix', 1], `${severity}: ${marks}`);
+    }
+    const minor = run(finding('M1', 'a.mjs', { severity: 'Minor', kind: 'bug' }), marks);
+    assert.deepEqual([minor.verdict, minor.minor, minor.minorResolved], ['approve', 0, 1], `Minor: ${marks}`);
+  }
+});
+
 test('verdict fix on a re-run group\'s fix, on a new Important, approve otherwise', () => {
   const fx = mergeFixture({ groups: [{ files: ['a.mjs'] }, { files: ['b.mjs'] }] });
   const cov = (n, f, extra = {}) => reportFile(fx.dir, `task-1-1.g${n}.md`, { coverage: clean(f), ...extra });
@@ -1223,12 +1277,15 @@ test('scope --state X then merge without --state writes X', () => {
   assert.ok(!fs.existsSync(fx.state));
 });
 
-test('merge exits 1 on bad arguments and an unreadable manifest', () => {
+// Each refusal is asserted by its own sentence: `main` turns every throw into exit 1, so the status alone would pass on a crash.
+test('merge exits 1 on bad arguments and an unreadable manifest, and writes nothing', () => {
   const fx = mergeFixture({ groups: [{ files: ['a.mjs'] }] });
-  assert.equal(merge(fx, ['--reports', path.join(fx.dir, 'oops.md')]).status, 1);
-  assert.equal(merge(fx, ['--bogus', 'x']).status, 1);
+  assertMergeRefused(fx, merge(fx, ['--reports', path.join(fx.dir, 'oops.md')]), 'oops.md is not a group report', '--reports');
+  assertMergeRefused(fx, merge(fx, ['--bogus', 'x']), 'unknown argument: --bogus', '--bogus');
+  assertMergeRefused(fx, run(['merge', '--out', fx.out, '--state', fx.state]), 'merge needs --manifest', 'no --manifest');
+  assertMergeRefused(fx, run(['merge', '--manifest', fx.manifestPath, '--state', fx.state]), 'merge needs --out', 'no --out');
   fs.writeFileSync(fx.manifestPath, '{nope');
-  assert.equal(merge(fx).status, 1);
+  assertMergeRefused(fx, merge(fx), `--manifest: cannot read ${fx.manifestPath}`, 'unreadable');
 });
 
 // #714: merge's own input refusals. Each must stop the merge before it writes anything — a merged report, a findings file or a state file built from a

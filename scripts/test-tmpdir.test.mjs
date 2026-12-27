@@ -89,3 +89,22 @@ test('the launcher sweeps dead roots and caps how many files run at once', () =>
   assert.match(ok.stdout, new RegExp(`PARENT=.*--test-concurrency=${testConcurrency()}(\\s|$)`, 'm'))
   assert.deepEqual(fs.readdirSync(work), ['probe.test.mjs'])
 })
+
+// `spawnSync` answers `status: null` both for a runner a signal killed (the kernel's out-of-memory kill is a SIGKILL) and for one that never started. An exit
+// code of `null` is 0 to node, so without the launcher's fallback either would report a suite that did not finish as passed. The probe kills its own parent,
+// which is the `node --test` process; the second launcher is told its node binary is a path that does not exist.
+test('the launcher exits 1 when the runner is killed by a signal or cannot be started', () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'launch-'))
+  const file = path.join(work, 'probe.test.mjs')
+  fs.writeFileSync(file, "process.kill(process.ppid, 'SIGKILL')\n")
+  const env = { ...cleanEnv, TMPDIR: work }
+  const killed = spawnSync(process.execPath, [LAUNCHER, file], { encoding: 'utf8', env })
+  assert.deepEqual([killed.status, killed.signal], [1, null], killed.stdout + killed.stderr)
+  assert.doesNotMatch(killed.stderr, /could not run node --test/)
+
+  const noNode = `data:text/javascript,process.execPath=${JSON.stringify(path.join(work, 'no-such-node'))}`
+  const unstarted = spawnSync(process.execPath, ['--import', noNode, LAUNCHER, file], { encoding: 'utf8', env })
+  assert.deepEqual([unstarted.status, unstarted.signal], [1, null], unstarted.stdout + unstarted.stderr)
+  assert.match(unstarted.stderr, /could not run node --test — .*ENOENT/)
+  assert.deepEqual(fs.readdirSync(work), ['probe.test.mjs'])
+})
