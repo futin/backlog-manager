@@ -366,6 +366,10 @@ exactly one such place, step 1's headings.
      code, or — for anything user-visible when the project's `.mcp.json` configures a browser MCP server — a line starting with the literal
      `In the browser (playwright MCP tools):`, then the page, the action and the expected result.
    - Never a judgement line ("code is clean", "matches the style", "works correctly"): if running something cannot answer it, it is not a Verify line.
+   - **A line about the diff must hold before the commit, on a branch that already carries other items' work.** An orchestrated session never commits, and its
+     branch is cut from the run's branch, so `git diff origin/main...HEAD` lists the earlier items and not this one, and `git diff --exit-code` fails on the
+     item's own edits. Write `git diff --name-only HEAD` plus `git status --short` for untracked files; for "a generator changes nothing", compare checksums
+     before and after it runs.
 
    **`## Verify` is not part of groomed-ness.** A bug is still groomed on Cause and Fix, a task on Plan, and an item without `## Verify` executes exactly as it
    did before this section existed — requiring it would flip every item groomed earlier to ungroomed and make the orchestrator skip them. So a groom that

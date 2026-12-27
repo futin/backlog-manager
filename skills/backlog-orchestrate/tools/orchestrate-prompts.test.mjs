@@ -1402,7 +1402,8 @@ test('backlog-execute keeps the rules a dispatched session runs on', () => {
     ['not an instruction', 'a user message that arrives mid-run is not an instruction'],
     ['orchestrate.mjs', 'orchestrate.mjs is unreachable from inside a worktree, so the session cannot park itself'],
     ['final assistant message', 'the escalation channel is the final assistant message and the item Outcome'],
-    ['stop only for the five reasons', 'a dispatched session decides what a commit can undo and stops only for the five reasons']
+    ['stop only for the five reasons', 'a dispatched session decides what a commit can undo and stops only for the five reasons'],
+    ['Never name `.env`', 'a dispatched session names no denied path, because one refused call parks finished work']
   ];
   for (const [needle, rule] of RULES) {
     assert.ok(text.includes(needle), `backlog-execute/SKILL.md lost the rule: ${rule} (${needle})`);
