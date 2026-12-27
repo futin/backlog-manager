@@ -825,10 +825,11 @@ list is what keeps that scaffolding out of this `add -A`. A run that adds a new 
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" stage <id> reviewing
+mkdir -p "<dir>/logs"
 nohup env BM_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT}" BM_RUN_DIR="<dir>" sh -c 'exec node "$BM_PLUGIN_ROOT/skills/backlog-orchestrate/tools/orchestrate.mjs" keepalive <id> > "$BM_RUN_DIR/logs/<id>.keepalive.out" 2>&1' > /dev/null 2>&1 &
 ```
 
-**Both commands in one Bash call, before every review, a re-review included.** `keepalive` stamps the run once a minute while the reviewers run in this
+**All three commands in one Bash call, before every review, a re-review included.** `keepalive` stamps the run once a minute while the reviewers run in this
 session's foreground, and one start covers the whole review: every group, the coverage retry and the finding checkers.
 Nothing waits for it, stops it or records its pid — it ends itself once the item leaves `reviewing`, and `<dir>/logs/<id>.pid` stays the item's session's
 (`references/rationale.md`, §7).
@@ -913,7 +914,7 @@ report path. That stdout is the review's whole result in this session: never rea
   session id with the fixer's — which is what the next loop's `fix-mode`, and `references/recovery.md`'s `resume-session`, then resume.
 
   **Both modes continue identically.** `watch` it out as in step 4, **check that transcript for denials before committing anything**, commit again (step 6), in
-  a tracker project re-run §5's `snapshot <n>`, run the two commands at the top of this section again, and review with the next `<k>` through the procedure's
+  a tracker project re-run §5's `snapshot <n>`, run the three commands at the top of this section again, and review with the next `<k>` through the procedure's
   re-review branch:
   `scope --previous <the latest manifest>` (`<dir>/reviews/<id>-<k-1>.manifest.json`), dispatch only the groups it marks `rerun`, and pass the others' latest
   reports to `merge` as `--carried`.

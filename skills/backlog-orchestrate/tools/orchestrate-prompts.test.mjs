@@ -321,6 +321,10 @@ test('every block that starts a review starts the keepalive helper, and no block
     assert.ok(launcher, `${file}: a review is started without \`keepalive <id>\`, so one longer than fifteen minutes reads as a crashed run:\n${block}`);
     assert.ok(/^\s*nohup env .*&$/.test(launcher), `${file}: the keepalive helper is not detached, so the review would wait an hour for it: ${launcher}`);
     assert.ok(launcher.includes('logs/<id>.keepalive.out"'), `${file}: the keepalive helper's output has no file of its own: ${launcher}`);
+    // An item whose finished work was picked up from an earlier run reaches its review with nothing dispatched, so nothing else has made logs/ yet. The redirect
+    // would fail before node starts, and the launcher's own /dev/null would hide it.
+    const made = block.indexOf('mkdir -p "<dir>/logs"');
+    assert.ok(made !== -1 && made < block.indexOf(launcher), `${file}: nothing makes <dir>/logs before the keepalive helper writes to it:\n${block}`);
   }
   // `--abort` signals the pid in logs/<id>.pid as the item's `claude` session.
   for (const { file, block } of blocks.filter(({ block: b }) => b.includes('keepalive <id>'))) {
@@ -910,7 +914,7 @@ test('the body keeps the rules whose stories moved to references/', () => {
     ["`merge`'s finding lines, verbatim", "the fix prompt file holds merge's resolved finding lines and the merged report path"],
     ['skills/backlog-review/references/procedure.md', '§7 delegates the dispatch to the backlog-review procedure'],
     // The review's heartbeat: two statements; why a helper, and why it looks for the driver's process, in references/rationale.md §7.
-    ['**Both commands in one Bash call, before every review, a re-review included.**', 'every review starts keepalive, which stamps the run while its reviewers run'],
+    ['**All three commands in one Bash call, before every review, a re-review included.**', 'every review starts keepalive, which stamps the run while its reviewers run'],
     ['Nothing waits for it, stops it or records its pid', "the keepalive helper ends itself and is never taken for the item's session"],
     // questionMode decide: the one statement §3 gained; the rule itself (research, decide, the five stop reasons) lives in references/questions.md.
     ['park only for the five stop reasons', 'under decide the run decides what a follow-up commit can undo and parks only for the five stop reasons'],
