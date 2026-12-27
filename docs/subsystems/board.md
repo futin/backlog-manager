@@ -184,21 +184,22 @@ view under `board/orchestrate/` over the one `OrchestrateDraft` the hook returns
 2. **Order.** Hand-orders that selection with ↑/↓ and a reset (`order: string[] | null`, `null` meaning queue order, reconciled against the live queue every
    render, never stored resolved). Under a points limit it lists only the items in the run, and says that a
    reset does not lift the limit. The screen says a `runner-fix:` item may still hoist above the chosen order, and that it cannot tell which.
-3. **Modes.** Six pickers — permission mode, model, effort, merge mode, question mode, base branch. Four of the six seed from Settings: model and effort off the
-   same `dispatchDefaultModel` / `dispatchDefaultEffort` keys the launch sheet reads, merge and question mode off the two orchestrator defaults. The other two
-   deliberately do not, for opposite reasons. Permission mode has no stored default and starts at `auto`, clamped down to whatever ceiling the picked
-   machine's dashboard reports (#884). **Base branch seeds from the literal `'main'`, never from Settings** (task-44): its two neighbours have permanently sensible values, while a base
+3. **Modes.** Seven pickers — permission mode, model, effort, merge mode, question mode, fix loops per item, base branch. Five of the seven seed from Settings:
+   model and effort off the same `dispatchDefaultModel` / `dispatchDefaultEffort` keys the launch sheet reads, merge mode, question mode and the fix loops (a
+   stepper from 1 to 6, `orchestrateDefaultFixLoops`) off the three orchestrator defaults. The other two deliberately do not, for
+   opposite reasons. Permission mode has no stored default and starts at `auto`, clamped down to whatever ceiling the picked machine's dashboard reports (#884).
+   **Base branch seeds from the literal `'main'`, never from Settings** (task-44): its three neighbours have permanently sensible values, while a base
    names one experiment's branch, so a stored one would outlive that experiment and silently send a later run onto a stale feature branch. Its options come from
    `GET /api/agents/branches`, fetched once per sheet open, falling back to `['main']` alone on any failure and never blocking a launch. Plus, in merge and PR
-   mode (a PR run asks the classifier for the same merge at every item), a setup hint fed by `GET /api/agents/merge-check` when no settings file allows every git merge
-   command the run uses, and, for a non-`main` base, a note
+   mode (a PR run asks the classifier for the same merge at every item), a setup hint fed by `GET /api/agents/merge-check` when the project's and the user's
+   settings files, taken together, do not allow every git merge command the run uses (it lists only the rules still missing), and, for a non-`main` base, a note
    saying `main` will not be written. The merge-mode picker's option words come from `mergeModeOptionLabels` (`lib/merge-mode.ts`) and are **derived from the
    picked base** — `Merge to <base>` — so the control and that note are one statement rather than two that can disagree (bug-36). Settings, picking a default
-   before any run and so before any base exists, calls the same function with `null` and gets `Merge into the base branch`; `null` there means "no base is
-   knowable", never `main`. The third option, `pr`, is **offered only for a `github`-source project**: the sheet takes a `source` prop that `BoardView` passes
-   from the registered project's `ProjectSummary.source` — never off `items[0]`, which an empty queue does not have — and a `pr` Settings default (or a `pr`
-   pick left over from another project) reads as `merge` on any project whose source is not `github`. Settings is pre-project, so it lists `pr` for every
-   project and leaves the refusal to the sheet and to the server's 400.
+   before any run and so before any base exists, names none: its three cards and the `ⓘ more` text that explains them share the short titles of
+   `MERGE_MODE_TITLES` in the same file (`Merge into base`, `Leave branches`, `Open a PR`). The third option, `pr`, is **offered only for a `github`-source
+   project**: the sheet takes a `source` prop that `BoardView` passes from the registered project's `ProjectSummary.source` — never off `items[0]`, which an
+   empty queue does not have — and a `pr` Settings default (or a `pr` pick left over from another project) reads as `merge` on any project whose source is not
+   `github`. Settings is pre-project, so it lists `pr` for every project and leaves the refusal to the sheet and to the server's 400.
 
 **Run on, when more than one machine can take the launch.** `components/ui/RunOn.tsx` draws one toggle card per machine at the top of both the launch sheet and
 Orchestrate step 3, and nothing below two machines, so a files project or a setup with no remote is the sheet it always was. A machine the server did not offer
@@ -291,7 +292,7 @@ threshold, so the rail appears only with content width set to full. Watchdog ren
   drops to the `Stopping` reading and offers no control at all — no withdrawal, because the `--abort` session has already been spawned, and no Resume in any
   branch. When the run file carries a `prUrl` that passes `isPrUrl`, the sheet closes on `PR opened · <base> → <prTarget> · #<n>`, a link-out opened with
   `rel="noopener noreferrer"`. `mergeModeLabel`'s pill reads `PR mode` for an effective `pr` run and `branch mode (downgraded)` for a degraded one. Items the
-  run let go of without working them (`ungroomed`, `skipped`; `isNotRun`, `lib/run-detail.ts`) are the exception to pipeline order: `notRunLast` moves them
+  run let go of without working them (`ungroomed`, `skipped`; `isNotRun`, `shared/agent.ts`) are the exception to pipeline order: `notRunLast` moves them
   below the rest, receded, with a plain `not run` where the other rows read their span line, because at the top with a `queue 43s` they read as items still
   waiting their turn. On a LOCAL run's item with a session id while the dashboard has agents on, a closed `Subagents` disclosure (`SubagentDisclosure`, #611)
   follows, kept on an ended item as its post-mortem. The attention entries come last of all — an empty list is the common case and the chip row already carries
@@ -517,7 +518,9 @@ One shell-level chip and two item readings (task-45, [spec](../superpowers/specs
   Docker-internal, as in `PrResolveLine`); else a remote whose `host` or `name` equals it → that dashboard's URL; no machine and no remote configured → Home.
   Anything else is the short session id as plain text, never a guessed link, because a wrong one opens another machine's session list. No URL is ever read from
   the PR body. **Merge merges at once**: no Confirm and no `confirming` key; the split's main half is `nextMove`'s answer and uses the repo's `defaultMethod`, a
-  menu row the method it names. A blocked half or row is `aria-disabled` with its reason (`mergeBlock`, `updateBlock`, `autoMergeBlock`) as title and
+  menu row the method it names. Failing checks block the half, but where GitHub reports the PR `unstable` (a red check nothing requires) the menu's merge rows
+  stay live as `… anyway` (`canOverrideChecks`), red and never the row the menu opens on, and the Merge cell reads `can override`. A blocked half or row is
+  `aria-disabled` with its reason (`mergeBlock`, `updateBlock`, `autoMergeBlock`) as title and
   `aria-describedby`; the split is `disabled` outright only while its PR's write runs (the page's in-flight set, keyed `<repo>#<number>`, `prKey`).
   `updateBlock` reads `conflicts` for a conflicting PR and never refuses a behind one on GitHub's `viewerCanUpdateBranch` alone, which answered false on a
   behind PR the token could update (claude-agents-dashboard#493): the write decides, and a real refusal comes back as the server's permission 502. **A merge is

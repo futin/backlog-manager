@@ -274,6 +274,7 @@ describe('buildStartRequest', () => {
     mergeMode: 'merge',
     machine: {},
     questionMode: 'park',
+    fixLoopLimit: 2,
     base: 'main',
     narrowed: false,
     limited: false,
@@ -285,13 +286,18 @@ describe('buildStartRequest', () => {
     ...over
   });
 
-  it('sends no model/effort/ids/machine keys at their defaults, and the four always-sent fields', () => {
+  it('sends no model/effort/ids/machine keys at their defaults, and the five always-sent fields', () => {
     const body = buildStartRequest(inputs());
     expect('model' in body).toBe(false);
     expect('effort' in body).toBe(false);
     expect('ids' in body).toBe(false);
     expect('machine' in body).toBe(false);
-    expect(body).toEqual({ project: '/abs/alpha', mergeMode: 'merge', questionMode: 'park', base: 'main', permissionMode: 'auto' });
+    expect(body).toEqual({ project: '/abs/alpha', mergeMode: 'merge', questionMode: 'park', fixLoopLimit: 2, base: 'main', permissionMode: 'auto' });
+  });
+
+  // Sent as picked, the default included (the case above): the value ends up in the run file, where "told 2" is a different fact from "nobody said".
+  it('sends the picked fix-loop limit', () => {
+    expect(buildStartRequest(inputs({ fixLoopLimit: 5 })).fixLoopLimit).toBe(5);
   });
 
   it('sends the arranged list once an order exists, even with nothing deselected', () => {

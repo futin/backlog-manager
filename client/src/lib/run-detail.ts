@@ -1,6 +1,6 @@
-import { isPrUrl, parseReviewConfig, reviewerLabel } from '../../../shared/agent';
+import { isNotRun, isPrUrl, parseReviewConfig, reviewerLabel } from '../../../shared/agent';
 import { pickAuthority } from './run-authority';
-import { ACTIVE_RUN_STAGES, mergeModeLabel, runDotTone, runStatusChip, STAGE_TONE } from './run-stage';
+import { ACTIVE_RUN_STAGES, mergeModeLabel, runDotTone, runStatusChip } from './run-stage';
 import { formatTurns, formatUsd, runUsageTotals, runWallMs } from './run-stats';
 import { isCrashed } from './run-watchdog';
 import { crashedNow, formatClock, formatDatedClock, inFlightItemId, runClockMs, runIsLive } from './run-time';
@@ -83,14 +83,6 @@ export interface DetailRow {
    *  carries no key at all (`?? null` at both mapping sites, so a missing key never reaches the JSX as `undefined`). The detail sheet hangs the item's
    *  `Subagents` disclosure on it, so an item with no session draws none. */
   sessionId: string | null;
-}
-
-/**
- * True for an item this run let go of without ever working it — the `muted` tone in `STAGE_TONE` (lib/run-stage.ts): `ungroomed` (the preflight gate refused
- * it) and `skipped` (another run held its claim). Reading the tone rather than a second stage list keeps "which stages are never-worked" one decision.
- */
-export function isNotRun(stage: RunStage): boolean {
-  return STAGE_TONE[stage] === 'muted';
 }
 
 /**
@@ -383,23 +375,23 @@ export function runDetailModel(input: RunDetailInput, now: number, zone: string)
    * it, `paused` is the state that request became, and only then does the
    * heartbeat get a word.
    *
-   * `null` for a crashed run deliberately: its sentence is the boxed
+   * `null` for a crashed run deliberately, and before any other rung, since a
+   * crashed run finishes nothing whatever was requested of it: its sentence is the boxed
    * `.run-detail-crashed` line below, which is the one reading on this sheet
    * that must not be skimmed past (bug-29 — the stages below it MOVE), and
    * printing an age here as well would be the same fact twice.
    */
-  const statusNote =
-    live?.pauseRequested === true
+  const statusNote = crashed
+    ? null
+    : live?.pauseRequested === true
       ? `pausing · finishes ${boundaryItem ?? 'the current item'}`
       : authority.status === 'paused'
         ? boundaryItem === null
           ? 'paused at a boundary'
           : `paused after ${boundaryItem}`
-        : crashed
-          ? null
-          : liveFresh
-            ? 'heartbeat live'
-            : null;
+        : liveFresh
+          ? 'heartbeat live'
+          : null;
   /**
    * The headless note under `decide` (§8.4.1), and the reason `questionMode`
    * is read defensively: a run file written before the field existed simply

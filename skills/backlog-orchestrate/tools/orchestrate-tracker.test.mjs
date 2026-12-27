@@ -372,6 +372,56 @@ test('plan on a tracker project orders bugs then tasks, hoists the runner fix, a
   assert.doesNotMatch(out.stdout, /not committed/);
 });
 
+// The index arrives in whatever order the cache holds, and the case above feeds it sorted, with one digit per id. Here both sections arrive backwards and cross
+// from one digit to two, where comparing ids as strings would put #10 ahead of #2.
+test('plan on a tracker project sorts each section by issue number, and --ids keeps the order it was given', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const items = [
+    apiItem(project, 10),
+    apiItem(project, 12, { section: 'bugs' }),
+    apiItem(project, 9),
+    apiItem(project, 4, { section: 'bugs' }),
+    apiItem(project, 2),
+  ];
+  const bodies = { 2: GROOMED_TASK_BODY, 4: GROOMED_BUG_BODY, 9: GROOMED_TASK_BODY, 10: GROOMED_TASK_BODY, 12: GROOMED_BUG_BODY };
+  const routes = gateRoutes(items, bodies);
+
+  const whole = await withApi(routes, (port) => runApi(project, home, port, 'plan', '--project', project, '--json'));
+  assert.equal(whole.out.status, 0, whole.out.stderr);
+  assert.deepEqual(
+    JSON.parse(whole.out.stdout).map((r) => r.id),
+    ['4', '12', '2', '9', '10'],
+  );
+
+  // A named list is the caller's own order: neither the section nor the number moves it.
+  const named = await withApi(routes, (port) => runApi(project, home, port, 'plan', '--project', project, '--ids', '10,9,12', '--json'));
+  assert.equal(named.out.status, 0, named.out.stderr);
+  assert.deepEqual(
+    JSON.parse(named.out.stdout).map((r) => r.id),
+    ['10', '9', '12'],
+  );
+});
+
+// Only a bug or a task can be run. The whole-queue build picks those two sections by name, but `--ids` takes whatever the index holds, so the index filter is
+// all that keeps a named idea or refactor out. Both carry a groomed bug's body, the one that would read `ready` if they got as far as the gate.
+test('an open idea and an open refactor never enter a tracker queue, and --ids refuses each as unknown', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const items = [apiItem(project, 3, { section: 'bugs' }), apiItem(project, 7, { section: 'ideas' }), apiItem(project, 8, { section: 'refactors' })];
+  const routes = gateRoutes(items, { 3: GROOMED_BUG_BODY, 7: GROOMED_BUG_BODY, 8: GROOMED_BUG_BODY });
+
+  const whole = await withApi(routes, (port) => runApi(project, home, port, 'plan', '--project', project, '--json'));
+  assert.equal(whole.out.status, 0, whole.out.stderr);
+  assert.deepEqual(
+    JSON.parse(whole.out.stdout).map((r) => r.id),
+    ['3'],
+  );
+
+  for (const id of ['7', '8']) {
+    const named = await withApi(routes, (port) => runApi(project, home, port, 'plan', '--project', project, '--ids', id, '--json'));
+    assertRefused(named.out, 1, new RegExp(`unknown item id: ${id} `));
+  }
+});
+
 test('--ids on a tracker project takes bare numbers only, and names the shape it wants', async (t) => {
   const { home, project } = trackerFixture(t);
   const routes = gateRoutes([apiItem(project, 3, { section: 'bugs' })], { 3: GROOMED_BUG_BODY });
@@ -888,6 +938,32 @@ test('init and stage exit 8 with nothing written when the API is down', async (t
   assert.equal(fs.readFileSync(runFile(home, project), 'utf8'), before);
 });
 
+// An API that answers and REFUSES is neither down (8) nor empty. Read as empty, a refused index is a run with nothing to do, and a refused body is an item with
+// no plan: the first drains nothing, the second skips the whole backlog as `ungroomed`, and both exit 0.
+for (const [what, route, refusal] of [
+  ['index', '/api/items', 'index unreadable'],
+  ['body read', '/api/items/body', 'body unreadable'],
+]) {
+  test(`plan and init exit 9 with nothing written when the API refuses the ${what}`, async (t) => {
+    const { home, project } = trackerFixture(t);
+    const routes = {
+      ...gateRoutes([apiItem(project, 3, { section: 'bugs' })], { 3: GROOMED_BUG_BODY }),
+      [route]: { status: 503, body: { error: refusal } },
+    };
+
+    const { requests } = await withApi(routes, async (port) => {
+      for (const command of ['plan', 'init']) {
+        const out = await runApi(project, home, port, command, '--project', project);
+        assert.equal(out.status, 9, `${command}: ${out.stdout}${out.stderr}`);
+        assert.match(out.stderr, new RegExp(refusal));
+      }
+    });
+
+    assert.equal(fs.existsSync(runFile(home, project)), false);
+    assert.equal(posts(requests, 'queue').length, 0, 'no issue is marked queued by a run that never started');
+  });
+}
+
 // --- C-1 … C-5: task-48, what the rest of the run publishes -----------------
 //
 // Phase 4b makes a run VISIBLE from other machines, and the only thing another
@@ -977,6 +1053,19 @@ test('C-2: finish with the API down exits 0, says so once, and the run file stil
   assert.equal(out.status, 0, out.stderr);
   assert.equal(out.stderr.trim().split('\n').length, 1, out.stderr);
   assert.match(out.stderr, /finished stamp on 3 could not be sent/);
+  assert.equal(JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).status, 'done');
+});
+
+// The other arm: an API that answers and refuses. The stamp is what tells other machines the run ended, so losing it has to be said.
+test('C-2: finish whose finished stamp the API refuses exits 0, says so once, and the run file still reads done', async (t) => {
+  const { home, project } = await seededTrackerRun(t, [{ id: '3', stage: 'merged', claim: 503 }]);
+
+  const { out } = await withApi({ '/api/items/heartbeat': { status: 500, body: { error: 'beat rejected' } } }, (port) =>
+    runApi(project, home, port, 'finish', '--status', 'done'),
+  );
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(out.stderr.trim(), 'finished stamp on 3 was refused: beat rejected');
   assert.equal(JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).status, 'done');
 });
 
@@ -1268,6 +1357,22 @@ test('C-5: reconcile reads who holds each item, and another run-s live claim mea
   const down = await runApi(project, home, await closedPort(), 'reconcile', '--json');
   assert.equal(down.status, 0, down.stderr);
   assert.deepEqual(JSON.parse(down.stdout).map((r) => r.claim), ['unknown', 'unknown']);
+});
+
+// A refusal has no `record`, which must not read as `none`: a resumed driver would be told an item is free when its holder could not be read.
+test('C-5: a claim read the API refuses reads unknown, with one stderr line per item', async (t) => {
+  const { home, project } = await seededTrackerRun(t, [{ id: '3', stage: 'reviewing', claim: 503 }]);
+
+  const { out } = await withApi({ '/api/items/claim': { status: 503, body: { error: 'claims unavailable' } } }, (port) =>
+    runApi(project, home, port, 'reconcile', '--json'),
+  );
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(
+    JSON.parse(out.stdout).map((r) => [r.id, r.claim, r.suggestion]),
+    [['3', 'unknown', 'park']],
+  );
+  assert.equal(out.stderr.trim(), 'could not read the claim on #3: claims unavailable');
 });
 
 test('C-6: a stale claim from another run and a released one read released, no claim reads none, and none of them skips', async (t) => {

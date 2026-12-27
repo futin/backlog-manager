@@ -223,10 +223,25 @@ describe('stage-track four-state stylesheet rules (task-38)', () => {
   });
 });
 
+/* The fix-loop pill reads `2 of 4` where the run's limit is known, about 40 px. Beside the dot, where the 24 px `×2` sat, that reached the next node's dot and
+   hid it wherever the seven columns are narrow: 44 px each in the detail pane at a 1101 px window. So it is laid out in its own column, under the duration, and
+   may not be lifted out of the flow again. */
+describe('stage-track fix-loop pill', () => {
+  const rule = ruleBlock(readStyles().replace(/\/\*[\s\S]*?\*\//g, ''), '.run-track-loops') as string;
+
+  it('stays in its own column instead of being placed beside the dot', () => {
+    expect(rule).not.toMatch(/(^|[\s;])(position|left|right|top|transform)\s*:/);
+  });
+
+  it('keeps its text on one line', () => {
+    expect(rule).toMatch(/(^|[\s;])white-space\s*:\s*nowrap/);
+  });
+});
+
 /* #474: at 390 px seven `minmax(0, 1fr)` columns are about 39 px each, and `dispatched` alone is 54 px at the 11 px floor, so the stage words clipped. Under
    700 px each column is floored at 64 px and the track scrolls sideways inside itself (DESIGN §8.11's Matrix move), still seven equal columns (§8.4.3). The
-   `×N` pill sits at `top: -4px`, and `overflow-x: auto` makes the y-axis `auto` too, so the block moves 6 px of the margin into padding to keep it inside the
-   scroll box. jsdom lays nothing out and evaluates no media query, so this is read from the sheet. */
+   current dot's ring reaches above the track, and `overflow-x: auto` makes the y-axis `auto` too, so the block moves 6 px of the margin into padding to keep it
+   inside the scroll box. jsdom lays nothing out and evaluates no media query, so this is read from the sheet. */
 describe('stage-track phone width (#474)', () => {
   const css = readStyles().replace(/\/\*[\s\S]*?\*\//g, '');
   const phone = mediaBlocks(css, '@media (max-width: 700px)').find((block) => ruleBlock(block, '.run-track') !== null);
@@ -239,7 +254,7 @@ describe('stage-track phone width (#474)', () => {
     expect(rule).toMatch(/(^|[\s;])overscroll-behavior-x\s*:\s*contain\b/);
   });
 
-  it('keeps the fix-loop pill inside the scroll box by trading 6 px of margin for padding', () => {
+  it("keeps the current dot's ring inside the scroll box by trading 6 px of margin for padding", () => {
     const rule = ruleBlock(phone as string, '.run-track') as string;
     expect(rule).toMatch(/(^|[\s;])margin-top\s*:\s*6px/);
     expect(rule).toMatch(/(^|[\s;])padding-top\s*:\s*6px/);

@@ -86,15 +86,22 @@ describe('asUnavailable', () => {
   });
 
   it('counts an operation that ran out of time as unavailable (#879)', async () => {
-    const late = new mongo.MongoOperationTimeoutError('Timed out during socket read');
+    const late = new mongo.MongoNetworkTimeoutError('connection 1 to 127.0.0.1:27017 timed out');
     expect(isDriverUnavailable(late)).toBe(true);
     await expect(asUnavailable(() => Promise.reject(late))).rejects.toBeInstanceOf(DatabaseUnavailableError);
+  });
+
+  // The driver does not export this class, so it is known by name alone; the silent-proxy case below meets the real one.
+  it('counts the retry that got no pooled connection as unavailable, and no other driver error', () => {
+    const named = (name: string) => Object.defineProperty(new mongo.MongoDriverError('Timed out while checking out a connection'), 'name', { value: name });
+    expect(isDriverUnavailable(named('MongoWaitQueueTimeoutError'))).toBe(true);
+    expect(isDriverUnavailable(named('MongoDriverError'))).toBe(false);
   });
 
   // The driver wraps whatever ended a bulk write in a `MongoBulkWriteError`, so the outage is one level down there and the outer class says nothing.
   it('looks inside a bulk write error: an outage in it is an outage, a duplicate key in it is not', async () => {
     const wrap = (cause: Error) => new mongo.MongoBulkWriteError(cause as never, {} as never);
-    expect(isDriverUnavailable(wrap(new mongo.MongoOperationTimeoutError('Timed out')))).toBe(true);
+    expect(isDriverUnavailable(wrap(new mongo.MongoNetworkTimeoutError('timed out')))).toBe(true);
     expect(isDriverUnavailable(wrap(new mongo.MongoServerError({ message: 'E11000 duplicate key', code: 11000 })))).toBe(false);
   });
 
@@ -208,16 +215,22 @@ describe('with a Mongo that is connected and answers nothing (#879)', () => {
     process.env.BM_MONGO_URL = saved;
   });
 
-  it('through a silent proxy, a read ends as DatabaseUnavailableError and a route on top answers 503, both in under 8 seconds', async () => {
+  it('through a silent proxy, a read, a write and a bulk write end as DatabaseUnavailableError and a route on top answers 503, all in under 8 seconds', async () => {
     const connection = app.get<Connection>(getConnectionToken());
     const read = () => asUnavailable(() => connection.collection('silent').findOne({}));
+    const update = { filter: { n: 1 }, update: { $set: { n: 1 } } };
+    const write = () => asUnavailable(() => connection.collection('silent').updateOne(update.filter, update.update));
+    const bulk = () => asUnavailable(() => connection.collection('silent').bulkWrite([{ updateOne: update }]));
     // The proxy forwards: the pool holds a live connection, so what goes quiet below is an operation, not a connect.
     expect(await read()).toBeNull();
     proxy.silence();
     const started = Date.now();
-    const [direct, route] = await Promise.all([read().catch((e: unknown) => e), request(app.getHttpServer()).get('/api/read')]);
+    const [route, ...direct] = await Promise.all([
+      request(app.getHttpServer()).get('/api/read'),
+      ...[read(), write(), bulk()].map((op) => op.then(() => 'answered', (e: unknown) => e))
+    ]);
     expect(Date.now() - started).toBeLessThan(8_000);
-    expect(direct).toBeInstanceOf(DatabaseUnavailableError);
+    for (const outcome of direct) expect(outcome).toBeInstanceOf(DatabaseUnavailableError);
     expect(route.status).toBe(503);
     expect(route.body).toEqual({ error: 'database unavailable' });
   }, 60_000);

@@ -172,7 +172,7 @@ import { useTimeZone } from '../../hooks/TimeZoneContext';
 
 /**
  * `RUN_STATUS_GLYPH`/`RUN_STATUS_CLASS` key on the whole
- * RUN's own `status`, deliberately not `lib/run-stage.ts`'s `stageGlyph`/
+ * RUN's own `status`, deliberately not `lib/run-stage.ts`'s `STAGE_TONE`/
  * `stageChipClass`, which key on one ITEM's `RunStage` — a different union
  * that shares only one spelling (`failed`) and means something different
  * even there. Both pairs now live in `lib/run-stage.ts` itself (fix round 1

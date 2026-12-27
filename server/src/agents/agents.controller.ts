@@ -225,7 +225,9 @@ export class AgentsController {
       // typo quietly resolving to the default would put a claim there that
       // nobody made.
       questionMode: body?.questionMode,
-      // Same posture again, and this one has the sharpest reason of the three
+      // The same posture once more: absent is the default of 2, present and off the 1-to-6 scale is a 400, and `resolveFixLoopLimit` alone tells them apart.
+      fixLoopLimit: body?.fixLoopLimit,
+      // Same posture again, and this one has the sharpest reason of them all
       // to be judged in the service rather than here: `resolveBase` needs the
       // PROJECT to judge the value at all — a base is proved against the
       // branches that exist in that one repository, not against a compiled-in

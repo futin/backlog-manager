@@ -48,6 +48,9 @@ export interface OrchestrateDraft {
   mergeModeLabels: Record<MergeMode, string>;
   questionMode: QuestionMode;
   setQuestionMode: (mode: QuestionMode) => void;
+  /** How many fix loops each item gets, 1 to 6. */
+  fixLoopLimit: number;
+  setFixLoopLimit: (limit: number) => void;
   base: string;
   setBase: (base: string) => void;
   branches: string[];
@@ -176,11 +179,16 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
    */
   const [questionMode, setQuestionMode] = useState<QuestionMode>(settings.orchestrateDefaultQuestionMode);
   /**
+   * The fix-loop stepper, seeded from Settings and overridable for this launch only, as the two modes above are. No range check here: `clampSettings` has
+   * already put a stored figure on the 1 to 6 scale, and the stepper offers no other.
+   */
+  const [fixLoopLimit, setFixLoopLimit] = useState<number>(settings.orchestrateDefaultFixLoops);
+  /**
    * The base picker (task-44) — the branch this run gates at, cuts worktrees
    * from and merges into.
    *
    * **Seeded to the literal `'main'`, NOT from Settings**, and that is a
-   * deliberate departure from both pickers directly above rather than an
+   * deliberate departure from the three pickers directly above rather than an
    * oversight to be tidied up into consistency later. `mergeMode` and
    * `questionMode` each have two permanently sensible values, so a stored
    * preference stays true indefinitely. A base is temporary by construction:
@@ -406,6 +414,7 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
             mergeMode,
             machine: runOn.request,
             questionMode,
+            fixLoopLimit,
             base,
             narrowed,
             limited: maxPoints !== null,
@@ -486,6 +495,8 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
     mergeModeLabels,
     questionMode,
     setQuestionMode,
+    fixLoopLimit,
+    setFixLoopLimit,
     base,
     setBase,
     branches,

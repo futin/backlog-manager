@@ -215,6 +215,9 @@ describe('runDetailModel — the head and the facts strip', () => {
     ).toBe('paused after task-3');
     expect(note({ summary: summary([archiveItem('task-1', 'merged')], { status: 'paused' }), live: null, fetchedRun: null })).toBe('paused at a boundary');
     expect(note({ summary: summary([]), live: live(inFlight()), fetchedRun: null })).toBe('heartbeat live');
+    // A crashed run finishes nothing, so a pause request still on file says nothing here: the crashed line is the run's one sentence.
+    const stale = { pauseRequested: true, fresh: false, updatedAt: ago(46 * MIN) };
+    expect(note({ summary: summary([]), live: live(inFlight(), stale), fetchedRun: null })).toBeNull();
   });
 
   it('9. the mode note appears only for a downgraded run, and the label only off merge mode', () => {

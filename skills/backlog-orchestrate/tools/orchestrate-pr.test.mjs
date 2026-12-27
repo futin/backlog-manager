@@ -559,6 +559,24 @@ test('pr 4.1: pr-draft reads each item’s type from its real merge commit, and 
   });
 });
 
+// `task-1` is a prefix of `task-12`, and `log` lists newest first: matching on the bare id would read the later merge's subject for both items.
+test('pr 4.1: pr-draft picks each item’s own merge commit when one id is a prefix of the other', (t) => {
+  const fx = handPrRun(t, {
+    items: [
+      { id: 'task-1', title: 'First thing' },
+      { id: 'task-12', title: 'Twelfth thing' }
+    ]
+  });
+  landItem(fx, 'task-1', 'First thing', ['feat(a): x']);
+  landItem(fx, 'task-12', 'Twelfth thing', ['chore(b): y']);
+  setQueue(fx, { 'task-1': 'merged', 'task-12': 'merged' });
+
+  const { out, draft } = prDraft(fx);
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(draft.title, 'feat(backlog): 2 items');
+});
+
 // 4.2
 test('pr 4.2: a breaking subject puts ! on a releasing type only', () => {
   const title = (...subjects) => orch.prTitle(subjects.map((subject) => ({ subject })));
@@ -783,6 +801,29 @@ test('pr 4.7: pr-draft refuses a non-pr run, a run with nothing merged, and a ru
 
     assertRefused(out, 1, reason, name);
     assert.equal(out.stdout, '', name);
+    assert.equal(fs.existsSync(prDir(fx)), false, `${name}: nothing may be written under <dir>/pr/`);
+    assert.ok(before.equals(fs.readFileSync(fx.file)), `${name}: the run file must be unchanged`);
+  }
+});
+
+// Past every check on the run file, git itself has the last word: a title composed over a range that does not resolve would be a guess, and the head or
+// target printed beside it would name a branch `gh pr create` cannot find.
+test('pr 4.7: pr-draft refuses when the run branch or the target branch is gone — exit 1 naming the range, nothing written', (t) => {
+  const cases = [
+    ['run branch deleted', (fx) => gitOk(fx.project, 'branch', '-D', fx.runBranch)],
+    ['target branch renamed', (fx) => gitOk(fx.project, 'branch', '-m', 'main', 'trunk')]
+  ];
+  for (const [name, breakRange] of cases) {
+    const fx = handPrRun(t);
+    setQueue(fx, { 'task-1': 'merged' });
+    breakRange(fx);
+    const before = fs.readFileSync(fx.file);
+
+    const out = run(fx.project, fx.home, 'pr-draft');
+
+    assertRefused(out, 1, /Nothing was written/, name);
+    assert.equal(out.stdout, '', name);
+    assert.ok(out.stderr.includes(`git log refs/heads/main..refs/heads/${fx.runBranch} failed in `), `${name}: ${out.stderr}`);
     assert.equal(fs.existsSync(prDir(fx)), false, `${name}: nothing may be written under <dir>/pr/`);
     assert.ok(before.equals(fs.readFileSync(fx.file)), `${name}: the run file must be unchanged`);
   }
@@ -1229,6 +1270,26 @@ test('#322 stage 17 + plan 18: the mark is the plan hash AT BASE, and plan then 
   assert.equal(item.gate, 'ungroomed');
   assert.match(item.reasons[0], new RegExp(`^plan no longer holds \\(run ${fx.runId}, \\d{4}-\\d{2}-\\d{2}\\): `));
   assert.ok(item.reasons[0].endsWith("): the handler's `$(gone)` was deleted — re-groom it"), item.reasons[0]);
+});
+
+// The other verdict that would let the item through: answering the question would still dispatch a plan its last session reported broken, so the mark has
+// to win over `needs-answers` too, and the question goes with it — there is nothing left to answer until the plan is re-groomed.
+test('#322 plan 18b: a mark on a plan with an open question turns needs-answers into ungroomed, the question dropped', (t) => {
+  const question = 'Should the old route stay?';
+  const fx = staleRun(t, `Edit the handler and add a case for it, in enough detail to count as groomed.\n\n${question}\n`);
+  const before = planJson(fx);
+  assert.equal(before.gate, 'needs-answers');
+  assert.deepEqual(before.questions, [question]);
+
+  writeStaleOutcome(fx, 'Plan no longer holds: X');
+  const out = markStale(fx);
+  assert.equal(out.status, 0, out.stderr);
+
+  const marked = planJson(fx);
+  assert.equal(marked.gate, 'ungroomed');
+  assert.equal(marked.reasons.length, 1);
+  assert.match(marked.reasons[0], /^plan no longer holds \(run .*\): X — re-groom it$/);
+  assert.deepEqual(marked.questions, []);
 });
 
 test('#322 plan 19: a re-groom that changes the plan clears the mark; a CRLF-to-LF rewrite of the same words does not', (t) => {

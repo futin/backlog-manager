@@ -55,11 +55,12 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   else, in this order: `ids` first (each proven by `isItemId` and a per-project scan; 400 for a malformed list, 409 for a disagreeing one; absent means the whole
   queue, explicitly empty is a 400) — ids must stay first, because bare tokens parse as ids and a flag ahead of them swallows the first one — then the
   compile-time literals ` --merge-mode branch` or ` --merge-mode pr` (`pr` a 400 for a project whose source is not `github`) and ` --question-mode decide`,
-  then ` --base <ref>`, then the review flags. Each is appended only off its guard and each default appends
+  then ` --fix-loops <n>`, then ` --base <ref>`, then the review flags. Each is appended only off its guard and each default appends
   nothing. **They are not all the same kind of safe**: the two mode flags append compile-time literals, so no caller character reaches the prompt, while `base`
-  is the one member whose caller text is appended verbatim and is therefore *proved* (`resolveBase`) rather than clamped. The review flags are the second
-  caller-derived value beside `base`: `reviewFlags` of a `ReviewConfig` that `parseReviewConfig` validated (a 400 naming the member otherwise), never caller
-  text — fixed flag names and closed-list or integer values. Do not restore any claim that every appended flag is a literal. **The Jira prompt is the same shape, widened:** unless `POST /api/agents/dispatch-jira`'s body (`JiraAgentsController`, which rebuilds it
+  is the one member whose caller text is appended verbatim and is therefore *proved* (`resolveBase`) rather than clamped. ` --fix-loops <n>` is
+  no literal: `<n>` is a number `resolveFixLoopLimit` checked against 1 to 6 (else a 400) and the server printed itself, so no caller character is in it
+  either. The review flags are the third caller-derived value, beside `base` and that number: `reviewFlags` of a `ReviewConfig` that `parseReviewConfig` validated
+  (a 400 naming the member otherwise), never caller text — fixed flag names and closed-list or integer values. Do not restore any claim that every appended flag is a literal. **The Jira prompt is the same shape, widened:** unless `POST /api/agents/dispatch-jira`'s body (`JiraAgentsController`, which rebuilds it
   field by field) carries the launch sheet's EDITED `prompt` — sent only once the box was edited, shape-checked alone (a non-empty string, at most
   `JIRA_PROMPT_MAX`, else 400 `prompt must be a non-empty string` / `prompt too long` before any Jira write), and spawned as written with no composition
   run, the link, worktree choice and writes still following the other fields — the session is handed `composeJiraPrompt`'s text (`server/src/jira/prompt.util.ts`), the one function behind

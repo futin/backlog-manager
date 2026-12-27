@@ -59,14 +59,14 @@ function project(t, { tracker = false, backlog = true } = {}) {
   return fx;
 }
 
-/** The fake `gh`: prints `list` as JSON, or exits 1 when `list` is `'fail'`. */
+/** The fake `gh`: prints `list` as JSON (a string as it stands), or exits 1 when `list` is `'fail'`. */
 function setGh(fx, list) {
   const script = path.join(fx.ghDir, 'gh');
   if (list === 'fail') {
     fs.writeFileSync(script, '#!/bin/sh\necho "gh: not logged in" >&2\nexit 1\n');
   } else {
     const data = path.join(fx.ghDir, 'gh.json');
-    fs.writeFileSync(data, JSON.stringify(list));
+    fs.writeFileSync(data, typeof list === 'string' ? list : JSON.stringify(list));
     fs.writeFileSync(script, `#!/bin/sh\ncat '${data}'\n`);
   }
   fs.chmodSync(script, 0o755);
@@ -91,7 +91,7 @@ function item(fx, id, body, fields = {}, tree = fx.root) {
 
 const rel = (fx, file) => path.relative(fx.root, file);
 
-function tick(fx, args, { port, cwd = fx.root } = {}) {
+function tick(fx, args, { port, cwd = fx.root, env = {} } = {}) {
   return new Promise((resolve) => {
     const proc = spawn(process.execPath, [SCRIPT, ...args], {
       cwd,
@@ -105,6 +105,7 @@ function tick(fx, args, { port, cwd = fx.root } = {}) {
         CLAUDE_CONFIG_DIR: '',
         BM_API_PORT: String(port ?? DEAD_PORT),
         PATH: `${fx.ghDir}${path.delimiter}${process.env.PATH}`,
+        ...env,
       },
     });
     let stdout = '';
@@ -304,11 +305,13 @@ test('tracker: a polled cache holding no row for this project is named, a done r
 
 test('tracker: /api/trackers refusing is the stack going away, as for the other two reads', async (t) => {
   const fx = project(t, { tracker: true });
-  const routes = { ...trackerRoutes(fx, [apiItem(fx, 12)]), '/api/trackers': { status: 500, body: { error: 'boom' } } };
-  const v = await withApi(routes, (port) => decide(fx, [], { port }));
-  assert.equal(v.verdict, 'idle');
-  assert.equal(v.reason, 'stack down');
-  assert.equal(fs.existsSync(fx.lockFile), false);
+  for (const route of ['/api/trackers', '/api/orchestrator/runs', '/api/items']) {
+    const routes = { ...trackerRoutes(fx, [apiItem(fx, 12)]), [route]: { status: 500, body: { error: 'boom' } } };
+    const v = await withApi(routes, (port) => decide(fx, [], { port }));
+    assert.equal(v.verdict, 'idle', route);
+    assert.equal(v.reason, 'stack down', route);
+    assert.equal(fs.existsSync(fx.lockFile), false, route);
+  }
 });
 
 test('files project decides with the stack down', async (t) => {
@@ -331,6 +334,18 @@ test('files project decides with the stack down', async (t) => {
   assert.deepEqual(lock.verdict, { kind: 'execute', id: 'bug-1' });
   assert.equal(lock.base, git(fx.root, 'rev-parse', 'main').trim());
   assert.equal(lock.host, os.hostname());
+});
+
+test('record, status and forget outside a project are a tool failure, exit 2', async (t) => {
+  const fx = project(t);
+  const plain = path.join(fx.base, 'plain');
+  fs.mkdirSync(plain);
+  for (const args of [['record', 'bug-1', 'ok', '--kind', 'groom'], ['status'], ['forget', 'bug-1']]) {
+    const r = await tick(fx, args, { cwd: plain });
+    assert.equal(r.status, 2, `${args[0]} → ${r.status}: ${r.stderr}`);
+    assert.equal(r.stderr, "tick.mjs: not a git repository — run this from the project's main checkout\n");
+    assert.equal(r.stdout, '');
+  }
 });
 
 test('bad flags are a usage error, exit 1', async (t) => {
@@ -441,6 +456,15 @@ test('tracker: a fresh remote run on this repo is busy, a stale one is not', asy
   assert.equal(v.verdict, 'execute');
   assert.equal(v.id, '#12');
   assert.equal(v.args, '#12 --finish pr [backlog-tick]');
+  // a paused run still holds its items, and another repo's live run is no business of this project's
+  const paused = { ...remote(true), status: 'paused' };
+  v = await withApi(trackerRoutes(fx, items, { runs: { ...NO_RUNS, remote: [paused] } }), (port) => decide(fx, ['--dry-run'], { port }));
+  assert.equal(v.verdict, 'busy');
+  assert.equal(v.reason, 'remote run');
+  const elsewhere = [{ ...remote(true), repo: 'futin/other' }, { ...paused, repo: 'futin/other' }];
+  v = await withApi(trackerRoutes(fx, items, { runs: { ...NO_RUNS, remote: elsewhere } }), (port) => decide(fx, ['--dry-run'], { port }));
+  assert.equal(v.verdict, 'execute');
+  assert.equal(v.id, '#12');
 });
 
 test('files: a started marker in the main checkout is busy', async (t) => {
@@ -766,7 +790,9 @@ test('gh failure caps execute but not groom', async (t) => {
   item(fx, 'bug-1', BUG_READY);
   item(fx, 'bug-4', BUG_RAW);
   commitAll(fx.root);
-  for (const list of ['fail', Array.from({ length: 500 }, (_, n) => ({ headRefName: `feature/${n}` }))]) {
+  // beside the failed exit and the full page: a zero exit whose output is not JSON, or is JSON but not a list
+  const full = Array.from({ length: 500 }, (_, n) => ({ headRefName: `feature/${n}` }));
+  for (const list of ['fail', full, 'A new release of gh is available\n', { message: 'Bad credentials' }]) {
     setGh(fx, list);
     const v = await decide(fx, ['--dry-run']);
     assert.equal(v.verdict, 'groom');
@@ -1078,6 +1104,19 @@ test('own item: the skip token tick.mjs prints is the one backlog-groom/referenc
 
 // --- recover -------------------------------------------------------------
 
+// A body that cannot be read cannot be checked against the item's failure record, so the walk passes it over and takes the next one.
+test('tracker: an issue whose body cannot be read is neither executed nor groomed', async (t) => {
+  const fx = project(t, { tracker: true });
+  const bodyRoute = (url) => (url.searchParams.get('path') === 'gh:futin/x#12' ? { status: 500, body: { error: 'boom' } } : { body: '## Body\n' });
+  const run = (items) => withApi({ ...trackerRoutes(fx, items), '/api/items/body': bodyRoute }, (port) => decide(fx, ['--dry-run'], { port }));
+  for (const [verdict, over] of [['execute', {}], ['groom', { groomed: false }]]) {
+    const next = await run([apiItem(fx, 12, over), apiItem(fx, 13, over)]);
+    assert.equal(next.verdict, verdict);
+    assert.equal(next.id, '#13');
+    assert.equal((await run([apiItem(fx, 12, over)])).verdict, 'idle', verdict);
+  }
+});
+
 const staleLock = (kind, id, at = ago(4 * 60 * MIN)) => ({ host: 'h', verdict: { kind, id }, base: 'main', at });
 
 test('recover a killed groom: recorded failed, lock gone, stop when the marker is the groom\'s', async (t) => {
@@ -1148,6 +1187,21 @@ test('an unreadable lock is removed and nothing is recorded', async (t) => {
   writeLockFile(fx, { host: 'h', verdict: { kind: 'merge', id: 'bug-1' }, at: ago(4 * 60 * MIN) });
   assert.equal((await decide(fx)).reason, 'removed an unreadable lock');
   assert.deepEqual(fs.readdirSync(fx.lockDir), []);
+});
+
+// Nothing could be recorded, so the claimed lock goes back: without it the next tick would not know the item was ever killed and could run it again.
+test('recover that cannot record puts the stale lock back and exits 2', async (t) => {
+  const fx = project(t);
+  item(fx, 'bug-3', BUG_RAW);
+  writeLockFile(fx, staleLock('groom', 'bug-3'));
+  const before = fs.readFileSync(fx.lockFile, 'utf8');
+  fs.writeFileSync(fx.stateFile, 'not json');
+  const r = await tick(fx, ['decide']);
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /not valid JSON/);
+  assert.equal(r.stdout, '');
+  assert.equal(fs.readFileSync(fx.lockFile, 'utf8'), before);
+  assert.deepEqual(fs.readdirSync(fx.lockDir).sort(), ['lock', 'state.json']);
 });
 
 // --- record --------------------------------------------------------------
@@ -1277,6 +1331,24 @@ test('status --json lists newest first; forget lets the next decide pick the ite
   assert.equal((await tick(fx, ['forget', 'bug-99'])).status, 1);
 });
 
+test('status reports a held lock, and an unreadable one, and leaves both in place', async (t) => {
+  const fx = project(t);
+  const lock = staleLock('groom', 'bug-3', ago(MIN));
+  writeLockFile(fx, lock);
+  const held = await tick(fx, ['status', '--json']);
+  assert.equal(held.status, 0, held.stderr);
+  assert.deepEqual(held.v.lock, lock);
+  const text = await tick(fx, ['status']);
+  assert.ok(text.stdout.startsWith(`lock: groom bug-3 on h since ${lock.at}\n`), text.stdout);
+  assert.deepEqual(readJson(fx.lockFile), lock);
+
+  writeLockFile(fx, 'not json');
+  assert.deepEqual((await tick(fx, ['status', '--json'])).v.lock, { unreadable: true });
+  const broken = await tick(fx, ['status']);
+  assert.ok(broken.stdout.startsWith('lock: unreadable\n'), broken.stdout);
+  assert.equal(fs.readFileSync(fx.lockFile, 'utf8'), 'not json');
+});
+
 // --- the breaker ---------------------------------------------------------
 
 /** `n` failed outcomes at the newest end of `state.json`'s `recent` (stored oldest first, as `tick-state.mjs` writes it), the newest `ageMs` old. */
@@ -1402,7 +1474,8 @@ test('breaker: an unreadable state.json fails decide as it does today and starts
   fs.mkdirSync(fx.lockDir, { recursive: true });
   fs.writeFileSync(fx.stateFile, 'not json');
   const r = await tick(fx, ['decide']);
-  assert.notEqual(r.status, 0);
+  // 2, the tool itself failing: 1 is a usage error and 10 is a peek's "do not spawn"
+  assert.equal(r.status, 2, r.stderr);
   assert.match(r.stderr, /not valid JSON/);
   assert.equal(r.stdout, '');
   assert.equal(fs.existsSync(fx.lockFile), false);
@@ -1548,6 +1621,26 @@ test("usage hold: a tick that cannot tell its own account is held by any account
   assert.equal((await decide(fx, ['--dry-run'])).reason, `held: Claude usage limit until ${until}`);
   login(fx, '../x');
   assert.equal((await decide(fx, ['--dry-run'])).reason, `held: Claude usage limit until ${until}`);
+});
+
+// A job under a second config folder runs on that folder's account. A folder with no login is an unknown account, never the home's.
+test("usage hold: with CLAUDE_CONFIG_DIR set the account is that folder's login, never the home's", async (t) => {
+  const fx = readyProject(t);
+  login(fx, LOGIN_A);
+  const config = path.join(fx.base, 'config');
+  fs.mkdirSync(config);
+  const opts = { env: { CLAUDE_CONFIG_DIR: config } };
+  const until = inAnHour();
+  writeHold(fx, until, holdOf(LOGIN_B));
+  const held = `held: Claude usage limit until ${until}`;
+  // no login in the folder: any account's hold applies, where the home's login (A) would have let this one through
+  assert.equal((await decide(fx, ['--dry-run'], opts)).reason, held);
+  fs.writeFileSync(path.join(config, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: LOGIN_B } }));
+  assert.equal((await decide(fx, ['--dry-run'], opts)).reason, held);
+  // and the home account's own hold is not this job's
+  fs.rmSync(path.join(fx.orchHome, holdOf(LOGIN_B)));
+  writeHold(fx, inAnHour(), holdOf(LOGIN_A));
+  assert.equal((await decide(fx, ['--dry-run'], opts)).verdict, 'execute');
 });
 
 test('usage hold: a temp file or a name that is no account is not a hold', async (t) => {

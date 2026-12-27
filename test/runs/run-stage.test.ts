@@ -7,11 +7,11 @@ import {
   runDotTone,
   runStatusChip,
   stageChipClass,
-  stagePillTone,
-  stageGlyph
+  stagePillTone
 } from '../../client/src/lib/run-stage';
 import { MACHINE_STAGES } from '../../client/src/lib/run-stats';
 import { stepperStages } from '../../client/src/lib/run-time';
+import { isNotRun } from '../../shared/agent';
 import { PIPELINE_STAGES, RUN_CLAIMED_STAGES } from '../../shared/types';
 import type { OrchestratorRun, RunStage } from '../../shared/types';
 
@@ -74,6 +74,12 @@ describe('run stage tones', () => {
     expect(STAGE_TONE.ungroomed).toBe('muted');
   });
 
+  // The tone is a drawing and `isNotRun` the fact behind it (shared/agent.ts), read by both sides: neither may gain a stage the other lacks (#936).
+  it('draws muted exactly the stages that read `not run`', () => {
+    expect(ALL_STAGES.filter((s) => STAGE_TONE[s] === 'muted')).toEqual(ALL_STAGES.filter(isNotRun));
+    expect(ALL_STAGES.filter(isNotRun).sort()).toEqual(['skipped', 'ungroomed']);
+  });
+
   /**
    * The two class names the existing card/strip suites already assert on
    * (test/board/board-live-cards.test.tsx). The tone map is new; these two
@@ -88,22 +94,6 @@ describe('run stage tones', () => {
   it('leaves the active tone as the bare base class', () => {
     expect(stageChipClass('verifying')).toBe('board-card-stage');
   });
-
-  it('gives every stage a glyph, and one glyph per tone', () => {
-    for (const stage of ALL_STAGES) {
-      expect(stageGlyph(stage).length).toBeGreaterThan(0);
-    }
-    // One glyph per tone, both ways: every stage of a tone draws the same mark, and no two tones share one.
-    const byTone = new Map<string, Set<string>>();
-    for (const stage of ALL_STAGES) {
-      const glyphs = byTone.get(STAGE_TONE[stage]) ?? new Set<string>();
-      byTone.set(STAGE_TONE[stage], glyphs.add(stageGlyph(stage)));
-    }
-    for (const [tone, glyphs] of byTone) {
-      expect({ tone, glyphs: glyphs.size }).toEqual({ tone, glyphs: 1 });
-    }
-    expect(new Set([...byTone.values()].flatMap((g) => [...g])).size).toBe(byTone.size);
-  });
 });
 
 /**
@@ -115,7 +105,7 @@ describe('run stage tones', () => {
  * (fifteen members). Before the hoist these two maps were only ever
  * exercised TRANSITIVELY, through whichever component rendered a status
  * chip — this suite is what now pins them directly, the same way the
- * `STAGE_TONE`/`stageGlyph`/`stageChipClass` cases above already pin the
+ * `STAGE_TONE`/`stageChipClass` cases above already pin the
  * per-item vocabulary directly rather than leaving it to a component test.
  */
 describe('run status chips', () => {
@@ -164,7 +154,7 @@ describe('run status chips', () => {
    *  danger red on the per-item chip) and a failed RUN (this map's own red)
    *  must never be read as needing the same lookup table — proven here by
    *  showing the two maps disagree on which UNION they even accept, not
-   *  merely on their values. `stageGlyph`/`STAGE_TONE` have no `running`,
+   *  merely on their values. `STAGE_TONE` has no `running`,
    *  `done`, or `aborted` member at all (`RunStage` does not define them),
    *  so this is a compile-time fact as much as a runtime one; the point of
    *  asserting it here is to leave a test a future "let's merge these two

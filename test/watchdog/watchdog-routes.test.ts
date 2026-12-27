@@ -31,8 +31,8 @@ import type { OrchestratorRun } from '../../shared/types';
  *
  * `test/helpers/env.ts` sets `BM_WATCHDOG=off` for every jest suite (the
  * sweeper's bootstrap scan reads `orchHome()`, which is the developer's REAL
- * `~/.backlog-manager/orchestrator/` for any suite that has not overridden
- * `BM_ORCH_HOME`). This suite deletes that variable in `beforeEach` — but
+ * `~/.backlog-manager/orchestrator/` wherever `BM_ORCH_HOME` is unset, though
+ * `env.ts` gives that a temp default too). This suite deletes that variable in `beforeEach` — but
  * only AFTER pointing `BM_ORCH_HOME` and `BM_WATCHDOG_FILE` at a fresh
  * `mkdtempSync` directory, mirroring watchdog-sweep.test.ts's own ordering
  * exactly: at no instant between the delete and the app being built is there

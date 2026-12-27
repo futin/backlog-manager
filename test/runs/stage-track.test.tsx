@@ -40,6 +40,9 @@ import type { RunQueueItem, RunStage } from '../../shared/types';
  * `mergeModeEffective="merge"` — today's only mode, and the value that
  * reproduces `STEPPER_STAGES`'s old fixed 'merged' ending byte for byte —
  * so none of those assertions changes meaning.
+ *
+ * `fixLoopLimit` is the RUN's too, and is `undefined` for a remote run, whose claim comments publish no limit. Every case states it as `undefined` — the
+ * badge as it always read — except the table at the end, which is the pin for the limit.
  */
 const T0 = Date.parse('2026-08-31T09:20:45Z');
 
@@ -71,7 +74,15 @@ function trackItem(
 
 describe('StageTrack', () => {
   it('renders seven nodes, one per stepperStages entry, in pipeline order, each named for its own stage', () => {
-    const { container } = render(<StageTrack item={trackItem('bug-1', 'pending', { pending: at(0) })} now={T0} live={true} mergeModeEffective="merge" />);
+    const { container } = render(
+      <StageTrack
+        item={trackItem('bug-1', 'pending', { pending: at(0) })}
+        now={T0}
+        live={true}
+        mergeModeEffective="merge"
+        fixLoopLimit={undefined}
+      />
+    );
 
     const nodes = Array.from(container.querySelectorAll('.run-track-node'));
     expect(nodes).toHaveLength(7);
@@ -116,7 +127,7 @@ describe('StageTrack', () => {
       merging: at(50_000),
       merged: at(60_000)
     };
-    render(<StageTrack item={trackItem('bug-10', 'merged', stageAt)} now={T0 + 100_000} live={true} mergeModeEffective="merge" />);
+    render(<StageTrack item={trackItem('bug-10', 'merged', stageAt)} now={T0 + 100_000} live={true} mergeModeEffective="merge" fixLoopLimit={undefined} />);
     expect(screen.getByTestId('run-track-bug-10-merged').querySelector('.run-track-name')).toHaveTextContent('merged');
   });
 
@@ -137,7 +148,7 @@ describe('StageTrack', () => {
       merging: at(50_000),
       branched: at(60_000)
     };
-    render(<StageTrack item={trackItem('bug-11', 'branched', stageAt)} now={T0 + 100_000} live={true} mergeModeEffective="branch" />);
+    render(<StageTrack item={trackItem('bug-11', 'branched', stageAt)} now={T0 + 100_000} live={true} mergeModeEffective="branch" fixLoopLimit={undefined} />);
     expect(screen.getByTestId('run-track-bug-11-branched').querySelector('.run-track-name')).toHaveTextContent('branched');
   });
 
@@ -163,7 +174,7 @@ describe('StageTrack', () => {
       merging: at(50_000),
       merged: at(60_000)
     };
-    render(<StageTrack item={trackItem('bug-12', 'merged', stageAt)} now={T0 + 100_000} live={true} mergeModeEffective="branch" />);
+    render(<StageTrack item={trackItem('bug-12', 'merged', stageAt)} now={T0 + 100_000} live={true} mergeModeEffective="branch" fixLoopLimit={undefined} />);
 
     const node = screen.getByTestId('run-track-bug-12-merged');
     expect(node.querySelector('.run-track-name')).toHaveTextContent('merged');
@@ -190,7 +201,7 @@ describe('StageTrack', () => {
       merging: at(760_000),
       merged: at(772_000)
     };
-    render(<StageTrack item={trackItem('bug-2', 'merged', stageAt)} now={T0 + 1_000_000} live={true} mergeModeEffective="merge" />);
+    render(<StageTrack item={trackItem('bug-2', 'merged', stageAt)} now={T0 + 1_000_000} live={true} mergeModeEffective="merge" fixLoopLimit={undefined} />);
 
     expect(screen.getByTestId('run-track-bug-2-dispatched-val')).toHaveTextContent('5m 00s');
     expect(screen.getByTestId('run-track-bug-2-inspecting-val')).toHaveTextContent('20s');
@@ -230,7 +241,7 @@ describe('StageTrack', () => {
       reviewing: at(30_000),
       fixing: at(40_000)
     };
-    render(<StageTrack item={trackItem('bug-3', 'fixing', stageAt, 1)} now={T0 + 684_000} live={true} mergeModeEffective="merge" />);
+    render(<StageTrack item={trackItem('bug-3', 'fixing', stageAt, 1)} now={T0 + 684_000} live={true} mergeModeEffective="merge" fixLoopLimit={undefined} />);
 
     const fixingNode = screen.getByTestId('run-track-bug-3-fixing');
     expect(fixingNode.querySelector('.run-track-dot')).toHaveClass('run-track-dot-current');
@@ -264,17 +275,33 @@ describe('StageTrack', () => {
   it('pluralises the fix-loop badge at 2 and renders no badge at all when fixLoops is 0', () => {
     const stageAt = { pending: at(0), dispatched: at(10_000), fixing: at(40_000) };
 
-    const { rerender } = render(<StageTrack item={trackItem('bug-4', 'fixing', stageAt, 2)} now={T0 + 100_000} live={true} mergeModeEffective="merge" />);
+    const { rerender } = render(
+      <StageTrack
+        item={trackItem('bug-4', 'fixing', stageAt, 2)}
+        now={T0 + 100_000}
+        live={true}
+        mergeModeEffective="merge"
+        fixLoopLimit={undefined}
+      />
+    );
     const badge = screen.getByTestId('run-track-bug-4-loops');
     expect(badge).toHaveTextContent('×2');
     expect(badge).toHaveAttribute('aria-label', '2 fix loops');
 
-    rerender(<StageTrack item={trackItem('bug-4', 'fixing', stageAt, 0)} now={T0 + 100_000} live={true} mergeModeEffective="merge" />);
+    rerender(<StageTrack item={trackItem('bug-4', 'fixing', stageAt, 0)} now={T0 + 100_000} live={true} mergeModeEffective="merge" fixLoopLimit={undefined} />);
     expect(screen.queryByTestId('run-track-bug-4-loops')).not.toBeInTheDocument();
   });
 
   it('renders a fully hollow track for a pending item, with no live segment anywhere', () => {
-    const { container } = render(<StageTrack item={trackItem('bug-5', 'pending', { pending: at(0) })} now={T0} live={true} mergeModeEffective="merge" />);
+    const { container } = render(
+      <StageTrack
+        item={trackItem('bug-5', 'pending', { pending: at(0) })}
+        now={T0}
+        live={true}
+        mergeModeEffective="merge"
+        fixLoopLimit={undefined}
+      />
+    );
 
     expect(screen.getByTestId('run-track-bug-5')).toBeInTheDocument();
 
@@ -290,7 +317,15 @@ describe('StageTrack', () => {
   });
 
   it('renders nothing for an ungroomed item', () => {
-    const { container } = render(<StageTrack item={trackItem('bug-6', 'ungroomed', {})} now={T0} live={true} mergeModeEffective="merge" />);
+    const { container } = render(
+      <StageTrack
+        item={trackItem('bug-6', 'ungroomed', {})}
+        now={T0}
+        live={true}
+        mergeModeEffective="merge"
+        fixLoopLimit={undefined}
+      />
+    );
 
     expect(container).toBeEmptyDOMElement();
     expect(screen.queryByTestId('run-track-bug-6')).not.toBeInTheDocument();
@@ -298,7 +333,15 @@ describe('StageTrack', () => {
 
   it('fills through the last-visited stage on a parked item, rings nothing, and reads the merged value as — rather than a clock', () => {
     const stageAt = { pending: at(0), dispatched: at(5_000), inspecting: at(10_000) };
-    const { container } = render(<StageTrack item={trackItem('bug-7', 'parked', stageAt)} now={T0 + 500_000} live={true} mergeModeEffective="merge" />);
+    const { container } = render(
+      <StageTrack
+        item={trackItem('bug-7', 'parked', stageAt)}
+        now={T0 + 500_000}
+        live={true}
+        mergeModeEffective="merge"
+        fixLoopLimit={undefined}
+      />
+    );
 
     expect(screen.getByTestId('run-track-bug-7-dispatched').querySelector('.run-track-dot')).toHaveClass('run-track-dot-filled');
     // `inspecting` is visited (filled) but, unlike bug-2's `fixing` gap, it is
@@ -335,7 +378,7 @@ describe('StageTrack', () => {
       merging: at(50_000),
       merged: 'garbage'
     };
-    render(<StageTrack item={trackItem('bug-9', 'merged', stageAt)} now={T0 + 100_000} live={true} mergeModeEffective="merge" />);
+    render(<StageTrack item={trackItem('bug-9', 'merged', stageAt)} now={T0 + 100_000} live={true} mergeModeEffective="merge" fixLoopLimit={undefined} />);
 
     const node = screen.getByTestId('run-track-bug-9-merged');
     // Filled, not hollow — otherwise this would be the parked case again and
@@ -350,7 +393,7 @@ describe('StageTrack', () => {
 
   it("reads a hollow — with -none when the current stage's own stamp will not parse", () => {
     const stageAt = { dispatched: at(0), inspecting: at(10_000), reviewing: at(20_000), fixing: 'garbage' };
-    render(<StageTrack item={trackItem('bug-8', 'fixing', stageAt)} now={T0 + 100_000} live={true} mergeModeEffective="merge" />);
+    render(<StageTrack item={trackItem('bug-8', 'fixing', stageAt)} now={T0 + 100_000} live={true} mergeModeEffective="merge" fixLoopLimit={undefined} />);
 
     const fixingVal = screen.getByTestId('run-track-bug-8-fixing-val');
     expect(fixingVal).toHaveTextContent('—');
@@ -374,7 +417,7 @@ describe('StageTrack', () => {
     // The clamped clock a stopped run hands down (`runClockMs`): its own last
     // heartbeat, not `now` — here 7m 24s after the item reached `dispatched`.
     const frozenClock = T0 + 30_436 + 444_000;
-    render(<StageTrack item={trackItem('bug-2', 'dispatched', stageAt)} now={frozenClock} live={false} mergeModeEffective="merge" />);
+    render(<StageTrack item={trackItem('bug-2', 'dispatched', stageAt)} now={frozenClock} live={false} mergeModeEffective="merge" fixLoopLimit={undefined} />);
 
     const node = screen.getByTestId('run-track-bug-2-dispatched');
     expect(node.querySelector('.run-track-dot')).toHaveClass('run-track-dot-stalled');
@@ -392,7 +435,15 @@ describe('StageTrack', () => {
   // `"live"` value animates — a sweep is a claim about right now.
   it('leads into a stalled node with a static segment rather than the animated sweep', () => {
     const stageAt = { dispatched: at(0), inspecting: at(60_000), reviewing: at(120_000) };
-    const { container } = render(<StageTrack item={trackItem('bug-4', 'reviewing', stageAt)} now={T0 + 180_000} live={false} mergeModeEffective="merge" />);
+    const { container } = render(
+      <StageTrack
+        item={trackItem('bug-4', 'reviewing', stageAt)}
+        now={T0 + 180_000}
+        live={false}
+        mergeModeEffective="merge"
+        fixLoopLimit={undefined}
+      />
+    );
 
     expect(screen.getByTestId('run-track-bug-4-reviewing').getAttribute('data-in')).toBe('stalled');
     expect(container.querySelectorAll('[data-in="live"]')).toHaveLength(0);
@@ -408,7 +459,7 @@ describe('StageTrack', () => {
   // the honest dash rather than a number nobody can source.
   it('reads a stalled node as — when the run can prove no instant at all', () => {
     const stageAt = { pending: at(0), dispatched: at(30_000) };
-    render(<StageTrack item={trackItem('bug-3', 'dispatched', stageAt)} now={null} live={false} mergeModeEffective="merge" />);
+    render(<StageTrack item={trackItem('bug-3', 'dispatched', stageAt)} now={null} live={false} mergeModeEffective="merge" fixLoopLimit={undefined} />);
 
     expect(screen.getByTestId('run-track-bug-3-dispatched').querySelector('.run-track-dot')).toHaveClass('run-track-dot-stalled');
     const val = screen.getByTestId('run-track-bug-3-dispatched-val');
@@ -420,10 +471,10 @@ describe('StageTrack', () => {
     const stageAt = { dispatched: at(0), inspecting: at(5_000), reviewing: at(10_000), fixing: at(15_000) };
     const item = trackItem('bug-9', 'fixing', stageAt);
 
-    const { rerender } = render(<StageTrack item={item} now={T0 + 135_000} live={true} mergeModeEffective="merge" />);
+    const { rerender } = render(<StageTrack item={item} now={T0 + 135_000} live={true} mergeModeEffective="merge" fixLoopLimit={undefined} />);
     expect(screen.getByTestId('run-track-bug-9-fixing-val')).toHaveTextContent('2m 00s');
 
-    rerender(<StageTrack item={item} now={T0 + 195_000} live={true} mergeModeEffective="merge" />);
+    rerender(<StageTrack item={item} now={T0 + 195_000} live={true} mergeModeEffective="merge" fixLoopLimit={undefined} />);
     expect(screen.getByTestId('run-track-bug-9-fixing-val')).toHaveTextContent('3m 00s');
   });
 });
@@ -455,6 +506,7 @@ describe('StageTrack — the skipped node', () => {
         now={T0 + 10_000}
         live={false}
         mergeModeEffective="merge"
+        fixLoopLimit={undefined}
       />
     );
     expect(screen.getByTestId('run-track-s-1-fixing')).toHaveAttribute('data-node', 'skipped');
@@ -472,6 +524,7 @@ describe('StageTrack — the skipped node', () => {
         now={T0 + 10_000}
         live={true}
         mergeModeEffective="merge"
+        fixLoopLimit={undefined}
       />
     );
     expect(screen.getByTestId('run-track-s-2-fixing')).toHaveAttribute('data-node', 'hollow');
@@ -494,6 +547,7 @@ describe('StageTrack — the skipped node', () => {
         now={T0 + 10_000}
         live={false}
         mergeModeEffective="merge"
+        fixLoopLimit={undefined}
       />
     );
     expect(screen.getByTestId('run-track-s-3-fixing')).toHaveAttribute('data-node', 'hollow');
@@ -514,6 +568,7 @@ describe('StageTrack — the skipped node', () => {
         now={T0 + 10_000}
         live={false}
         mergeModeEffective="merge"
+        fixLoopLimit={undefined}
       />
     );
     expect(screen.getByTestId('run-track-s-4-inspecting')).toHaveAttribute('data-node', 'hollow');
@@ -526,13 +581,52 @@ describe('StageTrack — the skipped node', () => {
   */
   it('badges the fixing node with ×N only when the item ran fix loops', () => {
     const stamps = { dispatched: at(0), fixing: at(1_000), merged: at(5_000) };
-    const { unmount } = render(<StageTrack item={trackItem('s-5', 'merged', stamps, 3)} now={T0 + 10_000} live={false} mergeModeEffective="merge" />);
+    const { unmount } = render(
+      <StageTrack
+        item={trackItem('s-5', 'merged', stamps, 3)}
+        now={T0 + 10_000}
+        live={false}
+        mergeModeEffective="merge"
+        fixLoopLimit={undefined}
+      />
+    );
     const badge = screen.getByTestId('run-track-s-5-loops');
     expect(badge).toHaveTextContent('×3');
     expect(screen.getByTestId('run-track-s-5-fixing')).toContainElement(badge);
+    // Last in its column, under the duration: beside the dot it would reach the next node's (run-track-style.test.ts has the widths).
+    expect(screen.getByTestId('run-track-s-5-fixing').lastElementChild).toBe(badge);
     unmount();
 
-    render(<StageTrack item={trackItem('s-6', 'merged', stamps, 0)} now={T0 + 10_000} live={false} mergeModeEffective="merge" />);
+    render(<StageTrack item={trackItem('s-6', 'merged', stamps, 0)} now={T0 + 10_000} live={false} mergeModeEffective="merge" fixLoopLimit={undefined} />);
     expect(screen.queryByTestId('run-track-s-6-loops')).toBeNull();
+  });
+
+  /*
+    With the run's limit known the badge is a reading against it, `2 of 4`; with none it stays the bare count, because a figure this board only guessed must
+    not be drawn as if the run had recorded it. A count past the limit is real — a person who answers the hand-over with "keep fixing" earns another loop — and
+    `3 of 2` would read as a mistake, so there the badge is the count and the hover text names the limit. The plural follows the limit where one is shown.
+  */
+  it.each([
+    { fixLoops: 2, fixLoopLimit: 4, text: '2 of 4', name: '2 of 4 fix loops' },
+    { fixLoops: 1, fixLoopLimit: 2, text: '1 of 2', name: '1 of 2 fix loops' },
+    { fixLoops: 1, fixLoopLimit: 1, text: '1 of 1', name: '1 of 1 fix loop' },
+    { fixLoops: 3, fixLoopLimit: 2, text: '×3', name: '3 fix loops, limit 2' },
+    { fixLoops: 2, fixLoopLimit: undefined, text: '×2', name: '2 fix loops' },
+    { fixLoops: 1, fixLoopLimit: undefined, text: '×1', name: '1 fix loop' }
+  ])('reads $fixLoops loops against a limit of $fixLoopLimit as "$text"', ({ fixLoops, fixLoopLimit, text, name }) => {
+    const item = trackItem('l-1', 'fixing', { dispatched: at(0), fixing: at(1_000) }, fixLoops);
+    render(<StageTrack item={item} now={T0 + 10_000} live={true} mergeModeEffective="merge" fixLoopLimit={fixLoopLimit} />);
+
+    const badge = screen.getByTestId('run-track-l-1-loops');
+    expect(badge.textContent).toBe(text);
+    expect(badge).toHaveAttribute('title', name);
+    expect(badge).toHaveAttribute('aria-label', name);
+  });
+
+  it('draws no badge for an item with no fix loop, whatever the limit', () => {
+    const item = trackItem('l-2', 'dispatched', { dispatched: at(0) });
+    render(<StageTrack item={item} now={T0 + 10_000} live={true} mergeModeEffective="merge" fixLoopLimit={4} />);
+
+    expect(screen.queryByTestId('run-track-l-2-loops')).not.toBeInTheDocument();
   });
 });

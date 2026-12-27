@@ -1,4 +1,13 @@
-import { ATTENTION_RUN_STAGES, CLAIM_STALE_MS, EXECUTE_FINISHES, MERGE_MODES, QUESTION_MODES, RUN_CLAIMED_STAGES } from './types';
+import {
+  ATTENTION_RUN_STAGES,
+  CLAIM_STALE_MS,
+  EXECUTE_FINISHES,
+  FIX_LOOP_LIMIT_MAX,
+  FIX_LOOP_LIMIT_MIN,
+  MERGE_MODES,
+  QUESTION_MODES,
+  RUN_CLAIMED_STAGES
+} from './types';
 import type {
   AgentsStatus,
   BacklogItem,
@@ -109,6 +118,15 @@ export function isPrUrl(value: unknown): value is string {
  */
 export function isQuestionMode(value: unknown): value is QuestionMode {
   return typeof value === 'string' && (QUESTION_MODES as readonly string[]).includes(value);
+}
+
+/**
+ * Is this unvalidated value a fix-loop limit: a whole number on the scale `shared/types.ts` declares? One check for both sides of the route — a launch request's
+ * field, where a no is a 400, and a run file's, where a no reads as the default. `Number.isInteger` answers `false` for every non-number, so `'4'` is refused
+ * here rather than converted: the value ends up in a prompt and in `run.json`, and a caller that sent text has a bug worth hearing about.
+ */
+export function isFixLoopLimit(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= FIX_LOOP_LIMIT_MIN && (value as number) <= FIX_LOOP_LIMIT_MAX;
 }
 
 /**
@@ -717,6 +735,21 @@ export function queueItemIs(queueId: string, item: BacklogItem): boolean {
  * `Record<RunStage, true>` literal in any case.
  */
 export const RUN_HELD_STAGES: readonly RunStage[] = [...RUN_CLAIMED_STAGES, ...ATTENTION_RUN_STAGES];
+
+/**
+ * The two stages a run's `not run` readings stand for: an item it let go of with nothing to show for it. Usually nobody worked it — `ungroomed` is the
+ * preflight gate's refusal, `skipped` another run's claim — but the stage alone does not prove that: the driver also stages `ungroomed --plan-stale` after an
+ * execute session found the plan out of date, and `skipped` for an item given up on after its session failed. Those read `not run` too, on every surface, so
+ * a caller that must know whether a session ran reads the item's `sessionId`, never this. The one list, for both sides: the hub tile's progress count, the
+ * Runs detail's receded rows and the row time that is left blank all ask `isNotRun`.
+ * `STAGE_TONE`'s `muted` tone (client/src/lib/run-stage.ts) is how the same two are drawn, and a test holds the two to each other.
+ */
+export const NOT_RUN_STAGES: readonly RunStage[] = ['ungroomed', 'skipped'];
+
+/** Whether this stage is one the board reads as `not run` (`NOT_RUN_STAGES`, which says what that does and does not mean). */
+export function isNotRun(stage: RunStage): boolean {
+  return NOT_RUN_STAGES.includes(stage);
+}
 
 /**
  * Is a fresh orchestrator run holding this item — working it, or stopped on it

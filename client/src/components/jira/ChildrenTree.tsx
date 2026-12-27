@@ -1,7 +1,7 @@
 import { progressLine } from '../../lib/jira-copy';
 import { type JiraChildrenIndex, type modalTree } from '../../lib/jira-lanes';
 import type { DeckEntry } from '../../lib/jira-deck';
-import { browserPlatform, fullPageTitle, wantsPage, wantsPageAux } from '../../lib/open-intent';
+import { pageClickProps } from '../../lib/open-intent';
 import { sessionTone } from '../../lib/tones';
 import { STATE_LABEL, type JiraSessionState } from '../../../../shared/jira-sessions';
 import type { JiraIssue } from '../../../../shared/types';
@@ -43,7 +43,6 @@ export function ChildrenTree({
 }) {
   const { rows, progress } = tree;
   const live = new Map(underway.map((e) => [e.issue.key, e.state] as const));
-  const pageTitle = onOpenPage === undefined ? undefined : fullPageTitle(browserPlatform());
   return (
     <>
       {head && (
@@ -64,11 +63,7 @@ export function ChildrenTree({
             <button
               type="button"
               className="jira-tree-row"
-              title={pageTitle}
-              onClick={(e) => (onOpenPage !== undefined && wantsPage(e) ? onOpenPage(row) : onOpenIssue(row, childrenOf))}
-              onAuxClick={(e) => {
-                if (onOpenPage !== undefined && wantsPageAux(e)) onOpenPage(row);
-              }}
+              {...pageClickProps(() => onOpenIssue(row, childrenOf), onOpenPage && (() => onOpenPage(row)))}
             >
               <JiraTypeIcon type={row.type} />
               {/* The spaces between the spans are what the button's accessible name reads as word breaks: `PAY-162 Ledger rounding fix`. */}

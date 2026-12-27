@@ -1257,7 +1257,10 @@ export function isJiraBuiltin(raw: unknown): raw is JiraBuiltin {
   return typeof raw === 'string' && (JIRA_BUILTINS as readonly string[]).includes(raw);
 }
 
-/** The built-ins' menu words (spec §7), one home so the menu, the launch sheet's Action select and a test read the same strings. */
+/**
+ * The built-ins' full names (spec §7): the Run menu's rows, the Skills card's, and a link's label on Sessions and the List. The launch sheet's tiles are the
+ * one surface with shorter words of its own, `JIRA_BUILTIN_TILE_LABELS`.
+ */
 export const JIRA_BUILTIN_LABELS: Record<JiraBuiltin, string> = {
   execute: 'Work it end to end',
   context: 'Open with the ticket loaded',
@@ -1265,6 +1268,15 @@ export const JIRA_BUILTIN_LABELS: Record<JiraBuiltin, string> = {
   review: 'Review the MR',
   // Like `review`, a link label and never a menu row: a reply draft starts from the mention on Jira › Mentions, not from Run ▾.
   reply: 'Draft a reply'
+};
+
+/**
+ * The launch sheet's tile titles for the two built-ins it offers (DESIGN.md §8.9.5): shorter than the menu's names, because a tile draws a glyph over the title
+ * and says the rest on its own line under it. `review` and `reply` have none — a review sheet's one tile is named by its half, and a reply never opens it.
+ */
+export const JIRA_BUILTIN_TILE_LABELS: Record<Extract<JiraBuiltin, 'execute' | 'context'>, string> = {
+  execute: 'End to end',
+  context: 'Ticket loaded'
 };
 
 /** Which half of the review a `review` Run does: ask CodeRabbit to review, or fix what it found (spec 6). The server derives it and 409s a mismatch.
@@ -1497,9 +1509,14 @@ export interface JiraLink {
  * throws is logged and costs nothing else by contract, so without this the store can run memory-only for its whole life and a restart drops every link and
  * unlink with nobody told: 2026-11-04, a path in the compose stack's read-only mount. Optional in the type only so older fixtures stay valid; the route always
  * sends it, and the client reads an absent one as `null`.
+ *
+ * `folders` is every folder a live link's session counts for, once for the link's `repo` and once for its row's `projectPath` (`[]` with no row or no path):
+ * the folder and those above it in the same repository, and the main checkout a linked worktree was cut from. The server lists them (`sessionFolders`)
+ * because that takes reading `.git` on disk, and the review gate compares them with the MR's candidate repos. `null` for an ended link; absent only from a
+ * server older than the field.
  */
 export interface JiraSessionsPayload {
-  links: (JiraLink & { state: JiraSessionState; row: DashboardRow | null; stateSince: string })[];
+  links: (JiraLink & { state: JiraSessionState; row: DashboardRow | null; stateSince: string; folders?: { repo: string[]; row: string[] } | null })[];
   reachable: boolean;
   rowsAt: string | null;
   saveError?: JiraSaveError | null;
@@ -2052,10 +2069,10 @@ export type ItemDispatchResult = AgentDispatchResult | { surface: 'desktop' };
  * prompt (the server composes the prompt itself; see `AgentsService.ORCHESTRATE_PROMPT`).
  *
  * This is the NARROW shape. The server's `AgentOrchestrateRequest` (`server/src/agents/agents.service.ts`) is derived from it with `permissionMode`,
- * `mergeMode` and `questionMode` widened to `string` and `ids` to `unknown`, because it reads a body it cannot trust and its `resolve*` methods are the one
- * place each of those becomes the union; a caller composing the request on the client already has the real unions in scope, so there is no reason to widen
- * them just to send them over the wire. Every other field is this declaration's own on both sides, and a compile-time assertion beside the server type fails
- * the typecheck when the two key sets disagree in either direction.
+ * `mergeMode` and `questionMode` widened to `string` and `fixLoopLimit`, `ids` and `review` to `unknown`, because it reads a body it cannot trust and its
+ * `resolve*` methods are the one place each of those becomes the real type; a caller composing the request on the client already has the real types in scope,
+ * so there is no reason to widen them just to send them over the wire. Every other field is this declaration's own on both sides, and a compile-time assertion
+ * beside the server type fails the typecheck when the two key sets disagree in either direction.
  */
 export interface StartOrchestrateRequest {
   /** The registered project's absolute path — `RegistryProject.path`, the same string `OrchestratorRun.project` carries. Never a dashboard dirName: that key
@@ -2075,6 +2092,11 @@ export interface StartOrchestrateRequest {
    * read out of the archive months later, where "the runner was told to park" and "nobody said" are different claims.
    */
   questionMode?: QuestionMode;
+  /**
+   * How many fix loops each item gets, `FIX_LOOP_LIMIT_MIN` to `FIX_LOOP_LIMIT_MAX`. Sent on every launch for `questionMode`'s reason: absent resolves to
+   * `FIX_LOOP_LIMIT_DEFAULT`, the figure an untouched sheet shows, but the value is written into `run.json`, where "told 2" and "nobody said" differ.
+   */
+  fixLoopLimit?: number;
   /**
    * The branch this run gates at, cuts worktrees from and merges into. Absent means `main`.
    *
@@ -2114,9 +2136,12 @@ export interface StartOrchestrateRequest {
  */
 export interface MergeCheckResult {
   covered: boolean;
-  /** Absolute path of the settings file whose `permissions.allow` entry covers the merge, or `null` when nothing does. Display-only data for the sheet's
-   *  setup hint — the client only ever reads it, never writes it (the design's own non-goal: the sheet must never offer to write the file for the user). */
+  /** Absolute path of the settings file whose `permissions.allow` list covers the merge by itself, or `null` when none does — which includes `covered: true`
+   *  from rules split across files, so read `covered` for the answer and never `source !== null`. Display-only data for the sheet's setup hint —
+   *  the client only ever reads it, never writes it (the design's own non-goal: the sheet must never offer to write the file for the user). */
   source: string | null;
+  /** The `mergeAllowRules` entries whose commands no settings file allows yet — what the setup hint lists. Empty exactly when `covered` is true. */
+  missing: string[];
 }
 
 /**
@@ -2423,6 +2448,18 @@ export type QuestionMode = 'decide' | 'park';
  * caller restates the union by hand.
  */
 export const QUESTION_MODES: readonly QuestionMode[] = ['decide', 'park'];
+
+/**
+ * How many fix loops one orchestrated item gets before the run hands it to a person: a whole number from MIN to MAX, DEFAULT when nobody said. Review findings
+ * and failing checks spend the same count (`RunQueueItem.fixLoops`), so this is one limit per item and not one per kind.
+ *
+ * Three constants and not a list like `QUESTION_MODES` above, because this is a scale: the launch route and the tool ask whether a number is on it, and the
+ * settings row steps along it. Each stays an `export const` on one line — `orchestrate.mjs` imports nothing from here and keeps a hand copy, and the test that
+ * holds the two together reads these lines.
+ */
+export const FIX_LOOP_LIMIT_MIN = 1;
+export const FIX_LOOP_LIMIT_MAX = 6;
+export const FIX_LOOP_LIMIT_DEFAULT = 2;
 
 /**
  * The orchestrator's one-way pipeline for a single queue item, pending
@@ -3038,6 +3075,14 @@ export interface OrchestratorRun {
    * a display concern in `RunDetail`, not a migration.
    */
   questionMode: QuestionMode;
+  /**
+   * How many fix loops an item of this run gets — `init --fix-loops`' value, or `FIX_LOOP_LIMIT_DEFAULT` when the flag was omitted. Written once by `init`; a
+   * resume keeps it. An item's own `fixLoops` is the count held against it, and may end up higher: a person at the keyboard can say "keep fixing".
+   *
+   * **Absent means a run on another machine**, and there it means unknown, never 2: a claim comment publishes an item's count and no limit. A LOCAL run always
+   * has it, because `sanitizeMergeFields` reads a file without a usable one as the default — what every run before this field really had.
+   */
+  fixLoopLimit?: number;
   /**
    * Which session is driving this run (bug-19) — its `CLAUDE_CODE_SESSION_ID`
    * and when it took the run over — or `null` for a run nobody has claimed.

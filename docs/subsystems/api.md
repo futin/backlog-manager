@@ -278,8 +278,11 @@ them reads of git, never writes ([invariants](invariants.md#the-server-never-wri
 - `GET /api/jira/sessions` — every ticket–session link, live and ended, as `JiraSessionsPayload` (`{ links, reachable, rowsAt }`): each link is a `JiraLink`
   plus its derived `state` (`sessionState`, `shared/jira-sessions.ts`), the dashboard's `row` for a live one it lists (`null` for an ended one or one it does
   not list) and `stateSince`, the first time
-  THIS server saw it in that state. Memory only — the links and the rows the reconciler last read live in `JiraLiveService`; nothing here calls Jira or the
-  dashboard, so an unconfigured server answers it too (empty, `reachable: true`, no 503). `?open=1` records that a Jira page is on screen, which quickens the
+  THIS server saw it in that state, and `folders`, `{ repo, row }`: every folder a live link's session counts for, by the folder it
+  was linked with and by its row's (`sessionFolders`: the folder, those above it in the same repository, and a linked worktree's main checkout; `null` for an
+  ended link), which the review gate compares with the MR's candidate repos. The links and the rows the
+  reconciler last read live in `JiraLiveService`, and the one thing read beside them is each live link's `.git` files; nothing here calls Jira or the dashboard, so an
+  unconfigured server answers it too (empty, `reachable: true`, no 503). `?open=1` records that a Jira page is on screen, which quickens the
   reconciler to ~15 s; the rail badge's read omits it. → [jira.md](jira.md#the-link-store)
 - `POST /api/jira/repo-defaults` — `{ path, base, namePattern }`, `null` meaning unset and both `null` deleting the path's document in `jiraRepoDefaults`.
   Guard → validate (400) → configured (503) → readable (503 `database unavailable`) → mapped (400 `<path> is not mapped`) → write; no re-aim, since no sweep reads it.
@@ -416,7 +419,9 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
   lookups run in parallel, and a file that is not a key or fails validation is skipped. The client joins this to `GET /api/prs` by `repo#number` and head SHA.
 - `GET /api/agents/watchdog`, `POST /api/agents/watchdog/config` — the run watchdog's live state, read out of this process's own memory and the `watchdog` settings document it
   owns, plus the four server-side knobs behind it.
-- `GET /api/agents/merge-check` — a local, read-only look at whether a project's main tree is in a state that can receive a merge.
+- `GET /api/agents/merge-check` — a local, read-only look at whether a project's Claude Code settings allow every `git merge` command a run issues, judged over
+  the union of `settings.local.json`, `settings.json` and `~/.claude/settings.json`, as Claude Code itself reads them. `missing` names the recommended
+  rules none of them grants yet.
 - `GET /api/agents/branches?project=` — that project's local branch names, for the Orchestrate sheet's base picker. Read per request, cached nowhere, and
   deliberately not annotated with which tree holds which branch: the sheet needs names, and where a branch is checked out is a question the run answers at merge
   time. Only names matching `BASE_BRANCH_SHAPE` (letters, digits, `.` `_` `/` `-`) are listed — every route that proves a base 400s anything else before git
@@ -544,7 +549,8 @@ answers 404 for it. In a plausible run:
   is malformed. Absent, they stay absent, because absent means "not recorded" and an empty list would mean "recorded, empty";
 - an `attention` entry without a text `id` and `kind` is dropped. One short only of its `detail` stays and says `no readable detail in the run file`, because
   the entry can be the only sign on the page that a person is wanted;
-- the merge fields, `base`, `prTarget`, `prUrl` and `reviewConfig` are resolved by `sanitizeMergeFields`.
+- the merge fields, `base`, `prTarget`, `prUrl`, `fixLoopLimit` and `reviewConfig` are resolved by `sanitizeMergeFields`; a run without a usable `fixLoopLimit`
+  reads as 2, the two loops every run had before the limit could be picked.
 
 The other fields pass through unchecked, because no page prints or walks them. So a damaged entry costs itself, and not the other runs on the page.
 
@@ -733,22 +739,32 @@ disconnected fails at once instead of waiting ten seconds — `serverSelectionTi
 once, fails on a Mongo-down boot and never retries; `MigrationService` builds every store's collections and indexes itself, on bootstrap and on each `connected`
 event. The connection is `lazyConnection`, so the app boots with Mongo down: `DbStateService` notices a failed first attempt and reopens every two seconds until it
 lands (the driver reconnects by itself once it has been up), and `GET /api/health` reports `db: 'connected' | 'unavailable'`.
+The tests connect with the same options plus one, `runtimeAdapters: { os }`, set in `test/helpers/env.ts`: jest refuses the dynamic `import('os')` the driver makes
+since 7.9, and `mongod` rejects the handshake sent without it. The server needs none of that, so the option stays out of `MONGO_CONNECT_OPTIONS`.
 
-**How long an operation may take.** `MONGO_CONNECT_OPTIONS` also sets `timeoutMS: 5000`, the limit for one whole operation with server selection and the driver's
-own retry inside it, so a Mongo that is connected but answers nothing costs a request five seconds and then the 503, not the 42 seconds measured without it (#879;
-`socketTimeoutMS` alone still took 33). A write that ran out of time may have landed, as after any lost connection. `MigrationService`'s long work carries
-`MIGRATION_TIMEOUT_MS` (60 s) instead: each `createCollection` and index build, the import transaction as a whole, and each bulk write of a tier-1 resend, which
-gets it through `resync(timeoutMS)`. Mongoose drops a `timeoutMS` handed to `createIndexes`, so that one rides on every index's own options. The transaction of
-`writeSkillOrder` keeps the five seconds, but the driver gives the abort that follows a timeout a fresh five, so its 503 can take about ten. Inside a
-transaction a `bulkWrite` or an `insertMany` throws `MongoInvalidArgumentError` before it is sent, because the driver copies the connection's limit into it and
-then refuses the pair, so a transaction here writes one document per call.
+**How long an operation may take.** The driver has no limit for a whole operation (its `timeoutMS` does nothing since 7.8), so `MONGO_CONNECT_OPTIONS` bounds
+each wait: `socketTimeoutMS: 3000` for an answer, then, for the one retry on a new connection, `waitQueueTimeoutMS: 2000` and `connectTimeoutMS: 2000`. A Mongo
+that is connected but answers nothing therefore costs a request five seconds and then the 503, not the 42 measured without them (#879); an operation that alone
+is slow, on a server that still accepts connections, costs six, because both attempts run in full. A write that ran out of time may have landed, as after any
+lost connection. `connectTimeoutMS` also bounds the driver's heartbeat, so a Mongo that stalls for longer than that is marked down sooner than with the default
+30 seconds, and comes back by itself.
+
+`MigrationService`'s long work gets `MIGRATION_TIMEOUT_MS` (60 s) instead, through `withOperationLimit`: each index build and each bulk write of a tier-1
+resend, which gets it through `resync(timeoutMS)`. Mongoose drops a limit handed to `createIndexes`, so that one rides on every index's own options.
+`createCollection` cannot carry one (the driver would send it to the server, which refuses it) and keeps the connection's; a pass that failed on it is retried.
+
+A transaction goes through `boundedTransaction` (`bounded-transaction.util.ts`), never `connection.transaction`: the driver repeats one whose operation timed
+out for up to 120 seconds. Its limit stops new attempts, 60 s for the import and `REQUEST_TRANSACTION_LIMIT_MS` (5 s) for `writeSkillOrder`; the attempt under
+way still ends by the connection's limits, so the reorder's 503 can take a few seconds more. A transaction here writes one document per call, so each write has
+a limit of its own.
 
 **503 and 409.** `DatabaseUnavailableError` is raised by every repository when the driver cannot reach the server, and also while a store's first-boot import has not
 settled; a store whose file was refused carries the import-refusal copy as its message, and one whose import failed while Mongo stayed up carries `database
 unavailable — the <store> import failed (<step>) and is retried on its own; the server log has the cause` — the step that failed, never the raw error or a path.
 A server state-change refusal (`NotWritablePrimary`, `PrimarySteppedDown`, `InterruptedAtShutdown`, `ShutdownInProgress` and their kin, by code) counts as
-unavailable too, never a 500, and so does an operation that ran out of time (`MongoOperationTimeoutError`, on its own or inside the `MongoBulkWriteError` a bulk
-write wraps it in). `DatabaseUnavailableFilter` (`APP_FILTER`, so every app that imports the module carries it) maps it to 503 `{ error: 'database
+unavailable too, never a 500, and so does an operation that ran out of time (`MongoNetworkTimeoutError` or
+`MongoWaitQueueTimeoutError`, on its own or inside the `MongoBulkWriteError` a bulk write wraps it in).
+`DatabaseUnavailableFilter` (`APP_FILTER`, so every app that imports the module carries it) maps it to 503 `{ error: 'database
 unavailable' }` — or the refusal copy — and `SettingsConflictError` to 409 `{ error: 'settings changed while saving —
 try again; nothing was written' }`. A route never catches either. A read that gates a write, a spawn or an outbound call fails closed with that 503; a read that only
 decorates a display degrades to the value a missing file gave (the runs route's sync display, the items list's sync and interval fields); `POST /api/agents/stop` and `jira-stop` work through an outage; the abort's and release's

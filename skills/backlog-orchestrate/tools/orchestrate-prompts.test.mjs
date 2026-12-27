@@ -929,6 +929,10 @@ test('the body keeps the rules whose stories moved to references/', () => {
     ['Nothing waits for it, stops it or records its pid', "the keepalive helper ends itself and is never taken for the item's session"],
     // questionMode decide: the one statement §3 gained; the rule itself (research, decide, the five stop reasons) lives in references/questions.md.
     ['park only for the five stop reasons', 'under decide the run decides what a follow-up commit can undo and parks only for the five stop reasons'],
+    // The fix-loop limit: three statements; the sentences that hold the first two are pinned word for word in their own case below.
+    ['add `--fix-loops <n>` to `init`', "the trigger's fix-loop limit reaches init, which records it"],
+    ['a run file without `fixLoopLimit` reads as `2`', 'a run started before the limit could be picked keeps its two loops'],
+    ['Never take it from the trigger', 'a resumed driver never saw the trigger, so the limit is read from the run file'],
     // The usage limit: two statements, the continuation and its story in references/usage-limit.md.
     [
       '**exit `12`** — the session hit the Claude usage limit',
@@ -1158,7 +1162,7 @@ const RARE_PATH_REFERENCES = [
   // `scope` or `merge` exiting 1 — without that last trigger a headless driver handed an error line instead of a verdict has no rule to follow.
   [
     'check-failures.md',
-    [/`verify` exits non-zero/, /review says `fix` with `fixLoops` already at `2`/, /"verdict":"incomplete"/, /"files":0/, /`scope` or `merge` exits `1`/]
+    [/`verify` exits non-zero/, /review says `fix` with `fixLoops` at or past the run's `fixLoopLimit`/, /"verdict":"incomplete"/, /"files":0/, /`scope` or `merge` exits `1`/]
   ]
 ];
 
@@ -1203,8 +1207,11 @@ test('the body no longer carries the rare-path prose, and the four references ho
     ],
     ['merge-failures.md', 'merge --no-edit <base>', 'the worktree-side resolve'],
     ['merge-failures.md', 'runner fix — the remainder of this run follows the repo copy', 'the runner-fix switch'],
-    ['check-failures.md', '2 fix loops, still:', 'the exhausted review loop'],
-    ['check-failures.md', '2 fix loops, verification still red', 'the exhausted verify loop'],
+    // The item's own count first: a refused fix session lands here on its first loop, and an item a person sent back is past the limit, so the limit alone
+    // would report loops nobody ran.
+    ['check-failures.md', '--detail "<n> fix loops (limit <limit>), still:', 'the exhausted review loop'],
+    ['check-failures.md', '--detail "<n> fix loops (limit <limit>), verification still red', 'the exhausted verify loop'],
+    ['check-failures.md', "`fixLoops` is at or past the run's `fixLoopLimit`", 'an item a person sent back past the limit is stopped too'],
     ['check-failures.md', 'could not run this command', 'a verify row that never executed']
   ]) {
     assert.ok(read(file).includes(needle), `references/${file} lost ${rule} (${needle})`);
@@ -1214,11 +1221,56 @@ test('the body no longer carries the rare-path prose, and the four references ho
   for (const [needle, rule] of [
     ['git -C "<base tree>" merge --no-ff --no-edit backlog/<id>', 'the literal merge — the classifier judges the call it sees'],
     ['git revert -m 1', 'undoing a completed merge is a revert'],
-    ['At most two fix loops per item', 'the fix-loop ceiling, counted in the run file'],
+    ['At most <limit> fix loops per item', 'the fix-loop ceiling, counted in the run file'],
+    ['from `status --json` whenever you have not seen that line', 'a driver resumed mid-item has not seen the limit either'],
     ['Never merge red', 'a red verification never merges'],
     ['Never restate an unanswered question in prose', 'a prose question ends the turn']
   ]) {
     assert.ok(body.includes(needle), `SKILL.md lost ${rule} (${needle})`);
+  }
+});
+
+// The limit is the run's own number, 1 to 6, so a literal two left anywhere the driver or a reviewer reads is a rule that contradicts the run file: a driver
+// that meets both follows whichever it read last. Flattened first, because prose wrapping splits `two fix\nloops` across lines.
+test('no text a run reads still says an item gets two fix loops', () => {
+  const root = path.join(REFERENCES, '..', '..', '..');
+  const files = [
+    SKILL_MD,
+    path.join(REFERENCES, 'check-failures.md'),
+    path.join(REFERENCES, 'merge-failures.md'),
+    path.join(root, 'agents', 'backlog-reviewer.md'),
+    path.join(root, 'agents', 'backlog-finding-checker.md'),
+    path.join(root, 'skills', 'backlog-review', 'references', 'procedure.md')
+  ];
+  const literalTwos = [
+    /two(?:-| )(?:fix )?loops?\b/i,
+    /both (?:its )?loops/i,
+    /\b2 fix loops/i,
+    /fixLoops`? (?:is )?already (?:at )?`?2/i,
+    /second loop on/i,
+    /two (?:review|verify) loops/i,
+    /one of two chances/i,
+    /parks a correct item after two/i,
+    /gets two before it parks/i
+  ];
+  for (const file of files) {
+    const text = fs.readFileSync(file, 'utf8').replace(/\s+/g, ' ');
+    for (const pattern of literalTwos) {
+      const hit = pattern.exec(text);
+      assert.equal(hit, null, `${path.relative(root, file)} still fixes the limit at two: "${hit && text.slice(Math.max(0, hit.index - 60), hit.index + 60)}"`);
+    }
+  }
+});
+
+// Two sentences a run cannot do without, word for word: a resumed driver never saw the trigger and an older run file has no field, so the default has to be
+// stated where the ceiling is; and `--fix-loops` reaches the run file only if the driver copies it from the trigger to `init`.
+test('the body states what an absent fixLoopLimit means and copies --fix-loops from the trigger to init', () => {
+  const body = fs.readFileSync(SKILL_MD, 'utf8').replace(/\s+/g, ' ');
+  for (const sentence of [
+    'a run file without `fixLoopLimit` reads as `2`',
+    'When the trigger carries `--fix-loops <n>`, add `--fix-loops <n>` to `init`'
+  ]) {
+    assert.ok(body.includes(sentence), `SKILL.md lost: ${sentence}`);
   }
 });
 
@@ -1989,7 +2041,11 @@ const NOTE_PLACEHOLDERS = new Map([
   ['<what the review tool refused, your words>', "the driver's summary of a review tool's exit-1 line"],
   // Not prose at all: the count of this item's reviews, which the driver reads off its own report names (SKILL.md §7) — an integer, so it cannot carry a
   // backtick or an apostrophe.
-  ['<k>', "the item's review count, an integer"]
+  ['<k>', "the item's review count, an integer"],
+  // The item's own `fixLoops`, a counter only `stage --fix-loop` writes: an integer too.
+  ['<n>', "the item's fix-loop count, an integer"],
+  // The run file's own `fixLoopLimit`, a whole number `init` checked against 1 to 6 before it wrote it: an integer for the same reason as the row above.
+  ['<limit>', "the run's fix-loop limit, an integer"]
 ]);
 
 // Values can wrap across lines in prose (`--detail\n"<what happened…>"`), so

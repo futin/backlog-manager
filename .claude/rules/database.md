@@ -13,7 +13,7 @@ paths: ["server/src/database/**", "server/src/settings/**"]
   consumes (the tracker and GitLab pollers' `intervals()`, `GET /api/jira/issue/:key`'s `session`, `GET /api/health`'s `db`) — catches it and answers the
   value a missing file gave (`15s`, `null`, `unavailable`), logging a non-outage failure once. A read that starts to gate moves to the throwing call. Why:
   [invariants.md](docs/subsystems/invariants.md#a-store-read-that-gates-a-write-a-spawn-or-an-outbound-call-fails-closed-and-one-that-only-decorates-a-display-degrades)
-- **Every Mongo operation ends within five seconds, and only `MigrationService`'s long work gets more.** `MONGO_CONNECT_OPTIONS` sets `timeoutMS: 5000`
-  for the whole operation, so a silent Mongo is a 503. `createCollection`, each index build, the import transaction and a tier-1 resend pass
-  `MIGRATION_TIMEOUT_MS` (60 s); Mongoose drops it from `createIndexes`' own options, so it rides on each index (`withIndexLimit`). Inside
-  `connection.transaction` write one document per call: the driver refuses `bulkWrite` and `insertMany` there.
+- **An operation on a silent Mongo ends in five seconds, and only `MigrationService`'s long work gets more.** `MONGO_CONNECT_OPTIONS` bounds each wait (socket,
+  pool, connect); the driver's `timeoutMS` does nothing. Index builds and tier-1 resends pass `MIGRATION_TIMEOUT_MS` through `withOperationLimit`; Mongoose drops
+  it from `createIndexes`' own options, so it rides on each index (`withIndexLimit`). A transaction goes through `boundedTransaction`, never
+  `connection.transaction`, which the driver repeats for 120 seconds, and writes one document per call.

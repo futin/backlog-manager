@@ -208,6 +208,39 @@ test('11. an unparseable settings.local.json still gets the deny map, with one s
   assert.equal(stderrLines(r).length, 1, r.stderr);
 });
 
+// These parse, so only the shape check stops them. An array is the quiet one: `enabledPlugins` set on it is dropped by `JSON.stringify`, and the session
+// would be handed a settings file of `[]` with the deny map lost.
+test('11b. a settings.local.json that parses but is not an object still gets the deny map, with one stderr line', (t) => {
+  for (const text of ['[]', 'null', '"all"']) {
+    const f = fixture(t);
+    writeLocal(f.project, text);
+    const r = runVerb(f);
+    assert.equal(r.status, 0, `${text}: ${r.stderr}`);
+    assert.deepEqual(
+      JSON.parse(fs.readFileSync(r.stdout.trim(), 'utf8')),
+      { enabledPlugins: { 'caveman@caveman': false, 'timify-jira@inline': false, 'timify-core@synced': false } },
+      text
+    );
+    const lines = stderrLines(r);
+    assert.equal(lines.length, 1, `${text}: ${r.stderr}`);
+    assert.match(lines[0], /settings\.local\.json is not a JSON object — writing the plugin list alone/, text);
+  }
+});
+
+test('11c. a settings.local.json that exists but cannot be read still gets the deny map, with one stderr line saying so', (t) => {
+  const f = fixture(t);
+  // A directory at the file's path fails the read with EISDIR for every user; a chmod would not stop a root one.
+  fs.mkdirSync(path.join(f.project, '.claude', 'settings.local.json'), { recursive: true });
+  const r = runVerb(f);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(fs.readFileSync(r.stdout.trim(), 'utf8')), {
+    enabledPlugins: { 'caveman@caveman': false, 'timify-jira@inline': false, 'timify-core@synced': false }
+  });
+  const lines = stderrLines(r);
+  assert.equal(lines.length, 1, r.stderr);
+  assert.match(lines[0], /settings\.local\.json could not be read \(EISDIR\) — writing the plugin list alone/);
+});
+
 test('12. a local enabledPlugins that is not an object is replaced by the deny map, its other keys kept, with one stderr line', (t) => {
   for (const enabledPlugins of [['caveman@caveman'], 'all', null]) {
     const f = fixture(t);

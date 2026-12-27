@@ -176,6 +176,8 @@ describe('prGroup', () => {
   it.each([
     ['failing draft', { draft: true, checks: 'failure' }, 'parked'],
     ['behind + failing', { mergeState: 'behind', checks: 'failure' }, 'needs-you'],
+    // A red PR still waits on a person, whether or not GitHub would let it through.
+    ['failing but overridable', { mergeState: 'unstable', checks: 'failure' }, 'needs-you'],
     ['behind + running', { mergeState: 'behind', checks: 'pending' }, 'update'],
     ['armed + behind', { mergeState: 'behind', autoMerge: { method: 'squash' } }, 'in-motion'],
     ['armed, checks success', { checks: 'success', autoMerge: { method: 'squash' } }, 'in-motion'],
@@ -283,6 +285,12 @@ describe('trackCounts', () => {
     expect(c.merge.go).toBe(1);
     // Every Base here reads `up to date`, an `ok` tone: counted as nothing, never as go.
     expect(c.base).toEqual({ bad: 0, warn: 0, go: 0 });
+  });
+
+  it("counts a red PR GitHub would merge in Merge's warn, and one GitHub blocks nowhere", () => {
+    const merge = (mergeState: PullRequestRow['mergeState']) => trackCounts([{ pr: row({ checks: 'failure', mergeState }), repo: r }]).merge;
+    expect(merge('unstable')).toEqual({ bad: 0, warn: 1, go: 0 });
+    expect(merge('blocked')).toEqual({ bad: 0, warn: 0, go: 0 });
   });
 
   it('a behind PR counts Base warn 1 (cells are read without the update mark)', () => {

@@ -3330,7 +3330,7 @@ describe('a damaged run file, read through the server', () => {
   };
   const EVERY_RUN_FIELD: Record<Exclude<keyof OrchestratorRun, 'runId' | 'project' | 'status' | 'updatedAt' | 'queue'>, true> = {
     startedAt: true, unpausedAt: true, maxItems: true, base: true, baseTree: true, mergeMode: true, mergeModeEffective: true, mergeModeNote: true,
-    prTarget: true, prUrl: true, questionMode: true, driver: true, reviewConfig: true, attention: true
+    prTarget: true, prUrl: true, questionMode: true, fixLoopLimit: true, driver: true, reviewConfig: true, attention: true
   };
   const allSetTo = (fields: object, value: unknown): Record<string, unknown> => Object.fromEntries(Object.keys(fields).map((key) => [key, value]));
   // `{ toString: 1 }` is the hard one: React refuses it as a child like any object, and `Date.parse`, a template literal or `join` throws on it as well.

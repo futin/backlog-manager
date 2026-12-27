@@ -411,19 +411,27 @@ describe('createCoalescedPoll', () => {
     });
 
     // The first run is given up on at its deadline, yet its promise is still out; answering later, it must not end the flight that has since replaced it.
-    it('ignores a task that settles after its deadline: the newer flight stays the only one', async () => {
+    it.each<[string, (t: Task) => void]>([
+      ['resolves', (t) => t.resolve(0, 'late')],
+      ['rejects', (t) => t.reject(0)]
+    ])('ignores a task that %s after its deadline: the newer flight stays the only one until it settles', async (_how, settleLate) => {
       const t = controlledTask();
       const poll = createCoalescedPoll(t.fn, { timeoutMs: 5_000 });
       poll.start();
-      void poll.trigger();
+      // The caller holds the task's own promise, so the late rejection is the caller's to catch.
+      void poll.trigger().catch(() => {});
       await jest.advanceTimersByTimeAsync(5_000);
       void poll.trigger();
       expect(t.calls).toBe(2);
 
-      t.resolve(0, 'late');
+      settleLate(t);
       await settle();
       void poll.trigger();
       expect(t.calls).toBe(2);
+      // Queued behind the second flight, not dropped: it starts the moment that one settles.
+      t.resolve(1, 'b');
+      await settle();
+      expect(t.calls).toBe(3);
     });
 
     it('clears the deadline when the task settles first: its signal never aborts and only the re-arm timer is left', async () => {

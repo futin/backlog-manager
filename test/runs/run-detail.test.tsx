@@ -797,6 +797,18 @@ describe('RunDetail', () => {
     expect(screen.getByTestId('run-detail-time').parentElement).toHaveTextContent('wall');
   });
 
+  it("reads an item's fix loops against the run's own limit, and leaves the header chip the run's total", () => {
+    mockFetchArchivedRun.mockImplementation(() => new Promise(() => {}));
+    const summary = primarySummary();
+    summary.fixLoopLimit = 4;
+    summary.queue[0].fixLoops = 2;
+
+    render(<RunDetail summary={summary} live={null} {...CONTROL_PROPS} />);
+
+    expect(screen.getByTestId('run-track-a-1-loops').textContent).toBe('2 of 4');
+    expect(screen.getByTestId('run-detail-chip-fixloops')).toHaveTextContent('2 fix loops');
+  });
+
   it('fix loops show as a badge, not a line', () => {
     mockFetchArchivedRun.mockImplementation(() => new Promise(() => {}));
 

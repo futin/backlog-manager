@@ -28,8 +28,13 @@ import { Glyph } from '../ui/Glyphs';
  * see.
  */
 
-/** Whether a dashboard row's checkout is one of the candidates: the main checkout itself or one of its `.worktrees/` trees (how a Jira worktree is laid out). */
-function inCandidate(path: string | undefined, repos: readonly string[]): boolean {
+/**
+ * Whether a session sits in one of the candidates. `folders` is the server's answer (`JiraSessionsPayload`): every folder the session's path counts for, from
+ * the same function dispatch's `branchBusy` tests, because telling a worktree's repo takes a `.git` file the browser cannot read. Only a payload without the
+ * field, from an older server, falls back to the path prefix, which finds the `.worktrees/` trees a Jira worktree is laid out in and no other.
+ */
+function inCandidate(folders: readonly string[] | undefined, path: string | undefined, repos: readonly string[]): boolean {
+  if (folders !== undefined) return folders.some((f) => repos.includes(f));
   return path !== undefined && repos.some((r) => path === r || path.startsWith(`${r}/`));
 }
 
@@ -72,12 +77,16 @@ export function reviewGate(
     const onKeyRun = l.key === issue.key && l.how === 'run';
     if (located) {
       if (onKeyRun && l.action === 'review') return ticket(l.name);
-      if (row.gitBranch === mr.sourceBranch && inCandidate(row.projectPath, repos)) branch ??= { name: l.name, where: mr.sourceBranch, kind: 'branch' };
+      if (row.gitBranch === mr.sourceBranch && inCandidate(l.folders?.row, row.projectPath, repos))
+        branch ??= { name: l.name, where: mr.sourceBranch, kind: 'branch' };
     } else if (onKeyRun) return ticket(l.name);
     else if (
-      (l.branch === mr.sourceBranch && repos.includes(l.repo)) ||
+      (l.branch === mr.sourceBranch && (l.folders ? inCandidate(l.folders.repo, l.repo, repos) : repos.includes(l.repo))) ||
       // An unlocated link's ACTIVE row on the branch still blocks (unknown location blocks), as the server's `branchBusy` does for it.
-      (row !== null && (row.status === 'working' || row.status === 'question') && row.gitBranch === mr.sourceBranch && inCandidate(row.projectPath, repos))
+      (row !== null &&
+        (row.status === 'working' || row.status === 'question') &&
+        row.gitBranch === mr.sourceBranch &&
+        inCandidate(l.folders?.row, row.projectPath, repos))
     )
       branch ??= { name: l.name, where: mr.sourceBranch, kind: 'branch' };
   }
