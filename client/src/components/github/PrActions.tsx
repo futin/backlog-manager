@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 
 import { Chip } from '../ui/Chip';
 import { Glyph, type GlyphName } from '../ui/Glyphs';
@@ -68,7 +68,8 @@ const isMergeRow = (row: MergeMenuRow): boolean => row.id === 'merge' || row.id.
  * **A red PR GitHub would still merge can be merged from the menu, and only from there** (`canOverrideChecks`). The half stays `Blocked`; the merge rows come
  * back live as `… anyway`, each with a red tile and a line that says what fails. Opening the menu and picking the row are the two deliberate steps, so there is
  * no Confirm, and that is why the menu never opens ON such a row: Enter twice on the chevron would then merge a red PR. Where the override rows are the only
- * live ones, focus takes the first blocked row, which can hold it and does nothing — `Confirm`'s rule, the safe answer holds the focus.
+ * live ones, focus takes the first blocked row, which can hold it and does nothing — `Confirm`'s rule, the safe answer holds the focus. A poll that turns
+ * the rows into overrides under an open menu closes it, for the same reason.
  *
  * **Merge merges.** The main half and a method row call `onMerge` with a method — the main half with the repo's default, a row with its own — and the page
  * runs the merge at once (spec §4.3) — no Confirm: the method is the question, and the split or the row already named it. Auto-merge and Update do not ask: arming is undone by the same action, and an
@@ -140,6 +141,16 @@ export function PrActions({
   useEffect(() => {
     if (off) setOpen(false);
   }, [off]);
+
+  /* A poll turned the merge rows into overrides while the menu was open. The focus below is chosen once, on open, so it may rest on a row that just became
+     `… anyway`, and the next Enter would merge a red PR. Close instead: opening the menu again is the first of the two deliberate steps. The chevron takes the
+     focus back while the panel is still mounted, as Escape does. A layout effect, so no key press can land between the new rows and the close. */
+  const overriding = rows.some((row) => row.override);
+  useLayoutEffect(() => {
+    if (!overriding) return;
+    if (menuRef.current?.contains(document.activeElement)) moreRef.current?.focus();
+    setOpen(false);
+  }, [overriding]);
 
   /* The first enabled row takes focus when the menu opens, so a keyboard reader lands inside it and Escape (Popover's) can hand focus back to the chevron. An
      override row is passed over, and with nothing else live the first blocked row takes it instead: a second Enter must never merge a red PR (see the header). */

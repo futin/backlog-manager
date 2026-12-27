@@ -515,6 +515,27 @@ describe('PrActions — merging a red PR anyway', () => {
     await user.click(squash);
     expect(merges).toEqual([]);
   });
+
+  // The menu's focus is chosen when it opens, so a poll that arms the focused row would leave the next Enter one press away from merging a red PR.
+  it.each<[string, Partial<PullRequestRow>]>([
+    ['the live merge row of a PR whose checks still run', { checks: 'pending', canUpdateBranch: false }],
+    ['the blocked merge row of a red PR GitHub has not judged yet', { ...red, mergeState: 'unknown', canUpdateBranch: false }]
+  ])('closes an open menu when a poll turns its rows into overrides, with the focus on %s', async (_, before) => {
+    const user = userEvent.setup();
+    const { rerender } = render(<Harness rows={[x5(before)]} />);
+    more('futin/x#5').focus();
+    await user.keyboard('{Enter}');
+    expect(rowOf('futin/x#5', 'Squash and merge')).toHaveFocus();
+    rerender(<Harness rows={[x5({ ...red, canUpdateBranch: false })]} />);
+    expect(screen.queryByRole('dialog', { name: 'Merge menu' })).toBeNull();
+    expect(more('futin/x#5')).toHaveFocus();
+    // The Enter already on its way only opens the menu again, on the safe row, and one more does nothing.
+    await user.keyboard('{Enter}');
+    expect(rowOf('futin/x#5', 'Enable auto-merge')).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(merges).toEqual([]);
+    expect(posts).toEqual([]);
+  });
 });
 
 describe('PrActions — auto-merge and Update branch', () => {

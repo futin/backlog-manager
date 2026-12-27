@@ -66,6 +66,7 @@ row carries `false`.
 **Focus.** Opening the menu focuses the first enabled row today. An override row must not take that focus, or Enter twice on the chevron would merge a red PR.
 Focus goes to the first enabled row that is not an override; with none, to the first blocked row, which is focusable and does nothing. This is `Confirm`'s rule:
 the safe answer holds the focus. On a PR like #490 that is `Enable auto-merge`, below the override row, and Shift+Tab reaches `Merge anyway`.
+A poll can turn the rows into overrides while the menu is open, under a focus chosen before. The menu closes then, and the chevron takes the focus back.
 
 **After the press.** The ordinary merge path: head SHA sent, `merging…`, merged in place, receipt. If GitHub refuses (a rule added since the read, a moved
 head), its sentence is the row's outcome line, as for any merge.

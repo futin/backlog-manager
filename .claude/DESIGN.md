@@ -1230,8 +1230,8 @@ The last row follows the dispatch controls' hidden-versus-disabled rule: an envi
 unreachable, no `CLAUDE_BIN`, remote answers off, or no registered project mapping the repo (`resolveGateFor`) — leaves it out of the menu entirely, and every
 per-PR reason (`resolveBlock`) keeps it, disabled and saying why. The chevron stays enabled while any row is allowed, so a blocked PR can still be updated or
 armed. A blocked row is `aria-disabled` and states its reason in the place of its line; the menu's focus lands on the first row that is neither blocked nor an
-override, or, with none, on the first blocked row, which can hold focus and does nothing: a second Enter on the chevron must never merge a red PR. A PR that
-cannot
+override, or, with none, on the first blocked row, which can hold focus and does nothing: a second Enter on the chevron must never merge a red PR. A poll that
+turns the rows into overrides under an open menu closes it, and the chevron takes the focus back. A PR that cannot
 merge shows the **dashed main half** — dashed on its own, `PrActions` passing the `outline` skin only when the half is not blocked, because the later,
 equal-weight `.ui-split-outline` repainted the border solid and the word ink (ui-verify D4) — word `Blocked`, `aria-disabled` and still focusable, the reason
 reaching a screen reader through a visually hidden `aria-describedby` sibling and showing as its `title`. An armed PR on a sync-off repo is the one half whose
