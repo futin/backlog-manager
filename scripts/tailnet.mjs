@@ -250,7 +250,9 @@ async function status(port, cli, dryRun) {
 
 const COMMANDS = { up, down, status };
 
-export async function main(argv) {
+// `find` is a parameter only so the suite can hand in a fake CLI: the real `up`, `down` and `status` paths reconfigure this machine's tailnet, so without it
+// no test could run them at all.
+export async function main(argv, { find = findCli } = {}) {
   // A bare `--` is dropped, not treated as the command: `pnpm run tailnet --
   // --dry-run` is how pnpm forwards flags, and the separator arrives here as
   // its own argv entry.
@@ -274,7 +276,7 @@ export async function main(argv) {
   // Resolved after the port so that --dry-run works on a machine without
   // Tailscale at all: the command it would run is a fact about this repo's
   // configuration, not about what happens to be installed.
-  const cli = findCli();
+  const cli = find();
   if (!cli && !dryRun) {
     process.stderr.write(`tailscale CLI not found. Looked in:\n${CLI_CANDIDATES.map((p) => `  ${p}`).join('\n')}\n`);
     return 2;
