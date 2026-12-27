@@ -33,10 +33,13 @@ test case names a value, that value is the requirement. The implementer writes t
 - Fix loops: a whole number 1 to 6. The run's `fixLoopLimit`, or 2 when the run has none.
 - pnpm only. Comments explain why, at the surrounding density. New prose wraps at 160 columns. Code and lasting docs cite `docs/subsystems/`, never
   `docs/superpowers/`.
+- **Rule files:** an anchor in `invariants.md` has exactly one rule-file home, and a bullet without a link is at most 80 words. Only one new linked section is
+  written here, in Task 7, and its home is `dispatch-watchdog.md`. Every other rule-file change extends an existing bullet or adds an unlinked one. Each task
+  that touches `.claude/rules/`, `CLAUDE.md` or `invariants.md` runs `pnpm exec jest test/guards/claude-rules.test.ts`.
 - Before editing a file by any route that does not `Read` it, read its rule file: `skills.md`, `orchestrator.md`, `dispatch-watchdog.md`, `tracker.md`,
   `board.md`, `tests.md`.
 - Never run the whole `pnpm test`. Run the suites each task names, plus every hit of `grep -rl <symbol> test/` for a shared symbol whose callers changed.
-- Commit messages end with the trailer `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`.
+- Commit messages end with the implementing session's own attribution trailer.
 
 ## Decisions the spec leaves open
 
@@ -100,23 +103,25 @@ If this run may not start sessions, hand the user the exact request and carry on
 
 - [ ] **Step 1: Write the failing tests**
   - `init` writes `cutCommit: null` on every item, and the key set still equals the fixture's.
-  - `worktree <id>` with verdict `new`, on a repository whose base has moved between `init` and this call: `cutCommit` is the base's sha **at the call**, 40
-    characters.
-  - A `reattach`: an earlier value stays; a null one stays null. A reattached branch's own tip is never recorded.
+  - `worktree <id>` that prints `created: 'new'`, on a repository whose base has moved between `init` and this call: `cutCommit` is the base's sha **at the
+    call**, 40 characters.
+  - One that prints `created: 'reattached'`: an earlier value stays; a null one stays null. A reattached branch's own tip is never recorded.
   - A `git rev-parse` that fails after the add: the worktree is kept, `cutCommit` stays null, one line on stderr, exit `0`. The field only helps later, so it
     never fails an item.
 - [ ] **Step 2: Run** `node scripts/test-tmpdir.mjs skills/backlog-orchestrate/tools/orchestrate.test.mjs` — Expected: FAIL on the new cases.
 - [ ] **Step 3: Implement.** Read the sha inside the new worktree. Write it under the same lock and through the same writer as every other run-file change. The
   printed line (`{worktree, branch, created}`) stays as it is.
 - [ ] **Step 4: Run** Step 2's command, `node --test skills/backlog-orchestrate/tools/orchestrate-tracker.test.mjs skills/backlog-retro/tools/*.test.mjs`,
-  `pnpm exec jest $(grep -rl "orchestrator-run.json" test)` and `pnpm run typecheck` — Expected: PASS. The field must not appear in a claim
-  (`orchestrate-claim.test.mjs`).
+  `pnpm exec jest test/guards/claude-rules.test.ts $(grep -rl "orchestrator-run.json" test)` and `pnpm run typecheck` — Expected: PASS. The field must not
+  appear in a claim (`orchestrate-claim.test.mjs`).
 - [ ] **Step 5: Commit** — `feat(orchestrate): record the commit an item was cut from`
 
 ### Task 3: `carry.mjs` finds an item's own change and brings it over
 
 **Files:**
 - Create: `skills/backlog-execute/tools/carry.mjs`, `skills/backlog-execute/tools/carry.test.mjs`
+- Modify: `scripts/run-as-main.test.mjs` (its row, and the list of scripts that use `isMain`), `skills/backlog/tools/backlog.test.mjs` (`CLI_SOURCES` and
+  `ENTRY_SHAPES`)
 
 **Interfaces:**
 - Consumes: `cutCommit` (Task 2); run files under `$BM_ORCH_HOME`, else `~/.backlog-manager/orchestrator/`: `<encodeURIComponent(project)>/run.json` and
@@ -167,10 +172,11 @@ reads `Item:`, an optional `#`, the id, then the end of the line or any characte
 | 4 | No commit, 3 modified files, 1 deleted and 1 untracked | `ready`, 0 commits, 5 dirty paths |
 | 5 | Already merged into the run branch; the run's pull request head contains it | `ready`, its 2 commits, `cutSource: named`, `inRunPull` set |
 | 6 | Same as 5, with `cutCommit` recorded | the same 2 commits, `cutSource: recorded` |
+| 6b | Merged into a run branch that still exists and never became a pull request | `ready`, its 2 commits, `cutSource: named`, `inRunPull: null` |
 | 7 | Run branch gone, pull request head still there | as 1 |
 | 8 | Run branch gone, no pull request, no `cutCommit` | `unknown-cut` |
 | 9 | Run branch name used again by a later run, no pull request | `unknown-cut`; `why` names both runs |
-| 10 | A commit inside the range names another item, once in each spelling: `Item: 290`, `Item: #290`, `Item: #290, fix loop 2`, `Item: 290 (fix loop 2)`, `Item: #290 (review fix loop 1)`, `Item: task-12` | `wrong-cut`, `foreign` lists that id |
+| 10 | A commit inside the range names another item, once in each spelling: `Item: 290`, `Item: #290`, `Item: #290, fix loop 2`, `Item: 290 (fix loop 2)`, `Item: #290 (fix loop 2)`, `Item: #290 (review fix loop 1)`, `Item: task-12` | `wrong-cut`, `foreign` is `['290']`, or `['task-12']` for the last |
 | 11 | Item `29` parked, commits naming `290` present | `290` is foreign, never the item's own |
 | 12 | Work squash-merged into `origin/<base>` | `on-base` |
 | 13 | Merged into local `<base>`, never pushed | `on-local-base` |
@@ -188,14 +194,14 @@ reads `Item:`, an optional `#`, the id, then the end of the line or any characte
     `on-local-base` each exit `5` and leave `<tree>` clean.
   - After every case, byte for byte the same as before: the parked worktree's `git status --porcelain`, its index file, its branch tip, and local `<base>`.
   - An ignored file in the parked worktree (`node_modules`, `.env`) is never carried and never listed.
-  - `--from` a branch that does not exist, an id that is not one, `--into` a tree that is dirty: exit `2` or `5`, nothing changed.
+  - An id that is not one → exit `2`. `--from` a branch that does not exist, `--into` a tree that is dirty → exit `5`. Nothing changed in any of them.
 - [ ] **Step 2: Run** `node scripts/test-tmpdir.mjs skills/backlog-execute/tools/carry.test.mjs` — Expected: FAIL, no such tool.
 - [ ] **Step 3: Implement.** Judge conflicts and `on-base` without a working tree (`git merge-tree --write-tree` with the cut as merge base). Bound each git
   call; a fetch turns terminal prompts off, as the runner's own fetches do. `git` is called with argument arrays, never a shell string. Copy the orchestrator's
   home and project-directory rules by hand and pin them in a twin case.
-- [ ] **Step 4: Run** Step 2's command — Expected: PASS. Then read-only on real parked work, from each main checkout: audit-manager 290 → 6 commits, 300 → 3,
-  301 → 2; backlog-manager 863 → 0 commits and 5 dirty paths, 877 → 2 commits, `named`. Some of these are on their target by now, so the verdict may be
-  `on-base`; the counts are what must match.
+- [ ] **Step 4: Run** Step 2's command and `node scripts/test-tmpdir.mjs scripts/run-as-main.test.mjs skills/backlog/tools/backlog.test.mjs` — Expected: PASS.
+  Then read-only on real parked work, from each main checkout: audit-manager 290 → 6 commits, 300 → 3, 301 → 2; backlog-manager 863 → 0 commits and 5 dirty
+  paths, 877 → 2 commits, `named`. Some of these are on their target by now, so the verdict may be `on-base`; the counts are what must match.
 - [ ] **Step 5: Commit** — `feat(execute): find a parked item's own change and carry it over`
 
 ### Task 4: `backlog-execute` learns the three flags
@@ -218,6 +224,9 @@ reads `Item:`, an optional `#`, the id, then the end of the line or any characte
     `[orchestrator-run` marker all three are ignored, like every finish flag.
   - Without the flags, nothing changes: "at most two" still governs §7, red still stops at once, `execute/<id>` already there still means stop.
   - `--continue-from` is one of `backlog/<id>` and `execute/<id>`, with this item's own id. Anything else → stop.
+  - One needle for each bullet of Step 3 below, taken from its operative words. Among them: the first press ends in one commit; a second press never cuts or
+    squashes; `--fix-rounds` is one shared count from zero; with `--open-with-findings` and no round left, green checks open the pull request with
+    `## Open findings` and red checks open nothing; `Continued from <branch> at <sha>`.
 - [ ] **Step 2: Run** `node scripts/test-tmpdir.mjs skills/backlog/tools/backlog.test.mjs` — Expected: FAIL on the new guards.
 - [ ] **Step 3: Write the prose.** What it must say:
   - **From `backlog/<id>`:** fetch; cut `.worktrees/execute-<id>` on `execute/<id>` from `origin/<base>`, and use that commit, not local `<base>`, wherever §3,
@@ -246,6 +255,7 @@ reads `Item:`, an optional `#`, the id, then the end of the line or any characte
 
 **Files:**
 - Create: `skills/backlog-resolve/tools/resolve-lib.mjs`, `resolve.mjs`, `resolve.test.mjs`
+- Modify: `scripts/run-as-main.test.mjs` and `skills/backlog/tools/backlog.test.mjs`, as in Task 3, for `resolve.mjs`
 
 **Interfaces:**
 - Consumes: `carry.mjs source` and `inspect`, `backlog.mjs show <id> --json`, both run as child processes.
@@ -262,7 +272,8 @@ reads `Item:`, an optional `#`, the id, then the end of the line or any characte
 - **Progress file:** `{ project, runId, sessionId, startedAt, updatedAt, questions, items: [{ id, state, note, pr, loop, loops, at }] }`. States exactly
   `checking`, `asks`, `working`, `pr-open`, `closed`, `held`, `left`.
 
-**Rules it holds** (the server keeps a copy of the first three, pinned in Task 7):
+**Rules it holds.** The server keeps a copy of the first three, of `limit`, of `verificationRed`, and of whether saved blocking refusals exist and where; Task 7
+pins them all:
 - An item belongs to the **newest** run it is parked in, and to none when a later run finished it (`merged` or `branched`). `start` lists only the items for
   which that is `<runId>`, in queue order.
 - Its reason, kind, loops, branch and logs come from the newest run that recorded a branch for it, else from `<runId>`.
@@ -270,42 +281,46 @@ reads `Item:`, an optional `#`, the id, then the end of the line or any characte
   says `KEPT by abort`, with `cmdAbort`'s wording pinned by a test that reads `orchestrate.mjs`.
 - `target` is the run's `prTarget`, else its `base`. `limit` is its `fixLoopLimit`, else 2.
 - `verificationRed`: for each distinct `cmd` in the item's `verification`, its last row decides; one red is red.
-- `refusals`: the `blocking` entries of `<id>.refused.json` and `<id>-fix-<n>.refused.json` under the source run's logs (`logs/`, or `runs/<runId>/logs/` once
-  archived), newest file last.
+- `refusals`: the `blocking` entries of `<id>.refused.json` and `<id>-fix-<n>.refused.json` under the source run's logs, newest file last. The directory follows
+  the run file's own name, not the run id: `run.json` → `logs/`, `runs/<stem>.json` → `runs/<stem>/logs/`, and a stem can end in `-2`.
 - Lock: `pr-resolve`'s rules, copied by hand: `wx` create, a 3 hour limit measured from the last write, `--reclaim` honoured only for the named session, release
   only by its owner. Every `ask` and `set` renews it, and refuses with exit `3` when another session holds it.
 
 - [ ] **Step 1: Write the failing tests**
-  - `start`: a run not on disk, a live or paused run, a malformed run id, no item left → exit `3` or `2` with its `why`, and no file and no lock left behind.
+  - `start`: a malformed run id → exit `2`; a run not on disk, a live or paused run, a file-backed project, no item left → exit `3`, each with its own `why`. No
+    file and no lock is left behind.
+  - `start` on a run that already has a finished progress file → the file starts over: no old state, note or link survives.
   - Item 863 parked in runs A (with branch, reason "real") and B (newer, no branch, reason "leftover worktree"): `start --run A` does not list it;
     `start --run B` does, and `check` gives A's reason and branch.
   - An item parked in run A and `branched` in the newer run C is in neither list. One that C only had as `queued`, `skipped` or `ungroomed` is still A's.
   - Attention for one item, in order: `fix-exhausted` "one", `fix-exhausted` "two", `parked` abort text → reason "two". Only an abort entry → reason null.
   - A file without `fixLoopLimit` → `limit: 2`; with `4` → `4`. `prTarget: 'develop'` and `base: 'backlog/run-…'` → `target: 'develop'`.
+  - `refusals`: found for a current run, for an archived one, and for one archived as `<runId>-2.json`, whose logs differ from those of `<runId>.json`; a run
+    without saved logs → an empty list.
   - `verificationRed`: rows `a red, b ok, a ok, b ok` → false; `a red, b ok, a red, b ok` → true; no rows → false.
   - Second `start` while the lock is held → exit `3`, the first session's file unchanged. The same with `--reclaim <that id>` → taken. With another id → exit
     `3`. A lock 3 h 1 min old → taken; one renewed by `set` after 2 h 59 min → held.
   - `set` with an unknown state, an id not in the file, `--loop 0`, `--loop 5 --loops 4`, or a `--pr` that is not `https://github.com/<owner>/<repo>/pull/<n>` →
     exit `2`, file unchanged.
   - `set --state working` clears `note`; `--state left` without `--note` → exit `2`: a left item always says why.
-  - `finish` twice, and `finish` by a session that is not the owner → the second changes nothing.
+  - `finish` twice → exit `0`, and the second changes nothing. `ask`, `set` and `finish` by a session that does not hold the lock → exit `3`, file unchanged.
   - A crash between writes never leaves a half file (temp file and rename, in the same directory).
   - `check` when `backlog.mjs show` fails for one of two items → that item's `issue: 'unknown'`, the other complete.
 - [ ] **Step 2: Run** `node scripts/test-tmpdir.mjs skills/backlog-resolve/tools/resolve.test.mjs` — Expected: FAIL.
 - [ ] **Step 3: Implement.** `project` is the main checkout's path, as `orchestrate.mjs` resolves it, also from inside a worktree. `CLAUDE_CODE_SESSION_ID` is
   the session id, null when unset.
-- [ ] **Step 4: Run** Step 2's command — Expected: PASS. Then `check` read-only against `run-20261223-134153` in audit-manager's main checkout, with
-  `$BM_RESOLVE_PARKED_HOME` in the scratchpad: four items, and 290's `verificationRed` true.
+- [ ] **Step 4: Run** Step 2's command and `node scripts/test-tmpdir.mjs scripts/run-as-main.test.mjs skills/backlog/tools/backlog.test.mjs` — Expected: PASS.
+  Then `check` read-only against `run-20261223-134153` in audit-manager's main checkout, with `$BM_RESOLVE_PARKED_HOME` in the scratchpad: four items, and 290's
+  `verificationRed` true.
 - [ ] **Step 5: Commit** — `feat(resolve): read a run's parked items and record progress on them`
 
 ### Task 6: The skill itself
 
 **Files:**
 - Create: `skills/backlog-resolve/SKILL.md`, `skills/backlog-resolve/references/finish-item.md` (the subagent's brief)
-- Modify: `test/guards/skills-plugin-root.test.ts` (skill list, launcher count if it changes), `test/guards/skill-plugin-root.test.ts`,
-  `scripts/run-as-main.test.mjs`, `skills/backlog/tools/backlog.test.mjs` (`CLI_SOURCES`)
+- Modify: `test/guards/skills-plugin-root.test.ts` (skill list, launcher count if it changes), `test/guards/skill-plugin-root.test.ts`
 - Modify: `README.md`, `CLAUDE.md` (lines 3 and 47: eleven skills, nine backlog skills), `docs/overview.md` (lines 3, 24 and 124, and the skill lists),
-  `docs/subsystems/skills.md` (counts, a new section, the CLI table), `.claude/rules/skills.md` (the state-directories entry), `.claude/rules/orchestrator.md`
+  `docs/subsystems/skills.md` (counts, a new section, the CLI table), `.claude/rules/skills.md` (the state-directories entry)
 - Create: `skills/backlog-resolve/tools/resolve-prompts.test.mjs`
 
 **Interfaces:**
@@ -313,8 +328,8 @@ reads `Item:`, an optional `#`, the id, then the end of the line or any characte
 - Produces: the trigger `/backlog-manager:backlog-resolve --run <runId> [--reclaim <sessionId>]`, which Task 7 composes.
 
 - [ ] **Step 1: Write the prose guards.** On whitespace-flattened text, `SKILL.md` and `finish-item.md` together must hold:
-  - One needle for each of the fifteen rows of the spec's check table: what is found, what happens, whether it asks. The spec's table is the source; the skill's
-    own table has the same rows in the same order.
+  - One needle for each of the seventeen rows of the spec's check table: what is found, what happens, whether it asks. The spec's table is the source; the
+    skill's own table has the same rows in the same order.
   - `No item is changed before every question is answered or given up on.`
   - A question is shared only between items in the same row with the same offers; at most four per call; item questions in queue order, clean-up last; several
     calls follow each other before any work starts.
@@ -366,7 +381,7 @@ reads `Item:`, an optional `#`, the id, then the end of the line or any characte
 - Modify: `server/src/agents/agents.module.ts`, `server/src/tracker/poller.service.ts` (two small public reads), `shared/types.ts`
 - Create: `test/agents/agents-resolve-parked.test.ts`, `test/guards/resolve-parked-twin.test.ts`
 - Modify: `test/agents/agents-origin-guard.test.ts`, `test/server/outage.test.ts`, `test/agents/spawn-outcome.test.ts` (sixth launch),
-  `test/guards/wire-types.test.ts`
+  `test/guards/wire-types.test.ts`, `test/guards/env-isolation.test.ts` (`BM_RESOLVE_PARKED_HOME` joins `READ_ONLY`)
 - Modify: `docs/subsystems/api.md`, `docs/subsystems/invariants.md` (new section "Resolving parked items: the session decides, the server only starts it and
   reads"), `.claude/rules/dispatch-watchdog.md`, `.claude/rules/tracker.md`
 
@@ -381,7 +396,7 @@ reads `Item:`, an optional `#`, the id, then the end of the line or any characte
 - Produces, on `TrackerPollerService`: `openPull(repo: string, issue: number): number | null` (null also before the first sync) and
   `syncedAt(repo: string): number | null`.
 
-**The order of refusals** (body `{ error }`):
+**The order of refusals** (body `{ error }`). A store that cannot answer is a 503 `database unavailable` at the point it is asked, never one of these sentences:
 
 | Case | Status | Text |
 | --- | --- | --- |
@@ -395,7 +410,7 @@ reads `Item:`, an optional `#`, the id, then the end of the line or any characte
 | No item counts any more | 409 | `no parked item is left in this run` |
 | A resolve session is live in the project | 409 | `parked items of this project are already being resolved` |
 
-- [ ] **Step 1: Write the failing tests**
+- [ ] **Step 1: Write the failing tests.** Every jest suite that reaches this code points `BM_RESOLVE_PARKED_HOME` at its own temp directory.
   - Every row of the table, each with the ones before it satisfied; none of them spawns.
   - Success: prompt exactly `/backlog-manager:backlog-resolve --run run-20261223-134153`, name `resolve parked run-20261223-134153`, permission mode `auto`,
     `remoteControl: true`, the project's own path; 201 with the session id. Two runs in two projects, so a swapped project or run fails.
@@ -426,9 +441,11 @@ reads `Item:`, an optional `#`, the id, then the end of the line or any characte
     | checks red | `will re-run the tests` |
     | anything else | `will look into it` |
 
+    With a run limit of 4, an item at 2 loops with red checks reads `will re-run the tests`, and one at 4 reads `will ask: more fix loops?`.
+
   - Twin suite, by running the tool: home, project directory, file and lock names, the run-id rule, the state list, the lock's time limit, abort's marker text;
-    and one shared set of run files on which the tool and the server pick the same newest run, source run, reason and red checks for at least four items, one of
-    them parked in three runs.
+    and one shared set of run files on which the tool and the server pick the same newest run, source run, reason, limit, red checks and saved refusals for at
+    least four items: one parked in three runs, one whose source run is archived as `<runId>-2.json`, and one in a run with limit 4.
 - [ ] **Step 2: Run**
   `pnpm exec jest test/agents/agents-resolve-parked.test.ts test/guards/resolve-parked-twin.test.ts test/agents/spawn-outcome.test.ts test/agents/agents-origin-guard.test.ts`
   — Expected: FAIL.
@@ -436,10 +453,11 @@ reads `Item:`, an optional `#`, the id, then the end of the line or any characte
   reservation on an unknown outcome; delete an entry only while it is still the map's. The reservation is keyed by project path. Liveness is `isLive`'s ladder,
   except that no file ends it early: `finish` removes the lock, and a removed lock plus a file from that session is the end. Share what can be shared with
   `pr-resolve` only if that stays smaller than two copies. The progress file and the refusal files are read with a size cap and parsed only when their stat
-  changed. Runs come from `OrchestratorService.archive()`, and the live or starting check is the one `AgentsService` already makes for a launch.
+  changed. Runs come from `OrchestratorService.archive()`, and the live or starting check is the one `AgentsService.orchestrate` makes inline today: pull it out
+  into a method both call.
 - [ ] **Step 4: Run** Step 2's command,
-  `pnpm exec jest test/server/outage.test.ts test/guards/wire-types.test.ts $(grep -rl "TrackerPollerService\|AgentsModule" test)` and `pnpm run typecheck` —
-  Expected: PASS.
+  `pnpm exec jest test/server/outage.test.ts test/guards/wire-types.test.ts test/guards/env-isolation.test.ts test/guards/claude-rules.test.ts $(grep -rl "TrackerPollerService\|AgentsModule" test)`
+  and `pnpm run typecheck` — Expected: PASS.
 - [ ] **Step 5: Commit** — `feat(api): start a session on a run's parked items and serve its progress`
 
 ### Task 8: The block in the run detail, and the marker
@@ -470,7 +488,7 @@ that cannot happen.
 | 1 counts | `1 parked item` | `worktree kept, nothing merged · it becomes its own PR` | `Resolve parked` | `1 parked · worktree kept` |
 | live, no session id yet | `Resolving 4 parked items` | `starting` | `Starting…`, disabled | `Resolving · 0 of 4 done` |
 | live, none asked or worked on | the same | `checking 4 items` | `Open session` | `Resolving · 0 of 4 done` |
-| live, some `asks`, 2 questions | the same | `2 questions are waiting for you` (`1 question is waiting for you`) | `Open session` | `Resolving · 0 of 4 done` |
+| live, some `asks`, 3 questions | the same | `3 questions are waiting for you` (`1 question is waiting for you`) | `Open session` | `Resolving · 0 of 4 done` |
 | live, after that | the same | `2 of 4 done` | `Open session` | `Resolving · 2 of 4 done` |
 | nothing counts, nothing live | no block | | | no marker |
 

@@ -33,7 +33,7 @@ test case names a value, that value is the requirement. The implementer writes t
 - Before editing a file by any route that does not `Read` it, read its rule file: `.claude/rules/orchestrator.md`, `dispatch-watchdog.md`, `board.md`,
   `items.md`, `skills.md`, `tests.md`.
 - Never run the whole `pnpm test`. Run the suites each task names, plus every hit of `grep -rl <symbol> test/` for a shared symbol whose callers changed.
-- Commit messages end with the trailer `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`.
+- Commit messages end with the implementing session's own attribution trailer.
 
 ## Decisions the spec leaves open
 
