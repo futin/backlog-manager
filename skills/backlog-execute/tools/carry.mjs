@@ -24,7 +24,6 @@ const USAGE = [
   '       carry.mjs apply <id> --from backlog/<id> --base <base> --into <tree>'
 ].join('\n');
 
-const GIT_TIMEOUT_MS = 60_000;
 const GIT_MAX_BYTES = 256 * 1024 * 1024;
 
 const ID = /^#?(\d+|[a-z]+-\d+)$/;
@@ -45,16 +44,37 @@ const refusal = (why) => new CarryError(why, 5);
 
 // --- git ----------------------------------------------------------------------------------------------------------------------------------------------------
 
-/** Run git and answer its result whatever the exit code; only a git that could not run or ran out of time throws. */
+// Every program this tool starts goes through `runBounded`, which refuses to start one without a limit (#913): a git waiting on a lock, a dead disk or a dead
+// remote held the caller for as long as it liked. `BM_SPAWN_TIMEOUT_MS` exists for the tests alone, read per call and ignored unless it is a positive integer.
+const SPAWN_TIMEOUT_MS = 60_000;
+
+function spawnTimeoutMs() {
+  const raw = Number(process.env.BM_SPAWN_TIMEOUT_MS);
+  return Number.isInteger(raw) && raw > 0 ? raw : SPAWN_TIMEOUT_MS;
+}
+
+/** The one place this tool starts a program: `spawnSync`'s own result, or a throw when the limit passed. */
+export function runBounded(command, args, { timeout, ...options } = {}) {
+  if (!Number.isInteger(timeout) || timeout <= 0) throw new TypeError(`${command} was started without a time limit`);
+  const result = spawnSync(command, args, { ...options, timeout });
+  if (result.error?.code === 'ETIMEDOUT') {
+    const limit = timeout % 1000 === 0 ? `${timeout / 1000} s` : `${timeout} ms`;
+    throw new CarryError(`${[command, ...args].join(' ').slice(0, 200)} did not finish within ${limit}`, 1);
+  }
+  return result;
+}
+
+/** Run git and answer its result whatever the exit code. A git that could not run, ran out of time or was killed gave no answer, and that throws: its null
+ *  status would read as "no such branch" or "not on the target" to the callers that look at the code. */
 function tryGit(cwd, args, { env = {}, input } = {}) {
-  const r = spawnSync('git', ['-C', cwd, ...args], {
+  const r = runBounded('git', ['-C', cwd, ...args], {
     encoding: 'utf8',
-    timeout: GIT_TIMEOUT_MS,
+    timeout: spawnTimeoutMs(),
     maxBuffer: GIT_MAX_BYTES,
     input,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', ...env }
   });
-  if (r.error) throw new CarryError(`git ${args[0]}: ${r.error.message}`, 1);
+  if (r.error || r.status === null) throw new CarryError(`git ${args[0]}: ${r.error?.message ?? `ended by ${r.signal}`}`, 1);
   return r;
 }
 

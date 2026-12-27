@@ -57,9 +57,31 @@ const refuse = (why) => new ResolveError(why, 3);
 
 const sessionId = () => process.env.CLAUDE_CODE_SESSION_ID || null;
 
+// Every program this tool starts goes through `runBounded`, which refuses to start one without a limit (#913): a git waiting on a lock or a dead disk held the
+// session, and with it the project's lock, for as long as it liked. `BM_SPAWN_TIMEOUT_MS` exists for the tests alone, read per call and ignored unless it is
+// a positive integer. A `carry.mjs` call gets five times as long: it is dozens of gits, each of which it bounds itself.
+const SPAWN_TIMEOUT_MS = 60_000;
+const CARRY_TIMES = 5;
+
+function spawnTimeoutMs() {
+  const raw = Number(process.env.BM_SPAWN_TIMEOUT_MS);
+  return Number.isInteger(raw) && raw > 0 ? raw : SPAWN_TIMEOUT_MS;
+}
+
+/** The one place this tool starts a program: `spawnSync`'s own result, or a throw when the limit passed. */
+export function runBounded(command, args, { timeout, ...options } = {}) {
+  if (!Number.isInteger(timeout) || timeout <= 0) throw new TypeError(`${command} was started without a time limit`);
+  const result = spawnSync(command, args, { ...options, timeout });
+  if (result.error?.code === 'ETIMEDOUT') {
+    const limit = timeout % 1000 === 0 ? `${timeout / 1000} s` : `${timeout} ms`;
+    throw new ResolveError(`${[command, ...args].join(' ').slice(0, 200)} did not finish within ${limit}`, 1);
+  }
+  return result;
+}
+
 /** The main checkout, whichever worktree this runs in: git lists it first, and its path is the project's key in the run-state home. */
 function mainCheckout() {
-  const r = spawnSync('git', ['worktree', 'list', '--porcelain'], { encoding: 'utf8' });
+  const r = runBounded('git', ['worktree', 'list', '--porcelain'], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   if (r.status !== 0) throw new ResolveError(`git worktree list: ${(r.stderr || r.error?.message || '').trim()}`, 1);
   return r.stdout.split('\n')[0].slice('worktree '.length);
 }
@@ -111,10 +133,18 @@ function start(project, { run: runId, reclaim = null }) {
   return { project, runId, target: targetOf(entry.run), limit: limitOf(entry.run), items: ids };
 }
 
-/** Runs another skill's tool in the main checkout and parses its one line. `why` is what it said when it did not answer. */
+/** Runs another skill's tool in the main checkout and parses its one line. `why` is what it said when it did not answer, or that its time was up. */
 function ask(tool, project, args) {
-  // A tracker body is in `show`'s line, and a parked item's commits in `inspect`'s: neither has a useful upper bound.
-  const r = spawnSync(process.execPath, [tool, ...args], { cwd: project, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  const timeout = tool === CARRY ? CARRY_TIMES * spawnTimeoutMs() : spawnTimeoutMs();
+  let r;
+  try {
+    // A tracker body is in `show`'s line, and a parked item's commits in `inspect`'s: neither has a useful upper bound.
+    r = runBounded(process.execPath, [tool, ...args], { cwd: project, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout });
+  } catch (e) {
+    if (!(e instanceof ResolveError)) throw e;
+    // Named here and not by the runner, whose sentence is cut short and may end before the tool's name on a long path.
+    return { ok: false, line: null, why: `${path.basename(tool)} ${args.join(' ')} did not finish within ${timeout / 1000} s` };
+  }
   let line = null;
   try {
     line = JSON.parse(r.stdout);

@@ -24,6 +24,7 @@ import {
   verificationRed,
   writeProgress
 } from './resolve-lib.mjs';
+import { runBounded } from './resolve.mjs';
 
 const SCRIPT = fileURLToPath(new URL('./resolve.mjs', import.meta.url));
 const ORCHESTRATE = fileURLToPath(new URL('../../backlog-orchestrate/tools/orchestrate.mjs', import.meta.url));
@@ -107,8 +108,8 @@ const envOf = (fx, session, over = {}) => ({
   ...over
 });
 
-function cli(fx, session, args, cwd = fx.repo) {
-  const r = spawnSync(process.execPath, [SCRIPT, ...args], { cwd, encoding: 'utf8', env: envOf(fx, session) });
+function cli(fx, session, args, cwd = fx.repo, over = {}) {
+  const r = spawnSync(process.execPath, [SCRIPT, ...args], { cwd, encoding: 'utf8', env: envOf(fx, session, over) });
   return { code: r.status, err: r.stderr, out: r.stdout ? JSON.parse(r.stdout) : null };
 }
 
@@ -552,7 +553,7 @@ test('the progress home is the override, else under the person\'s home', () => {
 // --- check --------------------------------------------------------------------------------------------------------------------------------------------------
 
 /** The board's API as `backlog.mjs show` reads it: `issues` by number, and a 500 for a body in `broken`. */
-async function api(t, project, issues, broken = []) {
+async function api(t, project, issues, broken = [], silent = []) {
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
     const send = (status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(body);
@@ -569,20 +570,24 @@ async function api(t, project, issues, broken = []) {
     }
     if (url.pathname === '/api/items/body') {
       const n = url.searchParams.get('path').split('#')[1];
+      if (silent.includes(n)) return undefined;
       return broken.includes(n) ? send(500, '{"error":"no body"}') : send(200, 'the body');
     }
     if (url.pathname === '/api/items/claim') return send(200, JSON.stringify(issues[url.searchParams.get('id').slice(1)].claim ?? null));
     return send(404, '{"error":"no route"}');
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => server.close());
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
   return String(server.address().port);
 }
 
 /** `check`, without blocking this process: the API above answers from its event loop. */
-function check(fx, port, runId = A) {
+function check(fx, port, runId = A, over = {}) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [SCRIPT, 'check', '--run', runId], { cwd: fx.repo, env: envOf(fx, 's1', { BM_API_PORT: port }) });
+    const child = spawn(process.execPath, [SCRIPT, 'check', '--run', runId], { cwd: fx.repo, env: envOf(fx, 's1', { BM_API_PORT: port, ...over }) });
     let out = '';
     let err = '';
     child.stdout.on('data', (chunk) => (out += chunk));
@@ -719,4 +724,50 @@ test('check reads a claim the board itself started as held however long it is si
 test('check refuses the runs start refuses', async () => {
   const fx = fixture();
   assert.equal((await check(fx, '1')).code, 3);
+});
+
+// --- #913: every program this tool starts has a time limit -----------------------------------------------------------------------------------------------
+
+test('the runner refuses a call without a limit, kills a late child by name, and hands back a failure that came in time', () => {
+  assert.throws(() => runBounded('git', ['--version'], { encoding: 'utf8' }), /git was started without a time limit/);
+  assert.throws(() => runBounded('sleep', ['30'], { timeout: 300 }), (e) => e.code === 1 && e.message === 'sleep 30 did not finish within 300 ms');
+  const failed = runBounded('sh', ['-c', 'echo said >&2; exit 3'], { encoding: 'utf8', timeout: 20_000 });
+  assert.deepEqual([failed.status, failed.stderr], [3, 'said\n']);
+});
+
+/** The environment of a run whose `git` does `act` on any call containing `pattern` and hands the rest to the real one, under a short limit. `exec`, so the limit
+ *  kills the sleep itself and no orphan outlives the case. */
+function badGit(fx, pattern, act = 'exec sleep 30') {
+  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const bin = fs.mkdtempSync(path.join(fx.dir, 'bad-git-'));
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"${pattern}"*) ${act};; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  return { PATH: `${bin}${path.delimiter}${process.env.PATH}`, BM_SPAWN_TIMEOUT_MS: '5000' };
+}
+
+test('a git that hangs stops start by name, before any lock is taken', () => {
+  const fx = fixture();
+  save(fx, runOf(A, [row('41')]));
+  const r = cli(fx, 's1', ['start', '--run', A], fx.repo, badGit(fx, 'worktree list'));
+  assert.deepEqual([r.code, r.out], [1, null]);
+  assert.match(r.err, /git worktree list --porcelain did not finish within 5 s/);
+  assert.equal(fs.existsSync(fx.lock), false);
+});
+
+test('check says which program did not answer, and one that hangs spoils no other item', async (t) => {
+  const fx = fixture();
+  withOrigin(fx, ['41', '42']);
+  save(fx, runOf(A, [row('41'), row('42')]));
+  const port = await api(t, fx.repo, { 41: { title: 'x', claim: claimOf('s7', MINUTE) }, 42: { title: 'y' } }, [], ['41']);
+  const r = await check(fx, port, A, badGit(fx, 'inspect-nothing'));
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.err, /^41: its issue could not be read: backlog\.mjs show 41 --json did not finish within 5 s$/m);
+  assert.deepEqual(r.out.items.map((item) => [item.issue, item.claim, item.carry.verdict]), [['unknown', null, 'ready'], ['open', null, 'ready']]);
+
+  const deaf = await check(fx, await api(t, fx.repo, { 41: { title: 'x' }, 42: { title: 'y' } }), A, badGit(fx, 'fetch'));
+  assert.equal(deaf.code, 0, deaf.err);
+  for (const item of deaf.out.items) {
+    // The branch was found; what it holds was not, and that is said in words, never as "nothing there".
+    assert.deepEqual([item.issue, item.from, item.carry.verdict], ['open', `backlog/${item.id}`, null]);
+    assert.match(item.carry.why, /fetch .*did not finish within 5 s/);
+  }
 });

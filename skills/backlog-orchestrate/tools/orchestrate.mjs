@@ -5064,7 +5064,7 @@ export function ensureExcludeLines(commonDir, patterns) {
 // recorded here would hide that work. The field helps a later reader and nothing in this run, so a failure is one stderr line and never fails the item.
 function recordCutCommit(dir, itemId, target) {
   try {
-    const head = spawnSync('git', ['-C', target, 'rev-parse', 'HEAD'], { encoding: 'utf8' });
+    const head = runBounded('git', ['-C', target, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: spawnTimeoutMs() });
     const sha = (head.stdout || '').trim();
     if (head.status !== 0 || !/^[0-9a-f]{40,64}$/.test(sha)) throw new Error((head.stderr || '').trim().split('\n')[0] || `git rev-parse exited ${head.status}`);
     mutateRun(dir, (run) => {

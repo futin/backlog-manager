@@ -738,25 +738,37 @@ test('worktree cutCommit 2: a reattached branch leaves the field as it was — a
   assert.equal(cutOf(fx, 'task-2'), cut);
 });
 
-test('worktree cutCommit 3: a rev-parse that fails after the add keeps the worktree, leaves null, says so once on stderr and exits 0', (t) => {
-  const fx = leftoverFixture(t);
-  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'cut-shim-'));
-  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
-  const real = spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim();
-  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"rev-parse HEAD"*) echo "fatal: shim" >&2; exit 128;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+test('worktree cutCommit 3: a rev-parse that fails or hangs after the add keeps the worktree, leaves null, says so once on stderr and exits 0', (t) => {
+  for (const [act, said] of [
+    ['echo "fatal: shim" >&2; exit 128', /could not record the commit task-1 was cut from \(fatal: shim\)/],
+    ['exec sleep 30', /could not record the commit task-1 was cut from \(git .*rev-parse HEAD did not finish within 5 s\)/]
+  ]) {
+    const fx = leftoverFixture(t);
+    const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'cut-shim-'));
+    t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+    const real = spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim();
+    fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"rev-parse HEAD"*) ${act};; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
 
-  const out = spawnSync('node', [path.join(path.dirname(new URL(import.meta.url).pathname), 'orchestrate.mjs'), 'worktree', LW_ID], {
-    cwd: fx.project,
-    encoding: 'utf8',
-    env: { ...process.env, BM_ORCH_HOME: fx.home, BM_ORCH_CONTROL_HOME: `${fx.home}-control`, CLAUDE_CODE_SESSION_ID: TEST_SESSION_ID, PATH: `${bin}:${process.env.PATH}` }
-  });
+    const out = spawnSync('node', [path.join(path.dirname(new URL(import.meta.url).pathname), 'orchestrate.mjs'), 'worktree', LW_ID], {
+      cwd: fx.project,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        BM_ORCH_HOME: fx.home,
+        BM_ORCH_CONTROL_HOME: `${fx.home}-control`,
+        CLAUDE_CODE_SESSION_ID: TEST_SESSION_ID,
+        PATH: `${bin}:${process.env.PATH}`,
+        BM_SPAWN_TIMEOUT_MS: '5000'
+      }
+    });
 
-  assert.equal(out.status, 0, out.stderr);
-  assert.equal(JSON.parse(out.stdout.trim()).created, 'new');
-  assert.ok(fs.existsSync(path.join(fx.project, '.worktrees', LW_ID)));
-  assert.equal(cutOf(fx), null);
-  assert.equal(out.stderr.trim().split('\n').length, 1, out.stderr);
-  assert.match(out.stderr, /could not record the commit task-1 was cut from/);
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(JSON.parse(out.stdout.trim()).created, 'new');
+    assert.ok(fs.existsSync(path.join(fx.project, '.worktrees', LW_ID)));
+    assert.equal(cutOf(fx), null);
+    assert.equal(out.stderr.trim().split('\n').length, 1, out.stderr);
+    assert.match(out.stderr, said);
+  }
 });
 
 test('leftover/worktree 10: no run exits 3, a foreign lease 7, a usage error or an unknown id 1 — and none of them touches the run file or git', (t) => {

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { idsNamedIn } from './carry.mjs';
+import { idsNamedIn, runBounded } from './carry.mjs';
 
 const SCRIPT = fileURLToPath(new URL('./carry.mjs', import.meta.url));
 const TMP = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'carry-')));
@@ -134,8 +134,8 @@ function prRun(fx, items, more = {}) {
   writeRun(fx, { base: 'backlog/run-1', prTarget: 'main', items, ...more });
 }
 
-function carry(fx, args, cwd = fx.repo) {
-  const r = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8', cwd, env: { ...ENV, BM_ORCH_HOME: fx.home } });
+function carry(fx, args, cwd = fx.repo, over = {}) {
+  const r = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8', cwd, env: { ...ENV, BM_ORCH_HOME: fx.home, ...over } });
   const text = r.stdout.trimEnd();
   assert.ok(!text.includes('\n'), `more than one line on stdout: ${text}`);
   return { status: r.status, out: text ? JSON.parse(text) : null, err: r.stderr };
@@ -858,4 +858,40 @@ test('an origin that cannot be reached exits 1 with git’s own words', () => {
   const { status, out, err } = watched(fx, '290', ['inspect', '290', '--from', 'backlog/290', '--base', 'main']);
   assert.deepEqual([status, out], [1, null]);
   assert.match(err, /no-such\.git/);
+});
+
+// --- #913: every program this tool starts has a time limit -----------------------------------------------------------------------------------------------
+
+test('the runner refuses a call without a limit, kills a late child by name, and hands back a failure that came in time', () => {
+  assert.throws(() => runBounded('git', ['--version'], { encoding: 'utf8' }), /git was started without a time limit/);
+  assert.throws(() => runBounded('sleep', ['30'], { timeout: 300 }), (e) => e.code === 1 && e.message === 'sleep 30 did not finish within 300 ms');
+  const failed = runBounded('sh', ['-c', 'echo said >&2; exit 3'], { encoding: 'utf8', timeout: 20_000 });
+  assert.deepEqual([failed.status, failed.stderr], [3, 'said\n']);
+});
+
+/** The environment of a run whose `git` does `act` on any call containing `pattern` and hands the rest to the real one, under a short limit. `exec`, so the limit
+ *  kills the sleep itself and no orphan outlives the case. */
+function badGit(fx, pattern, act = 'exec sleep 30') {
+  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const bin = fs.mkdtempSync(path.join(fx.dir, 'bad-git-'));
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"${pattern}"*) ${act};; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  return { PATH: `${bin}${path.delimiter}${process.env.PATH}`, BM_SPAWN_TIMEOUT_MS: '2000' };
+}
+
+test('a git that hangs or is killed is no answer: exit 1, never "no such branch" and never "not on the target"', () => {
+  const { fx } = fromMain();
+  const source = ['source', '290', '--base', 'main'];
+  const inspect = ['inspect', '290', '--from', 'backlog/290', '--base', 'main'];
+  const killed = 'kill -9 $$';
+  for (const [args, pattern, act, said] of [
+    [inspect, 'fetch', undefined, /fetch .*did not finish within 2 s/],
+    [source, 'rev-parse --quiet', undefined, /rev-parse .*did not finish within 2 s/],
+    [source, 'rev-parse --quiet', killed, /git rev-parse: ended by SIGKILL/],
+    [inspect, 'merge-base', killed, /git merge-base: ended by SIGKILL/],
+    [inspect, 'merge-tree', killed, /git merge-tree: ended by SIGKILL/]
+  ]) {
+    const r = carry(fx, args, fx.repo, badGit(fx, pattern, act));
+    assert.deepEqual([r.status, r.out], [1, null], `${pattern}: ${r.err}`);
+    assert.match(r.err, said);
+  }
 });
