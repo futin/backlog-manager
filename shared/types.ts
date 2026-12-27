@@ -3276,9 +3276,11 @@ export interface DashboardEntry {
 /**
  * What an entry POST may send: `bmUrl` and `host` may be left out, and the server stores their defaults (`validateEntry`); what it reads back is a
  * `DashboardEntry`. `accountId: null` clears a local entry's pick (POST /home's rule for the same fact); absent keeps it. The off switch is not here: a save
- * keeps the stored one, so an edit never switches a dashboard back on.
+ * keeps the stored one, so an edit never switches a dashboard back on. Every field but `accountId` is `DashboardEntry`'s own, because that is the type
+ * `validateEntry` reads the body through: a field declared again here could be renamed here alone, and the server would store its default instead (#935).
  */
-export type DashboardEntryInput = Omit<DashboardEntry, 'bmUrl' | 'host' | 'accountId' | 'enabled'> & { bmUrl?: string; host?: string; accountId?: string | null };
+export type DashboardEntryInput = Omit<DashboardEntry, 'bmUrl' | 'host' | 'accountId' | 'enabled'> &
+  Partial<Pick<DashboardEntry, 'bmUrl' | 'host'>> & { accountId?: string | null };
 
 /** This machine's own presentation: everything optional, and home's URL and token stay `BM_AGENTS_URL` / `BM_AGENTS_TOKEN`, never in the file. */
 export interface HomeEntry {
