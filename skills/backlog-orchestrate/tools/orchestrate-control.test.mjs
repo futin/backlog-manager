@@ -1053,27 +1053,35 @@ function spawnFakeClaude(t, home) {
 
 // `ChildProcess.killed` is set only by `.kill()` in this process, never by a signal `abort` sent from its own, so it cannot answer "was this
 // signalled". The exit can: end the process here with SIGKILL, and a SIGTERM that reached it first is what it died of instead. A child whose exit was already
-// reported is not waited for again — its `exit` event has been and gone.
+// reported fails at once, whatever ended it: it was not alive to be left alone, and its `exit` event has been and gone. The one death this cannot see is an
+// outside SIGKILL not yet reported, which looks like its own; `abort` sends only SIGTERM.
 async function assertNotSignalled(child) {
-  if (child.exitCode === null && child.signalCode === null) {
-    const exited = once(child, 'exit');
-    child.kill('SIGKILL');
-    await exited;
-  }
-  assert.equal(child.signalCode, 'SIGKILL', 'the process had already been signalled');
+  assert.ok(child.exitCode === null && child.signalCode === null, `the process had already exited (${child.signalCode ?? child.exitCode})`);
+  const exited = once(child, 'exit');
+  child.kill('SIGKILL');
+  const [, signal] = await exited;
+  assert.equal(signal, 'SIGKILL', 'the process had already been signalled');
 }
 
-test('assertNotSignalled fails for a child killed from outside this process, before or after its exit is reported', async (t) => {
-  const unreported = spawn('sleep', ['30'], { stdio: 'ignore' });
-  const reported = spawn('sleep', ['30'], { stdio: 'ignore' });
-  t.after(() => [unreported, reported].forEach((child) => child.kill('SIGKILL')));
+test('assertNotSignalled passes a live child, and fails one whose exit is reported or that an outside SIGTERM reached first', async (t) => {
+  const start = () => {
+    const child = spawn('sleep', ['30'], { stdio: 'ignore' });
+    t.after(() => child.kill('SIGKILL'));
+    return child;
+  };
+  await assertNotSignalled(start());
 
-  const exited = once(reported, 'exit');
-  assert.equal(spawnSync('kill', ['-TERM', String(reported.pid)]).status, 0);
-  await exited;
-  await assert.rejects(assertNotSignalled(reported), /already been signalled/);
+  // KILL as well as TERM: an outside SIGKILL leaves the same `signalCode` the helper's own would.
+  for (const signal of ['TERM', 'KILL']) {
+    const reported = start();
+    const exited = once(reported, 'exit');
+    assert.equal(spawnSync('kill', [`-${signal}`, String(reported.pid)]).status, 0);
+    await exited;
+    await assert.rejects(assertNotSignalled(reported), /already exited/, `an outside SIG${signal}`);
+  }
 
   // `spawnSync` blocks the event loop, so this exit has not been reported when the helper starts — the state every case below calls it in.
+  const unreported = start();
   assert.equal(spawnSync('kill', ['-TERM', String(unreported.pid)]).status, 0);
   await assert.rejects(assertNotSignalled(unreported), /already been signalled/);
 });
