@@ -1,7 +1,7 @@
 import { MongooseError, mongo } from 'mongoose';
 
-// The driver's classes come through `mongoose.mongo`: `mongodb` is not a direct dependency (and two versions sit in the tree), so this is the copy Mongoose
-// itself throws, which is the one `instanceof` has to agree with.
+// The driver's classes come through `mongoose.mongo`: `mongodb` is not a direct dependency (one version sits in the tree, shared with the tests' in-memory
+// Mongo, whose wider range could bring in a second), so this is the copy Mongoose itself throws, which is the one `instanceof` has to agree with.
 const {
   MongoBulkWriteError,
   MongoDriverError,
