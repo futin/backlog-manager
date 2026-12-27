@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 import * as here from './drift-lib.mjs'
@@ -50,6 +50,23 @@ function commit(dir, files, message, date = '2026-05-01T12:00:00Z') {
   const out = spawnSync('git', ['-C', dir, '-c', 'user.email=t@example.com', '-c', 'user.name=T', 'commit', '-qm', message], { encoding: 'utf8', env })
   assert.equal(out.status, 0, out.stderr)
   return spawnSync('git', ['-C', dir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim()
+}
+
+// A `git` first on PATH that hangs on any call whose arguments contain `pattern` and hands every other call to the real one. `exec`, so the program the
+// limit kills is the sleep itself and no orphan outlives the case.
+function hangingGit(t, pattern) {
+  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-drift-bin-'))
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"${pattern}"*) exec sleep 30;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 })
+  const before = { PATH: process.env.PATH, BM_SPAWN_TIMEOUT_MS: process.env.BM_SPAWN_TIMEOUT_MS }
+  process.env.PATH = `${bin}:${before.PATH}`
+  process.env.BM_SPAWN_TIMEOUT_MS = '2000'
+  t.after(() => {
+    process.env.PATH = before.PATH
+    if (before.BM_SPAWN_TIMEOUT_MS === undefined) delete process.env.BM_SPAWN_TIMEOUT_MS
+    else process.env.BM_SPAWN_TIMEOUT_MS = before.BM_SPAWN_TIMEOUT_MS
+    fs.rmSync(bin, { recursive: true, force: true })
+  })
 }
 
 const taskBody = (plan) => `## Goal\n\nx\n\n## Plan\n\n${plan}\n\n## Test cases\n\n## Done when\n`
@@ -312,5 +329,39 @@ for (const [name, lib] of COPIES) {
     assert.equal(lib.headSha(dir), null)
     const c1 = commit(dir, { 'x.txt': 'x\n' }, 'c1')
     assert.equal(lib.headSha(dir), c1)
+  })
+
+  // #913: the runner every git call here goes through.
+  test(`[${name}] the runner refuses a call without a limit`, () => {
+    assert.throws(() => lib.runBounded('git', ['--version'], { encoding: 'utf8' }), /git was started without a time limit/)
+    assert.throws(() => lib.runBounded('git', ['--version'], { timeout: 0 }), /without a time limit/)
+  })
+
+  test(`[${name}] the runner kills a child past its limit and names the command and the limit`, () => {
+    const started = Date.now()
+    assert.throws(
+      () => lib.runBounded('sleep', ['30'], { timeout: 300 }),
+      (e) => e instanceof lib.SpawnTimeoutError && e.message === 'sleep 30 did not finish within 300 ms',
+    )
+    assert.ok(Date.now() - started < 15_000, 'the child was waited for past its limit')
+  })
+
+  test(`[${name}] the runner hands back a child that failed in time as it always was`, () => {
+    const out = lib.runBounded('sh', ['-c', 'echo said >&2; exit 3'], { encoding: 'utf8', timeout: 20_000 })
+    assert.equal(out.status, 3)
+    assert.equal(out.stderr, 'said\n')
+  })
+
+  test(`[${name}] a git that hangs is an error from headSha and planDrift, never "no commit" or "no drift"`, (t) => {
+    const dir = repo(t)
+    const c1 = commit(dir, { 'src/a.ts': 'a\n' }, 'c1')
+    commit(dir, { 'src/a.ts': 'b\n' }, 'c2')
+    hangingGit(t, 'HEAD^{commit}')
+    assert.throws(() => lib.headSha(dir), /rev-parse .* did not finish within 2 s/)
+    hangingGit(t, 'rev-list --count')
+    assert.throws(
+      () => lib.planDrift({ projectRoot: dir, body: taskBody('Edit `src/a.ts`.'), frontmatter: { 'groomed-at': c1 }, section: 'tasks', base: 'main' }),
+      /rev-list --count .* did not finish within 2 s/,
+    )
   })
 }

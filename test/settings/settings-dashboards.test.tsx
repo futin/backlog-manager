@@ -1713,6 +1713,14 @@ describe('DashboardsPage', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent('the settings store is not reachable');
       expect(posts(fn)[0].body).toEqual({ threshold: 70 });
       await waitFor(() => expect(screen.getByRole('spinbutton', { name: 'Threshold' })).toHaveValue(80));
+
+      // The same refused value again: nothing about the card's props has changed since, so the field cannot lean on a change to be put back (#936).
+      const again = screen.getByRole('spinbutton', { name: 'Threshold' });
+      await userEvent.clear(again);
+      await userEvent.type(again, '101');
+      await userEvent.tab();
+      await waitFor(() => expect(posts(fn)).toHaveLength(2));
+      await waitFor(() => expect(screen.getByRole('spinbutton', { name: 'Threshold' })).toHaveValue(80));
     });
   });
 

@@ -95,9 +95,13 @@ only lock.
 `review` is one of the twelve item writes, and its label IS read as exclusion, unlike `queue`'s. It has two callers: the item modal's Lift review
 (`ReviewLift.tsx`, off only), and `backlog.mjs review <id> on|off`, run by
 `backlog-execute` in `pr` mode right after it pushes an item's branch (the claim is released then, and the issue stays open until the PR merges) and by a person
-when a PR closes unmerged. `plan`/`dispatch` refuse a mapped `inReview` item with `a PR is open for this item` (`inReviewBlock`, `shared/agent.ts`) — or, when
-the mapper found no open PR referencing it (`inReviewNoPr`, `TrackerPollerService.reviewPullOpen`), `in review, but no open PR references this item`
-(`IN_REVIEW_NO_PR_REASON`) — and the orchestrator gate turns it `ungroomed` with the first sentence, which reads the label alone. A landed `review` REMOVAL
+when a PR closes unmerged. `plan`/`dispatch` refuse a mapped `inReview` item that is open (a rejected one's capture is not refused) with
+`a PR is open for this item` (`inReviewBlock`, `shared/agent.ts`) — or, when the mapper found no open PR referencing it (`inReviewNoPr`,
+`TrackerPollerService.reviewPullOpen`), `in review, but no open PR references this item`
+(`IN_REVIEW_NO_PR_REASON`), ended by where the work was last seen when that is known (#995, `BacklogItem.reviewWork`): `— its branch execute/742 is on origin`,
+`— execute/742 is not on origin, last executed on aj_macbook`, `— execute/742 is not on origin, and no machine is recorded for it`, or, with origin not read,
+`— last executed on aj_macbook`. The machine is the newest execute claim's `host` (`newestExecuteClaim`), the branch the poller's `executeOnOrigin` — and the
+orchestrator gate turns it `ungroomed` with the first sentence, which reads the label alone. A landed `review` REMOVAL
 re-reads the issue into the cache (an add absorbs nothing), so the item modal's Lift review enables the dispatch control on the next board read. The label is LIFTED by derivation, never by a write (#411): the mapper drops `inReview` while
 `TrackerPollerService.reviewLifted` says no PR referencing the issue (`Closes`/`Fixes`/`Resolves`/`Refs #<n>`) is still open and the most recently closed one
 merged into the default branch — the case a `Refs #<n>` PR leaves behind, since it closes nothing. The latest decides, never any: groom's plan PR is an older
@@ -149,7 +153,10 @@ cached, <pages> page(s)`, and no later sync logs anything (#332). That cold read
 (#712, #761): a page cap would shorten the Done column and seed a claim's counters from the wrong prior claim, and concurrent repos risk a secondary rate limit, which
 sleeps all of them. The one way out left is a cache that survives a restart. A merged PR whose base this process does not know yet costs one `GET /pulls/<n>`,
 once; a limit stops that asking for the tick, and any other failure is that one PR's alone, which leaves the repo's `access` as it read and the next sync asks
-again (#441). Every absorbed issue — polled or taken off a write — also records the sha256 of its body under its `updated_at` (32 stamps per issue, a stamp seen
+again (#441). While any open issue is `in-review`, not lifted and with no open PR, a sync also makes one conditional `GET /git/matching-refs/heads/execute/`
+(#995), so its sentence can say whether `execute/<n>` is on origin; with none it sends nothing. A failed read answers "not read", never "not on origin", and so
+does a sync that ends before this one or an issue flagged since it. Every absorbed issue — polled or taken off a write — also records the sha256 of its body
+under its `updated_at` (32 stamps per issue, a stamp seen
 with two bodies poisoned), which is what lets `body` forgive a stamp a poll has moved past (bug #234). The seventeen labels in `labels.ts` are created on a repo's
 first successful sync if any is missing — the module's one write to GitHub. `GET /api/trackers` is read-only and carries the platform's `hasToken`/`login`, its
 rate limit, and one row per registered project — **never the token**, which is read per call from the environment and leaves this process in no payload, log
@@ -278,8 +285,11 @@ them reads of git, never writes ([invariants](invariants.md#the-server-never-wri
 - `GET /api/jira/sessions` — every ticket–session link, live and ended, as `JiraSessionsPayload` (`{ links, reachable, rowsAt }`): each link is a `JiraLink`
   plus its derived `state` (`sessionState`, `shared/jira-sessions.ts`), the dashboard's `row` for a live one it lists (`null` for an ended one or one it does
   not list) and `stateSince`, the first time
-  THIS server saw it in that state. Memory only — the links and the rows the reconciler last read live in `JiraLiveService`; nothing here calls Jira or the
-  dashboard, so an unconfigured server answers it too (empty, `reachable: true`, no 503). `?open=1` records that a Jira page is on screen, which quickens the
+  THIS server saw it in that state, and `folders`, `{ repo, row }`: every folder a live link's session counts for, by the folder it
+  was linked with and by its row's (`sessionFolders`: the folder, those above it in the same repository, and a linked worktree's main checkout; `null` for an
+  ended link), which the review gate compares with the MR's candidate repos. The links and the rows the
+  reconciler last read live in `JiraLiveService`, and the one thing read beside them is each live link's `.git` files; nothing here calls Jira or the dashboard, so an
+  unconfigured server answers it too (empty, `reachable: true`, no 503). `?open=1` records that a Jira page is on screen, which quickens the
   reconciler to ~15 s; the rail badge's read omits it. → [jira.md](jira.md#the-link-store)
 - `POST /api/jira/repo-defaults` — `{ path, base, namePattern }`, `null` meaning unset and both `null` deleting the path's document in `jiraRepoDefaults`.
   Guard → validate (400) → configured (503) → readable (503 `database unavailable`) → mapped (400 `<path> is not mapped`) → write; no re-aim, since no sweep reads it.

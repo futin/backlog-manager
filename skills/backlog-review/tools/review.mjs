@@ -5,7 +5,7 @@
 // Self-contained by the same rule every skill's tools are: it imports nothing from another skill's `tools/`, from `server/` or from `shared/`. The reviewer
 // config's validator and defaults are therefore a TWIN of `DEFAULT_REVIEW_CONFIG` / `parseReviewConfig` in `shared/agent.ts`; a change to one is a change to
 // the other.
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -224,25 +224,58 @@ const GENERATED_DIRS = new Set(['dist', 'build', 'coverage', 'node_modules']);
 // `scope`'s own flags.
 const SCOPE_OPTIONS = ['--tree', '--base', '--item', '--mode', '--out', '--state', '--previous'];
 const GITLINK_MODE = '160000';
-// A large branch's `--numstat`/`--raw` output can pass execFileSync's 1 MB default, which would kill git mid-output and fail the scope.
+// A large branch's `--numstat`/`--raw` output can pass spawnSync's 1 MB default, which would kill git mid-output and fail the scope.
 const GIT_MAX_BUFFER = 256 * 1024 * 1024;
+
+// Every program this tool starts goes through `runBounded`, which refuses to start one without a limit (#913): a git waiting on a lock, a dead disk or a hook
+// held the caller for as long as it liked. `BM_SPAWN_TIMEOUT_MS` exists for the tests alone, read per call and ignored unless it is a positive integer.
+const SPAWN_TIMEOUT_MS = 60_000;
+
+function spawnTimeoutMs() {
+  const raw = Number(process.env.BM_SPAWN_TIMEOUT_MS);
+  return Number.isInteger(raw) && raw > 0 ? raw : SPAWN_TIMEOUT_MS;
+}
+
+/** A program that never answered: it did not start, or something ended it before it could exit. It says nothing about what it was asked, so it is never read
+ *  as "no". */
+class NoAnswerError extends Error {}
+
+/** The no-answer this tool causes itself: the program did not finish within its limit. */
+export class SpawnTimeoutError extends NoAnswerError {}
+
+/** The one place this tool starts a program: `spawnSync`'s own result, or a throw when the limit passed. */
+export function runBounded(command, args, { timeout, ...options } = {}) {
+  if (!Number.isInteger(timeout) || timeout <= 0) throw new TypeError(`${command} was started without a time limit`);
+  const result = spawnSync(command, args, { ...options, timeout });
+  if (result.error?.code === 'ETIMEDOUT') {
+    const limit = timeout % 1000 === 0 ? `${timeout / 1000} s` : `${timeout} ms`;
+    throw new SpawnTimeoutError(`${[command, ...args].join(' ').slice(0, 200)} did not finish within ${limit}`);
+  }
+  return result;
+}
 
 // Every git call: argv, never a shell. `LC_ALL=C` because the snapshot reads one of git's error messages; `GIT_OPTIONAL_LOCKS=0` so no read here refreshes
 // the real index's stat cache behind the user's back. The thrown message carries git's stderr, which is what a person needs to see on an exit 1.
+// Only a git that exited has answered. One that could not start, or that a signal ended (the OOM killer's SIGKILL leaves a null status and an empty stderr,
+// exactly what a quiet "no" looks like), throws a `NoAnswerError` as a timeout does, and a caller whose `catch` reads the failure as an answer ("detached",
+// "no such path", "not an ancestor", "no merge base") passes that on.
 function git(dir, args, env = {}) {
-  try {
-    return execFileSync('git', ['-C', dir, ...args], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      maxBuffer: GIT_MAX_BUFFER,
-      env: { ...process.env, LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0', ...env },
-    });
-  } catch (error) {
-    const stderr = String(error.stderr ?? '').trim();
-    const failure = new Error(`git ${args[0]} failed${stderr ? `: ${stderr}` : ''}`);
-    failure.stderr = stderr;
-    throw failure;
+  const result = runBounded('git', ['-C', dir, ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    maxBuffer: GIT_MAX_BUFFER,
+    env: { ...process.env, LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0', ...env },
+    timeout: spawnTimeoutMs(),
+  });
+  if (!result.error && result.status === 0) return result.stdout;
+  const stderr = String(result.stderr ?? '').trim();
+  if (result.error || result.status === null) {
+    const why = result.error ? result.error.message : `it was ended by ${result.signal}`;
+    throw new NoAnswerError(`git ${args[0]} gave no answer: ${why}${stderr ? ` (${stderr})` : ''}`);
   }
+  const failure = new Error(`git ${args[0]} failed${stderr ? `: ${stderr}` : ''}`);
+  failure.stderr = stderr;
+  throw failure;
 }
 
 // The work tree as a git tree object, written through a temporary index outside the repo: loose objects only — no ref, no change to the real index (staged
@@ -559,7 +592,8 @@ export function statePath(top, explicit, env = process.env) {
   let branch;
   try {
     branch = git(top, ['symbolic-ref', '--quiet', '--short', 'HEAD']).trim();
-  } catch {
+  } catch (error) {
+    if (error instanceof NoAnswerError) throw error;
     return null;
   }
   const common = git(top, ['rev-parse', '--path-format=absolute', '--git-common-dir']).trim();
@@ -594,7 +628,8 @@ const gitOk = (top, args) => {
   try {
     git(top, args);
     return true;
-  } catch {
+  } catch (error) {
+    if (error instanceof NoAnswerError) throw error;
     return false;
   }
 };
@@ -699,7 +734,7 @@ function scopeCommand(args) {
     mergeBase = git(top, ['merge-base', base, head]).trim();
   } catch (error) {
     // `merge-base` exits 1 with no output when the histories share nothing; a bad ref says so on stderr itself.
-    throw error.stderr ? error : new Error(`${base} and HEAD have no merge base`);
+    throw error.stderr || error instanceof NoAnswerError ? error : new Error(`${base} and HEAD have no merge base`);
   }
   // Resolved once and recorded in the manifest, so `merge` writes the state exactly where this scope looked for it (null on a detached HEAD).
   const stateFile = statePath(top, options.get('--state'));
@@ -986,7 +1021,8 @@ function writeAtomic(target, text) {
 function linesAt(tree, rev, file) {
   try {
     return git(tree, ['show', `${rev}:${file}`]).split('\n');
-  } catch {
+  } catch (error) {
+    if (error instanceof NoAnswerError) throw error;
     return null;
   }
 }

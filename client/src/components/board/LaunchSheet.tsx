@@ -6,7 +6,6 @@ import {
   dispatchAgent,
   fetchAgentPlan,
   fetchBranches,
-  modelEffortFlags,
   reviewOverride,
   sessionUrl
 } from '../../lib/agents';
@@ -16,6 +15,8 @@ import { useReviewPick } from '../../hooks/useReviewSetting';
 import { useRunOn } from '../../hooks/useRunOn';
 import { useSettings } from '../../hooks/useSettings';
 import { prRequiredText } from '../../lib/dashboards';
+import { buildDispatchRequest, lowRiskArmed } from '../../lib/launch-draft';
+import { branchOptions } from '../../lib/orchestrate-draft';
 import { staleTakeover } from '../../lib/tracker';
 import { Chip } from '../ui/Chip';
 import { FormSheet } from '../ui/FormSheet';
@@ -177,8 +178,7 @@ export function LaunchSheet({ item, onClose }: { item: BacklogItem; onClose: () 
    * honest answer.
    */
   const fetchedBranches = useFetched(hasFinish ? (signal) => fetchBranches(item.projectPath, signal) : null, [item.projectPath]);
-  const fetchedList = fetchedBranches.status === 'ok' ? fetchedBranches.value! : [];
-  const branches: string[] = fetchedList.includes('main') ? fetchedList : ['main', ...fetchedList];
+  const branches: string[] = branchOptions(fetchedBranches);
 
   // Escape is `FormSheet`'s now (task-40), not this file's: one stack, one
   // window listener, topmost dialog only — see hooks/useDialogEscape.ts. The
@@ -191,43 +191,27 @@ export function LaunchSheet({ item, onClose }: { item: BacklogItem; onClose: () 
     const sentTo = { linkBase: runOn.remote ? runOn.linkBase : settings.linkBase, label: runOn.label };
     run(
       () =>
-        dispatchAgent({
-          itemPath: item.path,
-          // The server's derivation, echoed back — and re-derived there before
-          // anything spawns. Sending it makes a stale sheet fail loudly ("this
-          // item's next step is groom") instead of quietly doing the wrong work.
-          action: plan.action,
-          prompt,
-          permissionMode: mode,
-          // Spread, not `model: model || undefined` — see `modelEffortFlags`.
-          ...modelEffortFlags(model, effort),
-          remoteControl,
-          // An execute, and a groom on home, always name their finish, even untouched — the server appends the closing clause from it, so an absent key
-          // would read as in-place whatever the sheet showed. `base`, `autoMerge` and `fix` ride only under PR: a base or a toggle picked and then
-          // abandoned must not reach an in-place launch, which the server refuses; under PR `autoMerge` and `fix` are always present (and, for an
-          // execute, `lowRiskAutoMerge`), and `fix` is sent as `autoMerge && fix` so a fix the server would refuse cannot leave this sheet. A remote
-          // groom and a capture send none of the five keys: the server 400s a finish on either, and a remote groom's clause is always the commit rule.
-          // `reviewer` is `{}` unless an execute's PR pick differs from Settings, so every other launch's body is unchanged.
-          ...(hasFinish
-            ? finish === 'pr'
-              ? {
-                  finish,
-                  base,
-                  autoMerge,
-                  fix: autoMerge && fix,
-                  // Execute only, like the clause: a groom has no low-risk path and the server 400s `true` there, and an in-place launch sends no key. The
-                  // explicit auto-merge wins, so the flag goes out false while it is on whatever the stored value is.
-                  ...(isExecute ? { lowRiskAutoMerge: !autoMerge && lowRisk } : {}),
-                  ...reviewer
-                }
-              : { finish }
-            : {}),
-          // Only a remote pick names its machine; home sends no key at all, so a home-only board's request is byte-identical to what it was before the
-          // picker existed (Review Focus 1).
-          ...runOn.request,
-          // Only when the control was drawn: a sheet that offered no choice sends no key, so its spawn body is byte-identical to one from before the control.
-          ...(offersDesktop ? { surface: pickedSurface } : {})
-        }),
+        dispatchAgent(
+          buildDispatchRequest({
+            itemPath: item.path,
+            action: plan.action,
+            prompt,
+            permissionMode: mode,
+            model,
+            effort,
+            remoteControl,
+            hasFinish,
+            finish,
+            base,
+            autoMerge,
+            fix,
+            lowRisk,
+            reviewer,
+            machine: runOn.request,
+            // Only when the control was drawn: a sheet that offered no choice sends no key.
+            surface: offersDesktop ? pickedSurface : null
+          })
+        ),
       { onSuccess: (answer) => setLaunched({ ...answer, ...sentTo }) }
     );
   };
@@ -335,7 +319,7 @@ export function LaunchSheet({ item, onClose }: { item: BacklogItem; onClose: () 
               {finishClause(isGroom ? 'groom' : 'execute', hasFinish ? finish : 'in-place', base, {
                 autoMerge,
                 fix,
-                lowRiskAutoMerge: isExecute && !autoMerge && lowRisk,
+                lowRiskAutoMerge: lowRiskArmed({ action: plan.action, autoMerge, lowRisk }),
                 ...reviewer
               })}
             </div>

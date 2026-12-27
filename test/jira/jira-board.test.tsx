@@ -39,6 +39,7 @@ import {
   type JiraStatusPayload
 } from '../../shared/types';
 import { settle } from '../helpers/settle';
+import { glyphSvg } from '../helpers/glyph-svg';
 
 /*
   Jira › Board (Jira phase 2; spec §6.2; DESIGN.md §8.9.1) — the real page over a mocked `fetch`, in the style of `tracker-board.test.tsx`: the band
@@ -843,12 +844,12 @@ describe('the lane card', () => {
   });
 
   it('the priority pill: tone and glyph by name, grey and glyphless for a custom name, nothing for null', async () => {
-    const cases: [string | null, string | null, boolean][] = [
-      ['High', 'high', true],
-      ['Medium', 'med', true],
-      ['Lowest', 'low', true],
-      ['P1', 'other', false],
-      [null, null, false]
+    const cases: [string | null, string | null, 'up' | 'equals' | 'down' | null][] = [
+      ['High', 'high', 'up'],
+      ['Medium', 'med', 'equals'],
+      ['Lowest', 'low', 'down'],
+      ['P1', 'other', null],
+      [null, null, null]
     ];
     for (const [name, tone, glyph] of cases) {
       statusAnswer = status();
@@ -863,7 +864,7 @@ describe('the lane card', () => {
       } else {
         expect(pill).toHaveClass('ui-prio');
         expect(pill).toHaveAttribute('data-tone', tone);
-        expect(pill?.querySelector('svg') !== null).toBe(glyph);
+        expect(pill?.querySelector('svg')?.outerHTML ?? null).toBe(glyph === null ? null : glyphSvg(glyph, 10));
         // The page lays the primitive out through its own span (guard 7), which is what the push right hangs on.
         expect(pill?.parentElement).toHaveClass('jira-card-prio-slot');
       }
@@ -2592,11 +2593,17 @@ describe('the issue List', () => {
     expect(within(key).queryByRole('link')).toBeNull();
   });
 
-  it('draws a priority pill per row, `Not prioritised` for null, a Run split per row, and the full summary as the cell title', async () => {
-    await renderList([issue({ key: 'PAY-1', summary: 'A very long summary that the cell will cut', priority: 'High' }), issue({ key: 'PAY-2', summary: 'Plain', priority: null })]);
-    expect(within(row('PAY-1')).getByTitle('priority High')).toHaveClass('jira-card-prio');
-    expect(within(row('PAY-2')).getByText('Not prioritised')).toHaveAttribute('data-tone', 'low');
-    for (const key of ['PAY-1', 'PAY-2']) expect(within(row(key)).getAllByRole('button', { name: `Run ${key}` })).toHaveLength(1);
+  it('draws a priority pill per row (`Not prioritised` for null and an empty name), a Run split, and the full summary as the cell title', async () => {
+    await renderList([
+      issue({ key: 'PAY-1', summary: 'A very long summary that the cell will cut', priority: 'High' }),
+      issue({ key: 'PAY-2', summary: 'Plain', priority: null }),
+      issue({ key: 'PAY-3', summary: 'Blank', priority: '' })
+    ]);
+    const high = within(row('PAY-1')).getByTitle('priority High');
+    expect(high).toHaveClass('ui-prio');
+    expect(high.querySelector('svg')?.outerHTML).toBe(glyphSvg('up', 10));
+    for (const key of ['PAY-2', 'PAY-3']) expect(within(row(key)).getByText('Not prioritised')).toHaveAttribute('data-tone', 'low');
+    for (const key of ['PAY-1', 'PAY-2', 'PAY-3']) expect(within(row(key)).getAllByRole('button', { name: `Run ${key}` })).toHaveLength(1);
     expect(row('PAY-1').querySelector('.jira-issues-summary')).toHaveAttribute('title', 'A very long summary that the cell will cut');
   });
 
@@ -2917,6 +2924,13 @@ describe('modifier clicks open the ticket page', () => {
     await screen.findAllByText(firstText);
   }
 
+  /** The board under `JiraView` with GROUP's lanes, and PAY-120's header title. */
+  async function laneTitle(): Promise<HTMLElement> {
+    lists[ALPHA.id] = GROUP;
+    await renderView({}, 'Standalone task');
+    return headOf('PAY-120').querySelector('.jira-lane-title') as HTMLElement;
+  }
+
   /** The page landed on the ticket page for `key`, from the Board, and no dialog opened on the way. */
   async function onPage(key: string): Promise<void> {
     await screen.findByRole('button', { name: 'Board' });
@@ -2952,6 +2966,41 @@ describe('modifier clicks open the ticket page', () => {
       act(() => gesture(within(deck).getByRole('button', { name: 'Refund partial captures' })));
       await onPage('PAY-131');
     });
+
+    it('on a lane header’s title opens the page (#936)', async () => {
+      const title = await laneTitle();
+      act(() => gesture(title));
+      await onPage('PAY-120');
+    });
+  });
+
+  it('a lane header’s title: a plain click opens the dialog, and its title names the modifier', async () => {
+    const title = await laneTitle();
+    expect(title).toHaveAttribute('title', TITLE);
+    await userEvent.click(title);
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(page()).toBe('board');
+    expect(storedKey()).toBe('');
+  });
+
+  // macOS turns a Ctrl-click into a secondary click: an `auxclick` with button 2 and the modifier held.
+  it.each([false, true])('a lane header’s title: a right click (Ctrl held: %p) opens neither', async (ctrlKey) => {
+    const title = await laneTitle();
+    act(() => {
+      fireEvent(title, new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 2, ctrlKey }));
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(page()).toBe('board');
+    expect(storedKey()).toBe('');
+  });
+
+  it('a lane header’s title with no page to open: a Cmd-click opens the issue, and no title promises more', async () => {
+    await renderGroup();
+    const title = headOf('PAY-120').querySelector('.jira-lane-title') as HTMLElement;
+    expect(title).not.toHaveAttribute('title');
+    fireEvent.click(title, { metaKey: true });
+    expect(onOpenIssue).toHaveBeenCalledTimes(1);
+    expect((onOpenIssue.mock.calls[0] as [JiraIssue])[0].key).toBe('PAY-120');
   });
 
   it('a plain click on each surface still opens the dialog and leaves the page alone', async () => {

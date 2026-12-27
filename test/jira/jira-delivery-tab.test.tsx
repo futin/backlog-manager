@@ -983,6 +983,51 @@ describe('reviewGate — a session blocks by where it is (spec §3)', () => {
     expect(gate([lk({ action: 'execute', row: rowAt('feat/x', undefined) })])?.kind).toBe('ticket');
     expect(gate([lk({ key: 'PAY-99', action: 'execute', row: rowAt('develop', undefined) })])?.kind).toBe('branch');
   });
+
+  /*
+    #936: a linked worktree need not sit under the repo's own folder, and the browser cannot read the `.git` file that says whose it is. The server lists
+    every folder the session counts for and sends them as `folders`; without the field (an older server) the path prefix above still stands. What the lists
+    hold for a given path is `sessionFolders`' own suite (agents-jira-live.test.ts); these cases pin which list the gate reads and that any entry holds.
+  */
+  describe('with the server’s `folders`', () => {
+    const other = (over: Partial<SessionLink>) => lk({ key: 'PAY-99', action: 'execute', ...over });
+    const at = (path: string, folders: string[]) => other({ repo: '/r/api', row: rowAt('feat/x', path), folders: { repo: ['/r/api'], row: folders } });
+    const linkedAt = (repo: string, folders: string[]) => other({ repo, row: null, folders: { repo: folders, row: [] } });
+
+    it('11. an unlocated link stored in a linked worktree of a candidate blocks as `branch`', () => {
+      const wt = '/r/micro/.worktrees/feat-x';
+      expect(gate([linkedAt(wt, [wt, '/r/micro/.worktrees', '/r/micro'])])).toMatchObject({ kind: 'branch', where: 'feat/x' });
+      expect(gate([other({ repo: wt, row: null })])).toBeNull();
+    });
+    it('12. a located session in a worktree outside the candidate’s folder blocks as `branch`', () => {
+      expect(gate([at('/r/micro-x', ['/r/micro-x', '/r/micro'])])).toMatchObject({ kind: 'branch', where: 'feat/x' });
+      expect(gate([other({ row: rowAt('feat/x', '/r/micro-x') })])).toBeNull();
+    });
+    it('13. a session in another repo on a branch of the same name does not', () => {
+      expect(gate([at('/r/api', ['/r/api'])])).toBeNull();
+      expect(gate([linkedAt('/r/api', ['/r/api'])])).toBeNull();
+    });
+    it('14. a repo of its own inside a candidate’s folder is not the candidate', () => {
+      expect(gate([at('/r/micro/vendor/lib', ['/r/micro/vendor/lib'])])).toBeNull();
+    });
+    it('15. a candidate that is itself a linked worktree holds a session at its top and in a subfolder of it', () => {
+      expect(gate([at('/r/micro', ['/r/micro', '/r/main'])])?.kind).toBe('branch');
+      expect(gate([at('/r/micro/client', ['/r/micro/client', '/r/micro', '/r/main'])])?.kind).toBe('branch');
+      expect(gate([linkedAt('/r/micro/client', ['/r/micro/client', '/r/micro', '/r/main'])])?.kind).toBe('branch');
+    });
+    it('16. a session launched in a subfolder of a candidate blocks as `branch`, located or not', () => {
+      expect(gate([at('/r/micro/client', ['/r/micro/client', '/r/micro'])])).toMatchObject({ kind: 'branch', where: 'feat/x' });
+      expect(gate([linkedAt('/r/micro/client', ['/r/micro/client', '/r/micro'])])).toMatchObject({ kind: 'branch', where: 'feat/x' });
+    });
+    it('17. an unlocated link’s ACTIVE row is judged by the row’s folders, its stored branch by the link’s', () => {
+      const un = { reachable: false, rowsAt: ok.rowsAt };
+      const row = rowAt('feat/x', '/r/micro-x', 'working');
+      const folders = { repo: ['/r/api'], row: ['/r/micro-x', '/r/micro'] };
+      expect(gate([other({ repo: '/r/api', branch: 'develop', row, folders })], {}, un)?.kind).toBe('branch');
+      // The link's folder is a candidate but its stored branch is not the MR's, and the row on the MR's branch is in another repo.
+      expect(gate([other({ branch: 'develop', row: rowAt('feat/x', '/r/api', 'working'), folders: { repo: ['/r/micro'], row: ['/r/api'] } })], {}, un)).toBeNull();
+    });
+  });
 });
 
 describe('reviewChangesBlock and the gate’s tails (spec §4, §5)', () => {

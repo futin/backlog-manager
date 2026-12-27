@@ -451,7 +451,9 @@ run is deliberately discarding, which is the one state where forcing means anyth
 tree and never `$PWD`: it is HEAD-relative, and on a `--base` run the project root's HEAD is a different branch (bug-38). When `branchDeleted` is `false` and
 `branchMergedIntoBase` is present there are two readings: **a refusal from the base tree** (`branchMergedIntoBase: false`) means the merge you think happened
 did not, and that _is_ worth stopping to understand before the next item builds on a base you may have misread. `branchMergedIntoBase: true` means the delete
-was **pointed at the wrong tree**, and says nothing about the merge — `cleanup` asked `git branch --merged <base>`, which settles it. The general rule: every
+was **pointed at the wrong tree**, and says nothing about the merge — `cleanup` asked `git branch --merged <base>`, which settles it. **Absent**, with a
+`branchError` that names a limit, means git was stopped before it answered (#913): the field is left out rather than guessed, because `false` there stops the
+run over a merge that may be perfectly real. The general rule: every
 cleanup command that follows a merge belongs in the tree that merge happened in.
 
 ---

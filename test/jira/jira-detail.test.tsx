@@ -18,6 +18,7 @@ import { formatCreated } from '../../client/src/lib/item-age';
 import { pollAge } from '../../client/src/lib/tracker';
 import type { JiraChildrenIndex } from '../../client/src/lib/jira-lanes';
 import { daysAgoStamp } from '../helpers/dates';
+import { glyphSvg } from '../helpers/glyph-svg';
 import { NoGitlab } from '../helpers/no-gitlab';
 import { resolveFixture, ticketBodyCases, type BodyFixture, type ResolvedFixture } from '../helpers/ticket-body-cases';
 import { JIRA_BUILTIN_LABELS, type AgentsStatus, type DashboardRow, type JiraLink, type JiraSessionsPayload, type JiraAction, type JiraBoardStatus, type JiraIssue, type JiraIssueDetail, type JiraStatusPayload } from '../../shared/types';
@@ -793,6 +794,23 @@ describe('JiraDetail — Run ▾ (Jira phase 5)', () => {
     expect(modalRun()).toBeDisabled();
     expect(modalRun()).toHaveTextContent('Running · 2h');
   });
+
+  it('with an older working Run and a newer quiet one, the title and the age are both the working one’s (#936)', async () => {
+    const working = link({ sessionId: 'a', startedAt: hoursAgo(3), row: row({ id: 'a', status: 'working' }) });
+    const quiet = link({
+      sessionId: 'b',
+      startedAt: hoursAgo(1 / 6),
+      quietSince: hoursAgo(1 / 12),
+      state: 'quiet',
+      row: row({ id: 'b', status: 'idle' })
+    });
+    // The server's live entry is the NEWEST live Run, here the quiet one: the age must not be read off it.
+    const entry = { ...SESSION()['PAY-131'], sessionId: 'b', startedAt: quiet.startedAt };
+    mount({ status: { live: { 'PAY-131': entry } }, sessions: payload(working, quiet) });
+    await screen.findByText('not');
+    expect(modalRun()).toHaveAttribute('title', 'a Run on PAY-131 is still working');
+    expect(modalRun()).toHaveTextContent('Running · 3h');
+  });
 });
 
 describe('JiraDetail — Stop session (Jira phase 5)', () => {
@@ -1111,7 +1129,10 @@ describe('JiraDetail — the agent column (Jira sessions, spec §7.3)', () => {
     mount();
     await landed();
     await openTab(/^Ticket/);
-    expect(fact('Priority')?.querySelector('[data-tone]')).toHaveAttribute('data-tone', 'high');
+    const high = fact('Priority')?.querySelector('[data-tone]');
+    expect(high).toHaveAttribute('data-tone', 'high');
+    // The pill's own svg: the fact's label has a glyph too, so the one asked for is inside the pill.
+    expect(high?.querySelector('svg')?.outerHTML).toBe(glyphSvg('up', 10));
     const labels = document.querySelectorAll('.jira-detail-label');
     expect(Array.from(labels).map((n) => n.textContent)).toEqual(['payments', 'refunds']);
     const dts = Array.from(document.querySelectorAll('.jira-detail-facts dt'));
@@ -1123,6 +1144,18 @@ describe('JiraDetail — the agent column (Jira sessions, spec §7.3)', () => {
     const cells = Array.from(screen.getByRole('group', { name: 'Summary' }).querySelectorAll('dt')).map((d) => d.textContent);
     expect(cells).toEqual(expect.arrayContaining(['Status', 'Assignee', 'Sprint']));
     expect(cells).not.toContain('Parent');
+  });
+});
+
+describe('JiraDetail — the priority fact', () => {
+  it.each([null, ''])('is not drawn for a priority of %p', async (priority) => {
+    // The detail's own read replaces the card's issue once it lands, so both carry the empty priority.
+    answer = () => json(detail({ priority }));
+    mount({ issue: { ...CARD, priority } });
+    await landed();
+    await openTab(/^Ticket/);
+    expect(fact('Labels')).toBeTruthy();
+    expect(fact('Priority')).toBeFalsy();
   });
 });
 

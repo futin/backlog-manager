@@ -179,7 +179,8 @@ export class GithubSource implements ItemSource, ItemWriter {
         writers,
         this.poller.reviewLifted(repo, issue.number),
         this.poller.reviewPullOpen(repo, issue.number),
-        tickOutcomes.get(issue.number) ?? null
+        tickOutcomes.get(issue.number) ?? null,
+        this.poller.executeOnOrigin(repo, issue.number)
       );
       // `null` is a pull request, which the issues endpoint returns alongside
       // real issues and which is not an item at all — dropped silently,
@@ -243,7 +244,8 @@ export class GithubSource implements ItemSource, ItemWriter {
       this.poller.writerLookup(found.repo),
       this.poller.reviewLifted(found.repo, found.issue.number),
       this.poller.reviewPullOpen(found.repo, found.issue.number),
-      tickOutcomesByIssue(this.poller.comments(found.repo), this.poller.writerLookup(found.repo)).get(found.issue.number) ?? null
+      tickOutcomesByIssue(this.poller.comments(found.repo), this.poller.writerLookup(found.repo)).get(found.issue.number) ?? null,
+      this.poller.executeOnOrigin(found.repo, found.issue.number)
     );
     return mapped === null ? null : mapped.item;
   }

@@ -5,7 +5,7 @@ import { useFetched } from '../../hooks/useFetched';
 import { useNow } from '../../hooks/useNow';
 import { fetchArchivedRun } from '../../lib/agents';
 import { projectLabel } from '../../lib/project-label';
-import { isNotRun, runDetailModel } from '../../lib/run-detail';
+import { runDetailModel } from '../../lib/run-detail';
 import type { RunDetailLive } from '../../lib/run-detail';
 import { stagePillTone } from '../../lib/run-stage';
 import { formatTurns, formatUsd, itemStageSpans, itemUsageTotals, runStageTotals } from '../../lib/run-stats';
@@ -23,6 +23,7 @@ import { ResolveParkedBlock } from './ResolveParkedBlock';
 import { RowTime } from './RunRowTime';
 import { StageBars } from './StageBars';
 import { StageTrack } from './StageTrack';
+import { isNotRun } from '../../../../shared/agent';
 import type { OrchestratorArchiveRun, OrchestratorRun, ResolveParkedRequest, ResolveParkedRun } from '../../../../shared/types';
 import { useTimeZone } from '../../hooks/TimeZoneContext';
 

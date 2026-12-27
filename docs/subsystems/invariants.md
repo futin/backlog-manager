@@ -797,7 +797,9 @@ back to `item.pid` before `cmdAbort`'s single `writeRunAtomic`, so `signalledIds
 written, since a wrong address is worse than none. `cmdAbort` signals it only when the item is non-terminal,
 `pidAlive(pid)` holds, and `ps -o args= -p <pid>` names a `claude` process: the cheap guard against the pid-reuse TOCTOU `pidAlive`'s own comment documents.
 That last guard's bias is the OPPOSITE of `pidAlive`'s, deliberately — a `ps` that fails or names something else is a decision NOT to signal, because the cost
-of not killing is a stray process a person can find and the cost of killing wrongly is somebody else's work. Mandatory in the TYPE (the compiler is the
+of not killing is a stray process a person can find and the cost of killing wrongly is somebody else's work. Not signalling is not tearing down, though: while
+the pid is alive and `ps` gave no name at all, the item's worktree and branch stay
+([#913](#a-skill-tool-never-waits-without-a-limit-and-a-timeout-is-never-an-answer)). Mandatory in the TYPE (the compiler is the
 fixture checklist) and absent from every run file written before bug-39, which do not contradict: the one reader guards with `Number.isInteger` before it goes
 anywhere near a signal.
 
@@ -876,7 +878,7 @@ stops execute rather than falling back to either mode, for the reason an
 `unsupported` source never falls back to `files`. A permission-layer
 denial of a git or `gh` step stops those steps and hands over the remaining commands; it is never retried another way. In a tracker project the pushed item then
 carries the `in-review` label, which every per-item gate reads as `a PR is open for this item` (the board and server as `in review, but no open PR references
-this item` once no open PR references it) — see [the twelve item-write
+this item` once no open PR references it, plus where the work was last seen) — see [the twelve item-write
 routes](#the-twelve-item-write-routes-are-guarded-refused-for-files-and-serialised-per-item).
 
 **Groom's `pr` mode is the same argument applied to a third tree** (the groom-PR spec). A groom used to land on disk only — uncommitted, in the checkout it ran
@@ -2148,15 +2150,22 @@ answer:
   the server reads it too, through `itemLadderBlock`, the one home of the order of these rungs — `plan` and `dispatch()` refuse with the same sentence, `a PR is
   open for this item`, or `in review, but no open PR references this item` (`IN_REVIEW_NO_PR_REASON`) when the mapper's `inReviewNoPr` says no open PR
   references the issue — the label set by an in-place execute, or left by a PR closed unmerged, guards work no PR carries, and saying a PR is open sent a
-  person looking for one that did not exist (ixray #214) — because the label is on the tracker, where
-  any machine's spawn can see it. A files item never carries the flag; its guard is the next entry's. **The guard ends when the work lands, label or
+  person looking for one that did not exist (ixray #214) — because the label is on the tracker, where any machine's spawn can see it. Since #995 the no-PR
+  sentence ends with whether `execute/<n>` is on origin and which machine last executed the item, because finished work nobody pushed read the same as work that
+  was lost (two items sat so for a day on 2026-12-05). It never says "unpushed": an in-place execute may have left its work uncommitted or on another branch, a PR
+  closed unmerged may have had its branch deleted, and the server cannot see another machine's git, so "not on origin, last executed on X" is all it knows. Origin
+  is one `matching-refs` read per sync, sent only while an item needs it, and a failed read, a sync that ends before the read, or an issue flagged since it leaves
+  the branch out of the sentence rather than calling it missing. A files item never carries the flag; its guard is the next entry's. **It speaks on an open item
+  only** (#995): it exists to stop a second execution, and a closed issue has none. A rejected issue keeps its label for good and still derives `capture`, which
+  files a new item, so the rung used to disable that chip in Archive with nothing on the board to clear it, Lift being drawn on open items alone. **The guard ends
+  when the work lands, label or
   no label** (#411): a partial fix ships as `Refs #<n>`, which closes nothing, so after #362 merged #266 kept its label and read "a PR is open" with none
   open, until a person noticed. The mapper now drops `inReview` while `TrackerPollerService.reviewLifted` holds — a PR whose body references the issue after a
   keyword (`pullRefs`: GitHub's closing words plus `ref`/`refs`; a bare `#n` mention never counts) merged into the repo's default branch, no referencing PR
   is open, and that merge is the most recently closed referencing PR (`decidingPull`). The latest, never any: groom's `pr`-mode plan PR says `Refs #<n>` and
   merges into main before execute runs, so "any merged PR" would lift the guard over an execute PR later closed unmerged and run the item twice. Derived, never written: the server's tracker writes are the twelve guarded routes and a merge the poller sees is not one, so the label stays on the
   issue and `review <n> off` stays the person's tidy-up. The issues read already carries every PR with `merged_at`; only the BASE needs `GET /pulls/<n>`, made
-  once per merged PR that could lift a still-labelled OPEN issue and cached for the process (a closed issue is never asked about: no gate reads the flag on a done item, and its label is never removed, so asking cost every restart ~400 calls, 2026-12-10), a failure leaving the guard on. A latest merge into a feature branch, a
+  once per merged PR that could lift a still-labelled OPEN issue and cached for the process (a closed issue is never asked about: no gate reads the flag on a closed item, and its label is never removed, so asking cost every restart ~400 calls, 2026-12-10), a failure leaving the guard on. A latest merge into a feature branch, a
   latest PR closed unmerged and a base not yet learned all keep it — the first two because the work has not reached the default branch.
 - **An execute branch or tree already holds this files item** — `executeHeldBlock` (`server/src/agents/execute-held.util.ts`, #427), right after the in-review rung
   and server-side only: `plan` and `dispatch()` refuse with `an execute branch or worktree already holds this item`, and `DispatchButton` stays enabled because the
@@ -3667,6 +3676,57 @@ Three cases, because each covers something the others cannot:
   an entry point nobody has written yet. Comment lines are stripped before matching because `retro.mjs`'s own note quotes the literal `process.exit()` twice
   while being the correct file.
 
+## A skill tool never waits without a limit, and a timeout is never an answer
+
+The skill CLIs are synchronous and an unattended session waits on them, so one child that never exits holds everything above it: the session, the item's claim,
+a run's lease, a tick's lock. Nothing has to be broken for that to happen. A `post-checkout` hook that waits for input, a git-lfs smudge filter on a dead
+network, a repository on a mount that went away: each is a local git call that never returns, and none of them prints anything.
+
+**It was fixed one call at a time, and that did not end.** #586 bounded the API calls, the init pull and the tick's `gh` read; #760 bounded `orchestrate.mjs`'s
+`git worktree add`; #886 then found the same call bare in `jira.mjs`, under a comment saying every other git call there was "local and quick". Local is not
+quick. So #913 bounded all of them and wrote the rule down as something a test can fail on.
+
+**One runner per file, and it refuses to run without a limit.** `runBounded` throws a programming error when `timeout` is missing or not positive, so the
+mistake shows on the first run of the new call and not on the day it hangs. It is copied into each tool rather than shared, because a skill's `tools/` never
+imports another's: pruning one skill must not break the rest. The guard, `test/guards/skill-spawn-bound.test.ts`, reads source, because behaviour cannot catch
+this: a call with no limit passes every test that does not hang that one call.
+
+**A timeout is "no answer", and that is the half that matters more.** Adding `timeout:` alone would have made things worse. When `spawnSync` kills a child it
+returns `status: null`, which is not `0`, and nearly every call site reads "not `0`" as a fact about the repository: no such branch, not a git repository, the
+item is not in this tree, the process is dead. Each of those reads has an action behind it — make the branch, skip the item, park it as absent, clean up — so a
+slow disk would have turned into a wrong answer that something then acted on. Throwing by default makes the safe outcome the one a new call site gets for free.
+A site that has a real failure branch asks for the result instead and handles the timeout before it looks at the status:
+
+- `orchestrate.mjs worktree` parks with "could not check that the item is in the worktree", never with "it is not there";
+- `merge-check` parks when the scan for the tree holding the base timed out, because "no tree holds it" would send it to make a second one;
+- `cleanup` keeps the branch and pages a person when a removal was killed and the directory is still there, and pages nobody when it is gone;
+- `abort` names the tree it could not finish removing, leaves that branch, and goes on to the next item; and when `ps` does not name a live pid — it hit its
+  limit, failed, or could not start — it neither signals it nor removes its tree, because "not a claude process" is an answer `ps` did not give and the session
+  may still be writing there;
+- `jira.mjs worktree` does not read a killed add as "only the hook failed" although the tree looks complete: a hook stopped half way did not run. And a
+  fast-forward killed half way names its tree as left behind even when the tree was there before the call: git has written some of origin's files under the old
+  HEAD, and the next Continue would enter that tree and take them for the person's uncommitted work;
+- `pr-resolve.mjs lock take` names a removal it could not finish in `cleanup` and still prints that the lock is taken, because by then it is.
+
+The converse holds too: an answer that came is not a timeout. `spawnSync` waits for the program's pipes as well as for the program, so a `post-checkout` hook
+that ends but leaves a child in the background holds `git worktree add` to its limit although git ended long before, with an exit code. `jira.mjs`'s runner
+reads that code; a program the limit killed has none.
+
+A limit is not the only thing that kills a child. One taken by the OOM killer comes back from the runner with a null status, no error and an empty stdout, so a
+caller whose empty output means something checks the status too: `backlog.mjs import` refuses unless `git status` exited 0, since "nothing uncommitted" is what
+lets it delete the item files. `review.mjs` settles it in its one `git` helper: a git that could not start or that a signal ended throws the same no-answer
+error as a timeout, since its empty stderr is also what "no merge base" looks like.
+
+**The numbers.** 60 s for a local read sits inside the two-minute default of the Bash call a session runs the tool under, so the person reads the tool's
+sentence and not a kill. 300 s for `git worktree add`, `remove` and `prune` is the number #760 chose: they write or delete a whole checkout and run the
+repository's hooks, and a large healthy one takes minutes. That is past the same two-minute default, so a limit there is worth something only when the session
+raises it: the prose at each such call asks for `timeout: 600000`, the most the Bash tool accepts. `abort` can stall once per item and writes its findings only
+after the last one, so two full stalls would already reach that ceiling: its teardown shares 420 s, and past that each child gets 10 s. The up to three calls
+of `pr-resolve.mjs lock take`'s cleanup share a budget the same way, for a sharper reason: the lock is taken before them, so a call cut off there leaves a
+session holding a lock it was never told about. Calls that had a limit before kept it. The signal stays SIGTERM, on which git removes its lock files; the verify
+command and the plugin list keep SIGKILL, which they had chosen for their own reasons. What SIGTERM leaves open is a child that ignores it, which `spawnSync`
+goes on waiting for: accepted, because git is not one, and a SIGKILL would leave its lock files behind for every healthy-but-slow case.
+
 ## This file stays one document (decided 2026-09-12, task-33)
 
 The question task-33 deferred to the end of its pass: now that df008f8 gave **every** `CLAUDE.md` invariant a long-form home here and d7463d2 cut `CLAUDE.md`
@@ -3983,7 +4043,7 @@ page value lives in a module store (`hooks/useJiraPage.ts`, on `hooks/persistedS
 the tree and the page are two mounted writers, and a per-caller copy would leave one of them looking at the page the other has just left.
 
 The ticket page (Jira detail tabs spec §2) adds links of the same kind and no switch: the issue modal's `Open full page ↗`, and a Cmd-, Ctrl- or middle-click
-on a card, a list row or a Sessions title. Each is `JiraView`'s `openPage`, which writes the ticket key store first (with the origin, the page it was clicked
+on a card, a lane header's title, a list row or a Sessions title. Each is `JiraView`'s `openPage`, which writes the ticket key store first (with the origin, the page it was clicked
 on) and then calls the same threaded `onOpenJiraPage('ticket')`, so a link to a ticket means what any other page link means. The rail has no ticket row, because
 the ticket is not a place a reader returns to by menu: it is a link. The key lives in the address (`/?section=jira&ticket=<KEY>`), so a reload, a paste and a
 new tab reopen it and the browser's Back leaves it; a `ticket` page with no key would be a page with nothing to read, so `JiraView` writes `board` back for a
@@ -4914,7 +4974,8 @@ unlabelled on purpose, so the next session that wins the claim takes it over. Ex
 review approved; a person runs `review <id> off` when the PR closes unmerged, and a `Refs #<n>` PR merged into the default branch
 lifts the flag by derivation without touching the label (#411, the "A PR for this item is open" rung). Every per-item gate reads the mapped `inReview` flag
 through one sentence, `a PR is open for this item` (`IN_REVIEW_REASON`, `shared/agent.ts`, with hand-kept copies in `orchestrate.mjs` and execute's skill
-text) — save that the board and the server say `in review, but no open PR references this item` (`IN_REVIEW_NO_PR_REASON`) while `inReviewNoPr` holds, a
+text) — save that the board and the server say `in review, but no open PR references this item` (`IN_REVIEW_NO_PR_REASON`), plus where the work was last seen
+(#995), while `inReviewNoPr` holds, a
 precision the skills cannot have since they read the label alone: the board's Run button, the server's `plan`/`dispatch` ladder (an uncoded 409) and the orchestrator gate, which turns the item `ungroomed` with that
 reason so no new verdict reaches the run's stages. A files project has no label to carry, so `review` is tracker-only, and a files item's guard is what a
 `--finish pr` execute leaves behind, its `execute/<id>` branch or `.worktrees/execute-<id>` tree (#427): `an execute branch or worktree already holds this item`
@@ -5715,14 +5776,15 @@ it names the backlog-manager checkout the two commands belong to.
 `merge --ff-only` on a clean tree, two lines in the repository's `info/exclude`) — so it works with the stack down and never exits `2`, `3`, `5` or `6`. Its own
 codes are `0` (the tree is ready, its path printed as one JSON line), `1` (usage) and a new `4`: git refused, or one of the re-checks that guard a Run stopped
 it — a New branch that already exists, a Continue branch held by the mapped checkout or diverged from `origin` — and nothing was changed, or the sentence names
-what was left behind and the command that clears it. The exception is
-the command's, not the tool's: every other `jira.mjs` command still needs the stack and still says so with `5`. It is also the tool's first git-writing
-command, and it writes only into the tree it was asked for, the way `orchestrate.mjs worktree` does: no `--force`, no `-D`, no `prune`, no `reset`, no merge
-but `--ff-only`.
+what was left behind, with the command that clears it where one is safe to offer; a killed fast-forward names only the `git status` to look with. The
+exception is the command's, not the tool's: every other `jira.mjs` command still needs the stack and still says so with `5`. It is also the tool's first
+git-writing command, and it writes only into the tree it was asked for, the way `orchestrate.mjs worktree` does: no `--force`, no `-D`, no `prune`, no `reset`,
+no merge but `--ff-only`.
 
 **A failed `git worktree add` is judged by what is in the repo, not by its exit code (#886).** Git makes a `-b` branch before the checkout and keeps it when the
 checkout fails, so a refusal that promised "nothing changed" left a branch that turned the next Start into `<branch> exists — Start again with Continue`; and a
-repo's failing `post-checkout` hook makes the add exit non-zero over a tree that is complete. So a clean tree on the branch is a success with a note, and a
+repo's failing `post-checkout` hook makes the add exit non-zero over a tree that is complete. So a clean tree on the branch is a success with a note — except
+when the add was killed at its limit (#913), where the hook never finished and the tree is named as left behind — and a
 branch with no tree is deleted — only one this call made, and only through `update-ref -d <ref> <commit>`, which refuses if it has moved. Everything else is
 somebody's possible work: nothing is deleted, and the refusal prints the command for a person to run.
 
@@ -5864,7 +5926,8 @@ it settles, and an incomplete answer is never memoised. Its git still goes throu
 The synchronous `fs` reads (`readFileSync`, `readdirSync`, `statSync` in `orchestrator.service.ts`, `scan.util.ts`, `resolve.util.ts`) were not converted.
 During the incident `ls -R` of a backlog took 76 ms while git took 38 s; they were not what stalled anything, and converting them is churn with no failure
 behind it. The grep guard is for spawns only, and scoped to `server/src` — the skills' own CLIs (`skills/**/tools/*.mjs`) legitimately `spawnSync`, because
-nothing there serves requests. The one later exception is `archive()`'s per-file read (#751):
+nothing there serves requests (each call [has a limit](#a-skill-tool-never-waits-without-a-limit-and-a-timeout-is-never-an-answer)). The one later exception is
+`archive()`'s per-file read (#751):
 it reads every run file ever archived, so it is `fs/promises` (`readOneRunAsync`), while `runs()` and its other readers stay synchronous.
 
 The item scan (`scan.util.ts`) was looked at again on 2026-12-17 (#826), after an audit flagged its synchronous `stat` of every item file, and kept. Measured

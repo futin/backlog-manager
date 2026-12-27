@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 
@@ -416,12 +416,15 @@ describe('the status pills', () => {
 });
 
 describe('the foot: Last read and Read again', () => {
+  /** Each sweep's answer status, and the `retryAt` a refusal's body carries. */
+  type Sweeps = { github?: number; jira?: number; gitlab?: number; retryAt?: string };
+
   /** Every POST the card made, by URL, and how many times `/api/trackers` was read. */
-  function stubRead(sweeps: { github?: number; jira?: number; gitlab?: number } = {}): { posts: () => string[]; trackerReads: () => number } {
+  function stubRead(sweeps: Sweeps = {}): { posts: () => string[]; trackerReads: () => number } {
     const fn = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const status = init?.method === 'POST' ? (url.endsWith('/github/sweep') ? sweeps.github : url.endsWith('/gitlab/sweep') ? sweeps.gitlab : sweeps.jira) ?? 200 : 200;
-      return Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(init?.method === 'POST' ? { error: 'nothing is being polled' } : payload) } as Response);
+      return Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(init?.method === 'POST' ? { error: 'nothing is being polled', retryAt: sweeps.retryAt } : payload) } as Response);
     });
     global.fetch = fn as unknown as typeof fetch;
     return {
@@ -430,7 +433,7 @@ describe('the foot: Last read and Read again', () => {
     };
   }
 
-  async function renderWithStub(sweeps?: { github?: number; jira?: number; gitlab?: number }) {
+  async function renderWithStub(sweeps?: Sweeps) {
     const probe = stubRead(sweeps);
     const state: JiraState = { data: jiraStatus(), loading: false, error: false, reload: jiraReload };
     render(
@@ -533,6 +536,51 @@ describe('the foot: Last read and Read again', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('nothing is being polled');
     expect(jiraReload).toHaveBeenCalledTimes(1);
+  });
+
+  /*
+    #936: `Read again` kept a rate limit's sentence, which names a clock, after that clock had passed; the chips' `Sync now` did not. Only `setTimeout`'s and
+    the date's fakes are needed, and they are installed after the card has rendered on real ones.
+  */
+  describe('a rate limit’s notice', () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+    const pressReadAgain = async (): Promise<void> => {
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Read again' }));
+        await jest.advanceTimersByTimeAsync(0);
+      });
+    };
+    const pass = async (minutes: number): Promise<void> => {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(minutes * 60_000);
+      });
+    };
+    const inTenMinutes = (): string => new Date(Date.now() + 10 * 60_000).toISOString();
+
+    it('leaves by itself once the wait is over', async () => {
+      await renderWithStub({ jira: 429, retryAt: inTenMinutes() });
+      jest.useFakeTimers();
+      await pressReadAgain();
+      expect(screen.getByRole('alert')).toHaveTextContent(/^Jira asked to wait until /);
+      await pass(9);
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+      await pass(1);
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('stays beside a failure no clock ends, until the next press', async () => {
+      await renderWithStub({ jira: 429, gitlab: 502, retryAt: inTenMinutes() });
+      jest.useFakeTimers();
+      await pressReadAgain();
+      expect(screen.getByRole('alert')).toHaveTextContent('nothing is being polled');
+      await pass(30);
+      expect(screen.getByRole('alert')).toHaveTextContent('Jira asked to wait until');
+      stubRead();
+      await pressReadAgain();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
   });
 
   it('says `API unreachable`, still reloads, and enables Read again, when a sweep’s fetch rejects', async () => {

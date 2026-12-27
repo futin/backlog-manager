@@ -2759,3 +2759,65 @@ test('tracker: a refused publish leaves the recover verdict and exit 0, with one
   assert.equal(readJson(fx.stateFile).items['#12'].outcome, 'failed');
   assert.equal(fs.existsSync(fx.lockFile), false);
 });
+
+// --- #913: every program this tool starts has a time limit -----------------------------------------------------------------------------------------------
+
+// `tick.mjs` runs `main` on import (it has no entry guard), so its runner is exercised in a child and what it did comes back as JSON.
+test('the runner refuses a call without a limit, kills a late child by name, and hands back a failure that came in time', () => {
+  const code = `
+    const { runBounded } = await import(${JSON.stringify(SCRIPT)});
+    const said = (fn) => { try { const r = fn(); return { status: r.status, stderr: r.stderr, timedOut: r.timedOut }; } catch (e) { return e.message; } };
+    console.log(JSON.stringify([
+      said(() => runBounded('git', ['--version'], { encoding: 'utf8' })),
+      said(() => runBounded('sleep', ['30'], { timeout: 300 })),
+      said(() => runBounded('sleep', ['30'], { timeout: 300 }, { timeoutAsResult: true })),
+      said(() => runBounded('sh', ['-c', 'echo said >&2; exit 3'], { encoding: 'utf8', timeout: 20_000 })),
+    ]));`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8' });
+  const [bare, late, asResult, failed] = JSON.parse(r.stdout);
+  assert.equal(bare, 'git was started without a time limit');
+  assert.equal(late, 'sleep 30 did not finish within 300 ms');
+  assert.deepEqual([asResult.status, asResult.timedOut], [null, 'sleep 30 did not finish within 300 ms']);
+  assert.deepEqual([failed.status, failed.stderr, failed.timedOut], [3, 'said\n', null]);
+});
+
+/** A `git` beside the fake `gh`, hanging on any call that contains `pattern`; `exec`, so the limit kills the sleep itself. */
+function hangGit(t, fx, pattern) {
+  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  fs.writeFileSync(path.join(fx.ghDir, 'git'), `#!/bin/sh\ncase "$*" in *"${pattern}"*) exec sleep 30;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  process.env.BM_SPAWN_TIMEOUT_MS = '2000';
+  t.after(() => delete process.env.BM_SPAWN_TIMEOUT_MS);
+}
+
+// `show` is the sharp one: a blob that could not be read is an item that is not committed, so before #913 a git killed at a limit would have come out as
+// "no ready bug or task" — an answer, exit 0, about a backlog nobody read. The others are "not a git repository", "base … is not a local branch" and "no
+// marker in any linked worktree".
+for (const pattern of ['show main:', 'rev-parse --git-dir', 'show-ref', 'worktree list']) {
+  test(`decide exits 2 and takes no lock when \`git ${pattern}\` hangs`, { timeout: 20_000 }, async (t) => {
+    const fx = project(t);
+    item(fx, 'bug-1', BUG_READY);
+    commitAll(fx.root);
+    hangGit(t, fx, pattern);
+
+    const r = await tick(fx, ['decide']);
+    assert.equal(r.status, 2, r.stdout);
+    assert.equal(r.stdout, '', 'no verdict: a verdict is an answer');
+    assert.match(r.stderr, /^tick\.mjs: git .* did not finish within 2 s\n$/);
+    assert.equal(fs.existsSync(fx.lockFile), false);
+  });
+}
+
+test('a git that hangs while a killed tick is recovered exits 2 and puts the stale lock back', { timeout: 20_000 }, async (t) => {
+  const fx = project(t);
+  item(fx, 'bug-1', BUG_READY);
+  commitAll(fx.root);
+  writeLockFile(fx, { host: 'h', verdict: { kind: 'execute', id: 'bug-1' }, base: 'main', at: ago(1000 * MIN) });
+  const before = fs.readFileSync(fx.lockFile, 'utf8');
+  hangGit(t, fx, 'ls-tree');
+
+  const r = await tick(fx, ['decide']);
+  assert.equal(r.status, 2, r.stdout);
+  assert.match(r.stderr, /ls-tree .* did not finish within 2 s/);
+  assert.equal(fs.readFileSync(fx.lockFile, 'utf8'), before, 'the next tick tries the recovery again');
+  assert.equal(fs.existsSync(fx.stateFile), false, 'nothing recorded about an item nobody could read');
+});

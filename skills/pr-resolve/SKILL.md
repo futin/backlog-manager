@@ -105,6 +105,11 @@ cd '<root>' && node "${CLAUDE_PLUGIN_ROOT}/skills/pr-resolve/tools/pr-resolve.mj
 cd '<root>' && node "${CLAUDE_PLUGIN_ROOT}/skills/pr-resolve/tools/pr-resolve.mjs" lock take '<owner>/<repo>#<N>' [--reclaim <sessionId>]
 ```
 
+**Make this call with the Bash tool's `timeout: 600000`.** It takes the lock first and then removes a dead resolve's trees, which may wait 300 s on one stalled
+`git worktree` command, and the default cuts the call off at 120 s, before it prints anything. The tool keeps that removal under the ten minutes itself. A call
+that is cut off all the same may have taken the lock: do not take it again, but stop with the full step 8, whose `lock release` removes only a lock this session
+holds — reason `lock take did not finish`.
+
 The lock lives outside the trees, at `lockFile`, so nothing a merge stages can ever pick it up, and it is taken with an exclusive create — of two sessions
 exactly one wins. A lock that already exists is stale when it is older than 3 hours, or when `--reclaim` names exactly the session it records; the tool claims a
 stale lock atomically, removes both trees the dead resolve left (`git worktree remove --force`, `git worktree prune`) and takes the lock fresh.

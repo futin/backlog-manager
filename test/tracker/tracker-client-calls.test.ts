@@ -28,6 +28,7 @@ describe('routeOf', () => {
     ['PATCH', 'https://api.github.com/repos/futin/x/issues/comments/991', 'PATCH /repos/:repo/issues/comments/:n', 'futin/x'],
     ['GET', `https://api.github.com/repos/futin/x/commits/${SHA}/status?per_page=100`, 'GET /repos/:repo/commits/:sha/status', 'futin/x'],
     ['DELETE', 'https://api.github.com/repos/futin/x/issues/7/labels/plan-review', 'DELETE /repos/:repo/issues/:n/labels/:name', 'futin/x'],
+    ['GET', 'https://api.github.com/repos/futin/x/git/matching-refs/heads/execute/', 'GET /repos/:repo/git/matching-refs/heads/execute', 'futin/x'],
     ['GET', 'https://api.github.com/user', 'GET /user', null],
     ['POST', 'https://api.github.com/graphql', 'POST /graphql', null]
   ])('%s %s → %s on %s', (method, url, route, repo) => {
@@ -54,10 +55,22 @@ describe('a repo whose owner or name is only dots', () => {
       await client.issues(repo, { token: TOKEN }),
       await client.comments(repo, { token: TOKEN }),
       await client.labels(repo, { token: TOKEN }),
+      await client.executeRefs(repo, { token: TOKEN }),
       await client.createLabel(repo, { name: 'n', color: 'c', description: 'd' }, { token: TOKEN })
     ];
     expect(impl).not.toHaveBeenCalled();
     for (const answer of answers) expect(answer).toMatchObject({ status: 0, data: null, error: expect.stringContaining('not an owner/name repository') });
+  });
+});
+
+describe('executeRefs', () => {
+  // The trailing slash is the filter: without it GitHub also matches `execute-foo`.
+  it('asks for heads/execute/, slash included', async () => {
+    const urls: string[] = [];
+    const inner = fake();
+    const client = new GithubClient(((url: string, init?: RequestInit) => (urls.push(url), inner(url, init))) as unknown as typeof fetch);
+    await client.executeRefs('futin/x', { token: TOKEN });
+    expect(urls).toEqual(['https://api.github.com/repos/futin/x/git/matching-refs/heads/execute/']);
   });
 });
 
