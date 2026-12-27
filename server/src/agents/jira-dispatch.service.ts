@@ -29,13 +29,13 @@ import { anyProjectRepoOrThrow, composeJiraPrompt, resolveJiraActionOrThrow } fr
 import type { JiraComposeAction } from '../jira/prompt.util';
 import { readRepoRefs } from '../jira/refs.util';
 import { jiraWriteOrThrow, unwrapJira } from '../jira/unwrap.util';
+import { foldCheckout } from '../jira/worktree-main.util';
 import { AgentsService } from './agents.service';
 import { authHeaders, dashboardError, readAgentsConfig } from './config.util';
 import { dashboardSessionRow } from './dashboard-sessions.util';
 import { JiraLiveReconciler } from './jira-live.service';
 import { stopDashboardSession } from './session-stop.util';
 import { SpawnOutcomeUnknown, spawnOutcomeUnknown } from './spawn-outcome.util';
-import { mainCheckoutOf } from './worktree-main.util';
 
 /** What a failure after a landed write says, appended to its own sentence: the write is not undone (spec §7), and the reader must not retry as if it were. */
 const ASSIGN_STANDS = ' — the assign stands';
@@ -388,12 +388,10 @@ export class JiraDispatchService {
   private branchBusy(candidates: string[], branch: string): 'session' | 'hold' | null {
     if (candidates.some((c) => this.held(`${c}\0${branch}`))) return 'hold';
     const inCandidate = (path: string | null | undefined): boolean => {
-      if (path === null || path === undefined || path === '') return false;
-      const normalised = normaliseRepoPath(path, homedir());
-      if (normalised === null) return false;
-      if (candidates.includes(normalised)) return true;
-      const main = mainCheckoutOf(normalised);
-      return main !== null && candidates.includes(main);
+      const checkout = foldCheckout(path, homedir());
+      if (checkout === null) return false;
+      // The path as given counts too: a project may map a checkout that is itself a linked worktree, and folding that one away would lose it.
+      return candidates.includes(checkout) || candidates.includes(normaliseRepoPath(path!, homedir())!);
     };
     const links = this.live.liveLinks();
     const onBranch = links.some((l) => {

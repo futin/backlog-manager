@@ -793,6 +793,21 @@ describe('JiraDetail — Run ▾ (Jira phase 5)', () => {
     expect(modalRun()).toBeDisabled();
     expect(modalRun()).toHaveTextContent('Running · 2h');
   });
+
+  it('with an older working Run and a newer quiet one, the title and the age are both the working one’s (#936)', async () => {
+    const working = link({ sessionId: 'a', startedAt: hoursAgo(3), row: row({ id: 'a', status: 'working' }) });
+    const quiet = link({
+      sessionId: 'b',
+      startedAt: hoursAgo(1 / 6),
+      quietSince: hoursAgo(1 / 12),
+      state: 'quiet',
+      row: row({ id: 'b', status: 'idle' })
+    });
+    mount({ sessions: payload(working, quiet) });
+    await screen.findByText('not');
+    expect(modalRun()).toHaveAttribute('title', 'a Run on PAY-131 is still working');
+    expect(modalRun()).toHaveTextContent('Running · 3h');
+  });
 });
 
 describe('JiraDetail — Stop session (Jira phase 5)', () => {
@@ -1123,6 +1138,18 @@ describe('JiraDetail — the agent column (Jira sessions, spec §7.3)', () => {
     const cells = Array.from(screen.getByRole('group', { name: 'Summary' }).querySelectorAll('dt')).map((d) => d.textContent);
     expect(cells).toEqual(expect.arrayContaining(['Status', 'Assignee', 'Sprint']));
     expect(cells).not.toContain('Parent');
+  });
+});
+
+describe('JiraDetail — the priority fact', () => {
+  it.each([null, ''])('is not drawn for a priority of %p', async (priority) => {
+    // The detail's own read replaces the card's issue once it lands, so both carry the empty priority.
+    answer = () => json(detail({ priority }));
+    mount({ issue: { ...CARD, priority } });
+    await landed();
+    await openTab(/^Ticket/);
+    expect(fact('Labels')).toBeTruthy();
+    expect(fact('Priority')).toBeFalsy();
   });
 });
 

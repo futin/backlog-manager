@@ -7,11 +7,12 @@ import { useJiraContext, type JiraReading } from '../../hooks/JiraContext';
 import { useProjectsContext } from '../../hooks/ProjectsContext';
 import { useTimeZone } from '../../hooks/TimeZoneContext';
 import { useTrackersContext } from '../../hooks/TrackersContext';
+import { useExpiringNotice } from '../../hooks/useExpiringNotice';
 import type { JiraPage } from '../../lib/jira-page';
 import type { GithubPage } from '../../lib/source-page';
 import { githubDown, githubUnread, gitlabLines, gitlabTone, jiraDown, jiraUnread, serviceTone, serviceWord, TONE_WORD } from '../../lib/service-status';
 import { projectsPerSource, sourceSectionOf } from '../../lib/sources';
-import { postSweep, refusalText, type SweepOutcome } from '../../lib/sweep';
+import { postSweep, refusalText, refusalUntil, type SweepOutcome } from '../../lib/sweep';
 import type { StateTone } from '../../lib/tones';
 import { platformLine, pollAge, reachLines } from '../../lib/tracker';
 import type { TrackerProjectRow } from '../../../../shared/types';
@@ -60,7 +61,7 @@ export function SourcesGroup({
   const answers = [projects.answeredAt, trackers.answeredAt, jira.answeredAt, gitlab.answeredAt].filter((t): t is number => typeof t === 'number');
   const answeredAt = answers.length === 0 ? null : Math.min(...answers);
   const [reading, setReading] = useState(false);
-  const [readNotice, setReadNotice] = useState<string | null>(null);
+  const { notice: readNotice, show: showReadNotice, clear: clearReadNotice } = useExpiringNotice();
   const inFlight = useRef(false);
   // One instant for the whole card, read here and passed down, because `lib/tracker.ts` reads no clock: every age on one surface is aged against one moment.
   // The card has no ticking clock of its own — it re-renders when the shell's `useTrackers` answers — so "now" is the moment it rendered.
@@ -102,13 +103,13 @@ export function SourcesGroup({
 
   // Read again: all three sweeps, then every context re-reads. A sweep's 409 means nothing is armed to sweep — Jira unconfigured or `unsupported` (a
   // configured Jira always keeps a chain now, for its mentions, even with every board `off`, so "idle" is no longer a 409), GitLab unconfigured or idle, or no
-  // github repo — which is not an error on a card whose job is to say what the machine has; anything else is a sentence under the foot. A ref guards the
-  // double click `reading` cannot.
+  // github repo — which is not an error on a card whose job is to say what the machine has; anything else is a sentence under the foot, which leaves by itself
+  // once every wait it names is over (`refusalUntil`). A ref guards the double click `reading` cannot.
   const readAgain = async (): Promise<void> => {
     if (inFlight.current) return;
     inFlight.current = true;
     setReading(true);
-    setReadNotice(null);
+    clearReadNotice();
     const [github, jiraOutcome, gitlabOutcome] = await Promise.all([postSweep('github'), postSweep('jira'), postSweep('gitlab')]);
     const outcomes: ['github' | 'jira' | 'gitlab', SweepOutcome][] = [
       ['github', github],
@@ -119,8 +120,8 @@ export function SourcesGroup({
     trackers.reload();
     jira.reload();
     void gitlab.refresh();
-    const refused = outcomes.flatMap(([service, o]) => (o.ok || o.status === 409 ? [] : [refusalText(service, o, zone)]));
-    setReadNotice(refused.length === 0 ? null : refused.join(' · '));
+    const refused = outcomes.flatMap(([service, o]) => (o.ok || o.status === 409 ? [] : [{ o, text: refusalText(service, o, zone) }]));
+    if (refused.length > 0) showReadNotice(refused.map((r) => r.text).join(' · '), refusalUntil(refused.map((r) => r.o)));
     inFlight.current = false;
     setReading(false);
   };

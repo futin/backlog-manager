@@ -477,7 +477,10 @@ describe('PullRequestsView — grouping and the rows', () => {
     await clickAndSettle(action('futin/y#12', 'Merge'));
     expect(screen.getByTestId('pr-repo-futin/x')).toHaveTextContent('showing 2 of 5');
     expect(document.querySelectorAll('[data-testid^="pr-truncated-"]')).toHaveLength(0);
-    expect(document.querySelectorAll('[data-testid^="pr-departed-"]')).toHaveLength(0);
+    // One departed line, the refused #12's, and it is the card's own: none stands outside a repo's card.
+    const departed = document.querySelectorAll('[data-testid^="pr-departed-"]');
+    expect(departed).toHaveLength(1);
+    expect(screen.getByTestId('pr-repo-futin/y')).toContainElement(departed[0] as HTMLElement);
   });
 });
 
@@ -628,8 +631,23 @@ describe('PullRequestsView — Cards order, refresh and receipts', () => {
     await advance(120_000);
     const receipt = within(screen.getByTestId('pr-repo-futin/y')).getByTestId('pr-receipt-futin/y#12');
     expect(receipt).toHaveTextContent(/^✓ #12 Ship the queue · Merged into main · squash · 2m ago$/);
-    expect(within(screen.getByTestId('pr-repo-futin/x')).getByText('#9 Pull Request is not mergeable')).toBeInTheDocument();
+    const departed = within(screen.getByTestId('pr-repo-futin/x')).getByText('#9 Pull Request is not mergeable');
+    // Its row is gone, so nothing else on screen says what became of the press: the line is announced, in Cards as in the List (#936).
+    expect(departed).toHaveAttribute('role', 'status');
     expect(screen.getByTestId('pr-repo-futin/x').querySelector('[data-testid^="pr-receipt-"]')).toBeNull();
+  });
+
+  // #936: Cards drew the line without the role the List had, so a screen reader heard nothing when an armed pull request left the page.
+  it("announces a settled write on a departed row, not only a refusal", async () => {
+    answerPost = () => ({ status: 200, body: { ok: true, outcome: 'auto-merge-enabled', pr: null, reread: true } });
+    await mount();
+    payload = { ...basePayload(), repos: [basePayload().repos[0], repo({ repo: 'futin/y', prs: [], total: 0 })] };
+    await clickAndSettle(action('futin/y#12', 'Auto-merge'));
+    await advance(1_500);
+    const line = within(screen.getByTestId('pr-repo-futin/y')).getByTestId('pr-departed-futin/y#12');
+    expect(line.tagName).toBe('P');
+    expect(line).toHaveAttribute('role', 'status');
+    expect(line).toHaveTextContent(/^#12 .*auto-merge armed/);
   });
 
   describe('the head refresh icon', () => {

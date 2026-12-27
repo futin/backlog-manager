@@ -983,6 +983,35 @@ describe('reviewGate — a session blocks by where it is (spec §3)', () => {
     expect(gate([lk({ action: 'execute', row: rowAt('feat/x', undefined) })])?.kind).toBe('ticket');
     expect(gate([lk({ key: 'PAY-99', action: 'execute', row: rowAt('develop', undefined) })])?.kind).toBe('branch');
   });
+
+  /*
+    #936: a linked worktree need not sit under the repo's own folder, and the browser cannot read the `.git` file that says whose it is. The server folds the
+    path and sends it as `checkout`; without the field (an older server) the path prefix above still stands.
+  */
+  describe('with the server’s `checkout`', () => {
+    const other = (over: Partial<SessionLink>) => lk({ key: 'PAY-99', action: 'execute', ...over });
+
+    it('11. an unlocated link stored in a linked worktree of a candidate blocks as `branch`', () => {
+      const wt = { repo: '/r/micro/.worktrees/feat-x', row: null };
+      expect(gate([other({ ...wt, checkout: '/r/micro' })])).toMatchObject({ kind: 'branch', where: 'feat/x' });
+      expect(gate([other(wt)])).toBeNull();
+    });
+    it('12. a located session in a worktree outside the candidate’s folder blocks as `branch`', () => {
+      const row = rowAt('feat/x', '/r/micro-x');
+      expect(gate([other({ row, checkout: '/r/micro' })])).toMatchObject({ kind: 'branch', where: 'feat/x' });
+      expect(gate([other({ row })])).toBeNull();
+    });
+    it('13. a session in another repo on a branch of the same name does not', () => {
+      expect(gate([other({ row: rowAt('feat/x', '/r/api'), checkout: '/r/api' })])).toBeNull();
+      expect(gate([other({ repo: '/r/api', row: null, checkout: '/r/api' })])).toBeNull();
+    });
+    it('14. a repo of its own inside a candidate’s folder is not the candidate', () => {
+      expect(gate([other({ row: rowAt('feat/x', '/r/micro/vendor/lib'), checkout: '/r/micro/vendor/lib' })])).toBeNull();
+    });
+    it('15. a candidate that is itself a linked worktree matches the path as given', () => {
+      expect(gate([other({ row: rowAt('feat/x', '/r/micro'), checkout: '/r/main' })])?.kind).toBe('branch');
+    });
+  });
 });
 
 describe('reviewChangesBlock and the gate’s tails (spec §4, §5)', () => {

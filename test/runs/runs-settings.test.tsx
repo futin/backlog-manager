@@ -122,16 +122,17 @@ describe('RunsSettings', () => {
       expect(pressedMode()).toEqual(['Merge into base']);
     });
 
-    // bug-36, kept through the card redraw: the long text behind `ⓘ more` still comes from `mergeModeOptionLabels(null)`, so it names no base — this row
-    // picks a default BEFORE any run exists — and the stale "every run does today" claim stays gone. Moved from `settings-view.test.tsx` in
-    // settings-by-product task 3.
-    it('words its merge-mode text without a base and without the stale claim', async () => {
+    // bug-36, kept through the card redraw: the long text behind `ⓘ more` names no base — this row picks a default BEFORE any run exists — and the stale
+    // "every run does today" claim stays gone. Since #936 it quotes the cards' own titles (`MERGE_MODE_TITLES`), so the text explains the words on screen.
+    it('words its merge-mode text with the three card titles, without a base and without the stale claim', async () => {
       await renderView();
       const row = screen.getByText('Default merge mode', { selector: '.set-name' }).closest('.set-row') as HTMLElement;
       await userEvent.click(within(row).getByRole('button', { name: 'ⓘ more' }));
       const text = row.textContent ?? '';
-      expect(text).toContain('Merge into the base branch');
-      expect(text).toContain('Open a PR into the base branch');
+      const cards = within(row).getAllByRole('button', { name: /^(Merge into base|Leave branches|Open a PR)/ });
+      expect(cards).toHaveLength(3);
+      for (const title of ['Merge into base', 'Leave branches', 'Open a PR']) expect(text).toContain(`“${title}”`);
+      expect(text).not.toContain('the base branch');
       expect(text).not.toContain('every run does today');
     });
 

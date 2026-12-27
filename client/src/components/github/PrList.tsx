@@ -4,6 +4,7 @@ import { Glyph } from '../ui/Glyphs';
 import { Pill } from '../ui/Pill';
 import { Segmented } from '../ui/Segmented';
 import { PolledAge } from './PrCards';
+import { DepartedOutcomeLine } from './PrOutcomeLine';
 import { PrRepoNotes } from './PrRepoNotes';
 import { PrRow } from './PrRow';
 import type { PrLayoutProps } from './pr-layout-props';
@@ -227,14 +228,7 @@ export function PrList(props: PrLayoutProps) {
                   </p>
                 ))}
                 {departed.map(({ key, outcome }) => (
-                  <p
-                    key={key}
-                    className={outcome.kind === 'error' ? 'prs-outcome prs-outcome-error' : 'prs-outcome'}
-                    role="status"
-                    data-testid={`pr-departed-${key}`}
-                  >
-                    {`${key} ${outcome.text}`}
-                  </p>
+                  <DepartedOutcomeLine key={key} prKey={key} kind={outcome.kind} text={`${key} ${outcome.text}`} />
                 ))}
               </div>
             )}

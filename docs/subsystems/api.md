@@ -278,7 +278,9 @@ them reads of git, never writes ([invariants](invariants.md#the-server-never-wri
 - `GET /api/jira/sessions` — every ticket–session link, live and ended, as `JiraSessionsPayload` (`{ links, reachable, rowsAt }`): each link is a `JiraLink`
   plus its derived `state` (`sessionState`, `shared/jira-sessions.ts`), the dashboard's `row` for a live one it lists (`null` for an ended one or one it does
   not list) and `stateSince`, the first time
-  THIS server saw it in that state. Memory only — the links and the rows the reconciler last read live in `JiraLiveService`; nothing here calls Jira or the
+  THIS server saw it in that state, and `checkout`, the main checkout a live link's session counts for (a linked worktree folded to its repo by `foldCheckout`,
+  `null` for an ended link), which the review gate compares with the MR's candidate repos. The links and the rows the reconciler last read live in
+  `JiraLiveService`, and the one thing read beside them is each live link's `.git`; nothing here calls Jira or the
   dashboard, so an unconfigured server answers it too (empty, `reachable: true`, no 503). `?open=1` records that a Jira page is on screen, which quickens the
   reconciler to ~15 s; the rail badge's read omits it. → [jira.md](jira.md#the-link-store)
 - `POST /api/jira/repo-defaults` — `{ path, base, namePattern }`, `null` meaning unset and both `null` deleting the path's document in `jiraRepoDefaults`.

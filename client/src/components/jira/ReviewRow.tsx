@@ -28,9 +28,16 @@ import { Glyph } from '../ui/Glyphs';
  * see.
  */
 
-/** Whether a dashboard row's checkout is one of the candidates: the main checkout itself or one of its `.worktrees/` trees (how a Jira worktree is laid out). */
-function inCandidate(path: string | undefined, repos: readonly string[]): boolean {
-  return path !== undefined && repos.some((r) => path === r || path.startsWith(`${r}/`));
+/**
+ * Whether a session sits in one of the candidates. `checkout` is the server's answer (`JiraSessionsPayload`): the path folded to its main checkout, which a
+ * linked worktree outside the repo's own folder needs and the browser cannot work out. Beside it the path as given, for a project that maps a checkout which
+ * is itself a linked worktree — dispatch's `branchBusy` tests the same two. Only a payload without the field, from an older server, falls back to the path
+ * prefix, which finds the `.worktrees/` trees a Jira worktree is laid out in and no other.
+ */
+function inCandidate(path: string | undefined, checkout: string | null | undefined, repos: readonly string[]): boolean {
+  if (path === undefined) return false;
+  if (checkout === undefined) return repos.some((r) => path === r || path.startsWith(`${r}/`));
+  return repos.includes(path) || (checkout !== null && repos.includes(checkout));
 }
 
 /**
@@ -72,12 +79,17 @@ export function reviewGate(
     const onKeyRun = l.key === issue.key && l.how === 'run';
     if (located) {
       if (onKeyRun && l.action === 'review') return ticket(l.name);
-      if (row.gitBranch === mr.sourceBranch && inCandidate(row.projectPath, repos)) branch ??= { name: l.name, where: mr.sourceBranch, kind: 'branch' };
+      if (row.gitBranch === mr.sourceBranch && inCandidate(row.projectPath, l.checkout, repos))
+        branch ??= { name: l.name, where: mr.sourceBranch, kind: 'branch' };
     } else if (onKeyRun) return ticket(l.name);
     else if (
-      (l.branch === mr.sourceBranch && repos.includes(l.repo)) ||
-      // An unlocated link's ACTIVE row on the branch still blocks (unknown location blocks), as the server's `branchBusy` does for it.
-      (row !== null && (row.status === 'working' || row.status === 'question') && row.gitBranch === mr.sourceBranch && inCandidate(row.projectPath, repos))
+      (l.branch === mr.sourceBranch && (l.checkout === undefined ? repos.includes(l.repo) : inCandidate(l.repo, l.checkout, repos))) ||
+      // An unlocated link's ACTIVE row on the branch still blocks (unknown location blocks), as the server's `branchBusy` does for it. `checkout` is the
+      // link's own folder here, not the row's, so the row's path is judged by its prefix.
+      (row !== null &&
+        (row.status === 'working' || row.status === 'question') &&
+        row.gitBranch === mr.sourceBranch &&
+        inCandidate(row.projectPath, undefined, repos))
     )
       branch ??= { name: l.name, where: mr.sourceBranch, kind: 'branch' };
   }

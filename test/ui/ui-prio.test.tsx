@@ -29,4 +29,19 @@ describe('PriorityPill', () => {
     expect(render(<PriorityPill priority={null} />).container).toBeEmptyDOMElement();
     expect(render(<PriorityPill priority="" />).container).toBeEmptyDOMElement();
   });
+
+  // The List's column has a cell to fill either way, so it hands in the words for "none"; Jira sends an empty name as well as null (#936).
+  it.each([null, ''])('draws the fallback as the quiet low pill with no glyph for %p', (priority) => {
+    const { container } = render(<PriorityPill priority={priority} fallback="Not prioritised" />);
+    const pill = container.firstElementChild as HTMLElement;
+    expect(pill).toHaveTextContent('Not prioritised');
+    expect(pill).toHaveAttribute('data-tone', 'low');
+    expect(pill).toHaveAttribute('title', 'priority none');
+    expect(pill.querySelector('svg')).toBeNull();
+  });
+
+  it('ignores the fallback while there is a priority', () => {
+    const { container } = render(<PriorityPill priority="Medium" fallback="Not prioritised" />);
+    expect(container.firstElementChild).toHaveTextContent('Medium');
+  });
 });

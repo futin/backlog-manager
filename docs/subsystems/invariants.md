@@ -3921,7 +3921,7 @@ page value lives in a module store (`hooks/useJiraPage.ts`, on `hooks/persistedS
 the tree and the page are two mounted writers, and a per-caller copy would leave one of them looking at the page the other has just left.
 
 The ticket page (Jira detail tabs spec §2) adds links of the same kind and no switch: the issue modal's `Open full page ↗`, and a Cmd-, Ctrl- or middle-click
-on a card, a list row or a Sessions title. Each is `JiraView`'s `openPage`, which writes the ticket key store first (with the origin, the page it was clicked
+on a card, a lane header's title, a list row or a Sessions title. Each is `JiraView`'s `openPage`, which writes the ticket key store first (with the origin, the page it was clicked
 on) and then calls the same threaded `onOpenJiraPage('ticket')`, so a link to a ticket means what any other page link means. The rail has no ticket row, because
 the ticket is not a place a reader returns to by menu: it is a link. The key lives in the address (`/?section=jira&ticket=<KEY>`), so a reload, a paste and a
 new tab reopen it and the browser's Back leaves it; a `ticket` page with no key would be a page with nothing to read, so `JiraView` writes `board` back for a

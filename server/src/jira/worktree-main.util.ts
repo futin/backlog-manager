@@ -1,6 +1,8 @@
 import { readFileSync, statSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 
+import { normaliseRepoPath } from './config.util';
+
 /**
  * The main checkout a session's `projectPath` belongs to, for branch detection (Jira sessions §5): a session launched in a ticket's linked worktree
  * (`<repo>/.worktrees/PAY-151-x`) has a launch cwd that is never the path Setup maps, so detection resolves it back to the repo it was cut from.
@@ -31,4 +33,17 @@ export function mainCheckoutOf(path: string): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * The checkout a session's folder counts for: `path` in the one spelling the Jira settings store (`normaliseRepoPath`), folded from a linked worktree to the
+ * main checkout it was cut from, wherever on disk that worktree sits. The normalised path itself where `mainCheckoutOf` cannot say — a folder this machine
+ * does not hold is still comparable as given — and `null` for a path with no stored spelling, or none at all.
+ *
+ * One function for the two sides of the review gate, so they cannot disagree on where a session is: dispatch's `branchBusy`, and `GET /api/jira/sessions`,
+ * which sends the answer as each live link's `checkout` because the browser cannot read a `.git` file.
+ */
+export function foldCheckout(path: string | null | undefined, home: string): string | null {
+  const normalised = path === null || path === undefined ? null : normaliseRepoPath(path, home);
+  return normalised === null ? null : (mainCheckoutOf(normalised) ?? normalised);
 }

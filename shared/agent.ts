@@ -737,6 +737,18 @@ export function queueItemIs(queueId: string, item: BacklogItem): boolean {
 export const RUN_HELD_STAGES: readonly RunStage[] = [...RUN_CLAIMED_STAGES, ...ATTENTION_RUN_STAGES];
 
 /**
+ * The two stages at which a run let an item go without ever working it: `ungroomed` (the preflight gate refused it) and `skipped` (another run held its
+ * claim). The one list, for both sides: the hub tile's progress count, the Runs detail's receded rows and the row time that is left blank all ask `isNotRun`.
+ * `STAGE_TONE`'s `muted` tone (client/src/lib/run-stage.ts) is how the same two are drawn, and a test holds the two to each other.
+ */
+export const NOT_RUN_STAGES: readonly RunStage[] = ['ungroomed', 'skipped'];
+
+/** Whether a run let this item go without ever working it (`NOT_RUN_STAGES`). */
+export function isNotRun(stage: RunStage): boolean {
+  return NOT_RUN_STAGES.includes(stage);
+}
+
+/**
  * Is a fresh orchestrator run holding this item — working it, or stopped on it
  * waiting for a person?
  *

@@ -195,11 +195,11 @@ view under `board/orchestrate/` over the one `OrchestrateDraft` the hook returns
    settings files, taken together, do not allow every git merge command the run uses (it lists only the rules still missing), and, for a non-`main` base, a note
    saying `main` will not be written. The merge-mode picker's option words come from `mergeModeOptionLabels` (`lib/merge-mode.ts`) and are **derived from the
    picked base** — `Merge to <base>` — so the control and that note are one statement rather than two that can disagree (bug-36). Settings, picking a default
-   before any run and so before any base exists, calls the same function with `null` and gets `Merge into the base branch`; `null` there means "no base is
-   knowable", never `main`. The third option, `pr`, is **offered only for a `github`-source project**: the sheet takes a `source` prop that `BoardView` passes
-   from the registered project's `ProjectSummary.source` — never off `items[0]`, which an empty queue does not have — and a `pr` Settings default (or a `pr`
-   pick left over from another project) reads as `merge` on any project whose source is not `github`. Settings is pre-project, so it lists `pr` for every
-   project and leaves the refusal to the sheet and to the server's 400.
+   before any run and so before any base exists, names none: its three cards and the `ⓘ more` text that explains them share the short titles of
+   `MERGE_MODE_TITLES` in the same file (`Merge into base`, `Leave branches`, `Open a PR`). The third option, `pr`, is **offered only for a `github`-source
+   project**: the sheet takes a `source` prop that `BoardView` passes from the registered project's `ProjectSummary.source` — never off `items[0]`, which an
+   empty queue does not have — and a `pr` Settings default (or a `pr` pick left over from another project) reads as `merge` on any project whose source is not
+   `github`. Settings is pre-project, so it lists `pr` for every project and leaves the refusal to the sheet and to the server's 400.
 
 **Run on, when more than one machine can take the launch.** `components/ui/RunOn.tsx` draws one toggle card per machine at the top of both the launch sheet and
 Orchestrate step 3, and nothing below two machines, so a files project or a setup with no remote is the sheet it always was. A machine the server did not offer
@@ -292,7 +292,7 @@ threshold, so the rail appears only with content width set to full. Watchdog ren
   drops to the `Stopping` reading and offers no control at all — no withdrawal, because the `--abort` session has already been spawned, and no Resume in any
   branch. When the run file carries a `prUrl` that passes `isPrUrl`, the sheet closes on `PR opened · <base> → <prTarget> · #<n>`, a link-out opened with
   `rel="noopener noreferrer"`. `mergeModeLabel`'s pill reads `PR mode` for an effective `pr` run and `branch mode (downgraded)` for a degraded one. Items the
-  run let go of without working them (`ungroomed`, `skipped`; `isNotRun`, `lib/run-detail.ts`) are the exception to pipeline order: `notRunLast` moves them
+  run let go of without working them (`ungroomed`, `skipped`; `isNotRun`, `shared/agent.ts`) are the exception to pipeline order: `notRunLast` moves them
   below the rest, receded, with a plain `not run` where the other rows read their span line, because at the top with a `queue 43s` they read as items still
   waiting their turn. On a LOCAL run's item with a session id while the dashboard has agents on, a closed `Subagents` disclosure (`SubagentDisclosure`, #611)
   follows, kept on an ended item as its post-mortem. The attention entries come last of all — an empty list is the common case and the chip row already carries

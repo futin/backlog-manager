@@ -27,7 +27,7 @@ import {
 } from '../../lib/jira-list';
 import { openButtons, runLabel, stripTitle, surfaceWord } from '../../lib/jira-sessions';
 import type { JiraPage } from '../../lib/jira-page';
-import { browserPlatform, fullPageTitle, wantsPage, wantsPageAux } from '../../lib/open-intent';
+import { browserPlatform, fullPageTitle, pageClickProps, wantsPage, wantsPageAux } from '../../lib/open-intent';
 import { projectLabel } from '../../lib/project-label';
 import { sessionTone } from '../../lib/tones';
 import { pollAge } from '../../lib/tracker';
@@ -360,7 +360,8 @@ function ListRowView({
   const canRun = row.ended && data !== null && runChipState(issue, runStatus(data, config), payload) !== 'live';
   // A Cmd-, Ctrl- or middle-click opens the ticket page instead of Detail (spec §2.3); the row's middle-click passes `rowOpens` as its click does, with no
   // selection to read, so one on `Open`, `Run ▾` or the title button stays that control's — the title button takes its own.
-  const open = (e: MouseEvent): void => (onOpenPage !== undefined && wantsPage(e) ? onOpenPage(issue) : onOpenIssue(issue, row.onBoard ? childrenOf : null));
+  const openModal = (): void => onOpenIssue(issue, row.onBoard ? childrenOf : null);
+  const open = (e: MouseEvent): void => (onOpenPage !== undefined && wantsPage(e) ? onOpenPage(issue) : openModal());
   const onRowClick = (e: MouseEvent<HTMLTableRowElement>): void => {
     if (rowOpens(e.currentTarget, e.target, window.getSelection()?.toString() ?? '')) open(e);
   };
@@ -389,11 +390,8 @@ function ListRowView({
         <button
           type="button"
           className="jira-list-title"
+          {...pageClickProps(openModal, onOpenPage && (() => onOpenPage(issue)))}
           title={pageTitle === undefined ? issue.summary : `${issue.summary}\n${pageTitle}`}
-          onClick={open}
-          onAuxClick={(e) => {
-            if (onOpenPage !== undefined && wantsPageAux(e)) onOpenPage(issue);
-          }}
         >
           {issue.summary}
         </button>

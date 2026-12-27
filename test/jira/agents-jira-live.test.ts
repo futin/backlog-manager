@@ -10,7 +10,7 @@ import { RUN_META } from '../helpers/jira';
 import { fakeJiraConfig, type FakeJiraConfig } from '../helpers/jira-config';
 import { dashboardSessionRows, dashboardSessions } from '../../server/src/agents/dashboard-sessions.util';
 import { readAgentsConfig } from '../../server/src/agents/config.util';
-import { mainCheckoutOf } from '../../server/src/agents/worktree-main.util';
+import { mainCheckoutOf } from '../../server/src/jira/worktree-main.util';
 import type { JiraIssue } from '../../shared/types';
 import {
   JIRA_DETECT_RETRY_MS,

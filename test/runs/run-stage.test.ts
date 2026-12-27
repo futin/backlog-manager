@@ -11,6 +11,7 @@ import {
 } from '../../client/src/lib/run-stage';
 import { MACHINE_STAGES } from '../../client/src/lib/run-stats';
 import { stepperStages } from '../../client/src/lib/run-time';
+import { isNotRun } from '../../shared/agent';
 import { PIPELINE_STAGES, RUN_CLAIMED_STAGES } from '../../shared/types';
 import type { OrchestratorRun, RunStage } from '../../shared/types';
 
@@ -71,6 +72,12 @@ describe('run stage tones', () => {
     expect(STAGE_TONE.parked).toBe('warn');
     expect(STAGE_TONE.skipped).toBe('muted');
     expect(STAGE_TONE.ungroomed).toBe('muted');
+  });
+
+  // The tone is a drawing and `isNotRun` the fact behind it (shared/agent.ts), read by both sides: neither may gain a stage the other lacks (#936).
+  it('draws muted exactly the stages a run never worked', () => {
+    expect(ALL_STAGES.filter((s) => STAGE_TONE[s] === 'muted')).toEqual(ALL_STAGES.filter(isNotRun));
+    expect(ALL_STAGES.filter(isNotRun).sort()).toEqual(['skipped', 'ungroomed']);
   });
 
   /**

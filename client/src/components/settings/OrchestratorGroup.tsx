@@ -4,9 +4,9 @@ import { Glyph, type GlyphName } from '../ui/Glyphs';
 import { NumberField } from '../ui/NumberField';
 import { Select } from '../ui/Select';
 import { useSettings } from '../../hooks/useSettings';
-import { mergeModeOptionLabels } from '../../lib/merge-mode';
+import { MERGE_MODE_TITLES, QUESTION_MODE_LABELS } from '../../lib/merge-mode';
 import { FIX_LOOP_LADDER, LIMITS } from '../../lib/settings';
-import { MERGE_MODES } from '../../../../shared/types';
+import { MERGE_MODES, QUESTION_MODES } from '../../../../shared/types';
 import type { MergeMode, QuestionMode } from '../../../../shared/types';
 
 /*
@@ -15,13 +15,13 @@ import type { MergeMode, QuestionMode } from '../../../../shared/types';
  */
 
 /**
- * The three merge modes as icon cards: the title, the glyph and the one line are the brief's own words, in `MERGE_MODES` order, so a mode added to the union
- * without a card here is a type error rather than a silent gap.
+ * The three merge modes as icon cards: the glyph and the one line are the brief's own words, in `MERGE_MODES` order, so a mode added to the union without a
+ * card here is a type error rather than a silent gap. The title is `MERGE_MODE_TITLES`, beside the sheet's longer labels.
  */
-const MERGE_CARDS: Record<MergeMode, { title: string; line: string; glyph: GlyphName }> = {
-  merge: { title: 'Merge into base', line: "each item lands on the run's base", glyph: 'merge' },
-  branch: { title: 'Leave branches', line: 'stop at a reviewed branch per item', glyph: 'branch' },
-  pr: { title: 'Open a PR', line: 'one PR per run, tracker projects', glyph: 'pull-request' }
+const MERGE_CARDS: Record<MergeMode, { line: string; glyph: GlyphName }> = {
+  merge: { line: "each item lands on the run's base", glyph: 'merge' },
+  branch: { line: 'stop at a reviewed branch per item', glyph: 'branch' },
+  pr: { line: 'one PR per run, tracker projects', glyph: 'pull-request' }
 };
 
 /**
@@ -41,28 +41,15 @@ const MERGE_CARDS: Record<MergeMode, { title: string; line: string; glyph: Glyph
 export function OrchestratorGroup() {
   const { settings, update } = useSettings();
 
-  /*
-   * bug-36. `null`, and emphatically not `'main'`: this row picks a DEFAULT,
-   * at a moment when no run and therefore no base exists, so there is no
-   * destination for the label to name and the base-less wording is the honest
-   * one. The same function serves the Orchestrate sheet, where a base IS
-   * known and the label names it — which is the whole reason the words live
-   * in one place now. The hint interpolates these same two values rather than
-   * quoting them by hand; the hand-typed quote below is how the stale string
-   * came to exist in four independent copies, one of which task-44 could not
-   * have found by searching for the other.
-   */
-  const labels = mergeModeOptionLabels(null);
-
   return (
     <SettingsGroup title="Orchestrator" pill="this browser">
       {/* Three icon cards in place of the old select (spec §4.10): a choice that changes what a run DOES is worth seeing whole before it is made. The long
-          doctrine moved behind `ⓘ more`; the labels in it still come from `mergeModeOptionLabels`, so the sheet's picker and this text cannot disagree. */}
+          doctrine moved behind `ⓘ more`, which quotes the card titles, so it names the three things on screen above it. */}
       <SettingsRow
         stacked
         name="Default merge mode"
         hint="preselected in the Orchestrate sheet · overridable per launch"
-        more={`“${labels.merge}” merges each item into the branch the run was started on, which is main unless the launch picked another; “${labels.branch}” stops at a reviewed git branch per item instead; “${labels.pr}” drains the run onto a branch of its own and opens one pull request for the lot (tracker projects only).`}
+        more={`“${MERGE_MODE_TITLES.merge}” merges each item into the branch the run was started on, which is main unless the launch picked another; “${MERGE_MODE_TITLES.branch}” stops at a reviewed git branch per item instead; “${MERGE_MODE_TITLES.pr}” drains the run onto a branch of its own and opens one pull request for the lot (tracker projects only).`}
       >
         <div className="set-merge-cards" role="group" aria-label="Default merge mode">
           {MERGE_MODES.map((m) => {
@@ -75,7 +62,7 @@ export function OrchestratorGroup() {
                 className={on ? 'set-merge-card on' : 'set-merge-card'}
                 aria-pressed={on}
                 // The name is the title alone; the one-liner is the description, so a reader's tool says "Open a PR, button, pressed" and then the line.
-                aria-label={card.title}
+                aria-label={MERGE_MODE_TITLES[m]}
                 aria-describedby={`set-merge-${m}`}
                 onClick={() => update({ orchestrateDefaultMergeMode: m })}
               >
@@ -83,7 +70,7 @@ export function OrchestratorGroup() {
                   <GlyphTile glyph={card.glyph} tone={on ? 'green' : 'neutral'} />
                   {on && <Glyph name="tick" size={16} />}
                 </span>
-                <span className="set-merge-card-title">{card.title}</span>
+                <span className="set-merge-card-title">{MERGE_MODE_TITLES[m]}</span>
                 <span className="set-merge-card-line" id={`set-merge-${m}`}>
                   {card.line}
                 </span>
@@ -101,13 +88,10 @@ export function OrchestratorGroup() {
         hint="what a run does with a question nobody can answer · headless runs only"
         more="Want control over a question, start the run from a harness that has AskUserQuestion; start it from the board and you are choosing between skipping the item and letting the runner answer. Overridable per launch."
       >
-        <Select
+        <Select<QuestionMode>
           label="Default question mode"
           value={settings.orchestrateDefaultQuestionMode}
-          options={[
-            { value: 'decide' as QuestionMode, label: 'Decide and continue' },
-            { value: 'park' as QuestionMode, label: 'Skip the item for me' }
-          ]}
+          options={QUESTION_MODES.map((q) => ({ value: q, label: QUESTION_MODE_LABELS[q] }))}
           onChange={(orchestrateDefaultQuestionMode) => update({ orchestrateDefaultQuestionMode })}
         />
       </SettingsRow>

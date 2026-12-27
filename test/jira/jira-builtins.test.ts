@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
-import { JIRA_BUILTINS, JIRA_BUILTIN_LABELS, isJiraBuiltin, jiraActionParam, parseJiraAction, parseJiraActionParam } from '../../shared/types';
+import { JIRA_BUILTINS, JIRA_BUILTIN_LABELS, JIRA_BUILTIN_TILE_LABELS, isJiraBuiltin, jiraActionParam, parseJiraAction, parseJiraActionParam } from '../../shared/types';
 
 /**
  * #657: the four built-in Jira actions are ONE tuple, `JIRA_BUILTINS` (`shared/types.ts`), and every reader asks `isJiraBuiltin`. Before it the four words
@@ -20,6 +20,10 @@ describe('the Jira built-in actions are one tuple', () => {
   it('lists the four built-ins, and the labels cover exactly those', () => {
     expect([...JIRA_BUILTINS]).toEqual(['execute', 'context', 'review', 'reply']);
     expect(Object.keys(JIRA_BUILTIN_LABELS).sort()).toEqual([...JIRA_BUILTINS].sort());
+  });
+
+  it('the launch sheet’s tiles have short titles of their own, for the two built-ins it offers', () => {
+    expect(JIRA_BUILTIN_TILE_LABELS).toEqual({ execute: 'End to end', context: 'Ticket loaded' });
   });
 
   it('isJiraBuiltin accepts each built-in and nothing else', () => {

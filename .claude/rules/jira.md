@@ -135,7 +135,9 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   (`session`) and `GET /api/jira/sessions`.
   `GET /api/jira/sessions` is every link, live and ended, as `JiraSessionsPayload` (`{ links, reachable, rowsAt }`): each carries `state` (`sessionState`,
   `shared/jira-sessions.ts`, derived and never stored), the dashboard's `row` for a live one the dashboard lists (`null` for an ended or an unlisted one) and
-  `stateSince`. It is memory only — it dials neither Jira nor the
+  `stateSince`, and a live one `checkout` (`foldCheckout`, `jira/worktree-main.util.ts`: the row's folder, else the link's `repo`, a linked worktree folded to
+  its main checkout — the browser's review gate cannot read a `.git` file, and dispatch's `branchBusy` folds with the same function; `null` once ended). Beside
+  that one file read per live link it is memory only — it dials neither Jira nor the
   dashboard, so an unconfigured server answers it too, with no 503 — while the link store has not loaded from Mongo it answers 503 `database unavailable` — and `?open=1` (the Jira section's own read, never the rail badge's) tells the reconciler a
   page is open; a read that OPENS the page (`pageOpen` was false) fires `JiraLiveService.onPageOpened`, and the reconciler drops a pending 60 s timer for a 15 s one.
   The Run gate is `run`-only and quiet-only. The dispatch RESERVES the key (`starting`, memory only, never written, dropped by a restart) before its first Jira
@@ -203,7 +205,7 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   outcome is unknown leaves it standing for `RUN_STALE_MS`, #877), on a desktop launch that answered
   no id, and at `confirm` (the stored link's `branch` then carries the gate). The gate (`branchBusy`, answering `'hold' | 'session' | null`) reads another
   review's hold, then each live link BY WHERE IT IS — `JiraLiveService.locate`'s row branch and path when the link has a fresh row, else its stored `branch`
-  and `repo` (any `how`; a linked worktree folded to its main checkout by `mainCheckoutOf`) — and `JiraLiveService.activeRows()` — `working` / `question`
+  and `repo` (any `how`; a linked worktree folded to its main checkout by `foldCheckout`) — and `JiraLiveService.activeRows()` — `working` / `question`
   rows that belong to no link, on that branch. A located link elsewhere blocks nothing; one on the branch blocks whatever its status. Those rows come from the
   reconciler's list, 15–60 s old by design; the spec accepts that window. `branchRefusal` words it by the sent half: a hold is 409
   `a review is already starting on <branch>` for every review; a session on the branch is 409 `a session is live on <branch>` for `fix` and a skill, and for
