@@ -1971,7 +1971,7 @@ base](#the-merge-happens-in-whichever-tree-holds-the-base-and-the-run-removes-on
 sit with `mergeMode` and `questionMode`, not with `base`: appended only when the request carried a `review` that `parseReviewConfig` accepted, every token is a
 fixed `--review-*` name or a value checked against a closed list or an integer range, so a caller picks among values but never supplies a character. Any
 statement here that every appended flag is a compile-time literal is therefore false and must not be restored: it was true of two flags out of three, then of
-two out of four, and the review flags' integer limit and the fix-loop limit keep it false at six. Each is appended only off its own guard, and each default
+two out of four, and the review flags' integers and the fix-loop limit keep it false at six. Each is appended only off its own guard, and each default
 appends nothing, so a request written before any of these fields existed composes the byte-identical prompt it always did. The board's Orchestrate sheet can
 narrow a run to a subset of the queue, which means the spawned session has to be told `/backlog-orchestrate task-3 bug-7` rather than the bare trigger — `--ids`
 is a flag `orchestrate.mjs`'s own `init` and `plan` have always taken, and `SKILL.md` documents the trigger as
@@ -3165,7 +3165,8 @@ writer (`POST /api/settings/timezone`). It departs from the other settings on on
 (imported as nothing, never retried) rather than refused, because it holds one value and the write replaces that value whole — there is nothing a write could lose,
 and the person picking a zone is the repair. A `table-columns.json` that does not parse is treated the same way. No skill reads it.
 
-`settings/review.json` (#507, `server/src/settings/review-config.util.ts`) holds which model and effort review a branch's diff, and stays a FILE because a skill reads it.
+`settings/review.json` (#507, `server/src/settings/review-config.util.ts`) holds which model and effort review a branch's diff and, optionally, the most group
+reviewers one review runs, and stays a FILE because a skill reads it.
 It follows the time zone's posture point for point — read fresh, never cached, every failure reading as the defaults (`DEFAULT_REVIEW_CONFIG`, flagged `fileError` when the file exists but is
 unusable, so the Settings card can say it was ignored), one writer (`writeReview`, reached only from `POST /api/settings/review`, which answers a body
 `parseReviewConfig` refuses with a 400 and writes nothing), written through `writeJsonAtomic`, and replaced rather than refused when it does not parse. It

@@ -457,16 +457,18 @@ Archive's month groups — so a phone, a laptop and a tailnet browser read one c
 date/time formatters in every other client file.
 
 The `Reviewer` card (`ReviewerGroup`) closes General, with the `this machine` pill: which model and effort review a change, `Same for all groups` or `Big and
-small groups` (two pairs and the changed-line limit under which a group takes the small pair). It reads and writes `settings/review.json` through `GET`/`POST
+small groups` (two pairs and the changed-line limit under which a group takes the small pair), and in both, last, `Max reviewers`: the most group reviewers one
+review may run, empty for no limit. It reads and writes `settings/review.json` through `GET`/`POST
 /api/settings/review` (`useReviewSetting`), saving on every change; the edit shows at once from an optimistic copy, saves go one POST at a time with edits made
 meanwhile coalesced into one queued POST (the server writes in arrival order, bug #508), only the newest save's answer moves the card, and a refused save puts
 the server's value back. A `fileError` answer draws a hint that the file was ignored and the defaults are shown. The pickers are one component,
 `ReviewerFields`, drawn here and in two launch sheets: the execute sheet when its finish is a PR (a groom's PR gets none) and the Orchestrate sheet's modes
 step. Each sheet seeds them once from the saved setting (`useReviewPick`), reading it once per open — the execute sheet starts the read at its first PR finish
 and keeps it across Finish flips (#534) — and sends a `review` override only when the pick differs from that seed (`reviewOverride`, `lib/agents.ts`) — never
-`review: null`, which the server refuses. The limit field commits only a value that parses and reports whether the draft parses (`onLimitValidChange`), so both
-sheets' Launch / Start stay disabled while it is drawn red rather than sending the last valid pick (#509); its unmount reports it valid, so leaving PR, picking
-`Same for all groups` or stepping back from the modes step unlocks the sheet. The Runs detail sheet reads who reviewed a run as `Reviewer: …` (`reviewerLabel`,
+`review: null`, which the server refuses. The two number fields commit only a value that parses and report through one callback whether both drafts parse
+(`onLimitValidChange`), so both sheets' Launch / Start stay disabled while either is drawn red rather than sending the last valid pick (#509); a field's
+unmount reports it valid, so leaving PR or stepping back from the modes step unlocks the sheet, and so does picking `Same for all groups` when only the
+small-group limit was red. The Runs detail sheet reads who reviewed a run as `Reviewer: …` (`reviewerLabel`,
 `shared/agent.ts`) from the config the run recorded at `init`; a run recorded before the setting existed, or a value that fails `parseReviewConfig`, reads
 `Reviewer: default`.
 

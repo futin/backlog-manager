@@ -14,9 +14,10 @@ Arguments, all optional, in any order: `[<id>] [full] [--base <ref>] [review fla
   it: a pure code review.
 - `full` — review the whole change against the base even when an earlier review of this branch would allow an incremental one.
 - `--base <ref>` — the branch the change is measured against.
-- review flags — the reviewer model and effort for this review only, spelled as `review.mjs` reads them: `--review-mode same|split`, then with `same`
-  `--review-model` / `--review-effort`, with `split` `--review-big-model`, `--review-big-effort`, `--review-small-model`, `--review-small-effort`,
+- review flags — the reviewers' models, efforts and number for this review only, spelled as `review.mjs` reads them: `--review-mode same|split`, then with
+  `same` `--review-model` / `--review-effort`, with `split` `--review-big-model`, `--review-big-effort`, `--review-small-model`, `--review-small-effort`,
   `--review-small-max-lines <n>`. A model is `default`, `opus`, `sonnet`, `haiku` or `fable`; an effort `default`, `low`, `medium`, `high`, `xhigh` or `max`.
+  With either mode, `--review-max-groups <n>` (1 to 50) caps how many group reviewers run; like every review flag it needs `--review-mode` beside it.
   Without them the review uses Settings' `review.json`, else the defaults. A bad flag stops the review at `scope`, before anything is dispatched, with the
   tool's own sentence.
 

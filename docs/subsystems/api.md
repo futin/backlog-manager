@@ -693,7 +693,8 @@ stored value, so the server never second-guesses it beyond "is it an object".
 
 `GET /api/settings/review` answers the `ReviewConfig` in force (`shared/types.ts`'s `ReviewSetting`): which model and effort review a change — `mode` `same`
 (one pair for every group) or `split` (groups above `smallMaxLines` changed lines to the `big` pair, the rest to `small`), all three pairs always stored so a
-mode switch loses nothing. It reads `~/.backlog-manager/settings/review.json` (`$BM_REVIEW_FILE` to override) fresh on every call through `readReview`, which
+mode switch loses nothing, and, optionally, `maxGroups`: the most group reviewers one review may run, in either mode. It reads
+`~/.backlog-manager/settings/review.json` (`$BM_REVIEW_FILE` to override) fresh on every call through `readReview`, which
 never throws: a missing file is the defaults (`DEFAULT_REVIEW_CONFIG`, `shared/agent.ts`), and a file that exists but cannot be read, does not parse or fails
 `parseReviewConfig` is the defaults plus `fileError: true`, so the Settings card can say the file is being ignored. The server is not the file's only reader:
 `skills/backlog-review/tools/review.mjs` reads the same path, honouring the same `$BM_REVIEW_FILE`, whenever a `scope` is handed no `--review-*` flag and no
@@ -703,7 +704,9 @@ never throws: a missing file is the defaults (`DEFAULT_REVIEW_CONFIG`, `shared/a
 file's one writer (`writeReview`, through `writeJsonAtomic`); `review.mjs` only reads it. The body is checked by `parseReviewConfig`, the one validator the
 client's pickers, the launch routes' `review` override and this route share: exactly the five top-level keys and exactly `model`/`effort` in each pair, `mode`
 `same` or `split`, a model from `REVIEW_MODELS` and an effort from `REVIEW_EFFORTS` or `null` (the agent's own default), and `smallMaxLines` an integer
-1–10000 — a number sent as a string is refused, not coerced. Anything else is a `400` `{ error: "invalid review config: <member>" }` naming the first member
+1–10000 — a number sent as a string is refused, not coerced. `maxGroups` is the one optional key, an integer 1–50: absent or `null` is no cap, and the config
+is then written without the key, because an installed `review.mjs` older than the cap refuses a `review.json` that carries it and would review on the defaults.
+Anything else is a `400` `{ error: "invalid review config: <member>" }` naming the first member
 that failed, file untouched. Unlike the Jira settings, the write replaces the whole value, so a file that cannot be read is replaced by the next write (`review.json` stays a file and is never imported). The review STATE `review.mjs` keeps per branch is a different directory, `~/.backlog-manager/reviews/` (`$BM_REVIEW_HOME`), which the server neither
 reads nor writes. Not an outbound-calling module.
 
