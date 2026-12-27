@@ -92,7 +92,8 @@ it on a skip, at `finish` and at `--abort`, while two server paths remove it on 
 claimed, and `POST /api/agents/stop` sweeps the run's never-claimed items (below). Nothing on this side reads the label as exclusion: the claim is still the
 only lock.
 
-`review` is one of the twelve item writes, and its label IS read as exclusion, unlike `queue`'s: `backlog.mjs review <id> on|off` is its one caller, run by
+`review` is one of the twelve item writes, and its label IS read as exclusion, unlike `queue`'s. It has two callers: the item modal's Lift review
+(`ReviewLift.tsx`, off only), and `backlog.mjs review <id> on|off`, run by
 `backlog-execute` in `pr` mode right after it pushes an item's branch (the claim is released then, and the issue stays open until the PR merges) and by a person
 when a PR closes unmerged. `plan`/`dispatch` refuse a mapped `inReview` item with `a PR is open for this item` (`inReviewBlock`, `shared/agent.ts`) — or, when
 the mapper found no open PR referencing it (`inReviewNoPr`, `TrackerPollerService.reviewPullOpen`), `in review, but no open PR references this item`
@@ -109,7 +110,8 @@ worktree already holds this item` (`executeHeldBlock`, an uncoded 409 from
 
 `plan-review` is the label a tick's unattended groom leaves on the plan it writes, and it is read as exclusion exactly as `in-review` is: `plan`/`dispatch`
 refuse a mapped `planReview` item with `this plan awaits review`, always AFTER `inReviewBlock` in `itemLadderBlock`, and the orchestrator gate turns it
-`ungroomed` with the same sentence. `backlog.mjs plan-review <id> on|off` and the item modal's `Approve plan` are the route's two callers, and `off` is how a person approves.
+`ungroomed` with the same sentence. The route has two callers, `backlog.mjs plan-review <id> on|off` and the item modal's `Approve plan` (`PlanApprove.tsx`,
+off only), and a person approves with either: `off` is the approval.
 
 `unvetted` (#341) is the one rung between those two, and it is no label: `mapIssue` derives `BacklogItem.unvetted` for a bug or task whose issue author is untrusted
 (`trustedAssociation`, `tracker/trust.util.ts`; #595) and whose body does not hash to the newest well-formed `pin` a parsed claim carries. `unvettedBlock` refuses it with
@@ -505,8 +507,9 @@ reads, and every spawn and stop keeps 10 s.
 `BM_AGENTS` off turns away `dispatch`, `dispatch-jira`, `dispatch-pr-resolve`, `orchestrate` and `resume` — the five that spawn something (`jira-stop`,
 `jira-link` and `jira-open-desktop` answer 409 with the same sentence, `sessions/:id/subagents` a 409 `agents are off`; `jira-unlink` calls nothing and is
 not gated). `status` exists to report that gate, so it answers either
-way, and `pause`, `watchdog`, `watchdog/config` and `merge-check` never call the dashboard at all: two read this process's own state, one writes its own
-settings file, one looks at local git. `pause` being independent of the switch is deliberate rather than incidental — a pause is a fact on this machine's own
+way, and `pause`, `watchdog`, `watchdog/config` and `merge-check` never call the dashboard at all: two read this process's own state, one writes the
+`watchdog` settings document in MongoDB (503 while the database is down), one looks at local git. `pause` being independent of the switch is deliberate rather
+than incidental — a pause is a fact on this machine's own
 disk about a run that is already going, so gating it would mean a run started while dispatch was on could never be stopped after somebody turned it off.
 
 The run watchdog lives here too (`watchdog.service.ts`), armed only while some `run.json` says `running`.

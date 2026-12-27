@@ -121,9 +121,10 @@ rail ends in a version chip that opens a What's new drawer of every release, rea
 
 ### The skills — [full doc](subsystems/skills.md)
 
-Ten skills under `skills/`, seven CLIs beneath them, each the only writer of its own home where it has one (the seam list below names them), and two agents under `agents/`: one the
-orchestrator dispatches per file group to review an item's branch before it merges (and execute, before a `pr`-mode push; a Jira Execute Run, before its transition;
-and `/backlog-review`, on any checkout), and one that checks each new Critical or Important finding of that review against the code before it can drive a fix loop.
+Ten skills under `skills/`, the CLIs beneath them, each the only writer of its own home where it has one (the seam list below names them), and two agents under
+`agents/`: one the orchestrator dispatches per file group to review an item's branch before it merges (and execute, before a `pr`-mode push; a Jira Execute Run,
+before its transition; and `/backlog-review`, on any checkout), and one that checks each new Critical or Important finding of that review against the code
+before it can drive a fix loop, and each clean claim the reviewer tagged `[risk]`, on an approve too.
 `backlog-orchestrate` is the only skill that merges into a base — it works one item per worktree and merges each into the run's base branch (`main` unless the run
 was given `--base`), or leaves a reviewed branch per item in branch mode, or — in PR mode, tracker projects only — merges them onto a run branch of its own and
 opens one pull request into the base, and for a tracker project it pushes that base — while execute does the work and groom writes the plans. Execute and groom
@@ -151,7 +152,7 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
   anybody's items), `agents/` (the dashboard calls — the item `abort` among them — the run watchdog, `POST /api/agents/dispatch-jira`, `/jira-stop`, `/jira-link`
   and `/jira-unlink`, the 15 s / 60 s reconciler that keeps the Jira link store honest, the board's PR conflict resolve — `POST /api/agents/dispatch-pr-resolve` and
   `GET /api/agents/pr-resolve` — and `agents/dashboards/`, the machine list's reader/writer, offers, health and usage reads, and launch and stop on another
-  machine, whose outbound calls are part of THIS module, not a fourth), `tracker/` (the GitHub client, the issue poller and its cache, the label bootstrap, the
+  machine, whose outbound calls are part of THIS module, not a fifth), `tracker/` (the GitHub client, the issue poller and its cache, the label bootstrap, the
   read-only `trackers` route, `GET /api/github/calls`, the sync intervals' reader/writer, and the PRs page's on-demand cache behind `GET /api/prs` with its guarded
   `POST /api/prs/merge`, `/auto-merge`, `/update-branch` and `/refresh`), `jira/` (the Jira Cloud client, the board poller and its caches, the mentions cache, the
   fourteen read routes under `/api/jira`, the Jira settings' eight guarded write routes in `jira-write.controller.ts`, the mentions POSTs, the writes to Jira
@@ -168,7 +169,8 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
   replaces a JSON file it owns — now `tick.json`, `review.json`, `headless.json` and the control files), `outbound.util.ts` (`numberHeader`, `transportMessage` and
   `boundedWait`, the request helpers the GitHub, Jira and GitLab clients and pollers share, plus `startDeadline`/`raceDeadline`, the one request deadline those
   three clients, the remote board and the usage reader race against, and `releaseBody`, the one way an unread response body gives its socket back — pure, with no
-  `fetch` of its own, so not an outbound-calling module). → [docs/subsystems/api.md](subsystems/api.md)
+  `fetch` of its own, so not an outbound-calling module), `poll-chain.util.ts` (`PollChain`, the one `setTimeout` chain the GitHub, Jira and GitLab
+  pollers run on). → [docs/subsystems/api.md](subsystems/api.md)
 - `client/src/` — React SPA: five lazy sections behind a side rail (Files, GitHub, Jira, Runs, Settings — Files and GitHub each drawn only while a registered
   project has that source, Jira only while `GET /api/jira` says configured) that ends in a version chip opening the What's new drawer
   ([releases](subsystems/releases.md)), and the three-step Orchestrate sheet. Runs is FOUR pages under one rail entry — History, Watchdog, Ticks and Settings —
@@ -182,8 +184,10 @@ The mechanism lives in the subsystem docs linked below, the reasoning behind eve
   `DEFAULT_REVIEW_CONFIG`, `parseHeadlessConfig`, `executeBranchName` and the run/watchdog predicates — `isCrashed`, `claimHeartbeatLive` — both sides must agree on), `theme.css`
   (five theme palettes), `jira-branch.ts` (a Jira Run's branch-naming rules, which server and launch sheet both import; `jira.mjs` keeps its one hand copy),
   `jira-sessions.ts` (a linked Jira session's state, derived — never stored — so server and client cannot disagree on a row), `review.ts` (a GitLab MR's
-  CodeRabbit review state, derived from the cached facts against the clock) and `pr-origin.ts` (a PR body's origin stamp, parsed on the server and resolved
-  to a session link on the board, [skills.md](subsystems/skills.md#the-pr-origin-stamp)).
+  CodeRabbit review state, derived from the cached facts against the clock), `pr-origin.ts` (a PR body's origin stamp, parsed on the server and resolved
+  to a session link on the board, [skills.md](subsystems/skills.md#the-pr-origin-stamp)), `table-columns.ts` (every resizable board table's columns and their
+  least widths, which the server validates a saved width set against and the client reads one through) and `local-dashboard.ts` (whether a dashboard entry's URL
+  is this machine's own).
 - `skills/backlog/`, `skills/backlog-capture/`, `skills/backlog-groom/`, `skills/backlog-execute/`, `skills/backlog-orchestrate/`, `skills/backlog-retro/`,
   `skills/backlog-tick/`, `skills/backlog-review/`, `skills/jira/`, `skills/pr-resolve/` — the skills this repo publishes.
   `skills/backlog/tools/backlog.mjs` is the registry's only writer;
