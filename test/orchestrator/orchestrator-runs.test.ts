@@ -144,7 +144,8 @@ describe('GET /api/orchestrator/runs', () => {
   });
 
   it('reports a fresh running fixture with its queue passed through intact', async () => {
-    const run: OrchestratorRun = { ...fixture, updatedAt: new Date().toISOString() };
+    // A limit of 4, not the default the reader gives a file without one: only a value it could not have filled in proves it was read.
+    const run: OrchestratorRun = { ...fixture, fixLoopLimit: 4, updatedAt: new Date().toISOString() };
     writeRun(run);
 
     const res = await request(app.getHttpServer()).get('/api/orchestrator/runs').expect(200);
@@ -256,8 +257,8 @@ describe('GET /api/orchestrator/runs', () => {
   // #885: the same repair for every other field a browser reader dereferences, asked at both routes the Runs page reads. A second project's healthy run sits
   // beside each damaged one, because the harm was never the one bad item — it was every OTHER run leaving the page with it.
   it.each(DAMAGED_RUNS)('answers 200 with $name repaired, and the healthy run beside it unchanged byte for byte', async ({ damage, repaired }) => {
-    const healthy = { ...fixture, project: '/abs/healthy', updatedAt: new Date().toISOString() };
-    const run = { ...fixture, updatedAt: healthy.updatedAt };
+    const healthy = { ...fixture, fixLoopLimit: 4, project: '/abs/healthy', updatedAt: new Date().toISOString() };
+    const run = { ...healthy, project: fixture.project };
     writeRunFile(orchHome, healthy.project, healthy);
     writeRunFile(orchHome, run.project, damage(run));
 

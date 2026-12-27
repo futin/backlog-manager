@@ -4,8 +4,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Injectable } from '@nestjs/common';
 
-import { isMergeMode, isPrUrl, parseReviewConfig } from '../../../shared/agent';
-import { RUN_STALE_MS } from '../../../shared/types';
+import { isFixLoopLimit, isMergeMode, isPrUrl, parseReviewConfig } from '../../../shared/agent';
+import { FIX_LOOP_LIMIT_DEFAULT, RUN_STALE_MS } from '../../../shared/types';
 import type { OrchestratorArchivePayload, OrchestratorArchiveRun, OrchestratorRun, OrchestratorRunsPayload, WatchdogConfig } from '../../../shared/types';
 import { pauseRequestEffective, readPauseRequest, stopRequestEffective } from './pause-control.util';
 import { isFixLoops, isObject, isRunAssumption, isRunSessionUsage, isRunVerification, isString, readStageAt } from './remote-runs.util';
@@ -136,6 +136,10 @@ function isPlausibleRun(value: unknown): value is OrchestratorRun {
  * "Reviewer: default", so a record `parseReviewConfig` refuses is removed instead of replaced. Held to the same strict parser the launch route uses, because
  * `reviewerLabel` names its members on the client and a half-written record would read as a reviewer nobody chose. A valid one is kept as the parser's
  * normalised copy, so no stray key in the file rides along.
+ *
+ * `fixLoopLimit` is the eighth, and resolves the way `base` does: absent from every run file written before the setting existed, and `FIX_LOOP_LIMIT_DEFAULT`
+ * is a statement of fact about those runs, which all stopped at two. A value no `init` writes gets the same answer. Resolved HERE so that a local run always
+ * carries a limit and the client reads an absent one as a single thing, a run on another machine.
  */
 function sanitizeMergeFields(run: OrchestratorRun): OrchestratorRun {
   const { reviewConfig, ...rest } = run;
@@ -148,7 +152,8 @@ function sanitizeMergeFields(run: OrchestratorRun): OrchestratorRun {
     mergeModeNote: typeof run.mergeModeNote === 'string' ? run.mergeModeNote : null,
     base: typeof run.base === 'string' && run.base !== '' ? run.base : 'main',
     prTarget: typeof run.prTarget === 'string' && run.prTarget !== '' ? run.prTarget : null,
-    prUrl: isPrUrl(run.prUrl) ? run.prUrl : null
+    prUrl: isPrUrl(run.prUrl) ? run.prUrl : null,
+    fixLoopLimit: isFixLoopLimit(run.fixLoopLimit) ? run.fixLoopLimit : FIX_LOOP_LIMIT_DEFAULT
   };
 }
 

@@ -80,6 +80,7 @@ function makeRun(overrides: Partial<OrchestratorRun> = {}): OrchestratorRun {
     prUrl: null,
     base: 'main',
     questionMode: 'park',
+    fixLoopLimit: 2,
     queue: [queueItem()],
     attention: [],
     ...overrides
@@ -600,7 +601,8 @@ describe('a run file short of a field a reader dereferences (#885)', () => {
     unpausedAt: '2026-08-31T09:00:00Z',
     baseTree: { path: '/abs/project-damaged', created: false },
     driver: { sessionId: 'driver-1', at: '2026-08-31T08:40:03Z' },
-    reviewConfig: DEFAULT_REVIEW_CONFIG
+    reviewConfig: DEFAULT_REVIEW_CONFIG,
+    fixLoopLimit: 2
   };
 
   /**
@@ -646,6 +648,7 @@ describe('a run file short of a field a reader dereferences (#885)', () => {
     startedAt: { absent: 'every reader parses it, and an unparseable stamp already sorts last and draws no clock' },
     maxItems: { absent: 'no reader dereferences it' },
     questionMode: { absent: 'absent means `park`' },
+    fixLoopLimit: { value: 2 },
     unpausedAt: { absent: 'optional: only an unpaused run has one' },
     baseTree: { absent: 'optional: only a run that merged has one' },
     driver: { absent: 'optional: an older run has none' },
@@ -670,6 +673,19 @@ describe('a run file short of a field a reader dereferences (#885)', () => {
     writeArchived(orchHome, project, `${COMPLETE_RUN.runId}.json`, content);
     return service.archive().then(({ runs }) => ({ summary: runs[0], detail: service.archivedRun(project, COMPLETE_RUN.runId) }));
   }
+
+  // 2 is what every run before the field had, so a file that says nothing — or something no `init` writes — is served as that, and no client has to guess.
+  it.each([
+    [4, 4],
+    [0, 2],
+    [7, 2],
+    ['4', 2],
+    [null, 2]
+  ])('a stored fixLoopLimit of %j is served as %j', async (stored, served) => {
+    const { summary, detail } = await readBack({ ...COMPLETE_RUN, fixLoopLimit: stored });
+    expect(detail?.fixLoopLimit).toBe(served);
+    expect(summary).toBeDefined();
+  });
 
   it.each(Object.keys(COMPLETE_ITEM) as (keyof RunQueueItem)[])('a queue item without `%s` has a defined answer and throws in no reader', async (key) => {
     const { summary, detail } = await readBack({ ...COMPLETE_RUN, queue: [without(COMPLETE_ITEM, key)] });

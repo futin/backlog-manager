@@ -1,4 +1,13 @@
-import { ATTENTION_RUN_STAGES, CLAIM_STALE_MS, EXECUTE_FINISHES, MERGE_MODES, QUESTION_MODES, RUN_CLAIMED_STAGES } from './types';
+import {
+  ATTENTION_RUN_STAGES,
+  CLAIM_STALE_MS,
+  EXECUTE_FINISHES,
+  FIX_LOOP_LIMIT_MAX,
+  FIX_LOOP_LIMIT_MIN,
+  MERGE_MODES,
+  QUESTION_MODES,
+  RUN_CLAIMED_STAGES
+} from './types';
 import type {
   AgentsStatus,
   BacklogItem,
@@ -109,6 +118,15 @@ export function isPrUrl(value: unknown): value is string {
  */
 export function isQuestionMode(value: unknown): value is QuestionMode {
   return typeof value === 'string' && (QUESTION_MODES as readonly string[]).includes(value);
+}
+
+/**
+ * Is this unvalidated value a fix-loop limit: a whole number on the scale `shared/types.ts` declares? One check for both sides of the route — a launch request's
+ * field, where a no is a 400, and a run file's, where a no reads as the default. `Number.isInteger` answers `false` for every non-number, so `'4'` is refused
+ * here rather than converted: the value ends up in a prompt and in `run.json`, and a caller that sent text has a bug worth hearing about.
+ */
+export function isFixLoopLimit(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= FIX_LOOP_LIMIT_MIN && (value as number) <= FIX_LOOP_LIMIT_MAX;
 }
 
 /**

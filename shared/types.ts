@@ -2049,10 +2049,10 @@ export type ItemDispatchResult = AgentDispatchResult | { surface: 'desktop' };
  * prompt (the server composes the prompt itself; see `AgentsService.ORCHESTRATE_PROMPT`).
  *
  * This is the NARROW shape. The server's `AgentOrchestrateRequest` (`server/src/agents/agents.service.ts`) is derived from it with `permissionMode`,
- * `mergeMode` and `questionMode` widened to `string` and `ids` to `unknown`, because it reads a body it cannot trust and its `resolve*` methods are the one
- * place each of those becomes the union; a caller composing the request on the client already has the real unions in scope, so there is no reason to widen
- * them just to send them over the wire. Every other field is this declaration's own on both sides, and a compile-time assertion beside the server type fails
- * the typecheck when the two key sets disagree in either direction.
+ * `mergeMode` and `questionMode` widened to `string` and `fixLoopLimit`, `ids` and `review` to `unknown`, because it reads a body it cannot trust and its
+ * `resolve*` methods are the one place each of those becomes the real type; a caller composing the request on the client already has the real types in scope,
+ * so there is no reason to widen them just to send them over the wire. Every other field is this declaration's own on both sides, and a compile-time assertion
+ * beside the server type fails the typecheck when the two key sets disagree in either direction.
  */
 export interface StartOrchestrateRequest {
   /** The registered project's absolute path — `RegistryProject.path`, the same string `OrchestratorRun.project` carries. Never a dashboard dirName: that key
@@ -2072,6 +2072,11 @@ export interface StartOrchestrateRequest {
    * read out of the archive months later, where "the runner was told to park" and "nobody said" are different claims.
    */
   questionMode?: QuestionMode;
+  /**
+   * How many fix loops each item gets, `FIX_LOOP_LIMIT_MIN` to `FIX_LOOP_LIMIT_MAX`. Sent on every launch for `questionMode`'s reason: absent resolves to
+   * `FIX_LOOP_LIMIT_DEFAULT`, the figure an untouched sheet shows, but the value is written into `run.json`, where "told 2" and "nobody said" differ.
+   */
+  fixLoopLimit?: number;
   /**
    * The branch this run gates at, cuts worktrees from and merges into. Absent means `main`.
    *
@@ -2420,6 +2425,18 @@ export type QuestionMode = 'decide' | 'park';
  * caller restates the union by hand.
  */
 export const QUESTION_MODES: readonly QuestionMode[] = ['decide', 'park'];
+
+/**
+ * How many fix loops one orchestrated item gets before the run hands it to a person: a whole number from MIN to MAX, DEFAULT when nobody said. Review findings
+ * and failing checks spend the same count (`RunQueueItem.fixLoops`), so this is one limit per item and not one per kind.
+ *
+ * Three constants and not a list like `QUESTION_MODES` above, because this is a scale: the launch route and the tool ask whether a number is on it, and the
+ * settings row steps along it. Each stays an `export const` on one line — `orchestrate.mjs` imports nothing from here and keeps a hand copy, and the test that
+ * holds the two together reads these lines.
+ */
+export const FIX_LOOP_LIMIT_MIN = 1;
+export const FIX_LOOP_LIMIT_MAX = 6;
+export const FIX_LOOP_LIMIT_DEFAULT = 2;
 
 /**
  * The orchestrator's one-way pipeline for a single queue item, pending
@@ -3035,6 +3052,14 @@ export interface OrchestratorRun {
    * a display concern in `RunDetail`, not a migration.
    */
   questionMode: QuestionMode;
+  /**
+   * How many fix loops an item of this run gets — `init --fix-loops`' value, or `FIX_LOOP_LIMIT_DEFAULT` when the flag was omitted. Written once by `init`; a
+   * resume keeps it. An item's own `fixLoops` is the count held against it, and may end up higher: a person at the keyboard can say "keep fixing".
+   *
+   * **Absent means a run on another machine**, and there it means unknown, never 2: a claim comment publishes an item's count and no limit. A LOCAL run always
+   * has it, because `sanitizeMergeFields` reads a file without a usable one as the default — what every run before this field really had.
+   */
+  fixLoopLimit?: number;
   /**
    * Which session is driving this run (bug-19) — its `CLAUDE_CODE_SESSION_ID`
    * and when it took the run over — or `null` for a run nobody has claimed.
