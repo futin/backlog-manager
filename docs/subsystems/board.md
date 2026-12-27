@@ -588,11 +588,16 @@ follows:
   once execute has pushed a `pr`-mode branch — the moment its claim is released and the still-open issue would otherwise read ready — and comes off when the PR
   merges and closes the issue, or by `backlog.mjs review <id> off`. A `Refs #<n>` PR closes nothing, so the flag is also lifted without a write once the latest
   closed referencing PR merged into the default branch and none is open (#411, `TrackerPollerService.reviewLifted`) — the label stays, the card reads ready. A
-  files item never carries it.
+  files item never carries it. It speaks on an open item only: a rejected issue keeps its label, but its `capture` in Archive files a new item and repeats no
+  work, so it stays enabled.
 - **`in-review` with no open PR** (ixray #214): an in-place execute sets the label and opens no PR, and a PR closed unmerged lifts nothing, so the mapper's
-  `inReviewNoPr` (`TrackerPollerService.reviewPullOpen`) turns the sentence into `in review, but no open PR references this item`. `ReviewLift`
-  (`components/board/ReviewLift.tsx`) draws only then, for an open `github` item: its inline confirm reads `GET /api/items/held` once per opening and words its
-  sentence by what it finds (`reviewLiftText`), keeps Lift enabled in every state, and posts `POST /api/items/review` with `inReview: false`; a refusal prints
+  `inReviewNoPr` (`TrackerPollerService.reviewPullOpen`) turns the sentence into `in review, but no open PR references this item`, and
+  `reviewWork` ends it with whether `execute/<n>` is on origin and which machine last executed the item (#995): `— execute/742 is not on origin, last executed
+  on aj_macbook`. A fact nobody read is left out, never guessed. `ReviewLift`
+  (`components/board/ReviewLift.tsx`) draws only then, for an open `github` item: the whole sentence as visible text above its chip, since the card and the
+  dispatch chip carry it only in a tooltip; its inline confirm reads `GET /api/items/held` once per opening and words its
+  sentence by what it finds (`reviewLiftText`, naming that machine when the work is not found here), keeps Lift enabled in every state, and posts
+  `POST /api/items/review` with `inReview: false`; a refusal prints
   the server's sentence.
 - **An execute branch or tree already holds a files item** (#427): a `--finish pr` execute in a new tree leaves `execute/<id>` and `.worktrees/execute-<id>`
   behind while the item stays in `open/` (one that reused a linked worktree leaves neither, and is not caught). The server's `plan`/`dispatch` refuse it

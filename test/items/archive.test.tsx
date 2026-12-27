@@ -868,6 +868,14 @@ describe('ArchiveView item modal writes', () => {
     expect(itemReads).toBe(readsBefore + 1);
   });
 
+  // Lift is drawn on an open item only, so a label that blocked a rejection's capture could not be cleared from the board at all (#995).
+  it('offers an enabled capture on a rejected issue still labelled in-review', async () => {
+    const review = { inReview: true as const, inReviewNoPr: true as const, reviewWork: { host: 'linux', onOrigin: null } };
+    await renderWith(trackerBug({ section: 'out-of-scope', status: 'terminal', groomed: null, ...review }));
+    expect(await screen.findByRole('button', { name: 'capture' })).toBeEnabled();
+    expect(screen.queryByText(/in review, but no open PR/)).toBeNull();
+  });
+
   it('draws neither control on a stale bug that carries neither mark', async () => {
     await renderWith(trackerBug());
     const modal = await openModal('aged bug');

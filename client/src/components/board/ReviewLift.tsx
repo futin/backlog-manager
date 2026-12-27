@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import { inReviewBlock } from '../../../../shared/agent';
 import { useAction } from '../../hooks/useAction';
 import { liftReview, readHeld } from '../../lib/agents';
 import { reviewLiftText, type HeldReading } from '../../lib/review-lift';
@@ -15,6 +16,9 @@ import type { BacklogItem } from '../../../../shared/types';
  * in-place execute (finish `merge` or `branch`) sets the label and opens no PR, and a PR closed unmerged lifts nothing, so the item stays blocked by a review
  * that is not happening — the board says so (`inReviewNoPr`, `IN_REVIEW_NO_PR_REASON`), and this is the way out short of a terminal. It is drawn only for
  * that case: with a referencing PR open, the label is doing its job and the PR is where the work goes.
+ *
+ * The board's whole reason (`inReviewBlock`: the branch, the machine, #995) stands above the chip as visible text. The card and the dispatch chip carry it
+ * only as a tooltip and a screen-reader span, which a phone never shows, and it is what a person needs to read before deciding to lift.
  *
  * The label never comes off by itself, because the work it guarded may still exist only on this machine. Opening the confirm asks
  * (`GET /api/items/held`) whether a local `execute/<n>` branch or `.worktrees/execute-<n>` is left, and words the sentence by the answer — but Lift is
@@ -74,6 +78,9 @@ export function ReviewLift({ item, onLifted }: { item: BacklogItem; onLifted?: (
 
   return (
     <div className="item-facts-claim">
+      <p className="item-claim-note" data-testid="review-where">
+        {inReviewBlock(item)}
+      </p>
       {stage === 'confirm' ? (
         <Confirm
           label="confirm lift review"
@@ -83,7 +90,7 @@ export function ReviewLift({ item, onLifted }: { item: BacklogItem; onLifted?: (
           onDismiss={() => setStage('idle')}
           onAccept={accept}
         >
-          {reviewLiftText(item.id, held)}
+          {reviewLiftText(item.id, held, item.reviewWork?.host ?? null)}
         </Confirm>
       ) : (
         <Chip size={28} data-testid="review-lift" title="remove the in-review label so this item can be executed again" disabled={busy} onClick={open}>

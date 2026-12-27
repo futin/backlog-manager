@@ -329,12 +329,24 @@ export interface BacklogItem {
   /**
    * Set beside `inReview` when no PR that references this issue is OPEN (`TrackerPollerService.reviewPullOpen`): nothing referenced it, the latest one closed
    * unmerged, merged into a non-default base, or merged with its base not learned yet. The label then guards work no PR carries — unpushed on some machine,
-   * or lost — so `inReviewBlock` says `IN_REVIEW_NO_PR_REASON` instead of claiming a PR is open, and the item modal offers **Lift review**. Never lifts by
-   * itself: in-place work unpushed on another machine leaves nothing here to see, and the label is the one guard that works across machines.
+   * or lost — so `inReviewBlock` says `IN_REVIEW_NO_PR_REASON` (and `reviewWork` below) instead of claiming a PR is open, and the item modal offers **Lift
+   * review**. Never lifts by itself: in-place work unpushed on another machine leaves nothing here to see, and the label is the one guard that works across machines.
    *
    * **Optional, `true` or absent, and never `false`,** `inReview`'s rule; the mapper is the only writer, and never sets it without `inReview`.
    */
   inReviewNoPr?: true;
+  /**
+   * Where the work an `inReviewNoPr` label guards was last seen (#995) — what `inReviewBlock` ends its sentence with, so finished work nobody pushed does not
+   * read the same as work that is lost. Present exactly when `inReviewNoPr` is, absent otherwise; the mapper is its only writer.
+   *
+   * `host` is the newest execute claim's machine as that claim spelled it (`newestExecuteClaim`), `null` when no execute claim recorded one. It is never
+   * compared with this server's own name: the board is also read from other machines and from a phone, where "this machine" is ambiguous.
+   *
+   * `onOrigin` is whether `execute/<n>` is among origin's branches (`TrackerPollerService.executeOnOrigin`). **`null` means origin was not read, which is
+   * never the same as `false`** — a failed read must not say a branch is missing. Origin is read for open issues only, so do not read this on a closed item;
+   * `inReviewBlock` is null there.
+   */
+  reviewWork?: { host: string | null; onOrigin: boolean | null };
   /**
    * A plan written unattended (backlog-tick) that a human has not yet approved: a tracker issue carrying the `plan-review` label, or a files item whose
    * frontmatter has a `plan-review: true` line. Removing the label, or the line, is the approval. Gates will read it — the dispatch ladders, the queue
