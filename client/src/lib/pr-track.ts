@@ -1,4 +1,4 @@
-import { autoMergeBlock, checkTally, mergeBlock, updateBlock } from './prs';
+import { autoMergeBlock, canOverrideChecks, checkTally, mergeBlock, updateBlock } from './prs';
 import type { MergeMethod, PrRepoView, PullRequestRow } from '../../../shared/types';
 
 /**
@@ -69,13 +69,15 @@ function baseCell(pr: PullRequestRow, updating: boolean): TrackValue {
 /**
  * Merge says what stands between the PR and a merge, or `ready`. `sync off` is tested before `autoMerge` armed because a sync-off repo refuses even a disarm;
  * `merging…` before both because the write is in flight whatever the repo says. Review required comes before the unnamed block, so a review-required PR GitHub
- * reports `unstable` reads `needs review` — the block has a name.
+ * reports `unstable` reads `needs review` — the block has a name. Failing checks split in two: `can override` when GitHub would merge the PR as it stands
+ * (`canOverrideChecks`), a `warn` because it waits on a person's choice, and `blocked` when GitHub would refuse it too.
  */
 function mergeCell(pr: PullRequestRow, repo: PrRepoView, merging: boolean): TrackValue {
   if (merging) return { tone: 'run', word: 'merging…' };
   if (repo.syncOff !== null) return { tone: 'na', word: 'sync off' };
   if (pr.autoMerge !== null) return { tone: 'run', word: `auto · ${pr.autoMerge.method}` };
   if (pr.draft) return { tone: 'na', word: 'draft' };
+  if (canOverrideChecks(pr, repo)) return { tone: 'warn', word: 'can override' };
   if (pr.checks === 'failure' || pr.mergeable === 'conflicting') return { tone: 'na', word: 'blocked' };
   if (repo.methods.length === 0) return { tone: 'na', word: 'no method' };
   if (pr.review === 'changes-requested') return { tone: 'na', word: 'after changes' };
@@ -132,13 +134,17 @@ export function nextMove(pr: PullRequestRow, repo: PrRepoView, state: NextMoveSt
   return move('merge', 'Merge', null, false, trackCells(pr, repo, { merging: false, updating: false }).merge.tone === 'go');
 }
 
-/** One row of the chevron menu. `line` is the sub-line when the row is live; `block` replaces it when the row is disabled. `ticked` marks the row the main half repeats. */
+/**
+ * One row of the chevron menu. `line` is the sub-line when the row is live; `block` replaces it when the row is disabled. `ticked` marks the row the main half
+ * repeats. `override` marks a live merge row that goes past failing checks: the view paints it as the dangerous act it is and never opens the menu on it.
+ */
 export interface MergeMenuRow {
   id: 'merge' | `merge:${MergeMethod}` | 'auto-merge' | 'update' | 'resolve';
   label: string;
   line: string;
   block: string | null;
   ticked: boolean;
+  override: boolean;
   method?: MergeMethod;
 }
 
@@ -148,23 +154,31 @@ const METHOD_LABEL: Record<MergeMethod, string> = { squash: 'Squash and merge', 
  * The chevron menu (spec §4.2): a row per allowed merge method (the repo's `methods` arrive in `MERGE_METHODS` order, the first being `defaultMethod`'s), then
  * auto-merge, Update branch and — only when the resolve gate is shown — Resolve conflicts. The tick marks the single row that does what the main half does, and
  * only while that row is not blocked: a `Blocked` or busy main half ticks nothing.
+ *
+ * On a red PR GitHub would still merge (`canOverrideChecks`) the merge rows open while the main half stays `Blocked`: each is named `… anyway`, its line says
+ * what fails before it says what happens, and none is called the default, because no press anywhere else does the same thing.
  */
 export function mergeMenuRows(pr: PullRequestRow, repo: PrRepoView, move: NextMove, state: NextMoveState): MergeMenuRow[] {
-  const now = `merges into ${pr.base} now`;
-  const mergeReason = mergeBlock(pr, repo);
+  const override = canOverrideChecks(pr, repo);
+  const tally = checkTally(pr);
+  const failing = tally ? `${tally.count} ${tally.noun} failing` : 'checks failing';
+  const now = `${override ? `${failing} · ` : ''}merges into ${pr.base} now`;
+  const named = (label: string): string => (override ? `${label} anyway` : label);
+  const mergeReason = override ? null : mergeBlock(pr, repo);
   const rows: MergeMenuRow[] = [];
   if (repo.methods.length === 0) {
-    rows.push({ id: 'merge', label: 'Merge', line: 'no merge method allowed', block: mergeReason, ticked: false });
+    rows.push({ id: 'merge', label: 'Merge', line: 'no merge method allowed', block: mergeReason, ticked: false, override: false });
   } else if (repo.methods.length === 1) {
-    rows.push({ id: 'merge', label: 'Merge', line: now, block: mergeReason, ticked: move.kind === 'merge', method: repo.methods[0] });
+    rows.push({ id: 'merge', label: named('Merge'), line: now, block: mergeReason, ticked: move.kind === 'merge', override, method: repo.methods[0] });
   } else {
     repo.methods.forEach((method, i) =>
       rows.push({
         id: `merge:${method}`,
-        label: METHOD_LABEL[method],
-        line: i === 0 ? `${now} · default` : now,
+        label: named(METHOD_LABEL[method]),
+        line: i === 0 && !override ? `${now} · default` : now,
         block: mergeReason,
         ticked: i === 0 && move.kind === 'merge',
+        override,
         method
       })
     );
@@ -177,12 +191,13 @@ export function mergeMenuRows(pr: PullRequestRow, repo: PrRepoView, move: NextMo
     // The lines are today's menu copy (`PrActions.tsx`, mock F-Kept), kept verbatim.
     line: armed ? 'GitHub stops waiting to merge' : 'GitHub merges when checks pass',
     block: armReason,
-    ticked: armReason === null && (move.kind === 'arm' || move.kind === 'disarm')
+    ticked: armReason === null && (move.kind === 'arm' || move.kind === 'disarm'),
+    override: false
   });
   const updateReason = updateBlock(pr, repo, state.updating);
-  rows.push({ id: 'update', label: 'Update branch', line: `merge ${pr.base} into ${pr.head}`, block: updateReason, ticked: updateReason === null && move.kind === 'update' });
+  rows.push({ id: 'update', label: 'Update branch', line: `merge ${pr.base} into ${pr.head}`, block: updateReason, ticked: updateReason === null && move.kind === 'update', override: false });
   if (state.resolveGate === 'shown') {
-    rows.push({ id: 'resolve', label: 'Resolve conflicts', line: `merge ${pr.base} in with a headless session`, block: state.resolveBlock, ticked: state.resolveBlock === null && move.kind === 'resolve' });
+    rows.push({ id: 'resolve', label: 'Resolve conflicts', line: `merge ${pr.base} in with a headless session`, block: state.resolveBlock, ticked: state.resolveBlock === null && move.kind === 'resolve', override: false });
   }
   return rows;
 }

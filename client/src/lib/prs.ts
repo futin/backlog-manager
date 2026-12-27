@@ -79,7 +79,8 @@ export function checkTally(pr: PullRequestRow): { count: string; noun: 'check' |
 /**
  * Why Merge is disabled, or `null`. `sync off` is a short label, not the repo's sentence: the view draws `repo.syncOff` (the server's `syncOffBlock`, its
  * one home) once in the repo's heading, so three copies of it per row would only repeat the fix. `checks failing` is the page's courtesy, not GitHub's rule:
- * a repo whose branch protection lets a red PR through still gets the reason before the click rather than after it.
+ * a repo whose branch protection lets a red PR through still gets the reason before the click rather than after it. The way past it is `canOverrideChecks`
+ * below, which opens the menu's merge rows and nothing else — this answer stays `checks failing`, so no single press merges a red PR.
  */
 export function mergeBlock(pr: PullRequestRow, repo: PrRepoView): string | null {
   if (repo.syncOff !== null) return 'sync off';
@@ -90,6 +91,18 @@ export function mergeBlock(pr: PullRequestRow, repo: PrRepoView): string | null 
   return null;
 }
 
+/**
+ * Whether a red PR may still be merged from this page, as a deliberate second step: failing checks are the reason Merge is closed, and GitHub itself would
+ * take the merge. `mergeState` is what tells the two kinds of red apart. `unstable` is GitHub's word for "mergeable, with a check that failed and that nothing
+ * requires"; a failure a branch rule does require reads `blocked`, and there GitHub would refuse the write, so the page keeps its reason and offers nothing.
+ * Every other word (`behind`, `dirty`, `unknown`, one GitHub adds later) is not a yes, so it is a no.
+ *
+ * It asks `mergeBlock` rather than repeating its ladder, so a draft, a conflict or a sync-off repo closes this too. The method test is its own because
+ * `mergeBlock` says `checks failing` before it looks at the methods. A stale `unstable` costs nothing: the merge route sends the head SHA and GitHub decides.
+ */
+export function canOverrideChecks(pr: PullRequestRow, repo: PrRepoView): boolean {
+  return mergeBlock(pr, repo) === 'checks failing' && pr.mergeState === 'unstable' && repo.methods.length > 0;
+}
 
 /**
  * Why Update branch is disabled, or `null`. A conflicting PR is refused first, after `sync off` and `updating…`: GitHub's update-branch merges the base in

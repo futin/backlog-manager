@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
+  canOverrideChecks,
   checkTally,
   applyUpdateOutcome,
   defaultMethod,
@@ -214,6 +215,37 @@ describe('the write blocks', () => {
     });
     expect(autoMergeBlock(armed, repo({ repo: 'futin/auto-b', autoMergeAllowed: false }))).toBeNull();
     expect(autoMergeBlock(armed, repo({ repo: 'futin/auto-b', autoMergeAllowed: false, syncOff: SYNC_OFF }))).toBe('sync off');
+  });
+});
+
+describe('canOverrideChecks', () => {
+  // ixray#490, 2026-12-27: one failing check nothing requires. GitHub said `MERGEABLE` / `UNSTABLE` and would have merged it; only the page refused.
+  const red = { checks: 'failure', mergeState: 'unstable' } as const;
+
+  it('is true on a red PR GitHub calls unstable, while mergeBlock still answers checks failing', () => {
+    expect(canOverrideChecks(pr(red), repo())).toBe(true);
+    expect(mergeBlock(pr(red), repo())).toBe('checks failing');
+  });
+
+  it.each(['blocked', 'behind', 'clean', 'unknown', 'dirty', 'has_hooks'] as const)('is false when GitHub says %s instead of unstable', (mergeState) => {
+    expect(canOverrideChecks(pr({ ...red, mergeState }), repo())).toBe(false);
+  });
+
+  it.each(['success', 'pending', 'unknown', 'none'] as const)('is false when the checks are %s: there is no failure to override', (checks) => {
+    expect(canOverrideChecks(pr({ ...red, checks }), repo())).toBe(false);
+  });
+
+  it.each([
+    ['a draft', { draft: true }, {}],
+    ['a conflicting PR', { mergeable: 'conflicting' }, {}],
+    ['a repo whose sync is off', {}, { syncOff: SYNC_OFF }],
+    ['a repo that allows no merge method', {}, { methods: [] }]
+  ] as const)('is false for %s: another block stands beside the checks', (_n, over, r) => {
+    expect(canOverrideChecks(pr({ ...red, ...over }), repo(r as Partial<PrRepoView>))).toBe(false);
+  });
+
+  it('stays true on an armed PR: GitHub waiting for the checks does not stop a merge now', () => {
+    expect(canOverrideChecks(pr({ ...red, autoMerge: { method: 'squash', enabledAt: '2026-10-29T09:00:00Z' } }), repo())).toBe(true);
   });
 });
 
