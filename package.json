@@ -44,8 +44,8 @@
     "ui-kit": "github:futin/ui-kit#v0.4.0"
   },
   "devDependencies": {
-    "@nestjs/cli": "^11.0.24",
-    "@nestjs/schematics": "^11.1.0",
+    "@nestjs/cli": "^12.1.0",
+    "@nestjs/schematics": "^12.1.0",
     "@nestjs/testing": "^11.2.15",
     "@testing-library/jest-dom": "~6.9.1",
     "@testing-library/react": "^16.3.3",

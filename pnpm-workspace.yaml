@@ -15,12 +15,7 @@ allowBuilds:
 # Security overrides for dev-only transitive packages whose parents pin or cap a vulnerable version. Each key matches only the vulnerable range, so an entry
 # goes quiet by itself once the parent moves past it; delete it then.
 #
-#   glob, minimatch   `@nestjs/cli` 11 pins glob 13.0.6 exactly, which brings minimatch 10; the patched lines are glob 14.0.6 and minimatch 11.0.8, and both
-#                     still ship CommonJS. The CLI's own fix is its major 12.
-#
 #   parse5            jsdom 20 (jest-environment-jsdom 29) caps it at 7.x, and jest 30's jsdom 26 is still on 7.x. parse5 8 is ESM only, so jsdom's
 #                     `require('parse5')` needs Node's require(esm), on by default from 22.12 — inside this repo's `engines` floor of 22.13.
 overrides:
-  'glob@>=9.0.0 <=14.0.5': '^14.0.6'
-  'minimatch@>=7.0.0 <=11.0.7': '^11.0.8'
   'parse5@>=7.0.0 <8.1.1': '^8.1.1'
