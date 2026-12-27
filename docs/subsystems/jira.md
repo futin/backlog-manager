@@ -500,7 +500,8 @@ killed after 60 s by default (a `fetch failed: git fetch timed out after 60 s` n
   (`BM_API_TIMEOUT_MS`, `backlog.mjs`'s deadline): a read says `nothing was written`, a write that it may have landed, with `jira.mjs show <KEY>` to run first.
 - **`worktree`** is git only and so the exception to every line above: it works with the stack down and exits `0`, `1` or `4` — git refused, or a re-check
   stopped the Run (a New branch that exists, a Continue branch the mapped checkout holds or that has diverged), and nothing changed, unless the sentence ends
-  `left behind: …` with the command that clears it — never `2`, `3`, `5` or `6`. It
+  `left behind: …`, with the command that clears it where one is safe to offer (a killed fast-forward names only the `git status` to look with) — never `2`,
+  `3`, `5` or `6`. It
   fetches with `GIT_TERMINAL_PROMPT=0` (one retry, only when git names a lock), enters a tree that already holds the branch or makes one at
   `<repo>/.worktrees/<branch with / as ->`, fast-forwards only a clean tree, and for a tree it made writes `.worktrees/` and `node_modules` to `info/exclude`
   and links `node_modules`. When `worktree add` fails it looks at what is there (#886): a clean tree on the branch means only the repo's `post-checkout` hook

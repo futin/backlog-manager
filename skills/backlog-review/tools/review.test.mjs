@@ -2248,11 +2248,11 @@ test('the runner refuses a call without a limit, kills a late child by name, and
 });
 
 /** The environment of a run whose `git` hangs on any call containing `pattern` and hands the rest to the real one, under a 2 s limit. `exec`, so the limit
- *  kills the sleep itself and no orphan outlives the case. */
-function hangingGit(dir, pattern) {
+ *  kills the sleep itself and no orphan outlives the case. `action` is what the shim does there instead of hanging. */
+function hangingGit(dir, pattern, action = 'exec sleep 30') {
   const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
   const bin = fs.mkdtempSync(path.join(dir, 'hanging-git-'));
-  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"${pattern}"*) exec sleep 30;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"${pattern}"*) ${action};; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
   return { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, BM_SPAWN_TIMEOUT_MS: '2000', BM_WORKTREE_TIMEOUT_MS: '2000' };
 }
 
@@ -2276,7 +2276,35 @@ for (const [pattern, wrong] of [
     if (pattern !== 'symbolic-ref') assert.doesNotMatch(r.stderr, wrong);
     assert.equal(fs.existsSync(out), false, 'no manifest on a scope that could not read the branch');
   });
+
+  // What the OOM killer leaves: a null status, no spawn error and an empty stderr, which is also how git says a quiet "no".
+  test(`scope fails by name when \`git ${pattern}\` is killed, instead of reading it as an answer`, () => {
+    const { repo, state } = reviewed();
+    const out = path.join(path.dirname(state), 'manifest.json');
+    const stateArgs = pattern === 'symbolic-ref' ? [] : ['--state', state];
+    const home = path.dirname(state);
+    const env = { ...hangingGit(root, pattern, 'kill -KILL $$'), BM_REVIEW_HOME: home, BM_REVIEW_FILE: path.join(home, 'none.json') };
+    const r = spawnSync(process.execPath, [SCRIPT, 'scope', '--tree', repo, '--base', 'main', '--out', out, ...stateArgs], { encoding: 'utf8', env });
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, /^git [a-z-]+ gave no answer: it was ended by SIGKILL\n$/);
+    assert.equal(fs.existsSync(out), false, 'no manifest on a scope that could not read the branch');
+  });
 }
+
+test('scope fails by name when `git merge-base` cannot be started, instead of reporting no merge base', () => {
+  const { repo, state } = reviewed();
+  const out = path.join(path.dirname(state), 'manifest.json');
+  // The shim answers the call just before `merge-base` and then removes itself. It is the only `git` on this PATH, so the next one cannot start.
+  const sh = (name) => spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).stdout.trim();
+  const bin = fs.mkdtempSync(path.join(root, 'vanishing-git-'));
+  const real = sh('git');
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"rev-parse --verify"*) "${sh('rm')}" "$0";; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  const env = { ...process.env, PATH: bin, BM_REVIEW_HOME: path.dirname(state), BM_REVIEW_FILE: path.join(path.dirname(state), 'none.json') };
+  const r = spawnSync(process.execPath, [SCRIPT, 'scope', '--tree', repo, '--base', 'main', '--out', out, '--state', state], { encoding: 'utf8', env });
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stderr, /^git merge-base gave no answer: spawnSync git ENOENT\n$/);
+  assert.equal(fs.existsSync(out), false);
+});
 
 test('merge fails by name when `git show` hangs, instead of marking the finding unanchored', () => {
   const fx = mergeFixture({ groups: [{ files: ['a.mjs'] }] });
@@ -2285,5 +2313,15 @@ test('merge fails by name when `git show` hangs, instead of marking the finding 
   const r = spawnSync(process.execPath, [SCRIPT, 'merge', '--manifest', fx.manifestPath, '--out', fx.out, '--reports', g1], { encoding: 'utf8', env });
   assert.equal(r.status, 1, r.stdout);
   assert.match(r.stderr, /^git .*show .* did not finish within 2 s\n$/);
+  assert.equal(fs.existsSync(fx.out), false);
+});
+
+test('merge fails by name when `git show` is killed, instead of marking the finding unanchored', () => {
+  const fx = mergeFixture({ groups: [{ files: ['a.mjs'] }] });
+  const g1 = reportFile(fx.dir, 'task-1-1.g1.md', { verdict: 'fix', coverage: ['a.mjs — findings'], important: importantEntry('a.mjs', 4, 'bad') });
+  const env = { ...hangingGit(root, ' show ', 'kill -KILL $$'), BM_REVIEW_HOME: fx.dir, BM_REVIEW_FILE: path.join(fx.dir, 'review.json') };
+  const r = spawnSync(process.execPath, [SCRIPT, 'merge', '--manifest', fx.manifestPath, '--out', fx.out, '--reports', g1], { encoding: 'utf8', env });
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stderr, /^git show gave no answer: it was ended by SIGKILL\n$/);
   assert.equal(fs.existsSync(fx.out), false);
 });

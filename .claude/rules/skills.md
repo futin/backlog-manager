@@ -123,7 +123,8 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   API call, a refused connection is exit `5` with a sentence naming the backlog-manager checkout (it runs in a mapped repository, where `pnpm run dev` means
   something else), and its other codes are `2` (a 4xx), `3` (a 5xx) and `6` (no answer within 90 s, `backlog.mjs`'s deadline). `worktree` makes no request — git
   only, so it works with the stack down — and exits `0`, `1` or `4` (git refused, or a re-check stopped the Run; nothing changed, or
-  the sentence ends `left behind: …` with the command that clears it), never `2`, `3`, `5` or `6`. After a failed `worktree add` it reads the repo, not the exit
+  the sentence ends `left behind: …`, with the command that clears it where one is safe to offer; a killed fast-forward names only the `git status` to look
+  with), never `2`, `3`, `5` or `6`. After a failed `worktree add` it reads the repo, not the exit
   code (`settleFailedAdd`, #886): a clean tree on the branch is a success with a `post-checkout hook failed: …` note — unless the add was killed at its 300 s
   limit (#913), which is exit `4` and names the tree as left behind; no tree means the branch this call made is deleted, only at the commit it was made from
   (`update-ref -d <ref> <commit>`); anything else is left and named; a branch it did not make is never

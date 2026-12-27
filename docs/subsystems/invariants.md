@@ -3645,7 +3645,8 @@ reads that code; a program the limit killed has none.
 
 A limit is not the only thing that kills a child. One taken by the OOM killer comes back from the runner with a null status, no error and an empty stdout, so a
 caller whose empty output means something checks the status too: `backlog.mjs import` refuses unless `git status` exited 0, since "nothing uncommitted" is what
-lets it delete the item files.
+lets it delete the item files. `review.mjs` settles it in its one `git` helper: a git that could not start or that a signal ended throws the same no-answer
+error as a timeout, since its empty stderr is also what "no merge base" looks like.
 
 **The numbers.** 60 s for a local read sits inside the two-minute default of the Bash call a session runs the tool under, so the person reads the tool's
 sentence and not a kill. 300 s for `git worktree add`, `remove` and `prune` is the number #760 chose: they write or delete a whole checkout and run the
@@ -5705,10 +5706,10 @@ it names the backlog-manager checkout the two commands belong to.
 `merge --ff-only` on a clean tree, two lines in the repository's `info/exclude`) — so it works with the stack down and never exits `2`, `3`, `5` or `6`. Its own
 codes are `0` (the tree is ready, its path printed as one JSON line), `1` (usage) and a new `4`: git refused, or one of the re-checks that guard a Run stopped
 it — a New branch that already exists, a Continue branch held by the mapped checkout or diverged from `origin` — and nothing was changed, or the sentence names
-what was left behind and the command that clears it. The exception is
-the command's, not the tool's: every other `jira.mjs` command still needs the stack and still says so with `5`. It is also the tool's first git-writing
-command, and it writes only into the tree it was asked for, the way `orchestrate.mjs worktree` does: no `--force`, no `-D`, no `prune`, no `reset`, no merge
-but `--ff-only`.
+what was left behind, with the command that clears it where one is safe to offer; a killed fast-forward names only the `git status` to look with. The
+exception is the command's, not the tool's: every other `jira.mjs` command still needs the stack and still says so with `5`. It is also the tool's first
+git-writing command, and it writes only into the tree it was asked for, the way `orchestrate.mjs worktree` does: no `--force`, no `-D`, no `prune`, no `reset`,
+no merge but `--ff-only`.
 
 **A failed `git worktree add` is judged by what is in the repo, not by its exit code (#886).** Git makes a `-b` branch before the checkout and keeps it when the
 checkout fails, so a refusal that promised "nothing changed" left a branch that turned the next Start into `<branch> exists — Start again with Continue`; and a
