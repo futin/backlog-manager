@@ -74,6 +74,10 @@ describe('liveRunCount', () => {
     expect(liveRunCount([run({ status: 'running' }), run({ status: 'paused' }), run({ status: 'done' })], [{ status: 'running' }])).toBe(3);
   });
 
+  it('adds a paused remote run, and not a finished one', () => {
+    expect(liveRunCount([], [{ status: 'paused' }, { status: 'done' }])).toBe(1);
+  });
+
   it('is 0 for nothing', () => {
     expect(liveRunCount([], [])).toBe(0);
   });

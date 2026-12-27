@@ -317,6 +317,21 @@ describe('the popover', () => {
     expect(screen.getByText(/^5 s ago · every 1m$/)).toBeInTheDocument();
   });
 
+  // Slower first, and an `off` board ahead of both: the line reads the shortest of the intervals, not the first row's.
+  it('Last sweep names the fastest board interval when a slower board is listed first', async () => {
+    renderChip(
+      status({
+        boards: [
+          board({ interval: 'off' }),
+          board({ id: 'b_00000002', name: 'Growth', interval: '5m' }),
+          board({ id: 'b_00000003', name: 'Core', interval: '15s' })
+        ]
+      })
+    );
+    await user.click(chip());
+    expect(screen.getByText(/^5 s ago · every 15s$/)).toBeInTheDocument();
+  });
+
   describe('a board’s sync icon', () => {
     it('POSTs the board’s id to boards/sweep, reads syncing… and is disabled until the answer, then re-reads the status once', async () => {
       renderChip(status({ boards: [board({ id: 'b_00000001', name: 'Platform' }), board({ id: 'b_00000002', name: 'Growth' })] }));

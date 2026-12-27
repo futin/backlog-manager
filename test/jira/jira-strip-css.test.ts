@@ -17,7 +17,10 @@ describe('Jira summary strip spread', () => {
   });
 
   it('sets no container-type on the strip, its frame or the ticket page', () => {
-    const hits = rules.filter((r) => /jira-strip|jira-page/.test(r.selector) && /container-type/.test(r.body));
+    // The ticket's two frames are the page and the modal (`.jira-detail-head` / `-acts` hold its `Run ▾`), and the `container` shorthand sets the type too.
+    const framed = rules.filter((r) => /jira-strip|jira-page|jira-detail|jira-modal/.test(r.selector));
+    expect(framed.map((r) => r.selector)).toEqual(expect.arrayContaining(['.jira-strip-cell', '.jira-page', '.jira-detail-head', '.jira-detail-acts']));
+    const hits = framed.filter((r) => /(^|[;\s])container(-type)?\s*:/.test(r.body.replace(/\/\*[\s\S]*?\*\//g, '')));
     expect(hits).toEqual([]);
   });
 });

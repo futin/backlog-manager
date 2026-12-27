@@ -33,6 +33,13 @@ describe('readDeepLink', () => {
   });
 });
 
+describe('an unknown Runs page', () => {
+  // `runs` is the one parameter resolved by indexing an object, so a name every object inherits must not come back as that object's member.
+  it.each(['bogus', 'constructor', 'toString', '__proto__'])('ignores `runs=%s`', (page) => {
+    expect(readDeepLink(`?section=runs&runs=${page}`)).toEqual({ section: 'runs', runsMode: null, settingsScope: null, ticket: null, githubPage: null });
+  });
+});
+
 describe('the Settings page', () => {
   it('reads a scope beside the Settings section', () => {
     expect(readDeepLink('?section=settings&settings=shared')).toEqual({
