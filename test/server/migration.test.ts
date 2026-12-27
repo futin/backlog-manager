@@ -941,7 +941,7 @@ describe('MigrationService retries a detection that could not read the records',
   it('an index build that ran out of time with every store ready is retried: no store carries that failure and the connection never dropped', async () => {
     const { b } = await readyThenUnreadable({}, 0);
     await b.fake.collection.dropIndex('key_1');
-    jest.spyOn(b.fake, 'createIndexes').mockRejectedValueOnce(new mongo.MongoOperationTimeoutError('Timed out during socket read'));
+    jest.spyOn(b.fake, 'createIndexes').mockRejectedValueOnce(new mongo.MongoNetworkTimeoutError('connection 1 to 127.0.0.1:27017 timed out'));
     await b.mig.run();
     expect(delay).toHaveBeenCalledTimes(1);
     await until(async () => (await b.fake.collection.indexes()).some((i) => i.name === 'key_1'), 8_000);
@@ -949,18 +949,20 @@ describe('MigrationService retries a detection that could not read the records',
 });
 
 /**
- * #879: the general limit on every operation (`timeoutMS`) is for a request that somebody waits on. Building an index and importing a file may take longer on a
- * healthy Mongo, so they carry a limit of their own — and whether that limit ARRIVES at the driver is what these cases ask, by making the general one shorter
- * than the work. Mongoose drops an option it does not know without a word.
+ * #879: the general limit on every operation (`socketTimeoutMS`) is for a request that somebody waits on. Building an index and importing a file may take longer
+ * on a healthy Mongo. An index build carries a limit of its own, and whether that limit ARRIVES at the driver is what its case asks, by making the general one
+ * shorter than the work: Mongoose drops an option it does not know without a word. An import has the general limit for each write and a longer one for the whole.
  */
 describe('MigrationService work outlives the general operation limit', () => {
   const GENERAL_MS = 1_000;
   const SLOW_MS = 1_500;
+  /** Under the general limit alone, over it for the three writes of the import together. */
+  const SLOW_WRITE_MS = 600;
 
-  /** Boots through a proxy that holds every `command` longer than the general limit allows, and returns once the boot's passes are done. */
-  async function bootSlow(commands: string[]): Promise<{ b: Built; proxy: MongoProxy; undo: () => Promise<void> }> {
+  /** Boots through a proxy that holds every `command` for `ms`, by default longer than the general limit allows, and returns once the boot's passes are done. */
+  async function bootSlow(commands: string[], ms = SLOW_MS): Promise<{ b: Built; proxy: MongoProxy; undo: () => Promise<void> }> {
     const proxy = await mongoProxy(freshUrl());
-    for (const command of commands) proxy.slow(command, SLOW_MS);
+    for (const command of commands) proxy.slow(command, ms);
     const restoreLimit = setGeneralLimit(GENERAL_MS);
     const undo = async (): Promise<void> => {
       restoreLimit();
@@ -983,19 +985,16 @@ describe('MigrationService work outlives the general operation limit', () => {
     const { b, proxy, undo } = await bootSlow([]);
     try {
       proxy.slow('find', SLOW_MS);
-      await expect(b.fake.findOne().lean().exec()).rejects.toBeInstanceOf(mongo.MongoOperationTimeoutError);
+      await expect(b.fake.findOne().lean().exec()).rejects.toBeInstanceOf(mongo.MongoNetworkTimeoutError);
     } finally {
       await undo();
     }
   }, 30_000);
 
-  it.each([
-    ['creating a collection', 'create'],
-    ['an index build', 'createIndexes']
-  ])('%s that takes longer than the general limit finishes, and the store opens', async (_what, command) => {
-    const { b, proxy, undo } = await bootSlow([command]);
+  it('an index build that takes longer than the general limit finishes, and the store opens', async () => {
+    const { b, proxy, undo } = await bootSlow(['createIndexes']);
     try {
-      expect(proxy.slowed(command)).toBeGreaterThan(0);
+      expect(proxy.slowed('createIndexes')).toBeGreaterThan(0);
       expect(warn.mock.calls.filter((c) => String(c[0]).includes('index build failed'))).toEqual([]);
       expect(b.mig.isReady('timezone')).toBe(true);
       expect((await b.fake.collection.indexes()).map((i) => i.name)).toContain('key_1');
@@ -1005,10 +1004,9 @@ describe('MigrationService work outlives the general operation limit', () => {
   }, 60_000);
 
   it('an import that takes longer than the general limit finishes, its unplaced rows included', async () => {
-    const { b, proxy, undo } = await bootSlow(['update', 'insert']);
+    const { b, proxy, undo } = await bootSlow(['update', 'insert'], SLOW_WRITE_MS);
     try {
-      expect(proxy.slowed('update')).toBeGreaterThan(0);
-      expect(proxy.slowed('insert')).toBeGreaterThan(0);
+      expect((proxy.slowed('update') + proxy.slowed('insert')) * SLOW_WRITE_MS).toBeGreaterThan(GENERAL_MS);
       expect(warn.mock.calls.filter((c) => String(c[0]).includes('import did not finish'))).toEqual([]);
       expect(b.mig.isReady('timezone')).toBe(true);
       expect(await entries(b)).toEqual([['a', 1]]);

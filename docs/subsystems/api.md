@@ -721,21 +721,29 @@ once, fails on a Mongo-down boot and never retries; `MigrationService` builds ev
 event. The connection is `lazyConnection`, so the app boots with Mongo down: `DbStateService` notices a failed first attempt and reopens every two seconds until it
 lands (the driver reconnects by itself once it has been up), and `GET /api/health` reports `db: 'connected' | 'unavailable'`.
 
-**How long an operation may take.** `MONGO_CONNECT_OPTIONS` also sets `timeoutMS: 5000`, the limit for one whole operation with server selection and the driver's
-own retry inside it, so a Mongo that is connected but answers nothing costs a request five seconds and then the 503, not the 42 seconds measured without it (#879;
-`socketTimeoutMS` alone still took 33). A write that ran out of time may have landed, as after any lost connection. `MigrationService`'s long work carries
-`MIGRATION_TIMEOUT_MS` (60 s) instead: each `createCollection` and index build, the import transaction as a whole, and each bulk write of a tier-1 resend, which
-gets it through `resync(timeoutMS)`. Mongoose drops a `timeoutMS` handed to `createIndexes`, so that one rides on every index's own options. The transaction of
-`writeSkillOrder` keeps the five seconds, but the driver gives the abort that follows a timeout a fresh five, so its 503 can take about ten. Inside a
-transaction a `bulkWrite` or an `insertMany` throws `MongoInvalidArgumentError` before it is sent, because the driver copies the connection's limit into it and
-then refuses the pair, so a transaction here writes one document per call.
+**How long an operation may take.** The driver has no limit for a whole operation (its `timeoutMS` does nothing since 7.8), so `MONGO_CONNECT_OPTIONS` bounds
+each wait: `socketTimeoutMS: 3000` for an answer, then, for the one retry on a new connection, `waitQueueTimeoutMS: 2000` and `connectTimeoutMS: 2000`. A Mongo
+that is connected but answers nothing therefore costs a request five seconds and then the 503, not the 42 measured without them (#879); an operation that alone
+is slow, on a server that still accepts connections, costs six, because both attempts run in full. A write that ran out of time may have landed, as after any
+lost connection. `connectTimeoutMS` also bounds the driver's heartbeat, so a Mongo that stalls for longer than that is marked down sooner than with the default
+30 seconds, and comes back by itself.
+
+`MigrationService`'s long work gets `MIGRATION_TIMEOUT_MS` (60 s) instead, through `withOperationLimit`: each index build and each bulk write of a tier-1
+resend, which gets it through `resync(timeoutMS)`. Mongoose drops a limit handed to `createIndexes`, so that one rides on every index's own options.
+`createCollection` cannot carry one (the driver would send it to the server, which refuses it) and keeps the connection's; a pass that failed on it is retried.
+
+A transaction goes through `boundedTransaction` (`bounded-transaction.util.ts`), never `connection.transaction`: the driver repeats one whose operation timed
+out for up to 120 seconds. Its limit stops new attempts, 60 s for the import and `REQUEST_TRANSACTION_LIMIT_MS` (5 s) for `writeSkillOrder`; the attempt under
+way still ends by the connection's limits, so the reorder's 503 can take a few seconds more. A transaction here writes one document per call, so each write has
+a limit of its own.
 
 **503 and 409.** `DatabaseUnavailableError` is raised by every repository when the driver cannot reach the server, and also while a store's first-boot import has not
 settled; a store whose file was refused carries the import-refusal copy as its message, and one whose import failed while Mongo stayed up carries `database
 unavailable — the <store> import failed (<step>) and is retried on its own; the server log has the cause` — the step that failed, never the raw error or a path.
 A server state-change refusal (`NotWritablePrimary`, `PrimarySteppedDown`, `InterruptedAtShutdown`, `ShutdownInProgress` and their kin, by code) counts as
-unavailable too, never a 500, and so does an operation that ran out of time (`MongoOperationTimeoutError`, on its own or inside the `MongoBulkWriteError` a bulk
-write wraps it in). `DatabaseUnavailableFilter` (`APP_FILTER`, so every app that imports the module carries it) maps it to 503 `{ error: 'database
+unavailable too, never a 500, and so does an operation that ran out of time (`MongoNetworkTimeoutError` or
+`MongoWaitQueueTimeoutError`, on its own or inside the `MongoBulkWriteError` a bulk write wraps it in).
+`DatabaseUnavailableFilter` (`APP_FILTER`, so every app that imports the module carries it) maps it to 503 `{ error: 'database
 unavailable' }` — or the refusal copy — and `SettingsConflictError` to 409 `{ error: 'settings changed while saving —
 try again; nothing was written' }`. A route never catches either. A read that gates a write, a spawn or an outbound call fails closed with that 503; a read that only
 decorates a display degrades to the value a missing file gave (the runs route's sync display, the items list's sync and interval fields); `POST /api/agents/stop` and `jira-stop` work through an outage; the abort's and release's

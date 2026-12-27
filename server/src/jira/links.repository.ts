@@ -6,6 +6,7 @@ import type { ClientSession, Connection, Model } from 'mongoose';
 import { asUnavailable } from '../database/database-unavailable.error';
 import { MigrationService } from '../database/migration.service';
 import { recordUnplaced } from '../database/migration.schemas';
+import { withOperationLimit } from '../database/mongo-url.util';
 import type { JiraLink } from '../../../shared/types';
 import { JIRA_LINK_MODEL, JIRA_LINK_PAIR_MODEL } from './jira-links.schemas';
 import type { JiraLinkPairDoc, JiraPairKind } from './jira-links.schemas';
@@ -109,7 +110,7 @@ export class JiraLinksRepository implements OnModuleInit {
     if (items.length === 0) return;
     await this.links.bulkWrite(
       items.map((l) => ({ replaceOne: { filter: { key: l.key, sessionId: l.sessionId }, replacement: l, upsert: true } })),
-      { ordered: false, timeoutMS }
+      withOperationLimit({ ordered: false }, timeoutMS)
     );
   }
 
@@ -123,7 +124,7 @@ export class JiraLinksRepository implements OnModuleInit {
     if (items.length === 0) return;
     await this.pairs.bulkWrite(
       items.map((p) => ({ replaceOne: { filter: { kind, key: p.key, sessionId: p.sessionId }, replacement: { kind, ...p }, upsert: true } })),
-      { ordered: false, timeoutMS }
+      withOperationLimit({ ordered: false }, timeoutMS)
     );
   }
 
@@ -132,7 +133,7 @@ export class JiraLinksRepository implements OnModuleInit {
     await this.pairs.deleteMany({ kind, $or: ids.map(splitId) });
   }
 
-  /** One document per call, not a `bulkWrite`: the driver refuses one inside a transaction once the connection has a `timeoutMS` (`MONGO_CONNECT_OPTIONS`). */
+  /** One document per call, not a `bulkWrite`: each write then has the connection's own limit (`MONGO_CONNECT_OPTIONS`), however long the file is. */
   private async importFile(raw: ParsedLinksFile, session: ClientSession): Promise<{ imported: number; unplaced: number }> {
     const opts = { upsert: true, session };
     for (const l of raw.links) await this.links.replaceOne({ key: l.key, sessionId: l.sessionId }, l, opts);

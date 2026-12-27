@@ -22,27 +22,42 @@ export function mongoUrl(env: NodeJS.ProcessEnv = process.env): string {
  * driver side. `autoIndex: false` because Mongoose's own boot-time index build runs once, fails on a Mongo-down boot (nothing buffers) and never retries; `MigrationService`
  * builds every store's indexes itself, on bootstrap and on each `connected` event. Shared by the module and by `test/helpers/mongo.ts`'s reopen, so a test connection is configured exactly like the real one.
  *
- * `timeoutMS` is the limit for ONE whole operation, server selection and the driver's own retry inside it. Without it, a Mongo that is connected and answers
- * nothing (a paused container, a full disk, a half-open socket) held every read for about 40 seconds before the 503: neither option above starts to count while
- * a socket is open. Measured on driver 6.20.0 through a proxy that stops forwarding: 42.5 s with no limit, 33.0 s with `socketTimeoutMS: 3000`, 3.0 s with
- * `timeoutMS: 3000`. `socketTimeoutMS` is not enough because it bounds one wait on one socket: the driver then retries the read on a new connection, and the
- * handshake and the server selection behind that retry have waits of their own. It ends as `MongoOperationTimeoutError`, which `isDriverUnavailable` maps to
- * the 503. A write that ran out of time may still have landed, as after any lost connection.
+ * The other three bound an operation on a Mongo that is connected and answers nothing (a paused container, a full disk, a half-open socket), which neither
+ * option above does: they stop counting once a socket is open. The driver has no limit for a whole operation (its `timeoutMS` does nothing since 7.8), so the
+ * five seconds are a sum. `socketTimeoutMS` ends the wait for an answer; the driver then retries once on a new connection, and that retry is cut off either by
+ * the wait for a pooled connection (`waitQueueTimeoutMS`) or by the handshake (`connectTimeoutMS`, 30 s by default). Measured on driver 7.9.1 through a proxy
+ * that stops forwarding: 42.5 s without the three, 5.0 s with them, for a read, a write and a bulk write, and for 150 reads at once. One slow operation on a
+ * server that still accepts connections gets both attempts in full, so six seconds. Both ends are errors `isDriverUnavailable` maps to the 503. A write that
+ * ran out of time may still have landed, as after any lost connection.
  *
- * Two things follow for code that writes. Work that may honestly take longer carries its own limit (`MIGRATION_TIMEOUT_MS`). And inside `connection.transaction`
- * a `bulkWrite` or an `insertMany` is refused before it is sent: the driver copies this option into each of them and then refuses an operation that has a limit
- * of its own within a transaction that has one. A transaction writes one document per call.
+ * Two things follow for code that writes. Work that may honestly take longer carries its own limit (`MIGRATION_TIMEOUT_MS`, through `withOperationLimit`). And
+ * a transaction goes through `boundedTransaction`, because the driver repeats one that timed out for two minutes.
  */
 export const MONGO_CONNECT_OPTIONS: ConnectOptions = {
   bufferCommands: false,
   autoIndex: false,
   serverSelectionTimeoutMS: 2000,
-  timeoutMS: 5000
+  connectTimeoutMS: 2000,
+  socketTimeoutMS: 3000,
+  waitQueueTimeoutMS: 2000
 };
 
+/** How long `boundedTransaction` keeps retrying for a request that waits on it. */
+export const REQUEST_TRANSACTION_LIMIT_MS = 5_000;
+
 /**
- * The limit of `MigrationService`'s own long work, in place of the connection's five seconds: creating a collection, building an index, the import transaction
- * as a whole, and each bulk write of a resend. A healthy Mongo can need longer than five seconds for any of them, and nobody waits on them behind a request.
- * Handed over call by call, because a limit set on the connection is the only one an operation takes on its own.
+ * The limit of `MigrationService`'s own long work, in place of the connection's: building an index, each bulk write of a resend, and how long the import
+ * transaction may be retried. A healthy Mongo can need longer than a request may wait for any of them, and nobody waits on them behind one. Creating a collection
+ * is not on the list: the driver takes no limit for that command alone, so it has the connection's, and a pass that failed on it is retried.
  */
 export const MIGRATION_TIMEOUT_MS = 60_000;
+
+/**
+ * `options` with a longer wait for the answer than the connection's `socketTimeoutMS`, for this one operation; without `ms` they come back as they were. The
+ * driver reads `socketTimeoutMS` from an operation's options before the connection's, but its types do not list it, hence the cast in this one place.
+ * `test/server/migration.test.ts` and the two Jira store suites prove it arrives. Only for a `bulkWrite` and an index build: `createCollection` sends an option
+ * it does not know to the server, which refuses the command.
+ */
+export function withOperationLimit<T extends object>(options: T, ms: number | undefined): T {
+  return ms === undefined ? options : ({ ...options, socketTimeoutMS: ms } as T);
+}
