@@ -1543,7 +1543,7 @@ function makeQueueItem(id, title, points, stamp) {
 // why the two tools stand alone rather than sharing a module. The reader
 // below is intentionally narrower than backlog.mjs's own: it only ever needs
 // an item's `title` and its raw body text (to find `## Plan`/`## Fix`/
-// `## Done when`), never `tags`, `started`, or any of the other keys
+// `## Done when`), plus the few keys the gate itself reads, never `tags` or any other key
 // backlog.mjs's version round-trips for a full read-modify-write — this file
 // never writes an item back, so there is nothing here to round-trip.
 
@@ -1670,6 +1670,9 @@ export function parseItemForGate(text) {
   // The two keys `planDrift` anchors on (#322), read by this same narrow
   // splitter rather than a second parser: `groomed-at:` (written by
   // backlog.mjs) and `created:`, its fallback. Only `plan` uses them.
+  // `started:` and `phase:` are here for a second reader, `progressBlock`,
+  // which `buildGatedQueue` hands the WORKING COPY's pair and never
+  // `<base>`'s. Absent when the file has none, like the other two.
   const frontmatter = {};
   for (; i < lines.length; i++) {
     if (lines[i] === '---') break;
@@ -1677,7 +1680,7 @@ export function parseItemForGate(text) {
     if (sep === -1) continue;
     const key = lines[i].slice(0, sep).trim();
     if (key === 'title') title = lines[i].slice(sep + 1).trim();
-    else if (key === 'groomed-at' || key === 'created') frontmatter[key] = lines[i].slice(sep + 1).trim();
+    else if (key === 'groomed-at' || key === 'created' || key === 'started' || key === 'phase') frontmatter[key] = lines[i].slice(sep + 1).trim();
     else if (key === 'points') points = pointsOrNull(lines[i].slice(sep + 1).trim());
     else if (key === 'runner-fix')
       runnerFix =
@@ -2031,6 +2034,7 @@ function buildGatedQueue(projectRoot, { ids, maxItems = null, base = BASE_REF_DE
   // that exists; for a present one it comes off the blob, so that everything
   // this function reports about an item describes the same bytes.
   const readBlob = blobReaderAt(projectRoot, base);
+  const now = Date.now();
   // #322: what the gate adds to a verdict it read the content of — the plan's
   // hash, for `applyStaleMarks`, and, only when `plan` asked, its drift. Both
   // off the SAME bytes the verdict came from, so a mark is matched against the
@@ -2049,7 +2053,10 @@ function buildGatedQueue(projectRoot, { ids, maxItems = null, base = BASE_REF_DE
         title,
         points,
         hoisted: runnerFix,
-        ...executeHeldGate(executeHeld(projectRoot, entry.id), planReviewGate(planReview, gateItem(entry.section, body, projectRoot))),
+        ...inProgressGate(
+          progressBlock(frontmatter, now),
+          executeHeldGate(executeHeld(projectRoot, entry.id), planReviewGate(planReview, gateItem(entry.section, body, projectRoot)))
+        ),
         ...planFacts(entry, body, frontmatter)
       };
     }
@@ -2073,11 +2080,19 @@ function buildGatedQueue(projectRoot, { ids, maxItems = null, base = BASE_REF_DE
       };
     }
     const { title, body, runnerFix, planReview, points, frontmatter } = parseItemForGate(committed);
+    // The one fact about a committed item that comes off the working copy: a
+    // stamp says what is happening now and is normally never committed, so
+    // `<base>` cannot show it. Only the two keys — the verdict, the score and
+    // the hoist stay `<base>`'s, which is what the run's worktree will hold.
+    const { started, phase } = readItemForGate(entry.path).frontmatter;
     return {
       title,
       points,
       hoisted: runnerFix,
-      ...executeHeldGate(executeHeld(projectRoot, entry.id), planReviewGate(planReview, gateItem(entry.section, body, projectRoot))),
+      ...inProgressGate(
+        progressBlock({ started, phase }, now),
+        executeHeldGate(executeHeld(projectRoot, entry.id), planReviewGate(planReview, gateItem(entry.section, body, projectRoot)))
+      ),
       ...planFacts(entry, body, frontmatter)
     };
   };
@@ -2350,6 +2365,7 @@ function trackerCandidates(projectRoot, { ids, drift = false, base = BASE_REF_DE
     ordered.push(...bugs, ...tasks);
   }
 
+  const now = Date.now();
   return ordered.map((item) => {
     const id = String(item.id).replace(/^#/, '');
     const body = apiCall('GET', `/api/items/body?path=${encodeURIComponent(item.path)}`);
@@ -2368,14 +2384,41 @@ function trackerCandidates(projectRoot, { ids, drift = false, base = BASE_REF_DE
       title: item.title,
       points: pointsOrNull(item.points),
       hoisted: item.runnerFix === true,
-      // Three per-item marks, innermost applied first so each outer one puts its reason in front: plan-review, then unvetted (#341), then in-review.
-      // The reasons therefore read in-review, unvetted, plan-review — the order `shared/agent.ts`'s ladder checks them in.
-      ...inReviewGate(item, unvettedGate(item, planReviewGate(item.planReview === true, gateItem(item.section, text, projectRoot)))),
+      // Four per-item marks, innermost applied first so each outer one puts its reason in front: plan-review, then unvetted (#341), then in-review, then
+      // in progress. The reasons therefore read in progress, in-review, unvetted, plan-review — the order the card's Run button checks them in.
+      ...inProgressGate(
+        progressBlock(item, now),
+        inReviewGate(item, unvettedGate(item, planReviewGate(item.planReview === true, gateItem(item.section, text, projectRoot))))
+      ),
       planHash: planHash(planSection(text, item.section) ?? ''),
       // `plan`'s two extras. `bodyHash` (#887) says which body this verdict is about, for `stage <id> preflight --body-hash` (`recordGateDoneWhen`).
       ...(drift ? { bodyHash: bodyHash(text), drift: planDrift({ projectRoot, body: text, frontmatter, section: item.section, base }) } : {})
     };
   });
+}
+
+// Why an OPEN item must not be started now, because a session is already grooming or executing it, or `null` — a HAND-KEPT copy of `progressBlock` in
+// `client/src/lib/item-progress.ts`, sentences included, because this file imports nothing from the board. `test/guards/progress-block-twin.test.ts` runs both
+// over one table, so a change there is a change here. Any field may be missing: a files item's come off its frontmatter, a tracker item's off the API row.
+//
+// A files stamp blocks however old it is, as `backlog.mjs start` refuses it. A tracker claim silent for `RUN_STALE_MS` does not, because any `start` may retire
+// it — unless a run holds it (a crashed run's items are its own `--resume`'s) or the board's own session does, which sends no heartbeat while it waits for an
+// answer. A heartbeat that does not parse is stale. A claimed row with no `holder` cannot be aged, so it blocks.
+export function progressBlock(item, nowMs) {
+  const { started = '', phase = '', holder } = item;
+  if (started === '') return null;
+  if (holder && holder.run === undefined && !isFresh(holder.heartbeat, nowMs)) {
+    return holder.dispatched === true ? `the board's own session ${holder.session} holds this item — Stop & release it first` : null;
+  }
+  const label = phase === 'groom' ? 'grooming' : phase === 'execute' ? 'executing' : 'in progress';
+  return `a session is already working this item (${label} since ${started})`;
+}
+
+// Puts `progressBlock`'s reason on a verdict, in the shape of the gates below: `ungroomed`, the reason first, `questions` emptied, and the item gated rather
+// than dropped, so `--ids` naming one says why. It is the outermost gate in both sources: it is the one that clears by itself.
+function inProgressGate(reason, verdict) {
+  if (reason === null) return verdict;
+  return { ...verdict, gate: 'ungroomed', reasons: [reason, ...verdict.reasons], questions: [] };
 }
 
 // The in-review guard's sentence (execute `pr` mode, spec decision 9) — a HAND-KEPT copy of `IN_REVIEW_REASON` in `shared/agent.ts`, because this file

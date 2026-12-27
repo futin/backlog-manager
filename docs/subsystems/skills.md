@@ -47,7 +47,10 @@ item` while none does; the skills' copies keep the first sentence, reading the l
 the default branch lifts the guard by derivation (#411) while the issue stays open. In a files project a new tree's branch and directory are the guard (#427),
 and a reused tree on its own branch has neither name, so nothing guards its item until the PR merges: `orchestrate.mjs`'s `executeHeldGate`, applied over
 `planReviewGate`, turns the item `ungroomed` with `an execute branch or worktree already holds this item` (a hand-kept copy of `EXECUTE_HELD_REASON`), and the
-server's `plan`/`dispatch` refuse it with the same sentence, while a leftover branch blocks until a person deletes it. The board's execute launch sheet is where
+server's `plan`/`dispatch` refuse it with the same sentence, while a leftover branch blocks until a person deletes it. Over both sits `inProgressGate`, which
+does the same for an item a session is grooming or executing right now, in either source: a files item by the `started:` and `phase:` of its working copy, a
+tracker item by its claim, with the sentence the card's Run button gives. A hand claim silent for 15 minutes no longer gates; one a run or the board's own session
+holds gates at any age, so a claim an ended run failed to release is cleared by hand (`backlog.mjs start <n>`, then `stop <n> --abandon`). The board's execute launch sheet is where
 the flag normally comes from: its Finish picker (seeded from `executeDefaultFinish`) and Base select make the server append the clause.
 `--auto-merge` and `--fix` ride beside `--finish pr` (never beside `in-place`, and `--fix` only with `--auto-merge`): after the PR is open, execute arms GitHub
 auto-merge on it (`gh pr merge <pr> --auto --<method>`, squash over merge over rebase, only when the repo's `allow_auto_merge` is on), waits up to 45 minutes in

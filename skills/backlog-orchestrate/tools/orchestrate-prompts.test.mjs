@@ -863,6 +863,7 @@ test('the body keeps the rules whose stories moved to references/', () => {
   const RULES = [
     ['git revert -m 1', 'undoing a completed merge is a revert'],
     ['reset --hard', 'and never a hard reset'],
+    ['it is a wait, not a groom job', 'an item a session is grooming or executing is gated, and nobody is told to groom it'],
     ['--no-ff', 'every item merges as its own merge commit'],
     ['( cd ', 'worktree-scoped backlog.mjs calls run in a subshell'],
     ['the next command is `cd "<project root>"`, alone', 'a driver that landed in a worktree returns to the project root by itself'],
