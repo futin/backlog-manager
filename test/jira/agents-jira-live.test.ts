@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -10,7 +10,7 @@ import { RUN_META } from '../helpers/jira';
 import { fakeJiraConfig, type FakeJiraConfig } from '../helpers/jira-config';
 import { dashboardSessionRows, dashboardSessions } from '../../server/src/agents/dashboard-sessions.util';
 import { readAgentsConfig } from '../../server/src/agents/config.util';
-import { mainCheckoutOf } from '../../server/src/jira/worktree-main.util';
+import { checkoutRootOf, foldCheckout, mainCheckoutOf } from '../../server/src/jira/worktree-main.util';
 import type { JiraIssue } from '../../shared/types';
 import {
   JIRA_DETECT_RETRY_MS,
@@ -860,6 +860,58 @@ describe('mainCheckoutOf', () => {
     expect(mainCheckoutOf(root)).toBeNull();
     writeFileSync(join(root, '.git'), 'gitdir: /r/.git/modules/sub\n');
     expect(mainCheckoutOf(root)).toBeNull();
+  });
+});
+
+// #936: a session's folder is wherever `claude` was started, which need not be the top of a checkout.
+describe('foldCheckout', () => {
+  const HOME = '/home/ada';
+  let base: string;
+  let main: string;
+  const dir = (...parts: string[]): string => {
+    const path = join(base, ...parts);
+    mkdirSync(path, { recursive: true });
+    return path;
+  };
+  beforeEach(() => {
+    base = mkdtempSync(join(tmpdir(), 'bm-fold-checkout-'));
+    main = dir('pay');
+    dir('pay', '.git');
+  });
+  afterEach(() => rmSync(base, { recursive: true, force: true }));
+
+  it('folds a subfolder of a main checkout, at any depth, to the checkout', () => {
+    expect(foldCheckout(main, HOME)).toBe(main);
+    expect(foldCheckout(dir('pay', 'client'), HOME)).toBe(main);
+    expect(foldCheckout(dir('pay', 'client', 'src', 'lib'), HOME)).toBe(main);
+  });
+
+  it('folds a subfolder of a linked worktree to the main checkout, inside the repo’s folder or beside it', () => {
+    for (const wt of [dir('pay', '.worktrees', 'x'), dir('pay-x')]) {
+      writeFileSync(join(wt, '.git'), `gitdir: ${main}/.git/worktrees/x\n`);
+      mkdirSync(join(wt, 'client'));
+      expect(foldCheckout(join(wt, 'client'), HOME)).toBe(main);
+      expect(checkoutRootOf(join(wt, 'client'))).toBe(wt);
+    }
+  });
+
+  it('stops at a nested repo’s or a submodule’s own `.git`, never at the repo around it', () => {
+    const nested = dir('pay', 'vendor', 'lib');
+    dir('pay', 'vendor', 'lib', '.git');
+    const sub = dir('pay', 'vendor', 'sub');
+    writeFileSync(join(sub, '.git'), `gitdir: ${main}/.git/modules/sub\n`);
+    for (const repo of [nested, sub]) {
+      mkdirSync(join(repo, 'src'));
+      expect(foldCheckout(repo, HOME)).toBe(repo);
+      expect(foldCheckout(join(repo, 'src'), HOME)).toBe(repo);
+    }
+  });
+
+  it('is the normalised path where no folder above holds a `.git`, and null for a path with no stored spelling', () => {
+    expect(foldCheckout('/work/pay/client/', HOME)).toBe('/work/pay/client');
+    expect(foldCheckout('~/pay', HOME)).toBe('/home/ada/pay');
+    expect(foldCheckout('pay', HOME)).toBeNull();
+    expect(foldCheckout(null, HOME)).toBeNull();
   });
 });
 

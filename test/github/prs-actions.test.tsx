@@ -5,18 +5,15 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 
-import { Glyph, type GlyphName } from '../../client/src/components/ui/Glyphs';
 import { PrActions } from '../../client/src/components/github/PrActions';
 import { PrOutcomeLine } from '../../client/src/components/github/PrOutcomeLine';
 import { PrResolveLine } from '../../client/src/components/github/PrResolveLine';
 import { PrSubLines } from '../../client/src/components/github/PrSubLines';
 import type { PrOutcome } from '../../client/src/lib/prs';
+import { glyphSvg } from '../helpers/glyph-svg';
 import { mainOf, moreOf, openOf, type MenuRowName } from '../helpers/pr-keys';
 import type { DispatchGate } from '../../shared/agent';
 import type { MergeMethod, PrRepoView, PrResolveState, PrWriteResult, PullRequestRow } from '../../shared/types';
-
-/** A glyph's markup, rendered into a detached container (`Glyph` carries no name attribute, and `react-dom/server` needs TextEncoder, which jsdom lacks). */
-const glyphSvg = (name: GlyphName): string => render(<Glyph name={name} />, { container: document.createElement('div') }).container.innerHTML;
 
 /**
  * The one key strip and the sub-lines under a PR row (`.claude/DESIGN.md` §8.11; spec `2026-12-02-prs-track-redesign-design.md` §4.4). `PrActions` and

@@ -75,7 +75,7 @@ describe('run stage tones', () => {
   });
 
   // The tone is a drawing and `isNotRun` the fact behind it (shared/agent.ts), read by both sides: neither may gain a stage the other lacks (#936).
-  it('draws muted exactly the stages a run never worked', () => {
+  it('draws muted exactly the stages that read `not run`', () => {
     expect(ALL_STAGES.filter((s) => STAGE_TONE[s] === 'muted')).toEqual(ALL_STAGES.filter(isNotRun));
     expect(ALL_STAGES.filter(isNotRun).sort()).toEqual(['skipped', 'ungroomed']);
   });

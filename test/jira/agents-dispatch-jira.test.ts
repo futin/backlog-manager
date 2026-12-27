@@ -1080,6 +1080,34 @@ describe('review', () => {
       untouched();
     });
 
+    it('409 for a session started in a subfolder of the candidate or of its worktree: a live link by its repo or its row, and a row nobody linked', async () => {
+      const client = join(MAIN, 'client');
+      const wtClient = join(WORKTREE, 'client');
+      mkdirSync(client, { recursive: true });
+      mkdirSync(wtClient, { recursive: true });
+      live.addLink(manual('PAY-3', client, SOURCE));
+      expect((await post(body()).expect(409)).body).toEqual(busy);
+      // Located: the row places it, and an idle session on the branch still counts.
+      live.setRows([row({ id: 'sess-PAY-3', status: 'idle', gitBranch: SOURCE, projectPath: wtClient })], Date.now());
+      expect((await post(body()).expect(409)).body).toEqual(busy);
+      live.unlink('PAY-3', 'sess-PAY-3');
+      live.setRows([row({ id: 'row-w', status: 'working', gitBranch: SOURCE, projectPath: client })], Date.now());
+      expect((await post(body()).expect(409)).body).toEqual(busy);
+      untouched();
+    });
+
+    it('409 for a session in a subfolder of a candidate that is itself a linked worktree', async () => {
+      const wtClient = join(WORKTREE, 'client');
+      mkdirSync(wtClient, { recursive: true });
+      writeConfig({ repos: { PAY: [WORKTREE, CLONE] } });
+      await readyStore(app, 'jira', jiraRaw);
+      candidates = [WORKTREE];
+      sent = stubDashboard({ projectPaths: [WORKTREE, CLONE] });
+      live.setRows([row({ id: 'row-w', status: 'working', gitBranch: SOURCE, projectPath: wtClient })], Date.now());
+      expect((await post(body({ repo: WORKTREE })).expect(409)).body).toEqual(busy);
+      untouched();
+    });
+
     it('no 409 for an idle row, a row in a repo that is not a candidate, or a row on another branch', async () => {
       live.setRows(
         [

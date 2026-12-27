@@ -29,10 +29,11 @@ import { Glyph } from '../ui/Glyphs';
  */
 
 /**
- * Whether a session sits in one of the candidates. `checkout` is the server's answer (`JiraSessionsPayload`): the path folded to its main checkout, which a
- * linked worktree outside the repo's own folder needs and the browser cannot work out. Beside it the path as given, for a project that maps a checkout which
- * is itself a linked worktree — dispatch's `branchBusy` tests the same two. Only a payload without the field, from an older server, falls back to the path
- * prefix, which finds the `.worktrees/` trees a Jira worktree is laid out in and no other.
+ * Whether a session sits in one of the candidates. `checkout` is the server's answer (`JiraSessionsPayload`): the path folded to its main checkout, from a
+ * subfolder or from a linked worktree wherever it sits, which the browser cannot work out. Beside it the path as given, for a project that maps a checkout
+ * which is itself a linked worktree. A session in a SUBFOLDER of such a mapped worktree is the one place this misses and dispatch's `branchBusy` does not:
+ * the button is offered there and the click answers 409. Only a payload without the field, from an older server, falls back to the path prefix, which finds
+ * the `.worktrees/` trees a Jira worktree is laid out in and no other.
  */
 function inCandidate(path: string | undefined, checkout: string | null | undefined, repos: readonly string[]): boolean {
   if (path === undefined) return false;

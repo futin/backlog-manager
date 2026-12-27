@@ -1162,13 +1162,33 @@ describe('configured — GET /api/jira/sessions', () => {
       live.addLink({ ...pair('PAY-140', 'unlocated'), repo: inside });
       live.addLink({ ...pair('PAY-141', 'located'), repo: '/work/other' });
       live.addLink({ ...pair('PAY-142', 'over'), repo: inside });
+      // Started in a subfolder: of the main checkout with no row, of a linked worktree with one.
+      const client = join(main, 'client');
+      mkdirSync(client);
+      mkdirSync(join(inside, 'client'));
+      live.addLink({ ...pair('PAY-143', 'sub-unlocated'), repo: client });
+      live.addLink({ ...pair('PAY-144', 'sub-located'), repo: '/work/other' });
       live.end('PAY-142', 'over', 'stopped');
-      live.setRows([{ id: 'located', status: 'working', gitBranch: 'feat/x', projectPath: beside }], Date.now());
+      live.setRows(
+        [
+          { id: 'located', status: 'working', gitBranch: 'feat/x', projectPath: beside },
+          { id: 'sub-located', status: 'working', gitBranch: 'feat/x', projectPath: join(inside, 'client') }
+        ],
+        Date.now()
+      );
 
       const body = (await get('/sessions').expect(200)).body;
       const checkouts = Object.fromEntries(body.links.map((l: { sessionId: string; checkout: string | null }) => [l.sessionId, l.checkout]));
       // `/work/pay` is on no disk here: the folder as given is still comparable.
-      expect(checkouts).toEqual({ 'live-1': '/work/pay', 'gone-1': null, unlocated: main, located: main, over: null });
+      expect(checkouts).toEqual({
+        'live-1': '/work/pay',
+        'gone-1': null,
+        unlocated: main,
+        located: main,
+        over: null,
+        'sub-unlocated': main,
+        'sub-located': main
+      });
     } finally {
       rmSync(base, { recursive: true, force: true });
     }

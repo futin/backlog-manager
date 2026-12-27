@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 
 import { normaliseRepoPath } from './config.util';
@@ -36,14 +36,28 @@ export function mainCheckoutOf(path: string): string | null {
 }
 
 /**
- * The checkout a session's folder counts for: `path` in the one spelling the Jira settings store (`normaliseRepoPath`), folded from a linked worktree to the
- * main checkout it was cut from, wherever on disk that worktree sits. The normalised path itself where `mainCheckoutOf` cannot say — a folder this machine
- * does not hold is still comparable as given — and `null` for a path with no stored spelling, or none at all.
+ * The top of the working tree `path` is in: the nearest folder, `path` itself first, that holds a `.git` of either kind. `path` where none does — a folder
+ * this machine does not hold is still comparable as given. The nearest and not the outermost, so a nested repo or a submodule inside a checkout is its own.
+ */
+export function checkoutRootOf(path: string): string {
+  for (let at = path; ; at = dirname(at)) {
+    if (existsSync(resolve(at, '.git'))) return at;
+    if (dirname(at) === at) return path;
+  }
+}
+
+/**
+ * The checkout a session's folder counts for: `path` in the one spelling the Jira settings store (`normaliseRepoPath`), taken up to the top of its working
+ * tree (`checkoutRootOf`: a session is launched wherever `claude` was typed, `<repo>/client` as well as `<repo>`), then folded from a linked worktree to the
+ * main checkout it was cut from, wherever on disk that worktree sits. The top itself where `mainCheckoutOf` cannot say, and `null` for a path with no stored
+ * spelling, or none at all.
  *
  * One function for the two sides of the review gate, so they cannot disagree on where a session is: dispatch's `branchBusy`, and `GET /api/jira/sessions`,
  * which sends the answer as each live link's `checkout` because the browser cannot read a `.git` file.
  */
 export function foldCheckout(path: string | null | undefined, home: string): string | null {
   const normalised = path === null || path === undefined ? null : normaliseRepoPath(path, home);
-  return normalised === null ? null : (mainCheckoutOf(normalised) ?? normalised);
+  if (normalised === null) return null;
+  const root = checkoutRootOf(normalised);
+  return mainCheckoutOf(root) ?? root;
 }

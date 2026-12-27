@@ -5,6 +5,7 @@ import { render } from '@testing-library/react';
 import '@testing-library/jest-dom';
 
 import { PriorityPill } from '../../client/src/components/ui/PriorityPill';
+import { glyphSvg } from '../helpers/glyph-svg';
 
 describe('PriorityPill', () => {
   it('draws the priority name toned by its weight, a glyph for Jira’s own names, and `priority <name>` as its title', () => {
@@ -14,7 +15,19 @@ describe('PriorityPill', () => {
     expect(pill).toHaveAttribute('data-tone', 'high');
     expect(pill).toHaveAttribute('title', 'priority High');
     expect(pill).toHaveTextContent('High');
-    expect(pill.querySelector('svg')).not.toBeNull();
+    expect(pill.querySelector('svg')?.outerHTML).toBe(glyphSvg('up', 10));
+  });
+
+  // Compared by markup: "some svg" stayed green with the arrows swapped (#936).
+  it.each([
+    ['Highest', 'up'],
+    ['High', 'up'],
+    ['Medium', 'equals'],
+    ['Low', 'down'],
+    ['Lowest', 'down']
+  ] as const)('draws %s with the `%s` glyph', (priority, glyph) => {
+    const { container } = render(<PriorityPill priority={priority} />);
+    expect(container.querySelector('svg')?.outerHTML).toBe(glyphSvg(glyph, 10));
   });
 
   it('draws a custom name as the quiet pill with no glyph', () => {

@@ -1456,7 +1456,8 @@ describe('runChipState', () => {
     // Run three hours old.
     describe('runHoldSince — when the session the title names started', () => {
       it('is the holding Run’s start, not a newer quiet Run’s', () => {
-        const st = payload({ repos: mapped, live: live('b') });
+        // The entry is the NEWEST live Run's, as `JiraLiveService.snapshot` sends it, so its start is not the holding Run's.
+        const st = payload({ repos: mapped, live: { 'PAY-1': { ...session, sessionId: 'b', startedAt: at(50) } } });
         const ss = sessions([link({ sessionId: 'a', startedAt: at(0), ...working }), link({ sessionId: 'b', startedAt: at(50) })]);
         expect(runBlockTitle(issue(), st, ss)).toBe('a Run on PAY-1 is still working');
         expect(runHoldSince(issue(), st, ss)).toBe(at(0));

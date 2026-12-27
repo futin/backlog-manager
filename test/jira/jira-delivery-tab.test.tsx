@@ -1011,6 +1011,11 @@ describe('reviewGate — a session blocks by where it is (spec §3)', () => {
     it('15. a candidate that is itself a linked worktree matches the path as given', () => {
       expect(gate([other({ row: rowAt('feat/x', '/r/micro'), checkout: '/r/main' })])?.kind).toBe('branch');
     });
+    // The server answers the main checkout for a subfolder too (`foldCheckout` walks up; the route's own case is in jira-routes.test.ts).
+    it('16. a session launched in a subfolder of a candidate blocks as `branch`, located or not', () => {
+      expect(gate([other({ row: rowAt('feat/x', '/r/micro/client'), checkout: '/r/micro' })])).toMatchObject({ kind: 'branch', where: 'feat/x' });
+      expect(gate([other({ repo: '/r/micro/client', row: null, checkout: '/r/micro' })])).toMatchObject({ kind: 'branch', where: 'feat/x' });
+    });
   });
 });
 

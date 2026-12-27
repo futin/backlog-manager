@@ -737,13 +737,16 @@ export function queueItemIs(queueId: string, item: BacklogItem): boolean {
 export const RUN_HELD_STAGES: readonly RunStage[] = [...RUN_CLAIMED_STAGES, ...ATTENTION_RUN_STAGES];
 
 /**
- * The two stages at which a run let an item go without ever working it: `ungroomed` (the preflight gate refused it) and `skipped` (another run held its
- * claim). The one list, for both sides: the hub tile's progress count, the Runs detail's receded rows and the row time that is left blank all ask `isNotRun`.
+ * The two stages a run's `not run` readings stand for: an item it let go of with nothing to show for it. Usually nobody worked it — `ungroomed` is the
+ * preflight gate's refusal, `skipped` another run's claim — but the stage alone does not prove that: the driver also stages `ungroomed --plan-stale` after an
+ * execute session found the plan out of date, and `skipped` for an item given up on after its session failed. Those read `not run` too, on every surface, so
+ * a caller that must know whether a session ran reads the item's `sessionId`, never this. The one list, for both sides: the hub tile's progress count, the
+ * Runs detail's receded rows and the row time that is left blank all ask `isNotRun`.
  * `STAGE_TONE`'s `muted` tone (client/src/lib/run-stage.ts) is how the same two are drawn, and a test holds the two to each other.
  */
 export const NOT_RUN_STAGES: readonly RunStage[] = ['ungroomed', 'skipped'];
 
-/** Whether a run let this item go without ever working it (`NOT_RUN_STAGES`). */
+/** Whether this stage is one the board reads as `not run` (`NOT_RUN_STAGES`, which says what that does and does not mean). */
 export function isNotRun(stage: RunStage): boolean {
   return NOT_RUN_STAGES.includes(stage);
 }

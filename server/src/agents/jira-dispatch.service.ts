@@ -29,7 +29,7 @@ import { anyProjectRepoOrThrow, composeJiraPrompt, resolveJiraActionOrThrow } fr
 import type { JiraComposeAction } from '../jira/prompt.util';
 import { readRepoRefs } from '../jira/refs.util';
 import { jiraWriteOrThrow, unwrapJira } from '../jira/unwrap.util';
-import { foldCheckout } from '../jira/worktree-main.util';
+import { checkoutRootOf, foldCheckout } from '../jira/worktree-main.util';
 import { AgentsService } from './agents.service';
 import { authHeaders, dashboardError, readAgentsConfig } from './config.util';
 import { dashboardSessionRow } from './dashboard-sessions.util';
@@ -376,13 +376,13 @@ export class JiraDispatchService {
    *   session carrying both branch and path) its place is that row's, whatever the row's status — an idle session on the branch can push when it wakes —
    *   and the branch it stored at spawn no longer counts: a Run that started on the MR's branch and has since moved to `develop` blocks nothing (the 28671
    *   case). Where no row places it, today's rule stands: its stored `branch` and `repo`. Either `repo`/path is a mapped checkout for a Run but a session's
-   *   launch folder otherwise, so a linked worktree is folded back to its main checkout;
+   *   launch folder otherwise, so a subfolder is taken up to its checkout and a linked worktree folded back to its main one (`foldCheckout`);
    * - `session`: an ACTIVE dashboard row (`working` or `question`) on that branch that belongs to no live link — a session nobody linked to any ticket,
    *   started by hand in the repo or one of its worktrees. An idle one is not pushing anything; a row in a checkout that is not a candidate is another
    *   clone's branch; a LOCATED link's row is judged by its link above, so it is left out here; an unlocated link's ACTIVE row on the branch still
    *   blocks, because unknown location blocks (a stored branch that differs from the MR's must not hide a session the rows show working on it).
    *
-   * Synchronous by construction — every read is memory or `mainCheckoutOf`'s plain file read — because `dispatch` runs it between `reserve` and the hold's
+   * Synchronous by construction — every read is memory or `foldCheckout`'s plain file reads — because `dispatch` runs it between `reserve` and the hold's
    * insert with no `await`, and that is the whole race guarantee.
    */
   private branchBusy(candidates: string[], branch: string): 'session' | 'hold' | null {
@@ -390,8 +390,10 @@ export class JiraDispatchService {
     const inCandidate = (path: string | null | undefined): boolean => {
       const checkout = foldCheckout(path, homedir());
       if (checkout === null) return false;
-      // The path as given counts too: a project may map a checkout that is itself a linked worktree, and folding that one away would lose it.
-      return candidates.includes(checkout) || candidates.includes(normaliseRepoPath(path!, homedir())!);
+      // The path as given and the top of its own working tree count too: a project may map a checkout that is itself a linked worktree, and folding that one
+      // away would lose it, for a session at its top or in a subfolder.
+      const given = normaliseRepoPath(path!, homedir())!;
+      return [checkout, given, checkoutRootOf(given)].some((p) => candidates.includes(p));
     };
     const links = this.live.liveLinks();
     const onBranch = links.some((l) => {

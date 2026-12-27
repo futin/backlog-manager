@@ -635,11 +635,11 @@ the sheet`. The prompt (`reviewText`) names the CACHED MR and half, carries no f
 Step 4b is the branch gate, synchronous with `live.reserve`: `branchBusy` answers `hold` while another review hold (`branchHolds`, memory only, keyed `<main
 checkout>\0<branch>`, released on a failed spawn and on a no-id desktop launch, and held for `RUN_STALE_MS` after a spawn whose outcome is unknown) exists, and
 `session` when a live link is on that branch — judged by its dashboard row (`JiraLiveService.locate`: `gitBranch` and `projectPath`, `foldCheckout` of the
-path) when a fresh row places it, else by its stored branch and repo — or an active dashboard row that belongs to no link is. Where a session is elsewhere it no
-longer blocks (the TIMIFY-28671 case). A `hold` refuses every review; a `session` refuses `fix` and skills and turns `request` into a trigger-only review
-([spec](../superpowers/specs/2026-11-30-review-gate-mr-changes-design.md)): the half `trigger` posts the review trigger and stops, in mode `none`, with no
-branch hold and no edited prompt, and its link carries `triggerOnly`. Dispatch also refuses `request` and skills on an MR whose `GitlabMr.changes.files` is 0
-(409 `!<iid> has no changes yet`). The links and the dashboard rows can be 15 to 60 s stale; the spec accepts that, because the second session would only add
+path, from a subfolder or a linked worktree to the main checkout) when a fresh row places it, else by its stored branch and repo — or an active dashboard row
+that belongs to no link is. Where a session is elsewhere it no longer blocks (the TIMIFY-28671 case). A `hold` refuses every review; a `session` refuses `fix`
+and skills and turns `request` into a trigger-only review ([spec](../superpowers/specs/2026-11-30-review-gate-mr-changes-design.md)): the half `trigger` posts
+the review trigger and stops, in mode `none`, with no branch hold and no edited prompt, and its link carries `triggerOnly`. Dispatch also refuses `request` and
+skills on an MR whose `GitlabMr.changes.files` is 0 (409 `!<iid> has no changes yet`). The links and the dashboard rows can be 15 to 60 s stale; the spec accepts that, because the second session would only add
 its own comment.
 
 ### The review skill action

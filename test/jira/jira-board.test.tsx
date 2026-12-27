@@ -39,6 +39,7 @@ import {
   type JiraStatusPayload
 } from '../../shared/types';
 import { settle } from '../helpers/settle';
+import { glyphSvg } from '../helpers/glyph-svg';
 
 /*
   Jira › Board (Jira phase 2; spec §6.2; DESIGN.md §8.9.1) — the real page over a mocked `fetch`, in the style of `tracker-board.test.tsx`: the band
@@ -843,12 +844,12 @@ describe('the lane card', () => {
   });
 
   it('the priority pill: tone and glyph by name, grey and glyphless for a custom name, nothing for null', async () => {
-    const cases: [string | null, string | null, boolean][] = [
-      ['High', 'high', true],
-      ['Medium', 'med', true],
-      ['Lowest', 'low', true],
-      ['P1', 'other', false],
-      [null, null, false]
+    const cases: [string | null, string | null, 'up' | 'equals' | 'down' | null][] = [
+      ['High', 'high', 'up'],
+      ['Medium', 'med', 'equals'],
+      ['Lowest', 'low', 'down'],
+      ['P1', 'other', null],
+      [null, null, null]
     ];
     for (const [name, tone, glyph] of cases) {
       statusAnswer = status();
@@ -863,7 +864,7 @@ describe('the lane card', () => {
       } else {
         expect(pill).toHaveClass('ui-prio');
         expect(pill).toHaveAttribute('data-tone', tone);
-        expect(pill?.querySelector('svg') !== null).toBe(glyph);
+        expect(pill?.querySelector('svg')?.outerHTML ?? null).toBe(glyph === null ? null : glyphSvg(glyph, 10));
         // The page lays the primitive out through its own span (guard 7), which is what the push right hangs on.
         expect(pill?.parentElement).toHaveClass('jira-card-prio-slot');
       }
@@ -2600,7 +2601,7 @@ describe('the issue List', () => {
     ]);
     const high = within(row('PAY-1')).getByTitle('priority High');
     expect(high).toHaveClass('ui-prio');
-    expect(high.querySelector('svg')).not.toBeNull();
+    expect(high.querySelector('svg')?.outerHTML).toBe(glyphSvg('up', 10));
     for (const key of ['PAY-2', 'PAY-3']) expect(within(row(key)).getByText('Not prioritised')).toHaveAttribute('data-tone', 'low');
     for (const key of ['PAY-1', 'PAY-2', 'PAY-3']) expect(within(row(key)).getAllByRole('button', { name: `Run ${key}` })).toHaveLength(1);
     expect(row('PAY-1').querySelector('.jira-issues-summary')).toHaveAttribute('title', 'A very long summary that the cell will cut');
