@@ -64,10 +64,26 @@ describe('JiraSessionList resizable columns', () => {
     await settle();
     const heads = screen.getAllByRole('columnheader').filter((head) => head.hasAttribute('data-col'));
     expect(heads).toHaveLength(10);
-    expect(heads[0].style.width).toBe('200px');
-    expect(screen.getByRole('separator', { name: 'Resize Ticket column' })).toBeInTheDocument();
-    expect(heads[9].style.width).toBe('auto');
-    expect(heads[9].querySelector('[role="separator"]')).toBeNull();
+    // every header, since each writes its own width key and handle by hand: [column, text, width, its handle's name]
+    const drawn = heads.map((head) => [
+      head.getAttribute('data-col'),
+      head.textContent,
+      head.style.width,
+      head.querySelector('[role="separator"]')?.getAttribute('aria-label') ?? null
+    ]);
+    const resizable = (key: keyof typeof STORED, label: string) => [key, label, `${STORED[key]}px`, `Resize ${label} column`];
+    expect(drawn).toEqual([
+      resizable('ticket', 'Ticket'),
+      resizable('state', 'State'),
+      resizable('run', 'Run'),
+      resizable('repository', 'Repository'),
+      resizable('where', 'Where'),
+      resizable('model', 'Model'),
+      resizable('context', 'Context'),
+      resizable('started', 'Started'),
+      resizable('for', 'For'),
+      ['open', '', 'auto', null]
+    ]);
     expect(document.querySelector<HTMLElement>('.jira-list-table')!.style.width).toBe(`${Object.values(STORED).reduce((sum, width) => sum + width, 0)}px`);
   });
 });

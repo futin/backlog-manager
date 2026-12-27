@@ -75,6 +75,25 @@ test('detectUsageLimit: an error result after a rate_limit assistant message is 
   assert.equal(detectUsageLimit(fixture('limit-no-status.jsonl')).limited, true);
 });
 
+// The other half of the either/or, alone: every fixture whose result says 429 also has a `rate_limit` assistant error, so only a transcript without one
+// shows that the status is enough. Read as an ordinary failure, it would write no hold and every later session would run into the same limit.
+test('detectUsageLimit: a 429 result is a limit even with no rate_limit assistant message', (t) => {
+  const file = path.join(holdHome(t), 'status-only.jsonl');
+  const events = [
+    { type: 'system', subtype: 'init', session_id: 'sess-429' },
+    { type: 'assistant', message: { content: [{ type: 'text', text: 'Working on it.' }] } },
+    { type: 'result', subtype: 'success', is_error: true, api_error_status: 429, result: "You've hit your session limit" }
+  ];
+  fs.writeFileSync(file, events.map((e) => JSON.stringify(e) + '\n').join(''));
+  assert.deepEqual(detectUsageLimit(file), {
+    limited: true,
+    resetsAt: null,
+    rateLimitType: null,
+    message: "You've hit your session limit",
+    sessionId: 'sess-429'
+  });
+});
+
 test('detectUsageLimit: no rejected event is a limit with an unknown reset', () => {
   const got = detectUsageLimit(fixture('limit-no-reset.jsonl'));
   assert.equal(got.limited, true);
@@ -117,7 +136,16 @@ test('detectUsageLimit: a session that ended in another error is not a limit', (
         { type: 'result', subtype: 'success', is_error: true, api_error_status: 500, result: 'API Error: 500' }
       ]
     ],
-    ['an error result with no status and no assistant error', [{ type: 'result', subtype: 'error_max_turns', is_error: true }]]
+    ['an error result with no status and no assistant error', [{ type: 'result', subtype: 'error_max_turns', is_error: true }]],
+    // The limit was over by the time this session ended: the assistant message after it clears the error, so what ended the session is the turn cap.
+    [
+      'a session that recovered from a rate_limit and then ran out of turns',
+      [
+        { type: 'assistant', message: { content: [{ type: 'text', text: "You've hit your session limit" }] }, error: 'rate_limit' },
+        { type: 'assistant', message: { content: [{ type: 'text', text: 'Working on it.' }] } },
+        { type: 'result', subtype: 'error_max_turns', is_error: true }
+      ]
+    ]
   ];
   for (const [label, events] of cases) {
     const file = path.join(home, 'other-error.jsonl');

@@ -1716,6 +1716,10 @@ export function gateBug(body) {
   if (fix === undefined) {
     return { reasons: ['## Fix heading is missing'], questionSection: undefined };
   }
+  // `UNKNOWN` does not match blank text, so an empty section needs its own refusal, as in `gateTask` above and in both `deriveGroomed` twins.
+  if (fix.trim() === '') {
+    return { reasons: ['## Fix has no content under it — it is still empty'], questionSection: fix };
+  }
   if (UNKNOWN.test(fix)) {
     return { reasons: [`## Fix is still a placeholder ("${PLACEHOLDER}", "Not decided", "TBD", …) — nobody has decided it yet`], questionSection: fix };
   }
@@ -1851,12 +1855,16 @@ function gateItem(section, body, projectRoot) {
 // them here would make `--ids ''` silently mean "give me everything"
 // instead of "give me nothing," the opposite of what a caller building this
 // flag from a possibly-empty list would expect.
+//
+// A repeated id is dropped, first-seen order kept — what the server's orchestrate-args.service.ts does with its own list. Queued twice, the second row could
+// never leave `pending`, because every later command finds an item by its first match, and it would take a `--max` slot too.
 function parseIdsArg(idsArg) {
   if (idsArg === undefined) return undefined;
-  return idsArg
+  const ids = idsArg
     .split(',')
     .map((s) => s.trim())
     .filter((s) => s !== '');
+  return [...new Set(ids)];
 }
 
 // The ref the gate reads, the item worktree is cut from, and the finished
@@ -7408,9 +7416,14 @@ function cmdReconcile(argv) {
     console.log(JSON.stringify(report));
   } else {
     for (const row of report) {
+      // The resume procedure runs this command without `--json`, so the fields its continuation launch needs are printed here too.
+      const limit =
+        row.suggestion === 'resume-after-limit'
+          ? `limitTranscript=${row.limitTranscript}  limitSessionId=${row.limitSessionId}  limitSlot=${row.limitSlot}  `
+          : '';
       console.log(
         `${row.id}  stage=${row.stage}  worktree=${row.worktreeExists}  branch=${row.branchExists}  ` +
-          `marker=${row.marker}  ${row.claim === undefined ? '' : `claim=${row.claim}  `}session=${row.sessionId ?? '(none)'}  -> ${row.suggestion}`
+          `marker=${row.marker}  ${row.claim === undefined ? '' : `claim=${row.claim}  `}session=${row.sessionId ?? '(none)'}  ${limit}-> ${row.suggestion}`
       );
     }
   }

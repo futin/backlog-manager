@@ -16,10 +16,26 @@ describe('Jira summary strip spread', () => {
     expect(cell!.body).toContain('flex: 1 1 auto');
   });
 
-  it('sets no container-type on the strip, its frame or the ticket page', () => {
+  it('sets no container-type on the strip, its frame, the ticket page or the boxes inside its tabs', () => {
     // The ticket's two frames are the page and the modal (`.jira-detail-head` / `-acts` hold its `Run ▾`), and the `container` shorthand sets the type too.
-    const framed = rules.filter((r) => /jira-strip|jira-page|jira-detail|jira-modal/.test(r.selector));
-    expect(framed.map((r) => r.selector)).toEqual(expect.arrayContaining(['.jira-strip-cell', '.jira-page', '.jira-detail-head', '.jira-detail-acts']));
+    // The modal's own boxes (`.ui-modal`, `-head`, `-body`) sit around both, so a container there catches the same panels. So do the tab panel and the Delivery
+    // pane's boxes: its next-step row opens the review, `Run ▾` and session-open popovers from inside them.
+    const framed = rules.filter((r) => /jira-strip|jira-page|jira-detail|jira-modal|jira-tabpanel|jira-dlv|\.ui-modal/.test(r.selector));
+    expect(framed.map((r) => r.selector)).toEqual(
+      expect.arrayContaining([
+        '.jira-strip-cell',
+        '.jira-page',
+        '.jira-detail-head',
+        '.jira-detail-acts',
+        '.ui-modal',
+        '.ui-modal-head',
+        '.ui-modal-body',
+        '.jira-tabpanel',
+        '.jira-dlv',
+        '.jira-dlv-next',
+        '.jira-dlv-next-btns'
+      ])
+    );
     const hits = framed.filter((r) => /(^|[;\s])container(-type)?\s*:/.test(r.body.replace(/\/\*[\s\S]*?\*\//g, '')));
     expect(hits).toEqual([]);
   });

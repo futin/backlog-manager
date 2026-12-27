@@ -518,6 +518,22 @@ test('#267: re-recording a pre-park transcript after the re-claim bills nothing 
   assert.deepEqual(released.at(-1).body.counters, { groomElapsed: 1, executeElapsed: 2 + 812, groomTokens: 3, executeTokens: 4 + 257_463 });
 });
 
+// A re-recorded entry that shrank is not a refund: the difference against `claimBilled` is floored at zero, never taken off the issue's permanent record.
+test('#267: a pre-park transcript re-recorded with smaller numbers takes nothing back off the claim', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const smaller = transcriptAs(t, STREAM_USAGE, '3.jsonl');
+  fs.writeFileSync(smaller, fs.readFileSync(smaller, 'utf8').replace('"duration_ms": 812345', '"duration_ms": 1000').replace('"output_tokens": 52893', '"output_tokens": 1'));
+
+  const { requests } = await withApi(billingRoutes(project), async (port) => {
+    await parkResumeMerge(t, project, home, port, async () => {
+      assert.equal((await runApi(project, home, port, 'usage', '3', '--jsonl', smaller)).status, 0);
+    });
+  });
+
+  const released = posts(requests, 'release');
+  assert.deepEqual(released.at(-1).body.counters, { groomElapsed: 1, executeElapsed: 2 + 812, groomTokens: 3, executeTokens: 4 + 257_463 });
+});
+
 test('a resumed driver re-claims its own run-s in-flight items under the same runId', async (t) => {
   const { home, project } = trackerFixture(t);
 
@@ -536,6 +552,42 @@ test('a resumed driver re-claims its own run-s in-flight items under the same ru
   const written = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
   assert.deepEqual(written.queue[0].claim, { commentId: 502 }, 'the new comment id replaces the old one');
   assert.equal(written.queue[0].stage, 'dispatched');
+});
+
+// The queue a resume really meets is mixed. A finished item keeps its `claim` in the run file after the release, so only its stage says it is over: taking
+// it back would put a live claim on a closed issue, and a refusal there would rewrite `merged` to `skipped`. A pending item was never claimed at all, and
+// claiming it now would hold an issue no session is working.
+test('a resumed driver re-claims only what is in flight: a merged item and a pending one are left as they are', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const gate = gateRoutes(
+    [3, 4, 5].map((n) => apiItem(project, n)),
+    { 3: GROOMED_TASK_BODY, 4: GROOMED_TASK_BODY, 5: GROOMED_TASK_BODY },
+  );
+  const outcome = path.join(project, 'outcome.md');
+  fs.writeFileSync(outcome, '## Outcome\n\nmerged before the driver died.\n');
+  let before;
+  let claimedBefore;
+
+  const { requests } = await withApi(claimRoutes(project, gate), async (port, seen) => {
+    assert.equal((await runApi(project, home, port, 'init', '--project', project)).status, 0);
+    assert.equal((await runApi(project, home, port, 'stage', '3', 'preflight')).status, 0);
+    const merged = await runApi(project, home, port, 'stage', '3', 'merged', '--outcome', outcome);
+    assert.equal(merged.status, 0, merged.stderr);
+    assert.equal((await runApi(project, home, port, 'stage', '4', 'preflight')).status, 0);
+    before = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue;
+    claimedBefore = posts(seen, 'claim').length;
+
+    const out = await runApi(project, home, port, 'claim');
+    assert.equal(out.status, 0, out.stderr);
+    assert.deepEqual(JSON.parse(out.stdout).reclaimed, [{ id: '4', stage: 'preflight' }]);
+  });
+
+  assert.deepEqual(before.map((q) => q.stage), ['merged', 'preflight', 'pending']);
+  assert.deepEqual(before[0].claim, { commentId: 501 }, 'the merged item still carries its claim, so only its stage can exclude it');
+  assert.deepEqual(posts(requests, 'claim').slice(claimedBefore).map((r) => r.body.id), ['#4']);
+  const after = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue;
+  assert.deepEqual([after[0], after[2]], [before[0], before[2]]);
+  assert.deepEqual(after[1].claim, { commentId: 503 });
 });
 
 test('a resumed driver skips an item another run now holds, and leaves its worktree alone', async (t) => {
@@ -649,6 +701,27 @@ test('snapshot writes the issue body and the session-s Outcome to one file', asy
   const written = fs.readFileSync(path.join(home, encodeURIComponent(project), 'items', '3.md'), 'utf8');
   assert.match(written, /## Cause/);
   assert.match(written, /## Outcome\n\nContract sweep: none found/);
+});
+
+// A refused body read must not be read as an empty issue: the snapshot already on disk is what `verify` and the reviewer read their `## Done when` from.
+test('snapshot exits 9 on a body read the API refuses, and leaves the earlier snapshot as it was', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const target = path.join(home, encodeURIComponent(project), 'items', '3.md');
+  let refuse = false;
+  const body = () => (refuse ? { status: 500, body: { error: 'body read failed' } } : { body: '## Cause\n\nKept.\n' });
+
+  const { out: { out, before } } = await withApi({ ...claimRoutes(project), '/api/items/body': body }, async (port) => {
+    assert.equal((await runApi(project, home, port, 'init', '--project', project)).status, 0);
+    assert.equal((await runApi(project, home, port, 'snapshot', '3')).status, 0);
+    const before = fs.readFileSync(target, 'utf8');
+    refuse = true;
+    return { out: await runApi(project, home, port, 'snapshot', '3'), before };
+  });
+
+  assert.equal(out.status, 9, out.stderr);
+  assert.match(out.stderr, /body read failed/);
+  assert.equal(out.stdout, '');
+  assert.equal(fs.readFileSync(target, 'utf8'), before);
 });
 
 test('snapshot is refused for a files project', (t) => {
