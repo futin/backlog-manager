@@ -35,6 +35,8 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" me
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" cleanup <id>
 ```
 
+(`cleanup` with the Bash tool's `timeout: 600000`, as `SKILL.md` §4 says.)
+
 Then continue with the next item, which now takes `SKILL.md` §9's branch path. `cleanup` keeps the branch on `branched` — no `branch -d`, for the
 reason that path gives — and if it prints `removed` as anything but `ok`, handle it exactly as §9's branch path says: the item stays `branched`. (A `merge-mode` exit
 `1` saying the run is already in branch mode is the right state, not a failure — a resumed, already-degraded run hits it, and the stage above has already

@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import * as cli from './backlog.mjs'
 import { BacklogError, SECTIONS, resolveRoot, slugify, init, parseFrontmatter, renderFrontmatter, nextId, readItem, listOpen, registerProject, unregisterProject, registryFile, linkedWorktreeInfo, registryRoot, startItem, stopItem, transcriptFiles, sumFreshTokens, sessionTokensSince, parseOriginRepo, isValidRepo, backlogItemFiles, pickPointsRefs, pickUnscored } from './backlog.mjs'
 import { IMPORT_BODY_CAP } from './import-lib.mjs'
 
@@ -7940,4 +7941,91 @@ test('the groom modes agree about points: pr mode scores in its tree before the 
   const tick = flat(GROOM_TICK_MD)
   assert.ok(tick.includes('A tick scores its plan like any groom'), 'backlog-tick.md no longer says that a tick scores')
   assert.ok(tick.includes('never runs *Score only*'), 'backlog-tick.md no longer keeps a tick away from Score only')
+})
+
+// --- #913: no git call here can hang, and one that did not answer is never read as an answer ---------------------------------------------------------------
+
+test('the runner in backlog.mjs refuses a call without a limit, kills a late child by name, and hands back a failure that came in time', () => {
+  assert.throws(() => cli.runBounded('git', ['--version'], { encoding: 'utf8' }), /git was started without a time limit/)
+  assert.throws(
+    () => cli.runBounded('sleep', ['30'], { timeout: 300 }),
+    (e) => e instanceof BacklogError && e.code === 1 && e.message === 'sleep 30 did not finish within 300 ms',
+  )
+  const failed = cli.runBounded('sh', ['-c', 'echo said >&2; exit 3'], { encoding: 'utf8', timeout: 20_000 })
+  assert.equal(failed.status, 3)
+  assert.equal(failed.stderr, 'said\n')
+})
+
+/** The CLI with a `git` first on PATH that hangs on any call containing `pattern` and hands the rest to the real one, under a 2 s limit. */
+function runWithHangingGit(dir, pattern, ...args) {
+  return runWithGitThat('exec sleep 30', dir, pattern, ...args)
+}
+
+/** As above, with any shell in place of the hang. */
+function runWithGitThat(does, dir, pattern, ...args) {
+  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-hanging-git-'))
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"${pattern}"*) ${does};; esac\nexec "${real}" "$@"\n`, { mode: 0o755 })
+  try {
+    return runWithEnv(dir, { ...process.env, PATH: `${bin}:${process.env.PATH}`, BM_SPAWN_TIMEOUT_MS: '2000' }, ...args)
+  } finally {
+    fs.rmSync(bin, { recursive: true, force: true })
+  }
+}
+
+// The sharp one: `status` is what says there is nothing uncommitted under a directory this command goes on to delete, and a killed git prints nothing.
+for (const pattern of ['status --porcelain', 'ls-files', 'branch -r --contains']) {
+  test(`import refuses when \`git ${pattern}\` hangs, and writes nothing`, () => {
+    const { dir } = importFixture({ items: [TASK_ONE] })
+    const before = treeSnapshot(dir)
+    const out = runWithHangingGit(dir, pattern, 'import', 'github')
+    assert.equal(out.status, 1)
+    assert.match(out.stderr, /^git .* did not finish within 2 s\n$/)
+    assert.deepEqual(treeSnapshot(dir), before)
+  })
+}
+
+// The limit is not the only thing that kills a git: one taken by the OOM killer has a null status, no `error` and an empty stdout, and one that failed has said
+// nothing about the files either. The item is modified here, so an empty `dirty` read as "clean" would delete the only copy of the edit.
+test('import refuses when a git read is killed or fails, and never reads its empty output as "nothing uncommitted"', () => {
+  for (const [pattern, does, said] of [
+    ['status --porcelain', 'kill -9 $$', /^git status --porcelain -- backlog gave no answer: was killed by SIGKILL — nothing was imported\n$/],
+    ['status --porcelain', 'echo broken index >&2; exit 128', /^git status .* gave no answer: exited 128 \(broken index\) — nothing was imported\n$/],
+    ['ls-files', 'kill -9 $$', /^git ls-files .* was killed by SIGKILL/],
+    ['rev-parse HEAD', 'kill -9 $$', /^git rev-parse HEAD .* was killed by SIGKILL/],
+    ['branch -r --contains', 'kill -9 $$', /^git branch -r .* was killed by SIGKILL/],
+  ]) {
+    const { dir } = importFixture({ items: [TASK_ONE] })
+    if (pattern.startsWith('status')) {
+      const open = path.join(dir, 'backlog', 'tasks', 'open')
+      fs.appendFileSync(path.join(open, fs.readdirSync(open).find((f) => f.startsWith('task-1-'))), '\nnever committed\n')
+    }
+    const before = treeSnapshot(dir)
+    const out = runWithGitThat(does, dir, pattern, 'import', 'github')
+    assert.equal(out.status, 1, pattern)
+    assert.match(out.stderr, said, pattern)
+    assert.deepEqual(treeSnapshot(dir), before, pattern)
+  }
+})
+
+test('connect says the remote read timed out, not that there is no origin', () => {
+  const { dir } = importFixture()
+  const before = treeSnapshot(dir)
+  const out = runWithHangingGit(dir, 'remote get-url', 'connect', 'github')
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /^git .*remote get-url origin did not finish within 2 s\n$/)
+  assert.deepEqual(treeSnapshot(dir), before)
+})
+
+test('new, stop and drift end with one sentence and exit 1 when git hangs on HEAD, and stop leaves the marker', () => {
+  const { dir } = importFixture({ items: [TASK_ONE] })
+  assert.equal(run(dir, 'start', 'task-1', '--as', 'groom').status, 0)
+  const before = treeSnapshot(dir)
+  for (const args of [['new', 'tasks', 'Two'], ['stop', 'task-1'], ['drift', 'task-1']]) {
+    const out = runWithHangingGit(dir, 'HEAD^{commit}', ...args)
+    assert.equal(out.status, 1, args.join(' '))
+    assert.match(out.stderr, /^git .* did not finish within 2 s\n$/, args.join(' '))
+    assert.equal(out.stdout, '', args.join(' '))
+  }
+  assert.deepEqual(treeSnapshot(dir), before)
 })

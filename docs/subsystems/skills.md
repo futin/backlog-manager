@@ -135,7 +135,8 @@ and a byte ratchet on the model-invocable total (4,911 B before #557, 2,398 B af
   session's vocabulary stays `ok|failed`; the tool may store a `failed` as `released`, below), `status` and `forget <id>`. See [`backlog-tick`](#backlog-tick)
   below.
 - `skills/pr-resolve/tools/pr-resolve.mjs` — `pr-resolve`'s own CLI, and the pr-resolve home's only writer. `parse <owner/repo#N> [--reclaim <id>]` prints
-  the target's worktree, lock and outcome paths; `lock take|release` holds one resolve per PR (exit `3` refused); `outcome` writes the record the board reads.
+  the target's worktree, lock and outcome paths; `lock take|release` holds one resolve per PR (exit `3` refused), and a
+  `take` that recovers a dead resolve's lock removes its trees within a shared 420 s; `outcome` writes the record the board reads.
   The merge of the PR's base into its head is the skill's, never the tool's.
   See [`pr-resolve`](#pr-resolve) below.
 - `skills/backlog-orchestrate/tools/api-call.mjs` — one HTTP request and nothing else, run by `orchestrate.mjs` with `spawnSync` (task-47). It exists so the
@@ -156,9 +157,11 @@ and a byte ratchet on the model-invocable total (4,911 B before #557, 2,398 B af
   the Run's choice against the fresh refs, enters or makes the tree at `<repo>/.worktrees/<branch with / as ->`, fast-forwards a clean tree with `--ff-only`,
   writes `.worktrees/` and `node_modules` to `info/exclude` and links `node_modules` for a tree it made, and prints one JSON line
   (`{ worktree, branch, created, notes }`). It never runs `--force`, `-D`, `prune` or `reset`. Exit `0`, `1` usage, or `4` — git refused, or a re-check
-  stopped the Run, and nothing changed — never `2`, `3`, `5` or `6`. A failed `worktree add` is settled from what is in the repo (#886): a complete tree whose
-  `post-checkout` hook failed is used, with a note; a branch the add made and left without a tree is deleted, so a retry works; anything else stays, and the
-  sentence names it and the command that clears it.
+  stopped the Run, and nothing changed unless the sentence says `left behind:` — never `2`, `3`, `5` or `6`. A failed `worktree add` is settled from what is in the repo (#886): a complete tree whose
+  `post-checkout` hook failed is used, with a note (not when the add was killed at its 300 s limit, #913: then it is exit `4` and the tree is named); a branch
+  the add made and left without a tree is deleted, so a retry works; anything else stays, and the
+  sentence names it and the command that clears it. A fast-forward killed at its limit names the tree too, one the call only entered included, with the
+  `git status` to look with and no command that clears it.
 - `skills/backlog-retro/tools/retro.mjs` — `backlog-retro`'s own CLI, and the only writer of `~/.backlog-manager/retro/` (`$BM_RETRO_HOME`). It is the one
   writer among them whose files nothing else reads at runtime: it reads the run-state directory (`$BM_ORCH_HOME`), the registry (`$BM_REGISTRY_FILE`) and, by
   recorded lease id, a run's driver transcript (`$BM_CLAUDE_PROJECTS`), and its `record` command writes a sweep, the session's labels and the report beside
@@ -233,6 +236,12 @@ that arrived through `| jq` as 65,536 bytes and a parse error, while a `> file.j
 `main` returns, and each awaits every `fetch` to completion with `connection: close`; their request timeouts are an unref'd `AbortSignal.timeout` and every
 child `tick.mjs` runs is `spawnSync`. The source guard accepts the awaited form for those four and requires the synchronous one of `orchestrate.mjs`,
 `retro.mjs`, `review.mjs`, `pr-resolve.mjs` and `low-risk.mjs`; `backlog.test.mjs`'s `CLI_SOURCES` is where the list of files lives, never a count in prose.
+
+Every program a skill tool starts has a limit, and a call that hit it is reported as no answer, never as a missing branch, item or tree (#913): each file's one
+`runBounded` refuses to run without a limit — 60 s for a local read, 300 s for a `git worktree` verb — and `test/guards/skill-spawn-bound.test.ts` fails on a
+call made around it ([invariants.md](invariants.md#a-skill-tool-never-waits-without-a-limit-and-a-timeout-is-never-an-answer)). 300 s is more than the Bash
+tool's own two-minute default, so each SKILL.md that calls such a verb asks for `timeout: 600000`, and the two calls that may stall more than once — `abort`,
+once per item, and `pr-resolve.mjs lock take`, up to three times — share 420 s over all of it.
 
 Every `git worktree add` in `orchestrate.mjs` (`worktree`, `merge-check`) goes through `worktreeAddArgs`: bounded at 300 s with terminal prompts off, because a
 `post-checkout` hook or git-lfs smudge could otherwise block the synchronous driver forever. A killed add is exit `1` (`worktree`) or a park (`merge-check`), and

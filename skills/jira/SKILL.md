@@ -96,6 +96,9 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/jira/tools/jira.mjs" worktree PAY-131 --repo 
 node "${CLAUDE_PLUGIN_ROOT}/skills/jira/tools/jira.mjs" worktree PAY-131 --repo /abs/path/to/repo --mode continue --branch pay-131-fix-login
 ```
 
+Make this call with the Bash tool's `timeout: 600000`: its checkout may take up to 300 s, and the default cuts the call off at 120 s, before it can say what it
+left behind.
+
 `jira.mjs worktree` makes or enters the ticket's git worktree in a mapped repo. It is git only — no request, no Jira call — so it works with the stack down.
 `--repo` must be the repository's top level; `--mode new` cuts `--branch` from `--base` (required), `--mode continue` takes an existing branch and no
 `--base`. In order, it:
@@ -123,9 +126,12 @@ sets up may be missing.
 
 It never runs `--force`, `-D`, `prune` or `reset`, and never merges except `--ff-only`. A refusal is exit `4` with one sentence — `PAY-131-x exists — Start
 again with Continue`, `… is checked out in the mapped checkout … — a worktree cannot take it`, `… has diverged from origin/… — never reset, never merged` —
-and nothing was changed: report it and stop, never pick another branch. The one exception names itself: when git failed half-way and left something that is
+and nothing was changed: report it and stop, never pick another branch. A sentence that reads `… did not finish within <limit>` means git or one of the
+repo's hooks hung and was stopped. The one exception names itself: when git failed half-way and left something that is
 not safe to delete, the sentence ends `— left behind: <the path and the branch>; \`<command>\` clears what this call made`. Report it whole, and do not run
-that command unless the person asks: it throws away whatever the tree holds.
+that command unless the person asks: it throws away whatever the tree holds. When it was a fast-forward that did not finish, the sentence offers no such
+command, only the `git status` to look with, and the tree may be one the person had before: it can hold part of `origin/<branch>` as uncommitted changes.
+Do not work in that tree, do not commit there and do not start the Run again until the person has looked — a second Continue would take those changes for theirs.
 
 ## Exit codes
 
