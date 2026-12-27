@@ -14,6 +14,7 @@ import {
   winner,
   type ParsedClaim
 } from '../../tracker/claim';
+import { clearVerdict } from '../../tracker/hold';
 import { attentionByIssue } from '../../tracker/attention';
 import { GithubClient, isRepo, type GithubComment, type GithubIssue, type GithubResponse } from '../../tracker/github.client';
 import { IN_REVIEW_LABEL, PLAN_REVIEW_LABEL, QUEUED_LABEL, pointsLabel, pointsOnIssue } from '../../tracker/labels';
@@ -42,6 +43,8 @@ import type {
   ItemPlanReviewResult,
   ItemPointsRequest,
   ItemPointsResult,
+  ItemUnholdRequest,
+  ItemUnholdResult,
   ItemReviewRequest,
   ItemReviewResult,
   ItemReleaseRequest,
@@ -1243,6 +1246,54 @@ export class GithubSource implements ItemSource, ItemWriter {
   }
 
   /**
+   * End the hold a run's stop put on the item — the thirteenth write route, and one comment edit when it writes at all.
+   *
+   * Both facts are read fresh inside the item's chain. The issue, because a closed one is not on hold whatever its comments say; the comments, because the
+   * poller's copy can be a poll old, and a run that claimed the item since, or stopped it again for another reason, is exactly what must not be cleared
+   * unseen. Which of those it is comes from `clearVerdict`. No label moves: the hold is read off the comment, so the edit is the whole of it.
+   */
+  async unhold(project: RegistryProject, marker: SourceMarker, req: ItemUnholdRequest): Promise<WriteOutcome<ItemUnholdResult>> {
+    const ready = this.ready(marker);
+    if (!ready.ok) return ready;
+    const { repo, token } = ready.value;
+
+    const number = issueNumberFor(req.id, repo);
+    if (number === null) return { ok: false, refusal: { refused: 'not-found', error: `${req.id} does not name an issue in ${repo}` } };
+
+    return this.writeChain(project, issueUrn(repo, number), async () => {
+      const fresh = await this.client.issue(repo, number, { token });
+      if (fresh.status !== 200 || fresh.data === null) return { ok: false as const, refusal: refusalFor(fresh) };
+      this.poller.absorbIssue(repo, fresh.data);
+      const claims = await this.allClaims(repo, number, token);
+      if (!claims.ok) return claims;
+
+      const id = `#${number}`;
+      const conflict = (error: string): WriteOutcome<ItemUnholdResult> => ({ ok: false, refusal: { refused: 'conflict', error } });
+      const now = Date.now();
+      const verdict = clearVerdict(claims.value, req.commentId, fresh.data.state === 'open');
+      switch (verdict.kind) {
+        case 'already':
+          return { ok: true as const, value: { id } };
+        case 'held': {
+          const { commentId, record } = verdict.holder;
+          const holder = { session: record.session, host: record.host, heartbeat: record.heartbeat, ageMs: ageMsOf(record.heartbeat, now), commentId };
+          return { ok: false as const, refusal: { refused: 'conflict' as const, error: `${id} is held by session ${record.session}`, holder } };
+        }
+        case 'newer':
+          return conflict(`${id} was stopped again since — reload and read the new reason`);
+        case 'none':
+          return conflict(`${id} is not on hold`);
+        case 'clear': {
+          const { commentId, record } = verdict.claim;
+          const cleared = { at: new Date(now).toISOString(), by: req.session ?? 'board' };
+          const written = await this.writeClaim(repo, commentId, { ...record, cleared }, token);
+          return written.ok ? { ok: true as const, value: { id } } : written;
+        }
+      }
+    });
+  }
+
+  /**
    * The claim that holds one item — the lowest live id, or the newest claim
    * when nothing is live — the read route's whole implementation, and the
    * only read on `ItemWriter`.
@@ -1449,12 +1500,18 @@ export class GithubSource implements ItemSource, ItemWriter {
       const decided = decide(existing.record, Date.now(), number);
       if ('refused' in decided) return { ok: false as const, refusal: decided };
 
-      const edited = await this.client.updateComment(repo, commentId, renderClaim(decided), { token });
-      if (edited.status !== 200 || edited.data === null) return { ok: false as const, refusal: refusalFor(edited) };
-      this.poller.absorbComment(repo, edited.data);
-      if (after !== undefined) await after(repo, number, token);
-      return { ok: true as const, value: { commentId, record: decided } };
+      const written = await this.writeClaim(repo, commentId, decided, token);
+      if (written.ok && after !== undefined) await after(repo, number, token);
+      return written;
     });
+  }
+
+  /** Rewrite one claim comment and absorb what GitHub answered — the write half `editClaim` and `unhold` share, run inside the item's chain by both. */
+  private async writeClaim(repo: string, commentId: number, record: ClaimRecord, token: string): Promise<WriteOutcome<ClaimResult>> {
+    const edited = await this.client.updateComment(repo, commentId, renderClaim(record), { token });
+    if (edited.status !== 200 || edited.data === null) return { ok: false, refusal: refusalFor(edited) };
+    this.poller.absorbComment(repo, edited.data);
+    return { ok: true, value: { commentId, record } };
   }
 
   /**

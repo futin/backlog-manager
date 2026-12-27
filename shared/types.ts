@@ -4010,7 +4010,7 @@ export interface OrchestratorArchivePayload {
 
 /* ===========================================================================
  * The write side of a tracker project (task-46, spec §6) — the claim protocol's
- * vocabulary and the eleven write routes' request/response shapes.
+ * vocabulary and the twelve write routes' request/response shapes.
  *
  * It sits at the END of this file, after `RUN_STALE_MS`, for one mechanical
  * reason worth stating rather than rediscovering: `CLAIM_STALE_MS` is an ALIAS
@@ -4688,6 +4688,22 @@ export interface ItemPointsRequest extends ItemWriteRequest {
 export interface ItemPointsResult {
   id: string;
   points: Points | null;
+}
+
+/**
+ * `POST /api/items/unhold` — a person ends the hold a run's stop put on an item (`BacklogItem.hold`); the thirteenth write route. `commentId` is that hold's
+ * own, so what is cleared is the stop the person read: when the item was stopped again since, the server's fresh read answers 409 instead of clearing a
+ * reason nobody has seen. `session` is who asked, stamped into `ClaimCleared.by`; the board has no session and sends none, which stamps `board`.
+ */
+export interface ItemUnholdRequest extends ItemWriteRequest {
+  id: string;
+  commentId: number;
+  session?: string;
+}
+
+/** What `unhold` answers on success, the repeat of a clear that already landed included. */
+export interface ItemUnholdResult {
+  id: string;
 }
 
 /**

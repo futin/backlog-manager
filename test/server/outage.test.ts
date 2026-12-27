@@ -43,7 +43,7 @@ import type { OrchestratorRun } from '../../shared/types';
  *   covered, tier 1 (memory is the truth): jira-link and jira-unlink answer 200 with `saveError` set; Jira mentions dismiss, restore, draft, discard and reply
  *   answer 503 and (reply) post nothing to Jira.
  *   covered, a read of the Jira settings (503): dispatch-jira, refused before the reservation, the assign or the spawn.
- *   covered, gated by the sync setting (`syncOffBlock`, 503 `database unavailable`, never the sync-off 409): the eleven `/api/items/*` writes, dispatch, plan,
+ *   covered, gated by the sync setting (`syncOffBlock`, 503 `database unavailable`, never the sync-off 409): the twelve `/api/items/*` writes, dispatch, plan,
  *   orchestrate and resume of a tracker project, abort, a dispatch to a remote dashboard, prs/merge, prs/auto-merge, prs/update-branch and dispatch-pr-resolve
  *   (zero GitHub calls). Recovery paths that work from memory succeed: agents/stop and jira-stop.
  *   excluded, they write no Mongo-backed state: review / headless / tick config and tick reset (files under `settings/`, which stay files by design); Jira
@@ -299,7 +299,8 @@ describe('with Mongo down', () => {
     ['queue', { project: () => trackerPath, id: '#31', queued: true }],
     ['review', { project: () => trackerPath, id: '#31', inReview: true }],
     ['plan-review', { project: () => trackerPath, id: '#31', planReview: true }],
-    ['points', { project: () => trackerPath, id: '#31', points: 5 }]
+    ['points', { project: () => trackerPath, id: '#31', points: 5 }],
+    ['unhold', { project: () => trackerPath, id: '#31', commentId: 100 }]
   ])('POST /api/items/%s on a tracker project is 503, not the sync-off 409, and calls GitHub never', async (route, shape) => {
     const body = { ...shape, project: shape.project() };
     gh.calls.length = 0;

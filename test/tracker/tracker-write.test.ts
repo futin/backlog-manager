@@ -24,8 +24,8 @@ import type { ClaimRecord, ClaimRun, ItemsIndex } from '../../shared/types';
  * The eight write routes and the claim protocol, end to end (task-46,
  * spec §6.2 and §6.3; `queue` is the orchestrator:queued spec's §2). The ninth,
  * `abort`, calls the dashboard and has its own suite, `test/tracker/tracker-abort.test.ts`;
- * the tenth, `review` (the execute pr-mode spec, decision 9), is covered below beside `queue`, and so are the eleventh, `plan-review`, and the
- * twelfth, `points`.
+ * the tenth, `review` (the execute pr-mode spec, decision 9), is covered below beside `queue`, and so are the eleventh, `plan-review`, the
+ * twelfth, `points`, and the thirteenth, `unhold`.
  *
  * The network is an in-memory GitHub behind a REAL `GithubClient`
  * (`test/helpers/github.ts` — see its header for why a whole little server
@@ -2521,5 +2521,153 @@ describe('body.session — the pin', () => {
     await post('release', { project: trackerPath, id: '#31', commentId: 100, session: 'A', reason: 'stopped' }).expect(201);
     expect(claimIn(100)?.released?.reason).toBe('stopped');
     expect(claimIn(100)?.pin).toBe(pin);
+  });
+});
+
+/* =========================================================================
+ * unhold — the thirteenth write route: a person ends the hold a run's stop put on an item, by one stamp on the claim comment that caused it
+ * ========================================================================= */
+
+describe('unhold', () => {
+  const STOPPED = new Date(Date.now() - 3_600_000).toISOString();
+  const run = (runId: string): ClaimRun => ({
+    runId,
+    startedAt: STOPPED,
+    mergeMode: 'merge',
+    questionMode: 'park',
+    maxItems: null,
+    base: 'main'
+  });
+  const parked = (runId: string, over: Partial<ClaimRecord> = {}): ClaimRecord =>
+    record({ session: `s-${runId}`, phase: 'execute', run: run(runId), state: { stage: 'parked' }, released: { at: STOPPED, reason: 'parked', by: `s-${runId}` }, ...over });
+  /** A second, unrelated claim either side of the one that decides, so a write aimed by position rather than by id lands somewhere a case can see. */
+  const groomed = record({ session: 'G', released: { at: STOPPED, reason: 'stopped', by: 'G' } });
+  const seed = async (over: Partial<ClaimRecord> = {}): Promise<void> => {
+    gh.issue();
+    gh.claim(groomed, 31, 99);
+    gh.claim(parked('run-1', over), 31, 100);
+    gh.claim(groomed, 31, 101);
+    await sync();
+  };
+  const unhold = (over: Record<string, unknown> = {}): request.Test => post('unhold', { project: trackerPath, id: '#31', commentId: 100, ...over });
+  const writes = (): string[] => gh.calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.url.split('/repos/futin/x')[1]}`);
+
+  it('stamps the deciding claim and touches nothing else', async () => {
+    await seed();
+    const before = claimIn(100)!;
+    const asked = Date.now();
+    const res = await unhold().expect(201);
+
+    expect(res.body).toEqual({ id: '#31' });
+    expect(writes()).toEqual(['PATCH /issues/comments/100']);
+    const after = claimIn(100)!;
+    expect(after).toEqual({ ...before, cleared: { at: expect.any(String), by: 'board' } });
+    expect(Date.parse(after.cleared!.at)).toBeGreaterThanOrEqual(asked);
+    expect(Date.parse(after.cleared!.at)).toBeLessThanOrEqual(Date.now());
+    expect(claimIn(99)).toEqual(groomed);
+    expect(claimIn(101)).toEqual(groomed);
+  });
+
+  it('lifts the hold on the next /api/items, with no poll tick', async () => {
+    await seed();
+    const held = (await request(app.getHttpServer()).get('/api/items').expect(200)).body as ItemsIndex;
+    expect(held.items.find((i) => i.id === '#31')?.hold).toMatchObject({ kind: 'parked', commentId: 100 });
+
+    await unhold().expect(201);
+    const item = await servedWithoutAPoll();
+    expect(item?.id).toBe('#31');
+    expect(item).not.toHaveProperty('hold');
+  });
+
+  it('names the session that asked, when one did', async () => {
+    await seed();
+    await unhold({ session: 's-7' }).expect(201);
+    expect(claimIn(100)?.cleared?.by).toBe('s-7');
+  });
+
+  it('answers a repeat as done and writes nothing, so the first stamp stands', async () => {
+    await seed();
+    await unhold({ session: 's-7' }).expect(201);
+    gh.calls.length = 0;
+    expect((await unhold({ session: 's-8' }).expect(201)).body).toEqual({ id: '#31' });
+    expect(writes()).toEqual([]);
+    expect(claimIn(100)?.cleared?.by).toBe('s-7');
+  });
+
+  it('refuses a stop that is no longer the newest one', async () => {
+    await seed();
+    gh.claim(parked('run-2'), 31, 200);
+    const res = await unhold().expect(409);
+    expect(res.body).toEqual({ error: '#31 was stopped again since — reload and read the new reason' });
+    expect(writes()).toEqual([]);
+  });
+
+  it('refuses a closed issue, and an item nothing holds', async () => {
+    await seed();
+    gh.issue({ state: 'closed', state_reason: 'completed' });
+    expect((await unhold().expect(409)).body).toEqual({ error: '#31 is not on hold' });
+
+    gh.issue({ number: 32 });
+    expect((await unhold({ id: '#32' }).expect(409)).body).toEqual({ error: '#32 is not on hold' });
+    expect(writes()).toEqual([]);
+  });
+
+  it.each([
+    ['live', 0],
+    ['stale', 2 * CLAIM_STALE_MS]
+  ])('refuses while a %s claim holds the item, and names the holder', async (_, age) => {
+    await seed();
+    const heartbeat = new Date(Date.now() - age).toISOString();
+    gh.claim(record({ session: 'H', host: 'me@box', phase: 'execute', heartbeat }), 31, 300);
+    const res = await unhold().expect(409);
+    expect(res.body).toEqual({
+      error: '#31 is held by session H',
+      holder: { session: 'H', host: 'me@box', heartbeat, ageMs: expect.any(Number), commentId: 300 }
+    });
+    expect(res.body.holder.ageMs).toBeGreaterThanOrEqual(age);
+    expect(writes()).toEqual([]);
+  });
+
+  it('refuses a commentId that is not one and a blank session, with no request', async () => {
+    await seed();
+    for (const commentId of [undefined, 0, '7', 1.5]) {
+      expect((await unhold({ commentId }).expect(400)).body).toEqual({ error: 'commentId must be a positive integer' });
+    }
+    for (const session of ['', '  ', 7, null]) {
+      expect((await unhold({ session }).expect(400)).body).toEqual({ error: 'session must be a non-empty string' });
+    }
+    expect(gh.calls).toEqual([]);
+  });
+
+  it('refuses an issue that does not exist, another repo-s URN and a files project', async () => {
+    await unhold({ id: '#404' }).expect(404);
+    gh.calls.length = 0;
+    await unhold({ id: 'gh:other/y#31' }).expect(404);
+    expect((await unhold({ project: filesPath }).expect(400)).body.error).toMatch(/files/);
+    expect(gh.calls).toEqual([]);
+  });
+
+  it('reports a write GitHub refused, and leaves the hold on', async () => {
+    await seed();
+    gh.failNext = { fragment: '/issues/comments/100', status: 500, method: 'PATCH' };
+    await unhold().expect(502);
+    expect(claimIn(100)?.cleared).toBeUndefined();
+    expect((await servedWithoutAPoll())?.hold).toMatchObject({ commentId: 100 });
+  });
+
+  /* `finish` stamps the run's last-touched claim, which can be the one a person cleared while the run was still draining. */
+  it('keeps the stamp when the run finishes afterwards', async () => {
+    await seed();
+    await unhold({ session: 's-7' }).expect(201);
+    const cleared = JSON.stringify(claimIn(100)!.cleared);
+    await post('heartbeat', {
+      project: trackerPath,
+      id: '#31',
+      commentId: 100,
+      session: 's-run-1',
+      finished: { at: new Date().toISOString(), status: 'done' }
+    }).expect(201);
+    expect(claimIn(100)?.finished?.status).toBe('done');
+    expect(JSON.stringify(claimIn(100)!.cleared)).toBe(cleared);
   });
 });

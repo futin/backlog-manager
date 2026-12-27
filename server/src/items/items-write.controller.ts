@@ -23,20 +23,23 @@ import type {
   ItemPointsResult,
   ItemReviewRequest,
   ItemReviewResult,
+  ItemUnholdRequest,
+  ItemUnholdResult,
   Section,
   Unchecked
 } from '../../../shared/types';
 
 /**
- * items-write.controller.ts — eleven of a tracker project's twelve item write routes: task-46's seven (spec §6.2), the eighth, `queue` (the orchestrator:queued
- * spec's §2), the tenth, `review` (the execute pr-mode spec's decision 9), the eleventh, `plan-review` (backlog-tick), and the twelfth, `points`.
+ * items-write.controller.ts — twelve of a tracker project's thirteen item write routes: task-46's seven (spec §6.2), the eighth, `queue` (the orchestrator:queued
+ * spec's §2), the tenth, `review` (the execute pr-mode spec's decision 9), the eleventh, `plan-review` (backlog-tick), the twelfth, `points`, and the
+ * thirteenth, `unhold`.
  * The ninth item write, `POST /api/items/abort` (#225), is NOT here: it calls the dashboard, so it lives in
  * `agents/items-abort.controller.ts` and gates and maps through the same `writable`, `required` (`write-gate.util.ts`) and `answer`
  * (`write-answer.util.ts`) these routes use.
  *
  * ## What this file is, and what it deliberately is not
  *
- * Eleven thin pass-throughs. Every route does the same four things in the same
+ * Twelve thin pass-throughs. Every route does the same four things in the same
  * order and nothing else: rebuild the body field by field, ask
  * `ItemsService.writerFor` whether this project can be written to at all, call
  * one `ItemWriter` method, and turn its `WriteRefusal` into a status. No route
@@ -219,7 +222,7 @@ export class ItemsWriteController {
     const finished = claimFinishedOf(raw.finished);
 
     const w = writable(this.items.writerFor(project));
-    // `state` is the ONE field on these eleven routes taken outright, and it is
+    // `state` is the ONE field on these twelve routes taken outright, and it is
     // safe for the reason the dispatch route's `prompt` is not: no predicate
     // branches on it. It is the `ClaimState` task-47's driver publishes,
     // round-tripped into a comment this app wrote and back out again; its one
@@ -362,6 +365,22 @@ export class ItemsWriteController {
     const w = writable(this.items.writerFor(project));
     return answer(await w.writer.points(w.project, w.marker, { project, id, points }));
   }
+
+  /**
+   * The thirteenth route: a person ends the hold a run's stop put on an item. The board's Clear and `backlog.mjs unhold` are its callers, and both send the
+   * comment id of the hold they showed. `session` is the terminal's; the board has none and leaves it out, so a blank one is a mistake and a 400.
+   */
+  @Post('unhold')
+  async unhold(@Body() body: Unchecked<ItemUnholdRequest> | undefined): Promise<ItemUnholdResult> {
+    const raw: Unchecked<ItemUnholdRequest> = body ?? {};
+    const project = required(raw.project, 'project');
+    const id = required(raw.id, 'id');
+    const commentId = commentIdOf(raw.commentId);
+    const session = optional(raw.session, 'session');
+
+    const w = writable(this.items.writerFor(project));
+    return answer(await w.writer.unhold(w.project, w.marker, { project, id, commentId, session }));
+  }
 }
 
 /** The five sections `create` accepts — every one of them, `out-of-scope`
@@ -393,7 +412,7 @@ function commentIdOf(value: unknown): number {
 /**
  * `ItemClaimRequest.run`, or `undefined` when the caller sent none (task-47).
  *
- * Validated field by field, and it is the only nested object on these eleven
+ * Validated field by field, and it is the only nested object on these twelve
  * routes that is — `heartbeat`'s `state` is taken outright one route over, and
  * the difference between them is the whole rule: **the server BRANCHES on this
  * one.** `runId` decides whether a contesting claim is a takeover or a race

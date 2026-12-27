@@ -89,3 +89,29 @@ export function deriveHold(claims: readonly ParsedClaim[], attention: readonly A
     ...(reason !== '' ? { reason } : {})
   };
 }
+
+/** What a request to clear the hold recorded on `commentId` comes to — one refusal or answer each, worded by the caller. */
+export type ClearVerdict =
+  | { kind: 'clear'; claim: ParsedClaim }
+  | { kind: 'already' }
+  | { kind: 'held'; holder: ParsedClaim }
+  | { kind: 'newer' }
+  | { kind: 'none' };
+
+/**
+ * May the stop on comment `commentId` be cleared? Decided over a FRESH read of the issue's claims, first match wins, and by `deriveHold` itself: a second
+ * reading of "is it held" here would sooner or later clear something the board does not show, or refuse what it does.
+ *
+ * An unreleased claim comes before the repeat check: while somebody holds the item there is nothing to clear, and their stop, if it comes, is a new one. No
+ * attention comments are passed, because they only word a hold and never decide one.
+ */
+export function clearVerdict(claims: readonly ParsedClaim[], commentId: number, open: boolean): ClearVerdict {
+  if (!open) return { kind: 'none' };
+  const holder = heldClaim(claims);
+  if (holder !== null) return { kind: 'held', holder };
+
+  const deciding = decidingClaim(claims);
+  if (deciding !== null && deciding.commentId === commentId && isCleared(deciding.record)) return { kind: 'already' };
+  if (deciding === null || deriveHold(claims, []) === null) return { kind: 'none' };
+  return deciding.commentId === commentId ? { kind: 'clear', claim: deciding } : { kind: 'newer' };
+}

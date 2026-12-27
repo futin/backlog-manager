@@ -1,7 +1,7 @@
 import { attentionByIssue, type AttentionEntry } from '../../server/src/tracker/attention';
 import type { ParsedClaim } from '../../server/src/tracker/claim';
 import type { GithubComment } from '../../server/src/tracker/github.client';
-import { decidingClaim, deriveHold, isCleared } from '../../server/src/tracker/hold';
+import { clearVerdict, decidingClaim, deriveHold, isCleared } from '../../server/src/tracker/hold';
 import type { ClaimRecord, RunStage } from '../../shared/types';
 
 /**
@@ -197,6 +197,38 @@ describe('decidingClaim and isCleared', () => {
   it('reads a stamp only when both halves are usable', () => {
     expect(isCleared(claim(1, 'parked', { cleared: { at: STOPPED_AT, by: 's-7' } }).record)).toBe(true);
     expect(isCleared(claim(1, 'parked').record)).toBe(false);
+  });
+});
+
+/* What Clear does, decided on the comments as they are now. The sent id is the stop the person read; the verdict is whether that is still the stop there is. */
+describe('clearVerdict', () => {
+  const cleared = { cleared: { at: STOPPED_AT, by: 'board' } };
+  const CASES: [string, ParsedClaim[], number, boolean, ReturnType<typeof clearVerdict>['kind']][] = [
+    ['a closed issue', [claim(100, 'parked')], 100, false, 'none'],
+    ['a live claim beside the hold', [claim(100, 'parked'), hand(200, null, { heartbeat: new Date().toISOString() })], 100, true, 'held'],
+    ['a stale claim beside the hold', [claim(100, 'parked'), hand(200, null)], 100, true, 'held'],
+    ['a live claim beside a cleared one', [claim(100, 'parked', cleared), hand(200, null)], 100, true, 'held'],
+    ['the sent claim, cleared already', [claim(100, 'parked', cleared)], 100, true, 'already'],
+    ['the sent claim, holding', [claim(90, 'parked'), claim(100, 'parked'), hand(300, 'stopped')], 100, true, 'clear'],
+    ['the sent claim, holding for answers', [asked(100)], 100, true, 'clear'],
+    ['a newer stop than the one sent', [claim(100, 'parked'), claim(200, 'parked')], 100, true, 'newer'],
+    ['a newer stop than the one sent and cleared', [claim(100, 'parked', cleared), claim(200, 'parked')], 100, true, 'newer'],
+    ['a newer run claim that is itself cleared', [claim(100, 'parked'), claim(200, 'parked', cleared)], 100, true, 'none'],
+    ['a newer run claim that merged', [claim(100, 'parked'), claim(200, 'merged')], 100, true, 'none'],
+    ['answers a later groom wrote', [asked(100), groom(200, 'stopped')], 100, true, 'none'],
+    ['a claim that never stopped anything', [claim(100, 'merged')], 100, true, 'none'],
+    ['an id that is no claim, while another holds', [claim(100, 'parked')], 7, true, 'newer'],
+    ['no claim at all', [], 100, true, 'none']
+  ];
+
+  it.each(CASES)('%s', (_, claims, sent, open, kind) => {
+    expect(clearVerdict(claims, sent, open).kind).toBe(kind);
+  });
+
+  it('hands back the claim to stamp, and the holder to name', () => {
+    expect(clearVerdict([claim(90, 'parked'), claim(100, 'parked')], 100, true)).toEqual({ kind: 'clear', claim: claim(100, 'parked') });
+    // The lowest unreleased id, which is who the claim protocol says holds it.
+    expect(clearVerdict([claim(100, 'parked'), hand(300, null), hand(200, null)], 100, true)).toEqual({ kind: 'held', holder: hand(200, null) });
   });
 });
 

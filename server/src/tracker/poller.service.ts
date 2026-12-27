@@ -764,7 +764,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * merge into a feature branch, and a base not learned yet.
    *
    * Read by `mapIssue` through `GithubSource`, which is the whole point: the label is lifted by DERIVATION, never by a write — the server writes tracker items
-   * only through the twelve guarded routes, and a merge seen by the poller is not one of them. Every gate that reads `inReview` inherits the answer.
+   * only through the thirteen guarded routes, and a merge seen by the poller is not one of them. Every gate that reads `inReview` inherits the answer.
    */
   reviewLifted(repo: string, number: number): boolean {
     const state = this.repos.get(repo);
