@@ -1,5 +1,7 @@
 import { deriveGroomed } from '../items/parse.util';
+import type { AttentionEntry } from './attention';
 import { heldClaim, newestClaim, type ParsedClaim } from './claim';
+import { deriveHold } from './hold';
 import { bodyHash } from './poller.service';
 import { IN_REVIEW_LABEL, PLAN_REVIEW_LABEL, POINTS_LABELS, QUEUED_LABEL, pointsLabel, pointsOnIssue } from './labels';
 import type { GithubIssue } from './github.client';
@@ -190,6 +192,8 @@ function isUnvetted(section: Section, issue: GithubIssue, claims: readonly Parse
  *
  * `reviewPullOpen` is the poller's other answer (`TrackerPollerService.reviewPullOpen`): whether a PR referencing this issue is open. With the label held and
  * no PR open, the item carries `inReviewNoPr`. It defaults to `true` — "a PR is open" — so a caller with no poller keeps today's sentence and draws no Lift.
+ *
+ * `attention` is this issue's attention comments (`attentionByIssue`), read only for the reason on a `hold`. Without them the item is held all the same.
  */
 export function mapIssue(
   issue: GithubIssue,
@@ -199,7 +203,8 @@ export function mapIssue(
   writers: WriterLookup,
   reviewLifted = false,
   reviewPullOpen = true,
-  tickOutcome: TickOutcomeRecord | null = null
+  tickOutcome: TickOutcomeRecord | null = null,
+  attention: readonly AttentionEntry[] = []
 ): MappedIssue | null {
   if (issue.pull_request !== undefined && issue.pull_request !== null) return null;
 
@@ -266,6 +271,9 @@ export function mapIssue(
   //     keeps after a `stop` too.
   const held = heldClaim(claims);
   const newest = newestClaim(claims);
+  // A third question over the same claims: did a run stop this item for a person? `deriveHold` answers `null` whenever `held` is set. A closed issue waits for
+  // nobody, and reopening it brings the hold back because nothing was written.
+  const hold = status === 'open' ? deriveHold(claims, attention) : null;
   const counters: ClaimCounters = newest?.record.counters ?? { groomElapsed: 0, executeElapsed: 0, groomTokens: 0, executeTokens: 0 };
 
   const item: BacklogItem = {
@@ -340,6 +348,8 @@ export function mapIssue(
     ...(points !== undefined ? { points } : {}),
     // #341 — the same spread, one writer (this one), and read by every gate that reads `planReview`, one rung before it. See `isUnvetted` for the rule.
     ...(isUnvetted(section, issue, claims, writers) ? { unvetted: true as const } : {}),
+    // The same spread, one writer, read by every execute gate one rung before `unvetted`. An object rather than `true`: the board says why and since when.
+    ...(hold !== null ? { hold } : {}),
     // The bare authorship fact `tick.mjs decide` reads to let a groom of OUR item skip the `plan-review` mark. Positive, by the same spread: the tool reads
     // an absent key as "not ours" and marks, so an older server or a missed mapping fails closed — an `outsider: true` flag would have failed open. Every
     // section, not only bugs and tasks like `unvetted`: a refactor's promote is judged by the REFACTOR's author, read before the promote, because the task

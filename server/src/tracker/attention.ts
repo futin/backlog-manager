@@ -52,3 +52,32 @@ export function parseAttention(comment: Pick<GithubComment, 'body' | 'author_ass
   const detail = rest.trim().replace(/^@[A-Za-z0-9-]+\s*/, '');
   return { kind: match[1] as RunAttention['kind'], runId: match[2], detail };
 }
+
+/** One attention entry with the comment it came from: "newest" is the highest id, as for a claim. */
+export interface AttentionEntry extends ParsedAttention {
+  commentId: number;
+}
+
+/** `…/issues/31` at the end of a comment's `issue_url` — `claim.ts`'s suffix rule, so `/issues/310` is never `#31`. */
+const ISSUE_TAIL = /\/issues\/(\d+)$/;
+
+/**
+ * Every issue's attention entries, in one pass over a repo's comments — `claimsByIssue`'s shape, for the same arithmetic (`list` maps every issue on every
+ * render). Keyed by ISSUE and not by run: one run may stop several items, and each needs its own reason.
+ */
+export function attentionByIssue(comments: Iterable<GithubComment>, writers: WriterLookup): Map<number, AttentionEntry[]> {
+  const out = new Map<number, AttentionEntry[]>();
+  for (const comment of comments) {
+    if (typeof comment.issue_url !== 'string') continue;
+    const tail = ISSUE_TAIL.exec(comment.issue_url);
+    if (tail === null) continue;
+    const parsed = parseAttention(comment, writers);
+    if (parsed === null) continue;
+    const number = Number(tail[1]);
+    const entry: AttentionEntry = { commentId: comment.id, ...parsed };
+    const bucket = out.get(number);
+    if (bucket === undefined) out.set(number, [entry]);
+    else bucket.push(entry);
+  }
+  return out;
+}

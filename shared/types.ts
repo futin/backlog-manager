@@ -357,6 +357,16 @@ export interface BacklogItem {
    */
   unvetted?: true;
   /**
+   * A TRACKER item an orchestrator run stopped for a person, and nobody has cleared since: what stopped it, when, and where the work was left. Derived on every
+   * read from the claim comment the run already wrote (`server/src/tracker/hold.ts`), so it holds on every machine with no label to keep in step. Every
+   * execute gate reads it — the dispatch ladders, the orchestrator's queue, a tick, and `backlog-execute`'s refusal — through `holdBlock` or a copy of its
+   * sentence; a groom does not.
+   *
+   * **Optional, an object or absent, and never `false` or `null`,** by `unvetted`'s rule, with ONE writer: `server/src/tracker/map-issue.ts`. Only an open
+   * issue carries it, and never beside a `holder`. A files item has no claim to read, so it never carries it.
+   */
+  hold?: ItemHold;
+  /**
    * A TRACKER item, in ANY section, whose issue author `trustedAssociation` trusts — `OWNER`, a `MEMBER`/`COLLABORATOR` with confirmed write access, or an
    * issue with no `author_association` at all (the shared "absent is trusted" rule). The bare authorship fact, distinct from `unvetted`: no pin changes it,
    * and it is set on ideas and refactors too, because a refactor's promote is judged by the REFACTOR's author (the promoted task is a new issue we author).
@@ -4129,14 +4139,18 @@ export interface ClaimRecord {
    *
    * Still `unknown` on the wire, deliberately, where `run` above became
    * typed. It is written by `orchestrate.mjs` through `heartbeat` and
-   * round-tripped verbatim, and it has exactly one reader: task-48's
-   * cross-machine run assembly (`server/src/orchestrator/remote-runs.util.ts`),
-   * which reads it TOLERANTLY through `readClaimState` — keeping each field
+   * round-tripped verbatim, and it has two readers: task-48's cross-machine
+   * run assembly (`server/src/orchestrator/remote-runs.util.ts`) and the hold
+   * (`server/src/tracker/hold.ts`). Both read it TOLERANTLY through `readClaimState` — keeping each field
    * only when it has the right shape and dropping the rest — rather than
-   * trusting a type. Nothing the server decides branches on it (a remote run
-   * is drawn from it, never acted on), so a claim from a newer build that
-   * carries more, or a hand-edited one that carries nonsense, makes the drawn
-   * run say less rather than making the read throw.
+   * trusting a type, so a claim from a newer build that carries more, or a
+   * hand-edited one that carries nonsense, makes the drawn run say less rather
+   * than making the read throw.
+   *
+   * ONE decision depends on it: `hold.ts` reads `stage`, through the same
+   * tolerant reader, to see that a run stopped the item at `needs-answers` —
+   * that claim is released as `finished` or `aborted`, so the release reason
+   * does not say it. A stage that cannot be read means no hold.
    */
   state?: unknown;
   /**
@@ -4157,6 +4171,11 @@ export interface ClaimRecord {
    */
   finished?: ClaimFinished;
   /**
+   * A person said runs may take the item again after this claim's run stopped it (`parked` or `needs-answers`). Written once, by the `unhold` route, on the
+   * claim that decides the hold; `release` and `heartbeat` spread the record, so they carry it unchanged. `isCleared` (`hold.ts`) reads it tolerantly.
+   */
+  cleared?: ClaimCleared;
+  /**
    * The sha256 (`bodyHash`, 64 lowercase hex) of an issue body THIS SERVER wrote through `body` while the session holding this claim held it live (#341) —
    * the trusted record of which body a groom approved. It lives here because a claim comment is the one record on an issue that only a trusted author can
    * carry (`parseClaim` drops an outsider's), and because the `bm:groomed-at` footer lives IN the body, where the body's author can forge it.
@@ -4166,6 +4185,30 @@ export interface ClaimRecord {
    * 64 lowercase hex, which leaves the item unvetted, the fail-closed direction. `release` and `heartbeat` spread the record, so they carry it unchanged.
    */
   pin?: string;
+}
+
+/** `ClaimRecord.cleared` — when, by the server's clock, and by whom: the literal `board`, or the session identity the command line sends. */
+export interface ClaimCleared {
+  at: string;
+  by: string;
+}
+
+/**
+ * Why no run may take an item (`BacklogItem.hold`): the stop an orchestrator run recorded on its claim. `commentId` names that claim, so a clear can say which
+ * stop it means. The optional facts are absent when the claim, or its attention comment, does not have them.
+ */
+export interface ItemHold {
+  kind: 'parked' | 'needs-answers';
+  /** When the item stopped, or when the claim was let go if the stage has no stamp. Another machine's text: it may not parse. */
+  at: string;
+  commentId: number;
+  run: string;
+  /** `<user>@<host>` as the claim records it. Absent means "not recorded", never "this machine". */
+  host?: string;
+  branch?: string;
+  worktree?: string;
+  /** The run's own words from its attention comment, trusted authors only. */
+  reason?: string;
 }
 
 /**

@@ -571,6 +571,33 @@ describe('the claim fields', () => {
   });
 });
 
+describe('hold', () => {
+  const RUN = 'run-20261220-090000';
+  const parked = claim(
+    { phase: 'execute', host: 'me@box', run: { runId: RUN } as ClaimRecord['run'], released: { at: '2026-12-20T09:05:00Z', reason: 'parked', by: 'A' } },
+    100
+  );
+  const attention = [{ commentId: 101, kind: 'parked' as const, runId: RUN, detail: 'the worktree is dirty' }];
+  const map = (over: Partial<GithubIssue> = {}, claims = [parked]) =>
+    mapIssue(issue(over), REPO, project, claims, NO_WRITERS, false, true, null, attention)?.item as BacklogItem;
+  const hold = { kind: 'parked', at: '2026-12-20T09:05:00Z', commentId: 100, run: RUN, host: 'me@box', reason: 'the worktree is dirty' };
+
+  it('puts the hold on an open issue, takes it off a closed one, and puts it back when the issue is reopened', () => {
+    expect(map()).toEqual({ ...BASE, hold });
+    expect('hold' in map({ state: 'closed', state_reason: 'completed' })).toBe(false);
+    expect('hold' in map({ state: 'closed', state_reason: 'not_planned' })).toBe(false);
+    expect(map({ state_reason: 'reopened' }).hold).toEqual(hold);
+  });
+
+  it('has no hold key when no run stopped the item', () => {
+    expect('hold' in map({}, [])).toBe(false);
+  });
+
+  it('sets it beside inReview: which one speaks is the ladder’s question', () => {
+    expect(map({ labels: [{ name: 'type:bug' }, { name: 'in-review' }] })).toMatchObject({ inReview: true, hold });
+  });
+});
+
 describe('the URN', () => {
   it('round-trips a repo and issue number', () => {
     expect(issueUrn('futin/x', 31)).toBe('gh:futin/x#31');
