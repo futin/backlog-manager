@@ -504,7 +504,7 @@ describe('reviewLifted', () => {
 
 /* What the parked-items view asks (#251): WHICH pull request is open for an issue, and how old that answer is. The age is the last sync that finished, because a
    pull request a session opened since is not in this index yet. */
-describe('openPull and syncedAt', () => {
+describe('openPull, pullOpen and syncedAt', () => {
   it('names the open PR that references the issue, and the newest when there are two', async () => {
     const { poller: p } = poller([
       ['/issues?', { status: 200, body: [issue(266), issue(267), pr(370, 'Refs #266', null), pr(374, 'Closes #266', null), pr(371, 'Refs #266', null)] }]
@@ -520,6 +520,17 @@ describe('openPull and syncedAt', () => {
     ]);
     await p.tick();
     expect([p.openPull('futin/x', 266), p.openPull('futin/x', 267)]).toEqual([null, null]);
+    p.disarm();
+  });
+
+  it('pullOpen asks about the pull request itself, whatever it references', async () => {
+    const { poller: p } = poller([
+      ['/issues?', { status: 200, body: [issue(266), pr(370, 'a run, no reference', null), pr(362, 'Refs #266', null, 'closed', MERGED), pr(363, 'Refs #266', MERGED)] }]
+    ]);
+    expect(p.pullOpen('futin/x', 370)).toBe(false);
+    await p.tick();
+    expect([370, 362, 363, 266, 999].map((n) => p.pullOpen('futin/x', n))).toEqual([true, false, false, false, false]);
+    expect(p.pullOpen('other/repo', 370)).toBe(false);
     p.disarm();
   });
 

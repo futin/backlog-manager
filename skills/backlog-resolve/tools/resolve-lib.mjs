@@ -172,12 +172,17 @@ export function refusalsOf({ file }, id) {
 // Twin of `CLAIM_STALE_MS` in `shared/types.ts`, pinned by `test/guards/claim-window-twin.test.ts`.
 export const CLAIM_STALE_MS = 15 * 60 * 1000;
 
-/** Who holds the issue, from `backlog.mjs show`'s `claim`. Null for nobody and for a released claim. `fresh` is whether that session still answers. */
-export function claimOf(claim, now) {
+/**
+ * Who holds the issue, from `backlog.mjs show`'s `claim` and the item's `holder`. Null for nobody and for a released claim. `fresh` is whether that session still
+ * counts: it sent a heartbeat inside the window, or the board itself started it. A board session that waits for an answer sends none, however alive it is, which
+ * is why `progressBlock` (`orchestrate.mjs`) does not let that claim age either. `holder` comes from a cached list, so it speaks only for the session it names.
+ */
+export function claimOf(claim, holder, now) {
   const record = claim?.record;
   if (!record || record.released !== undefined) return null;
   const { session, host = null, heartbeat } = record;
-  return { session, host, heartbeat, fresh: now - Date.parse(heartbeat) < CLAIM_STALE_MS };
+  const ofTheBoard = holder?.dispatched === true && holder.session === session;
+  return { session, host, heartbeat, fresh: ofTheBoard || now - Date.parse(heartbeat) < CLAIM_STALE_MS };
 }
 
 // --- the lock -----------------------------------------------------------------------------------------------------------------------------------------------

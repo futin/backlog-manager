@@ -931,6 +931,9 @@ choices in it are not obvious:
 - **A second press merges instead of squashing**, because by then the branch may be on the remote, and rewriting it would need the force-push this skill never
   makes. That merge may resolve a mechanical conflict and the takeover's may not: a person asked for this item to be finished, while a takeover happens
   unasked, between two sessions neither of which chose the other.
+- **The first press writes down what it took over, by content.** Its commit names the parked tip and the tree it carried, uncommitted edits included. The next
+  press goes on from `execute/<id>`, and by then a later run may have worked on in the parked worktree: the tip alone would miss edits, and the branch's mere
+  existence proves nothing. The tree still matches after a conflict was resolved, which redoing the merge would not.
 - **An empty `execute/<id>` never stays behind.** When the change cannot be brought over, the tree and branch go: the next press prefers `execute/<id>` over the
   parked branch, and an empty one would hide the work it was meant to continue.
 
@@ -2802,7 +2805,9 @@ a session typed by hand, or one started before the server restarted.
 **Three things can say what became of an item, and they are not equals.** The tracker's cache is the truth about issues and pull requests, but it is as old as
 the last sync, so the pull request a session opened a minute ago is not in it. The progress file is exact about that, and stays on disk forever. Hence the
 order: a `pr-open` or `closed` newer than the last sync is believed, and after that sync the tracker is. Without the first half every finished item would flash
-back as parked; without the second, a pull request closed without merging would hide its item for good. After the session is gone its other words hold only
+back as parked; without the second, a pull request closed without merging would hide its item for good. The tracker finds an item's pull request by the issues
+its body names, and one never names any: the run's own, which may hold the item's finished work. So the pull request in the file is asked about by its number
+as well, or the item would come back as parked on every sync until that one merges. After the session is gone its other words hold only
 while they can still be true: `checking`, `asks` and `working` need somebody working and read as stopped, and `left` and `held` keep their note, which is the
 only place that says why.
 

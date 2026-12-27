@@ -804,6 +804,15 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     return newest;
   }
 
+  /**
+   * Whether this pull request itself is open, whatever its body references: a run's own pull request names no item, so `openPull` never answers it. `false` for a
+   * number the index does not hold, and before the first finished sync.
+   */
+  pullOpen(repo: string, pr: number): boolean {
+    const state = this.repos.get(repo);
+    return state !== undefined && state.polledAt !== null && state.pulls.get(pr)?.open === true;
+  }
+
   /** When this process last finished a sync of the repo, in epoch ms, or `null`: how old `openPull` and `issue` are, for a reader that has a newer word. */
   syncedAt(repo: string): number | null {
     const at = this.repos.get(repo)?.polledAt ?? null;

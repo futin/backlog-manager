@@ -227,7 +227,8 @@ export class ResolveParkedService {
     const items = parkedIn(runs, entry).map((id) => {
       const source = sourceOf(runs, id, entry);
       const issue = this.poller.issue(repo, Number(id));
-      const tracker = { repo, synced, issue, openPull: this.poller.openPull(repo, Number(id)) };
+      const pullOpen = (pr: number): boolean => this.poller.pullOpen(repo, pr);
+      const tracker = { repo, synced, issue, openPull: this.poller.openPull(repo, Number(id)), pullOpen };
       return {
         id,
         title: issue?.title ?? rowOf(entry.run, id)?.title ?? '',

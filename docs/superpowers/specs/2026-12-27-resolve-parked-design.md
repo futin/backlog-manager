@@ -256,8 +256,9 @@ optional `#`, the id, then the end of the line or anything that cannot continue 
   starts from scratch without `--continue-from`.
 
 **Which work is continued, when there is more than one.** 877 has a parked `backlog/877`, a local `execute/877` and a pushed one. The order is: `execute/<id>`
-when it exists, locally or on the remote, because an earlier attempt already took the parked work into it; else the parked `backlog/<id>`. A local and a
-remote `execute/<id>` where neither contains the other is a question.
+when it exists, locally or on the remote; else the parked `backlog/<id>`. A local and a remote `execute/<id>` where neither contains the other is a question. So
+is a parked branch or worktree that holds work `execute/<id>` did not take over, because a later run can go on where the parked work lies after an earlier press
+took it; what cannot be shown to be taken over counts as not taken.
 
 **A second press continues the first.** `--continue-from execute/<id>` cuts nothing and squashes nothing. It works in that branch's own tree, made again if it
 is gone, takes in what the remote copy has beyond it, and merges the freshly fetched `origin/<base>` in; the review measures against that same commit. This

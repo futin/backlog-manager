@@ -226,7 +226,10 @@ export interface TrackerWord {
   repo: string;
   synced: number | null;
   issue: { title: string; state: string } | undefined;
+  /** The pull request open for this issue, found by what its body references. */
   openPull: number | null;
+  /** Whether a pull request of this repository is open, whatever it references. */
+  pullOpen: (pr: number) => boolean;
 }
 
 type Outcome = Pick<ResolveParkedItem, 'issue' | 'pr' | 'counts' | 'state' | 'note' | 'loop' | 'loops'>;
@@ -235,14 +238,21 @@ type Outcome = Pick<ResolveParkedItem, 'issue' | 'pr' | 'counts' | 'state' | 'no
  * Whether an item still needs work, and which of the session's words about it still hold. The tracker decides, except about a pull request the session opened or
  * an issue it closed since the last sync: those the cache cannot know yet, and without the file's word the item would flash back as parked. After the session is
  * gone, what it said holds only as long as the item's state does not contradict it.
+ *
+ * One pull request the tracker's index never ties to the item: the run's own, which names no issue and may hold the item's finished work. The session records it
+ * as the item's, so it is asked about by its number, and the item counts again only once it is closed.
  */
 export function outcomeOf(tracker: TrackerWord, file: ProgressItem | null, live: boolean): Outcome {
-  const { synced, openPull } = tracker;
+  const { synced } = tracker;
+  const recorded = file?.state === 'pr-open' ? file.pr : null;
+  const urlOf = (pr: number): string => `https://github.com/${tracker.repo}/pull/${pr}`;
+  const recordedOpen = recorded !== null && recorded.url.toLowerCase() === urlOf(recorded.number).toLowerCase() && tracker.pullOpen(recorded.number);
+  const openPull = tracker.openPull ?? (recordedOpen ? recorded.number : null);
   const issue = synced === null || tracker.issue === undefined ? 'unknown' : tracker.issue.state === 'closed' ? 'closed' : 'open';
   const newer = (file?.state === 'pr-open' || file?.state === 'closed') && (synced === null || file.at > synced);
   const counts = !newer && issue !== 'closed' && openPull === null;
   const state = shownState(file?.state ?? null, live || newer, { counts, issue, openPull });
-  const tracked = openPull === null ? null : { number: openPull, url: `https://github.com/${tracker.repo}/pull/${openPull}` };
+  const tracked = openPull === null ? null : { number: openPull, url: urlOf(openPull) };
   const pr = file !== null && state === 'pr-open' && (newer || tracked === null) ? file.pr : tracked;
   const said = state === null ? null : file;
   return { issue, pr, counts, state, note: said?.note ?? null, loop: said?.loop ?? null, loops: said?.loops ?? null };

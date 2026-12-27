@@ -475,7 +475,12 @@ review report come from the newest run that recorded a branch for it. `resolve-l
 **The check changes nothing.** `resolve.mjs check` prints, per item, its issue, its claim, what the run recorded and what `carry.mjs` says about its branch; the
 skill adds the pull requests from `gh`. `SKILL.md` then places each item in one of seventeen rows, each with what happens and whether it asks. Rows that settle
 an item (closed, a pull request already open, held by another session, already on the target, in the run's own open pull request, on a local target nobody
-pushed) come first; then the ones that say the work cannot simply be brought over; then the spent fix loops.
+pushed) come first; then the ones that say the work cannot simply be brought over; then the spent fix loops. A claim the board itself started counts as held
+however long it is silent, as in the orchestrator's `progressBlock`: a session that waits for an answer sends no heartbeat.
+
+**Which work goes on, when an item has two branches.** `execute/<id>`, which an earlier press made, unless the parked branch got more since: a later run may have
+gone on in the same worktree. The commit a first press makes names the tree it took over, uncommitted edits included, and `carry.mjs source` compares that with
+what is parked now. Anything it cannot prove is `leftOut`, which becomes a question before the item counts as finished anywhere.
 
 **One round of questions, before any work.** Items share a question only in the same row with the same offers, four questions to a call, the clean-up question
 last. A question nobody answers gives up on the items of that call and of the calls not yet asked — `left`, "not answered" — and the others are finished.

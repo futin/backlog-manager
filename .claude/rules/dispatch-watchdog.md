@@ -47,8 +47,8 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   (`POST /api/agents/dispatch-resolve-parked` `{ project, runId }`, `GET /api/agents/resolve-parked`) keeps `PrResolveService`'s shape: a derived ladder, no
   `await` between the reservation's check and its `set`, `homeRunLock` asked again right before it, a dead lock owner named by `--reclaim`. The reservation is
   keyed by PROJECT. A session is over when its lock is gone and the progress file carries its id. Which item counts is the tracker cache's word, except a
-  `pr-open` or `closed` newer than the last sync (`outcomeOf`). `resolve-parked.util.ts` copies `resolve-lib.mjs`'s rules; change both, and
-  `test/guards/resolve-parked-twin.test.ts` proves it. Why:
+  `pr-open` or `closed` newer than the last sync, and a recorded pull request that is still open (`outcomeOf`). `resolve-parked.util.ts` copies
+  `resolve-lib.mjs`'s rules; change both, and `test/guards/resolve-parked-twin.test.ts` proves it. Why:
   [invariants.md](docs/subsystems/invariants.md#resolving-parked-items-the-session-decides-the-server-only-starts-it-and-reads)
 - **`isItemId` accepts three shapes, and `#` is the one metacharacter among them.** `[a-z]+-\d+` (a files id), `#\d+` and the URN
   `gh:<owner>/<repo>#\d+` — still no whitespace, no newline, no quote, no `;`, no `$`. `#` is safe because nothing this predicate guards reaches a shell: the

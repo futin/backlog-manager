@@ -468,7 +468,18 @@ test('a note belongs to the state it was given with', () => {
   assert.equal(itemOf(fx, '41').note, null);
 });
 
+test('a note in words nobody here chose comes from a file', () => {
+  const fx = started();
+  const file = path.join(fx.dir, 'note.txt');
+  fs.writeFileSync(file, "it's `red`:\n $(id) \n");
+  assert.equal(cli(fx, 's1', ['set', '41', '--run', A, '--state', 'left', '--note-file', file]).code, 0);
+  assert.equal(itemOf(fx, '41').note, "it's `red`: $(id)");
+});
+
 const USAGE = [
+  ['set with a note file that is not there', ['set', '41', '--run', A, '--state', 'left', '--note-file', '/no/such/file']],
+  ['set with a note and a note file', ['set', '41', '--run', A, '--state', 'left', '--note', 'x', '--note-file', '/dev/null']],
+  ['set to left with an empty note file', ['set', '41', '--run', A, '--state', 'left', '--note-file', '/dev/null']],
   ['set with an unknown state', ['set', '41', '--run', A, '--state', 'done']],
   ['set with no state', ['set', '41', '--run', A]],
   ['set on an item that is not in the file', ['set', '99', '--run', A, '--state', 'working']],
@@ -645,7 +656,8 @@ test('check gathers what the item, the run and the branch say, and one unreadabl
     branch: 'backlog/41',
     worktree: '/w/41',
     from: 'backlog/41',
-    diverged: false
+    diverged: false,
+    leftOut: false
   });
   assert.deepEqual([carry.verdict, carry.from, carry.base, carry.commits.length], ['ready', 'backlog/41', 'main', 1]);
   assert.deepEqual(second, {
@@ -667,6 +679,7 @@ test('check gathers what the item, the run and the branch say, and one unreadabl
     worktree: null,
     from: null,
     diverged: false,
+    leftOut: false,
     carry: null
   });
   assert.match(r.err, /42: .*no body/);
@@ -685,6 +698,22 @@ test('check says so when git cannot answer, and reads a released claim as none',
     assert.deepEqual([item.issue, item.claim, item.from, item.carry.verdict], ['open', null, null, null]);
     assert.match(item.carry.why, /gone\.git/);
   }
+});
+
+test('check reads a claim the board itself started as held however long it is silent, and no other old one', async (t) => {
+  const fx = fixture();
+  withOrigin(fx, ['41', '42', '43']);
+  save(fx, runOf(A, [row('41'), row('42'), row('43')]));
+  const holder = (session, over = {}) => ({ session, host: 'a@b', heartbeat: '2026-12-01T00:00:00Z', ...over });
+  const r = await check(fx, await api(t, fx.repo, {
+    // It waits for an answer, and a session that waits sends no heartbeat.
+    41: { title: 'x', claim: claimOf('s7', HOUR), holder: holder('s7', { dispatched: true }) },
+    42: { title: 'y', claim: claimOf('s8', HOUR), holder: holder('s8') },
+    // The list is older than the claim: somebody else took the item since.
+    43: { title: 'z', claim: claimOf('s9', HOUR), holder: holder('s7', { dispatched: true }) }
+  }));
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(r.out.items.map((item) => item.claim.fresh), [true, false, false]);
 });
 
 test('check refuses the runs start refuses', async () => {

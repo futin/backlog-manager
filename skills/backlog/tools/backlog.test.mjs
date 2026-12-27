@@ -3915,6 +3915,7 @@ test('continue-from.md: a first press carries the parked change in as one commit
     ['`execute/<id>` already exists, here or on origin → stop and say so', 'naming the parked branch while an earlier attempt exists is refused'],
     ['carry.mjs" apply <id> --from backlog/<id> --base <base> --into <tree>', 'the one command that brings the change in'],
     ['**one commit**', 'the parked history does not come along'],
+    ['continued from backlog/<id> at <sha>, tree <tree>', 'a later press can tell what this one took over'],
     ['Execute-Base: <base>', 'a later takeover on another machine still accepts the branch'],
     ['green skips the build and goes to a full review; red continues the work', '§3 step 4 decides from there'],
     ['When one is not mechanical, put the tree back and remove it', 'an empty execute branch left behind would read as an earlier attempt'],

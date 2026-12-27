@@ -37,8 +37,9 @@ opened, and nothing is pushed.
 
 The first press: the branch an orchestrator run parked. Its change comes over as one commit on today's base; its history does not.
 
-1. **`execute/<id>` already exists, here or on origin → stop and say so.** An earlier attempt already took the parked work into it, and that is the branch to
-   continue. A path `<root>/.worktrees/execute-<id>` that exists stops the session too. All three are reads, before anything is made:
+1. **`execute/<id>` already exists, here or on origin → stop and say so.** An earlier attempt made it, and that is the branch to continue. It may not hold
+   everything the parked branch has by now; `carry.mjs source <id> --base <base>` answers that in `leftOut`, and what then is the person's decision. A path
+   `<root>/.worktrees/execute-<id>` that exists stops the session too. All three are reads, before anything is made:
 
    ```bash
    git -C <root> show-ref --verify --quiet refs/heads/execute/<id>
@@ -61,7 +62,7 @@ The first press: the branch an orchestrator run parked. Its change comes over as
    cd <tree> && node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-execute/tools/carry.mjs" apply <id> --from backlog/<id> --base <base> --into <tree>
    ```
 
-   It prints one JSON line; its `head` is the `<sha>` every `Continued from` line below carries.
+   It prints one JSON line; its `head` is the `<sha>` every `Continued from` line below carries, and its `tree` the `<tree>` of step 5.
    - Exit `0` → staged, no conflict.
    - Exit `4` → staged, with conflicts: the section above. When one is not mechanical, put the tree back and remove it before ending with the paths —
      `git -C <tree> reset --merge`, then §2's cleanup. Nothing is lost: the tree held a copy, and the work is still on `backlog/<id>`. The tree must go,
@@ -71,10 +72,11 @@ The first press: the branch an orchestrator run parked. Its change comes over as
 5. Make it **one commit**, §6's shape, before any check runs:
 
    ```bash
-   cd <tree> && git add -A && git commit -m "<subject>" -m "<id>: continued from backlog/<id> at <sha>" -m "Execute-Base: <base>"
+   cd <tree> && git add -A && git commit -m "<subject>" -m "<id>: continued from backlog/<id> at <sha>, tree <tree>" -m "Execute-Base: <base>"
    ```
 
-   The `Execute-Base: <base>` line is what lets a later takeover on another machine accept the branch (§3).
+   Both lines are read by a program, so write them exactly so: `Execute-Base: <base>` lets a later takeover on another machine accept the branch (§3), and the
+   `continued from` line lets a later press tell what was parked then from work the parked branch got since.
 6. Then §3 step 4: run the item's checks on it — green skips the build and goes to a full review; red continues the work from here, each plan step checked
    against what the branch already holds. With `--fix-rounds`, §7 says what a red check costs. The push comes where §6 puts it, whether or not anything was
    added to this commit.

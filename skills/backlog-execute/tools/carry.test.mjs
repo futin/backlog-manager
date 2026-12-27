@@ -546,10 +546,11 @@ test('source: an item parked in three runs belongs to the newest one that record
   writeRun(fx, { file: 'run-1.json', runId: 'run-1', startedAt: hoursAgo(9), items: { 290: recorded(fx, '290'), 300: { branch: 'backlog/300' } } });
   writeRun(fx, { file: 'run-2.json', runId: 'run-2', startedAt: hoursAgo(6), items: { 290: {}, 300: { branch: 'backlog/300' } } });
   writeRun(fx, { runId: 'run-3', startedAt: hoursAgo(3), items: { 290: {}, 300: {} } });
-  const { status, out } = carry(fx, ['source', '290']);
+  const { status, out } = carry(fx, ['source', '290', '--base', 'main']);
   assert.equal(status, 0);
   assert.deepEqual(out, {
-    id: '290', runId: 'run-1', branch: 'backlog/290', worktree: path.join(fx.repo, '.worktrees', '290'), from: 'backlog/290', diverged: false
+    id: '290', runId: 'run-1', branch: 'backlog/290', worktree: path.join(fx.repo, '.worktrees', '290'), from: 'backlog/290', diverged: false,
+    leftOut: false
   });
 });
 
@@ -559,24 +560,24 @@ test('source: of two files with one start time the higher suffix is the newer, a
   writeRun(fx, { file: 'run-x.json', runId: 'run-x', startedAt, items: { 290: recorded(fx, '290', { worktree: '/first' }), 300: {} } });
   writeRun(fx, { file: 'run-x-2.json', runId: 'run-x', startedAt, items: { 290: recorded(fx, '290', { worktree: '/second' }), 300: {} } });
   fs.writeFileSync(path.join(fx.home, encodeURIComponent(fx.repo), 'runs', 'broken.json'), '{');
-  const { out, err } = carry(fx, ['source', '#290']);
+  const { out, err } = carry(fx, ['source', '#290', '--base', 'main']);
   assert.deepEqual([out.id, out.worktree], ['290', '/second']);
   assert.match(err, /broken\.json/);
 });
 
 test('source: no run recorded the item, or its branch is gone', () => {
   const { fx, tree } = fromMain();
-  assert.deepEqual(carry(fx, ['source', '404']).out, { id: '404', runId: null, branch: null, worktree: null, from: null, diverged: false });
+  assert.deepEqual(carry(fx, ['source', '404', '--base', 'main']).out, { id: '404', runId: null, branch: null, worktree: null, from: null, diverged: false, leftOut: false });
   git(fx.repo, 'worktree', 'remove', '--force', tree);
   git(fx.repo, 'branch', '-D', 'backlog/290');
-  const { out } = carry(fx, ['source', '290']);
+  const { out } = carry(fx, ['source', '290', '--base', 'main']);
   assert.deepEqual([out.branch, out.from], ['backlog/290', null]);
 });
 
 test('source: an execute branch comes first — local only, origin only, both with one ahead, both diverged', () => {
   const { fx } = fromMain();
   const tree = target(fx, '290');
-  const answer = () => pick(carry(fx, ['source', '290']).out, 'branch', 'from', 'diverged');
+  const answer = () => pick(carry(fx, ['source', '290', '--base', 'main']).out, 'branch', 'from', 'diverged');
   const found = { branch: 'backlog/290', from: 'execute/290', diverged: false };
   commit(tree, 'feat: a\n\nItem: #290', { 'a.txt': '1\n' });
   assert.deepEqual(answer(), found, 'local only');
@@ -604,6 +605,110 @@ test('source: an execute branch comes first — local only, origin only, both wi
   assert.match(refused.out.why, /neither contains the other/);
 });
 
+/** What a first press leaves: the parked change in one commit on a fresh `execute/<id>`, with the line continue-from.md gives that commit. */
+function takeOver(fx, id, resolve = {}) {
+  const into = target(fx, id);
+  const { out } = apply(fx, id, into);
+  assert.equal(out.applied, true, JSON.stringify(out));
+  write(into, resolve);
+  git(into, 'add', '-A');
+  git(into, 'commit', '-q', '-m', `feat: ${id}`, '-m', `${id}: continued from backlog/${id} at ${out.head}, tree ${out.tree}`, '-m', 'Execute-Base: main');
+  return into;
+}
+const leftOut = (fx, id) => {
+  const { status, out, err } = watched(fx, id, ['source', id, '--base', 'main']);
+  assert.equal(status, 0, err);
+  assert.equal(out.from, `execute/${id}`);
+  return out.leftOut;
+};
+
+test('source: parked work an execute branch took over is not left out — committed, never committed, or changed while a conflict was resolved', () => {
+  const committed = fromMain();
+  takeOver(committed.fx, '290');
+  assert.equal(leftOut(committed.fx, '290'), false, 'committed');
+
+  const edits = shapeFour();
+  const into = takeOver(edits.fx, '863');
+  assert.equal(leftOut(edits.fx, '863'), false, 'never committed');
+  commit(into, 'fix: more', { 'one.txt': 'fixed on\n' });
+  assert.equal(leftOut(edits.fx, '863'), false, 'the execute branch went on');
+
+  const conflict = fromMain();
+  moveTarget(conflict.fx, 'feat: theirs', { 'shared.txt': withLine(5, 'theirs') });
+  takeOver(conflict.fx, '290', { 'shared.txt': withLine(5, 'both') });
+  assert.equal(leftOut(conflict.fx, '290'), false, 'a resolved conflict');
+});
+
+test('source: work the parked branch got after it was taken over is left out — a new commit, a new edit, or an edit on top of an edit', () => {
+  const later = fromMain();
+  takeOver(later.fx, '290');
+  commit(later.tree, 'fix: a later run went on here\n\nItem: #290', { 'five.txt': '55\n' });
+  assert.equal(leftOut(later.fx, '290'), true, 'a new commit');
+
+  const edited = fromMain();
+  takeOver(edited.fx, '290');
+  write(edited.tree, { 'never-committed.txt': 'x\n' });
+  assert.equal(leftOut(edited.fx, '290'), true, 'a new edit');
+
+  const twice = shapeFour();
+  takeOver(twice.fx, '863');
+  write(twice.tree, { 'one.txt': '1 changed again\n' });
+  assert.equal(leftOut(twice.fx, '863'), true, 'an edit on top of an edit');
+});
+
+test('source: the execute branch may be on the target already and the parked branch still hold newer work', () => {
+  const { fx, tree } = fromMain();
+  const into = takeOver(fx, '290');
+  git(into, 'push', '-q', 'origin', 'execute/290:main');
+  commit(tree, 'fix: newer\n\nItem: #290', { 'newer.txt': '1\n' });
+  assert.equal(inspect(fx, '290', { from: 'execute/290' }).verdict, 'nothing');
+  assert.equal(leftOut(fx, '290'), true);
+});
+
+test('source: an execute branch that does not say what it took over is not trusted, unless git shows the parked work is in it', () => {
+  const { fx, tree } = fromMain();
+  const into = target(fx);
+  commit(into, 'feat: another way\n\nItem: #290', { 'a.txt': '1\n' });
+  assert.equal(leftOut(fx, '290'), true, 'no line');
+  git(into, 'commit', '-q', '--allow-empty', '-m', 'x', '-m', `300: continued from backlog/290 at x, tree ${git(tree, 'rev-parse', 'HEAD^{tree}')}`);
+  assert.equal(leftOut(fx, '290'), true, 'a line about another item');
+  git(into, 'merge', '-q', '--no-edit', 'backlog/290');
+  assert.equal(leftOut(fx, '290'), false, 'merged in by hand');
+  write(tree, { 'edit.txt': 'x\n' });
+  assert.equal(leftOut(fx, '290'), true, 'merged in, and an edit since');
+});
+
+test('source: a parked branch that holds nothing, or nothing the target lacks, leaves nothing out', () => {
+  const empty = fixture();
+  cutItem(empty, '290', 'main');
+  writeRun(empty, { items: { 290: recorded(empty, '290'), 300: {} } });
+  commit(target(empty), 'feat: a', { 'a.txt': '1\n' });
+  assert.equal(leftOut(empty, '290'), false, 'nothing');
+
+  const { fx } = fromMain();
+  commit(target(fx), 'feat: a', { 'a.txt': '1\n' });
+  moveTarget(fx, 'feat: five (#8)', { 'shared.txt': withLine(5, 'ours'), 'five.txt': '5\n' });
+  assert.equal(leftOut(fx, '290'), false, 'on the target');
+});
+
+test('source: a parked tree nobody can read counts as left out, and so does work beside two copies that both moved', () => {
+  const { fx, tree } = fromMain();
+  takeOver(fx, '290');
+  const gitDir = git(tree, 'rev-parse', '--absolute-git-dir');
+  fs.writeFileSync(path.join(gitDir, 'MERGE_HEAD'), `${git(tree, 'rev-parse', 'HEAD')}\n`);
+  assert.equal(leftOut(fx, '290'), true, 'in the middle of a merge');
+  fs.rmSync(path.join(gitDir, 'MERGE_HEAD'));
+
+  const into = path.join(fx.repo, '.worktrees', 'execute-290');
+  commit(into, 'fix: pushed', { 'p.txt': '1\n' });
+  git(into, 'push', '-q', 'origin', 'execute/290');
+  git(into, 'reset', '-q', '--hard', 'HEAD^');
+  commit(into, 'fix: here', { 'h.txt': '1\n' });
+  assert.deepEqual(pick(carry(fx, ['source', '290', '--base', 'main']).out, 'diverged', 'leftOut'), { diverged: true, leftOut: false });
+  write(tree, { 'edit.txt': 'x\n' });
+  assert.deepEqual(pick(carry(fx, ['source', '290', '--base', 'main']).out, 'diverged', 'leftOut'), { diverged: true, leftOut: true });
+});
+
 // --- apply -------------------------------------------------------------------------------------------------------------------------------------------------
 
 test('apply: the change of case 1 lands staged, with no commit made and nothing from the other item', () => {
@@ -611,7 +716,9 @@ test('apply: the change of case 1 lands staged, with no commit made and nothing 
   const into = target(fx);
   const before = git(into, 'rev-parse', 'HEAD');
   const { status, out } = apply(fx, '290', into);
-  assert.deepEqual([status, out], [0, { applied: true, head: git(fx.repo, 'rev-parse', 'backlog/290'), conflicts: [] }]);
+  assert.deepEqual([status, out], [0, {
+    applied: true, head: git(fx.repo, 'rev-parse', 'backlog/290'), tree: git(fx.repo, 'rev-parse', 'backlog/290^{tree}'), conflicts: []
+  }]);
   assert.equal(git(into, 'rev-parse', 'HEAD'), before);
   assert.deepEqual(lines(git(into, 'status', '--porcelain')), [1, 2, 3, 4, 5, 6].map((n) => `A  part-${n}.txt`));
 });
@@ -714,7 +821,7 @@ test('usage: a bad id, branch, base or flag exits 2 with nothing on stdout and n
   const { fx } = fromMain();
   const into = target(fx);
   const bad = [
-    [], ['nope'], ['source'], ['source', 'x y'], ['source', '290', '291'], ['source', '--base'], ['source', '290abc'],
+    [], ['nope'], ['source'], ['source', 'x y'], ['source', '290'], ['source', '290', '291'], ['source', '--base'], ['source', '290abc'],
     ['inspect', '290'], ['inspect', '290', '--from', 'backlog/290'], ['inspect', '290', '--base', 'main'],
     ['inspect', '290', '--from', 'backlog/300', '--base', 'main'], ['inspect', '290', '--from', 'backlog/290', '--base', '-x'],
     ['inspect', '290', '--from', 'backlog/290', '--base', 'a b'], ['inspect', '290', '--from', 'backlog/290', '--base', 'main', '--into', into],

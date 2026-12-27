@@ -2,8 +2,8 @@
 // worktree. `--continue-from` (references/continue-from.md) and the `backlog-resolve` skill both read its answers. The lasting description is
 // docs/subsystems/skills.md.
 //
-// `source <id>` says which branch holds the item's work, `inspect` says what that work is and whether it still fits, `apply` stages it in the tree it is given.
-// Each prints ONE JSON line.
+// `source` says which branch holds the item's work and whether the parked one has more, `inspect` says what that work is and whether it still fits, `apply`
+// stages it in the tree it is given. Each prints ONE JSON line.
 //
 // The parked worktree is somebody's unfinished work and may hold the only copy of it, so it is read and never written: not its files, not its index (every
 // git call runs with optional locks off, and uncommitted edits are read through a temporary index), not its branch. The local base is not moved either; the
@@ -19,7 +19,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const USAGE = [
-  'usage: carry.mjs source <id>',
+  'usage: carry.mjs source <id> --base <base>',
   '       carry.mjs inspect <id> --from <branch> --base <base>',
   '       carry.mjs apply <id> --from backlog/<id> --base <base> --into <tree>'
 ].join('\n');
@@ -182,28 +182,52 @@ const pullNumber = (run) => Number(PULL_URL.exec(run?.prUrl ?? '')?.[1]) || null
 
 // --- source -------------------------------------------------------------------------------------------------------------------------------------------------
 
-/** `execute/<id>` as it stands here and on origin: the tip that contains the other, or `diverged` when neither does. */
+/** `execute/<id>` as it stands here and on origin: the tip that contains the other, or `diverged` when neither does. `tips` is every copy there is. */
 function executeBranch(root, id, fetched) {
   const ref = `refs/heads/execute/${id}`;
   const local = commitOf(root, ref);
   const remote = fetched.get(ref) ?? null;
-  if (!local || !remote) return { head: local ?? remote, diverged: false };
-  if (contains(root, local, remote)) return { head: local, diverged: false };
-  if (contains(root, remote, local)) return { head: remote, diverged: false };
-  return { head: null, diverged: true };
+  const tips = [local, remote].filter(Boolean);
+  if (tips.length < 2) return { head: tips[0] ?? null, diverged: false, tips };
+  if (contains(root, local, remote)) return { head: local, diverged: false, tips };
+  if (contains(root, remote, local)) return { head: remote, diverged: false, tips };
+  return { head: null, diverged: true, tips };
 }
 
-function source(root, id) {
+/**
+ * Whether the parked branch or its worktree holds work no copy of `execute/<id>` took in. An earlier press took over what was parked THEN; a later run may have
+ * gone on in the parked worktree since, and that work would be left behind without a word. The proof is the content: the commit a first press makes names the
+ * tree it took over (references/continue-from.md), edits that were never committed included, so it holds whatever a resolved conflict made of it. What cannot
+ * be proven counts as left out, because that answer costs one question and the other one can cost the work.
+ */
+function leavesOut(root, id, branch, tips, base) {
+  let parked;
+  try {
+    parked = examine(root, id, branch, base);
+  } catch (e) {
+    if (e.code === 5) return true;
+    throw e;
+  }
+  const { answer, carried } = parked;
+  if (['nothing', 'on-base'].includes(answer.verdict)) return false;
+  if (!answer.dirty.length && tips.some((tip) => contains(root, tip, answer.head))) return false;
+  const line = `${id}: continued from ${branch} at `;
+  const taken = records(git(root, ['log', '-z', '--format=%B', '--fixed-strings', `--grep=${line}`, ...tips])).flatMap((message) => message.split('\n'));
+  return !taken.some((text) => text.startsWith(line) && text.endsWith(`, tree ${treeOf(root, carried)}`));
+}
+
+function source(root, id, base) {
   const recorded = recordedIn(readRuns(root), id);
-  const { head, diverged } = executeBranch(root, id, fetchRefs(root, [`refs/heads/execute/${id}`]));
+  const { diverged, tips } = executeBranch(root, id, fetchRefs(root, [`refs/heads/execute/${id}`]));
   const parked = recorded && commitOf(root, `refs/heads/${recorded.branch}`) ? recorded.branch : null;
   return {
     id,
     runId: recorded?.run.runId ?? null,
     branch: recorded?.branch ?? null,
     worktree: recorded?.worktree ?? null,
-    from: head || diverged ? `execute/${id}` : parked,
-    diverged
+    from: tips.length ? `execute/${id}` : parked,
+    diverged,
+    leftOut: tips.length > 0 && parked !== null && leavesOut(root, id, parked, tips, base)
   };
 }
 
@@ -439,12 +463,12 @@ function apply(root, id, from, base, into) {
     const gone = merged.conflicts.map((file) => `0 ${'0'.repeat(answer.head.length)}\t${file}\0`);
     git(tree, ['update-index', '-z', '--index-info'], { input: [...gone, ...merged.stages.map((entry) => `${entry}\0`)].join('') });
   }
-  return { code: merged.conflicts.length ? 4 : 0, out: { applied: true, head: answer.head, conflicts: merged.conflicts } };
+  return { code: merged.conflicts.length ? 4 : 0, out: { applied: true, head: answer.head, tree: treeOf(root, carried), conflicts: merged.conflicts } };
 }
 
 // --- arguments ----------------------------------------------------------------------------------------------------------------------------------------------
 
-const FLAGS = { source: [], inspect: ['from', 'base'], apply: ['from', 'base', 'into'] };
+const FLAGS = { source: ['base'], inspect: ['from', 'base'], apply: ['from', 'base', 'into'] };
 
 function parse([command, rawId, ...rest]) {
   if (!Object.hasOwn(FLAGS, command ?? '')) throw usage(command ? `unknown command ${command}` : 'no command');
@@ -468,7 +492,7 @@ function run(argv) {
   const { command, id, from, base, into } = parse(argv);
   // git lists the main checkout first from inside any of its worktrees, and that path is the project's key in the run-state home.
   const root = worktrees(process.cwd())[0].path;
-  if (command === 'source') return { code: 0, out: source(root, id) };
+  if (command === 'source') return { code: 0, out: source(root, id, base) };
   if (command === 'inspect') return { code: 0, out: examine(root, id, from, base).answer };
   return apply(root, id, from, base, path.resolve(into));
 }

@@ -427,7 +427,8 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
 - `GET /api/agents/resolve-parked` — `{ runs: ResolveParkedRun[] }`, always a 200: every ended run on this machine, archived ones included, of a registered
   GitHub-backed project that has a parked item no later run took over. Each item carries its reason (from the newest run that recorded a branch for it), a
   `hint` of what a session would do first, and what became of it: `counts` is false once its issue is closed or a pull request for it is open, read from the
-  tracker poller's cache, and an item that cache does not know counts. `live` is the session working on the run, `null` when none is; its `sessionId` is `null`
+  tracker poller's cache, and an item that cache does not know counts. A pull request the session recorded for the item is asked about by its own number too
+  (`pullOpen`): the run's own names no issue. `live` is the session working on the run, `null` when none is; its `sessionId` is `null`
   while it starts. `state`, `note`, `loop` and `loops` come from the skill's progress file under `~/.backlog-manager/resolve-parked/`
   (`$BM_RESOLVE_PARKED_HOME`), which this server only reads. A registry that cannot be read hides no run.
 - `GET /api/agents/watchdog`, `POST /api/agents/watchdog/config` — the run watchdog's live state, read out of this process's own memory and the `watchdog` settings document it

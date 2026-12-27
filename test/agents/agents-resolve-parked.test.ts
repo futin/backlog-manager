@@ -158,13 +158,14 @@ function writeLock(project: string, sessionId: string | null, age: number): void
 const dropLock = (project: string): void => rmSync(join(home, encodeURIComponent(project), 'lock'), { force: true });
 
 /** What the tracker's cache answers: every issue open, no pull request and never synced, unless a case says otherwise. */
-function tracker(over: { issues?: Record<number, 'open' | 'closed'>; pulls?: Record<number, number>; synced?: string | null }): void {
+function tracker(over: { issues?: Record<number, 'open' | 'closed'>; pulls?: Record<number, number>; open?: number[]; synced?: string | null }): void {
   const poller = app.get(TrackerPollerService);
   jest.spyOn(poller, 'issue').mockImplementation((_repo, n) => {
     const state = over.issues?.[n];
     return state === undefined ? undefined : ({ number: n, title: `Issue ${n}`, state } as never);
   });
   jest.spyOn(poller, 'openPull').mockImplementation((_repo, n) => over.pulls?.[n] ?? null);
+  jest.spyOn(poller, 'pullOpen').mockImplementation((_repo, n) => over.open?.includes(n) ?? false);
   jest.spyOn(poller, 'syncedAt').mockReturnValue(over.synced == null ? null : Date.parse(over.synced));
 }
 
@@ -580,6 +581,22 @@ describe('GET: what still counts', () => {
     writeProgress(web, RUN, 's', [fileItem('41', 'pr-open', { pr: PR })]);
     tracker({ issues: { 41: 'open' }, synced: '2026-12-27T12:01:00Z' });
     expect(await one()).toMatchObject({ pr: null, counts: true, state: null });
+  });
+
+  it("a recorded pull request that names no issue, the run's own, holds for as long as it is open", async () => {
+    writeProgress(web, RUN, 's', [fileItem('41', 'pr-open', { pr: PR })]);
+    tracker({ issues: { 41: 'open' }, open: [77], synced: '2026-12-27T12:01:00Z' });
+    expect(await one()).toMatchObject({ pr: { number: 77, url: PR }, counts: false, state: 'pr-open' });
+    tracker({ issues: { 41: 'open' }, open: [78], synced: '2026-12-27T12:02:00Z' });
+    expect(await one()).toMatchObject({ pr: null, counts: true, state: null });
+  });
+
+  it('a link into another repository, or beside another state, holds nothing', async () => {
+    tracker({ issues: { 41: 'open' }, open: [77], synced: '2026-12-27T12:01:00Z' });
+    writeProgress(web, RUN, 's', [fileItem('41', 'pr-open', { pr: 'https://github.com/other/repo/pull/77' })]);
+    expect(await one()).toMatchObject({ pr: null, counts: true, state: null });
+    writeProgress(web, RUN, 's', [fileItem('41', 'left', { pr: PR, note: 'x' })]);
+    expect(await one()).toMatchObject({ pr: null, counts: true, state: 'left' });
   });
 
   it('and a pull request that is still open keeps its state', async () => {

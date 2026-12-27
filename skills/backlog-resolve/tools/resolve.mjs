@@ -43,7 +43,7 @@ const CARRY = fileURLToPath(new URL('../../backlog-execute/tools/carry.mjs', imp
 const USAGE = `usage: resolve.mjs start --run <runId> [--reclaim <sessionId>]
        resolve.mjs check --run <runId>
        resolve.mjs ask --run <runId> --questions <n> <id...>
-       resolve.mjs set <id> --run <runId> --state <${STATES.join('|')}> [--note <text>] [--pr <url>] [--loop <k>] [--loops <n>]
+       resolve.mjs set <id> --run <runId> --state <${STATES.join('|')}> [--note <text> | --note-file <file>] [--pr <url>] [--loop <k>] [--loops <n>]
        resolve.mjs finish --run <runId>`;
 
 class ResolveError extends Error {
@@ -125,15 +125,15 @@ function ask(tool, project, args) {
 }
 
 function carried(project, id, target) {
-  const source = ask(CARRY, project, ['source', id]);
+  const source = ask(CARRY, project, ['source', id, '--base', target]);
   // `inspect` answers a parked tree it cannot read with `{ applied: false, verdict: null, why }`. A git that does not answer at all is told in the same words,
   // so that "nothing is there" and "nobody could look" never read alike.
   const unread = (why) => ({ applied: false, verdict: null, why });
-  if (!source.ok) return { branch: null, worktree: null, from: null, diverged: false, carry: unread(source.why) };
-  const { branch, worktree, from, diverged } = source.line;
-  if (from === null) return { branch, worktree, from, diverged, carry: null };
+  if (!source.ok) return { branch: null, worktree: null, from: null, diverged: false, leftOut: false, carry: unread(source.why) };
+  const { branch, worktree, from, diverged, leftOut } = source.line;
+  if (from === null) return { branch, worktree, from, diverged, leftOut, carry: null };
   const inspected = ask(CARRY, project, ['inspect', id, '--from', from, '--base', target]);
-  return { branch, worktree, from, diverged, carry: inspected.line ?? unread(inspected.why) };
+  return { branch, worktree, from, diverged, leftOut, carry: inspected.line ?? unread(inspected.why) };
 }
 
 function factsOf(project, runs, entry, id) {
@@ -146,7 +146,7 @@ function factsOf(project, runs, entry, id) {
     id,
     title: issue?.title ?? item?.title ?? null,
     issue: issue ? (issue.status === 'open' ? 'open' : 'closed') : 'unknown',
-    claim: shown.ok ? claimOf(shown.line.claim, Date.now()) : null,
+    claim: shown.ok ? claimOf(shown.line.claim, issue.holder, Date.now()) : null,
     inReview: issue ? issue.inReview === true : null,
     sourceRun: source.run.runId,
     ...reasonOf(source.run, id),
@@ -231,6 +231,8 @@ const wholeNumber = (name, value) => {
   if (!/^[1-9]\d{0,3}$/.test(value)) throw usage(`--${name} is a whole number from 1`);
   return Number(value);
 };
+// The board shows a note in one row.
+const oneLine = (text) => text.replace(/\s+/g, ' ').trim() || null;
 const READ = {
   run: (value) => {
     if (!isRunId(value)) throw usage(`${JSON.stringify(value)} is not a run id`);
@@ -242,8 +244,14 @@ const READ = {
     if (!STATES.includes(value)) throw usage(`${value} is not a state`);
     return value;
   },
-  // The board shows a note in one row.
-  note: (value) => value.replace(/\s+/g, ' ').trim() || null,
+  note: oneLine,
+  'note-file': (value) => {
+    try {
+      return oneLine(fs.readFileSync(value, 'utf8'));
+    } catch (e) {
+      throw usage(`--note-file cannot be read: ${e.message}`);
+    }
+  },
   pr: (value) => {
     if (!PULL_REQUEST.test(value)) throw usage(`${value} is not a pull request on github.com`);
     return value;
@@ -256,7 +264,7 @@ const COMMANDS = {
   start: { run: start, needs: ['run'], takes: ['reclaim'], ids: [0, 0] },
   check: { run: check, needs: ['run'], takes: [], ids: [0, 0] },
   ask: { run: askAbout, needs: ['run', 'questions'], takes: [], ids: [1, Infinity] },
-  set: { run: set, needs: ['run', 'state'], takes: ['note', 'pr', 'loop', 'loops'], ids: [1, 1] },
+  set: { run: set, needs: ['run', 'state'], takes: ['note', 'note-file', 'pr', 'loop', 'loops'], ids: [1, 1] },
   finish: { run: finish, needs: ['run'], takes: [], ids: [0, 0] }
 };
 
@@ -278,7 +286,11 @@ function parse([name, ...rest]) {
   for (const flag of command.needs) if (!Object.hasOwn(args, flag)) throw usage(`--${flag} is missing`);
   const [least, most] = command.ids;
   if (args.ids.length < least || args.ids.length > most) throw usage(`${name} takes ${most === 0 ? 'no item id' : least === most ? 'one item id' : 'at least one item id'}`);
-  if (args.state === 'left' && !args.note) throw usage('--state left needs --note <text>: an item that stays parked always says why');
+  if (Object.hasOwn(args, 'note-file')) {
+    if (Object.hasOwn(args, 'note')) throw usage('--note and --note-file are one thing said twice');
+    args.note = args['note-file'];
+  }
+  if (args.state === 'left' && !args.note) throw usage('--state left needs a note: an item that stays parked always says why');
   return { command, args };
 }
 

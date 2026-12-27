@@ -61,11 +61,16 @@ test('the check table has the seventeen rows, in order, each with its fact, its 
 test('which row an item is in is decided in one order', () => {
   holds(SKILL, [
     ['rows 1, 2, 4, 7, 8 and 9 settle it', 'a settled item is recorded before anything is asked about it'],
+    ['With `leftOut: true`, rows 7, 8 and 9 never do', 'they speak for execute/<id> alone, and the newer work is somewhere else'],
+    ['Row 17 for `leftOut` comes before every other row that asks', 'whether to go on without the newer work is the first question'],
     ['Rows 15, 16 and 17 come before rows 3, 13 and 14', 'no number of loops helps work that cannot be brought over'],
     ['Rows 5, 6, 10, 11 and 12 ask nothing', 'a row that only says how an item goes on never hides one that asks'],
     ['a risky refused call is always asked about', 'the call question is asked beside any other'],
     ['`from` is `execute/<id>`', 'a redo needs a free branch'],
     ['no question', 'an item with no free branch to redo on is left, not asked about'],
+    ['rev-list --left-right --count <target>...origin/<target>', 'a local target is wrong for a redo in both directions'],
+    ['would put them in this item\'s pull request', 'what a target ahead of origin costs'],
+    ['is `left` with the command: `git push origin <target>` for commits only the local one has, else `git pull`', 'each direction has its own way out'],
     ['merge-file -p --object-id --diff3', 'the conflicting hunks are read from git, never by merging in a tree'],
     ['skills/pr-resolve/references/classify.md', "what is mechanical is pr-resolve's rule, not a second one"],
     ['its issue could not be read', 'an item nobody could read is left, not guessed about']
@@ -91,6 +96,18 @@ test('the questions are one round, before any work', () => {
     ['Any answer that is not a pick', 'a timeout, a skip, a call that was never held and a closed stream are all the same'],
     ['no `AskUserQuestion` tool', 'without the tool every asking item is left'],
     ['An unanswered clean-up question removes nothing', 'nothing is deleted without a yes']
+  ]);
+});
+
+test('a row that speaks for finished work is told by everything that would contradict it', () => {
+  const told = (number) => SKILL.split('\n').find((line) => line.startsWith(`| ${number} |`)).split('|')[3];
+  // Edits on top of commits the run's pull request holds are in no pull request at all.
+  assert.match(told(8), /no `carry\.dirty`/);
+  assert.match(told(17), /`leftOut: true`/);
+  assert.match(told(17), /`carry\.dirty` beyond/);
+  holds(SKILL, [
+    ['`leftOut`: leave it, the note naming both branches; go on from `execute/<id>` without the newer work', 'the offers for work an earlier press never saw'],
+    ['go on with the edits, as `--continue-from`', 'the offers for edits on top of commits in an open pull request']
   ]);
 });
 
@@ -167,9 +184,18 @@ test('the lock is released on every way out', () => {
 /** Every shell line of a text that runs `tool`. */
 const callsOf = (text, tool) => text.split('\n').filter((line) => line.includes(`/${tool}"`));
 
+test('words this skill did not choose never ride on a shell line', () => {
+  holds(SKILL, [
+    ['--note-file', 'the note comes from a file'],
+    ['A note in words this file does not spell out goes through a file', 'an apostrophe breaks the line, and a `$(…)` runs'],
+    ['Leave `--loops` out when that is `0`', 'the tool takes no 0, and the item has no loop to show']
+  ]);
+  assert.doesNotMatch(SKILL, /--note '<why>'/);
+});
+
 test('every call of the tool is one it accepts', () => {
   const accepted = new Map(
-    [...USAGE.matchAll(/resolve\.mjs (\w+) (.*)/g)].map(([, name, rest]) => [name, [...rest.matchAll(/--[a-z]+/g)].map(([flag]) => flag)])
+    [...USAGE.matchAll(/resolve\.mjs (\w+) (.*)/g)].map(([, name, rest]) => [name, [...rest.matchAll(/--[a-z]+(?:-[a-z]+)*/g)].map(([flag]) => flag)])
   );
   assert.deepEqual([...accepted.keys()], ['start', 'check', 'ask', 'set', 'finish']);
   const states = /--state <([^>]+)>/.exec(USAGE)[1].split('|');
@@ -177,7 +203,7 @@ test('every call of the tool is one it accepts', () => {
   for (const line of [...callsOf(SKILL, 'resolve.mjs'), ...callsOf(BRIEF, 'resolve.mjs')]) {
     const [, name, rest] = /\/resolve\.mjs" (\w+)(.*)/.exec(line);
     called.add(name);
-    for (const [flag] of rest.matchAll(/--[a-z]+/g)) assert.ok(accepted.get(name)?.includes(flag), `${name} takes no ${flag}: ${line}`);
+    for (const [flag] of rest.matchAll(/--[a-z]+(?:-[a-z]+)*/g)) assert.ok(accepted.get(name)?.includes(flag), `${name} takes no ${flag}: ${line}`);
     for (const [, state] of rest.matchAll(/--state ([a-z-]+)/g)) assert.ok(states.includes(state), `no state ${state}: ${line}`);
   }
   assert.deepEqual([...called].sort(), ['ask', 'check', 'finish', 'set', 'start']);
