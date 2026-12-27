@@ -651,13 +651,11 @@ is the single environment-half gate both hosts call, hoisted out of `BoardView`'
 `watchdogStoodDown` already records.
 
 **Resume for a CRASHED run is behind `watchdogStoodDown`, wherever it is drawn,** because the watchdog may be about to spawn one itself. A paused run was never
-a watchdog subject, so `RunControls` renders nothing for a crashed run and the paused control carries no watchdog clause and no watchdog condition on its
-button. Do not "align" the two.
+a watchdog subject. So `RunControls` draws Resume for a crashed run only once `watchdogStoodDown(run.watchdog)` is true, with Stop beside it either way, and
+the paused control carries no watchdog clause and no watchdog condition on its button. Do not "align" the two.
 
 It lived on `RunStrip`'s crashed strip until task-37, which deleted the strip; the redesign's §8.4.1 moves it to the Runs detail sheet's head, alongside the
-paused Resume that is already there, so neither state has two Resumes to keep in agreement. Between task-37's merge and task 3's there is **no crashed-run
-Resume on the client at all** — a lost affordance (resume by hand from a terminal) and not a lost guarantee, because the hazard the gate exists for is a SECOND
-spawn and a client offering none cannot cause one.
+paused Resume that is already there, so neither state has two Resumes to keep in agreement.
 
 **`noteResume` keeps the poll alive for three minutes, and closes one gap without closing another.** `RESUME_POLL_GRACE_MS`
 (`client/src/hooks/useOrchestratorRuns.ts`) exists because a paused run is neither fresh nor running, so nothing else would poll it after a Resume click — and a
@@ -812,7 +810,7 @@ of those two: `off` and `exhausted` both mean "not right now, and a person may h
 and reporting the weaker reason would invite exactly the click it is there to prevent. `'stopped'` is an eighth `WatchdogEventKind`, logged once per condition
 behind `entry.stoppedLogged` — the ring buffer cannot answer "did I already say this". `AgentsService.resume()` refuses a stopped run with an **uncoded** 409
 for the same reason the resume lock's does not carry `RUN_IN_PROGRESS_CODE`: that code is treated as a silent success by both callers, and this one needs a
-person to cancel the stop.
+person to read that the run is over. A stop cannot be cancelled (bug-53, above), so what is left to them is to let it end and start a new run.
 
 **What was rejected, and why.** A sixth `RunStatus` (`stopped`): `aborted` already means "a person ended this run", and a second spelling would reach every
 exhaustiveness site for no fact anyone could act on differently — the same reasoning that keeps `crashed` from being one. The server writing `run.json`:
@@ -1240,7 +1238,7 @@ the item, its comments, the repo's rules, `docs/` and the code for an answer alr
 `skills/backlog-orchestrate/references/questions.md`; a dispatched `backlog-execute` session carries the same five reasons in its marker rules, in either
 mode, because it never escalates. `park` is unchanged: it never answers, and still records every question verbatim. **The order of the `assumptions` array is
 the overrule ranking** — likeliest-to-be-overruled first, each answer one line naming the choice, the alternative it beat and why — and the schema did not
-change: `RunQueueItem.assumptions` stays `{ question, answer }[]` and the run drawer already renders it in order. Why: `decide` without a rule parked on
+change: `RunQueueItem.assumptions` stays `{ question, answer }[]` and the Runs page's detail sheet (`RunDetail.tsx`) renders it in order. Why: `decide` without a rule parked on
 trivia and answered questions it should never have answered alone, and the assumptions it recorded arrived unranked, so a reviewer could not tell which one to
 check first (#623, #626).
 
@@ -1499,14 +1497,16 @@ be turned away by the directory check that runs before it.
 
 A plugin install is a copy, not a link: Claude Code loads `~/.claude/plugins/cache/backlog-manager-marketplace/backlog-manager/<version>/`, never the working
 tree. The drift is silent — `started` shipped in `fcd3d16` and the installed plugin sat on the first commit for weeks. The marketplace source is the private
-repo `futin/backlog-manager` over SSH, sparse-checked-out to `.claude-plugin skills`, which is why an install is ~400KB instead of the ~215MB a `directory`
+repo `futin/backlog-manager` over SSH, sparse-checked-out to the published paths — `PUBLISHED_PATHS` in `scripts/sync-plugin.mjs`, explained in
+[the section on `agents/` and the publish surface](#agents-is-part-of-the-plugins-publish-surface) — which is why an install is ~400KB instead of the ~215MB
+a `directory`
 source copied (`node_modules` and `dist` included — the CLI honours no ignore file; checked against 2.1.246, and it rejects a `file://` source, so a local-only
 git source is not on the table). Git is therefore the publishing boundary: the installer sees pushed commits and nothing else, so `plugin:sync` refuses a dirty
-`skills/`, an unpushed HEAD, or a HEAD behind `origin/main` rather than installing stale code and reporting success. It never commits or pushes for you. It also
+published path, an unpushed HEAD, or a HEAD behind `origin/main` rather than installing stale code and reporting success. It never commits or pushes for you. It also
 uninstalls and reinstalls rather than calling `claude plugin update`: that command compares the version in `plugin.json` and stops at "already at the latest
 version" however far the commit behind it has moved, and the cache directory is keyed by version, so the alternative would be a patch bump — another commit,
 another push — on every skills edit. A reinstall from a sparse source is cheap enough that the bump buys nothing. It no-ops when the installed copy already
-matches HEAD, verifies the landed `skills/` by hash, and prunes older version copies — skipping any marked `.in_use`, which a running session still has open.
+matches HEAD, verifies every landed published path by hash, and prunes older version copies — skipping any marked `.in_use`, which a running session still has open.
 New skills load on the next Claude Code restart, not in the session that ran the sync.
 
 ## A new orchestrate rule enters `SKILL.md` as one statement; its story and its rare branches go to `references/`
@@ -1596,9 +1596,10 @@ like stay in the suites that read them, and an `invariants.md` edit now runs `or
 orchestrate case goes into the file for its topic; a file that grows past ~60 s on an idle run is split again rather than grown.
 
 Cases that pin a skill's PROSE — `backlog-groom`'s stamp order and its closing `Groomed on disk only` line, `backlog-execute`'s pre-review checks and the
-`agents/backlog-reviewer.md` half that reads them — have no suite of their own to sit in: those two skills ship a `SKILL.md` and no `tools/`, and `agents/` is
-not under `skills/` at all, so nothing they own is within the node runner's reach. They live in `skills/backlog/tools/backlog.test.mjs`, which is within it,
-rather than in a `tools/` directory invented to hold a test for a skill that has no tool. The `Groomed on disk only` cases go one step further and assert
+`agents/backlog-reviewer.md` half that reads them — have no suite of their own to sit in: `backlog-groom` has no `tools/`, the suites in
+`backlog-execute/tools/` cover `low-risk.mjs` alone, and `agents/` is not under `skills/` at all, so no suite of theirs reads the prose. They live in
+`skills/backlog/tools/backlog.test.mjs`, which the node runner does reach,
+rather than in a `tools/` directory invented to hold a test for prose no tool reads. The `Groomed on disk only` cases go one step further and assert
 `skills/backlog-orchestrate/SKILL.md`'s half of the seam in that same suite although orchestrate has `orchestrate*.test.mjs` of its own, because the rule is
 two skills agreeing on one sentence, and a suite that reads only one half is green while the halves drift apart; the reviewer/execute pair is the same shape.
 Reading another skill's file as text is not importing it — no module edge is created — so the "one skill's `tools/` may never import another's" rule (the
@@ -2033,8 +2034,8 @@ answers `200`. A healthy dashboard plus an unreachable one is the signature of t
 
 Its `POST /api/spawn` takes a `dirName` resolved against projects active inside its `LOOKBACK_HOURS` (24 by default), so a quiet repo has no key to send.
 Accepted, not worked around: the alternative is teaching that app to take an absolute path, which widens the widest write surface it has. This is one of the
-five blocks that leave a control on screen (the other four are a local skill session's `started:` stamp, an open PR, an outsider's issue no groom has pinned and a live run's claim — see the
-`dispatchGate` section below): the button's own `title` and its visually-hidden `aria-describedby` span carry the per-item reason (it names the path, and
+per-item blocks that leave a control on screen (see the `dispatchGate` section below): the button's own `title` and its visually-hidden `aria-describedby` span
+carry the per-item reason (it names the path, and
 nothing else in the UI does), while Settings lists the host-level setup — including the two fixes for this one, a session in that repo or a higher
 `LOOKBACK_HOURS`. That reason states the missing path as fact and the lookback only as a likelihood ("the dashboard does not list X — most likely no Claude
 session there…"), because every reader of the string is one step removed from the dashboard's own answer: the server holds a project map for up to
@@ -2131,7 +2132,7 @@ second session against an item held in another worktree on `backlog/<id>`.
 The in-progress block was bug-12, the same shape one rung down and with the data in the opposite place: the card rendered its amber in-progress bar and an
 enabled dispatch button side by side, one telling the reader a session held this item and the other offering to start a second one against it.
 
-**One of the four lets the click through anyway, and only one: a project-visibility block re-asks the status instead of swallowing the click** (bug-13).
+**One of them lets the click through anyway, and only one: a project-visibility block re-asks the status instead of swallowing the click** (bug-13).
 While its reads succeed, `useAgents` refetches on mount and window focus alone, deliberately — what changes the answer happens outside the tab and you come back
 to the tab afterwards — and that reasoning simply has no purchase on a window that never loses focus (a board on a second monitor, or the only window in use).
 The staleness that follows was argued to be bounded: `PROJECT_TTL_MS`'s own comment said a minute of it "costs a disabled button that would have worked, which
@@ -2503,11 +2504,9 @@ itself ever changing, which is exactly why this section's own heading used to na
 (`resume`) landed, then again when a fourth and fifth did: `test/agents/agents-origin-guard.test.ts`'s own parametrized route list — `plan`, `dispatch`, `orchestrate`,
 `resume`, `watchdog/config` — is where the actual set lives now, not a number carried in this prose.
 
-That list has since outgrown those five, which is the point of keeping it there: `pause` and `stop`, the item writes, Jira's `dispatch-jira` (the second
-session-starting POST) and its `jira-stop`, and the four `/api/dashboards` settings POSTs, guarded because they change which machine a launch may be sent to
-and so are as guarded as the launch itself. The POSTs that list does not carry — Jira's settings and issue writes, the two `/api/ticks` writes and
-`POST /api/trackers/sync`, and also the Jira mention writes, GitLab's `sweep` and `sync` and `POST /api/settings/headless` — carry the same
-`SameOriginPostGuard` and are pinned in their own route suites.
+That list has since outgrown those five, which is the point of keeping it there. The rule is wider than the list: every POST carries `SameOriginPostGuard`,
+the dashboards' settings included, because they change which machine a launch may be sent to and so are as guarded as the launch itself. A POST missing from
+that suite's `GUARDED` list is pinned in its own route suite instead, so a new one goes into one or the other.
 
 That reach is why the guard sits at the server root beside `security.ts` and `allowed-hosts.ts` rather than inside `agents/`: every module with a POST uses
 it, none lists it in `providers:` (Nest registers a `@UseGuards` class as an injectable of the controller's own module), and
@@ -3019,8 +3018,9 @@ every other JSON file it reads belongs to a skill's own CLI — `registry.json` 
 anything to say about how eagerly _this server_ watches for a crashed run, so there was no existing single-writer file for the setting to join. Env vars alone
 would have worked too, at the cost of editing `.env` and restarting the container for every change; the user asked for Settings, which needs a store a
 server-side write can actually reach. That store was `settings/watchdog.json` and is now the `watchdog` document of the `settings` collection in MongoDB, where
-the same reasoning picks the database: the server's own settings (the watchdog, the tracker and GitLab sync intervals, the time zone, the dashboards and the Jira
-settings, below) are state THIS server owns, and one database with compare-and-set writes replaces a handful of files each with its own atomic-write and
+the same reasoning picks the database: the server's own settings (the watchdog, the tracker and GitLab sync intervals, the time zone, the `table-columns`
+widths, the dashboards and the Jira settings, below) are state THIS server owns, and one database with compare-and-set writes replaces a handful of files each
+with its own atomic-write and
 unreadable-file rule. The files are the first-boot import's source only (`MigrationService` renames each `<name>.migrated-<ISO>` after importing it).
 
 `docker-compose.yml` still mounts `~/.backlog-manager` read-only for everything else and keeps one nested mount, `~/.backlog-manager/settings`, read-write: it is
@@ -3057,7 +3057,7 @@ the one zone every device draws the board in. It joined the server's own setting
 server-side write must reach — and follows its posture: read fresh, never cached, every failure reading as the default (`null`, each browser's own zone), one
 writer (`POST /api/settings/timezone`). It departs from the other settings on one point: a `timezone.json` that does not parse is recorded `bad` at import
 (imported as nothing, never retried) rather than refused, because it holds one value and the write replaces that value whole — there is nothing a write could lose,
-and the person picking a zone is the repair. No skill reads it.
+and the person picking a zone is the repair. A `table-columns.json` that does not parse is treated the same way. No skill reads it.
 
 `settings/review.json` (#507, `server/src/settings/review-config.util.ts`) holds which model and effort review a branch's diff, and stays a FILE because a skill reads it.
 It follows the time zone's posture point for point — read fresh, never cached, every failure reading as the defaults (`DEFAULT_REVIEW_CONFIG`, flagged `fileError` when the file exists but is
@@ -3535,7 +3535,9 @@ an integer, and `process.exitCode = undefined` and `process.exit(undefined)` bot
 
 What `process.exit()` bought was a forced teardown even if something _were_ holding the event loop open. Measured against both files as they stand:
 
-- **`backlog.mjs` holds nothing open.** Every read is synchronous `fs`. No timer, no child process, no server, no stdin read.
+- **`backlog.mjs` holds nothing open.** File reads are synchronous `fs`, and its git children are `spawnSync`, reaped before the call returns. Every `fetch`
+  is awaited with `connection: close`, its deadline is `AbortSignal.timeout`, whose timer Node unrefs, and the import's pacing `setTimeout` is awaited too. No
+  server, no stdin read. The comment above the tool's entry guard makes the same argument.
 - **`orchestrate.mjs` holds nothing open either, despite looking like it might** — this was ref-3's one genuinely open question. Every child process is
   `spawnSync`, reaped before the call returns, and `watch`'s polling sleep is `sleepSync`: an `Atomics.wait` on a throwaway `SharedArrayBuffer`, which _blocks
   the thread_ rather than scheduling a timer. There is no `setTimeout`, no `setInterval`, no `async`/`await`, no server and no stdin read in the file, so
@@ -3560,9 +3562,10 @@ Three cases, because each covers something the others cannot:
   `backlog.test.mjs`'s `board --json` over 250 seeded items, and `orchestrate-usage.test.mjs`'s `status --json` over a 250-item committed queue. Both assert the
   measured byte count, not just that the JSON parses — a fixture that lands under the buffer is vacuous, and a test that redirected to a file could not fail on
   this bug at all. Both were observed red at exactly 65,536 bytes before the fix.
-- A source guard in `backlog.test.mjs` reading all three tools as text (`backlog.mjs`, `orchestrate.mjs`, `retro.mjs`), asserting each sets
-  `process.exitCode = main(` and that no non-comment line calls `process.exit(`. It lives beside the other cross-skill cases in that suite, for the same reason
-  they do: the rule spans three skills and a suite reading one half cannot catch the halves drifting. It is also the only one of the three that covers a CLI or
+- A source guard in `backlog.test.mjs` reading every file in its `CLI_SOURCES` as text, asserting each has one of the entry shapes `ENTRY_SHAPES` gives that
+  file and that no non-comment line calls `process.exit(`. It lives beside the other cross-skill cases in that suite, for the same reason
+  they do: the rule spans every skill with a CLI and a suite reading one of them cannot catch the others drifting. It is also the only one
+  of the three that covers a CLI or
   an entry point nobody has written yet. Comment lines are stripped before matching because `retro.mjs`'s own note quotes the literal `process.exit()` twice
   while being the correct file.
 
@@ -3600,12 +3603,12 @@ not rediscovered** — since built, as task-35, against exactly these anchors; s
 "read `invariants.md` §A, §B, §C" — they consume this document's anchor shape, so a split after they exist rewrites every one of them on top of every `Why:`
 pointer in `CLAUDE.md` (a set that grows with each rule — it was 45 when this was decided and 47 by bug-33, which is exactly why the argument is stated as
 "every one of them" rather than as a number). This decision therefore had to be made first, and it is now made: **idea-11 may be built against the current
-anchors.** It has been: the four pointer files under `.claude/rules/` cite 34 of them. If a split is ever reopened it has to land _before_ those pointers, not
-after — which now means rewriting those four files as well as every `Why:` line in CLAUDE.md.
+anchors.** It has been, and since 2026-09-22 the files under `.claude/rules/` hold the mechanism themselves and still cite this file by anchor. So a split,
+if it is ever reopened, has to rewrite those files as well as every `Why:` line in CLAUDE.md.
 
 **What would reopen it**, stated concretely rather than as "if it gets too big": something other than a human or an anchor-following agent starts reading this
 file end to end on a routine path — a rules loader, a retrieval step, a skill that `cat`s it (the `.claude/rules/` pointers are not that: they carry anchors,
-and the loader injects the 12-to-16-line pointer file, never this one) — at which point the 170 KB stops being inert and the per-section split earns its
+and the loader injects the rule file, never this one) — at which point this file's size stops being inert and the per-section split earns its
 rewrite. Absent that, growth alone does not.
 
 ## Path-scoped `.claude/rules` reach a headless run in a linked worktree (task-35)
@@ -3869,7 +3872,7 @@ The Jira section's five pages are switched by the rail's tree, or a link threade
 
 ### The tree rule is Runs' and Settings', applied a third time
 
-Board, Sessions, Mentions and Setup are four pages under one rail entry — five with the ticket page, whose row the tree draws only while a key is held — which is the shape Runs (History, Watchdog, Ticks, Settings) and Settings (General, Dashboards) already have, and the rule those
+Board, Sessions, Mentions and Setup are four pages under one rail entry — the ticket page never has a row, for the reason below — which is the shape Runs (History, Watchdog, Ticks, Settings) and Settings (General, Dashboards) already have, and the rule those
 two settled is that the tree is the switch at every width: the rail's trees stand open below 700 px, so a segmented control on the page would be a second
 wording of the same choice, free to drift from the tree's and reached in the same number of taps. Task-38 deleted Runs' in-page pair for that reason and task-42
 never gave Settings one; a Jira page switch would have been the first thing a later reader removed, so it was never drawn.
@@ -4063,7 +4066,8 @@ slower one once its interval has elapsed since its last sync, stamped on failure
 ## The state store is MongoDB and the server boots without it
 
 The server's own state that used to be a handful of JSON files under `~/.backlog-manager/settings/` — the Jira settings and link store, the Jira mention
-dismissals, drafts and marks, the dashboards list, the time zone, the tracker and GitLab sync intervals and the watchdog's knobs — lives in MongoDB. What stays a
+dismissals, drafts and marks, the dashboards list, the time zone, the `table-columns` widths, the tracker and GitLab sync intervals and the watchdog's
+knobs — lives in MongoDB. What stays a
 file is what a skill reads or writes: `registry.json` and each project's `backlog/`, `run.json`, `review.json`, `tick.json`, `headless.json` and
 `orchestrator-control/`. No skill, `jira.mjs`, `tick.mjs`, `review.mjs` or `orchestrate.mjs` ever talks to Mongo, so a skill that needs one of these values asks the
 server's route, as `jira.mjs` always has. The reason for the move is not scale: each file had its own atomic-write rule, its own "unreadable file" rule and its own
@@ -4093,7 +4097,8 @@ payload's `saveError`. The mention reply's `uncertain` mark is written BEFORE th
 **An import is once, and a bad file is a per-store decision.** `MigrationService` imports each store's file on first boot, records it in `migrations`, and renames the
 file `<name>.migrated-<ISO>` (the upserts and the `migrations` row are one transaction, so a crash leaves nothing or both; a crash after the commit leaves the file un-renamed and unread). Until a store is imported it refuses,
 so nothing reads an empty link store at boot and no write lands before the import could overwrite it. A file that does not parse is `empty` for the machine-written
-history (links, mentions, time zone: recorded `bad`, never retried, so a file fixed later can never import over newer Mongo data) and `refuse` for the hand-authored
+history and the two display settings (links, mentions, time zone, `table-columns`: recorded `bad`, never retried, so a file fixed later can
+never import over newer Mongo data) and `refuse` for the hand-authored
 settings (the Jira settings, dashboards, tracker sync, GitLab sync, watchdog: nothing recorded, retried at every boot, writes 503). A missing file with a
 `.migrated-*` sibling means the volume was lost: the newest sibling is imported, never a silent empty start — unless the store already holds documents written
 since the loss, which are newer than any copy and are kept (#757). A volume lost while the server runs is repaired by the next connected pass, not left for a

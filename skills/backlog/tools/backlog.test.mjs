@@ -3045,8 +3045,8 @@ test('backlog-groom still gates the stamp on confirmation, and the gate still pr
 //
 // In THIS file rather than beside the skill it covers, like those cases and for
 // the same reason: `test:skills`'s glob is `skills/*/tools/*.test.mjs`, and
-// `backlog-execute` has no `tools/` directory to put a suite in — it publishes
-// prose only. `agents/backlog-reviewer.md` is further still from any tool, and
+// the suites in `backlog-execute/tools/` cover `low-risk.mjs` alone — none of
+// them reads the skill's prose. `agents/backlog-reviewer.md` is further still from any tool, and
 // is read here because the contract is between the two files, so one suite
 // asserting both halves is the only shape that can catch them drifting apart.
 // A file read, never an import: the "one skill's tools/ may never import
@@ -3643,8 +3643,8 @@ test('backlog-execute reads the tracker refusal the same two ways backlog-groom 
 //
 // `pr` mode is the first time `backlog-execute` runs `git add -A` and pushes, and both are safe only because of the tree they run in: one that holds this
 // item's work and nothing else. The reference that says which tree that is, and what a refusal before any work may delete, is prose a session follows
-// literally — so the two rules whose loss would be silent are pinned here, beside the other execute prose cases and for their reason (`backlog-execute` has
-// no `tools/` of its own). Read, never imported.
+// literally — so the two rules whose loss would be silent are pinned here, beside the other execute prose cases and for their reason (no suite in
+// `backlog-execute/tools/` reads the skill's prose). Read, never imported.
 //
 // (a) Reuse. A rule that dropped "named branch" would let a detached `HEAD` through, with no branch to push; one that dropped the `<base>` refusal would
 // let `git add -A` + commit land on the base itself — the one branch this mode never writes, and the case the orchestrator's `_base-<base>` tree presents.
