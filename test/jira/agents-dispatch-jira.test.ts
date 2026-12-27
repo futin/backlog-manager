@@ -807,7 +807,7 @@ describe('Open in: the surface', () => {
  * suite seeds it by replacing `findMr` / `reposFor` on the app's own `GitlabPollerService` — no GitLab is dialled, and what dispatch sees is what the board drew.
  *
  * Every field distinct: two sub-tasks (PAY-2, PAY-3) of one story (PAY-1), whose MR !42 in `grp/pay` is on `pay-1-export`; two mapped repos, MAIN (the one
- * review candidate, a real directory so `mainCheckoutOf` can map a linked worktree of it) and CLONE (mapped to PAY, origin elsewhere, so never a candidate).
+ * review candidate, a real directory so `sessionFolders` can map a linked worktree of it) and CLONE (mapped to PAY, origin elsewhere, so never a candidate).
  */
 describe('review', () => {
   const PROJECT = 'grp/pay';
@@ -1072,7 +1072,7 @@ describe('review', () => {
       await post(body()).expect(200);
     });
 
-    it("409 for an ACTIVE row on the branch in a linked worktree of the candidate (mainCheckoutOf maps it), working or question", async () => {
+    it("409 for an ACTIVE row on the branch in a linked worktree of the candidate (sessionFolders lists it), working or question", async () => {
       live.setRows([row({ id: 'row-q', status: 'question', gitBranch: SOURCE, projectPath: WORKTREE })], Date.now());
       expect((await post(body()).expect(409)).body).toEqual(busy);
       live.setRows([row({ id: 'row-w', status: 'working', gitBranch: SOURCE, projectPath: MAIN })], Date.now());
@@ -1105,6 +1105,24 @@ describe('review', () => {
       sent = stubDashboard({ projectPaths: [WORKTREE, CLONE] });
       live.setRows([row({ id: 'row-w', status: 'working', gitBranch: SOURCE, projectPath: wtClient })], Date.now());
       expect((await post(body({ repo: WORKTREE })).expect(409)).body).toEqual(busy);
+      untouched();
+    });
+
+    it('409 for a session in a worktree of a candidate whose git dir is not its own `.git`: a submodule checkout', async () => {
+      const LIB = join(MAIN, 'lib');
+      const gitDir = join(MAIN, '.git', 'modules', 'lib');
+      const libTree = join(LIB, '.worktrees', SOURCE);
+      mkdirSync(join(gitDir, 'worktrees', SOURCE), { recursive: true });
+      writeFileSync(join(gitDir, 'config'), '');
+      mkdirSync(libTree, { recursive: true });
+      writeFileSync(join(LIB, '.git'), 'gitdir: ../.git/modules/lib\n');
+      writeFileSync(join(libTree, '.git'), `gitdir: ${join(gitDir, 'worktrees', SOURCE)}\n`);
+      writeConfig({ repos: { PAY: [LIB, CLONE] } });
+      await readyStore(app, 'jira', jiraRaw);
+      candidates = [LIB];
+      sent = stubDashboard({ projectPaths: [LIB, CLONE] });
+      live.addLink(manual('PAY-3', libTree, SOURCE));
+      expect((await post(body({ repo: LIB })).expect(409)).body).toEqual(busy);
       untouched();
     });
 

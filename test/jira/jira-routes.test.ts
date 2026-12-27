@@ -1147,8 +1147,8 @@ describe('configured — GET /api/jira/sessions', () => {
   });
 
   // #936: the client's review gate compares repos, and only this side can read the `.git` file that says whose worktree a folder is.
-  it('serves each live link’s `checkout`: its folder folded to the main checkout, the row’s where one places it, and null once ended', async () => {
-    const base = mkdtempSync(join(tmpdir(), 'bm-sessions-checkout-'));
+  it('serves each live link’s `folders`, for the folder it was linked with and for its row’s, and null once ended', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'bm-sessions-folders-'));
     try {
       const main = join(base, 'pay');
       mkdirSync(join(main, '.git'), { recursive: true });
@@ -1178,16 +1178,20 @@ describe('configured — GET /api/jira/sessions', () => {
       );
 
       const body = (await get('/sessions').expect(200)).body;
-      const checkouts = Object.fromEntries(body.links.map((l: { sessionId: string; checkout: string | null }) => [l.sessionId, l.checkout]));
-      // `/work/pay` is on no disk here: the folder as given is still comparable.
-      expect(checkouts).toEqual({
-        'live-1': '/work/pay',
+      const folders = Object.fromEntries(
+        body.links.map((l: { sessionId: string; folders: { repo: string[]; row: string[] } | null }) => [l.sessionId, l.folders])
+      );
+      const trees = join(main, '.worktrees');
+      // `/work` is on no disk here: with no `.git` to say where the checkout ends, every folder above counts.
+      const other = ['/work/other', '/work', '/'];
+      expect(folders).toMatchObject({
+        'live-1': { repo: ['/work/pay', '/work', '/'] },
         'gone-1': null,
-        unlocated: main,
-        located: main,
+        unlocated: { repo: [inside, trees, main], row: [] },
+        located: { repo: other, row: [beside, main] },
         over: null,
-        'sub-unlocated': main,
-        'sub-located': main
+        'sub-unlocated': { repo: [client, main], row: [] },
+        'sub-located': { repo: other, row: [join(inside, 'client'), inside, trees, main] }
       });
     } finally {
       rmSync(base, { recursive: true, force: true });

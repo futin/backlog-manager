@@ -29,16 +29,13 @@ import { Glyph } from '../ui/Glyphs';
  */
 
 /**
- * Whether a session sits in one of the candidates. `checkout` is the server's answer (`JiraSessionsPayload`): the path folded to its main checkout, from a
- * subfolder or from a linked worktree wherever it sits, which the browser cannot work out. Beside it the path as given, for a project that maps a checkout
- * which is itself a linked worktree. A session in a SUBFOLDER of such a mapped worktree is the one place this misses and dispatch's `branchBusy` does not:
- * the button is offered there and the click answers 409. Only a payload without the field, from an older server, falls back to the path prefix, which finds
- * the `.worktrees/` trees a Jira worktree is laid out in and no other.
+ * Whether a session sits in one of the candidates. `folders` is the server's answer (`JiraSessionsPayload`): every folder the session's path counts for, from
+ * the same function dispatch's `branchBusy` tests, because telling a worktree's repo takes a `.git` file the browser cannot read. Only a payload without the
+ * field, from an older server, falls back to the path prefix, which finds the `.worktrees/` trees a Jira worktree is laid out in and no other.
  */
-function inCandidate(path: string | undefined, checkout: string | null | undefined, repos: readonly string[]): boolean {
-  if (path === undefined) return false;
-  if (checkout === undefined) return repos.some((r) => path === r || path.startsWith(`${r}/`));
-  return repos.includes(path) || (checkout !== null && repos.includes(checkout));
+function inCandidate(folders: readonly string[] | undefined, path: string | undefined, repos: readonly string[]): boolean {
+  if (folders !== undefined) return folders.some((f) => repos.includes(f));
+  return path !== undefined && repos.some((r) => path === r || path.startsWith(`${r}/`));
 }
 
 /**
@@ -80,17 +77,16 @@ export function reviewGate(
     const onKeyRun = l.key === issue.key && l.how === 'run';
     if (located) {
       if (onKeyRun && l.action === 'review') return ticket(l.name);
-      if (row.gitBranch === mr.sourceBranch && inCandidate(row.projectPath, l.checkout, repos))
+      if (row.gitBranch === mr.sourceBranch && inCandidate(l.folders?.row, row.projectPath, repos))
         branch ??= { name: l.name, where: mr.sourceBranch, kind: 'branch' };
     } else if (onKeyRun) return ticket(l.name);
     else if (
-      (l.branch === mr.sourceBranch && (l.checkout === undefined ? repos.includes(l.repo) : inCandidate(l.repo, l.checkout, repos))) ||
-      // An unlocated link's ACTIVE row on the branch still blocks (unknown location blocks), as the server's `branchBusy` does for it. `checkout` is the
-      // link's own folder here, not the row's, so the row's path is judged by its prefix.
+      (l.branch === mr.sourceBranch && (l.folders ? inCandidate(l.folders.repo, l.repo, repos) : repos.includes(l.repo))) ||
+      // An unlocated link's ACTIVE row on the branch still blocks (unknown location blocks), as the server's `branchBusy` does for it.
       (row !== null &&
         (row.status === 'working' || row.status === 'question') &&
         row.gitBranch === mr.sourceBranch &&
-        inCandidate(row.projectPath, undefined, repos))
+        inCandidate(l.folders?.row, row.projectPath, repos))
     )
       branch ??= { name: l.name, where: mr.sourceBranch, kind: 'branch' };
   }

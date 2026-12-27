@@ -1510,13 +1510,13 @@ export interface JiraLink {
  * unlink with nobody told: 2026-11-04, a path in the compose stack's read-only mount. Optional in the type only so older fixtures stay valid; the route always
  * sends it, and the client reads an absent one as `null`.
  *
- * `checkout` is the main checkout a live link's session counts for: its row's `projectPath` where the row places it, else the link's `repo`, with a
- * subfolder taken up to its checkout and a linked worktree folded to the repo it was cut from. The server folds it because that takes reading `.git` on
- * disk, and the review gate compares it with the MR's candidate repos. `null` for an ended link and for a path with no stored spelling; absent only from a
+ * `folders` is every folder a live link's session counts for, once for the link's `repo` and once for its row's `projectPath` (`[]` with no row or no path):
+ * the folder and those above it in the same repository, and the main checkout a linked worktree was cut from. The server lists them (`sessionFolders`)
+ * because that takes reading `.git` on disk, and the review gate compares them with the MR's candidate repos. `null` for an ended link; absent only from a
  * server older than the field.
  */
 export interface JiraSessionsPayload {
-  links: (JiraLink & { state: JiraSessionState; row: DashboardRow | null; stateSince: string; checkout?: string | null })[];
+  links: (JiraLink & { state: JiraSessionState; row: DashboardRow | null; stateSince: string; folders?: { repo: string[]; row: string[] } | null })[];
   reachable: boolean;
   rowsAt: string | null;
   saveError?: JiraSaveError | null;

@@ -163,9 +163,9 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   names the bot — absent for `reviewing`, `clean`, `unknown` and an unread review. Its button is HIDDEN, not disabled, where it can never work (no candidate repo,
   agents off or not yet answered, no `onReview`) and DISABLED while `reviewGate` holds. `reviewGate` asks where a session IS and answers
   `{ name, where, kind }`: a link is LOCATED when the sessions payload is `reachable && rowsAt !== null` and its row carries both `gitBranch` and `projectPath`,
-  and then only the row decides (on the MR's source branch in a candidate, whatever its status, is `branch`; elsewhere it blocks nothing; "in a candidate" is the
-  payload's `checkout`, a linked worktree folded by the server to its main checkout, beside the path as given); an unlocated `run` link on the key, a `starting` entry, a `live` entry that no open `run` link on the key accounts for, and a live `review` link on the key (trigger-only or not,
-  located or not) are `ticket`; an unlocated link storing the MR's branch in a candidate is `branch`; `ticket` wins. A `ticket` gate disables the button — in
+  and then only the row decides (on the MR's source branch in a candidate, whatever its status, is `branch`; elsewhere it blocks nothing; "in a candidate" is any
+  of the folders the payload's `folders` lists for the row's path, or for the link's `repo` — the server's `sessionFolders`, the list dispatch tests too); an unlocated `run` link on the key, a `starting` entry, a `live` entry that no open `run` link on the key accounts for, and a live `review` link on the key (trigger-only or not,
+  located or not) are `ticket`; an unlocated link storing the MR's branch in a candidate, or whose `working`/`question` row is on it in one, is `branch`; `ticket` wins. A `ticket` gate disables the button — in
   the dashed skin, titled with `reviewGateText`, and pointing (`aria-describedby`) at a reason line under the row, since a disabled ink split draws like an
   enabled one — but a `branch` gate on a `Request review` row leaves it ENABLED as a trigger-only review (the reason line says it only posts the trigger), and
   a counted zero `GitlabMr.changes.files` disables `Request review` and every skill with `reviewChangesBlock`'s `!<iid> has no changes yet` line (`Fix review`
