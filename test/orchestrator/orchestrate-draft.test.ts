@@ -1,5 +1,6 @@
 import {
   ALL_IN_PROGRESS,
+  ALL_ON_HOLD,
   arrangeOrder,
   branchOptions,
   buildStartRequest,
@@ -12,6 +13,7 @@ import {
   selectionRefusal,
   selectVisible,
   splitByPoints,
+  splitHeld,
   splitInProgress,
   toggleSelected,
   uncommittedFates,
@@ -21,7 +23,7 @@ import {
 } from '../../client/src/lib/orchestrate-draft';
 import { DEFAULT_REVIEW_CONFIG } from '../../shared/agent';
 import { CLAIM_STALE_MS } from '../../shared/types';
-import type { BacklogItem, ItemHolder, Points } from '../../shared/types';
+import type { BacklogItem, ItemHold, ItemHolder, Points } from '../../shared/types';
 
 /**
  * #306 — the Orchestrate sheet's derivations, out of its render body and into `lib/orchestrate-draft.ts`. Node env on purpose: the point of the move is that
@@ -116,6 +118,23 @@ describe('splitInProgress', () => {
       split([item({ id: 'a', path: '/a' }), item({ id: 'b', path: '/b', started: stamp(0) }), item({ id: 'c', path: '/c' }), item({ id: 'd', path: '/d', started: stamp(0) })])
     ).toEqual({ free: ['a', 'c'], inProgress: ['b', 'd'] });
     expect(split([])).toEqual({ free: [], inProgress: [] });
+  });
+});
+
+describe('splitHeld', () => {
+  const hold: ItemHold = { kind: 'parked', at: '2026-12-26T10:00:00Z', commentId: 9001, run: 'run-1' };
+
+  it('sets a held item apart in place, and keeps an ungroomed one, which the run only reports', () => {
+    const { queue, held } = splitHeld(
+      orchestrateQueue([
+        item({ id: '#1', path: '/p1', points: 2 }),
+        item({ id: '#2', path: '/p2', points: 3, hold }),
+        item({ id: '#3', path: '/p3', points: 8 }),
+        item({ id: '#4', path: '/p4', points: 1, groomed: false, hold })
+      ])
+    );
+    expect(queue.map((r) => r.item.id)).toEqual(['#1', '#3', '#4']);
+    expect(held.map((r) => r.item.id)).toEqual(['#2']);
   });
 });
 
@@ -224,29 +243,41 @@ describe('pointsSummary', () => {
 
 describe('selectionRefusal', () => {
   it('says nothing is under the limit when nothing is visible, an empty queue included', () => {
-    expect(selectionRefusal(6, 0, 0, 1, 0)).toBe('nothing in this queue is scored 1 or below. Raise the limit, or pick any.');
-    expect(selectionRefusal(0, 0, 0, 5, 0)).toBe('nothing in this queue is scored 5 or below. Raise the limit, or pick any.');
+    expect(selectionRefusal(6, 0, 0, 1, 0, 0)).toBe('nothing in this queue is scored 1 or below. Raise the limit, or pick any.');
+    expect(selectionRefusal(0, 0, 0, 5, 0, 0)).toBe('nothing in this queue is scored 5 or below. Raise the limit, or pick any.');
   });
 
   it('asks for one item when rows are visible and none is ticked', () => {
-    expect(selectionRefusal(6, 3, 0, 5, 0)).toBe('pick at least one item.');
-    expect(selectionRefusal(6, 6, 0, null, 0)).toBe('pick at least one item, or select all to drain the queue.');
+    expect(selectionRefusal(6, 3, 0, 5, 0, 0)).toBe('pick at least one item.');
+    expect(selectionRefusal(6, 6, 0, null, 0, 0)).toBe('pick at least one item, or select all to drain the queue.');
   });
 
   it('refuses nothing for a ticked row, or for an empty queue without a limit', () => {
-    expect(selectionRefusal(6, 3, 2, 5, 0)).toBeNull();
-    expect(selectionRefusal(6, 6, 6, null, 0)).toBeNull();
-    expect(selectionRefusal(0, 0, 0, null, 0)).toBeNull();
+    expect(selectionRefusal(6, 3, 2, 5, 0, 0)).toBeNull();
+    expect(selectionRefusal(6, 6, 6, null, 0, 0)).toBeNull();
+    expect(selectionRefusal(0, 0, 0, null, 0, 0)).toBeNull();
   });
 
   it('says everything is being worked on when that is why the queue is empty, limit or not', () => {
     expect(ALL_IN_PROGRESS).toBe('every open bug and task here is already being worked on.');
-    expect(selectionRefusal(0, 0, 0, null, 2)).toBe(ALL_IN_PROGRESS);
-    expect(selectionRefusal(0, 0, 0, 5, 2)).toBe(ALL_IN_PROGRESS);
+    expect(selectionRefusal(0, 0, 0, null, 2, 0)).toBe(ALL_IN_PROGRESS);
+    expect(selectionRefusal(0, 0, 0, 5, 2, 0)).toBe(ALL_IN_PROGRESS);
+  });
+
+  it('says everything is on hold when that is why the queue is empty, before the limit and the items in progress', () => {
+    expect(ALL_ON_HOLD).toBe('every item in this queue is on hold. Clear a hold first.');
+    expect(selectionRefusal(0, 0, 0, null, 0, 1)).toBe(ALL_ON_HOLD);
+    expect(selectionRefusal(0, 0, 0, 5, 0, 1)).toBe(ALL_ON_HOLD);
+    expect(selectionRefusal(0, 0, 0, null, 2, 1)).toBe(ALL_ON_HOLD);
+  });
+
+  it('lets an item on hold refuse nothing while something else can run', () => {
+    expect(selectionRefusal(2, 2, 2, null, 0, 1)).toBeNull();
+    expect(selectionRefusal(2, 0, 0, 1, 0, 1)).toBe('nothing in this queue is scored 1 or below. Raise the limit, or pick any.');
   });
 
   it('keeps the plain refusal while something is still free', () => {
-    expect(selectionRefusal(2, 2, 0, null, 1)).toBe('pick at least one item, or select all to drain the queue.');
+    expect(selectionRefusal(2, 2, 0, null, 1, 0)).toBe('pick at least one item, or select all to drain the queue.');
   });
 });
 

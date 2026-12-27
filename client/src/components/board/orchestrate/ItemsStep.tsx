@@ -1,4 +1,6 @@
-import { actionLabel } from '../../../../../shared/agent';
+import { useId } from 'react';
+
+import { actionLabel, holdBlock } from '../../../../../shared/agent';
 import { Chip } from '../../ui/Chip';
 import { Pill } from '../../ui/Pill';
 import { Select } from '../../ui/Select';
@@ -24,6 +26,7 @@ export function ItemsStep({ draft }: StepProps) {
     maxPoints,
     setMaxPoints,
     visible,
+    listed,
     base,
     uncommittedIds,
     absentCount,
@@ -43,8 +46,12 @@ export function ItemsStep({ draft }: StepProps) {
     visible.filter(({ item }) => isSelected(item.id)),
     maxPoints
   );
-  // Nothing to offer because sessions hold all of it: the empty state says so itself, so the refusal line below, the same sentence, stays out.
-  const allInProgress = queue.length === 0 && inProgress > 0;
+  // Nothing to list because sessions hold all of it: the empty state says so itself, so the refusal line below, the same sentence, stays out. A row on hold
+  // is something to list.
+  const allInProgress = listed.length === 0 && queue.length === 0 && inProgress > 0;
+  const noteIds = useId();
+  // The hold is asked of the rule itself rather than handed down as a list, so a row here and the item's own card cannot disagree.
+  const rows = listed.map((row, index) => ({ ...row, held: holdBlock(row.item), noteId: `${noteIds}-${index}` }));
   return (
     <div className="orchestrate-step-body" data-testid="orchestrate-step-items">
       <div className="sheet-note">
@@ -149,7 +156,7 @@ export function ItemsStep({ draft }: StepProps) {
         </div>
       )}
 
-      {queue.length === 0 ? (
+      {queue.length === 0 && listed.length === 0 ? (
         <div className="drawer-empty">{allInProgress ? ALL_IN_PROGRESS : 'nothing groomed and open in this project'}</div>
       ) : (
         <>
@@ -185,22 +192,24 @@ export function ItemsStep({ draft }: StepProps) {
           </div>
 
           <div className="run-drawer-queue" data-testid="orchestrate-queue">
-            {visible.map(({ item, action }) => (
+            {rows.map(({ item, action, held, noteId }) => (
               <div key={item.path} className="run-drawer-item" data-fate={fateOf(item.path) ?? undefined}>
                 <div className="run-drawer-item-head">
                   {/* Labelled by id, which is both unique in this
                       list and the exact string the request carries —
                       so the accessible name names the thing being
-                      selected rather than describing it. Never
-                      disabled for an ungroomed row: the run really
-                      will queue it, gate it and report it, and this
-                      screen has no authority to decide otherwise
-                      (see `queue` above). */}
+                      selected rather than describing it. An
+                      ungroomed row is never disabled: the run
+                      really will queue it, gate it and report it.
+                      One on hold is, because the run refuses it
+                      and a tick here would promise otherwise. */}
                   <input
                     type="checkbox"
                     className="orchestrate-select"
                     aria-label={`select ${item.id}`}
-                    checked={isSelected(item.id)}
+                    checked={held === null && isSelected(item.id)}
+                    disabled={held !== null}
+                    aria-describedby={held === null ? undefined : noteId}
                     onChange={() => toggle(item.id)}
                   />
                   <span className="run-drawer-item-id">{item.id}</span>
@@ -217,10 +226,8 @@ export function ItemsStep({ draft }: StepProps) {
                         that to are the ones on this screen — and the run
                         really will queue this row, gate it and report
                         it, which is why the checkbox stays enabled and
-                        the row stays in the list. Same reasoning the
-                        file already gives for never disabling an
-                        ungroomed row: this screen has no authority to
-                        decide otherwise.
+                        the row stays in the list, as an ungroomed
+                        row's does.
 
                         The word stays `uncommitted` rather than forking
                         into one word per fate (review round 1, Minor;
@@ -254,6 +261,11 @@ export function ItemsStep({ draft }: StepProps) {
                   </span>
                   <span className={`orchestrate-preview-action ${action}`}>{actionLabel(item, action)}</span>
                 </div>
+                {held !== null && (
+                  <div id={noteId} className="orchestrate-held-note">
+                    {held}
+                  </div>
+                )}
               </div>
             ))}
           </div>

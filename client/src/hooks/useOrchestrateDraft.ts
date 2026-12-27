@@ -19,6 +19,7 @@ import {
   selectionRefusal,
   selectVisible,
   splitByPoints,
+  splitHeld,
   splitInProgress,
   toggleSelected,
   uncommittedFates,
@@ -56,7 +57,7 @@ export interface OrchestrateDraft {
   setBase: (base: string) => void;
   branches: string[];
   mergeCoverage: MergeCheckResult | null;
-  /** The open bugs and tasks nobody is working on (`splitInProgress`'s `free`): what the steps list, count and order. */
+  /** The open bugs and tasks a run can take: nobody is working on them and none is on hold (`splitHeld`'s `queue`). What the steps count and order. */
   queue: QueueRow[];
   /** The ids of ALL open bugs and tasks, the ones in progress included, because `selected` speaks about all of them. */
   queueIds: string[];
@@ -67,6 +68,8 @@ export interface OrchestrateDraft {
   setMaxPoints: (max: Points | null) => void;
   /** The rows the limit leaves on screen — the whole `queue` under "any". Every field below that counts or lists rows speaks about these alone. */
   visible: QueueRow[];
+  /** What step 1 lists: `visible` and, whatever the limit, the rows on hold, each in its place in the queue. A row on hold is in no other field. */
+  listed: QueueRow[];
   selectedIds: string[];
   narrowed: boolean;
   /** Why the selection cannot start, or `null`; `emptySelection` is that as the one flag `next` and Start are held back on. */
@@ -353,15 +356,18 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
   const [maxPoints, setMaxPoints] = useState<Points | null>(null);
 
   const rows = orchestrateQueue(items);
-  const { free: queue, inProgress } = splitInProgress(rows, now);
+  const { free, inProgress } = splitInProgress(rows, now);
+  const { queue, held } = splitHeld(free);
   const queueIds = rows.map(({ item }) => item.id);
   const { visible } = splitByPoints(queue, maxPoints);
   const visibleIds = visible.map(({ item }) => item.id);
-  // The rows in progress keep their ticks: `selected` speaks about every open row, so one that is released while the sheet is open comes back as the person
-  // left it. Only those the limit would show count here, so a row the limit hides stays out of `select all`, `select none` and `narrowed`, held or not.
-  const heldIds = splitByPoints(inProgress, maxPoints).visible.map(({ item }) => item.id);
-  const { selectedIds, narrowed, isSelected } = resolveSelection(visibleIds, selected, heldIds);
-  const refusal = selectionRefusal(queue.length, visible.length, selectedIds.length, maxPoints, inProgress.length);
+  const listed = rows.filter((row) => held.includes(row) || visible.includes(row));
+  // The rows in progress and those on hold keep their ticks: `selected` speaks about every open row, so one that is released or cleared while the sheet is
+  // open comes back as the person left it. Only those the limit would show count here, so a row above it stays out of `select all`, `select none` and
+  // `narrowed` whether a run could take it or not.
+  const leftOutIds = splitByPoints([...inProgress, ...held], maxPoints).visible.map(({ item }) => item.id);
+  const { selectedIds, narrowed, isSelected } = resolveSelection(visibleIds, selected, leftOutIds);
+  const refusal = selectionRefusal(queue.length, visible.length, selectedIds.length, maxPoints, inProgress.length, held.length);
   const { uncommittedIds, absentCount, staleCount, fateOf } = uncommittedFates(visible, uncommitted);
   /** Only the flagged rows that are still ticked — the control's own count,
    *  so pressing it once disables it rather than leaving a button that claims
@@ -518,6 +524,7 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
     maxPoints,
     setMaxPoints,
     visible,
+    listed,
     selectedIds,
     narrowed,
     refusal,
@@ -532,10 +539,10 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
     arranged,
     byId,
     toggle,
-    // Both speak about the held rows too. `select all` must, or it could never get back to `null` while something is held. `select none` does because whoever
-    // ticks rows by hand after it chose a list, and a released item must not join that list by itself.
-    selectAll: () => setSelected((prev) => selectVisible(prev, queueIds, [...visibleIds, ...heldIds])),
-    selectNone: () => setSelected((prev) => (maxPoints === null ? new Set() : withoutIds(prev, queueIds, [...visibleIds, ...heldIds]))),
+    // Both speak about the left-out rows too. `select all` must, or it could never get back to `null` while there is one. `select none` does because whoever
+    // ticks rows by hand after it chose a list, and an item released or cleared later must not join that list by itself.
+    selectAll: () => setSelected((prev) => selectVisible(prev, queueIds, [...visibleIds, ...leftOutIds])),
+    selectNone: () => setSelected((prev) => (maxPoints === null ? new Set() : withoutIds(prev, queueIds, [...visibleIds, ...leftOutIds]))),
     deselectUncommitted,
     move,
     resetOrder: () => setOrder(null),
