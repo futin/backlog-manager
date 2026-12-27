@@ -1246,6 +1246,34 @@ check first (#623, #626).
 **No fourth `ATTENTION_KIND`** — that list stays the closed set of three and means "a human must look at this item", which a decided-and-merged item does not
 warrant; the same precedent a classifier denial already set, one section above.
 
+## The fix-loop limit is run-scoped, and read from the run file
+
+The fix-loop limit is how many times a run may send one item back to be fixed before it hands the item to a person. It is a whole number from 1 to 6
+(`FIX_LOOP_LIMIT_MIN`, `FIX_LOOP_LIMIT_MAX`, `isFixLoopLimit`), 2 by default, and it travels `questionMode`'s route: Settings seed
+(`orchestrateDefaultFixLoops`) → sheet → the spawn prompt's ` --fix-loops <n>` → `init` → one `run.json` field, `fixLoopLimit`.
+
+**Absent means 2 at every hop**: an older browser, a skill installed before the flag, a hand-typed trigger and a run file written before the field all read as
+the two loops every run used to have, and the default appends nothing to the prompt. **Present but unusable is refused, never clamped**: the endpoint answers
+400 and `init` exits `1` with nothing written, because a clamp would start an unattended run on a limit nobody chose. Only the browser's own setting clamps,
+since it seeds a control a person then sees.
+
+**One shared counter.** Review findings and failing checks spend the same `RunQueueItem.fixLoops`, written only by `stage <id> fixing --fix-loop`. Two counters
+would double the number a person picked, and an item that alternates between a red check and a new finding would get both budgets.
+
+**The driver reads the limit from the run file, never from the trigger it remembers.** `stage --fix-loop` prints `fixLoops` and `fixLoopLimit` on one line, and
+`status --json` carries both. A resumed or unpaused driver never saw a trigger that named the limit, and a resume neither sends nor changes it.
+
+**The tool counts a loop past the limit; it does not refuse one.** The limit says where the driver stops on its own. A person asked about the item may answer
+"keep fixing", and that loop has to run and be counted: a refusal in the tool would leave it uncounted or not run at all. So an item can end above its limit,
+and a reader must not treat that as corrupt.
+
+**One field, not a pair**, for question mode's reason: nothing moves the limit mid-run, so an "effective" twin would record a difference that cannot occur.
+
+**A claim carries no limit.** `ClaimRun`, the run block a claim comment publishes, is read by machines on other versions, and nothing there acts on the limit.
+So another machine's run is served without the field, and its loop count is shown alone: a default filled in would state a limit that run may not have.
+
+A single-item run (`backlog-execute --finish pr`, a tick's execute) is no orchestrator run, has no run file, and keeps its own two fix rounds.
+
 ## `orchestrate.mjs` is always invoked from the project root, never from inside a per-item worktree
 
 `resolveProjectRoot()` walks up from `process.cwd()` looking for a `.git` entry, deliberately duplicating rather than importing `backlog.mjs`'s identical walk
@@ -1888,29 +1916,31 @@ its `trigger:`, so the constant is that declaration, not an invention on the ser
 derived action (groom vs. execute) is a client-editable default the launch sheet composes and a human reader may reword before sending; `orchestrate` has no
 equivalent decision to leave open — it always means the same thing, "hand this project's whole groomed queue to the skill," so there is nothing legitimate for a
 caller to vary. `AgentOrchestrateRequest` (the body shape `POST /api/agents/orchestrate` accepts) has no `prompt` field to begin with, and `AgentsController`'s
-handler rebuilds the service call field by field from `project`, `model`, `effort`, `permissionMode`, `ids`, `mergeMode`, `questionMode`, `base` and `review` alone — so a
-`prompt` sent in the request body is not validated and rejected, it is simply never read. That is the same mechanism `dispatch` already relies on for every field outside its own request type,
-applied here to the one field that would otherwise be the sole way an attacker-controlled cross-origin request could make an unattended, headless session do
-anything at all.
+handler rebuilds the service call field by field from `project`, `model`, `effort`, `permissionMode`, `ids`, `mergeMode`, `questionMode`, `fixLoopLimit`, `base`
+and `review` alone — so a `prompt` sent in the request body is not validated and rejected, it is simply never read. That is the same mechanism `dispatch`
+already relies on for every field outside its own request type, applied here to the one field that would otherwise be the sole way an attacker-controlled
+cross-origin request could make an unattended, headless session do anything at all.
 
-`ids` was the first thing a caller could put into that string (merge mode, question mode and the base joined it later — see the end of this section), and it is
-not an exception to the rule above so much as the clearest statement of it.
+`ids` was the first thing a caller could put into that string (merge mode, question mode, the base and the fix-loop limit joined it later — see the end of this
+section), and it is not an exception to the rule above so much as the clearest statement of it.
 
-**The five influences are not all the same kind of safe, and the difference has to be stated rather than averaged over.** `mergeMode` and `questionMode` are the
-tightest: each appends nothing or a compile-time literal selected by a guard, so no caller-supplied character reaches the prompt through either channel
-at all. An `ids` entry is looser — caller text that passed a shape check and was then proved against a closed vocabulary. **`base` is the first and only member
-whose caller-supplied text is appended verbatim**, which is why it is proved the way an id is (a ref-name check, then membership in this project's own local
-branches — see
-[the merge happens in whichever tree holds the base](#the-merge-happens-in-whichever-tree-holds-the-base-and-the-run-removes-only-the-tree-it-made)) rather than
-clamped the way an enum is. The review flags sit with `mergeMode` and `questionMode`, not with `base`: appended only when the request carried a `review` that
-`parseReviewConfig` accepted, every token is a fixed `--review-*` name or a value checked against a closed list or an integer range, so a caller picks among
-values but never supplies a character. Any statement here that every appended flag is a compile-time literal is therefore false and must not be restored: it was
-true of two flags out of three, then of two out of four, and the review flags' integer limit keeps it false at five. Each is appended only off its own guard,
-and each default appends nothing, so a request written
-before any of these fields existed composes the byte-identical prompt it always did. The board's Orchestrate sheet can narrow a run to a subset of the queue, which means the
-spawned session has to be told `/backlog-orchestrate task-3 bug-7` rather than the bare trigger — `--ids` is a flag `orchestrate.mjs`'s own `init` and `plan`
-have always taken, and `SKILL.md` documents the trigger as `/backlog-orchestrate [ids…] [--max N] [--base <ref>] [--merge-mode branch|pr] [--question-mode decide] [--review-mode same|split --review-… <value>…]`. What makes that safe is that the server never _accepts_
-prompt text, it _composes_ the prompt out of the constant plus values that have passed two independent checks (`resolveIds`, `orchestrate-args.service.ts`):
+**The six influences are not all the same kind of safe, and the difference has to be stated rather than averaged over.** `mergeMode` and `questionMode` are the
+tightest: each appends nothing or a compile-time literal selected by a guard, so no caller-supplied character reaches the prompt through either channel at all.
+`fixLoopLimit` is as tight by another road: it appends no literal but a number, one the server checked against 1 to 6 and then printed itself, so again no
+character of the caller's is in it. An `ids` entry is looser — caller text that passed a shape check and was then proved against a closed vocabulary. **`base`
+is the first and only member whose caller-supplied text is appended verbatim**, which is why it is proved the way an id is (a ref-name check, then membership in
+this project's own local branches — see [the merge happens in whichever tree holds the
+base](#the-merge-happens-in-whichever-tree-holds-the-base-and-the-run-removes-only-the-tree-it-made)) rather than clamped the way an enum is. The review flags
+sit with `mergeMode` and `questionMode`, not with `base`: appended only when the request carried a `review` that `parseReviewConfig` accepted, every token is a
+fixed `--review-*` name or a value checked against a closed list or an integer range, so a caller picks among values but never supplies a character. Any
+statement here that every appended flag is a compile-time literal is therefore false and must not be restored: it was true of two flags out of three, then of
+two out of four, and the review flags' integer limit and the fix-loop limit keep it false at six. Each is appended only off its own guard, and each default
+appends nothing, so a request written before any of these fields existed composes the byte-identical prompt it always did. The board's Orchestrate sheet can
+narrow a run to a subset of the queue, which means the spawned session has to be told `/backlog-orchestrate task-3 bug-7` rather than the bare trigger — `--ids`
+is a flag `orchestrate.mjs`'s own `init` and `plan` have always taken, and `SKILL.md` documents the trigger as
+`/backlog-orchestrate [ids…] [--max N] [--base <ref>] [--merge-mode branch|pr] [--question-mode decide] [--fix-loops <n>] [--review-mode same|split --review-… <value>…]`.
+What makes that safe is that the server never _accepts_ prompt text, it _composes_ the prompt out of the constant plus values that have passed two independent
+checks (`resolveIds`, `orchestrate-args.service.ts`):
 
 1. **Shape** — `isItemId` (`shared/agent.ts`), the same `^[a-z]+-\d+$` `backlog.mjs`'s own `ID_SHAPE` enforces. What survives is a bare identifier: no
    whitespace, no path separator, no shell metacharacter, and no newline to split the one-line prompt with.
@@ -1940,16 +1970,21 @@ and each one's DEFAULT appends
 nothing — `merge` there, `park` here — so a default run's prompt stays byte-identical to what shipped before either field existed. `pr` carries one more
 check than its sibling: `resolveMergeMode` takes the project and answers a 400 when the project's resolved source is not `github`, before anything spawns.
 
-The fourth is `base` (task-44), and it is the loosest of the five in form: it appends the caller's OWN text, ` --base <ref>`, where the other two append
-literals. What makes it acceptable is that `resolveBase` proves it the way `resolveIds` proves an id — a ref-name check, then membership in this project's own
-local branches — before anything is composed. Its default `'main'` appends nothing, like the other two. Order is ids, then `--merge-mode`, then
-`--question-mode`, then `--base`, then the review flags: ids first because the tool reads bare tokens as ids and a flag ahead of them would swallow the first
-one, and each later flag appended after the ones that predate it so every prompt this endpoint composed before a given field existed stays a byte-exact prefix
-of what it composes now.
+The fourth is `fixLoopLimit`: ` --fix-loops <n>`, where `<n>` is the server's own print of a number `resolveFixLoopLimit` checked against 1 to 6. Its default,
+2, appends nothing, and that matters beyond byte-identity: a skill installed before the flag existed reads the bare number as an item id, so only a launch that
+changed the limit may carry one.
 
-The review flags are the second caller-derived value beside `base`. The Reviewer picker sends `review`, a `ReviewConfig`, only when it differs from the saved
-setting; `parseReviewConfig` validates it (a 400 `review: <member> is not a valid reviewer setting` otherwise), and what is appended is `reviewFlags` of the
-validated config — fixed `--review-*` names and values from closed lists or an integer range — never the caller's text. Absent appends nothing.
+The fifth is `base` (task-44), and it is the loosest of the six in form: it appends the caller's OWN text, ` --base <ref>`, where the two modes append
+literals. What makes it acceptable is that `resolveBase` proves it the way `resolveIds` proves an id — a ref-name check, then membership in this project's own
+local branches — before anything is composed. Its default `'main'` appends nothing, like the others. Order is ids, then `--merge-mode`, then
+`--question-mode`, then `--fix-loops`, then `--base`, then the review flags: ids first because the tool reads bare tokens as ids and a flag ahead of them would
+swallow the first one. The rest is a fixed order the tests pin and no parser depends on. `--fix-loops` stands with the other run-scoped choices, ahead of the
+older `--base`; since its default appends nothing, every request written before the field existed still composes the prompt it always did.
+
+The review flags are the third caller-derived value, beside `base` and the fix-loop limit. The Reviewer picker sends `review`, a `ReviewConfig`, only when it
+differs from the saved setting; `parseReviewConfig` validates it (a 400 `review: <member> is not a valid reviewer setting` otherwise), and what is appended is
+`reviewFlags` of the validated config — fixed `--review-*` names and values from closed lists or an integer range — never the caller's text. Absent appends
+nothing.
 
 **The Jira prompt (phase 5) is the second composed prompt, and the first whose subject is text written by a stranger.** Unless the person edits it (below),
 the session is told whatever `composeJiraPrompt` (`server/src/jira/prompt.util.ts`) returns, and that is ONE function with two callers — `GET /api/jira/prompt`

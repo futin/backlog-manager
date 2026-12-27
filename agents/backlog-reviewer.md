@@ -339,8 +339,8 @@ This classifies what the defect is — it is no discount for the fix loop's cost
 
 **The verdict follows mechanically from that list — do not re-litigate it:** any Critical or Important finding, or an earlier Critical or Important
 finding you mark `open`, means `verdict: fix`. Nothing but Minor findings, or none at all, means `verdict: approve`. Do not soften a Critical into a Minor because the
-fix loop is expensive, and do not invent an Important to look thorough; the orchestrator allows at most two fix loops per item before it parks the item and
-pings a human, so a padded verdict burns one of two chances at a real problem.
+fix loop is expensive, and do not invent an Important to look thorough; the orchestrator allows a limited number of fix loops per item before it parks the item
+and pings a human, so a padded verdict burns one of the few chances at a real problem.
 
 ## Output contract — the part that must not drift
 

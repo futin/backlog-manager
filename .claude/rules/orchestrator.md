@@ -170,6 +170,13 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `orchestrate.mjs assume <id> --json <file>` is the one writer of `RunQueueItem.assumptions` and is refused under `park` (exit `1`);
   `attention --kind needs-answers` stays legal under `decide`. No fourth `ATTENTION_KIND`. Why:
   [invariants.md](docs/subsystems/invariants.md#question-mode-is-run-scoped-and-it-only-ever-takes-effect-in-a-headless-run)
+- **The fix-loop limit is run-scoped, and read from the run file.** `run.json`'s `fixLoopLimit` is a whole number from `FIX_LOOP_LIMIT_MIN` to
+  `FIX_LOOP_LIMIT_MAX` (1 to 6, `isFixLoopLimit`), written once by `init --fix-loops <n>` and moved by nothing; `orchestrate.mjs` holds the three constants by
+  hand, pinned by a node test. Absent means `FIX_LOOP_LIMIT_DEFAULT` (2) at every hop, resolved once in `sanitizeMergeFields`, and the default appends nothing to
+  the prompt; present-but-invalid is a 400 (`resolveFixLoopLimit`) or `init`'s exit `1`, nothing written, never a clamp. Review findings and red checks share
+  one counter, `fixLoops`, whose only writer is `stage <id> fixing --fix-loop`; that call prints both numbers and never refuses a loop past the limit. A resume
+  neither sends nor changes it. `ClaimRun` does not carry it, so a remote run has no `fixLoopLimit` and no reader fills one in. Why:
+  [invariants.md](docs/subsystems/invariants.md#the-fix-loop-limit-is-run-scoped-and-read-from-the-run-file)
 - **A classifier denial degrades a run to branch mode; every other merge failure still parks.** Denied means the item is staged `branched`, the downgrade is
   recorded once (`merge-mode branch --note`), the queue continues, and there is no attention entry. A conflict, overlapping dirty paths and a main tree not on
   `main` still park. SKILL.md §2's preflight probe is early warning, never a guarantee — the verdict is per call; in a tracker project it takes the tracker
