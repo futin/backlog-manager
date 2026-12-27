@@ -38,6 +38,8 @@ case names a value, that value is the requirement. The implementer writes the co
 - **The tool never refuses a loop past the limit.** With someone to ask, `references/check-failures.md` lets a person say "keep fixing", so a count above the limit is legal.
 - **A remote run shows only its count.** A claim comment carries no limit, and adding one would change a published shape read by older installs. So a remote run's
   limit is unknown, not 2, and its badge stays `×n`.
+- **Rollout order, for the pull request body:** merge, `pnpm run plugin:sync` on every machine that runs the orchestrator, and only then raise the setting. A skill that
+  predates the flag reads its number as an issue number. The default sends nothing, so nothing breaks before someone raises it.
 - **The archive reads an absent or malformed field as 2**, in the server's run reader, so the client never has to guess for a local run.
 
 ## Review Focus
@@ -139,7 +141,7 @@ Expected: PASS. Where an existing suite compares a whole served run to a fixture
 
 - [ ] **Step 2: Run to see them fail**
 
-Run: `node scripts/test-tmpdir.mjs skills/backlog-orchestrate/tools/orchestrate.test.mjs` (if the script takes no file argument, `node --test <that file>`)
+Run: `node scripts/test-tmpdir.mjs skills/backlog-orchestrate/tools/orchestrate.test.mjs`
 Expected: FAIL on the new cases only.
 
 - [ ] **Step 3: Implement**
@@ -160,10 +162,11 @@ Expected: PASS. A claim's published `run` block stays at its seven keys (`orches
 
 **Files:**
 - Modify: `skills/backlog-orchestrate/SKILL.md` (trigger line and its explanation near lines 29–36; `init` flags near 282; §7 near 873–874 and 935–950; §8 near 1027)
-- Modify: `skills/backlog-orchestrate/references/check-failures.md` (lines 1–6, 53–66, 72, 81–96), `references/merge-failures.md` (line 94)
+- Modify: `skills/backlog-orchestrate/references/check-failures.md` (lines 1–6, 53–66, 72, 81–96). `references/merge-failures.md` already says "the shared ceiling": leave it
+- Modify: `agents/backlog-reviewer.md` (line 342), `skills/backlog-review/references/procedure.md` (line 124)
 - Modify: `docs/subsystems/invariants.md` (new section after "Question mode is run-scoped…"; the trigger grammar near 1912; the prompt-safety list near 1896–1946),
   `.claude/rules/orchestrator.md` (one entry after the question-mode one, with its `Why:` link)
-- Test: `skills/backlog-orchestrate/tools/orchestrate-prompts.test.mjs`
+- Test: `skills/backlog-orchestrate/tools/orchestrate-prompts.test.mjs` (the `RULES` needle at 1214, the trigger at 1158, the two templates at 1203–1204)
 
 **Interfaces:**
 - Consumes: Task 2's flag, field and echoed line.
@@ -175,8 +178,8 @@ In `orchestrate-prompts.test.mjs`:
 - The `check-failures.md` trigger becomes: review says `fix` with `fixLoops` already at the run's `fixLoopLimit`.
 - The two needles become `<limit> fix loops, still:` and `<limit> fix loops, verification still red`.
 - The body needle `At most two fix loops per item` becomes `At most <limit> fix loops per item`.
-- New: `SKILL.md`, `check-failures.md` and `merge-failures.md` together match none of `/two(?:-| )(?:fix )?loops?\b/i`, `/both (?:its )?loops/i`,
-  `/\b2 fix loops/i`, `/fixLoops`? already at `?2/i`, `/second loop on/i`, on whitespace-flattened text.
+- New: `SKILL.md`, `check-failures.md`, `merge-failures.md`, `agents/backlog-reviewer.md` and `backlog-review/references/procedure.md` together match none of `/two(?:-| )(?:fix )?loops?\b/i`, `/both (?:its )?loops/i`,
+  `/\b2 fix loops/i`, `/fixLoops`? already at `?2/i`, `/second loop on/i`, `/one of two chances/i`, `/parks a correct item after two/i`, on whitespace-flattened text.
 - New: `SKILL.md` states that a run file without `fixLoopLimit` reads as `2`, and that a trigger carrying `--fix-loops <n>` adds the flag to `init`.
 
 - [ ] **Step 2: Run to see them fail**
@@ -192,7 +195,8 @@ What the text must say:
 - §7: `<limit>` is the run file's `fixLoopLimit`. It is read from the line `stage --fix-loop` echoes, or from `status --json` before the first loop; a run file
   without it reads as `2`. Never remembered from the trigger, because a resumed driver never saw one. The example line gains the field.
 - §7, a refusal inside a fix loop: "rather than spending another loop on a session that could not work", instead of "the second loop".
-- §8 and both references: the shared limit, in place of every literal two. The two `attention --detail` templates start with `<limit> fix loops`.
+- §8 and `check-failures.md`: the shared limit, in place of every literal two. The two `attention --detail` templates start with `<limit> fix loops`.
+- The reviewer's agent file and the review procedure do not know the run's limit and are not told it: they say "a limited number of fix loops" and "after its last one".
 - Kept as they are: "keep fixing" as a person's choice past the limit; "Never merge red"; the limit being shared; a usage-limit continuation costing no loop.
 - `invariants.md`, new section "The fix-loop limit is run-scoped, and read from the run file": the route; absent means 2; invalid is a 400 or exit `1`; one shared
   counter; the tool does not refuse a loop past the limit, and why; a claim carries no limit, so a remote run's is unknown; single-item runs keep their own two.
@@ -200,7 +204,7 @@ What the text must say:
 
 - [ ] **Step 4: Run the prose and docs guards**
 
-Run: `node --test skills/backlog-orchestrate/tools/orchestrate-prompts.test.mjs` and `pnpm exec jest $(grep -rl "claude/rules\|invariants.md" test --include='*.ts' --include='*.tsx')`
+Run: `node --test skills/backlog-orchestrate/tools/orchestrate-prompts.test.mjs skills/backlog-review/tools/review.test.mjs` and `pnpm exec jest test/guards/skill-descriptions.test.ts test/guards/skill-plugin-root.test.ts $(grep -rl "claude/rules\|invariants.md" test --include='*.ts' --include='*.tsx')`
 Expected: PASS.
 
 - [ ] **Step 5: Commit** — `feat(orchestrate): hand an item over at the run's own fix-loop limit`
