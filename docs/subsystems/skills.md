@@ -442,6 +442,18 @@ the claimer removes the trees the dead resolve left. The server reads both and w
 groom's `pr` modes, that writes git outside an orchestrator run — into a PR's own head, never into a base
 ([invariants.md](invariants.md#backlog-orchestrate-is-the-only-skill-that-merges-into-a-base-execute-and-groom-commit-and-push-only-in-pr-mode-and-may-arm-github-auto-merge)).
 
+### `backlog-resolve`
+
+**What a dashboard-started session may do (checked on 2026-12-27 with a session started by the board's own spawn request: headless, permission mode `auto`,
+remote control on).** A subagent of the main session may start its own subagent: the inner one answered. A subagent has `Agent` and `Skill` and has no
+`AskUserQuestion`, so only the main session can ask the user anything. A question of the main session reaches the dashboard, and the pick comes back as the
+tool's ordinary answer. A question nobody answers in the dashboard's window (10 minutes unless its settings say otherwise) comes back as a refused call that
+starts `Nobody answered this question on the dashboard in time.` and goes on `No option was chosen and nothing was approved. Do not ask it again now: do the
+work that does not depend on it, then end your turn and say what still needs a decision.` After one such question the dashboard no longer holds the session's
+next ones, until the user replies to it: each is refused at once. A dashboard that stops while a question waits ends it with `Tool permission request failed:
+AbortError: Stream closed`. All of these mean the same thing: there is no answer. The two dashboard sentences are read from its source
+(`server/lib/pending.ts`); the other results were seen in the session.
+
 ### `references/`
 
 `skills/backlog-orchestrate/references/` holds the parts its `SKILL.md` deliberately does **not** carry inline, because a run re-reads its whole body on
