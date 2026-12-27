@@ -102,6 +102,26 @@ test('the tool’s RUN_STAGES and QUESTION_MODES copies equal shared/types.ts’
   assert.deepEqual(modes, ['decide', 'park']);
 });
 
+// The fix-loop limit's three numbers, for the same reason: the server refuses a launch outside them and `init` refuses the flag, so two copies that drifted
+// would make the board offer a limit the runner turns down. The values are stated by hand too, or both copies could move together unnoticed.
+test('the tool’s three fix-loop limit constants equal shared/types.ts’s, read from both sources', () => {
+  const tool = fs.readFileSync(SCRIPT, 'utf8');
+  const types = fs.readFileSync(path.join(path.dirname(SCRIPT), '..', '..', '..', 'shared', 'types.ts'), 'utf8');
+
+  for (const [name, value] of [
+    ['FIX_LOOP_LIMIT_MIN', 1],
+    ['FIX_LOOP_LIMIT_MAX', 6],
+    ['FIX_LOOP_LIMIT_DEFAULT', 2]
+  ]) {
+    const shared = new RegExp(`^export const ${name} = (\\d+);$`, 'm').exec(types);
+    const mine = new RegExp(`^const ${name} = (\\d+);$`, 'm').exec(tool);
+    assert.ok(shared, `shared/types.ts declares no ${name}`);
+    assert.ok(mine, `orchestrate.mjs declares no ${name}`);
+    assert.equal(Number(shared[1]), value, `shared/types.ts's ${name}`);
+    assert.equal(Number(mine[1]), value, `orchestrate.mjs's ${name}`);
+  }
+});
+
 // --- Test case 1: init's shape matches the contract fixture exactly --------
 
 test('init writes a run.json whose key set matches the contract fixture exactly, for the run and for a queue item', (t) => {
@@ -866,7 +886,7 @@ test('stage with an unknown item id exits 1 and leaves run.json byte-unchanged',
 });
 
 // --- Fix round 1 (Task 6+7 review): `stage --fix-loop` ---------------------
-// The SKILL enforces "at most two fix loops per item," and before this flag
+// The SKILL enforces a limit on fix loops per item (the run's `fixLoopLimit`), and before this flag
 // existed there was nothing on disk to enforce it against: `fixLoops` was
 // minted as 0 by makeQueueItem and never written again, so the ceiling lived
 // only in the orchestrator session's memory — which a crash plus a `--resume`
@@ -886,7 +906,7 @@ test('stage --fix-loop increments fixLoops, accumulates across a re-read, and le
   const out = run(project, home, 'stage', 'task-4', 'fixing', '--fix-loop');
 
   assert.equal(out.status, 0, out.stderr);
-  assert.deepEqual(JSON.parse(out.stdout), { id: 'task-4', stage: 'fixing', fixLoops: 1 });
+  assert.deepEqual(JSON.parse(out.stdout), { id: 'task-4', stage: 'fixing', fixLoops: 1, fixLoopLimit: 2 });
 
   const after = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
   const item = after.queue.find((q) => q.id === 'task-4');
@@ -916,6 +936,52 @@ test('stage without --fix-loop never touches fixLoops, and prints its usual two-
   assert.equal(out.status, 0, out.stderr);
   assert.deepEqual(JSON.parse(out.stdout), { id: 'task-4', stage: 'fixing' });
   assert.equal(JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue.find((q) => q.id === 'task-4').fixLoops, 0);
+});
+
+// The driver compares two numbers and both come off this one line, so the limit has to be the run's own and never the default.
+test('stage --fix-loop prints the limit the run was started with', (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-4', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project, '--fix-loops', '4').status, 0);
+
+  const out = run(project, home, 'stage', 'task-4', 'fixing', '--fix-loop');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(JSON.parse(out.stdout), { id: 'task-4', stage: 'fixing', fixLoops: 1, fixLoopLimit: 4 });
+});
+
+// A run begun by an older runner has no such field, and a `--resume` of it must read as the two loops that run was promised. Reading is not repairing: the
+// file stays as its own `init` wrote it.
+test('stage --fix-loop on a run file with no fixLoopLimit prints 2 and does not write the field back', (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-4', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project, '--fix-loops', '4').status, 0);
+  const file = runFile(home, project);
+  const older = JSON.parse(fs.readFileSync(file, 'utf8'));
+  delete older.fixLoopLimit;
+  fs.writeFileSync(file, JSON.stringify(older, null, 2));
+
+  const out = run(project, home, 'stage', 'task-4', 'fixing', '--fix-loop');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(JSON.parse(out.stdout), { id: 'task-4', stage: 'fixing', fixLoops: 1, fixLoopLimit: 2 });
+  assert.equal(Object.hasOwn(JSON.parse(fs.readFileSync(file, 'utf8')), 'fixLoopLimit'), false);
+});
+
+// The tool counts and reports; it never refuses. The limit decides when the DRIVER stops on its own, and a person who reads a parked item may tell it to keep
+// fixing — a refusal here would leave that loop uncounted, or not run at all.
+test('stage --fix-loop past the limit still succeeds and still counts', (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-4', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  assert.equal(run(project, home, 'stage', 'task-4', 'fixing', '--fix-loop').status, 0);
+  assert.equal(run(project, home, 'stage', 'task-4', 'fixing', '--fix-loop').status, 0);
+
+  const third = run(project, home, 'stage', 'task-4', 'fixing', '--fix-loop');
+
+  assert.equal(third.status, 0, third.stderr);
+  assert.deepEqual(JSON.parse(third.stdout), { id: 'task-4', stage: 'fixing', fixLoops: 3, fixLoopLimit: 2 });
+  assert.equal(JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue.find((q) => q.id === 'task-4').fixLoops, 3);
 });
 
 // --- Test case 6: no *.tmp litter survives any successful command ---------
@@ -1244,6 +1310,89 @@ test('init --merge-mode branch --question-mode decide sets both fields independe
   assert.equal(written.mergeMode, 'branch');
   assert.equal(written.mergeModeEffective, 'branch');
   assert.equal(written.questionMode, 'decide');
+});
+
+// --- the fix-loop limit in the run file -------------------------------------
+// Run-scoped like the two modes above and checked in the same place, with one difference in kind: it is a number, so the ways to misspell it are the ways
+// JavaScript is lenient about numbers, and each of those gets a row below.
+
+test('init with no --fix-loops flag writes 2, key set unchanged from the contract fixture', (t) => {
+  const { home, project } = orchFixture(t);
+  const fixture = JSON.parse(fs.readFileSync(FIXTURE_PATH, 'utf8'));
+
+  const out = run(project, home, 'init', '--project', project);
+
+  assert.equal(out.status, 0, out.stderr);
+  const written = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
+  assert.equal(written.fixLoopLimit, 2);
+  assert.deepEqual(new Set(Object.keys(written)), new Set(Object.keys(fixture)));
+});
+
+// Strict equality, so a limit recorded as the text '4' fails: the driver compares it with a counter that is a number.
+test('init --fix-loops records the number, both ends of the range included', (t) => {
+  for (const limit of [1, 4, 6]) {
+    const { home, project } = orchFixture(t);
+
+    const out = run(project, home, 'init', '--project', project, '--fix-loops', String(limit));
+
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).fixLoopLimit, limit);
+  }
+});
+
+// Everything `Number()` would wave through is here on purpose: `''` is 0 to it, `' 3 '` and `3.0` and `+3` are 3, `1e0` is 1 and `0x2` is 2. The flag is written
+// by the server as one digit, so any other spelling is a hand call that did not mean what it typed.
+test('init --fix-loops refuses anything but one digit from 1 to 6, and writes nothing at all', (t) => {
+  for (const bad of ['0', '7', '2.5', 'two', '', ' 3 ', '3.0', '1e0', '0x2', '+3', '-1']) {
+    const { home, project } = orchFixture(t);
+
+    const out = run(project, home, 'init', '--project', project, '--fix-loops', bad);
+
+    assert.equal(out.status, 1, `--fix-loops ${JSON.stringify(bad)} was accepted`);
+    assert.ok(
+      out.stderr.includes(`--fix-loops must be a whole number from 1 to 6 (got ${bad})`),
+      `the refusal of ${JSON.stringify(bad)} reads: ${out.stderr}`
+    );
+    assert.deepEqual(fs.readdirSync(home), [], `init wrote something under BM_ORCH_HOME for --fix-loops ${JSON.stringify(bad)}`);
+  }
+});
+
+test('init --fix-loops with no value exits 1, says so, and writes nothing', (t) => {
+  const { home, project } = orchFixture(t);
+
+  const out = run(project, home, 'init', '--project', project, '--fix-loops');
+
+  assert.equal(out.status, 1);
+  assert.ok(out.stderr.includes('--fix-loops must be a whole number from 1 to 6 (got no value)'), out.stderr);
+  assert.deepEqual(fs.readdirSync(home), [], 'init must write nothing anywhere under BM_ORCH_HOME when --fix-loops has no value');
+});
+
+// The empty-home cases above cannot see a check that runs too late, because there is nothing there to lose. This one has a finished run to lose: `init` archives
+// it before writing the next.
+test('init --fix-loops 9 over a finished run leaves its run.json byte-identical and archives nothing', (t) => {
+  const { home, project } = orchFixture(t);
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  assert.equal(run(project, home, 'finish', '--status', 'done').status, 0);
+  const before = fs.readFileSync(runFile(home, project), 'utf8');
+
+  const out = run(project, home, 'init', '--project', project, '--fix-loops', '9');
+
+  assert.equal(out.status, 1);
+  assert.ok(out.stderr.includes('(got 9)'), out.stderr);
+  assert.equal(fs.readFileSync(runFile(home, project), 'utf8'), before);
+  assert.equal(fs.existsSync(runsDir(home, project)), false, 'nothing is archived either');
+});
+
+test('init --merge-mode branch --question-mode decide --fix-loops 5 sets all three', (t) => {
+  const { home, project } = orchFixture(t);
+
+  const out = run(project, home, 'init', '--project', project, '--merge-mode', 'branch', '--question-mode', 'decide', '--fix-loops', '5');
+
+  assert.equal(out.status, 0, out.stderr);
+  const written = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
+  assert.equal(written.mergeMode, 'branch');
+  assert.equal(written.questionMode, 'decide');
+  assert.equal(written.fixLoopLimit, 5);
 });
 
 // --- the reviewer config, recorded once at init ----------------------------
