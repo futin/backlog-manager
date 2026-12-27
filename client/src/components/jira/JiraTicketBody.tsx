@@ -16,7 +16,16 @@ import { childSessions } from '../../lib/jira-deck';
 import { ticketSessions } from '../../lib/jira-sessions';
 import { stripAgent, stripDelivery } from '../../lib/jira-strip';
 import { projectLabel } from '../../lib/project-label';
-import type { GitlabMr, JiraAction, JiraIssue, JiraIssueDetail, JiraWorktreesPayload, ReviewHalf } from '../../../../shared/types';
+import type {
+  GitlabMr,
+  JiraAction,
+  JiraIssue,
+  JiraIssueAssignRequest,
+  JiraIssueDetail,
+  JiraIssueTransitionRequest,
+  JiraWorktreesPayload,
+  ReviewHalf
+} from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
 import { IssueTypeTile } from '../ui/IssueTypeTile';
 import { JiraAgentTab } from './JiraAgentTab';
@@ -321,9 +330,9 @@ export function JiraTicketBody({
         busy={busy}
         transitions={detail === null ? null : detail.transitions}
         moveBlock={moveBlock}
-        onMove={(id) => write('transition', { key: issue.key, transitionId: id })}
+        onMove={(id) => write('transition', { key: issue.key, transitionId: id } satisfies JiraIssueTransitionRequest)}
         assignBlock={assignBlock}
-        onAssign={() => write('assign', { key: issue.key })}
+        onAssign={() => write('assign', { key: issue.key } satisfies JiraIssueAssignRequest)}
         delivery={deliveryCell}
         agent={stripAgent({ links: liveLinks, starting }, ended.length, now)}
         onDelivery={(row) => {

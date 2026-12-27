@@ -241,11 +241,19 @@ describe('STATUS_ORDER', () => {
 describe('queueCounts', () => {
   it('counts both success exits as completed over the RAW queue length', () => {
     const stages: RunStage[] = ['merged', 'branched', 'failed', 'ungroomed', 'reviewing'];
-    expect(queueCounts({ queue: stages.map((stage) => ({ stage })) })).toEqual({ completed: 2, total: 5 });
+    expect(queueCounts({ queue: stages.map((stage) => ({ stage })) })).toEqual({ completed: 2, total: 5, claimedOnly: false });
   });
 
   it('reads 0 of 0 for an empty queue', () => {
-    expect(queueCounts({ queue: [] })).toEqual({ completed: 0, total: 0 });
+    expect(queueCounts({ queue: [] })).toEqual({ completed: 0, total: 0, claimedOnly: false });
+  });
+
+  it('reads a remote run over the total its claims publish, not over the items it has claimed', () => {
+    expect(queueCounts({ queue: [{ stage: 'merged' }, { stage: 'reviewing' }], queueTotal: 10 })).toEqual({ completed: 1, total: 10, claimedOnly: false });
+  });
+
+  it('says a remote run with no published total is counted over its claims only', () => {
+    expect(queueCounts({ queue: [{ stage: 'merged' }, { stage: 'reviewing' }], queueTotal: null })).toEqual({ completed: 1, total: 2, claimedOnly: true });
   });
 });
 

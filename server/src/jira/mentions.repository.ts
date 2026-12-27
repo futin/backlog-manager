@@ -6,6 +6,7 @@ import type { ClientSession, Connection, Model } from 'mongoose';
 import { asUnavailable } from '../database/database-unavailable.error';
 import { MigrationService } from '../database/migration.service';
 import { recordUnplaced } from '../database/migration.schemas';
+import { withOperationLimit } from '../database/mongo-url.util';
 import { jiraMentionsFile, parseMentionsFile, placeMentionsFile, readDraft, readEntry } from './mentions-file';
 import type { JiraDismissal, JiraDraftEntry, MentionsMemory, PlacedMentions } from './mentions-file';
 import { JIRA_MENTION_DISMISSAL_MODEL, JIRA_MENTION_DRAFT_MODEL, JIRA_MENTION_MARK_MODEL } from './mentions.schemas';
@@ -119,7 +120,7 @@ export class JiraMentionsRepository implements OnModuleInit {
         ...removeIds.map((commentId) => ({ deleteOne: { filter: { commentId } } })),
         ...removeKeys.map((key) => ({ deleteMany: { filter: { key } } }))
       ],
-      { timeoutMS }
+      withOperationLimit({}, timeoutMS)
     );
   }
 
@@ -130,7 +131,7 @@ export class JiraMentionsRepository implements OnModuleInit {
         ...upserts.map((d) => ({ replaceOne: { filter: { key: d.key }, replacement: d, upsert: true } })),
         ...removeKeys.map((key) => ({ deleteOne: { filter: { key } } }))
       ],
-      { timeoutMS }
+      withOperationLimit({}, timeoutMS)
     );
   }
 
@@ -138,7 +139,7 @@ export class JiraMentionsRepository implements OnModuleInit {
     if (items.length === 0) return;
     await this.markDocs.bulkWrite(
       items.map((m) => ({ replaceOne: { filter: { key: m.key }, replacement: m, upsert: true } })),
-      { ordered: false, timeoutMS }
+      withOperationLimit({ ordered: false }, timeoutMS)
     );
   }
 
@@ -149,7 +150,7 @@ export class JiraMentionsRepository implements OnModuleInit {
 
   /**
    * The marks were memory only in the file, so the import has none to carry: dismissals and drafts, and a record of every entry it could not place.
-   * One document per call, not a `bulkWrite`: the driver refuses one inside a transaction once the connection has a `timeoutMS` (`MONGO_CONNECT_OPTIONS`).
+   * One document per call, not a `bulkWrite`: each write then has the connection's own limit (`MONGO_CONNECT_OPTIONS`), however long the file is.
    */
   private async importFile(placed: PlacedMentions, session: ClientSession): Promise<{ imported: number; unplaced: number }> {
     const opts = { upsert: true, session };

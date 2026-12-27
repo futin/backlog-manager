@@ -46,7 +46,7 @@ live — a cache would show a run frozen at whatever moment the server last happ
 never write it from the server or the client.
 
 One writer is not one writer PROCESS: `verify` runs detached beside the driver's `watch`, and each used to do a blind read-modify-write of the same file, so a
-heartbeat that read before verify's write and wrote after it put the item's old `verification` array back (#349). Both now go through `mutateRun`, which
+heartbeat that read before verify's write and wrote after it put the item's old `verification` array back (#349). Both go through `mutateRun`, which
 holds `<dir>/run.json.lock` (created `wx`, stamped with the pid) across the re-read and the write; a lock whose pid is dead or whose stamp is older than 30 s
 is broken, and a waiter past `BM_RUN_LOCK_TIMEOUT_MS` (default 5000) exits `1` naming the lock with nothing written. `writeRunAtomic` alone is atomic per
 write, never serialised across writes — a further writer that can run concurrently with these goes through `mutateRun` too. The reader never takes the lock.
@@ -57,6 +57,12 @@ read once, spend its whole teardown in subprocesses, and write that read back �
 `withRunLock` section, the teardown runs outside it and only COLLECTS (attention entries, each item's session id and signalled pid), and one `mutateRun` at the end
 applies those to a fresh read. A session id fills an empty field and never replaces one, because the file's value is the newer fact. `finish` is a plain
 `mutateRun`, with its branch removal and tracker publishes outside it. A lock past its deadline is exit `1` before abort signals or removes anything.
+
+`stage`, `attention`, `assume` and `heartbeat` joined them with `keepalive` (#951), the helper that stamps the run while a review holds the driver's
+foreground. Until then the driver was their only caller and nothing ran beside them; now a beat can land between any one's read and its write, and either blind
+write loses the other's — a `stage` put back to `reviewing`, a `fixLoops` count undone, an attention entry gone. Each still validates, spawns and calls the API
+outside the lock and applies only its own change to the read it takes under it. `keepalive` decides under the same lock whether to beat at all, so it can never
+stamp an item that has just left `reviewing`.
 
 The same one reader now also covers `runs/`, the archive directory `cmdInit` writes to when a new run supersedes a finished one (`archiveStem`,
 `orchestrate.mjs`) — before this feature nothing ever read it back, so a project's whole run history sat on disk with no surface showing it beyond the drawer's
@@ -83,7 +89,7 @@ re-parsing all of them on every request cost about 118 ms at 57 files on 2026-12
 "never cached" reason above is about `run.json`, which changes under a live run on every heartbeat; an archived `runs/<stem>.json` is written once, by
 `cmdInit`'s rename, and nothing writes it again. So `OrchestratorService.archiveMemo` keeps each archived file's tail-stripped entry keyed by path, valid
 while its `(mtimeMs, size)` match a `stat` taken on every request — a file replaced anyway is re-read. A failed read or parse is never memoed and drops any
-earlier entry for that path, so a corrupt file warns on every request as before; every path the latest call did not list is pruned at its end, so a deleted
+earlier entry for that path, so a corrupt file is read again on every request; every path the latest call did not list is pruned at its end, so a deleted
 file or project leaves the memo and the map never outgrows the archive on disk. `run.json` never enters it, and neither `archivedRun()` (one file, in full,
 fresh) nor `localRunIds()` (names only) reads it.
 
@@ -91,6 +97,11 @@ fresh) nor `localRunIds()` (names only) reads it.
 `orchHome()` too, and listing it as a project made `runs()` warn about an unreadable `run.json` on every 5 s poll. `projectDirNames` lists with
 `withFileTypes` and keeps directories, never filtering by name, because a name filter would miss the next file put beside them. A directory with no `run.json`
 still warns: that is a real oddity in a project dir.
+
+**A bad run file is one warning, not one per read** (#934). The board polls `runs()` every 5 s, so one corrupt `run.json` used to be a log line per poll until
+somebody repaired it. `RunFileWarnings`, one per `OrchestratorService`, remembers the last message per file and logs a new or changed one only; a file that
+reads well, or a project directory that is gone, is forgotten, so the same fault coming back is logged again. `runs()`, `archive()` and `archivedRun()` share
+it. What they return did not change: a bad file is still skipped on every read.
 
 ### A run's sidecars are archived beside its run file (task-31)
 
@@ -194,8 +205,9 @@ tell", and the one an older installed skill writes, so every reader counts it fo
 account it asks for counts every file: starting on a spent account loses a session, waiting costs minutes. A server older than the per-account files does not
 see them, so the stack is rebuilt before `pnpm run plugin:sync`.
 
-Every reader is a twin (`readHoldFile` in the server, `readUsageHoldTwin` in `tick.mjs`), because a skill's tools import
-nothing from `server/` and the server imports nothing from a skill, and every reader treats a missing, corrupt or past file as no hold: failing open costs at
+Every reader is a twin (`readHoldFiles` in the server, `readUsageHoldTwin` in the tick's `tick-hold.mjs`, run side by side by
+`test/guards/usage-hold-twin.test.ts`), because a skill's tools import nothing from `server/` and the server imports nothing from a skill, and every
+reader treats a missing, corrupt or past file as no hold: failing open costs at
 most one cut-off session, which writes the hold again. Nothing clears a file but a person deleting it, and nothing needs to — a past `until` is no hold.
 
 A hold counts against nothing. `watch`'s exit `12` is its own, and a limited item is staged nowhere, records no attention entry and moves no retry slot or
@@ -376,7 +388,9 @@ item is worth more than a plan for another; a groom runs only while fewer than N
 pull requests are open. The caps are what stop the morning stack — twenty plans to read, a dozen PRs that conflict with each other — and they are settings,
 not code. Each resolves in one order: the trigger flag (`--max-plans`, `--max-prs`), else `tick.json`'s `maxPlans` / `maxPrs` (Runs › Settings › Backlog
 tick, an integer 1–10), else 3 and 2 (#378). The flag wins because a number written into one schedule's prompt is a fact about that schedule; the setting exists
-because most schedules say nothing, and changing a machine-wide limit by editing every job's prompt was the friction it removed. The setting's floor is 1, not
+because most schedules say nothing, and changing a machine-wide limit by editing every job's prompt was the friction it removed. `--max-points`, else
+`maxPoints`, else off, resolves in the same order and picks rather than caps: only an item scored at or below it is a candidate for an execute
+([why](#story-points-gate-only-where-a-person-sets-a-limit-and-they-are-relative-to-one-project)). The caps' floor is 1, not
 0 — "never groom" is a schedule that should not exist, not a cap — while the flag still accepts 0 for the one job that wants it. The open-PR count is the one read that can fail
 quietly, so every failure is a cap: no `gh`, a non-zero exit, output that does not parse, or a result that reaches the `--limit 500` ceiling (which may have
 been cut) reads `cannot count open PRs` and execute is skipped, never assumed zero. The lock is the other half: `decide` writes it only on `execute` or `groom`,
@@ -486,12 +500,16 @@ recovers nothing it cannot prove.
 
 **The tick breaker** (spec: [2026-10-22-tick-breaker-design.md](../superpowers/specs/2026-10-22-tick-breaker-design.md)).
 `~/.backlog-manager/settings/tick.json` (`$BM_TICK_FILE` to override) is
-`{ "haltAfter": <int>, "maxPlans": <int>, "maxPrs": <int>, "lowRiskAutoMerge": <bool>, "maxUsage": <int 1-100 | null>, "resetAt": { "<abs main-checkout path>":
-"<ISO>" } }` — how many failed ticks in a row halt a project, the two caps a tick job applies when its prompt carries no flag (#378), whether an execute a tick
+`{ "haltAfter": <int>, "maxPlans": <int>, "maxPrs": <int>, "lowRiskAutoMerge": <bool>, "maxUsage": <int 1-100 | null>,
+"maxPoints": <1 | 2 | 3 | 5 | 8 | 13 | null>, "resetAt": { "<abs main-checkout path>": "<ISO>" } }` — how many failed ticks in a row halt a project, the two
+caps a tick job applies when its prompt carries no flag (#378), whether an execute a tick
 launches in `pr` mode may arm auto-merge on a low-risk diff (`lowRiskAutoMerge`, off by default), the five-hour usage percentage at or over which a tick does no
-work (`maxUsage`, `null` = off), and when a person last Reset each one. `maxUsage` is the one key whose absence means off, so it has no read fallback: an
+work (`maxUsage`, `null` = off), the highest story-point score a tick executes (`maxPoints`, `null` = off), and when a person last Reset each one. `maxUsage`'s
+absence means off, so it has no read fallback: an
 integer clamps into 1–100 and anything else reads `null`, while a POST accepts only an integer 1–100 or `null` and answers `400` for the rest instead of
-clamping, because a cap silently bent to 100 holds only at a full window, not at the figure the person typed. It is the fourth file the server owns under
+clamping, because a cap silently bent to 100 holds only at a full window, not at the figure the person typed. `maxPoints` is off when absent too. In
+the file a whole number between two scores reads as the lower one (below 1 as 1, above 13 as 13), so a hand-edited `4` never lets a 5 in and never turns the
+limit off; a POST answers `400` for any value off the scale, for `maxUsage`'s reason. It is the fourth file the server owns under
 `settings/` and it keeps the relationship the other three have with their reader: the server writes it (`writeTickFile`, the only write path, behind 
 `POST /api/ticks/config` and `/reset`), and `tick.mjs` reads it (`readTickSettings`) for `decide` and `status`, while the server reads it only to answer 
 `GET /api/ticks` and to merge its own write. It lives under `settings/` for the reason the watchdog's file once did, though it is not a watchdog setting: that directory
@@ -633,13 +651,11 @@ is the single environment-half gate both hosts call, hoisted out of `BoardView`'
 `watchdogStoodDown` already records.
 
 **Resume for a CRASHED run is behind `watchdogStoodDown`, wherever it is drawn,** because the watchdog may be about to spawn one itself. A paused run was never
-a watchdog subject, so `RunControls` renders nothing for a crashed run and the paused control carries no watchdog clause and no watchdog condition on its
-button. Do not "align" the two.
+a watchdog subject. So `RunControls` draws Resume for a crashed run only once `watchdogStoodDown(run.watchdog)` is true, with Stop beside it either way, and
+the paused control carries no watchdog clause and no watchdog condition on its button. Do not "align" the two.
 
 It lived on `RunStrip`'s crashed strip until task-37, which deleted the strip; the redesign's §8.4.1 moves it to the Runs detail sheet's head, alongside the
-paused Resume that is already there, so neither state has two Resumes to keep in agreement. Between task-37's merge and task 3's there is **no crashed-run
-Resume on the client at all** — a lost affordance (resume by hand from a terminal) and not a lost guarantee, because the hazard the gate exists for is a SECOND
-spawn and a client offering none cannot cause one.
+paused Resume that is already there, so neither state has two Resumes to keep in agreement.
 
 **`noteResume` keeps the poll alive for three minutes, and closes one gap without closing another.** `RESUME_POLL_GRACE_MS`
 (`client/src/hooks/useOrchestratorRuns.ts`) exists because a paused run is neither fresh nor running, so nothing else would poll it after a Resume click — and a
@@ -796,7 +812,7 @@ of those two: `off` and `exhausted` both mean "not right now, and a person may h
 and reporting the weaker reason would invite exactly the click it is there to prevent. `'stopped'` is an eighth `WatchdogEventKind`, logged once per condition
 behind `entry.stoppedLogged` — the ring buffer cannot answer "did I already say this". `AgentsService.resume()` refuses a stopped run with an **uncoded** 409
 for the same reason the resume lock's does not carry `RUN_IN_PROGRESS_CODE`: that code is treated as a silent success by both callers, and this one needs a
-person to cancel the stop.
+person to read that the run is over. A stop cannot be cancelled (bug-53, above), so what is left to them is to let it end and start a new run.
 
 **What was rejected, and why.** A sixth `RunStatus` (`stopped`): `aborted` already means "a person ended this run", and a second spelling would reach every
 exhaustiveness site for no fact anyone could act on differently — the same reasoning that keeps `crashed` from being one. The server writing `run.json`:
@@ -855,8 +871,8 @@ stops execute rather than falling back to either mode, for the reason an
 `unsupported` source never falls back to `files`. A permission-layer
 denial of a git or `gh` step stops those steps and hands over the remaining commands; it is never retried another way. In a tracker project the pushed item then
 carries the `in-review` label, which every per-item gate reads as `a PR is open for this item` (the board and server as `in review, but no open PR references
-this item` once no open PR references it) — see [the eleven item-write
-routes](#the-eleven-item-write-routes-are-guarded-refused-for-files-and-serialised-per-item).
+this item` once no open PR references it) — see [the twelve item-write
+routes](#the-twelve-item-write-routes-are-guarded-refused-for-files-and-serialised-per-item).
 
 **Groom's `pr` mode is the same argument applied to a third tree** (the groom-PR spec). A groom used to land on disk only — uncommitted, in the checkout it ran
 in — so a spec and plan reached a base only when a person committed them, and a tracker project's plan sat on the issue with nothing to review. Started with
@@ -1031,10 +1047,10 @@ _(2026-09-04 note: the skill has since dropped the `-C "$PWD"` clause from both 
 session's cwd was already the project root at every call site. Claude Code's `permissions.allow` grammar matches an entry against the literal command line by
 prefix, so `Bash(git merge:*)` — the very rule the dashboard staged above — would not actually have matched the line quoted above; it starts `git -C`, not
 `git merge`. Dropping the clause made that rule cover the command SKILL.md issued then — until run-scoped bases put `-C "<base tree>"` back into the merge
-(SKILL.md §9; the probe still has none), after which it matched no real merge again (#269). `server/src/agents/merge-check.util.ts` now judges a rule against
-both shapes, and the Orchestrate sheet recommends `mergeAllowRules` (`shared/agent.ts`): `Bash(git merge --no-ff *)` for the probe and
-`Bash(git -C "<project>" merge --no-ff *)` for the merges — the project's literal path, because a `*` before `merge` would also match git's `-c`. The quote
-itself is left exactly as these three runs issued it.)_
+(SKILL.md §9; the probe still has none), after which it matched no real merge again (#269). `server/src/agents/merge-check.util.ts` now judges the
+project's and the user's settings files together against both shapes, and the Orchestrate sheet recommends `mergeAllowRules` (`shared/agent.ts`):
+`Bash(git merge --no-ff *)` for the probe and `Bash(git -C "<project>" merge --no-ff *)` for the merges — the project's literal path, because a `*` before
+`merge` would also match git's `-c`. The quote itself is left exactly as these three runs issued it.)_
 
 Two consequences, and together they are the whole feature: merging is a _choice_ (a run that stops at four reviewed branches is a successful run), and a run
 that wanted to merge and was refused _degrades to that outcome_ rather than parking work that is perfectly good.
@@ -1224,12 +1240,40 @@ the item, its comments, the repo's rules, `docs/` and the code for an answer alr
 `skills/backlog-orchestrate/references/questions.md`; a dispatched `backlog-execute` session carries the same five reasons in its marker rules, in either
 mode, because it never escalates. `park` is unchanged: it never answers, and still records every question verbatim. **The order of the `assumptions` array is
 the overrule ranking** — likeliest-to-be-overruled first, each answer one line naming the choice, the alternative it beat and why — and the schema did not
-change: `RunQueueItem.assumptions` stays `{ question, answer }[]` and the run drawer already renders it in order. Why: `decide` without a rule parked on
+change: `RunQueueItem.assumptions` stays `{ question, answer }[]` and the Runs page's detail sheet (`RunDetail.tsx`) renders it in order. Why: `decide` without a rule parked on
 trivia and answered questions it should never have answered alone, and the assumptions it recorded arrived unranked, so a reviewer could not tell which one to
 check first (#623, #626).
 
 **No fourth `ATTENTION_KIND`** — that list stays the closed set of three and means "a human must look at this item", which a decided-and-merged item does not
 warrant; the same precedent a classifier denial already set, one section above.
+
+## The fix-loop limit is run-scoped, and read from the run file
+
+The fix-loop limit is how many times a run may send one item back to be fixed before it hands the item to a person. It is a whole number from 1 to 6
+(`FIX_LOOP_LIMIT_MIN`, `FIX_LOOP_LIMIT_MAX`, `isFixLoopLimit`), 2 by default, and it travels `questionMode`'s route: Settings seed
+(`orchestrateDefaultFixLoops`) → sheet → the spawn prompt's ` --fix-loops <n>` → `init` → one `run.json` field, `fixLoopLimit`.
+
+**Absent means 2 at every hop**: an older browser, a skill installed before the flag, a hand-typed trigger and a run file written before the field all read as
+the two loops every run used to have, and the default appends nothing to the prompt. **Present but unusable is refused, never clamped**: the endpoint answers
+400 and `init` exits `1` with nothing written, because a clamp would start an unattended run on a limit nobody chose. Only the browser's own setting clamps,
+since it seeds a control a person then sees.
+
+**One shared counter.** Review findings and failing checks spend the same `RunQueueItem.fixLoops`, written only by `stage <id> fixing --fix-loop`. Two counters
+would double the number a person picked, and an item that alternates between a red check and a new finding would get both budgets.
+
+**The driver reads the limit from the run file, never from the trigger it remembers.** `stage --fix-loop` prints `fixLoops` and `fixLoopLimit` on one line, and
+`status --json` carries both. A resumed or unpaused driver never saw a trigger that named the limit, and a resume neither sends nor changes it.
+
+**The tool counts a loop past the limit; it does not refuse one.** The limit says where the driver stops on its own. A person asked about the item may answer
+"keep fixing", and that loop has to run and be counted: a refusal in the tool would leave it uncounted or not run at all. So an item can end above its limit,
+and a reader must not treat that as corrupt.
+
+**One field, not a pair**, for question mode's reason: nothing moves the limit mid-run, so an "effective" twin would record a difference that cannot occur.
+
+**A claim carries no limit.** `ClaimRun`, the run block a claim comment publishes, is read by machines on other versions, and nothing there acts on the limit.
+So another machine's run is served without the field, and its loop count is shown alone: a default filled in would state a limit that run may not have.
+
+A single-item run (`backlog-execute --finish pr`, a tick's execute) is no orchestrator run, has no run file, and keeps its own two fix rounds.
 
 ## `orchestrate.mjs` is always invoked from the project root, never from inside a per-item worktree
 
@@ -1379,7 +1423,11 @@ or task (a tracker body carries it as a `<!-- bm:groomed-at <sha> -->` footer li
 — never an abandon, never an execute stop, never an idea or refactor, none of which changed a plan. It is an anchor, not a state: `drift` derives from it how
 far the base has moved under the paths the plan names, and stores nothing.
 
-`start`/`stop` are still the only two commands that rewrite an existing item's content — `move` renames and never opens the file — so both must round-trip
+`points:` is the fourth, and it is neither a lifecycle key nor a gate: only a limit a person sets reads it. `backlog.mjs points` rewrites that one line in place
+and leaves every other byte alone,
+`updated:` included: a score is a note about an item and not work on it, and restamping would bring an old item back from Archive for being scored.
+
+`start`/`stop` are still the only two commands that re-render an existing item's frontmatter — `move` renames and never opens the file — so both must round-trip
 unknown keys and the body byte-for-byte, and both stamp `updated:` while doing it, inside `writeItemFile`, the one function they both funnel through rather than
 each writing that line itself (a caller added later can't forget a convention it never has to know about). `move` is deliberately excluded from that stamp —
 opening a file just to change one line would reintroduce the exact risk the plain `renameSync` exists to avoid. Every skill path that moves an item calls `stop`
@@ -1397,7 +1445,7 @@ nobody is working the item anymore and there is nothing left to date. Archiving 
 merely _that_ it did — the same historical value a bare `started:` has always carried for this skill, now sitting alongside the elapsed total instead of
 standing in for it. Either skill can stamp an idea now: the original reasoning for refusing one — "an idea has nothing to execute" — held for execute but not
 for groom, since deciding an idea's verdict is itself the active work the marker exists to describe. None of this widens who writes the file: `backlog.mjs` is
-still the single writer, `start`/`stop` are still the only two commands that touch an existing item's content, and the round-trip guarantee above covers both
+still the single writer, `start`/`stop` and `points` are the only commands that touch an existing item's content, and the round-trip guarantee above covers both
 callers identically.
 
 `groom-elapsed:` and `execute-elapsed:` are permanent, accumulating integer counters — one whole-seconds total per activity, never reset, growing by one more
@@ -1479,14 +1527,16 @@ be turned away by the directory check that runs before it.
 
 A plugin install is a copy, not a link: Claude Code loads `~/.claude/plugins/cache/backlog-manager-marketplace/backlog-manager/<version>/`, never the working
 tree. The drift is silent — `started` shipped in `fcd3d16` and the installed plugin sat on the first commit for weeks. The marketplace source is the private
-repo `futin/backlog-manager` over SSH, sparse-checked-out to `.claude-plugin skills`, which is why an install is ~400KB instead of the ~215MB a `directory`
+repo `futin/backlog-manager` over SSH, sparse-checked-out to the published paths — `PUBLISHED_PATHS` in `scripts/sync-plugin.mjs`, explained in
+[the section on `agents/` and the publish surface](#agents-is-part-of-the-plugins-publish-surface) — which is why an install is ~400KB instead of the ~215MB
+a `directory`
 source copied (`node_modules` and `dist` included — the CLI honours no ignore file; checked against 2.1.246, and it rejects a `file://` source, so a local-only
 git source is not on the table). Git is therefore the publishing boundary: the installer sees pushed commits and nothing else, so `plugin:sync` refuses a dirty
-`skills/`, an unpushed HEAD, or a HEAD behind `origin/main` rather than installing stale code and reporting success. It never commits or pushes for you. It also
+published path, an unpushed HEAD, or a HEAD behind `origin/main` rather than installing stale code and reporting success. It never commits or pushes for you. It also
 uninstalls and reinstalls rather than calling `claude plugin update`: that command compares the version in `plugin.json` and stops at "already at the latest
 version" however far the commit behind it has moved, and the cache directory is keyed by version, so the alternative would be a patch bump — another commit,
 another push — on every skills edit. A reinstall from a sparse source is cheap enough that the bump buys nothing. It no-ops when the installed copy already
-matches HEAD, verifies the landed `skills/` by hash, and prunes older version copies — skipping any marked `.in_use`, which a running session still has open.
+matches HEAD, verifies every landed published path by hash, and prunes older version copies — skipping any marked `.in_use`, which a running session still has open.
 New skills load on the next Claude Code restart, not in the session that ran the sync.
 
 ## A new orchestrate rule enters `SKILL.md` as one statement; its story and its rare branches go to `references/`
@@ -1576,9 +1626,10 @@ like stay in the suites that read them, and an `invariants.md` edit now runs `or
 orchestrate case goes into the file for its topic; a file that grows past ~60 s on an idle run is split again rather than grown.
 
 Cases that pin a skill's PROSE — `backlog-groom`'s stamp order and its closing `Groomed on disk only` line, `backlog-execute`'s pre-review checks and the
-`agents/backlog-reviewer.md` half that reads them — have no suite of their own to sit in: those two skills ship a `SKILL.md` and no `tools/`, and `agents/` is
-not under `skills/` at all, so nothing they own is within the node runner's reach. They live in `skills/backlog/tools/backlog.test.mjs`, which is within it,
-rather than in a `tools/` directory invented to hold a test for a skill that has no tool. The `Groomed on disk only` cases go one step further and assert
+`agents/backlog-reviewer.md` half that reads them — have no suite of their own to sit in: `backlog-groom` has no `tools/`, the suites in
+`backlog-execute/tools/` cover `low-risk.mjs` alone, and `agents/` is not under `skills/` at all, so no suite of theirs reads the prose. They live in
+`skills/backlog/tools/backlog.test.mjs`, which the node runner does reach,
+rather than in a `tools/` directory invented to hold a test for prose no tool reads. The `Groomed on disk only` cases go one step further and assert
 `skills/backlog-orchestrate/SKILL.md`'s half of the seam in that same suite although orchestrate has `orchestrate*.test.mjs` of its own, because the rule is
 two skills agreeing on one sentence, and a suite that reads only one half is green while the halves drift apart; the reviewer/execute pair is the same shape.
 Reading another skill's file as text is not importing it — no module edge is created — so the "one skill's `tools/` may never import another's" rule (the
@@ -1869,29 +1920,31 @@ its `trigger:`, so the constant is that declaration, not an invention on the ser
 derived action (groom vs. execute) is a client-editable default the launch sheet composes and a human reader may reword before sending; `orchestrate` has no
 equivalent decision to leave open — it always means the same thing, "hand this project's whole groomed queue to the skill," so there is nothing legitimate for a
 caller to vary. `AgentOrchestrateRequest` (the body shape `POST /api/agents/orchestrate` accepts) has no `prompt` field to begin with, and `AgentsController`'s
-handler rebuilds the service call field by field from `project`, `model`, `effort`, `permissionMode`, `ids`, `mergeMode`, `questionMode`, `base` and `review` alone — so a
-`prompt` sent in the request body is not validated and rejected, it is simply never read. That is the same mechanism `dispatch` already relies on for every field outside its own request type,
-applied here to the one field that would otherwise be the sole way an attacker-controlled cross-origin request could make an unattended, headless session do
-anything at all.
+handler rebuilds the service call field by field from `project`, `model`, `effort`, `permissionMode`, `ids`, `mergeMode`, `questionMode`, `fixLoopLimit`, `base`
+and `review` alone — so a `prompt` sent in the request body is not validated and rejected, it is simply never read. That is the same mechanism `dispatch`
+already relies on for every field outside its own request type, applied here to the one field that would otherwise be the sole way an attacker-controlled
+cross-origin request could make an unattended, headless session do anything at all.
 
-`ids` was the first thing a caller could put into that string (merge mode, question mode and the base joined it later — see the end of this section), and it is
-not an exception to the rule above so much as the clearest statement of it.
+`ids` was the first thing a caller could put into that string (merge mode, question mode, the base and the fix-loop limit joined it later — see the end of this
+section), and it is not an exception to the rule above so much as the clearest statement of it.
 
-**The five influences are not all the same kind of safe, and the difference has to be stated rather than averaged over.** `mergeMode` and `questionMode` are the
-tightest: each appends nothing or a compile-time literal selected by a guard, so no caller-supplied character reaches the prompt through either channel
-at all. An `ids` entry is looser — caller text that passed a shape check and was then proved against a closed vocabulary. **`base` is the first and only member
-whose caller-supplied text is appended verbatim**, which is why it is proved the way an id is (a ref-name check, then membership in this project's own local
-branches — see
-[the merge happens in whichever tree holds the base](#the-merge-happens-in-whichever-tree-holds-the-base-and-the-run-removes-only-the-tree-it-made)) rather than
-clamped the way an enum is. The review flags sit with `mergeMode` and `questionMode`, not with `base`: appended only when the request carried a `review` that
-`parseReviewConfig` accepted, every token is a fixed `--review-*` name or a value checked against a closed list or an integer range, so a caller picks among
-values but never supplies a character. Any statement here that every appended flag is a compile-time literal is therefore false and must not be restored: it was
-true of two flags out of three, then of two out of four, and the review flags' integer limit keeps it false at five. Each is appended only off its own guard,
-and each default appends nothing, so a request written
-before any of these fields existed composes the byte-identical prompt it always did. The board's Orchestrate sheet can narrow a run to a subset of the queue, which means the
-spawned session has to be told `/backlog-orchestrate task-3 bug-7` rather than the bare trigger — `--ids` is a flag `orchestrate.mjs`'s own `init` and `plan`
-have always taken, and `SKILL.md` documents the trigger as `/backlog-orchestrate [ids…] [--max N] [--base <ref>] [--merge-mode branch|pr] [--question-mode decide] [--review-mode same|split --review-… <value>…]`. What makes that safe is that the server never _accepts_
-prompt text, it _composes_ the prompt out of the constant plus values that have passed two independent checks (`resolveIds`, `orchestrate-args.service.ts`):
+**The six influences are not all the same kind of safe, and the difference has to be stated rather than averaged over.** `mergeMode` and `questionMode` are the
+tightest: each appends nothing or a compile-time literal selected by a guard, so no caller-supplied character reaches the prompt through either channel at all.
+`fixLoopLimit` is as tight by another road: it appends no literal but a number, one the server checked against 1 to 6 and then printed itself, so again no
+character of the caller's is in it. An `ids` entry is looser — caller text that passed a shape check and was then proved against a closed vocabulary. **`base`
+is the first and only member whose caller-supplied text is appended verbatim**, which is why it is proved the way an id is (a ref-name check, then membership in
+this project's own local branches — see [the merge happens in whichever tree holds the
+base](#the-merge-happens-in-whichever-tree-holds-the-base-and-the-run-removes-only-the-tree-it-made)) rather than clamped the way an enum is. The review flags
+sit with `mergeMode` and `questionMode`, not with `base`: appended only when the request carried a `review` that `parseReviewConfig` accepted, every token is a
+fixed `--review-*` name or a value checked against a closed list or an integer range, so a caller picks among values but never supplies a character. Any
+statement here that every appended flag is a compile-time literal is therefore false and must not be restored: it was true of two flags out of three, then of
+two out of four, and the review flags' integer limit and the fix-loop limit keep it false at six. Each is appended only off its own guard, and each default
+appends nothing, so a request written before any of these fields existed composes the byte-identical prompt it always did. The board's Orchestrate sheet can
+narrow a run to a subset of the queue, which means the spawned session has to be told `/backlog-orchestrate task-3 bug-7` rather than the bare trigger — `--ids`
+is a flag `orchestrate.mjs`'s own `init` and `plan` have always taken, and `SKILL.md` documents the trigger as
+`/backlog-orchestrate [ids…] [--max N] [--base <ref>] [--merge-mode branch|pr] [--question-mode decide] [--fix-loops <n>] [--review-mode same|split --review-… <value>…]`.
+What makes that safe is that the server never _accepts_ prompt text, it _composes_ the prompt out of the constant plus values that have passed two independent
+checks (`resolveIds`, `orchestrate-args.service.ts`):
 
 1. **Shape** — `isItemId` (`shared/agent.ts`), the same `^[a-z]+-\d+$` `backlog.mjs`'s own `ID_SHAPE` enforces. What survives is a bare identifier: no
    whitespace, no path separator, no shell metacharacter, and no newline to split the one-line prompt with.
@@ -1921,16 +1974,21 @@ and each one's DEFAULT appends
 nothing — `merge` there, `park` here — so a default run's prompt stays byte-identical to what shipped before either field existed. `pr` carries one more
 check than its sibling: `resolveMergeMode` takes the project and answers a 400 when the project's resolved source is not `github`, before anything spawns.
 
-The fourth is `base` (task-44), and it is the loosest of the five in form: it appends the caller's OWN text, ` --base <ref>`, where the other two append
-literals. What makes it acceptable is that `resolveBase` proves it the way `resolveIds` proves an id — a ref-name check, then membership in this project's own
-local branches — before anything is composed. Its default `'main'` appends nothing, like the other two. Order is ids, then `--merge-mode`, then
-`--question-mode`, then `--base`, then the review flags: ids first because the tool reads bare tokens as ids and a flag ahead of them would swallow the first
-one, and each later flag appended after the ones that predate it so every prompt this endpoint composed before a given field existed stays a byte-exact prefix
-of what it composes now.
+The fourth is `fixLoopLimit`: ` --fix-loops <n>`, where `<n>` is the server's own print of a number `resolveFixLoopLimit` checked against 1 to 6. Its default,
+2, appends nothing, and that matters beyond byte-identity: a skill installed before the flag existed reads the bare number as an item id, so only a launch that
+changed the limit may carry one.
 
-The review flags are the second caller-derived value beside `base`. The Reviewer picker sends `review`, a `ReviewConfig`, only when it differs from the saved
-setting; `parseReviewConfig` validates it (a 400 `review: <member> is not a valid reviewer setting` otherwise), and what is appended is `reviewFlags` of the
-validated config — fixed `--review-*` names and values from closed lists or an integer range — never the caller's text. Absent appends nothing.
+The fifth is `base` (task-44), and it is the loosest of the six in form: it appends the caller's OWN text, ` --base <ref>`, where the two modes append
+literals. What makes it acceptable is that `resolveBase` proves it the way `resolveIds` proves an id — a ref-name check, then membership in this project's own
+local branches — before anything is composed. Its default `'main'` appends nothing, like the others. Order is ids, then `--merge-mode`, then
+`--question-mode`, then `--fix-loops`, then `--base`, then the review flags: ids first because the tool reads bare tokens as ids and a flag ahead of them would
+swallow the first one. The rest is a fixed order the tests pin and no parser depends on. `--fix-loops` stands with the other run-scoped choices, ahead of the
+older `--base`; since its default appends nothing, every request written before the field existed still composes the prompt it always did.
+
+The review flags are the third caller-derived value, beside `base` and the fix-loop limit. The Reviewer picker sends `review`, a `ReviewConfig`, only when it
+differs from the saved setting; `parseReviewConfig` validates it (a 400 `review: <member> is not a valid reviewer setting` otherwise), and what is appended is
+`reviewFlags` of the validated config — fixed `--review-*` names and values from closed lists or an integer range — never the caller's text. Absent appends
+nothing.
 
 **The Jira prompt (phase 5) is the second composed prompt, and the first whose subject is text written by a stranger.** Unless the person edits it (below),
 the session is told whatever `composeJiraPrompt` (`server/src/jira/prompt.util.ts`) returns, and that is ONE function with two callers — `GET /api/jira/prompt`
@@ -2013,8 +2071,8 @@ answers `200`. A healthy dashboard plus an unreachable one is the signature of t
 
 Its `POST /api/spawn` takes a `dirName` resolved against projects active inside its `LOOKBACK_HOURS` (24 by default), so a quiet repo has no key to send.
 Accepted, not worked around: the alternative is teaching that app to take an absolute path, which widens the widest write surface it has. This is one of the
-five blocks that leave a control on screen (the other four are a local skill session's `started:` stamp, an open PR, an outsider's issue no groom has pinned and a live run's claim — see the
-`dispatchGate` section below): the button's own `title` and its visually-hidden `aria-describedby` span carry the per-item reason (it names the path, and
+per-item blocks that leave a control on screen (see the `dispatchGate` section below): the button's own `title` and its visually-hidden `aria-describedby` span
+carry the per-item reason (it names the path, and
 nothing else in the UI does), while Settings lists the host-level setup — including the two fixes for this one, a session in that repo or a higher
 `LOOKBACK_HOURS`. That reason states the missing path as fact and the lookback only as a likelihood ("the dashboard does not list X — most likely no Claude
 session there…"), because every reader of the string is one step removed from the dashboard's own answer: the server holds a project map for up to
@@ -2065,7 +2123,7 @@ answer:
   open, until a person noticed. The mapper now drops `inReview` while `TrackerPollerService.reviewLifted` holds — a PR whose body references the issue after a
   keyword (`pullRefs`: GitHub's closing words plus `ref`/`refs`; a bare `#n` mention never counts) merged into the repo's default branch, no referencing PR
   is open, and that merge is the most recently closed referencing PR (`decidingPull`). The latest, never any: groom's `pr`-mode plan PR says `Refs #<n>` and
-  merges into main before execute runs, so "any merged PR" would lift the guard over an execute PR later closed unmerged and run the item twice. Derived, never written: the server's tracker writes are the eleven guarded routes and a merge the poller sees is not one, so the label stays on the
+  merges into main before execute runs, so "any merged PR" would lift the guard over an execute PR later closed unmerged and run the item twice. Derived, never written: the server's tracker writes are the twelve guarded routes and a merge the poller sees is not one, so the label stays on the
   issue and `review <n> off` stays the person's tidy-up. The issues read already carries every PR with `merged_at`; only the BASE needs `GET /pulls/<n>`, made
   once per merged PR that could lift a still-labelled OPEN issue and cached for the process (a closed issue is never asked about: no gate reads the flag on a done item, and its label is never removed, so asking cost every restart ~400 calls, 2026-12-10), a failure leaving the guard on. A latest merge into a feature branch, a
   latest PR closed unmerged and a base not yet learned all keep it — the first two because the work has not reached the default branch.
@@ -2111,7 +2169,7 @@ second session against an item held in another worktree on `backlog/<id>`.
 The in-progress block was bug-12, the same shape one rung down and with the data in the opposite place: the card rendered its amber in-progress bar and an
 enabled dispatch button side by side, one telling the reader a session held this item and the other offering to start a second one against it.
 
-**One of the four lets the click through anyway, and only one: a project-visibility block re-asks the status instead of swallowing the click** (bug-13).
+**One of them lets the click through anyway, and only one: a project-visibility block re-asks the status instead of swallowing the click** (bug-13).
 While its reads succeed, `useAgents` refetches on mount and window focus alone, deliberately — what changes the answer happens outside the tab and you come back
 to the tab afterwards — and that reasoning simply has no purchase on a window that never loses focus (a board on a second monitor, or the only window in use).
 The staleness that follows was argued to be bounded: `PROJECT_TTL_MS`'s own comment said a minute of it "costs a disabled button that would have worked, which
@@ -2483,11 +2541,9 @@ itself ever changing, which is exactly why this section's own heading used to na
 (`resume`) landed, then again when a fourth and fifth did: `test/agents/agents-origin-guard.test.ts`'s own parametrized route list — `plan`, `dispatch`, `orchestrate`,
 `resume`, `watchdog/config` — is where the actual set lives now, not a number carried in this prose.
 
-That list has since outgrown those five, which is the point of keeping it there: `pause` and `stop`, the item writes, Jira's `dispatch-jira` (the second
-session-starting POST) and its `jira-stop`, and the four `/api/dashboards` settings POSTs, guarded because they change which machine a launch may be sent to
-and so are as guarded as the launch itself. The POSTs that list does not carry — Jira's settings and issue writes, the two `/api/ticks` writes and
-`POST /api/trackers/sync`, and also the Jira mention writes, GitLab's `sweep` and `sync` and `POST /api/settings/headless` — carry the same
-`SameOriginPostGuard` and are pinned in their own route suites.
+That list has since outgrown those five, which is the point of keeping it there. The rule is wider than the list: every POST carries `SameOriginPostGuard`,
+the dashboards' settings included, because they change which machine a launch may be sent to and so are as guarded as the launch itself. A POST missing from
+that suite's `GUARDED` list is pinned in its own route suite instead, so a new one goes into one or the other.
 
 That reach is why the guard sits at the server root beside `security.ts` and `allowed-hosts.ts` rather than inside `agents/`: every module with a POST uses
 it, none lists it in `providers:` (Nest registers a `@UseGuards` class as an injectable of the controller's own module), and
@@ -2784,6 +2840,14 @@ exactly one claim is visible afterwards and every subsequent write is checked ag
 and led by someone else. A crashed run is claimable by anybody, which is the point — that is the state a resume exists for, and refusing there would make the
 lease the thing that strands a run.
 
+**A second driver was once this app's own doing, and the fix is a heartbeat, not a process check in the watchdog** (#951). A review runs in the driver's
+foreground and stamped nothing, so one longer than `RUN_STALE_MS` read as a crash, and the sweeper's resume passed all three layers as designed: the run was
+stale, so `claim` was right to grant it. `keepalive` removes the false reading at its source by stamping the run while the review lasts, for as long as the
+driver's own process is in Claude Code's session registry. The other place to ask that question was the sweeper, and it was left alone. The server runs in a
+container, where neither the host's process table nor its registry can be trusted to answer, and `fresh` has more readers than the watchdog — the board's
+`crashed` pill, `init`, `claim` and another machine's Runs page all judge the same stamp — so a check in one of them would leave the rest calling a healthy run
+dead. A driver that dies mid-review still stops being stamped within a minute, and reads as crashed `RUN_STALE_MS` after that.
+
 **The layer-2 lock outlives the sweeper's interest in a run** (review round 1). `resumeSpawnAt` lives on `WatchdogEntry`, and `sweep()` used to prune every
 entry whose run was not `running` — which a `paused` run never is. Any tick, including one armed by a completely different project, deleted the entry and the
 lock with it, and the next Resume click spawned a second session into a run already being resumed. Crashed runs were never exposed, since a crashed run IS
@@ -2991,8 +3055,9 @@ every other JSON file it reads belongs to a skill's own CLI — `registry.json` 
 anything to say about how eagerly _this server_ watches for a crashed run, so there was no existing single-writer file for the setting to join. Env vars alone
 would have worked too, at the cost of editing `.env` and restarting the container for every change; the user asked for Settings, which needs a store a
 server-side write can actually reach. That store was `settings/watchdog.json` and is now the `watchdog` document of the `settings` collection in MongoDB, where
-the same reasoning picks the database: the server's own settings (the watchdog, the tracker and GitLab sync intervals, the time zone, the dashboards and the Jira
-settings, below) are state THIS server owns, and one database with compare-and-set writes replaces a handful of files each with its own atomic-write and
+the same reasoning picks the database: the server's own settings (the watchdog, the tracker and GitLab sync intervals, the time zone, the `table-columns`
+widths, the dashboards and the Jira settings, below) are state THIS server owns, and one database with compare-and-set writes replaces a handful of files each
+with its own atomic-write and
 unreadable-file rule. The files are the first-boot import's source only (`MigrationService` renames each `<name>.migrated-<ISO>` after importing it).
 
 `docker-compose.yml` still mounts `~/.backlog-manager` read-only for everything else and keeps one nested mount, `~/.backlog-manager/settings`, read-write: it is
@@ -3029,7 +3094,7 @@ the one zone every device draws the board in. It joined the server's own setting
 server-side write must reach — and follows its posture: read fresh, never cached, every failure reading as the default (`null`, each browser's own zone), one
 writer (`POST /api/settings/timezone`). It departs from the other settings on one point: a `timezone.json` that does not parse is recorded `bad` at import
 (imported as nothing, never retried) rather than refused, because it holds one value and the write replaces that value whole — there is nothing a write could lose,
-and the person picking a zone is the repair. No skill reads it.
+and the person picking a zone is the repair. A `table-columns.json` that does not parse is treated the same way. No skill reads it.
 
 `settings/review.json` (#507, `server/src/settings/review-config.util.ts`) holds which model and effort review a branch's diff, and stays a FILE because a skill reads it.
 It follows the time zone's posture point for point — read fresh, never cached, every failure reading as the defaults (`DEFAULT_REVIEW_CONFIG`, flagged `fileError` when the file exists but is
@@ -3050,8 +3115,9 @@ nothing from `shared/` — pinned by `test/guards/headless-twin.test.ts`.
 Two switches guard the watchdog, and they answer different questions. `WatchdogConfig.enabled` (the setting's own field, read fresh on every tick) is the
 _user's_ switch: a disabled watchdog still arms, ticks and reports the crashed run it would have resumed — it only withholds the spawn, which is what keeps the
 strip's "off — resume by hand" clause an honest fact rather than a guess produced by nothing watching at all. `BM_WATCHDOG=off` is the _operator's_ switch: no
-timer, no reads, no spawn, full stop. It exists for one concrete, verified reason — the sweeper's boot-time scan reads `orchHome()`, which for any jest suite
-that leaves `BM_ORCH_HOME` unset resolves to the developer's _real_ orchestrator directory. This was not a hypothetical: while implementing the sweeper, a read
+timer, no reads, no spawn, full stop. It exists for one concrete, verified reason — the sweeper's boot-time scan reads `orchHome()`, which for a jest suite
+with `BM_ORCH_HOME` unset (`test/helpers/env.ts` gives it a temp default since #941) resolves to the developer's _real_ orchestrator directory.
+This was not a hypothetical: while implementing the sweeper, a read
 of that real directory (read-only, no writes) turned up a live, currently-heartbeating run — `run-20260904-210004`, heartbeat 28 seconds old at the time, which
 was the very run executing this feature's own implementation plan. Had `test/helpers/env.ts` not defaulted `BM_WATCHDOG=off` for every suite first, any test
 that builds `AppModule` with `BM_AGENTS` on would have armed a live sweeper against that directory for the length of every `pnpm test` run — not a stubbed
@@ -3090,9 +3156,10 @@ authority ("does the payload have an entry at all") while `MergedRun.isLive` sta
 is the breathing dot, and nothing else does. Which SHEET a row is in is decided by `splitLive` on "does the payload still list this run as `running` or
 `paused`", freshness deliberately excluded: gating that on `fresh` is what used to drop a crashed run into history among finished ones, where a reader scanning
 for trouble does not look. It had to be split because the two fields answer different questions: `status` says whether the run is over, `fresh` says whether the
-heartbeat is recent, and review or merge routinely outlast `RUN_STALE_MS` (57 gaps over 15 minutes across this machine's archived runs, worst two 249 and 206
-minutes). Gating the data on `fresh` handed those windows to `useOrchestratorArchive`, which by design never polls, while the 5s live poll kept arriving and
-being discarded — so the one surface built to watch a run happen froze until a reload.
+heartbeat is recent, and a healthy run can outlast `RUN_STALE_MS` between two heartbeats — a merge still can, and a review did until `keepalive` (#951) — (57
+gaps over 15 minutes across this machine's archived runs when this was measured, worst two 249 and 206 minutes). Gating the data on `fresh` handed those windows
+to `useOrchestratorArchive`, which by design never polls, while the 5s live poll kept arriving and being discarded — so the one surface built to watch a run
+happen froze until a reload.
 
 Both status badges (the Runs row, the detail sheet's `status` fact) read `crashed` through `runStatusChip` (`lib/run-stage.ts`), the one implementation of that
 substitution, derived from the live entry and never from `authority` — an archive record carries no `fresh` field and must keep printing its recorded status.
@@ -3506,7 +3573,9 @@ an integer, and `process.exitCode = undefined` and `process.exit(undefined)` bot
 
 What `process.exit()` bought was a forced teardown even if something _were_ holding the event loop open. Measured against both files as they stand:
 
-- **`backlog.mjs` holds nothing open.** Every read is synchronous `fs`. No timer, no child process, no server, no stdin read.
+- **`backlog.mjs` holds nothing open.** File reads are synchronous `fs`, and its git children are `spawnSync`, reaped before the call returns. Every `fetch`
+  is awaited with `connection: close`, its deadline is `AbortSignal.timeout`, whose timer Node unrefs, and the import's pacing `setTimeout` is awaited too. No
+  server, no stdin read. The comment above the tool's entry guard makes the same argument.
 - **`orchestrate.mjs` holds nothing open either, despite looking like it might** — this was ref-3's one genuinely open question. Every child process is
   `spawnSync`, reaped before the call returns, and `watch`'s polling sleep is `sleepSync`: an `Atomics.wait` on a throwaway `SharedArrayBuffer`, which _blocks
   the thread_ rather than scheduling a timer. There is no `setTimeout`, no `setInterval`, no `async`/`await`, no server and no stdin read in the file, so
@@ -3531,9 +3600,10 @@ Three cases, because each covers something the others cannot:
   `backlog.test.mjs`'s `board --json` over 250 seeded items, and `orchestrate-usage.test.mjs`'s `status --json` over a 250-item committed queue. Both assert the
   measured byte count, not just that the JSON parses — a fixture that lands under the buffer is vacuous, and a test that redirected to a file could not fail on
   this bug at all. Both were observed red at exactly 65,536 bytes before the fix.
-- A source guard in `backlog.test.mjs` reading all three tools as text (`backlog.mjs`, `orchestrate.mjs`, `retro.mjs`), asserting each sets
-  `process.exitCode = main(` and that no non-comment line calls `process.exit(`. It lives beside the other cross-skill cases in that suite, for the same reason
-  they do: the rule spans three skills and a suite reading one half cannot catch the halves drifting. It is also the only one of the three that covers a CLI or
+- A source guard in `backlog.test.mjs` reading every file in its `CLI_SOURCES` as text, asserting each has one of the entry shapes `ENTRY_SHAPES` gives that
+  file and that no non-comment line calls `process.exit(`. It lives beside the other cross-skill cases in that suite, for the same reason
+  they do: the rule spans every skill with a CLI and a suite reading one of them cannot catch the others drifting. It is also the only one
+  of the three that covers a CLI or
   an entry point nobody has written yet. Comment lines are stripped before matching because `retro.mjs`'s own note quotes the literal `process.exit()` twice
   while being the correct file.
 
@@ -3621,12 +3691,12 @@ not rediscovered** — since built, as task-35, against exactly these anchors; s
 "read `invariants.md` §A, §B, §C" — they consume this document's anchor shape, so a split after they exist rewrites every one of them on top of every `Why:`
 pointer in `CLAUDE.md` (a set that grows with each rule — it was 45 when this was decided and 47 by bug-33, which is exactly why the argument is stated as
 "every one of them" rather than as a number). This decision therefore had to be made first, and it is now made: **idea-11 may be built against the current
-anchors.** It has been: the four pointer files under `.claude/rules/` cite 34 of them. If a split is ever reopened it has to land _before_ those pointers, not
-after — which now means rewriting those four files as well as every `Why:` line in CLAUDE.md.
+anchors.** It has been, and since 2026-09-22 the files under `.claude/rules/` hold the mechanism themselves and still cite this file by anchor. So a split,
+if it is ever reopened, has to rewrite those files as well as every `Why:` line in CLAUDE.md.
 
 **What would reopen it**, stated concretely rather than as "if it gets too big": something other than a human or an anchor-following agent starts reading this
 file end to end on a routine path — a rules loader, a retrieval step, a skill that `cat`s it (the `.claude/rules/` pointers are not that: they carry anchors,
-and the loader injects the 12-to-16-line pointer file, never this one) — at which point the 170 KB stops being inert and the per-section split earns its
+and the loader injects the rule file, never this one) — at which point this file's size stops being inert and the per-section split earns its
 rewrite. Absent that, growth alone does not.
 
 ## Path-scoped `.claude/rules` reach a headless run in a linked worktree (task-35)
@@ -3890,7 +3960,7 @@ The Jira section's five pages are switched by the rail's tree, or a link threade
 
 ### The tree rule is Runs' and Settings', applied a third time
 
-Board, Sessions, Mentions and Setup are four pages under one rail entry — five with the ticket page, whose row the tree draws only while a key is held — which is the shape Runs (History, Watchdog, Ticks, Settings) and Settings (General, Dashboards) already have, and the rule those
+Board, Sessions, Mentions and Setup are four pages under one rail entry — the ticket page never has a row, for the reason below — which is the shape Runs (History, Watchdog, Ticks, Settings) and Settings (General, Dashboards) already have, and the rule those
 two settled is that the tree is the switch at every width: the rail's trees stand open below 700 px, so a segmented control on the page would be a second
 wording of the same choice, free to drift from the tree's and reached in the same number of taps. Task-38 deleted Runs' in-page pair for that reason and task-42
 never gave Settings one; a Jira page switch would have been the first thing a later reader removed, so it was never drawn.
@@ -3903,7 +3973,7 @@ page value lives in a module store (`hooks/useJiraPage.ts`, on `hooks/persistedS
 the tree and the page are two mounted writers, and a per-caller copy would leave one of them looking at the page the other has just left.
 
 The ticket page (Jira detail tabs spec §2) adds links of the same kind and no switch: the issue modal's `Open full page ↗`, and a Cmd-, Ctrl- or middle-click
-on a card, a list row or a Sessions title. Each is `JiraView`'s `openPage`, which writes the ticket key store first (with the origin, the page it was clicked
+on a card, a lane header's title, a list row or a Sessions title. Each is `JiraView`'s `openPage`, which writes the ticket key store first (with the origin, the page it was clicked
 on) and then calls the same threaded `onOpenJiraPage('ticket')`, so a link to a ticket means what any other page link means. The rail has no ticket row, because
 the ticket is not a place a reader returns to by menu: it is a link. The key lives in the address (`/?section=jira&ticket=<KEY>`), so a reload, a paste and a
 new tab reopen it and the browser's Back leaves it; a `ticket` page with no key would be a page with nothing to read, so `JiraView` writes `board` back for a
@@ -4066,8 +4136,10 @@ scheduled after the current tick's awaits complete, so two ticks can never overl
 re-entered by its own successor with two syncs racing for one repo's cache. It arms only while at least one registered project resolves to `github` AND a token
 is present, and disarms on the tick that finds either half missing. A standing interval against a registry where nobody has connected anything is exactly the
 cost the watchdog's own rule exists to refuse — and this loop would make HTTP requests rather than directory reads. `arm()` is called from the bootstrap hook
-and from `GithubSource.list`, which is reached precisely when a project resolved to `github`: the cheapest honest signal that something is connected, and the
-reason a repo connected after boot is polled from the first board read that touches it. Since #822 the chain is `PollChain` (`server/src/poll-chain.util.ts`),
+and from `GithubSource.begin`, which is reached precisely when a project resolved to `github`: the cheapest honest signal that something is connected, and the
+reason a repo connected after boot is polled from the first board read that touches it. It was `GithubSource.list` until #934, and `list` runs once per project:
+every arm reads the whole `trackerSync` collection, and so did every `summary`, so one board read cost two reads per GitHub project. `ItemsService` now calls
+`begin` at most once per request, and the map `arm()` answers fills every row of that request — then it is dropped, so it is no cache and has no age. Since #822 the chain is `PollChain` (`server/src/poll-chain.util.ts`),
 one home for the GitHub, Jira and GitLab pollers' timer, joined sweep, mid-sweep re-arm and hard stop: the three had been hand-copies, and the copies drifted — the Jira one
 lacked the GitLab one's catch until #712 and the GitHub one until #822, so a throw inside its sweep ended the loop until the next board read re-armed it.
 
@@ -4082,7 +4154,8 @@ slower one once its interval has elapsed since its last sync, stamped on failure
 ## The state store is MongoDB and the server boots without it
 
 The server's own state that used to be a handful of JSON files under `~/.backlog-manager/settings/` — the Jira settings and link store, the Jira mention
-dismissals, drafts and marks, the dashboards list, the time zone, the tracker and GitLab sync intervals and the watchdog's knobs — lives in MongoDB. What stays a
+dismissals, drafts and marks, the dashboards list, the time zone, the `table-columns` widths, the tracker and GitLab sync intervals and the watchdog's
+knobs — lives in MongoDB. What stays a
 file is what a skill reads or writes: `registry.json` and each project's `backlog/`, `run.json`, `review.json`, `tick.json`, `headless.json` and
 `orchestrator-control/`. No skill, `jira.mjs`, `tick.mjs`, `review.mjs` or `orchestrate.mjs` ever talks to Mongo, so a skill that needs one of these values asks the
 server's route, as `jira.mjs` always has. The reason for the move is not scale: each file had its own atomic-write rule, its own "unreadable file" rule and its own
@@ -4092,8 +4165,9 @@ lost-update behaviour (the later of two concurrent writes won), and a document s
 opened with `bufferCommands: false` and a two-second server-selection timeout, with a background retry for a first failed attempt. A stopped Mongo is therefore a state
 the board shows (`GET /api/health` carries `db: 'unavailable'`, `ok` stays true), not a failed boot, and a call made while disconnected fails at once instead of
 hanging, and a connect attempt gives up after two seconds. A Mongo that is connected and answers nothing (a paused container, a full disk) is the third state,
-and the one neither setting reaches: a read then held its request for about 40 seconds (#879). So every operation has five seconds in all (`timeoutMS`), retry
-included, and ends in the same 503; only `MigrationService`'s own long work (collections and indexes, the import, a tier-1 resend) has a minute. The rule for
+and the one neither setting reaches: a read then held its request for about 40 seconds (#879). So every wait on a socket or a
+connection is bounded, which adds up to five seconds with the retry included, and ends in the same 503; only `MigrationService`'s own long work (indexes, the
+import's retries, a tier-1 resend) has a minute. The rule for
 what that failure means is one sentence: a read that GATES a write, a spawn or an outbound call fails closed — 503 `database unavailable`, nothing done — and a
 read that only DECORATES a display degrades to the value a missing file always gave. `POST /api/agents/stop` and `jira-stop` are the recovery paths that work
 through an outage; the abort's and release's dashboard read falls back to home alone, but on a tracker project both are still gated by the sync read (503).
@@ -4112,7 +4186,8 @@ payload's `saveError`. The mention reply's `uncertain` mark is written BEFORE th
 **An import is once, and a bad file is a per-store decision.** `MigrationService` imports each store's file on first boot, records it in `migrations`, and renames the
 file `<name>.migrated-<ISO>` (the upserts and the `migrations` row are one transaction, so a crash leaves nothing or both; a crash after the commit leaves the file un-renamed and unread). Until a store is imported it refuses,
 so nothing reads an empty link store at boot and no write lands before the import could overwrite it. A file that does not parse is `empty` for the machine-written
-history (links, mentions, time zone: recorded `bad`, never retried, so a file fixed later can never import over newer Mongo data) and `refuse` for the hand-authored
+history and the two display settings (links, mentions, time zone, `table-columns`: recorded `bad`, never retried, so a file fixed later can
+never import over newer Mongo data) and `refuse` for the hand-authored
 settings (the Jira settings, dashboards, tracker sync, GitLab sync, watchdog: nothing recorded, retried at every boot, writes 503). A missing file with a
 `.migrated-*` sibling means the volume was lost: the newest sibling is imported, never a silent empty start — unless the store already holds documents written
 since the loss, which are newer than any copy and are kept (#757). A volume lost while the server runs is repaired by the next connected pass, not left for a
@@ -4147,7 +4222,7 @@ So `off` refuses them all, with one sentence naming the repo and the fix — `sy
 composed in exactly one server place (`TrackerPollerService.syncOffBlocks`, which `syncOffBlock` asks about one project) and pinned byte for byte against the
 client's copy (`syncOffReason`), since the client cannot import the server's composer.
 
-The ten `/api/items/*` writes refuse inside the per-item serialisation and before any request to GitHub; `dispatch`, `orchestrate` and `resume` refuse
+The eleven `/api/items/*` writes of `items-write.controller.ts` refuse inside the per-item serialisation and before any request to GitHub; `dispatch`, `orchestrate` and `resume` refuse
 before any spawn; `abort` refuses before its dashboard stop, since a stop followed by a refused release would kill a session and leave its claim live; `plan()` names the same sentence as its block, so the launch sheet never offers what dispatch would refuse; and the board disables — never
 hides — the dispatch control and the Orchestrate chip, because it is a per-project block rather than an environment one. Resume is on the list as belt and
 braces for the route's own 409: a hand-edited file can still turn a repo off under a paused run.
@@ -4305,7 +4380,7 @@ records the reset TIME (not a duration, which goes stale the moment it is drawn)
 request at all, not even a conditional one: a `304` is free against the budget but a `403` is not, and asking again before the reset is how an app earns a
 secondary limit on top of the one it has.
 
-**The label set has one home and one cross-file guard.** `server/src/tracker/labels.ts` lists the eleven labels — spec §5.2's eight, `orchestrator:queued` (task-52), `in-review` (execute `pr` mode) and `plan-review` (backlog-tick) — and the poller creates whichever
+**The label set has one home and one cross-file guard.** `server/src/tracker/labels.ts` lists the seventeen labels — spec §5.2's eight, `orchestrator:queued` (task-52), `in-review` (execute `pr` mode), `plan-review` (backlog-tick) and the six `points:<n>` — and the poller creates whichever
 are missing on the first successful sync of a repo — idempotently, case-insensitively (GitHub label names preserve case but collide without it), treating a 422
 as success because another machine's poller winning the race still leaves the label there. This is phase 2's ONE write to GitHub, and it is a bootstrap rather
 than a lifecycle write: the issue→item mapping cannot work without the set. `skills/backlog/tools/backlog.mjs`'s `connect` writes issue forms that pre-apply the
@@ -4742,7 +4817,7 @@ A closed issue's section can change while its labels never do: `completed` (or n
 intact, and any other reason is `terminal` in `out-of-scope`. The `type:*` label stays on the issue, so the original type is recoverable — which the file store
 cannot do, since a rejected item moves into a flat directory that forgets it.
 
-## The eleven item-write routes are guarded, refused for `files`, and serialised per item
+## The twelve item-write routes are guarded, refused for `files`, and serialised per item
 
 Task-46, spec §6.2. Until this branch every route in this server either read something or spawned a session; these seven CREATE AND CLOSE ISSUES in somebody's
 repository, with a credential the browser never sees. That is a strictly larger consequence than the dispatch route the origin guard was written for, which is
@@ -4758,7 +4833,7 @@ registry's own `path` (deliberately not realpath — the `uncommitted` rule, and
 be a filesystem touch on a path this server was never given), then `resolveSource` per request, then the adapter's `writer`. It answers `unregistered` → 404,
 `files` → 400 `this project's items are files — the skills write them directly`, `unsupported` → 400 carrying `resolveSource`'s own path-prefixed reason, and
 otherwise the writer. `FilesSource` has NO `writer` field at all, and that absence is the rule rather than a gap: item files are written by the skills and by
-nothing else, and the one check that reads the field is what makes that true for all eleven routes at once instead of eleven routes each remembering to ask.
+nothing else, and the one check that reads the field is what makes that true for all twelve routes at once instead of twelve routes each remembering to ask.
 
 **Every refusal is a value.** `ItemWriter` answers `WriteOutcome`, never throws, and `GithubClient` beneath it answers a `GithubResponse` for every status —
 the same posture, one layer down. `answer` (`write-answer.util.ts` since #270, when the claim READ route
@@ -4858,7 +4933,7 @@ hash the server named, and says why. Every per-item gate reads the mapped `planR
 (`PLAN_REVIEW_REASON`, `shared/agent.ts`, with a hand-kept copy in `orchestrate.mjs`), always after `inReview`'s. A files project carries the mark as a
 `plan-review: true` frontmatter line instead, so this route, like `review`, is tracker-only.
 
-**Beside the eleven there are two routes that are reads.** `GET /api/items/held` reports a local `execute/<n>` branch and `.worktrees/execute-<n>` for the
+**Beside the twelve there are two routes that are reads.** `GET /api/items/held` reports a local `execute/<n>` branch and `.worktrees/execute-<n>` for the
 item modal's Lift review confirmation and decides nothing: a branch git could not be asked about is `null`, never `false`, because `false` would read as
 "nothing here" to a person deciding whether work may be lost. `GET /api/items/claim` answers who holds one item, out of the cache, with no network call — unguarded, like
 every other GET in this app, because it starts nothing and discloses strictly less than `/api/items` already does. It exists because `backlog.mjs start` and
@@ -5255,6 +5330,42 @@ union, no loser deleting its own. `comment` refuses only that one, because `tick
 `state` refuses every marker, known to this build or not, because an Outcome is never a record. Rewriting the text instead would post something its author did
 not write.
 
+## Story points gate only where a person sets a limit, and they are relative to one project
+
+A groomed bug or task carries `1, 2, 3, 5, 8` or `13` points: a `points:<n>` label on a tracker project, a `points:` line in an item file. They exist so a
+person can choose what goes into a run by size, which the queue could not show before.
+
+**A score decides something in two places, and both are a limit a person sets.** One is the Orchestrate sheet's `max points`, for one run; the other is the
+tick's largest item (`--max-points`, else `tick.json`'s `maxPoints`, off by default), so that a weaker machine or a smaller plan is given work it can finish.
+Both say what they hold back: the sheet counts the rows it hides, and a tick that executes nothing for it, idle or grooming,
+counts in its reason the items over the limit and the ones with no score.
+Everything else is the same with and without scores: dispatch, the orchestrator's gate, its order and its `--max` count, and a tick with no limit set. An item
+over the limit still runs from the board. The Board's own `Max points` filter reads the score too, but it only narrows what is shown and gates nothing. Even a
+13, which the scale words as too big for one session, stays executable; the groom says so and suggests a split.
+
+**No limit is built in, because a score is a guess made before the work.** A gate nobody chose would turn a wrong guess into an item that never runs, or push a
+groom to write the number that gets its item through, and the number would stop meaning anything. A limit a person set carries the second risk too, because a
+tick's session can see it in its prompt or in a reason. Two things answer that: groom's reference says that a limit is never a reason for a lower score, and a
+score is set by comparison with finished items, which the limit does not change.
+
+**Under a limit, an item with no score is held back.** Nobody has said it is small, and running it would be the surprise the limit was set to prevent. The
+reason counts it, so the fix (score it) is visible.
+
+**The tick's limit does not hold grooms back**, neither its own-item grooms nor any other. A plan over the limit waits for a machine with a higher one or for a
+person, so plans can collect on a project that only a limited machine works on. The person who set the limit chose that over grooming nothing.
+
+**They are relative.** A plan is scored by comparing it with finished items of the same project, which the tool prints, and not by estimating hours, tokens or
+dollars; nothing converts one into the other. A 5 here and a 5 in another project say nothing about each other. The fixed descriptions in groom's reference are
+for a project with fewer than three scored finished items.
+
+**The scale is checked, against scores nobody touched afterwards.** `orchestrate.mjs init` copies each item's score into the run file and nothing re-reads it,
+so a score corrected after the work cannot make the retro agree with itself. `backlog-retro` groups every dispatched item by that recorded score and prints the
+median cost and the share that needed a fix loop. If a 5 does not cost more than a 2, the scores are measuring nothing, and the table is where that shows.
+
+**Not scored is a value of its own.** It is an absent key, or `null` in a run file, drawn `—` and never `0`: a zero would pass every limit and drag every median
+down. A value off the scale reads as not scored for the same reason. Two labels on one issue read as the higher, with an error on the board, because letting in
+an item that is too big is the mistake the limit exists to prevent.
+
 ## An outsider's tracker issue is executable only while its body matches a pin a groom of ours wrote
 
 #341, from the 2026-10-24 audit (one new security Important, two still open from the one before) — #266's pieces 3 and 4, the half #362 left for a design
@@ -5401,8 +5512,12 @@ would be indistinguishable from a hand `backlog.mjs start`, and the resumed-driv
 ### What rides on the claim, and what reads it
 
 `ClaimRecord.run` is a `ClaimRun`: `runId`, `startedAt`, `mergeMode` (the EFFECTIVE one — a reader wants to know whether this item will be merged, not what was
-hoped for before a classifier said no), `questionMode`, `maxItems`, `base`. It is on EVERY claim of the run, redundantly, because a run's items are claims on
-different issues and this object is the only thing that groups them: §7.3's cross-machine assembly starts from whichever claim it happens to have.
+hoped for before a classifier said no), `questionMode`, `maxItems`, `base`, `queueTotal`. It is on EVERY claim of the run, redundantly, because a run's items
+are claims on different issues and this object is the only thing that groups them: §7.3's cross-machine assembly starts from whichever claim it happens to have.
+`queueTotal` is the queue's length, claimed or not, and optional: an unclaimed item has no comment, so before it another machine drew a run of ten that had
+claimed three as `2 of 3 items`. A bad one never costs the claim its standing (`wellFormed` leaves it alone) — it is a display number, and dropping a live
+claim over it would let two machines work one item. Neither neighbour could stand in: `maxItems` is a cap, `null` when uncapped, and `orchestrator:queued`
+carries no run id, so two runs' labels add up and a crashed run's stay behind.
 
 `ClaimRecord.state` is a `ClaimState` — the `RunQueueItem` fields §7.1 names, written through `heartbeat` by every command that changes one (`stage`, `usage`,
 `verify`, `assume`, and `watch`'s tick). It is declared in `shared/types.ts` and typed nowhere else: the fields are restated rather than `Pick`ed off
@@ -5484,7 +5599,8 @@ Three more commands publish to the issue, each after the run file is written and
   author `trustedAssociation` accepts (#266), the rule a claim comment is held to — anyone can comment on a public repo. **Known risk:** GitHub may not notify
   a user of their own `@mention`, and the token is the user's own; the fix for that is a GitHub App identity (spec §15), not a workaround here.
 - **`heartbeat` heartbeats every claim the run still holds** — `claim` set and the stage not in `CLAIM_RELEASE_STAGES`, so `needs-answers` is included. Before
-  this it stamped only `run.json`, and a review longer than fifteen minutes let the in-flight claim go stale and read as crashed on another machine.
+  this it stamped only `run.json`, and a review longer than fifteen minutes let the in-flight claim go stale and read as crashed on another machine. A driver
+  cannot run it while its reviewers do, so a review's beats come from `keepalive` (#951), which heartbeats the same claims.
 
 And **`abort` gives every claim the run still holds back** (bug-40) — the same "still holds" predicate `heartbeat` uses, over the same queue, immediately
 before `abort` delegates to `cmdFinish`. Until bug-40 the only caller of `trackerRelease` was the `stage` path's `CLAIM_RELEASE_STAGES` check, and an abort
@@ -5682,7 +5798,7 @@ marker the stopped run wrote itself, while no commit carries it (`??` or `A `): 
 tool's own file (#218). A committed marker edited by hand is still refused.
 
 **Three things are lost, and saying which is the point.** A body over the cap keeps only its leading sections plus the link. `tags:` survive in the footer alone,
-because the tracker's label set is the closed eleven of `labels.ts` and inventing a label per tag would break that. And an item's git history stays in the
+because the tracker's label set is the closed seventeen of `labels.ts` and inventing a label per tag would break that. And an item's git history stays in the
 repository — the issue's date is its `created` frontmatter, not the commit that filed it. None of the three is recoverable from the tracker, which is why the
 files' history is worth keeping in git rather than deleting the whole `backlog/` directory.
 

@@ -6,10 +6,11 @@ import type { OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import type { Connection, Model, mongo } from 'mongoose';
 
+import { boundedTransaction } from './bounded-transaction.util';
 import { DatabaseUnavailableError, asUnavailable, isDriverUnavailable } from './database-unavailable.error';
 import { MIGRATION_MODEL, UNPLACED_MODEL } from './migration.schemas';
 import type { ImportUnplacedDoc, MigrationDoc } from './migration.schemas';
-import { MIGRATION_TIMEOUT_MS } from './mongo-url.util';
+import { MIGRATION_TIMEOUT_MS, withOperationLimit } from './mongo-url.util';
 import type { ParseResult, StoreImporter, StoreName } from './store-importer';
 
 interface StoreState {
@@ -59,10 +60,10 @@ function failureCopy(store: StoreName, reason: string): string {
 
 /**
  * `createIndexes` options that give each index build `MIGRATION_TIMEOUT_MS`. Mongoose hands the driver only the options of the index itself and drops a
- * `timeoutMS` passed to `createIndexes` without a word, so the limit rides on every index of the list, which is `toCreate`: the schema's own indexes otherwise.
+ * limit passed to `createIndexes` without a word, so the limit rides on every index of the list, which is `toCreate`: the schema's own indexes otherwise.
  */
 function withIndexLimit(model: Model<any>): mongo.CreateIndexesOptions {
-  const toCreate = model.schema.indexes().map(([fields, options]) => [fields, { ...options, timeoutMS: MIGRATION_TIMEOUT_MS }]);
+  const toCreate = model.schema.indexes().map(([fields, options]) => [fields, withOperationLimit(options, MIGRATION_TIMEOUT_MS)]);
   return { toCreate } as mongo.CreateIndexesOptions;
 }
 
@@ -392,10 +393,11 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
   }
 
   private async buildIndexes(states: StoreState[]): Promise<void> {
-    // The migrations collections first: transactions cannot create a collection on every server version we meet, so each exists before any write.
-    await this.migrations.createCollection({ timeoutMS: MIGRATION_TIMEOUT_MS });
+    // The migrations collections first: transactions cannot create a collection on every server version we meet, so each exists before any write. A create has
+    // the connection's own limit (`MIGRATION_TIMEOUT_MS` says why), and one that runs into it leaves the pass to `scheduleRetry`.
+    await this.migrations.createCollection();
     for (const model of [this.unplaced, ...states.flatMap(({ importer }) => importer.models())] as Model<any>[]) {
-      await model.createCollection({ timeoutMS: MIGRATION_TIMEOUT_MS });
+      await model.createCollection();
       await model.createIndexes(withIndexLimit(model));
     }
   }
@@ -524,20 +526,15 @@ export class MigrationService implements OnApplicationBootstrap, OnModuleDestroy
     from: string | null
   ): Promise<{ imported: number; unplaced: number }> {
     let counts = { imported: 0, unplaced: 0 };
-    // One limit for the whole transaction, retries and commit included; every operation inside takes what is left of it. Typed here because Mongoose declares
-    // the option object without `timeoutMS` and hands it to the driver's `withTransaction` whole, which reads it.
-    const limit: mongo.TransactionOptions & { timeoutMS: number } = { timeoutMS: MIGRATION_TIMEOUT_MS };
-    await this.connection.transaction(
-      async (session) => {
-        counts = await importer.write(raw, session);
-        await this.migrations.replaceOne(
-          { _id: importer.store },
-          { _id: importer.store, status, at: new Date().toISOString(), from, ...counts },
-          { upsert: true, session }
-        );
-      },
-      limit
-    );
+    // The limit is for the retries; each write inside has the connection's own, one document at a time.
+    await boundedTransaction(this.connection, MIGRATION_TIMEOUT_MS, async (session) => {
+      counts = await importer.write(raw, session);
+      await this.migrations.replaceOne(
+        { _id: importer.store },
+        { _id: importer.store, status, at: new Date().toISOString(), from, ...counts },
+        { upsert: true, session }
+      );
+    });
     return counts;
   }
 

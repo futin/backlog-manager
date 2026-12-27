@@ -8,22 +8,22 @@ import { BASE_BRANCH_SHAPE, resolveBaseBranch } from '../items/base-branch.util'
 import { parseUrn } from '../tracker/map-issue';
 import { runGit } from '../git-run.util';
 import { mergeCheck as checkMergeCoverage } from './merge-check.util';
-import { isItemId, isMergeMode, isQuestionMode } from '../../../shared/agent';
-import { MERGE_MODES } from '../../../shared/types';
+import { isFixLoopLimit, isItemId, isMergeMode, isQuestionMode } from '../../../shared/agent';
+import { FIX_LOOP_LIMIT_DEFAULT, FIX_LOOP_LIMIT_MAX, FIX_LOOP_LIMIT_MIN, MERGE_MODES } from '../../../shared/types';
 import type { AgentBranchesPayload, MergeCheckResult, MergeMode, QuestionMode } from '../../../shared/types';
 
 /**
  * orchestrate-args.service.ts — the "is this orchestrate request legal" half of `POST /api/agents/orchestrate`: the resolvers `spawnOrchestrate` runs
- * over the request body (`resolveIds`, `resolveMergeMode`, `resolveQuestionMode`, `resolveBase`, with `resolveIds`'s tracker branch behind
- * `resolveTrackerIds` and `trackerRepoOf`), and the two reads behind the Orchestrate sheet, `branches` and `mergeCheck`, which `AgentsController`
+ * over the request body (`resolveIds`, `resolveMergeMode`, `resolveQuestionMode`, `resolveFixLoopLimit`, `resolveBase`, with `resolveIds`'s tracker branch
+ * behind `resolveTrackerIds` and `trackerRepoOf`), and the two reads behind the Orchestrate sheet, `branches` and `mergeCheck`, which `AgentsController`
  * calls directly.
  *
- * Moved out of `agents.service.ts` in #388 (#351), with no change to any check, wording or status. `AgentsService` still calls the four resolvers in
+ * Moved out of `agents.service.ts` in #388 (#351), with no change to any check, wording or status. `AgentsService` still calls the resolvers in
  * the same order, because that order is the refusal order the route answers in — this file decides what each check says, never which runs first.
  *
  * An injectable rather than a `*.util.ts` like `merge-check.util.ts`, because these read the registry and the item adapters, which are Nest providers: a
- * util taking them as arguments would be a service with its constructor moved into every call site. `resolveQuestionMode` uses neither, and lives here
- * anyway so the four `resolve*` calls in `spawnOrchestrate` read from one place.
+ * util taking them as arguments would be a service with its constructor moved into every call site. `resolveQuestionMode` and
+ * `resolveFixLoopLimit` use neither, and live here anyway so every `resolve*` call in `spawnOrchestrate` reads from one place.
  */
 @Injectable()
 export class OrchestrateArgsService {
@@ -505,6 +505,21 @@ export class OrchestrateArgsService {
     // interpolation would get wrong.
     const shown = JSON.stringify(typeof questionMode === 'string' ? questionMode.slice(0, 40) : questionMode);
     throw new HttpException({ error: `questionMode must be decide or park — ${shown} is not one` }, 400);
+  }
+
+  /**
+   * `req.fixLoopLimit`, turned into the number `orchestrate.mjs init` can be told to run with, or a 400 if it cannot be. `resolveQuestionMode` above, row for
+   * row — absent is the default, anything not on the scale is refused — and for its reason: the value is written into `run.json` and read back months later,
+   * so a clamp would record a limit nobody chose.
+   *
+   * One row differs: `''` is refused where the neighbour reads it as absent. That reading exists for requests a select once sent with an empty value; no
+   * request ever sent an empty string for a number.
+   */
+  resolveFixLoopLimit(fixLoopLimit: unknown): number {
+    if (fixLoopLimit === undefined) return FIX_LOOP_LIMIT_DEFAULT;
+    if (isFixLoopLimit(fixLoopLimit)) return fixLoopLimit;
+    const shown = JSON.stringify(typeof fixLoopLimit === 'string' ? fixLoopLimit.slice(0, 40) : fixLoopLimit);
+    throw new HttpException({ error: `fixLoopLimit must be a whole number from ${FIX_LOOP_LIMIT_MIN} to ${FIX_LOOP_LIMIT_MAX} — ${shown} is not one` }, 400);
   }
 
   /**

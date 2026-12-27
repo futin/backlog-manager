@@ -5,7 +5,7 @@ import { useFetched } from '../../hooks/useFetched';
 import { useNow } from '../../hooks/useNow';
 import { fetchArchivedRun } from '../../lib/agents';
 import { projectLabel } from '../../lib/project-label';
-import { isNotRun, runDetailModel } from '../../lib/run-detail';
+import { runDetailModel } from '../../lib/run-detail';
 import type { RunDetailLive } from '../../lib/run-detail';
 import { stagePillTone } from '../../lib/run-stage';
 import { formatTurns, formatUsd, itemStageSpans, itemUsageTotals, runStageTotals } from '../../lib/run-stats';
@@ -22,6 +22,7 @@ import { SubagentDisclosure } from '../ui/SubagentList';
 import { RowTime } from './RunRowTime';
 import { StageBars } from './StageBars';
 import { StageTrack } from './StageTrack';
+import { isNotRun } from '../../../../shared/agent';
 import type { OrchestratorArchiveRun, OrchestratorRun } from '../../../../shared/types';
 import { useTimeZone } from '../../hooks/TimeZoneContext';
 
@@ -615,7 +616,13 @@ export function RunDetail({
                   is a fact about the RUN this item is in, and `row` (a
                   per-item `DetailRow`) carries no such field — an item
                   cannot say which mode the run around it is running. */}
-              <StageTrack item={row} now={clock} live={runLive} mergeModeEffective={source.mergeModeEffective} />
+              <StageTrack
+                item={row}
+                now={clock}
+                live={runLive}
+                mergeModeEffective={source.mergeModeEffective}
+                fixLoopLimit={source.fixLoopLimit}
+              />
 
               {/* task-27: what this item's sessions cost, printed UNDER the
                   track's own durations rather than folded into the head's

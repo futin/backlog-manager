@@ -91,7 +91,7 @@ pause, resume or stop the run afterwards.
   pause, resume or stop a run, and save its own server-side settings (the files under `~/.backlog-manager/settings/` and the MongoDB collections, listed in
   [the data plane](docs/overview.md#the-data-plane)); every item on screen is rendered from what is already on disk. A project connected to a tracker has no
   item files at all: there the skills' writes reach GitHub through this app's API, which holds the credential — see [Architecture](#architecture).
-- **Its writes outside your disk are a short, closed list.** A tracker project's issues, through eleven guarded `/api/items/*` routes; an open pull request's
+- **Its writes outside your disk are a short, closed list.** A tracker project's issues, through twelve guarded `/api/items/*` routes; an open pull request's
   merge, auto-merge and update-branch, from GitHub › PRs; a Jira issue's assignee and status; and a reply comment on a ticket that mentions you, posted only by
   your click on Post reply, never by a session. Nothing else is written to GitHub or Jira, GitLab is only ever read, and the server never writes git.
 
@@ -273,7 +273,7 @@ relays. Nothing outside your tailnet can reach it, which is the whole access con
 `serve` edits the node's configuration, so tailscaled refuses it unless you are root or the declared operator. The script prints the fix rather than running it:
 `sudo tailscale set --operator=$USER`.
 
-`vite.config.ts` allowlists `.ts.net` hosts — without that, Vite 5.4.12+ answers a tailnet name with a 403 rather than the app. One catch when editing that
+`vite.config.ts` allowlists `.ts.net` hosts — without that, Vite answers a tailnet name with a 403 rather than the app. One catch when editing that
 file: Vite's in-place restart comes back bound to localhost inside the container and the published port then refuses connections, so run `docker compose restart
 client` after touching it.
 
@@ -409,7 +409,7 @@ Paths the tools and the server keep their state in, or read another tool's state
 | `BM_TRACKER_SYNC_FILE` | `~/.backlog-manager/settings/tracker-sync.json`     | Import source only: read once at first boot into the `trackerSync` collection, then renamed `.migrated-<ISO>`. The interval is the one control on GitHub › Settings' Sync card. Not in `.env.example` |
 | `BM_GITLAB_SYNC_FILE`  | `~/.backlog-manager/settings/gitlab-sync.json`      | Import source only: read once at first boot into the `gitlab-sync` setting, then renamed `.migrated-<ISO>`. The interval (`15s`, `1m`, `5m` or `off`; `1m` when absent) is the one control on Jira › Setup's GitLab card. Not in `.env.example` |
 | `BM_JIRA_FILE`         | `~/.backlog-manager/settings/jira.json`             | Import source only: the per-machine Jira settings (`{ boards, repos, repoDefaults, skills }`; the built-in run actions' `builtinModels` has no file form and lives only in MongoDB) are read once at first boot into MongoDB, the file renamed `.migrated-<ISO>`; the server then writes them through eight guarded routes ([the Jira doc](docs/subsystems/jira.md)). Not in `.env.example` |
-| `BM_TICK_FILE`         | `~/.backlog-manager/settings/tick.json`             | The tick's settings: how many failed ticks in a row halt a project, and the plan-review and open-PR caps a tick job applies when its prompt carries no `--max-plans` / `--max-prs` flag (Runs › Settings › Backlog tick; a job's flag still wins), and when each project was last Reset (Runs › Ticks). The server writes it through `POST /api/ticks/config` and `/reset`; `tick.mjs` reads it. A file that cannot be read is never replaced. Not in `.env.example` |
+| `BM_TICK_FILE`         | `~/.backlog-manager/settings/tick.json`             | The tick's settings: how many failed ticks in a row halt a project, and the plan-review and open-PR caps, the usage cap and the largest item to execute that a tick job applies when its prompt carries no `--max-plans` / `--max-prs` / `--max-usage` / `--max-points` flag (Runs › Settings › Backlog tick; a job's flag still wins), and when each project was last Reset (Runs › Ticks). The server writes it through `POST /api/ticks/config` and `/reset`; `tick.mjs` reads it. A file that cannot be read is never replaced. Not in `.env.example` |
 | `BM_DASHBOARDS_FILE`   | `~/.backlog-manager/settings/dashboards.json`       | Import source only: the other machines' dashboards this board can start work on, plus the strategy, threshold and prefer order its machine suggestion reads, imported once, at first boot, into MongoDB (Settings › Dashboards writes it there); a file that cannot be imported is never replaced and refuses every write until it is fixed. No machine list means home-only. Not in `.env.example` |
 | `BM_TICK_HOME`         | `~/.backlog-manager/tick/`                          | Where `tick.mjs` keeps each project's `state.json` and lock — its one writer. The server only reads it, per call, for Runs › Ticks and a project's halt; a Reset is written to `tick.json`, never here. Not in `.env.example` |
 | `BM_JIRA_LINKS_FILE`   | `~/.backlog-manager/settings/jira-links.json`       | Import source only: which Jira ticket each agent session is linked to; read once at first boot into MongoDB, then renamed `.migrated-<ISO>`. Not in `.env.example` |
@@ -484,7 +484,7 @@ Four workflow docs cover the procedures: [running the app](docs/workflows/develo
 ## Repo layout
 
 Each directory (`skills/`, `agents/`, `server/`, `client/`, `shared/`, `backlog/`, `scripts/`, `test/`, `docs/`) has its one-line description in
-[CLAUDE.md's Layout](CLAUDE.md#layout) and in [the overview's seam list](docs/overview.md#every-seam-in-detail). `docs/superpowers/` holds the design specs and
+[CLAUDE.md's Layout](CLAUDE.md#layout). `docs/superpowers/` holds the design specs and
 in-flight plans, `audits/` the dated whole-repo audit reports.
 
 <!-- docs-sync:

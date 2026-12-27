@@ -85,8 +85,8 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   popstate) writes none. One `App` effect drops the key whenever the screen is not (`jira`, `ticket`), which strips the address, so no leave route clears it;
   one `popstate` listener restores key, page and origin. `forgetLegacyTicketKey` removes the key an older build persisted. The Board and Sessions pages share
   one board pick and load (`hooks/usePickedJiraBoard.ts`, `JiraBoardPicker`). The links (`Open board` on Setup's Boards rows, `Open Setup` on the empty board or
-  Sessions page, and the issue modal's `Open full page ↗` and a Cmd-, Ctrl- or middle-click on a card, list row or Sessions title, which `JiraView`'s `openPage`
-  turns into a key-store write (with the origin), and the Mentions page's `Open ticket page` (a chip on every List row and Card, a Cmd-, Ctrl- or middle-click
+  Sessions page, and the issue modal's `Open full page ↗` and a Cmd-, Ctrl- or middle-click on a card, lane header title, list row or Sessions title, which
+  `JiraView`'s `openPage` turns into a key-store write (with the origin), and the Mentions page's `Open ticket page` (a chip on every List row and Card, a Cmd-, Ctrl- or middle-click
   on a row's key, and the mention modal head's `Open full page ↗`, which closes first and does nothing more on that ticket's own page) — and then
   `onOpenJiraPage('ticket')`) are `onOpenJiraPage`, built once in `App` as `setJiraPage(p)` then
   `change('jira')` and handed down through `JiraView`; the Sources card's `Jira › Setup ↗` link is the same pair, threaded `App` → `SettingsView` → `GeneralPage`
@@ -124,13 +124,13 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   (`server/src/security.ts`), and dev has no CSP, so the failure is invisible until the built app is served. Why:
   [invariants.md](docs/subsystems/invariants.md#contentwidth-is-stamped-before-first-paint-and-the-csp-hash-travels-with-it)
 - **An environment-level block hides the dispatch control; the per-item ones disable it.** With `BM_AGENTS` off the Board shows no dispatch buttons — do not
-  "improve" that into disabled buttons. The stated exception is the Jira card's `Run ▾`, which is not a Board dispatch control (next bullet). Five per-item blocks keep their button, read by `DispatchButton` in this order: project visibility (`dispatchGate`), a
+  "improve" that into disabled buttons. The stated exception is the Jira card's `Run ▾`, which is not a Board dispatch control (next bullet). The per-item blocks keep their button, read by `DispatchButton` in this order: project visibility (`dispatchGate`), a
   local session's `started:` stamp (`progressBlock`, `client/src/lib/item-progress.ts` — ANY stamp, fresh or stale, for a files item; a tracker claim past
   `CLAIM_STALE_MS` lets the click through unless a run or the board's own session holds it, #227), an open PR (`inReviewBlock`, `shared/agent.ts` — a
   tracker issue labelled `in-review`; `in review, but no open PR references this item` when `inReviewNoPr` says none does), an outsider's issue no groom of ours has pinned
   (`unvettedBlock`, `shared/agent.ts` — `BacklogItem.unvetted`, #341; after in-review and before plan-review), an
   orchestrator claim (`runClaimBlock`). `itemLadderBlock` (`shared/agent.ts`, #468) is the one home of the order of in-review, execute-held, unvetted and
-  plan-review, and the button and the server's `plan`/`dispatch` all read it. A sixth refusal is the server's alone and `DispatchButton` must not learn it:
+  plan-review, and the button and the server's `plan`/`dispatch` all read it. One more refusal is the server's alone and `DispatchButton` must not learn it:
   `executeHeldBlock`
   (`server/src/agents/execute-held.util.ts`, #427) reads git, per request, for a files item whose action is `execute`, and reaches that function as a value,
   `null` from the button, so the button stays enabled and the launch
@@ -163,9 +163,9 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   names the bot — absent for `reviewing`, `clean`, `unknown` and an unread review. Its button is HIDDEN, not disabled, where it can never work (no candidate repo,
   agents off or not yet answered, no `onReview`) and DISABLED while `reviewGate` holds. `reviewGate` asks where a session IS and answers
   `{ name, where, kind }`: a link is LOCATED when the sessions payload is `reachable && rowsAt !== null` and its row carries both `gitBranch` and `projectPath`,
-  and then only the row decides (on the MR's source branch in a candidate, whatever its status, is `branch`; elsewhere it blocks nothing); an unlocated `run`
-  link on the key, a `starting` entry, a `live` entry that no open `run` link on the key accounts for, and a live `review` link on the key (trigger-only or not,
-  located or not) are `ticket`; an unlocated link storing the MR's branch in a candidate is `branch`; `ticket` wins. A `ticket` gate disables the button — in
+  and then only the row decides (on the MR's source branch in a candidate, whatever its status, is `branch`; elsewhere it blocks nothing; "in a candidate" is any
+  of the folders the payload's `folders` lists for the row's path, or for the link's `repo` — the server's `sessionFolders`, the list dispatch tests too); an unlocated `run` link on the key, a `starting` entry, a `live` entry that no open `run` link on the key accounts for, and a live `review` link on the key (trigger-only or not,
+  located or not) are `ticket`; an unlocated link storing the MR's branch in a candidate, or whose `working`/`question` row is on it in one, is `branch`; `ticket` wins. A `ticket` gate disables the button — in
   the dashed skin, titled with `reviewGateText`, and pointing (`aria-describedby`) at a reason line under the row, since a disabled ink split draws like an
   enabled one — but a `branch` gate on a `Request review` row leaves it ENABLED as a trigger-only review (the reason line says it only posts the trigger), and
   a counted zero `GitlabMr.changes.files` disables `Request review` and every skill with `reviewChangesBlock`'s `!<iid> has no changes yet` line (`Fix review`
@@ -282,9 +282,15 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   [invariants.md](docs/subsystems/invariants.md#a-client-poller-built-on-usecoalescedfetch-never-has-two-of-its-own-requests-in-flight)
 - **`linkBase` becomes an href**, so `clampSettings` routes it through `clampOrigin` — URL-parsed, `http(s)` only. The one settings key a hand-edited
   localStorage value could turn into script execution.
-- **Every derivation has one home in `lib/`, and every look more than one surface draws has one home in `components/ui/`.** Sixteen behaviours once copied by
-  hand — the JSON POST init, clipboard write, review-button label, settings error row, issue-type tile and initials disc (#658), four more from #739,
-  five from #822 and the `fetch` call itself (#915) — are pinned to theirs by `test/guards/one-home.test.ts`, which names each.
+- **Every derivation has one home in `lib/`, and every look more than one surface draws has one home in `components/ui/`.** Twenty behaviours once copied
+  by hand — the JSON POST init, clipboard write, review-button label, settings error row, issue-type tile and initials disc (#658), four more from #739,
+  five from #822, the `fetch` call itself (#915) and four from #936 — are pinned to theirs by `test/guards/one-home.test.ts`, which names each.
+- **Every write body is named by a request type in `shared/`.** The client's literal ends in `satisfies <Type>`, or its variable is declared as one, and the
+  route reads the body as `Unchecked<Type>` of that one type, never an inline type or a plain record. `test/guards/wire-types.test.ts` finds the sends, and the
+  reads of a `body` or `raw`: a function that passes its body on goes in `WRAPPERS`, a variable in `TYPED_VARIABLES`, a route no client calls in `EXCEPTIONS`.
+- **A points limit on the Orchestrate sheet always sends `ids`, even when every row passes it.** Without them the request is the whole queue, and an item
+  groomed a minute later joins the run above the limit. A row the limit hides, unscored ones included, is not in the run; its tick survives. The limit opens on
+  `any` and is stored nowhere. `resolveSelection` and every count take the VISIBLE queue (`splitByPoints`, `lib/orchestrate-draft.ts`).
 - **Every component cites its `.claude/DESIGN.md` subsection in a header comment.**
 - **A dashboard entry marked `local` is this machine, never a remote.** `useRunOn` sends `machine` for every pick but Home's (`HOME_MACHINE` sends none), and a
   local pick locks nothing — Finish, Merge mode, model and effort stay as on Home. `machineLabelByHost`, `remoteHostsOf`, `resolveOrigin` and PrRow's

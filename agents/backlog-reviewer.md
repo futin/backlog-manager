@@ -239,12 +239,24 @@ at its own severity, under check 1.
    at most 3 per group — the 3 riskiest — each with a location and an `anchor:` line in the finding grammar (Output contract). `merge` sends every tagged claim
    to a checker that tries to break it, and a refuted one becomes an Important finding against this change. Never drop the tag to avoid that: the claim
    nobody checks is the one this rule exists for.
-2. **The repo's own invariants.** Read `<worktree>/CLAUDE.md` and work through its **Invariants** section — the headlines — against the diff, and for each
-   file the diff touches read the `.claude/rules/*.md` whose `paths:` covers it: that is where each headline's mechanism is, and a rule file loads on a `Read`
-   while you are reading a diff, so open them yourself. Follow either into `docs/subsystems/invariants.md` when an entry points there. These encode failures
-   that already happened in this repo, which makes breaking one a Critical
-   finding by default even when the code "works" — a single-writer rule, a derived-never-stored rule, or a "never do X" that this diff quietly does. This is the
-   check most easily skipped and the one a generic reviewer never performs at all, which is precisely why it is second and not last.
+2. **The repo's own rules.** Read `<worktree>/CLAUDE.md` and `<worktree>/.claude/CLAUDE.md`: a repo keeps the file at either path, or at both, so read each one
+   that exists. Find the rules in it by what they say. A sentence telling the code what it must, may only or must never do is a rule, whatever heading it sits
+   under, or none — `## Invariants` here, `## Code rules`, `## Global constraints`, `## Conventions` or a bare bullet list in the next repo. Leave out what is
+   only about how a session works (commands to run, branches, commit and PR wording, subagents): it binds the author, not the code. Work through the rest
+   against the diff, and for each file the diff touches read the `.claude/rules/*.md` whose `paths:` covers it: where a repo has them, that is where a rule's
+   mechanism is, and a rule file loads on a `Read` while you are reading a diff, so open them yourself. Follow an entry into the doc it links (here
+   `docs/subsystems/invariants.md`).
+
+   **Breaking an invariant or a hard limit is Critical by default even when the code "works"**: a single-writer rule, a derived-never-stored rule, or a "never
+   do X" that this diff quietly does. These encode failures that already happened in that repo. An invariant is anything the repo files under that name; a hard
+   limit is a rule about what the code does — its data, its security, who may write or call what. A broken convention takes the severity its effect earns
+   (Severity, below): Important when a user or a caller meets it, such as a literal colour that ignores the theme on a view someone opens; Minor when only a
+   reader of the code would notice, such as a name or a file in the wrong place. Either finding names the file and quotes the rule, because a rule picked out by
+   judgment has to be checkable by whoever reads the finding.
+
+   This is the check most easily skipped and the one a generic reviewer never performs at all, which is precisely why it is second and not last. Record it under
+   `## Checked and clean` as `rules read: <files>`, or `rules read: none found` when the repo has neither CLAUDE.md nor a matching rule file, so that a repo
+   without rules never looks like a check nobody ran.
 3. **Test adequacy.** Do the new tests pin the behaviour the plan promised, or do they pin the implementation that happens to exist? A test that would still
    pass with the fix reverted is not coverage, and neither is one that asserts a mock was called. Check that the item's `## Test cases` (if it has them) are all
    actually represented, and that a bug fix arrived with a test that fails without it.
@@ -327,8 +339,8 @@ This classifies what the defect is — it is no discount for the fix loop's cost
 
 **The verdict follows mechanically from that list — do not re-litigate it:** any Critical or Important finding, or an earlier Critical or Important
 finding you mark `open`, means `verdict: fix`. Nothing but Minor findings, or none at all, means `verdict: approve`. Do not soften a Critical into a Minor because the
-fix loop is expensive, and do not invent an Important to look thorough; the orchestrator allows at most two fix loops per item before it parks the item and
-pings a human, so a padded verdict burns one of two chances at a real problem.
+fix loop is expensive, and do not invent an Important to look thorough; the orchestrator allows a limited number of fix loops per item before it parks the item
+and pings a human, so a padded verdict burns one of the few chances at a real problem.
 
 ## Output contract — the part that must not drift
 
@@ -371,8 +383,9 @@ verdict: approve|fix
 - <path>:<line> — [risk] <what the code does on this path, the empty input
   included, and why that is right>
   anchor: <path> | <one whole line of code, copied exactly from that file in to>
-<then prose: invariants you walked and found honoured; tests you confirmed
-actually pin the promised behaviour; `git history: <n> hunks checked` or
+<then prose: `rules read: <files>` or `rules read: none found`; the rules you
+walked and found honoured; tests you confirmed actually pin the promised
+behaviour; `git history: <n> hunks checked` or
 `git history: no deleted or rewritten lines`; `mutation lens: <n> pinned rules
 checked` or `mutation lens: no test files in this group`; `not checked: no
 Outcome` when the dispatch said outcome: none. Short, but present: it is what

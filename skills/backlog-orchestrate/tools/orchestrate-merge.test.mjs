@@ -16,6 +16,7 @@ import {
   GROOMED_BUG_BODY,
   MC_ID,
   apiItem,
+  assertRefused,
   basedFixture,
   branchList,
   commitEverything,
@@ -180,6 +181,38 @@ test('merge-check 8: a dirty file the branch does not touch is not an overlap โ€
   assert.equal(fs.readFileSync(path.join(verifyDir, `${MC_ID}.dirty-paths`), 'utf8').trim(), 'README.md');
 });
 
+test('merge-check 8f: a staged rename of a file the branch edits is an overlap, named by its OLD path', (t) => {
+  const fx = mergeCheckFixture(t);
+  // With rename detection the probe would list only `src/b.ts`, which the branch never touched, and the merge would read as clean.
+  gitOk(fx.project, 'mv', 'src/a.ts', 'src/b.ts');
+
+  const out = mergeCheck(fx, MC_ID);
+
+  assert.equal(out.status, 0, out.stderr);
+  const verdict = JSON.parse(out.stdout.trim());
+  assert.equal(verdict.verdict, 'overlap');
+  assert.deepEqual(verdict.paths, ['src/a.ts']);
+});
+
+// Outcome 1 with a tree that is neither the project root nor one the run made: a person's own worktree. `created: true` here would hand ยง10 the
+// authority to remove it.
+test('merge-check 8g: a base held by a worktree a person made is the base tree, with created false', (t) => {
+  const fx = mergeCheckFixture(t, { base: 'feature/x' });
+  const theirs = path.join(fx.project, '.worktrees', 'my-own-tree');
+  gitOk(fx.project, 'worktree', 'add', theirs, 'feature/x');
+  const trees = treeListing(fx.project);
+
+  const out = mergeCheck(fx, MC_ID);
+
+  assert.equal(out.status, 0, out.stderr);
+  const verdict = JSON.parse(out.stdout.trim());
+  assert.equal(verdict.verdict, 'merge');
+  assert.equal(verdict.baseTree, theirs);
+  assert.equal(verdict.created, false);
+  assert.deepEqual(readRunJson(fx).baseTree, { path: theirs, created: false });
+  assert.deepEqual(treeListing(fx.project), trees, 'a second base worktree was created');
+});
+
 // Cases 6-8 run on the default base, where the base tree IS the project root, so a probe that read the root would pass all three. 8b-8e split the
 // two trees with `--base`: the dirt that can refuse a merge is the dirt in the tree being WRITTEN to, and dirt in the root says nothing about it.
 
@@ -265,12 +298,11 @@ test('merge-check 9: no run exits 3, a foreign lease 7, an unknown id 1, a missi
   const file = runFile(fx.home, fx.project);
   const before = fs.readFileSync(file);
 
-  assert.equal(run(fx.project, fx.home, 'merge-check').status, 1, 'no id is a usage error');
-  assert.equal(run(fx.project, fx.home, 'merge-check', MC_ID, '--bogus').status, 1, 'an unknown flag is a usage error');
-  assert.equal(run(fx.project, fx.home, 'merge-check', 'task-99').status, 1, 'an unknown id');
+  assertRefused(run(fx.project, fx.home, 'merge-check'), 1, /^usage: orchestrate\.mjs merge-check <itemId>/m, 'no id is a usage error');
+  assertRefused(run(fx.project, fx.home, 'merge-check', MC_ID, '--bogus'), 1, /^usage: orchestrate\.mjs merge-check <itemId>/m, 'an unknown flag is a usage error');
+  assertRefused(run(fx.project, fx.home, 'merge-check', 'task-99'), 1, /unknown item id: task-99/, 'an unknown id');
   const missing = run(fx.project, fx.home, 'merge-check', 'task-2');
-  assert.equal(missing.status, 1);
-  assert.match(missing.stderr, /backlog\/task-2/);
+  assertRefused(missing, 1, /there is no branch backlog\/task-2 in /);
   assert.ok(before.equals(fs.readFileSync(file)), 'a refusal wrote the run file');
 
   // A foreign driver: the run is led by sess-a, so sess-b is refused.
@@ -506,8 +538,7 @@ test('leftover/worktree 3: branch, worktree and dir all present is `resume-or-pa
 
   const out = worktreeCmd(fx, LW_ID);
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /resume-or-park/);
+  assertRefused(out, 1, /the leftover verdict is resume-or-park/);
   assert.ok(before.equals(fs.readFileSync(file)), 'the refusal wrote the run file');
   assert.deepEqual(treeListing(fx.project), trees);
   assert.equal(fs.readFileSync(path.join(tree, 'uncommitted.txt'), 'utf8'), 'precious\n');
@@ -525,8 +556,7 @@ test('leftover/worktree 4: a branch alone whose diff moves the item to done/ is 
   assert.deepEqual(probe, { branch: true, worktree: false, dir: false, archived: true, verdict: 'archived' });
 
   const refused = worktreeCmd(fx, LW_ID);
-  assert.equal(refused.status, 1, 'an archived branch is staged `branched` by the body, never given a worktree');
-  assert.match(refused.stderr, /archived/);
+  assertRefused(refused, 1, /the leftover verdict is archived/, 'an archived branch is staged `branched` by the body, never given a worktree');
   assert.equal(fs.existsSync(tree), false);
 });
 
@@ -540,7 +570,7 @@ test('leftover/worktree 5: a directory with no branch is `park`, the detail name
   assert.equal(probe.verdict, 'park');
   assert.deepEqual([probe.branch, probe.worktree, probe.dir], [false, false, true]);
   assert.ok(probe.detail.includes(dir), `the detail must name the directory: ${probe.detail}`);
-  assert.equal(worktreeCmd(fx, LW_ID).status, 1);
+  assertRefused(worktreeCmd(fx, LW_ID), 1, /the leftover verdict is park \(unexpected leftover state/);
   assert.ok(fs.existsSync(dir), 'nothing was removed');
 });
 
@@ -626,7 +656,28 @@ test('leftover/worktree 5c: when the archive diff fails the park detail is fixed
   assert.equal(probe.detail, `could not tell whether backlog/${LW_ID} is a finished item: the comparison with feature/x failed`);
   assert.match(probe.gitError, /feature\/x|fatal|unknown revision/);
   assert.ok(!probe.detail.includes(probe.gitError), 'git\'s line must not be inside the detail the body puts on a command line');
-  assert.equal(worktreeCmd(fx, LW_ID).status, 1);
+  assertRefused(worktreeCmd(fx, LW_ID), 1, /the leftover verdict is park \(could not tell whether /);
+});
+
+test('leftover/worktree 8b: when `git worktree add` itself refuses, exit 1 quotes git\'s fatal line and nothing is recorded', (t) => {
+  const fx = leftoverFixture(t);
+  seedItemBranch(fx, LW_ID);
+  // The branch is checked out somewhere else, which the leftover probe does not look for: the verdict is still `reattach`, and git says no.
+  gitOk(fx.project, 'worktree', 'add', path.join(fx.project, '.worktrees', 'elsewhere'), `backlog/${LW_ID}`);
+  assert.equal(verdictOf(leftover(fx, LW_ID)).verdict, 'reattach');
+  const file = runFile(fx.home, fx.project);
+  const before = fs.readFileSync(file);
+
+  const out = worktreeCmd(fx, LW_ID);
+
+  const tree = path.join(fx.project, '.worktrees', LW_ID);
+  assertRefused(out, 1, /git worktree add .* failed \(git: fatal: .*elsewhere/);
+  assert.equal(out.stdout, '');
+  assert.ok(out.stderr.includes(`git worktree add ${tree} backlog/${LW_ID} failed (git: fatal: `), out.stderr);
+  assert.match(out.stderr, /elsewhere/);
+  assert.match(out.stderr, /Nothing was recorded/);
+  assert.ok(before.equals(fs.readFileSync(file)), 'the refusal wrote the run file');
+  assert.equal(fs.existsSync(tree), false);
 });
 
 test('leftover/worktree 9: a tracker project has no item file, so no presence probe runs and nothing parks', async (t) => {
@@ -657,9 +708,9 @@ test('leftover/worktree 10: no run exits 3, a foreign lease 7, a usage error or 
     const before = fs.readFileSync(file);
     const trees = treeListing(fx.project);
     const branches = branchList(fx.project);
-    assert.equal(run(fx.project, fx.home, cmd).status, 1, `${cmd}: no id is a usage error`);
-    assert.equal(run(fx.project, fx.home, cmd, LW_ID, '--bogus').status, 1, `${cmd}: an unknown flag is a usage error`);
-    assert.equal(run(fx.project, fx.home, cmd, 'task-99').status, 1, `${cmd}: an unknown id`);
+    assertRefused(run(fx.project, fx.home, cmd), 1, new RegExp(`^usage: orchestrate\\.mjs ${cmd} <itemId>`, 'm'), `${cmd}: no id is a usage error`);
+    assertRefused(run(fx.project, fx.home, cmd, LW_ID, '--bogus'), 1, new RegExp(`^usage: orchestrate\\.mjs ${cmd} <itemId>`, 'm'), `${cmd}: an unknown flag is a usage error`);
+    assertRefused(run(fx.project, fx.home, cmd, 'task-99'), 1, /unknown item id: task-99/, `${cmd}: an unknown id`);
     assert.ok(before.equals(fs.readFileSync(file)));
     assert.deepEqual(treeListing(fx.project), trees);
     assert.deepEqual(branchList(fx.project), branches);

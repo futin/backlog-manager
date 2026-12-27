@@ -1,45 +1,30 @@
-import { mergeAllowRules } from '../../../../../shared/agent';
 import { MERGE_MODES, QUESTION_MODES } from '../../../../../shared/types';
 import type { MergeMode, PermissionMode, QuestionMode } from '../../../../../shared/types';
 import { prRequiredText } from '../../../lib/dashboards';
+import { QUESTION_MODE_LABELS } from '../../../lib/merge-mode';
+import { FIX_LOOP_LADDER, LIMITS } from '../../../lib/settings';
+import { NumberField } from '../../ui/NumberField';
 import { ReviewerFields } from '../../ui/ReviewerFields';
 import { RunOn } from '../../ui/RunOn';
 import { Select } from '../../ui/Select';
 import type { StepProps } from './types';
 
 /**
- * The question-mode picker's own words (design §7), built the same way
- * `mergeModeOptionLabels` (`lib/merge-mode.ts`) is and for the identical
- * reason: a `Record<QuestionMode, string>` stops this file compiling the day
- * `QuestionMode` gains a third member and nobody has decided what this
- * control calls it, which an ordered pair of literal strings would not.
- *
- * Both labels name what the RUN will do, never the flag a caller would type.
- * `park`'s in particular is written from the person's side — "skip the item
- * for me" — rather than the tool's `--question-mode park`, because the whole
- * decision this control asks for is what should happen to an item nobody is
- * there to answer a question about.
- */
-const QUESTION_MODE_LABELS: Record<QuestionMode, string> = {
-  decide: 'Decide and continue',
-  park: 'Skip the item for me'
-};
-
-/**
- * The exact JSON the setup hint (§6) tells a reader to paste for `project`: `mergeAllowRules`, the pair `merge-check.util.ts` is tested against — one for the
+ * The exact JSON the setup hint (§6) tells a reader to paste: the rules merge-check reports `missing`, which are the part of `mergeAllowRules` (shared/agent.ts)
+ * that no settings file grants yet — a rule already granted is left out, or the hint reads as if that file was never checked. That pair is one for the
  * preflight probe's `git merge --no-ff … HEAD`, one for the real merges' `git -C "<project>" merge --no-ff …`. Until #269 this was the single
  * `Bash(git merge:*)`, which matches the probe and no real merge: the sheet said "covered" while every merge still went to the classifier. Never the broader
  * `Bash(git:*)`, which grants every git subcommand, and never a `*` before `merge` (`mergeAllowRules` says why). `JSON.stringify(..., null, 2)` rather than a
  * hand-typed multi-line template so this can never drift from actually-valid JSON.
  */
-function mergeAllowSnippet(project: string): string {
-  return JSON.stringify({ permissions: { allow: mergeAllowRules(project) } }, null, 2);
+function mergeAllowSnippet(missing: string[]): string {
+  return JSON.stringify({ permissions: { allow: missing } }, null, 2);
 }
 
 /**
  * ModesStep — the Orchestrate sheet's step 3, `modes` (.claude/DESIGN.md §8.7 Overlays): where the run goes and how it runs — machine, permission, model,
- * effort, merge mode, question mode and base — with the notes and the setup hint those picks earn. Presentational over the `OrchestrateDraft` it is handed
- * (#306): the picks are the hook's state, the merge-check answer its read, and `error` is `start`'s, so the step renders alone in a test.
+ * effort, merge mode, question mode, fix loops and base — with the notes and the setup hint those picks earn. Presentational over the `OrchestrateDraft`
+ * it is handed (#306): the picks are the hook's state, the merge-check answer its read, and `error` is `start`'s, so the step renders alone in a test.
  */
 export function ModesStep({ draft }: StepProps) {
   const {
@@ -53,6 +38,8 @@ export function ModesStep({ draft }: StepProps) {
     mergeModeLabels,
     questionMode,
     setQuestionMode,
+    fixLoopLimit,
+    setFixLoopLimit,
     base,
     setBase,
     branches,
@@ -119,7 +106,21 @@ export function ModesStep({ draft }: StepProps) {
           />
         </label>
 
-        {/* The base picker (task-44), beside its two neighbours
+        {/* A `<div>` where every other field here is a `<label>`, on purpose: a label hands a click on its words to the first control inside it, and the
+            stepper's first control is `−`, so clicking the name would take a loop away. The stepper names itself through `label`. */}
+        <div className="sheet-field">
+          <span className="set-name">Fix loops per item</span>
+          <NumberField
+            label="Fix loops per item"
+            value={fixLoopLimit}
+            min={LIMITS.orchestrateDefaultFixLoops.min}
+            max={LIMITS.orchestrateDefaultFixLoops.max}
+            ladder={FIX_LOOP_LADDER}
+            onCommit={setFixLoopLimit}
+          />
+        </div>
+
+        {/* The base picker (task-44), beside its neighbours
             because it answers the same "how should this run" question
             they do — but seeded from neither Settings nor the last
             launch; see the `base` state's own comment for why a
@@ -164,8 +165,8 @@ export function ModesStep({ draft }: StepProps) {
       {/* The setup hint (§6) — shown only under `merge` mode, and only
           once the check has actually come back uncovered (brief cases
           4/5/6/7 above). States as FACT only what the check knows —
-          that none of the three files it read covers every merge command
-          of the run, never that one named file has no rule, which a
+          that the three files it read, taken together, do not cover every
+          merge command of the run, never that one named file has no rule, which a
           narrower rule in it would make untrue (#884) — and the
           effect as a LIKELIHOOD, the same two-part shape
           `dispatchGate`'s own reason string uses (shared/agent.ts) and
@@ -190,13 +191,13 @@ export function ModesStep({ draft }: StepProps) {
       {mergeMode !== 'branch' && mergeCoverage !== null && !mergeCoverage.covered && (
         <div className="sheet-note orchestrate-merge-hint">
           <p>
-            No settings file allows every <code>git merge</code> command this run uses. The run may still merge without one, but not reliably — the
-            auto-mode classifier's verdict on that exact command varies between runs. Add this to <code>{project}/.claude/settings.local.json</code>,
-            creating it if it does not exist yet (or merge the two entries into an existing <code>permissions.allow</code> list rather than replacing
-            it). This is the per-user file, so the rule stays out of the shared <code>settings.json</code> your team commits — put it there instead if you
-            want everyone to inherit it:
+            Your settings files, taken together, do not allow every <code>git merge</code> command this run uses. The run may still merge, but not
+            reliably — the auto-mode classifier's verdict on that exact command varies between runs.
+            Add this to <code>{project}/.claude/settings.local.json</code>, creating it if it does not exist yet (or add to an existing
+            <code>permissions.allow</code> list rather than replacing it). This is the per-user file, so the rule stays
+            out of the shared <code>settings.json</code> your team commits — put it there instead if you want everyone to inherit it:
           </p>
-          <pre className="orchestrate-merge-hint-json">{mergeAllowSnippet(project)}</pre>
+          <pre className="orchestrate-merge-hint-json">{mergeAllowSnippet(mergeCoverage.missing)}</pre>
         </div>
       )}
 

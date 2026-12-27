@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -10,7 +10,7 @@ import { RUN_META } from '../helpers/jira';
 import { fakeJiraConfig, type FakeJiraConfig } from '../helpers/jira-config';
 import { dashboardSessionRows, dashboardSessions } from '../../server/src/agents/dashboard-sessions.util';
 import { readAgentsConfig } from '../../server/src/agents/config.util';
-import { mainCheckoutOf } from '../../server/src/agents/worktree-main.util';
+import { mainCheckoutOf, sessionFolders } from '../../server/src/jira/worktree-main.util';
 import type { JiraIssue } from '../../shared/types';
 import {
   JIRA_DETECT_RETRY_MS,
@@ -860,6 +860,117 @@ describe('mainCheckoutOf', () => {
     expect(mainCheckoutOf(root)).toBeNull();
     writeFileSync(join(root, '.git'), 'gitdir: /r/.git/modules/sub\n');
     expect(mainCheckoutOf(root)).toBeNull();
+  });
+});
+
+// #936: a session's folder is wherever `claude` was started, and a mapped path is wherever a person typed it; the gate compares the two.
+describe('sessionFolders', () => {
+  const HOME = '/home/ada';
+  let base: string;
+  let main: string;
+  const dir = (...parts: string[]): string => {
+    const path = join(base, ...parts);
+    mkdirSync(path, { recursive: true });
+    return path;
+  };
+  /** A linked worktree at `wt` of the repository whose shared git dir is `gitDir`, laid out as `git worktree add` does. */
+  const link = (wt: string, gitDir: string): string => {
+    const own = join(gitDir, 'worktrees', 'x');
+    mkdirSync(own, { recursive: true });
+    mkdirSync(wt, { recursive: true });
+    writeFileSync(join(wt, '.git'), `gitdir: ${own}\n`);
+    return wt;
+  };
+  /** A checkout at `at` whose git dir is elsewhere: a submodule, or a `--separate-git-dir` clone. */
+  const separate = (at: string, gitDir: string): string => {
+    mkdirSync(gitDir, { recursive: true });
+    writeFileSync(join(gitDir, 'config'), '');
+    mkdirSync(at, { recursive: true });
+    writeFileSync(join(at, '.git'), `gitdir: ${gitDir}\n`);
+    return at;
+  };
+  beforeEach(() => {
+    base = realpathSync(mkdtempSync(join(tmpdir(), 'bm-session-folders-')));
+    main = dir('pay');
+    dir('pay', '.git');
+  });
+  afterEach(() => rmSync(base, { recursive: true, force: true }));
+
+  it('lists a subfolder of a main checkout and every folder up to the checkout, so a mapped subfolder counts too, and nothing above it', () => {
+    expect(sessionFolders(main, HOME)).toEqual([main]);
+    expect(sessionFolders(dir('pay', 'packages', 'api', 'src'), HOME)).toEqual([
+      join(main, 'packages', 'api', 'src'),
+      join(main, 'packages', 'api'),
+      join(main, 'packages'),
+      main
+    ]);
+  });
+
+  it('lists a linked worktree’s own top and its main checkout, inside the repo’s folder or beside it', () => {
+    for (const wt of [join(main, '.worktrees', 'x'), join(base, 'pay-x')]) {
+      link(wt, join(main, '.git'));
+      mkdirSync(join(wt, 'client'));
+      const folders = sessionFolders(join(wt, 'client'), HOME);
+      expect(folders.slice(0, 2)).toEqual([join(wt, 'client'), wt]);
+      expect(folders).toContain(main);
+      expect(folders).not.toContain(base);
+    }
+  });
+
+  it('lists the worktree a second worktree sits inside', () => {
+    const outer = link(join(main, '.worktrees', 'a'), join(main, '.git'));
+    const inner = link(join(outer, '.worktrees', 'b'), join(main, '.git'));
+    expect(sessionFolders(inner, HOME)).toEqual(expect.arrayContaining([inner, outer, main]));
+  });
+
+  it('finds the checkout around a worktree whose git dir is not `<repo>/.git`: a submodule, a separate git dir, a bare repo', () => {
+    const cases: [string, string][] = [
+      [join(main, 'lib'), join(main, '.git', 'modules', 'lib')],
+      // The name git gives a submodule at this path puts its shared dir in a folder called `worktrees` too.
+      [join(main, 'worktrees', 'lib'), join(main, '.git', 'modules', 'worktrees', 'lib')],
+      [join(base, 'clone'), join(base, 'git-dirs', 'clone.git')]
+    ];
+    for (const [at, gitDir] of cases) {
+      separate(at, gitDir);
+      const folders = sessionFolders(link(join(at, '.worktrees', 'PAY-1'), gitDir), HOME);
+      expect(folders).toContain(at);
+      expect(folders).not.toContain(main);
+    }
+    const bare = dir('bare.git');
+    writeFileSync(join(bare, 'config'), '');
+    expect(sessionFolders(link(join(bare, 'wt'), bare), HOME)).toEqual([join(bare, 'wt'), bare]);
+  });
+
+  it('keeps the spelling the path came in when the repo is reached through a symlink, beside the real one', () => {
+    const alias = join(base, 'alias');
+    symlinkSync(main, alias);
+    link(join(main, '.worktrees', 'x'), join(main, '.git'));
+    expect(sessionFolders(join(alias, '.worktrees', 'x'), HOME)).toEqual(expect.arrayContaining([alias, main]));
+  });
+
+  it('stops at a nested repo’s or a submodule’s own `.git`, never at the repo around it', () => {
+    const nested = dir('pay', 'vendor', 'lib');
+    dir('pay', 'vendor', 'lib', '.git');
+    const sub = separate(join(main, 'vendor', 'sub'), join(main, '.git', 'modules', 'sub'));
+    for (const repo of [nested, sub]) {
+      expect(sessionFolders(repo, HOME)).toEqual([repo]);
+      expect(sessionFolders(dir('pay', 'vendor', repo === sub ? 'sub' : 'lib', 'src'), HOME)).toEqual([join(repo, 'src'), repo]);
+    }
+  });
+
+  it('reads through a `.git` that points nowhere or says nothing: it is no evidence of another repo', () => {
+    const wt = dir('pay', '.worktrees', 'x');
+    for (const text of ['gitdir: /nowhere/pay/.git/worktrees/x\n', 'gitdir: C:/pay/.git/worktrees/x\n', 'not a pointer']) {
+      writeFileSync(join(wt, '.git'), text);
+      expect(sessionFolders(wt, HOME)).toEqual([wt, join(main, '.worktrees'), main]);
+    }
+  });
+
+  it('lists every folder above where none holds a `.git`, and normalises an absolute path; a path with no stored spelling is no folder', () => {
+    const above = ['/work/pay/client', '/work/pay', '/work', '/'];
+    for (const path of ['/work/pay/client', '/work/pay/client/', '/work//pay/./client']) expect(sessionFolders(path, HOME)).toEqual(above);
+    expect(sessionFolders('~/pay', '/work')).toEqual(['/work/pay', '/work', '/']);
+    for (const path of ['pay', '~bob/pay', '', null, undefined]) expect(sessionFolders(path, HOME)).toEqual([]);
   });
 });
 

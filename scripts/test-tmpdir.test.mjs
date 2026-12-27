@@ -71,3 +71,40 @@ test('the launcher runs its files from a directory whose path holds a space and 
   assert.notEqual(bad.status, 0, bad.stdout + bad.stderr)
   assert.match(bad.stdout, /probe-under-space/)
 })
+
+// The two calls main() makes besides the redirect, seen from outside: a dead run's root seeded under the launcher's TMPDIR is gone afterwards, and the runner
+// the test file was spawned by carries the capped concurrency flag. The probe reads that off its parent's command line, the one place it always appears.
+test('the launcher sweeps dead roots and caps how many files run at once', () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'launch-'))
+  const dead = spawnSync(process.execPath, ['-e', '']).pid
+  fs.mkdirSync(path.join(work, `bm-nodetest-${dead}-seed`))
+  const file = path.join(work, 'probe.test.mjs')
+  fs.writeFileSync(
+    file,
+    "import { test } from 'node:test'\nimport { execFileSync } from 'node:child_process'\n" +
+      "test('p', () => { console.log('PARENT=' + execFileSync('ps', ['-ww', '-o', 'args=', '-p', String(process.ppid)], { encoding: 'utf8' })) })\n"
+  )
+  const ok = spawnSync(process.execPath, [LAUNCHER, file], { encoding: 'utf8', env: { ...cleanEnv, TMPDIR: work } })
+  assert.equal(ok.status, 0, ok.stdout + ok.stderr)
+  assert.match(ok.stdout, new RegExp(`PARENT=.*--test-concurrency=${testConcurrency()}(\\s|$)`, 'm'))
+  assert.deepEqual(fs.readdirSync(work), ['probe.test.mjs'])
+})
+
+// `spawnSync` answers `status: null` both for a runner a signal killed (the kernel's out-of-memory kill is a SIGKILL) and for one that never started. An exit
+// code of `null` is 0 to node, so without the launcher's fallback either would report a suite that did not finish as passed. The probe kills its own parent,
+// which is the `node --test` process; the second launcher is told its node binary is a path that does not exist.
+test('the launcher exits 1 when the runner is killed by a signal or cannot be started', () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'launch-'))
+  const file = path.join(work, 'probe.test.mjs')
+  fs.writeFileSync(file, "process.kill(process.ppid, 'SIGKILL')\n")
+  const env = { ...cleanEnv, TMPDIR: work }
+  const killed = spawnSync(process.execPath, [LAUNCHER, file], { encoding: 'utf8', env })
+  assert.deepEqual([killed.status, killed.signal], [1, null], killed.stdout + killed.stderr)
+  assert.doesNotMatch(killed.stderr, /could not run node --test/)
+
+  const noNode = `data:text/javascript,process.execPath=${JSON.stringify(path.join(work, 'no-such-node'))}`
+  const unstarted = spawnSync(process.execPath, ['--import', noNode, LAUNCHER, file], { encoding: 'utf8', env })
+  assert.deepEqual([unstarted.status, unstarted.signal], [1, null], unstarted.stdout + unstarted.stderr)
+  assert.match(unstarted.stderr, /could not run node --test — .*ENOENT/)
+  assert.deepEqual(fs.readdirSync(work), ['probe.test.mjs'])
+})

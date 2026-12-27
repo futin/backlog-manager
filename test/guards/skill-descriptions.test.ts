@@ -112,6 +112,10 @@ describe('skill and agent descriptions', () => {
     expect(byName(name).description).toMatch(verb);
   });
 
+  it('backlog-groom routes "score the backlog" to itself — nothing else in the plugin sets the first scores', () => {
+    expect(byName('backlog-groom').description).toContain('score the backlog');
+  });
+
   it('the model-invocable descriptions stay under the ratchet', () => {
     expect(MODEL_INVOCABLE_BUDGET).toBeLessThanOrEqual(2600);
     const sizes = ENTRIES.filter((e) => !e.typedOnly).map((e) => `${Buffer.byteLength(e.description)} ${e.file}`);

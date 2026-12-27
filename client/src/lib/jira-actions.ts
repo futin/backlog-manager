@@ -72,19 +72,40 @@ export function runBlockTitle(
   sessions: JiraSessionsPayload | null
 ): string | null {
   if (runChipState(issue, status, sessions) !== 'live') return null;
-  return `a Run on ${issue.key} is ${runHold(issue.key, status, sessions)}`;
+  return `a Run on ${issue.key} is ${runHold(issue.key, status, sessions)?.phrase}`;
 }
 
-/** Why a Run on `key` would be refused, in `runBlockTitle`'s words, or `null` when nothing holds it. The one body behind both exports above. */
-function runHold(key: string, status: Pick<JiraStatusPayload, 'live'>, sessions: JiraSessionsPayload | null): string | null {
+/**
+ * When the session a `live` chip is held by started, for its `Running · <age>`, or `null` when the chip is not `live`. The same hold `runBlockTitle` puts
+ * into words, so the age and the title always speak of one session (#936): the chip once picked the newest open `run` link for its age, which a quiet Run
+ * started after the working one made a different session from the one the title named.
+ */
+export function runHoldSince(issue: JiraIssue, status: RunStatus, sessions: JiraSessionsPayload | null): string | null {
+  if (runChipState(issue, status, sessions) !== 'live') return null;
+  return runHold(issue.key, status, sessions)?.since ?? null;
+}
+
+/** What holds a key: why a Run there would be refused, in `runBlockTitle`'s words, and when the holding session started. */
+interface RunHold {
+  phrase: string;
+  since: string;
+}
+
+/**
+ * What holds `key`, or `null` when nothing does. The one body behind the exports above. `since` is the holding link's own start, or the live entry's when no
+ * link explains the hold (a reservation, or a confirmed Run the sessions payload has not seen).
+ */
+function runHold(key: string, status: Pick<JiraStatusPayload, 'live'>, sessions: JiraSessionsPayload | null): RunHold | null {
   const entry = status.live[key];
-  if (entry?.starting === true) return 'starting';
-  if (sessions === null) return entry === undefined ? null : 'not quiet yet';
+  if (entry?.starting === true) return { phrase: 'starting', since: entry.startedAt };
+  if (sessions === null) return entry === undefined ? null : { phrase: 'not quiet yet', since: entry.startedAt };
   const runs = sessions.links.filter((l) => l.key === key && l.how === 'run' && l.endedAt === null);
-  if (entry !== undefined && !runs.some((l) => l.sessionId === entry.sessionId)) return 'not quiet yet';
+  if (entry !== undefined && !runs.some((l) => l.sessionId === entry.sessionId)) return { phrase: 'not quiet yet', since: entry.startedAt };
   const newestFirst = [...runs].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
   for (const l of newestFirst) {
-    if (!runYields(l, l.row, sessions.reachable)) return runBlockPhrase(l, l.row, sessions.reachable) ?? 'not quiet yet';
+    if (!runYields(l, l.row, sessions.reachable)) {
+      return { phrase: runBlockPhrase(l, l.row, sessions.reachable) ?? 'not quiet yet', since: l.startedAt };
+    }
   }
   return null;
 }

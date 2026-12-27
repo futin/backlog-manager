@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event';
  *
  * The suites that used to `selectOptions` a native `<select>` — Board's own, the tracker board's, the live cards', the Orchestrate start UI's, and Archive's —
  * now reach the same state through a popover, and one home for that walk keeps the accessible names it relies on in one place: the
- * dialogs `Filters` and `Sort by`, the buttons `Filters` / `Filters, N set` and `Change sort`, the groups `Project`, `Status` and `Direction`, and each sort
+ * dialogs `Filters` and `Sort by`, the buttons `Filters` / `Filters, N set` and `Change sort`, the groups `Project`, `Status`, `Max points` and `Direction`, and each sort
  * row's bare-label name. `test/board/filter-bar.test.tsx` pins those names on the component; a rename is a change there and here at once.
  *
  * **Each helper opens its popover only if that dialog is not already open, and none closes it.** A pick does not close the panel (the dashboard's
@@ -47,6 +47,12 @@ export async function pickProject(name: string, nth = 0): Promise<void> {
 export async function pickStatus(label: 'Open' | 'In progress' | 'Done' | 'All'): Promise<void> {
   const dialog = await openPanel(FILTERS);
   await userEvent.click(within(within(dialog).getByRole('group', { name: 'Status' })).getByRole('button', { name: label }));
+}
+
+/** Picks one option of the Board's `Max points` switch; `Any` is no limit. */
+export async function pickMaxPoints(label: 'Any' | '1' | '2' | '3' | '5' | '8' | '13'): Promise<void> {
+  const dialog = await openPanel(FILTERS);
+  await userEvent.click(within(within(dialog).getByRole('group', { name: 'Max points' })).getByRole('button', { name: label }));
 }
 
 /** Picks a sort key's row. Exact names, so `Project` here is the sort row and never the Filters panel's group of the same name. */

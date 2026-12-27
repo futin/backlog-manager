@@ -290,6 +290,20 @@ test('scope gives each skip reason, and reviews a plain file', () => {
   assert.deepEqual(r.manifest.groups.map((grp) => grp.files), [['keep.mjs']]);
 });
 
+// The name rules behind `lockfile` and `generated`, at any depth. The reviewed ones only look alike: a rule loosened to a substring would skip real source,
+// and a generated directory's name counts only for a directory, never for a file called that.
+test('scope skips every lockfile name, minified scripts and source maps, and not files named like them', () => {
+  const lockfiles = ['package-lock.json', 'web/yarn.lock', 'Cargo.lock', 'poetry.lock', 'go.sum', 'Gemfile.lock', 'composer.lock'];
+  const generated = ['public/app.min.js', 'public/app.css.map', 'dist/a.js', 'build/out.js', 'web/coverage/report.js', 'web/node_modules/dep/index.js'];
+  const reviewedFiles = ['src/lock.mjs', 'src/map.mjs', 'src/min.js', 'scripts/build.mjs', 'src/coverage.mjs', 'scripts/dist', 'my-node_modules/a.mjs'];
+  const repo = repoWith({}, Object.fromEntries([...lockfiles, ...generated, ...reviewedFiles].map((p) => [p, 'x\n'])));
+  const r = scope(repo);
+  assert.equal(r.status, 0, r.stderr);
+  for (const p of lockfiles) assert.deepEqual([fileOf(r.manifest, p)?.decision, fileOf(r.manifest, p)?.reason], ['skip', 'lockfile'], p);
+  for (const p of generated) assert.deepEqual([fileOf(r.manifest, p)?.decision, fileOf(r.manifest, p)?.reason], ['skip', 'generated'], p);
+  for (const p of reviewedFiles) assert.equal(fileOf(r.manifest, p)?.decision, 'review', p);
+});
+
 // Every work-tree file (outside .git) with its bytes, for a before/after comparison.
 function treeBytes(repo) {
   const out = {};
@@ -432,6 +446,18 @@ test('scope pairs a flat test/ suite with its one source anywhere in scope', () 
   assert.equal(grp.label, 'server/src/items/');
 });
 
+test('scope leaves a flat test/ suite unpaired when several sources share its name', () => {
+  // Both modules are full at 10 files, so an unpaired suite keeps a group of its own and a pairing with either source would move it and split that module.
+  const a = { 'a/index.ts': 'x\n', ...many('a', 9, 1) };
+  const b = { 'b/index.tsx': 'x\n', ...many('b', 9, 1) };
+  const r = scope(repoWith({}, { ...a, ...b, 'test/index.test.ts': 't\n' }));
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(
+    r.manifest.groups.map((grp) => [grp.label, grp.files]),
+    [['a/', Object.keys(a).sort()], ['b/', Object.keys(b).sort()], ['test/', ['test/index.test.ts']]],
+  );
+});
+
 test('scope folds a one-file bucket into the previous bucket, else the next', () => {
   const previous = scope(repoWith({}, { ...many('a', 6, 1), 'b/one.mjs': 'one\n', ...many('c', 6, 1) }));
   assert.equal(previous.status, 0, previous.stderr);
@@ -568,6 +594,19 @@ test('scope gives each group its model and effort', () => {
   assert.equal(broken.stderr.trim().split('\n').length, 1, broken.stderr);
   assert.deepEqual(broken.manifest.config, DEFAULTS);
   assert.deepEqual(broken.manifest.groups.map((grp) => grp.model), [null, 'sonnet', 'sonnet']);
+});
+
+test('scope keeps a later group of exactly smallMaxLines on the small model, and one line over goes big', () => {
+  // b/ is 30 lines.
+  const repo = repoWith({}, { ...many('a', 10, 1), ...many('b', 3, 10) });
+  const modelOfB = (max) => {
+    const r = scope(repo, ['--review-mode', 'split', '--review-big-model', 'opus', '--review-small-max-lines', max]);
+    assert.equal(r.status, 0, r.stderr);
+    const grp = groupOf(r.manifest, 'b/f01.mjs');
+    return [grp.n, grp.lines, grp.model];
+  };
+  assert.deepEqual(modelOfB('30'), [2, 30, 'sonnet']);
+  assert.deepEqual(modelOfB('29'), [2, 30, 'opus']);
 });
 
 test('an invalid scope flag exits 1 naming it and writes no manifest', () => {
@@ -785,6 +824,26 @@ test('detached HEAD is always full', () => {
   assert.equal(detached.stderr, FULL_REASON('no earlier review'));
 });
 
+// A branch reviewed in a linked worktree and then checked out in the main tree is the same branch, so its review is found there: the state is keyed on the git
+// common dir, the one path both trees share. The state goes where the tool itself said (`statePath`), so the case depends on the key and not on its spelling.
+test('a review recorded in a linked worktree is found from the main tree', () => {
+  const repo = repoWith({}, { 'x.mjs': 'x\n' });
+  g(repo, 'checkout', '-q', 'main');
+  const tree = path.join(fs.mkdtempSync(path.join(root, `tree${counter++}-`)), 'feat');
+  g(repo, 'worktree', 'add', '-q', tree, 'feat');
+  const home = fs.mkdtempSync(path.join(root, `home${counter++}-`));
+  const first = scope(tree, ['--mode', 'full'], undefined, home);
+  assert.equal(first.status, 0, first.stderr);
+  writeJson(first.manifest.statePath, stateFrom(first.manifest));
+  write(tree, 'y.mjs', 'y\n');
+  commitAll(tree, 'second');
+  g(repo, 'worktree', 'remove', tree);
+  g(repo, 'checkout', '-q', 'feat');
+  const fromMain = scope(repo, [], undefined, home);
+  assert.equal(fromMain.manifest.statePath, first.manifest.statePath);
+  assert.deepEqual([fromMain.manifest.mode, fromMain.manifest.from], ['incremental', first.manifest.to], fromMain.stderr);
+});
+
 const earlierIds = (m) => m.groups.map((grp) => grp.earlier.map((f) => f.id));
 
 test('earlier findings are assigned', () => {
@@ -857,6 +916,29 @@ test('--previous keeps the partition', () => {
   // B's owner (group 2) does not re-run, so group 1 takes it; C's owner does.
   assert.deepEqual(earlierIds(r.manifest), [['A', 'B', 'NONE'], [], ['C']]);
   assert.deepEqual(r.manifest.groups.map((grp) => grp.lines), [11, 30, 61]);
+});
+
+test('--previous does not re-run a later group whose files the fix all removed', () => {
+  const repo = repoWith({}, PARTITIONED);
+  const first = scope(repo, ['--mode', 'full', ...SPLIT_ARGS]);
+  writeJson(`${first.out}.findings.json`, []);
+  for (const p of Object.keys(many('b', 3, 10))) fs.rmSync(path.join(repo, p));
+  commitAll(repo, 'fix');
+  const r = scope(repo, ['--previous', first.out]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.manifest.groups.map((grp) => [grp.label, grp.files.length, grp.rerun]), [['a/', 10, true], ['b/', 0, false], ['c/', 3, false]]);
+});
+
+test('--previous after a round with no groups partitions afresh', () => {
+  const repo = repoWith({}, { 'pnpm-lock.yaml': 'lock\n' });
+  const first = scope(repo, ['--mode', 'full']);
+  assert.deepEqual(first.manifest.groups, []);
+  writeJson(`${first.out}.findings.json`, []);
+  write(repo, 'src/x.mjs', 'x\n');
+  commitAll(repo, 'fix');
+  const r = scope(repo, ['--previous', first.out]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.manifest.groups.map((grp) => [grp.n, grp.label, grp.files, grp.lines, grp.rerun]), [[1, 'all files', ['src/x.mjs'], 1, true]]);
 });
 
 test('three rounds carry round-2 findings', () => {
@@ -1056,6 +1138,27 @@ test('earlier finding marks', () => {
   assert.deepEqual(unmarked.lines, ['a.mjs:1 — Critical: finding E2 (earlier)']);
 });
 
+// Two reports that disagree about one earlier finding, in either order. Each kind goes to its own safe side: a Critical/Important closed by a reviewer who did
+// not look at the right code is the costlier mistake, so `open` wins; a Minor never touches the verdict, so `resolved` wins and the list can shrink.
+test('two reports disagreeing on an earlier finding: open wins for a Critical or Important, resolved for a Minor', () => {
+  const run = (earlier, marks) => {
+    const fx = mergeFixture({ groups: [{ files: ['a.mjs'], earlier: [earlier] }, { files: ['b.mjs'] }] });
+    const reports = marks.map((mark, i) =>
+      reportFile(fx.dir, `task-1-1.g${i + 1}.md`, { coverage: clean(['a.mjs', 'b.mjs'][i]), earlier: [`${earlier.id} — ${mark} — says group ${i + 1}`] }));
+    const r = merge(fx, ['--reports', ...reports]);
+    assert.equal(r.status, 0, r.stderr);
+    return r.summary;
+  };
+  for (const marks of [['open', 'resolved'], ['resolved', 'open']]) {
+    for (const severity of ['Critical', 'Important']) {
+      const s = run(finding('E1', 'a.mjs', { severity }), marks);
+      assert.deepEqual([s.verdict, s.stillOpen], ['fix', 1], `${severity}: ${marks}`);
+    }
+    const minor = run(finding('M1', 'a.mjs', { severity: 'Minor', kind: 'bug' }), marks);
+    assert.deepEqual([minor.verdict, minor.minor, minor.minorResolved], ['approve', 0, 1], `Minor: ${marks}`);
+  }
+});
+
 test('verdict fix on a re-run group\'s fix, on a new Important, approve otherwise', () => {
   const fx = mergeFixture({ groups: [{ files: ['a.mjs'] }, { files: ['b.mjs'] }] });
   const cov = (n, f, extra = {}) => reportFile(fx.dir, `task-1-1.g${n}.md`, { coverage: clean(f), ...extra });
@@ -1074,6 +1177,35 @@ test('a finding keeps its claimed location and its anchor text', () => {
   const open = JSON.parse(fs.readFileSync(`${fx.manifestPath}.findings.json`, 'utf8'));
   assert.deepEqual(open.map((f) => [f.severity, f.path, f.line, f.anchor]), [['Critical', 'a.mjs', 7, 'a.mjs | const x = 7;'], ['Critical', null, null, null]]);
   assert.equal(new Set(open.map((f) => f.id)).size, 2);
+});
+
+// A reviewer with nothing to report may say so in a bullet instead of leaving the section empty.
+test('a none, n/a or nothing bullet is not a finding', () => {
+  for (const none of ['None.', 'none', 'n/a', 'N/A.', 'Nothing.', '—', '-']) {
+    const fx = mergeFixture({ groups: [{ files: ['a.mjs'] }] });
+    const entry = [`- ${none}`];
+    const g1 = reportFile(fx.dir, 'task-1-1.g1.md', { coverage: clean('a.mjs'), critical: entry, important: entry, minor: entry });
+    const r = merge(fx, ['--reports', g1]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual([r.summary.verdict, r.summary.minor, r.lines], ['approve', 0, []], none);
+  }
+});
+
+// Reviewers do not all type an em dash: coverage lines, finding locations, earlier marks and risk claims each take an en dash or a spaced hyphen too.
+test('a report written with an en dash or a spaced hyphen reads like one written with an em dash', () => {
+  for (const sep of ['–', '-']) {
+    const fx = mergeFixture({ groups: [{ files: ['a.mjs'], earlier: [finding('F1', 'a.mjs')] }] });
+    const g1 = reportFile(fx.dir, 'task-1-1.g1.md', {
+      coverage: [`a.mjs ${sep} clean`],
+      important: [`- a.mjs:7 ${sep} it breaks`, '  anchor: a.mjs | const x = 7;'],
+      earlier: [`F1 ${sep} resolved`],
+      checked: [`- a.mjs:5 ${sep} [risk] empty set denies`, '  anchor: a.mjs | const x = 5;'],
+    });
+    const r = merge(fx, ['--reports', g1]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual([r.summary.uncovered, r.summary.stillOpen, r.lines], [[], 0, ['a.mjs:7 — Important: it breaks']], sep);
+    assert.deepEqual(claimsOf(fx).map((c) => [c.path, c.line, c.text]), [['a.mjs', 5, 'empty set denies']], sep);
+  }
 });
 
 // An Important finding claiming `claimed` and quoting `quote` in a.mjs.
@@ -1130,6 +1262,16 @@ test('de-dup keeps the highest severity and both texts', () => {
   assert.deepEqual(r.lines, ['a.mjs:8 — Critical: leaks / races']);
   assert.deepEqual(openOf(fx).map((f) => [f.severity, f.line, f.text]), [['Critical', 8, 'leaks / races']]);
   assert.match(fs.readFileSync(fx.out, 'utf8'), /## Critical\n\n- a\.mjs:8 — leaks \/ races/);
+});
+
+// A report's Criticals are read before its Importants, so only a later report can raise an entry already kept as Important.
+test('de-dup raises an Important to Critical when a later report rates the same line higher', () => {
+  const fx = oneGroup();
+  const g1 = reportFile(fx.dir, 'task-1-1.g1.md', { coverage: clean('a.mjs'), important: quoted(8, 'const x = 8;', 'races') });
+  const retry = reportFile(fx.dir, 'task-1-1.retry.md', { coverage: clean('a.mjs'), critical: quoted(8, 'const x = 8;', 'leaks') });
+  const r = merge(fx, ['--reports', g1, '--retry', retry]);
+  assert.deepEqual(r.lines, ['a.mjs:8 — Critical: races / leaks']);
+  assert.deepEqual(openOf(fx).map((f) => [f.severity, f.line, f.text]), [['Critical', 8, 'races / leaks']]);
 });
 
 test('identical quoted text on different lines stays two findings', () => {
@@ -1190,7 +1332,10 @@ test('fallbacks are listed', () => {
   const text = fs.readFileSync(fx.out, 'utf8');
   assert.match(text, /group 2 ran without its model/);
   assert.match(text, /group 3 ran without its effort/);
-  assert.equal(merge(fx, ['--reports', g1, '--fallback', '2:speed']).status, 1);
+  // A fresh fixture: this one has already merged, so it could not show that the refusal writes nothing.
+  const bad = mergeFixture({ groups: [{ files: ['a.mjs'] }] });
+  const report = reportFile(bad.dir, 'task-1-1.g1.md', { coverage: clean('a.mjs') });
+  assertMergeRefused(bad, merge(bad, ['--reports', report, '--fallback', '2:speed']), '--fallback must be <n>:model or <n>:effort, got "2:speed"', '2:speed');
 });
 
 test('no groups and no reports', () => {
@@ -1224,12 +1369,15 @@ test('scope --state X then merge without --state writes X', () => {
   assert.ok(!fs.existsSync(fx.state));
 });
 
-test('merge exits 1 on bad arguments and an unreadable manifest', () => {
+// Each refusal is asserted by its own sentence: `main` turns every throw into exit 1, so the status alone would pass on a crash.
+test('merge exits 1 on bad arguments and an unreadable manifest, and writes nothing', () => {
   const fx = mergeFixture({ groups: [{ files: ['a.mjs'] }] });
-  assert.equal(merge(fx, ['--reports', path.join(fx.dir, 'oops.md')]).status, 1);
-  assert.equal(merge(fx, ['--bogus', 'x']).status, 1);
+  assertMergeRefused(fx, merge(fx, ['--reports', path.join(fx.dir, 'oops.md')]), 'oops.md is not a group report', '--reports');
+  assertMergeRefused(fx, merge(fx, ['--bogus', 'x']), 'unknown argument: --bogus', '--bogus');
+  assertMergeRefused(fx, run(['merge', '--out', fx.out, '--state', fx.state]), 'merge needs --manifest', 'no --manifest');
+  assertMergeRefused(fx, run(['merge', '--manifest', fx.manifestPath, '--state', fx.state]), 'merge needs --out', 'no --out');
   fs.writeFileSync(fx.manifestPath, '{nope');
-  assert.equal(merge(fx).status, 1);
+  assertMergeRefused(fx, merge(fx), `--manifest: cannot read ${fx.manifestPath}`, 'unreadable');
 });
 
 // #714: merge's own input refusals. Each must stop the merge before it writes anything — a merged report, a findings file or a state file built from a

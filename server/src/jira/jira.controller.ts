@@ -31,6 +31,7 @@ import { anyProjectRepoOrThrow, composeJiraPrompt, parseReviewHalf, parseReviewM
 import type { JiraComposeAction } from './prompt.util';
 import { readRepoRefs, readWorktrees } from './refs.util';
 import { unwrapJira } from './unwrap.util';
+import { sessionFolders } from './worktree-main.util';
 
 /**
  * The ten read routes under `/api/jira` (Jira phase 1, phase 5's `/prompt`, the repo/branch work's `/refs` and `/worktrees`, and the sessions page's `/sessions`; spec §5, errors per §8).
@@ -80,9 +81,10 @@ export class JiraController {
   }
 
   /**
-   * `GET /api/jira/sessions` — every link, live and ended, with its derived state (spec §6). Memory only: the links and the rows are what the reconciler left
-   * in `JiraLiveService`, and nothing here dials the dashboard or Jira, so it is answered whether or not Jira is configured (an unconfigured server has no
-   * links and no read yet, which is `{ links: [], reachable: true, rowsAt: null, saveError: null }` by itself — no 503, the client learns "nothing to show" the same way). The one 503 is the link store not having loaded from Mongo yet.
+   * `GET /api/jira/sessions` — every link, live and ended, with its derived state (spec §6). The links and the rows are what the reconciler left in
+   * `JiraLiveService`; the one thing read beside them is each live link's `.git` files (`sessionFolders`), and nothing here dials the dashboard or Jira, so it is
+   * answered whether or not Jira is configured (an unconfigured server has no links and no read yet, which is `{ links: [], reachable: true, rowsAt: null,
+   * saveError: null }` by itself — no 503, the client learns "nothing to show" the same way). The one 503 is the link store not having loaded from Mongo yet.
    * `?open=1` is the Jira section's own hook saying a page is on screen, which is what quickens the reconciler to ~15 s (spec §5, "while a Jira page is
    * open"); the rail badge's read does not send it, so a configured Jira with the section closed never holds the reconciler at the fast rate.
    */
@@ -102,7 +104,10 @@ export class JiraController {
       const before = this.stateSeen.get(id);
       const entry = before !== undefined && before.state === state ? before : { state, since: now };
       seen.set(id, entry);
-      return { ...link, state, row, stateSince: new Date(entry.since).toISOString() };
+      // Where the session counts as being, for the client's review gate: by the folder it was linked with and by its row's, since which of the two decides is
+      // the gate's rule. File reads each, so only for a live link — an ended one blocks nothing.
+      const folders = link.endedAt === null ? { repo: sessionFolders(link.repo, homedir()), row: sessionFolders(row?.projectPath, homedir()) } : null;
+      return { ...link, state, row, stateSince: new Date(entry.since).toISOString(), folders };
     });
     // Rebuilt from what is linked NOW, so an unlinked or evicted pair does not keep an entry forever.
     this.stateSeen.clear();

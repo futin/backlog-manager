@@ -12,6 +12,8 @@ import type { ReactNode } from 'react';
  *
  * Used instead of a `<select>` wherever there are three or four options and
  * seeing them all at once is worth the width — density, text scale, on/off.
+ * The Board's `Max points` holds seven, because its labels are one to three
+ * characters and the scale reads best as a scale.
  *
  * `aria-pressed` rather than a radio group: these are buttons that apply
  * immediately, and a radiogroup would promise a form submit that never comes.

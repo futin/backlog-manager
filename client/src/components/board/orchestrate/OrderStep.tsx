@@ -7,7 +7,8 @@ import type { StepProps } from './types';
  * `move` are `arrangeOrder`/`moveRow` (`lib/orchestrate-draft.ts`) by way of the hook.
  */
 export function OrderStep({ draft }: StepProps) {
-  const { arranged, order, byId, move, resetOrder } = draft;
+  const { arranged, order, byId, move, resetOrder, maxPoints, refusal } = draft;
+  const limited = maxPoints !== null;
   return (
     <div className="orchestrate-step-body" data-testid="orchestrate-step-order">
       {/* Two notes, two different facts. The first is what an order
@@ -17,10 +18,13 @@ export function OrderStep({ draft }: StepProps) {
           join it (§7.3, and `narrowed`'s own comment above). Saying
           it here rather than on the last screen is deliberate — this
           is the step that causes it, and the reset control that
-          undoes it is on this screen too. */}
+          undoes it is on this screen too. Under a points limit neither
+          half is true: the limit sends the ids by itself, so the order
+          costs nothing more and reset cannot hand the run back. */}
       <div className="sheet-note">
-        arranging the queue pins this run to these items — anything groomed after now will not join it. Reset to leave the run draining whatever the
-        gate finds.
+        {limited
+          ? "the points limit already pins this run to these items. Reset only restores the queue's own order."
+          : 'arranging the queue pins this run to these items — anything groomed after now will not join it. Reset to leave the run draining whatever the gate finds.'}
       </div>
 
       <div className="orchestrate-select-actions">
@@ -75,7 +79,10 @@ export function OrderStep({ draft }: StepProps) {
         })}
       </div>
 
-      {arranged.length === 0 && <div className="drawer-empty">nothing to arrange — this run will drain whatever the gate finds</div>}
+      {/* Under a limit an empty list is a refused run, never one that drains: the queue is polled and can empty while this step is open. */}
+      {arranged.length === 0 && (
+        <div className="drawer-empty">{limited && refusal !== null ? refusal : 'nothing to arrange — this run will drain whatever the gate finds'}</div>
+      )}
 
       {/* §7.4. The note must NOT claim to know which item hoists:
           this preview is client-side off `BacklogItem`, which carries

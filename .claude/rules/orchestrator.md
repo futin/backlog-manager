@@ -9,7 +9,12 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   under `$BM_ORCH_HOME` or `~/.backlog-manager/orchestrator/`. The server re-derives that path with its own copy of the same function and never writes it.
   `run.json` is read fresh on every request and never cached. An archived `runs/*.json` is parsed once per `(mtimeMs, size)` by `archive()`, with a `stat` per
   request (`archiveMemo`, #761), and `GET /api/orchestrator/archive/run` reads its one file fresh. Only DIRECTORIES under `orchHome()` are project dirs
-  (`projectDirNames`), since the `usage-hold*.json` files live there too. Why:
+  (`projectDirNames`), since the `usage-hold*.json` files live there too. A command that can run beside another one of the same run writes through `mutateRun`
+  (`run.json.lock` across a fresh read and the write, no subprocess or network call under it): `watch`, `verify`, `abort`, `finish`, `stage`, `attention`,
+  `assume`, `heartbeat` and `keepalive`. `keepalive <id>`, started detached by SKILL.md §7 beside `stage <id> reviewing`, stamps `updatedAt` every 60 s for a
+  driver whose process it finds in Claude Code's session registry (`sessionProcessEvidence`, a twin of `backlog.mjs`'s `holdingSessionEvidence` pinned by
+  `test/guards/session-registry-twin.test.ts`); no such process at the start is exit `1`, and it ends itself, exit `0`, on the first of: that process gone, the
+  run not `running`, a stop, the item not `reviewing`, an hour. Why:
   [invariants.md](docs/subsystems/invariants.md#the-orchestrators-run-file-has-exactly-one-writer-one-reader--the-same-relationship-the-registry-has)
 - **Remote runs ride beside `runs`, never in it** (task-48). `OrchestratorRunsPayload.remote` is other machines' runs on a tracker project, derived by
   `RemoteRunsService` from the poller's cached claim comments — never from a file, no cache or request of its own. `OrchestratorService.runs()` fills `[]` and
@@ -17,7 +22,8 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   A derived run whose `runId` any local run file carries (current or archived, by name through `archivedRunFiles`) is DROPPED, never merged; `project` is this
   machine's registry path; status is the newest `finished` stamp unless ANOTHER claim heartbeated after it, else `running` — a crashed remote run stays
   crashed. A remote item keeps every verification entry's `cmd` and `ok` but a `tail` on its LAST entry only, every earlier one `''` (`lastTailOnly`, #761).
-  A remote row is read-only: no `RunControls`, no `archive/run` fetch. Why:
+  Its `queue` is only what the run has CLAIMED, so count it over `RemoteRun.queueTotal` (`queueTotalOf`, `client/src/lib/remote-run.ts`), the length its claims
+  publish in `ClaimRun.queueTotal`; `null` is an older driver, drawn `N of M claimed`. A remote row is read-only: no `RunControls`, no `archive/run` fetch. Why:
   [invariants.md](docs/subsystems/invariants.md#remote-runs-ride-beside-runs-never-in-it)
 - **A launch sent to another machine rides in `remoteStarting`, never in `starting`, and blocks only the item or machine it names.**
   `RemoteStartingService` (`server/src/orchestrator/remote-starting.service.ts`) is a SEPARATE memory-only map, never a second kind of entry in
@@ -57,7 +63,8 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   carries a `limit` stamp (`at`, `until`, `transcript`) that only `stage --session` drops, and `reconcile` suggests `resume-after-limit` (with `limitSlot` and
   `limitSessionId`) whenever the worktree exists and the item's newest transcript by mtime ended on the limit with a session id, stamp or no stamp — the
   driver, not `reconcile`, decides by the hold's `until`, and `inspect` on a limit transcript refuses a stop with exit `10` before writing anything. Readers are
-  twins — `readHoldFile` (server), `readUsageHoldTwin` (`tick.mjs`) — each taking the later of its account's file and `usage-hold.json`, or every file when it
+  twins — `readHoldFiles` (server), `readUsageHoldTwin` (`skills/backlog-tick/tools/tick-hold.mjs`), run beside `readUsageHold` and over the writer's own
+  output by `test/guards/usage-hold-twin.test.ts` — each taking the later of its account's file and `usage-hold.json`, or every file when it
   cannot tell the account, and a missing, corrupt or
   past file is no hold. A limit moves no retry slot, no `fixLoops`, no watchdog `attempts` or `consecutiveFailures`, no tick breaker, and records no attention
   entry. A wrong hold is cleared by a person deleting the file. Why:
@@ -101,7 +108,8 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `[orchestrator-run … outcome <path>]` marker names, and `orchestrate.mjs snapshot <n>` turns that plus the issue body into the one file the reviewer and
   `verify` read. Inside a run a tracker item's id is its **bare issue number**. Task-48 added three publishes, all best-effort: `finish` stamps
   `finished` on the last-touched claimed item, `attention` posts a `<!-- bm:attention kind=… run=… -->` comment with an `@mention` (its marker and the
-  server's `ATTENTION_LINE` agree through a source-reading guard, never an import), and `heartbeat` heartbeats every claim the run still holds. `reconcile`
+  server's `ATTENTION_LINE` agree through a source-reading guard, never an import), and `heartbeat`, like every beat of `keepalive`, heartbeats every claim the
+  run still holds. `reconcile`
   reads each item's claim and suggests `skip` for another run's live one; a files run's output is byte-identical. Why:
   [invariants.md](docs/subsystems/invariants.md#the-driver-owns-a-tracker-items-claim-for-the-whole-item)
 - **The merge happens in whichever tree holds the base, and the run removes only the tree it made.** git refuses one branch in two trees and `--force` is not
@@ -132,7 +140,8 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `check-ref-format --branch` accepts `origin/main`, a SHA and any unknown name. A missing branch is a refusal, never a create. Why:
   [invariants.md](docs/subsystems/invariants.md#the-merge-happens-in-whichever-tree-holds-the-base-and-the-run-removes-only-the-tree-it-made)
 - **Merge mode is run-scoped: chosen per launch, defaulted from Settings, and carried spawn → prompt → `init` → run file.** `MergeMode` (`shared/types.ts`) is
-  `merge | branch | pr`, `isMergeMode` its one guard, and `orchestrate.mjs` keeps its own `MERGE_MODES` copy in the same order, pinned equal by a node test.
+  `merge | branch | pr`, `isMergeMode` its one guard, and `orchestrate.mjs` keeps its own `MERGE_MODES` copy in the same order, pinned equal by
+  `test/guards/run-vocabulary-twin.test.ts`, as `RUN_STAGES` and `QUESTION_MODES` are.
   The sheet sends `mergeMode` on **every** launch; `init` writes `mergeMode`, `mergeModeEffective` (moves `merge` or `pr` → `branch` once, never back) and
   `mergeModeNote`. **Absent means `merge`; present-but-invalid is a 400, never a clamp.** `pr` runs on a run branch recorded as `base`, with its target in
   `prTarget` and the PR opened at finish (next bullet). Why:
@@ -163,6 +172,14 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `orchestrate.mjs assume <id> --json <file>` is the one writer of `RunQueueItem.assumptions` and is refused under `park` (exit `1`);
   `attention --kind needs-answers` stays legal under `decide`. No fourth `ATTENTION_KIND`. Why:
   [invariants.md](docs/subsystems/invariants.md#question-mode-is-run-scoped-and-it-only-ever-takes-effect-in-a-headless-run)
+- **The fix-loop limit is run-scoped, and read from the run file.** `run.json`'s `fixLoopLimit` is a whole number from `FIX_LOOP_LIMIT_MIN` to
+  `FIX_LOOP_LIMIT_MAX` (1 to 6, `isFixLoopLimit`), written once by `init --fix-loops <n>` and moved by nothing; `orchestrate.mjs` holds the three constants by
+  hand, pinned by `test/guards/run-vocabulary-twin.test.ts`. Absent means `FIX_LOOP_LIMIT_DEFAULT` (2) at every hop, resolved once in `sanitizeMergeFields`,
+  and the default appends nothing to the prompt; present-but-invalid is a 400 (`resolveFixLoopLimit`) or `init`'s exit `1`, nothing written, never a clamp.
+  Review findings and red checks share one counter, `fixLoops`, whose only writer is `stage <id> fixing --fix-loop`; that call prints both numbers and never
+  refuses a loop past the limit. A resume neither sends nor changes it. `ClaimRun` does not carry it, so a remote run has no `fixLoopLimit` and no reader fills
+  one in. Why:
+  [invariants.md](docs/subsystems/invariants.md#the-fix-loop-limit-is-run-scoped-and-read-from-the-run-file)
 - **A classifier denial degrades a run to branch mode; every other merge failure still parks.** Denied means the item is staged `branched`, the downgrade is
   recorded once (`merge-mode branch --note`), the queue continues, and there is no attention entry. A conflict, overlapping dirty paths and a main tree not on
   `main` still park. SKILL.md §2's preflight probe is early warning, never a guarantee — the verdict is per call; in a tracker project it takes the tracker
@@ -176,6 +193,13 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   **refuses** a linked worktree (exit `1`, naming the worktree and the project root); `init` runs the same refusal over `--project`. The discriminator is a
   `commondir` entry in the `gitdir:` target, not "`.git` is a file". Worktree-scoped flags (`stage --worktree`/`--branch`, `verify --cwd`) are exempt. Why:
   [invariants.md](docs/subsystems/invariants.md#orchestratemjs-is-always-invoked-from-the-project-root-never-from-inside-a-per-item-worktree)
+- **Story points gate only where a person sets a limit, and a run records the score each item had when it started.** `init` writes `RunQueueItem.points` for
+  every item (`null`
+  for none) from the text the gate itself reads — `<base>`'s committed file, the working copy where there is no git view, the tracker's row — so a score that is
+  not committed yet filters the Orchestrate sheet and is recorded as `null`. `plan --json` rows carry it too. No verdict, order, hoist or `--max` count reads
+  it, here or in `shared/agent.ts` and the server's ladders; `tick.mjs` reads an item's own score, and only under a limit a person set (`maxPoints`). The
+  recorded score's one reader is the retro's `totals.byPoints`. Why:
+  [invariants.md](docs/subsystems/invariants.md#story-points-gate-only-where-a-person-sets-a-limit-and-they-are-relative-to-one-project)
 - **A `runner-fix:` item is hoisted to the front of the queue, and the marker is read at `<base>`.** A human's judgement written during grooming, never a path
   heuristic; presence hoists, only `false` opts out; `parseItemForGate` reads it; the partition is stable, outranks bugs-then-tasks and runs before `--max`;
   `--ids` is hoisted too, a hand order included. SKILL.md §9: after a merged runner fix, follow the repo's SKILL.md **and** `orchestrate.mjs` — both or neither.
@@ -191,7 +215,8 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   [invariants.md](docs/subsystems/invariants.md#a-pause-request-is-a-file-the-server-writes-and-the-tool-reads)
 - **A stop is the control file's SECOND `kind`, and nothing resumes a stopped run** (bug-39). `PauseRequest.kind` is `'pause' | 'stop'` and **absent means
   `'pause'`**; one control fact per project stays one file (a stop overwrites a pause and back, pause's `cancel` deletes either); the two predicates are DISJOINT on
-  both sides, `stopRequestEffective` being the pause predicate's two clauses plus `kind === 'stop'`. `POST /api/agents/stop` is `pause`'s sibling — guarded,
+  both sides (`test/guards/control-request-twin.test.ts` runs both), `stopRequestEffective` being the pause predicate's two clauses plus
+  `kind === 'stop'`. `POST /api/agents/stop` is `pause`'s sibling — guarded,
   `cancel: true` refused 409 before the run lookup (bug-53: a stop cannot be withdrawn), independent of `BM_AGENTS`, `running` fresh **or stale**,
   or `paused` (#305) — and then attempts ONE `/backlog-orchestrate --abort` spawn: recording the fact and ending the run are two outcomes and only the first
   is guaranteed, so a gate refusal is a 200 carrying `abortRefused`, never an error. The spawn is unconditional, because a live driver is evicted by the abort

@@ -17,6 +17,7 @@ describe('clampSettings', () => {
       staleDays: 14,
       orchestrateDefaultMergeMode: 'branch',
       orchestrateDefaultQuestionMode: 'decide',
+      orchestrateDefaultFixLoops: 4,
       executeDefaultFinish: 'pr',
       groomDefaultFinish: 'pr',
       prAutoMergeDefault: true,
@@ -36,6 +37,7 @@ describe('clampSettings', () => {
       staleDays: 14,
       orchestrateDefaultMergeMode: 'branch',
       orchestrateDefaultQuestionMode: 'decide',
+      orchestrateDefaultFixLoops: 4,
       executeDefaultFinish: 'pr',
       groomDefaultFinish: 'pr',
       prAutoMergeDefault: true,
@@ -319,6 +321,24 @@ describe('orchestrateDefaultQuestionMode', () => {
   it('clamps a non-string and a null to the default', () => {
     expect(clampSettings({ orchestrateDefaultQuestionMode: 42 }).orchestrateDefaultQuestionMode).toBe('park');
     expect(clampSettings({ orchestrateDefaultQuestionMode: null }).orchestrateDefaultQuestionMode).toBe('park');
+  });
+});
+
+/**
+ * `orchestrateDefaultFixLoops` seeds the orchestrate sheet's stepper, and unlike the two enums above it has a nearest bound to snap to: a hand-edited `99`
+ * plainly means "as many as you allow". The clamp is what keeps a stored figure from reaching a launch as something the server answers with a 400, since the
+ * sheet sends whatever this returns.
+ */
+describe('orchestrateDefaultFixLoops', () => {
+  it.each([
+    ['absent', undefined, 2],
+    ['a value inside the range', 4, 4],
+    ['below the range', 0, 1],
+    ['above the range', 99, 6],
+    ['a word', 'abc', 2],
+    ['null', null, 2]
+  ])('reads %s as a limit from 1 to 6', (_name, stored, expected) => {
+    expect(clampSettings({ orchestrateDefaultFixLoops: stored }).orchestrateDefaultFixLoops).toBe(expected);
   });
 });
 

@@ -952,6 +952,12 @@ describe('formatUsd', () => {
     expect(formatUsd(0.0012)).toBe('<$0.01');
   });
 
+  // The cutoff is half a cent, where two decimals stop reading `$0.00`.
+  it('switches from <$0.01 to a rounded figure at exactly half a cent', () => {
+    expect(formatUsd(0.0049)).toBe('<$0.01');
+    expect(formatUsd(0.005)).toBe('$0.01');
+  });
+
   it('prints an exact zero as $0.00, because that is a measurement rather than an absence', () => {
     expect(formatUsd(0)).toBe('$0.00');
   });

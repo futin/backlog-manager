@@ -98,9 +98,10 @@ paths: ["server/src/tracker/**"]
   passes it through as an interpolation with a default, never a literal (bug-25's rule, higher stakes), pinned by `test/guards/compose-env.test.ts`. Outbound calls go
   to one constant host and `repo` is validated before it is interpolated. `TrackerPollerService` is a `setTimeout` chain in the watchdog's shape, armed only
   while a registered project resolves to `github` AND a token is present, disarmed on the tick that finds either missing; `arm()` is called from the bootstrap
-  hook, from `GithubSource.list` and from `POST /api/trackers/sync`. Since #17 "resolves to `github`" means a repo that is not `off` or is still owed its ONE
+  hook, from `GithubSource.begin` (once per board read, #934; `list` arms only when called without a context) and from `POST /api/trackers/sync`, and answers the
+  interval map it read. Since #17 "resolves to `github`" means a repo that is not `off` or is still owed its ONE
   cold-boot sync (`live`); `sweep` syncs only DUE repos (`due`) — `15s` every tick with no clock check, `1m`/`5m` once the interval has elapsed since
-  `lastSyncAt`, stamped on failure too but not for a sweep that found the repo asleep on a rate limit. The interval is `intervalFor(intervals, repo)`, a pure lookup over the map `TrackerSyncRepository.readAll()` returns, read by the degrading `intervals()` (sweep, `arm()`, Sync now, `summary()`) and by the gating `readAll()` in `syncOffBlock`
+  `lastSyncAt`, stamped on failure too but not for a sweep that found the repo asleep on a rate limit. The interval is `intervalFor(intervals, repo)`, a pure lookup over the map `TrackerSyncRepository.readAll()` returns, read by the degrading `intervals()` (sweep, `arm()`, Sync now, `summary()`, once per `GET /api/trackers`) and by the gating `readAll()` in `syncOffBlock`
   (the `trackerSync` collection, `TrackerSyncRepository`, one document per repo; `settings/tracker-sync.json`, `sync-config.util.ts`, `BM_TRACKER_SYNC_FILE`, is only
   the first-boot import's source), every missing or invalid entry reading `15s`, and the poller's per-sweep `intervals()` read catching any failure and reading every repo as `15s`, so the poller keeps sweeping (a sweep reads GitHub). Why:
   [invariants.md](docs/subsystems/invariants.md#the-github-token-never-leaves-the-server-and-the-poller-is-armed-only-while-something-is-connected)
@@ -133,9 +134,11 @@ paths: ["server/src/tracker/**"]
   still-labelled OPEN `in-review` issue's `decidingPull` — the LATEST closed referencing PR, none open — a `404` skipped without touching `access`, and so is
   every other failed read that is not a limit (#421), while a limit is recorded and stops the rest of the sync), and
   `reviewLifted` is what `mapIssue` drops `inReview` on.
-  Rate limits are values, never exceptions: a sleeping repo gets no request at all, and `detail` names the reset TIME. The eleven labels
+  Rate limits are values, never exceptions: a sleeping repo gets no request at all, and `detail` names the reset TIME. The seventeen labels
   live in `server/src/tracker/labels.ts`, are created idempotently on a repo's first successful sync — phase 2's one write to GitHub — and agree with
-  `connect`'s issue forms by a source-reading guard (`test/tracker/tracker-labels.test.ts`), never an import. **The Jira board caches are the second**
+  `connect`'s issue forms by a source-reading guard (`test/tracker/tracker-labels.test.ts`), never an import. Six of them are `points:<n>`, one per value of
+  `POINTS`: `mapIssue` reads the exact names only, so `points:4` stays a plain tag, and two on one issue read as the HIGHER with an `ItemsIndex.errors` entry
+  naming both. **The Jira board caches are the second**
   (`JiraPollerService`, `server/src/jira/poller.service.ts`): in memory, one `JiraBoardCache` per board, lost on restart, replaced whole by a sweep or not at
   all — a whole-board failure keeps the last good list and its `polledAt` — and that `polledAt` rides on every board in `GET /api/jira` and on `GET
   /api/jira/boards/:id/issues`. The issue detail, the roots search, the project list and the JQL check are fresh reads and never cached, save the prompt
@@ -169,7 +172,7 @@ paths: ["server/src/tracker/**"]
   it delegates to `syncOffBlocks(paths)`, one `readAll` however many paths and none when no path is a tracker, which `PullRequestsService.build` calls once per
   PR list, after the GitHub reads; `syncOffReason` (`client/src/lib/tracker.ts`) is the client's copy, and both are pinned to
   the same literal in a test, never an import. It answers 409
-  `{ error }` from the ten `GithubSource` writes — through `writeChain`, inside the per-item serialisation, after the no-token 503 and the id check, before
+  `{ error }` from the eleven `GithubSource` writes — through `writeChain`, inside the per-item serialisation, after the no-token 503 and the id check, before
   any GitHub request (`create` checks it after `ready()`) — from `AgentsService`'s `dispatch`, `orchestrate` and `resume`, before any spawn, and from `ItemsAbortService.abort` before its dashboard stop; `plan()` puts
   it in `blocked`. `WriteRefusal.refused` is `'sync-off'`. `POST /api/trackers/sync` (`orchestrator/tracker-sync.controller.ts`, guarded) answers 400/404/409
   in that order — 409 only for `off`, while a run file on any registered project of the repo reads `running` or `paused`, or a starting entry or an

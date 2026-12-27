@@ -1,13 +1,13 @@
 import { MongooseError, mongo } from 'mongoose';
 
-// The driver's classes come through `mongoose.mongo`: `mongodb` is not a direct dependency (and two versions sit in the tree), so this is the copy Mongoose
-// itself throws, which is the one `instanceof` has to agree with.
+// The driver's classes come through `mongoose.mongo`: `mongodb` is not a direct dependency (one version sits in the tree, shared with the tests' in-memory
+// Mongo, whose wider range could bring in a second), so this is the copy Mongoose itself throws, which is the one `instanceof` has to agree with.
 const {
   MongoBulkWriteError,
+  MongoDriverError,
   MongoNetworkError,
   MongoNetworkTimeoutError,
   MongoNotConnectedError,
-  MongoOperationTimeoutError,
   MongoServerError,
   MongoServerSelectionError,
   MongoTopologyClosedError
@@ -46,7 +46,8 @@ export class DatabaseUnavailableError extends Error {
  * attempted while `readyState !== 1` under `bufferCommands: false`, which Mongoose rejects before the driver is ever asked ("Cannot call `x.find()` before
  * initial connection is complete if `bufferCommands = false`"). Matched on the message because Mongoose gives that case no class of its own.
  *
- * `MongoOperationTimeoutError` is the connection's `timeoutMS` running out (`MONGO_CONNECT_OPTIONS`): connected, and no answer. A bulk write needs one look
+ * Connected and no answer (`MONGO_CONNECT_OPTIONS`) surfaces as one of two: `MongoNetworkTimeoutError`, the socket's limit, or `MongoWaitQueueTimeoutError`, the
+ * retry behind it that got no connection. The driver does not export the second class, so it is matched by the `name` it sets. A bulk write needs one look
  * inside: the driver throws a `MongoBulkWriteError` whatever ended the batch, with the real error in `errorResponse`.
  */
 export function isDriverUnavailable(err: unknown): boolean {
@@ -55,11 +56,11 @@ export function isDriverUnavailable(err: unknown): boolean {
     err instanceof MongoNetworkError ||
     err instanceof MongoNetworkTimeoutError ||
     err instanceof MongoNotConnectedError ||
-    err instanceof MongoOperationTimeoutError ||
     err instanceof MongoTopologyClosedError
   ) {
     return true;
   }
+  if (err instanceof MongoDriverError && err.name === 'MongoWaitQueueTimeoutError') return true;
   if (err instanceof MongoBulkWriteError && err.errorResponse instanceof Error && isDriverUnavailable(err.errorResponse)) return true;
   if (err instanceof MongoServerError && typeof err.code === 'number' && STATE_CHANGE_CODES.has(err.code)) return true;
   return err instanceof MongooseError && /before initial connection is complete|bufferCommands|connection was force closed|Topology is closed/i.test(err.message);

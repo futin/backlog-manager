@@ -9,7 +9,15 @@ import { GithubClient, isRepo, type CallWindow } from './github.client';
 import { TRACKER_SOURCE_KINDS, resolveSource } from '../items/sources/resolve.util';
 import { RegistryService, registryProjectsOr503 } from '../registry/registry.service';
 import { boundedWait } from '../outbound.util';
-import { GITHUB_SWEEP_WAIT_MS, type SweepRefusal, type TrackerProjectRow, type TrackersPayload } from '../../../shared/types';
+import {
+  GITHUB_SWEEP_WAIT_MS,
+  type GithubSweepRequest,
+  type SweepRefusal,
+  type SyncInterval,
+  type TrackerProjectRow,
+  type TrackersPayload,
+  type Unchecked
+} from '../../../shared/types';
 
 /**
  * `GET /api/trackers` — Settings › General's Sources card and GitHub ›
@@ -68,7 +76,7 @@ export class TrackerController {
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
   async sweep(@Body() body: unknown): Promise<TrackersPayload> {
-    const fields = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+    const fields = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Unchecked<GithubSweepRequest>) : {};
     const raw = fields.repo;
     if (raw !== undefined && !isRepo(raw)) throw new HttpException({ error: 'repo must be an owner/name repository' }, 400);
     const repo = raw as string | undefined;
@@ -93,6 +101,8 @@ export class TrackerController {
   async trackers(): Promise<TrackersPayload> {
     const platform = this.poller.platform();
     const projects: TrackerProjectRow[] = [];
+    // Every repo's interval, from ONE read of the collection for the whole answer (#934), made at the first GitHub row so a files-only board reads nothing.
+    let intervals: ReadonlyMap<string, SyncInterval> | null = null;
 
     // Each project's source is resolved up front so the `origin` lookups — one
     // git spawn per FILES project, async since #277 — can run concurrently
@@ -117,7 +127,8 @@ export class TrackerController {
 
       if (resolved.kind === 'tracker' && isRepo(resolved.marker.repo)) {
         row.source = 'github';
-        Object.assign(row, await this.poller.summary(resolved.marker.repo));
+        intervals ??= await this.poller.intervals();
+        Object.assign(row, this.poller.summaryFrom(resolved.marker.repo, intervals));
         row.syncing = this.poller.syncing(resolved.marker.repo);
       } else if (resolved.kind === 'tracker' || resolved.kind === 'unsupported') {
         // A marker that is present and cannot be honoured — malformed, or a

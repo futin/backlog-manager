@@ -51,14 +51,14 @@ describe('RunsSettings', () => {
       the design deliberately dropped is worse than no test at all.
 
       What survives is the half that is still true and still worth pinning:
-      the card exists on Runs › Settings and holds its own two rows rather than having
+      the card exists on Runs › Settings and holds its own three rows rather than having
       shed them into the Dispatch card beside it.
     */
-    it('holds its own two rows on Runs › Settings', async () => {
+    it('holds its own three rows on Runs › Settings', async () => {
       await renderView();
 
       expect(groupTitles()).toContain('Orchestrator');
-      expect(rowNamesIn('Orchestrator')).toEqual(['Default merge mode', 'Default question mode']);
+      expect(rowNamesIn('Orchestrator')).toEqual(['Default merge mode', 'Default question mode', 'Fix loops per item']);
     });
 
     // Starts on `park` — what every run did before the mode existed — and
@@ -74,6 +74,25 @@ describe('RunsSettings', () => {
       await userEvent.selectOptions(select, 'decide');
       const stored = JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}');
       expect(stored.orchestrateDefaultQuestionMode).toBe('decide');
+    });
+
+    it('steps the fix loops an item gets up from 2, and stores the pick', async () => {
+      await renderView();
+      expect(screen.getByLabelText('Fix loops per item')).toHaveTextContent(/^2$/);
+
+      await userEvent.click(screen.getByRole('button', { name: 'Increase Fix loops per item' }));
+      expect(screen.getByLabelText('Fix loops per item')).toHaveTextContent(/^3$/);
+      expect(JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) ?? '{}').orchestrateDefaultFixLoops).toBe(3);
+    });
+
+    it.each([
+      [6, 'Increase', 'Decrease'],
+      [1, 'Decrease', 'Increase']
+    ])('stops the fix-loop stepper at %i', async (stored, stopped, open) => {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ orchestrateDefaultFixLoops: stored }));
+      await renderView();
+      expect(screen.getByRole('button', { name: `${stopped} Fix loops per item` })).toBeDisabled();
+      expect(screen.getByRole('button', { name: `${open} Fix loops per item` })).toBeEnabled();
     });
 
     const pressedMode = (): string[] =>
@@ -103,16 +122,17 @@ describe('RunsSettings', () => {
       expect(pressedMode()).toEqual(['Merge into base']);
     });
 
-    // bug-36, kept through the card redraw: the long text behind `ⓘ more` still comes from `mergeModeOptionLabels(null)`, so it names no base — this row
-    // picks a default BEFORE any run exists — and the stale "every run does today" claim stays gone. Moved from `settings-view.test.tsx` in
-    // settings-by-product task 3.
-    it('words its merge-mode text without a base and without the stale claim', async () => {
+    // bug-36, kept through the card redraw: the long text behind `ⓘ more` names no base — this row picks a default BEFORE any run exists — and the stale
+    // "every run does today" claim stays gone. Since #936 it quotes the cards' own titles (`MERGE_MODE_TITLES`), so the text explains the words on screen.
+    it('words its merge-mode text with the three card titles, without a base and without the stale claim', async () => {
       await renderView();
       const row = screen.getByText('Default merge mode', { selector: '.set-name' }).closest('.set-row') as HTMLElement;
       await userEvent.click(within(row).getByRole('button', { name: 'ⓘ more' }));
       const text = row.textContent ?? '';
-      expect(text).toContain('Merge into the base branch');
-      expect(text).toContain('Open a PR into the base branch');
+      const cards = within(row).getAllByRole('button', { name: /^(Merge into base|Leave branches|Open a PR)/ });
+      expect(cards).toHaveLength(3);
+      for (const title of ['Merge into base', 'Leave branches', 'Open a PR']) expect(text).toContain(`“${title}”`);
+      expect(text).not.toContain('the base branch');
       expect(text).not.toContain('every run does today');
     });
 

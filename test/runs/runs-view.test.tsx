@@ -1942,7 +1942,7 @@ describe('RunsView history paging (task-16)', () => {
     mockArchive.mockResolvedValue({ runs: ARCHIVE_RUNS } satisfies OrchestratorArchivePayload);
     mockRuns.mockResolvedValue({ runs: LIVE_RUNS, starting: [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload);
     const ticks: TicksPayload = {
-      config: { haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, source: 'default' },
+      config: { haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, maxPoints: null, source: 'default' },
       projects: []
     };
     // Once for the page and once for the Settings card behind the click; the default takes over again for the next case.
@@ -2898,7 +2898,8 @@ describe('RunsView · a remote run (task-48)', () => {
       fresh,
       remote: true,
       repo: 'futin/x',
-      host: null
+      host: null,
+      queueTotal: null
     };
   }
 
@@ -2914,6 +2915,21 @@ describe('RunsView · a remote run (task-48)', () => {
     expect(screen.getByTestId('run-detail-remote-queue')).toHaveTextContent('Items this run has not claimed yet are not visible from here.');
     expect(document.querySelector('[data-testid^="run-controls-"]')).toBeNull();
     expect(mockFetchArchivedRun).not.toHaveBeenCalled();
+  });
+
+  it('U-1b: a running remote run counts over the total it published, and the Items tile agrees', async () => {
+    const remote = { ...remoteRun('running', true), queueTotal: 10 };
+    await renderRunsView([], [], [], [remote]);
+    expect(screen.getByTestId(`runs-row-${remote.runId}`)).toHaveTextContent(`of 10 items`);
+    expect(screen.getByText(/^\d+\/10$/)).toBeInTheDocument();
+  });
+
+  it('U-1c: a remote run with no published total says its count is of claimed items', async () => {
+    const remote = { ...remoteRun('running', true), queueTotal: null };
+    await renderRunsView([], [], [], [remote]);
+    const row = screen.getByTestId(`runs-row-${remote.runId}`);
+    expect(row).toHaveTextContent(`of ${remote.queue.length} claimed`);
+    expect(row).not.toHaveTextContent('items');
   });
 
   it('U-2: a finished remote run is a tagged History row', async () => {
@@ -3310,11 +3326,11 @@ describe('a damaged run file, read through the server', () => {
    */
   const EVERY_ITEM_FIELD: Record<Exclude<keyof RunQueueItem, 'id' | 'stage'>, true> = {
     title: true, sessionId: true, worktree: true, branch: true, pid: true, permissionMode: true, fixLoops: true, stageAt: true, verification: true,
-    questions: true, note: true, assumptions: true, usage: true, claim: true, claimBilled: true
+    questions: true, note: true, assumptions: true, usage: true, claim: true, claimBilled: true, points: true
   };
   const EVERY_RUN_FIELD: Record<Exclude<keyof OrchestratorRun, 'runId' | 'project' | 'status' | 'updatedAt' | 'queue'>, true> = {
     startedAt: true, unpausedAt: true, maxItems: true, base: true, baseTree: true, mergeMode: true, mergeModeEffective: true, mergeModeNote: true,
-    prTarget: true, prUrl: true, questionMode: true, driver: true, reviewConfig: true, attention: true
+    prTarget: true, prUrl: true, questionMode: true, fixLoopLimit: true, driver: true, reviewConfig: true, attention: true
   };
   const allSetTo = (fields: object, value: unknown): Record<string, unknown> => Object.fromEntries(Object.keys(fields).map((key) => [key, value]));
   // `{ toString: 1 }` is the hard one: React refuses it as a child like any object, and `Date.parse`, a template literal or `join` throws on it as well.

@@ -2,7 +2,7 @@
 // tick: pick at most ONE unit of backlog work per scheduled tick — an execute of a ready bug or task, or a groom of an ungroomed bug or a refactor —
 // when nothing else is in this project's pipeline, and remember what each tick did so a failure is not retried until the item changes.
 //
-//   tick.mjs decide [--max-prs M] [--max-plans N] [--max-usage P] [--base <ref>] [--lock-ttl <minutes>] [--dry-run | --peek]
+//   tick.mjs decide [--max-prs M] [--max-plans N] [--max-usage P] [--max-points S] [--base <ref>] [--lock-ttl <minutes>] [--dry-run | --peek]
 //   tick.mjs record <id> ok|failed --kind groom|execute [--reason <text>]
 //   tick.mjs status [--json]
 //   tick.mjs forget <id>
@@ -15,7 +15,8 @@
 // left (see `cmdRecord`). An omitted `--max-prs` / `--max-plans` falls back to `tick.json`'s `maxPrs` / `maxPlans` (Runs › Settings › Backlog tick), then to
 // 2 / 3: a flag is a fact about one schedule, the setting the machine's default for every job that does not say (#378). `--max-usage P` is the same shape for
 // the five-hour usage cap (flag, else `maxUsage`, else off) and holds the tick as `idle` while the board's usage reading is at or over it (gate 3d,
-// `cmdDecide`; docs/subsystems/skills.md, "Gate 3d"). The design is
+// `cmdDecide`; docs/subsystems/skills.md, "Gate 3d"). `--max-points S` is that shape again (flag, else `maxPoints`, else off) and picks rather than holds: only
+// an item scored S or below is executed, one nobody scored is not, and grooming is not limited (step 5). The design is
 // docs/superpowers/specs/2026-10-22-backlog-tick-design.md; this header keeps only what the code needs.
 //
 // What this file never does, each for a reason worth keeping:
@@ -24,7 +25,7 @@
 //     same refs.
 //   - **It imports nothing from another skill's `tools/`, nor from `server/` or `shared/`**, and shells out to neither `orchestrate.mjs` nor `backlog.mjs`: an
 //     install is a copy of whatever shipped, and a prune of one skill must never break another (CLAUDE.md Invariants). Every borrowed rule is a TWIN with a
-//     comment naming its original, in `tick-lib.mjs` or below.
+//     comment naming its original, in `tick-lib.mjs`, `tick-hold.mjs` or below.
 //   - **It never writes outside `tickHome()` — save one API write on a tracker project.** The lock, `state.json` and `last-decide.json` are
 //     `tick-state.mjs`'s, and only there. The exception is #835's shared tick outcome: `record … failed`, the recovery of a killed tick (`recover`, #886) and
 //     `forget` POST one comment to the issue through `/api/items/comment` (`apiPost`), because a failure recorded only on this machine let every other machine
@@ -38,6 +39,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { HALT_DEFAULT, MAX_PLANS_DEFAULT, MAX_PRS_DEFAULT, USAGE_MAX, USAGE_MIN, readTickSettings, streakOf } from './tick-breaker.mjs';
+import { ownAccountUuid, readUsageHoldTwin } from './tick-hold.mjs';
 import {
   CLAIM_STALE_MS,
   apiBase,
@@ -50,6 +52,8 @@ import {
   orchHome,
   orderExecute,
   orderGroom,
+  POINTS,
+  pointsOf,
   projectDir,
   projectSource,
   readFrontmatter,
@@ -72,12 +76,13 @@ import {
 } from './tick-state.mjs';
 
 const USAGE = `usage:
-  tick.mjs decide [--max-prs M] [--max-plans N] [--max-usage P] [--base <ref>] [--lock-ttl <minutes>] [--dry-run | --peek]
+  tick.mjs decide [--max-prs M] [--max-plans N] [--max-usage P] [--max-points S] [--base <ref>] [--lock-ttl <minutes>] [--dry-run | --peek]
   tick.mjs record <id> ok|failed --kind groom|execute [--reason <text>]
   tick.mjs status [--json]
   tick.mjs forget <id>
 an omitted --max-prs / --max-plans is tick.json's maxPrs / maxPlans (Runs › Settings › Backlog tick), else 2 / 3
---max-usage P (1-100) holds the tick while this machine's five-hour Claude usage is at or over P%; omitted, tick.json's maxUsage, else off`;
+--max-usage P (1-100) holds the tick while this machine's five-hour Claude usage is at or over P%; omitted, tick.json's maxUsage, else off
+--max-points S (${POINTS.join(', ')}) executes only items scored S or below, never one with no score; omitted, tick.json's maxPoints, else no limit`;
 
 // Three hours: comfortably above any sane job `timeout:`, so a lock this old belongs to a tick the dashboard killed (spec, "A tick the dashboard killed").
 const DEFAULT_LOCK_TTL_MIN = 180;
@@ -432,7 +437,7 @@ function intFlag(name, value, min) {
 
 // An unflagged cap is `null`, not a default: the default is `tick.json`'s, and that file is read only at step 3b, once the lock is settled (`cmdDecide`).
 function parseDecide(argv) {
-  const opts = { maxPrs: null, maxPlans: null, maxUsage: null, base: null, lockTtl: DEFAULT_LOCK_TTL_MIN, dryRun: false, peek: false };
+  const opts = { maxPrs: null, maxPlans: null, maxUsage: null, maxPoints: null, base: null, lockTtl: DEFAULT_LOCK_TTL_MIN, dryRun: false, peek: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--dry-run') opts.dryRun = true;
@@ -447,6 +452,11 @@ function parseDecide(argv) {
         throw new UsageError(`--max-usage needs an integer ${USAGE_MIN}-${USAGE_MAX}, got ${shown(v)}`);
       }
       opts.maxUsage = Number(v);
+    } else if (a === '--max-points') {
+      // Strict where the file's reader rounds down (`readPointsCap`): whoever typed the flag is there to be told, and a gate must fail loudly here too.
+      const v = argv[++i];
+      opts.maxPoints = pointsOf(v);
+      if (opts.maxPoints === null) throw new UsageError(`--max-points needs one of ${POINTS.join(', ')}, got ${shown(v)}`);
     } else if (a === '--lock-ttl') opts.lockTtl = intFlag(a, argv[++i], 1);
     else if (a === '--base') {
       const v = argv[++i];
@@ -465,58 +475,6 @@ function parseDecide(argv) {
 // exact — the tests pin the whole sentence.
 function haltedReason(streak, haltAfter) {
   return `halted: ${streak} failures in a row (halt after ${haltAfter}) — reset on the board, Runs › Ticks`;
-}
-
-// Twin: `ownAccountUuid` in skills/backlog-orchestrate/tools/orchestrate.mjs — the Claude account this process runs on, `null` when it cannot tell. A config
-// folder that is set but holds no usable login is `null`, never the home's: that one is another account.
-const ACCOUNT_ID = /^[A-Za-z0-9-]{1,64}$/;
-function ownAccountUuid(env = process.env) {
-  try {
-    const config = JSON.parse(fs.readFileSync(path.join(env.CLAUDE_CONFIG_DIR || env.HOME || os.homedir(), '.claude.json'), 'utf8'));
-    const id = config?.oauthAccount?.accountUuid;
-    return typeof id === 'string' && ACCOUNT_ID.test(id) ? id : null;
-  } catch {
-    return null;
-  }
-}
-
-// Twin: `readUsageHold` in skills/backlog-orchestrate/tools/orchestrate.mjs, narrowed to the one field a tick reads. The hold files are the orchestrator's —
-// `<orchHome>/usage-hold-<accountUuid>.json`, one per Claude account, written by its `watch` and `inspect` when a session ends on the usage limit (#628) — and
-// read-only from here, as `run.json` is. They sit beside the projects on purpose: the limit belongs to the account, not to the project whose session hit it, so
-// a tick in any project that started a unit before the reset would spend its whole session on one error and record a failure against the breaker for a cause no
-// item has. The shape check is the original's — an object with a parseable `until` and an object `source` — so a file either tool would ignore, both ignore;
-// anything that cannot be read is no hold, never a throw, because a tick that refused to run over a broken file nobody is watching would stop the machine's
-// ticks for good. Only a FUTURE `until` holds: a past one is history the next limit overwrites, and nothing ever deletes it.
-function readHoldFileTwin(name, nowMs) {
-  let parsed;
-  try {
-    parsed = JSON.parse(fs.readFileSync(path.join(orchHome(), name), 'utf8'));
-  } catch {
-    return null;
-  }
-  const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-  if (!isObject(parsed) || typeof parsed.until !== 'string' || !isObject(parsed.source)) return null;
-  const untilMs = Date.parse(parsed.until);
-  if (!Number.isFinite(untilMs) || untilMs <= nowMs) return null;
-  return { until: parsed.until, untilMs };
-}
-
-// The hold a tick on this account waits for: the later of its own account's file and `usage-hold.json`, which names no account — an older installed
-// orchestrator wrote it, or one that could not tell its login — and so counts for every one. A tick that cannot tell its OWN account counts every file: it may
-// be on the held one, and waiting costs a tick while guessing wrong costs a session.
-const SHARED_HOLD = 'usage-hold.json';
-const HOLD_NAME = /^usage-hold(-[A-Za-z0-9-]{1,64})?\.json$/;
-function readUsageHoldTwin(nowMs, accountUuid) {
-  let names = [SHARED_HOLD, `usage-hold-${accountUuid}.json`];
-  if (accountUuid === null) {
-    try {
-      names = fs.readdirSync(orchHome()).filter((name) => HOLD_NAME.test(name));
-    } catch {
-      return null;
-    }
-  }
-  const holds = names.map((name) => readHoldFileTwin(name, nowMs)).filter((hold) => hold !== null);
-  return holds.reduce((best, hold) => (best === null || hold.untilMs > best.untilMs ? hold : best), null);
 }
 
 async function cmdDecide(argv) {
@@ -570,6 +528,8 @@ async function cmdDecide(argv) {
   // counting, so the board always shows the cap the tick actually applied.
   caps.maxPrs = opts.maxPrs ?? settings.maxPrs;
   caps.maxPlans = opts.maxPlans ?? settings.maxPlans;
+  // Not a member of `caps`: the board reads that object by shape, and the verdict's reason already says what the limit held back.
+  const maxPoints = opts.maxPoints ?? settings.maxPoints;
   const state = readState(dir);
   const { streak } = streakOf(state.recent, settings.resetAt[root]);
   if (streak >= settings.haltAfter) return say('idle', haltedReason(streak, settings.haltAfter));
@@ -640,7 +600,8 @@ async function cmdDecide(argv) {
   // 5. Execute, when the review pile has room — and only from a base that is a local branch (#886), because that is what execute's worktree is cut from. Asked
   // here and not left to the candidates: against a missing base every files item reads as uncommitted, which came out as "no ready bug or task", and a tracker
   // item's execute was handed out only to stop on it and be recorded, and published, as the item's own failure. Said before the PR caps, which clear by
-  // themselves: this one waits for a person. A groom needs no base, so step 6 still runs.
+  // themselves: this one waits for a person. A groom needs no base, so step 6 still runs. With a largest item set (`maxPoints`) and nothing that fits it, the reason
+  // counts what the limit held back: "no ready bug or task" would send a person looking for work that is there.
   caps.openPrs = openExecutePrs(root);
   const baseIsLocal = branchExists(root, base);
   let executeWhy;
@@ -649,8 +610,9 @@ async function cmdDecide(argv) {
   else if (caps.openPrs === null) executeWhy = 'cannot count open PRs';
   else if (caps.openPrs >= caps.maxPrs) executeWhy = `${caps.openPrs} open execute PRs (cap ${caps.maxPrs})`;
   else {
-    pick = tracker ? await trackerExecuteCandidate(ctx, mine, state) : filesExecuteCandidate(ctx, base, state);
-    if (pick === null) executeWhy = 'no ready bug or task';
+    const found = tracker ? await trackerExecuteCandidate(ctx, mine, state, maxPoints) : filesExecuteCandidate(ctx, base, state, maxPoints);
+    pick = found.item;
+    if (pick === null) executeWhy = nothingReady(maxPoints, found);
   }
   if (pick !== null) {
     // The low-risk auto-merge flag rides only an execute, and only when the lock TTL can outlast the wait it starts: an armed execute holds this lock for up to
@@ -682,7 +644,8 @@ async function cmdDecide(argv) {
   // plan at most. A tick that grooms one is followed by a tick that may execute it — or may not (the plan fails its own gates, execute is skipped by a failure
   // record), and then the next uncapped tick grooms another. It bounds the pile by the execute cap's own cadence, not by a count. And `maxPlans` still blocks
   // own grooms too, checked first and unchanged: a full pile of OUTSIDERS' plans says a person is behind on review, and adding even unmarked plans then only
-  // adds to what they will find (spec, autopilot decision 4).
+  // adds to what they will find (spec, autopilot decision 4). The largest item (`maxPoints`) is deliberately NOT a throttle here: a plan over it waits for a
+  // machine with a higher limit, not for this one, so own plans above it may collect without a bound, which is the behaviour the user chose with the limit.
   const ownAllowed = baseIsLocal && caps.openPrs !== null && caps.openPrs < caps.maxPrs;
   let groomWhy;
   let groom = null;
@@ -816,14 +779,33 @@ function awaitsReview(text) {
   return !complete || isMarked(fields['plan-review']);
 }
 
+// How an item stands against the largest item a tick may execute: `null` when it may run (or there is no limit), else which of the two reasons holds it. An
+// item nobody scored is held too, since the limit is there to keep big work off this machine and an unknown size is no proof of a small one.
+function heldByPoints(points, maxPoints) {
+  if (maxPoints === null) return null;
+  if (points === null) return 'unscored';
+  return points > maxPoints ? 'above' : null;
+}
+
+// Why step 5 found nothing. A part that counts zero is left out, and with nothing held back the sentence is the one a tick without a limit prints.
+function nothingReady(maxPoints, { above, unscored }) {
+  if (above + unscored === 0) return 'no ready bug or task';
+  const parts = [above > 0 ? `${above} over the limit` : null, unscored > 0 ? `${unscored} not scored` : null].filter((part) => part !== null);
+  return `no ready bug or task scored ${maxPoints} or below (${above + unscored} held back: ${parts.join(', ')})`;
+}
+
+// Both execute candidates answer `{ item, above, unscored }`: the pick, or `null` with how many otherwise ready items the largest-item limit held back. The
+// counts mean something only when `item` is null, since a pick ends the walk. The limit is asked after every check that says an item is not this tick's to
+// run, so an item waiting for review or already in a PR is not blamed on it, and before the failure record, which on a tracker costs a body read.
+
 // Files: LISTED off the working tree's `open/`, READ at `<base>` — the shape of orchestrate.mjs's `listOpenItems` plus its `<base>` read. Both halves are a
 // veto. The listing is the working tree's because a groom's rejection or archive is uncommitted by design: an item moved out of `open/` on disk is decided
 // against, and listing at `<base>` would execute it anyway. The bytes are `<base>`'s because they are what execute's worktree will hold — `groomed`,
-// `runner-fix`, `plan-review` and the hash all come off that blob, so a `plan-review:` line deleted only on disk is not an approval yet, and an item with no
+// `runner-fix`, `plan-review`, `points` and the hash all come off that blob, so a `plan-review:` line deleted only on disk is not an approval yet, and an item with no
 // blob at `<base>` (never committed there) is not a candidate. Neither is one whose frontmatter is not complete (#910): a byte-order mark or a stray blank line
 // before the opening `---` hides every mark under it, and "no `plan-review` seen" is not "not marked". There is no files `in-review` marker; that guard is a
 // tracker label.
-function filesExecuteCandidate({ root }, base, state) {
+function filesExecuteCandidate({ root }, base, state, maxPoints) {
   const items = [];
   for (const it of itemsOnDisk(root, ['bugs', 'tasks'])) {
     const rel = path.relative(root, it.file).split(path.sep).join('/');
@@ -832,15 +814,22 @@ function filesExecuteCandidate({ root }, base, state) {
     const { fields, body, complete } = readFrontmatter(text);
     if (!complete) continue;
     const groomed = deriveGroomed(it.section, body);
-    items.push({ ...it, text, groomed, runnerFix: isMarked(fields['runner-fix']), planReview: isMarked(fields['plan-review']) });
+    const points = pointsOf(fields.points);
+    items.push({ ...it, text, groomed, points, runnerFix: isMarked(fields['runner-fix']), planReview: isMarked(fields['plan-review']) });
   }
+  const held = { above: 0, unscored: 0 };
   for (const it of orderExecute(items)) {
     if (it.groomed !== true || it.planReview) continue;
     if (executeTaken(root, it.id)) continue;
+    const why = heldByPoints(it.points, maxPoints);
+    if (why !== null) {
+      held[why]++;
+      continue;
+    }
     if (isSkipped(state.items[it.id], contentHash(it.text), 'execute')) continue;
-    return it;
+    return { item: it, ...held };
   }
-  return null;
+  return { item: null, ...held };
 }
 
 // Tracker: the API's own rows for this project. The body is fetched only for an issue that passed every other check, and one whose body cannot be read is
@@ -848,22 +837,29 @@ function filesExecuteCandidate({ root }, base, state) {
 // nobody has approved), `inReview` (a PR already open) and `unvetted` (#341 — filed from outside the repo and not yet pinned by a trusted groom, so its plan is
 // a stranger's text; the server's `UNVETTED_REASON` gate says the same). An unvetted groomed bug is no groom candidate either (`groomed` is true), so a tick
 // never vets one: that is a person's or a trusted session's groom.
-async function trackerExecuteCandidate({ root }, mine, state) {
+async function trackerExecuteCandidate({ root }, mine, state, maxPoints) {
   const items = mine
     .filter((it) => it.status === 'open' && (it.section === 'bugs' || it.section === 'tasks'))
     .map((it) => ({ ...it, runnerFix: it.runnerFix === true }));
+  const held = { above: 0, unscored: 0 };
   for (const it of orderExecute(items)) {
     if (it.groomed !== true || it.planReview === true || it.inReview === true || it.unvetted === true) continue;
     if (executeTaken(root, it.id)) continue;
+    // A row with no `points` key (nobody scored it, or an older server) is not scored.
+    const why = heldByPoints(pointsOf(it.points), maxPoints);
+    if (why !== null) {
+      held[why]++;
+      continue;
+    }
     const body = await issueBody(it.path);
     if (body === null) continue;
     // This machine's record, then the one another machine published on the issue (#835) — the same rule over both, so a failure anywhere skips the item
     // here until its body changes. The shared one is never copied into `state.json`: it is not this machine's history, and the breaker must not count it.
     const hash = contentHash(body, { tracker: true });
     if (isSkipped(state.items[it.id], hash, 'execute') || isSkipped(it.tickOutcome, hash, 'execute')) continue;
-    return it;
+    return { item: it, ...held };
   }
-  return null;
+  return { item: null, ...held };
 }
 
 // Files: the WORKING TREE, where step 5 read `<base>` — a tick's groom is uncommitted by design, so a `<base>` read would still see last night's bug as
@@ -1092,12 +1088,13 @@ function cmdStatus(argv) {
   const capsSource = settings.ok ? settings.source : 'unreadable';
   const maxPlans = settings.ok ? settings.maxPlans : MAX_PLANS_DEFAULT;
   const maxPrs = settings.ok ? settings.maxPrs : MAX_PRS_DEFAULT;
+  const maxPoints = settings.ok ? settings.maxPoints : null;
   const resetAt = settings.ok ? (settings.resetAt[root] ?? null) : null;
   const { streak, since } = streakOf(state.recent, resetAt);
   const halted = settings.ok && streak >= haltAfter;
   if (json) {
     const breaker = { streak, haltAfter, halted, resetAt, settings: settings.ok ? settings.source : 'unreadable' };
-    process.stdout.write(`${JSON.stringify({ lock, recent, breaker, caps: { maxPlans, maxPrs, source: capsSource } })}\n`);
+    process.stdout.write(`${JSON.stringify({ lock, recent, breaker, caps: { maxPlans, maxPrs, maxPoints, source: capsSource } })}\n`);
     return 0;
   }
   const lines = [];
@@ -1110,7 +1107,8 @@ function cmdStatus(argv) {
       ? `breaker: HALTED — ${streak} failures in a row (halt after ${haltAfter}) since ${since}${reset}`
       : `breaker: ${streak} of ${haltAfter} failures in a row${reset}`,
   );
-  lines.push(`caps: plans ${maxPlans}, PRs ${maxPrs} (${capsSource === 'file' ? 'tick.json' : capsSource})`);
+  const points = maxPoints === null ? 'any' : `up to ${maxPoints}`;
+  lines.push(`caps: plans ${maxPlans}, PRs ${maxPrs}, points ${points} (${capsSource === 'file' ? 'tick.json' : capsSource})`);
   if (recent.length === 0) lines.push('no outcomes recorded');
   for (const e of recent) lines.push(`${e.at}  ${e.outcome.padEnd(8)}  ${e.kind.padEnd(7)}  ${e.id}${e.reason ? `  ${e.reason}` : ''}`);
   process.stdout.write(`${lines.join('\n')}\n`);

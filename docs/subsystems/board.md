@@ -110,7 +110,8 @@ rather than composing `ProgressRow` (the spec listed it as a composer), and `Num
 policy values are `Select` ladders, and Settings' own numeric rows re-seed on commit with the same idiom rather than the component. It was kept unused because
 the family is part of the 36 px control set guard 7 pins, and because a numeric row was the next Settings addition's obvious control — which is what the
 Dashboards page's Suggest card threshold (1–100 %, #340) turned out to be, and why `disabled` joined its props: a card whose save is in flight must not take a
-new figure (a refused save disables nothing — the field re-mounts on the stored value and the refusal shows under it). A blur that leaves the box empty or
+new figure (a refused save disables nothing — the field re-mounts on the stored value and the refusal shows under it). The card rounds and clamps what was typed
+into `DASHBOARD_THRESHOLD_LIMITS` before it posts, because the route refuses `150` and `79.5` rather than repairing them (#935). A blur that leaves the box empty or
 non-numeric commits nothing and re-seeds it (#588).
 
 Three components sit in `ui/` without being `.ui-*` families, on purpose: `Fact` (hoisted out of `ItemModal`) and `SettingsRow`/`SettingsGroup` (promoted from
@@ -138,9 +139,12 @@ per source (`projectKey(source)`, `lib/view-keys.ts`). The warnings strip shows 
 an empty files store — since the rail draws the row because that project is registered. Archive has the same pair.
 
 The band is titled with the scope (`All projects`, or the picked project's name, since the picker is behind a popover), then search, `FilterBar` (a `Filters`
-popover holding the Project picks, the Status switch and the `Awaiting review` toggle (#387), with `Clear all`; a `Sort by` popover, each key arriving in its
-natural direction) and the Orchestrate chip, then four fixed columns (refactors/ideas/bugs/tasks). Out-of-scope has no Board column at all; it belongs to
-Archive. A click on a card opens the **item modal** — `ItemModal` composing `Modal`: a facts column beside the item's rendered Markdown body, folding above it
+popover holding the Project picks, the Status switch, the `Max points` limit and the `Awaiting review` toggle (#387), with `Clear all`; a `Sort by` popover,
+each key arriving in its natural direction) and the Orchestrate chip, then four fixed columns (refactors/ideas/bugs/tasks). Out-of-scope has no Board column at all; it belongs to
+Archive. A scored item's card leads its marker row with the score, `5 points`, in the Orchestrate sheet's words (`pointsText`); an unscored one says nothing.
+`Max points` keeps items scored at or below the pick and hides unscored ones, by the sheet's own rule (`withinPoints`, `lib/orchestrate-draft.ts`), so a limit
+empties Ideas and Refactoring. Like `Awaiting review` it is not persisted, and it does not carry over to the sheet's own limit.
+A click on a card opens the **item modal** — `ItemModal` composing `Modal`: a facts column beside the item's rendered Markdown body, folding above it
 under 700 px; for a tracker item (`BacklogItem.url` set, #497) the path fact links its `gh:<owner>/<repo>#<n>` to the issue's page. The body goes through
 `renderMarkdown` (`client/src/lib/markdown.ts`), the sanitising `marked` configuration also used by the Jira issue modal: raw HTML never renders as markup — a
 comment span renders as nothing, text around it in the same token renders as Markdown (a span holds no second opener, so a `-->` closes only the nearest `<!--`
@@ -173,24 +177,29 @@ view under `board/orchestrate/` over the one `OrchestrateDraft` the hook returns
    note that states only the fates actually present, each with its own count — absent from `main` is skipped in the run's own words (`not committed on main`),
    present-but-stale is gated and run on `main`'s bytes — read per row from the endpoint's `absent`, plus a `deselect uncommitted (N)` control. Fed once per
    sheet open, and again per base picked (#254 — every `main` here reads as the picked base), by `GET /api/items/uncommitted?base=`, rendering nothing at all on
-   `known: false` or a failed/malformed answer, and deliberately changing no default: an untouched sheet still posts no `ids`.
+   `known: false` or a failed/malformed answer, and deliberately changing no default: an untouched sheet still posts no `ids`. Every row shows its story
+   points, `—` for an item nobody scored, and `max points` above the list shows and runs only the items up to the value picked. A hidden row is not in the run
+   and keeps its tick for when the limit is lifted; an item without a score is hidden by every limit, because nobody can say it is under one. The line beside
+   the picker counts the ticked rows and their points, and a second line says how many rows are hidden and why. With a limit set the sheet always posts `ids`.
 2. **Order.** Hand-orders that selection with ↑/↓ and a reset (`order: string[] | null`, `null` meaning queue order, reconciled against the live queue every
-   render, never stored resolved). The screen says a `runner-fix:` item may still hoist above the chosen order, and that it cannot tell which.
-3. **Modes.** Six pickers — permission mode, model, effort, merge mode, question mode, base branch. Four of the six seed from Settings: model and effort off the
-   same `dispatchDefaultModel` / `dispatchDefaultEffort` keys the launch sheet reads, merge and question mode off the two orchestrator defaults. The other two
-   deliberately do not, for opposite reasons. Permission mode has no stored default and starts at `auto`, clamped down to whatever ceiling the picked
-   machine's dashboard reports (#884). **Base branch seeds from the literal `'main'`, never from Settings** (task-44): its two neighbours have permanently sensible values, while a base
+   render, never stored resolved). Under a points limit it lists only the items in the run, and says that a
+   reset does not lift the limit. The screen says a `runner-fix:` item may still hoist above the chosen order, and that it cannot tell which.
+3. **Modes.** Seven pickers — permission mode, model, effort, merge mode, question mode, fix loops per item, base branch. Five of the seven seed from Settings:
+   model and effort off the same `dispatchDefaultModel` / `dispatchDefaultEffort` keys the launch sheet reads, merge mode, question mode and the fix loops (a
+   stepper from 1 to 6, `orchestrateDefaultFixLoops`) off the three orchestrator defaults. The other two deliberately do not, for
+   opposite reasons. Permission mode has no stored default and starts at `auto`, clamped down to whatever ceiling the picked machine's dashboard reports (#884).
+   **Base branch seeds from the literal `'main'`, never from Settings** (task-44): its three neighbours have permanently sensible values, while a base
    names one experiment's branch, so a stored one would outlive that experiment and silently send a later run onto a stale feature branch. Its options come from
    `GET /api/agents/branches`, fetched once per sheet open, falling back to `['main']` alone on any failure and never blocking a launch. Plus, in merge and PR
-   mode (a PR run asks the classifier for the same merge at every item), a setup hint fed by `GET /api/agents/merge-check` when no settings file allows every git merge
-   command the run uses, and, for a non-`main` base, a note
+   mode (a PR run asks the classifier for the same merge at every item), a setup hint fed by `GET /api/agents/merge-check` when the project's and the user's
+   settings files, taken together, do not allow every git merge command the run uses (it lists only the rules still missing), and, for a non-`main` base, a note
    saying `main` will not be written. The merge-mode picker's option words come from `mergeModeOptionLabels` (`lib/merge-mode.ts`) and are **derived from the
    picked base** — `Merge to <base>` — so the control and that note are one statement rather than two that can disagree (bug-36). Settings, picking a default
-   before any run and so before any base exists, calls the same function with `null` and gets `Merge into the base branch`; `null` there means "no base is
-   knowable", never `main`. The third option, `pr`, is **offered only for a `github`-source project**: the sheet takes a `source` prop that `BoardView` passes
-   from the registered project's `ProjectSummary.source` — never off `items[0]`, which an empty queue does not have — and a `pr` Settings default (or a `pr`
-   pick left over from another project) reads as `merge` on any project whose source is not `github`. Settings is pre-project, so it lists `pr` for every
-   project and leaves the refusal to the sheet and to the server's 400.
+   before any run and so before any base exists, names none: its three cards and the `ⓘ more` text that explains them share the short titles of
+   `MERGE_MODE_TITLES` in the same file (`Merge into base`, `Leave branches`, `Open a PR`). The third option, `pr`, is **offered only for a `github`-source
+   project**: the sheet takes a `source` prop that `BoardView` passes from the registered project's `ProjectSummary.source` — never off `items[0]`, which an
+   empty queue does not have — and a `pr` Settings default (or a `pr` pick left over from another project) reads as `merge` on any project whose source is not
+   `github`. Settings is pre-project, so it lists `pr` for every project and leaves the refusal to the sheet and to the server's 400.
 
 **Run on, when more than one machine can take the launch.** `components/ui/RunOn.tsx` draws one toggle card per machine at the top of both the launch sheet and
 Orchestrate step 3, and nothing below two machines, so a files project or a setup with no remote is the sheet it always was. A machine the server did not offer
@@ -283,7 +292,7 @@ threshold, so the rail appears only with content width set to full. Watchdog ren
   drops to the `Stopping` reading and offers no control at all — no withdrawal, because the `--abort` session has already been spawned, and no Resume in any
   branch. When the run file carries a `prUrl` that passes `isPrUrl`, the sheet closes on `PR opened · <base> → <prTarget> · #<n>`, a link-out opened with
   `rel="noopener noreferrer"`. `mergeModeLabel`'s pill reads `PR mode` for an effective `pr` run and `branch mode (downgraded)` for a degraded one. Items the
-  run let go of without working them (`ungroomed`, `skipped`; `isNotRun`, `lib/run-detail.ts`) are the exception to pipeline order: `notRunLast` moves them
+  run let go of without working them (`ungroomed`, `skipped`; `isNotRun`, `shared/agent.ts`) are the exception to pipeline order: `notRunLast` moves them
   below the rest, receded, with a plain `not run` where the other rows read their span line, because at the top with a `queue 43s` they read as items still
   waiting their turn. On a LOCAL run's item with a session id while the dashboard has agents on, a closed `Subagents` disclosure (`SubagentDisclosure`, #611)
   follows, kept on an ended item as its post-mortem. The attention entries come last of all — an empty list is the common case and the chip row already carries
@@ -294,8 +303,9 @@ threshold, so the rail appears only with content width set to full. Watchdog ren
   for `last heartbeat`, which names its day once midnight has passed (#883), and its durations stay held at the heartbeat (`crashedNow`, `lib/run-time.ts`).
   For a remote run the sheet is read-only: `controls live on the machine that ran it` stands where `RunControls` would, nothing fetches `archive/run`,
   and a line under the items says the ones the run has not claimed yet are not visible from here. A LOCAL run of a tracker project that has claimed nothing yet
-  says `Not visible from other machines: this run has not claimed an issue yet.` — `lib/remote-run.ts` holds all three derivations, and
-  `hooks/useProjectSources.ts` reads the project sources once on mount.
+  says `Not visible from other machines: this run has not claimed an issue yet.` — `lib/remote-run.ts` holds these derivations, and
+  `hooks/useProjectSources.ts` reads the project sources once on mount. A remote run's row and the `completed / queued` tile count over the queue length its
+  claims publish (`queueTotalOf`); one from a driver too old to publish it reads `N of M claimed` on its Live card, since M is then only what it has reached.
 
 Cost rides all three surfaces — the History row's foot line, the detail head's `$ · N turns · N sessions`, and each item's own line under its track — absent
 rather than zeroed for a run that predates the recording. Empty states are `no runs yet` and `no runs in this range`, the figure strip hidden alongside the
@@ -420,10 +430,12 @@ The `Backlog tick` card (`TickGroup`, Runs › Settings) holds machine-wide cont
 steppers over 1–10 (`NumberField` ladder mode) — failed ticks in a row that halt a project (`haltAfter`, default 3) and the two caps a tick job applies when its
 prompt carries no flag (#378), **Plans awaiting review** (`maxPlans`, default 3) and **Open execute PRs** (`maxPrs`, default 2) — then **Five-hour usage cap**
 (`maxUsage`, off by default, a Switch beside a free 1–100 `NumberField`: on posts `TICK_USAGE_LIMITS.default`, 80, off posts `null`; it rounds and clamps what
-it posts because the server answers a `maxUsage` outside the range with a 400), and a Switch, **Auto-merge low-risk PRs** (`lowRiskAutoMerge`, default off);
-each cap's hint names the `--max-plans` / `--max-prs` / `--max-usage` flag that still wins (DESIGN.md §8.6 states the exception). Each pick posts only its own
+it posts because the server answers a `maxUsage` outside the range with a 400), **Largest item to execute** (`maxPoints`, off by default, a Switch beside a
+ladder over the six scores: on posts `TICK_POINTS_DEFAULT`, 3, off posts `null`), and a Switch, **Auto-merge low-risk PRs** (`lowRiskAutoMerge`, default off);
+each limit's hint names the `--max-plans` / `--max-prs` / `--max-usage` / `--max-points` flag that still wins (DESIGN.md §8.6 states the exception). Each pick
+posts only its own
 key to `settings/tick.json` through `POST /api/ticks/config`, and the card is drawn from the POST's own answer; it mounts `useTicks({ live: false })`, so it
-never polls. When the server reports `source: "unreadable"` all five are disabled and the first hint names the file, because every write would be a 409; a
+never polls. When the server reports `source: "unreadable"` all six are disabled and the first hint names the file, because every write would be a 409; a
 refused save renders one red line under the controls while every value shown stays the one the server holds.
 
 The `Time zone` card (`TimeZoneGroup`, #241), on General: one `Select` over the platform's zones, its first option `Each browser's own (<this browser's zone>)`
@@ -506,7 +518,9 @@ One shell-level chip and two item readings (task-45, [spec](../superpowers/specs
   Docker-internal, as in `PrResolveLine`); else a remote whose `host` or `name` equals it → that dashboard's URL; no machine and no remote configured → Home.
   Anything else is the short session id as plain text, never a guessed link, because a wrong one opens another machine's session list. No URL is ever read from
   the PR body. **Merge merges at once**: no Confirm and no `confirming` key; the split's main half is `nextMove`'s answer and uses the repo's `defaultMethod`, a
-  menu row the method it names. A blocked half or row is `aria-disabled` with its reason (`mergeBlock`, `updateBlock`, `autoMergeBlock`) as title and
+  menu row the method it names. Failing checks block the half, but where GitHub reports the PR `unstable` (a red check nothing requires) the menu's merge rows
+  stay live as `… anyway` (`canOverrideChecks`), red and never the row the menu opens on, and the Merge cell reads `can override`. A blocked half or row is
+  `aria-disabled` with its reason (`mergeBlock`, `updateBlock`, `autoMergeBlock`) as title and
   `aria-describedby`; the split is `disabled` outright only while its PR's write runs (the page's in-flight set, keyed `<repo>#<number>`, `prKey`).
   `updateBlock` reads `conflicts` for a conflicting PR and never refuses a behind one on GitHub's `viewerCanUpdateBranch` alone, which answered false on a
   behind PR the token could update (claude-agents-dashboard#493): the write decides, and a real refusal comes back as the server's permission 502. **A merge is
@@ -620,65 +634,46 @@ column already renders nothing when `GET /api/items/uncommitted` answers `known:
 
 ## Interfaces
 
-- `lib/agents.ts` — same-origin fetches against `/api`.
-- `lib/board-sort.ts` (#258) — the Board's sort pipeline, pure: `SortKey`/`SortDir`, `NATURAL_DIR`, `COMPARATORS`, `resolveSortKey`, `liveRank` and
-  `sortItems`, pinned directly by `test/board/board-sort.test.ts`; `BoardView` keeps the storage keys, the popover's labels and the stored state.
-- `lib/orchestrate-draft.ts` and `hooks/useOrchestrateDraft.ts` (#306) — the Orchestrate sheet's derivations, pure (`orchestrateQueue`, `resolveSelection`,
-  `arrangeOrder`, `moveRow`, `toggleSelected`, `withoutIds`, `uncommittedFates`, `branchOptions`, `effectiveMergeMode`, `buildStartRequest`), pinned by
-  `test/orchestrator/orchestrate-draft.test.ts`; and the hook that holds the sheet's run state, its three `useFetched` reads and `start`, returning the one `OrchestrateDraft`
-  the three step views render from (`test/orchestrator/orchestrate-steps.test.tsx` renders each alone).
-- `lib/runs-list.ts` (#284) — the Runs page's run-list derivations, pure: `mergeRuns` (the archive listing, the live poll and other machines' runs folded into
-  one row list), `splitLive`, `sortByStartedAtDesc`, `groupByDay`, `queueCounts`, and since #376 the composition RunsView strings them into — `freshRunKey`
-  (the archive-refresh signal), `scopeRuns` (range before project, the starting placeholders filtered by project only, the split after filtering),
-  `windowHistory` (task-16's window, History alone) and `pickSelected` — pinned directly by `test/runs/runs-list.test.ts`; `RunsView` is the one consumer.
-- `lib/time-zone.ts` (#241) — the one home of wall-clock and calendar math: `zonedParts`, `startOfZonedDay`, `zonedDayStart` (a calendar date's first
-  instant, DST and midnight-skipping days included), `formatZonedClock`, `zonedDayClock`, `withinZonedWeek`, `zonedDatedClock` (a clock that names its day when
-  that is not today: `09:12`, `Mon 09:12`, `12 oct 09:12`), `browserTimeZone` and `timeZoneOptions`, every one taking the zone as an argument.
-  `run-time`, `run-stats`, `run-range`, `runs-list`, `run-detail`, `run-watchdog`, `tracker`, `dashboards`, `item-age`, `item-month` and `jira` read dates
-  through it and take `zone` as a required parameter, never a default — so a caller cannot fall back to the browser's zone by forgetting it.
-  `test/guards/time-zone-guard.test.ts` reads every other client source for a `Date`'s local getters and setters and the locale date/time formatters.
+- `lib/runs-list.ts` (#376) — the order the Runs page cuts its lists in. The range and then the project narrow the runs; a `starting` placeholder answers to the
+  project alone, having no `startedAt` to put in a range. Live and History are split after both, so a filter that hides the only live run leaves no empty Live
+  sheet, and the project select is built from the unfiltered list, so no filter removes the option that undoes it. The window (task-16) is over History alone, so
+  `load more` moves no figure. The archive is read again when the set of fresh runs changes, never on a poll that changed nothing.
+- `lib/time-zone.ts` (#241) — every function that reads a date takes the zone as a required argument, never a default, and so does every `lib/` function that
+  calls one, so a caller cannot fall back to the browser's zone by forgetting it. A calendar date's first instant is right on a DST day and on a day that skips
+  midnight, and a clock that may be days old names its day (`09:12`, `Mon 09:12`, `12 oct 09:12`).
 - `hooks/TimeZoneContext.tsx` (#241) — `TimeZoneProvider`, the shell's one read of `GET /api/settings/timezone` (through `useRefreshing` with no `armed`: mount
-  and window focus, never a poll — the value changes on a person's pick), and `useTimeZone()`: `{ zone, stored, browser, save, saveError }`, `zone` being
-  `stored ?? browser`. A component mounted without the provider reads the browser's zone, which is what the jsdom suites rely on.
+  and window focus, never a poll — the value changes on a person's pick). The zone is the stored one, else the browser's; a failed read keeps the last answer. A
+  component mounted without the provider reads the browser's zone, which is what the jsdom suites rely on.
 - `hooks/TableColumnsContext.tsx` and `hooks/useResizableTable.ts` (§8.12) — `TableColumnsProvider`, the shell's one read of `GET /api/settings/table-columns`
   (mount only, no focus refetch, so a late answer cannot overwrite a drag in progress; a failed read leaves `{}`) with a `save` that updates state at once and
-  queues `POST /api/settings/table-columns` per table in call order; and `useResizableTable(tableId, drawnKeys)`, which every board `<table>` draws its headers
-  through — `tableProps`, `headerProps(key)` (`data-col`, the column's label as the header's accessible name, the applied width) and `handle(key)` (a
-  `ResizeHandle`, none on the last drawn column or in a narrow viewport). The registry of columns, floors and defaults is `shared/table-columns.ts`, which the
+  queues `POST /api/settings/table-columns` per table in call order. Every board `<table>` draws its headers through `useResizableTable`, which gives the last
+  drawn column no resize handle, and no column one in a narrow viewport. The registry of columns, floors and defaults is `shared/table-columns.ts`, which the
   server validates against too.
-- `lib/coalesced-poll.ts` and `hooks/useCoalescedFetch.ts` (#277) — the one home of poll scheduling for `useAgents`, `useBoard`, `useOrchestratorRuns`,
-  `useWatchdog`, `useTicks`, `useOrchestratorArchive`, `useJiraSessions`, `useMachines`, `usePullRequests`, `useGitlab` and `useSubagents` (all through
-  `useRefreshing`, below), and of `useJiraBoard` directly:
-  one request in flight at a time, every trigger that lands during it folded into one follow-up, and the next timer armed when an answer settles
+- `lib/coalesced-poll.ts` and `hooks/useCoalescedFetch.ts` (#277) — the one home of poll scheduling, for every poller that goes through `useRefreshing` (below)
+  and for `useJiraBoard` directly: one request in flight at a time, every trigger that lands during it folded into one follow-up, and the next timer armed when an answer settles
   rather than by the wall clock. Where a hook below says "poll", read a `setTimeout` chain re-armed `intervalMs` after each answer, never a `setInterval`.
   A tick that comes due while the tab is hidden asks nothing and parks the chain; `visibilitychange` back to visible runs it at once. Mount, focus and an
   explicit refresh are never parked. Every flight carries a deadline, `POLL_FETCH_TIMEOUT_MS` (60 s, `lib/http.ts`, #758): the task is handed its
-  `AbortSignal`, which every hook and provider above hands on to its fetcher, so the abort frees the connection (#804, #915), and a flight with no answer by then
+  `AbortSignal`, which every poller hands on to its fetcher, so the abort frees the connection (#804, #915), and a flight with no answer by then
   is abandoned and re-arms like a failed one, so one request that never answers cannot stop a poll for good. `useTrackers`, `useJira` and
   `useJiraMentions` put the same deadline on their own reads, and park the same way, through `hooks/useNewestReadPoll.ts` (below). A write has a deadline of its own, `WRITE_FETCH_TIMEOUT_MS` (120 s, #804), set in `sendJson`
-  for every POST the board makes: one that never answers is aborted and reported as `no answer in 120 s`, so the control waiting on it is usable again. The
-  abort does not undo the write — the next poll shows whether the server applied it.
+  for every POST but the PRs page's Refresh, which rides its poll's signal: one that never answers is aborted and reported as `no answer in 120 s`, so the
+  control waiting on it is usable again. The abort does not undo the write — the next poll shows whether the server applied it.
 - `lib/http.ts` — the only client file that calls `fetch`, and the home of both deadlines. `sendGet(url, read, signal?)` (#915) sends every GET, polled or
   not: it resolves to what the caller's reader returns and rejects with `no answer in 60 s` when the answer, body included, is not there in
   `POLL_FETCH_TIMEOUT_MS`. A caller's `signal` is one more way to end the read and never replaces the deadline. `sendJson` sends every POST.
-- `hooks/useRefreshing.ts` (#285) — `useCoalescedFetch` plus the board's mount + window-focus triggers, the one entry those pollers go through, `useMachines`
-  among them, and `TimeZoneProvider`'s read (#241) and `ProjectsProvider`'s, which like `useOrchestratorArchive` pass no `armed` and never poll.
-- `hooks/useFetched.ts` (#285) — the keyed one-shot read: `idle | pending | ok | failed`, a key change reads `pending` on the render that carries it, and a
+- `hooks/useRefreshing.ts` (#285) — `useCoalescedFetch` plus the board's mount + window-focus triggers, the one entry every coalesced poller but
+  `useJiraBoard` goes through. `TimeZoneProvider`, `ProjectsProvider` and `useOrchestratorArchive` pass no `armed` and never poll.
+- `hooks/useFetched.ts` (#285) — the keyed one-shot read: a key change reads `pending` on the render that carries it, and a
   superseded or post-unmount answer sets nothing. Its `load` is handed an `AbortSignal` that fires at that moment, so the read left behind gives its
-  connection back (#915); the server's own work on it still runs to its end. `useProjectSources`, the item modal's body, `LaunchSheet`'s plan and branch list, `useOrchestrateDraft`'s
-  merge-check, uncommitted flag and branch list, `RunDetail`'s archived run, the Jira ticket's detail (`useTicketDetail`) and worktrees (`JiraTicketBody`),
-  `JiraLaunchSheet`'s prompt preview and detail, `JiraBranchSection`'s and `JiraReposGroup`'s branch refs, the Jira board's and Repositories card's worktree
-  lists, Jira › Setup's projects (#607), `JiraMentionModal`'s thread and detail, and `useReviewSetting`'s and `useHeadlessSetting`'s one GET each all read
-  through it.
+  connection back (#915); the server's own work on it still runs to its end.
 - `hooks/useAgents.ts` — status read on mount and window focus, plus the one re-ask a click against a project-visibility block provokes. No timer while the
   last read succeeded; while it failed, a retry every 15 s (`AGENTS_RETRY_MS`, #864). A failed read keeps the status already held — the state reads "off" only
   when no read has ever succeeded — and `reload` resolves to "off" either way, so the click that asked opens nothing. A click on a control the held status
   enables asks nothing and acts, outage or not (a board chip opens its sheet); the server's own check at the start is what refuses.
-- `hooks/useAction.ts` — the one home of a click-fired mutation's in-flight guard, `busy`, `error` and message mapping (#286, bug-19's layer 1): `RunControls`,
-  `LaunchSheet`, `useOrchestrateDraft`, `ClaimRelease`, `PlanApprove`, `ReviewLift` and, on the Jira side, the ticket body's writes (`JiraTicketBody`),
-  `JiraLaunchSheet`'s Start, `JiraBoardSheet`'s Save and Delete (#642 — a create mints a fresh board id per POST, so its double click wrote two boards),
-  each session surface's desktop hand-over, and since #822 the Settings cards — Jira Setup's Repositories (path writes and defaults on one guard) and Skills,
-  the GitLab sync interval, the Dashboards page and the mention modal's writes — keep only their own success and refusal branches. No component under
+- `hooks/useAction.ts` — the one home of a click-fired mutation's in-flight guard (#286, bug-19's layer 1): a second click before the first answer sends nothing,
+  and writes that must not overlap share one instance, as the Jira ticket body's and Jira › Setup's Repositories' do. It matters most where each POST
+  creates something: a Jira board create mints a fresh id per request, so its double click wrote two boards (#642). A caller keeps only its own success and refusal branches, and no component under
   `client/src/components` writes a `busyRef` of its own (`test/guards/one-home.test.ts`).
 - `hooks/useOrchestratorRuns.ts` — the same cadence, plus a 5s poll while any run is fresh or still `running`, any `remote` run is `running`, or any
   `starting` or `remoteStarting` entry is present, plus a grace window after a Resume click. An open Watchdog page calls its `refresh` on its own poll (#851).
@@ -687,25 +682,22 @@ column already renders nothing when `GET /api/items/uncommitted` answers `known:
 - `hooks/useWatchdog.ts` — mounted by the Watchdog page alone; the runs payload it annotates comes in as a prop. Mount and window focus, plus a 5s poll
   while the sweeper reads `armed` and a 15s one otherwise (#270 — armed-only left an idle page blind to a run starting); Settings' `live: false` polls at
   neither.
-- `hooks/useTicks.ts` (`TICKS_POLL_MS`, 15 s) — the breaker's read: `{ data, error, saveError, save, reset }` over `lib/ticks.ts`. Mount and window focus, plus
+- `hooks/useTicks.ts` (`TICKS_POLL_MS`, 15 s) — the breaker's read. Mount and window focus, plus
   the 15 s poll only while `live` — the Runs › Ticks page passes `true`, Settings' card `false`. A save or a reset redraws from the POST's own answer, never a
   follow-up GET, and a refused write lands in `saveError`, beside the failed-GET `error`, so a refusal never blanks `data`. `save` and `reset` also resolve to
   their own outcome (`null`, or the refusal), which is what Runs › Ticks keeps per row; `saveError` is the Settings card's.
-- `lib/subagents.ts` and `hooks/useSubagents.ts` (#611) — one session's subagents: `fetchSubagents` (the route's own error sentence, `malformed response` for a 200
-  with no `agents` array), the copy table's wording (`subagentSummary`, `subagentRowFacts`, `subagentBadge`, `subagentDuration`) over `shared/agent.ts`'s
-  `subagentState`, `isOrphan` and `waitingOnSubagent`, and the hook — `{ data, error, loading }`, a 10 s poll through `useRefreshing` with `armed` constant
-  `true`, mounted only by an open `SubagentDisclosure`, so closing it stops the poll; a failed read after a good one keeps `data` and sets `error`.
-- `hooks/useMachines.ts` (`MACHINES_POLL_MS`, 60 s) — `GET /api/dashboards/machines`, health and usage per machine, for Settings › Dashboards only: `{ machines,
-  reload }`, entered through `useRefreshing` with `armed` constant `true` (the page's mount is the arming), and a failed read keeps the previous answer
-  silently.
-- `hooks/useDashboards.ts`, `hooks/useOffers.ts`, `hooks/useRunOn.ts` — the configured machines (one read on mount, `refresh` for a write's caller), one
-  project's offers (asked when a sheet passes a project, dropped by sequence number and by project tag so no frame shows the previous project's cards), and the
-  sheets' shared pick-lock-narrow state over both. `lib/dashboards.ts` is the one home of the wire calls, `machineLabelByHost` / `machineLabelById`,
-  `lockedFor`, `narrowTo`, `defaultMachine` and the usage wording; `lib/remote-starting.ts` the `Starting on` readings.
+- `hooks/useSubagents.ts` (#611) — one session's subagents, a 10 s poll mounted only by an open `SubagentDisclosure`, so closing it stops the poll. A failed read
+  after a good one keeps `data` and sets `error`, which is the route's own sentence, or `malformed response` for a 200 with no `agents` array.
+- `hooks/useMachines.ts` (`MACHINES_POLL_MS`, 60 s) — `GET /api/dashboards/machines`, health and usage per machine, for Settings › Dashboards only: the page's
+  mount is the arming, and a failed read keeps the previous answer silently.
+- `hooks/useDashboards.ts` and `hooks/useOffers.ts` — the configured machines, read once on mount and again after a write, never on focus; and one project's
+  offers, asked when a sheet passes a project and dropped by sequence number and by project tag, so no frame shows the previous project's cards. A failed read
+  keeps the last good answer (for offers, the same project's) and says why.
 - `hooks/useBoard.ts` — mount and window focus, plus a 15s poll while any registered project's `source` is a tracker whose sync is not `off`
   (`hasSyncingTracker`, #17): a tracker's items move on the server's poll clock, which this tab has no event for. No syncing tracker means no timer at all.
-- `hooks/useTrackers.ts` — the shell's one instance, provided by `TrackersProvider` (`hooks/TrackersContext.tsx`) and read by the chip, by the Shared
-  Settings Sources card and by GitHub › Settings' Sync card through `useTrackersContext`. Mount and window focus, plus a timer on the server's poll clock: `nextDelay` arms the next read
+- `hooks/useTrackers.ts` — the shell's one instance, provided by `TrackersProvider` (`hooks/TrackersContext.tsx`) and read by the chip, by the
+  Sources card on Settings › General and by GitHub › Settings' Sync card through `useTrackersContext`. Mount and window focus, plus a timer on the server's poll
+  clock: `nextDelay` arms the next read
   `TRACKER_FETCH_SLACK_MS` after the newest stamp's cycle ends, drops to a 1 s floor while any `ok` repo of the same sweep is still due (the server stamps repos
   one after another, so the newest stamp lands before the sweep does), and waits one whole cycle — never the floor — once the newest deadline has passed with
   nothing due (overdue or failing stamps do not move) and after an error. No github row means no timer at all. Since #17 each row counts on its own
@@ -720,27 +712,12 @@ column already renders nothing when `GET /api/items/uncommitted` answers `known:
   (`hooks/JiraContext.tsx`) on `useTrackers`' shape, and the Jira Board page's issue list on `useCoalescedFetch`; both are described in
   [jira.md](jira.md#the-client-phase-2-the-modals-controls-phase-3).
 - `hooks/ProjectsContext.tsx` — `ProjectsProvider`, the shell's one read of `GET /api/projects` for the source rows (through `useRefreshing` with no `armed`:
-  mount and window focus, never a poll), keeping the last answer on a failure, and `useProjectsContext()`: `{ data, drawn, reload }`, `drawn` being
-  `drawnSources(data)` or `null` while unknown. A component mounted without the provider reads the unknown state and never fetches.
-- `lib/sources.ts` — the source split, pure: `sourceSectionOf` (display grouping: `github` under GitHub, everything else under Files), `drawnSources`,
-  `projectsPerSource`, `firstDrawn`, `settleSection`, `inSource`, `projectsIn`, `errorSource` and `narrowToSource`, the one cut Board and Archive share,
-  which sends each index error to the source it names — a `gh:` issue URN to GitHub, a registered project's path to that project's source, anything else to
-  Files.
-- `lib/source-page.ts` and `hooks/useSourcePage.ts` — `FILES_PAGES`/`GITHUB_PAGES` with their keys and guards, `FALLBACK_SECTION` and `resolveLegacySection`;
-  and `useFilesPage`/`useGithubPage` with their setters, `persistedStore`s (`hooks/persistedStore.ts`) like `useJiraPage`.
-- `components/github/` — `GithubSettingsView` (GitHub › Settings), `GithubSyncGroup`, its `Sync` card, and `GithubAccessGroup`, its `Access` card;
-  `PullRequestsView` (GitHub › PRs) and the two layouts it switches between — `PrList`, `PrCards` — over the shared `PrRow`, `PrTrack` and `PrActions` (merge,
-  auto-merge, update, resolve conflicts, open), `PrResolveLine` (the resolve status line under the strip),
-  `PrSubLines` (why-line, resolve line, outcome line) and `PrRepoNotes`; `components/settings/SourcesGroup.tsx` is the Shared report.
-- `lib/prs.ts`, `lib/pr-track.ts`, `lib/pr-merge-flow.ts`, `lib/pr-run.ts`, `lib/pr-resolve.ts`, `lib/prs-api.ts` and `hooks/usePullRequests.ts` — the PRs page's derivations (the track cells and `nextMove`, the merge hold and fold, the three write
-  blocks, the default method, `UpdateMark`, `whyLine`, `outcomeLine`), its run-in-progress warning, its resolve helpers (`resolveBlock`,
-  `resolveGateFor`, `shownOutcome`, `resolveIndex`), its six fetchers and its one 60 s read (mounted once, by the shell);
-  `lib/pr-layouts.ts` is the layout key, its
-  options (`PR_LAYOUT_OPTIONS`) and stored choice, `splitReach` (which hides the repos the token cannot read), `cardRepos` and `emptyRepoNote`, `byRepoName`, `byCreated`, the List's `prGroup` and `PR_GROUPS`, and the
-  `needsYouCount` and `levelCounts` the rail's amber count still reads.
+  mount and window focus, never a poll), keeping the last answer on a failure; `drawn` is `null` while unknown. A component mounted without the provider reads the
+  unknown state and never fetches.
 - `hooks/useProjectSources.ts` — one read of `/api/projects` on mount, failing soft to an empty map: the Runs page needs each project's `source` for one
   explanatory line, and a committed marker changes on a commit rather than on a poll.
-- [`shared/`](../../shared/agent.ts) — the derivations the server needs too, beside the wire types. `shared/` never imports from `client/`.
+- [`shared/`](../../shared/agent.ts) — what goes in is what server and client must agree on: the wire types, and each derivation or list both of them read, so
+  neither side can hold a second answer. `shared/` never imports from `client/`.
 
 ## Invariants
 

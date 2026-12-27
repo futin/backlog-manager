@@ -80,9 +80,18 @@ const CASES = [
   ['backlog/README.md denied', [m('backlog/README.md', 1, 0)], false, null, 'backlog/README.md is never low-risk'],
   ['in-place item edit stays bookkeeping', [m('backlog/bugs/open/x.md', 5, 0), m('README.md', 3, 1)], true, 'docs'],
   ['only item rename to done', [other('R', 'backlog/tasks/done/x.md', { oldPath: 'backlog/tasks/open/x.md', added: 0 })], false, null, 'empty diff'],
+  // An archive rename in the two sections execute never works itself is still the store's own move; `test/guards/item-dirs-twin.test.ts` pins the whole list.
+  ...['ideas', 'refactors'].map((section) => [
+    `${section} item rename to done stays bookkeeping`,
+    [other('R', `backlog/${section}/done/x.md`, { oldPath: `backlog/${section}/open/x.md`, added: 0 }), m('README.md', 3, 1)], true, 'docs',
+  ]),
   ['out-of-scope item stays bookkeeping', [m('backlog/out-of-scope/x.md', 2, 0), m('README.md', 1, 0)], true, 'docs'],
   ['nested path under a leaf denied', [m('backlog/bugs/open/sub/x.md', 1, 0)], false, null, 'backlog/bugs/open/sub/x.md is never low-risk'],
+  // The exemption is for `.md` item files only: a script dropped into an item directory is judged, not ignored as bookkeeping.
+  ['non-.md file in an item dir denied', [m('backlog/bugs/open/run.sh', 1, 0), m('README.md', 3, 1)], false, null, 'backlog/bugs/open/run.sh is never low-risk'],
   ['item renamed out of backlog/', [other('R', 'notes/x.md', { oldPath: 'backlog/bugs/open/x.md' })], false, null, 'backlog/bugs/open/x.md renamed'],
+  // The mirror: a source file moved INTO an item directory is a source file removed, not bookkeeping.
+  ['source renamed into an item dir', [other('R', 'backlog/bugs/open/a.md', { oldPath: 'src/a.ts' }), m('README.md', 3, 1)], false, null, 'src/a.ts renamed'],
   // #911: a file is one of the listed kinds or the change is refused. The first 18 each came out as low risk before that.
   ...[
     'compose.yaml', 'compose.yml', 'docker-compose.yaml', '.npmrc', '.husky/pre-push', 'Makefile', 'Jenkinsfile', '.circleci/config.yml',

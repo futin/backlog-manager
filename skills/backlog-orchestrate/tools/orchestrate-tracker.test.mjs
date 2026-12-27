@@ -25,13 +25,16 @@ import {
   STREAM_USAGE,
   TASK_9_BODY,
   TASK_9_REL,
+  addWorktree,
   apiItem,
+  assertRefused,
   claimRoutes,
   closedPort,
   commitEverything,
   gateBodyHash,
   gateRoutes,
   git,
+  gitOk,
   orchFixture,
   plan,
   planGitFixture,
@@ -142,9 +145,7 @@ test('an unsupported source marker refuses the plan by name, and never falls bac
 
   const out = await runApi(project, home, port, 'plan', '--project', project, '--json');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /source\.json/);
-  assert.match(out.stderr, /jira/);
+  assertRefused(out, 1, /source\.json names source kind "jira", which this tool cannot orchestrate/);
   // The load-bearing negative: the item on disk is NOT reported.
   assert.doesNotMatch(out.stdout, /task-1/);
 });
@@ -169,8 +170,7 @@ test('a github marker with no usable repo is refused, never treated as files', a
 
   const out = await runApi(project, home, port, 'plan', '--project', project, '--json');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /valid "repo"/);
+  assertRefused(out, 1, /names kind "github" with no valid "repo"/);
 });
 
 // --- A-1: the helper's own exit codes ---------------------------------------
@@ -372,17 +372,65 @@ test('plan on a tracker project orders bugs then tasks, hoists the runner fix, a
   assert.doesNotMatch(out.stdout, /not committed/);
 });
 
+// The index arrives in whatever order the cache holds, and the case above feeds it sorted, with one digit per id. Here both sections arrive backwards and cross
+// from one digit to two, where comparing ids as strings would put #10 ahead of #2.
+test('plan on a tracker project sorts each section by issue number, and --ids keeps the order it was given', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const items = [
+    apiItem(project, 10),
+    apiItem(project, 12, { section: 'bugs' }),
+    apiItem(project, 9),
+    apiItem(project, 4, { section: 'bugs' }),
+    apiItem(project, 2),
+  ];
+  const bodies = { 2: GROOMED_TASK_BODY, 4: GROOMED_BUG_BODY, 9: GROOMED_TASK_BODY, 10: GROOMED_TASK_BODY, 12: GROOMED_BUG_BODY };
+  const routes = gateRoutes(items, bodies);
+
+  const whole = await withApi(routes, (port) => runApi(project, home, port, 'plan', '--project', project, '--json'));
+  assert.equal(whole.out.status, 0, whole.out.stderr);
+  assert.deepEqual(
+    JSON.parse(whole.out.stdout).map((r) => r.id),
+    ['4', '12', '2', '9', '10'],
+  );
+
+  // A named list is the caller's own order: neither the section nor the number moves it.
+  const named = await withApi(routes, (port) => runApi(project, home, port, 'plan', '--project', project, '--ids', '10,9,12', '--json'));
+  assert.equal(named.out.status, 0, named.out.stderr);
+  assert.deepEqual(
+    JSON.parse(named.out.stdout).map((r) => r.id),
+    ['10', '9', '12'],
+  );
+});
+
+// Only a bug or a task can be run. The whole-queue build picks those two sections by name, but `--ids` takes whatever the index holds, so the index filter is
+// all that keeps a named idea or refactor out. Both carry a groomed bug's body, the one that would read `ready` if they got as far as the gate.
+test('an open idea and an open refactor never enter a tracker queue, and --ids refuses each as unknown', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const items = [apiItem(project, 3, { section: 'bugs' }), apiItem(project, 7, { section: 'ideas' }), apiItem(project, 8, { section: 'refactors' })];
+  const routes = gateRoutes(items, { 3: GROOMED_BUG_BODY, 7: GROOMED_BUG_BODY, 8: GROOMED_BUG_BODY });
+
+  const whole = await withApi(routes, (port) => runApi(project, home, port, 'plan', '--project', project, '--json'));
+  assert.equal(whole.out.status, 0, whole.out.stderr);
+  assert.deepEqual(
+    JSON.parse(whole.out.stdout).map((r) => r.id),
+    ['3'],
+  );
+
+  for (const id of ['7', '8']) {
+    const named = await withApi(routes, (port) => runApi(project, home, port, 'plan', '--project', project, '--ids', id, '--json'));
+    assertRefused(named.out, 1, new RegExp(`unknown item id: ${id} `));
+  }
+});
+
 test('--ids on a tracker project takes bare numbers only, and names the shape it wants', async (t) => {
   const { home, project } = trackerFixture(t);
   const routes = gateRoutes([apiItem(project, 3, { section: 'bugs' })], { 3: GROOMED_BUG_BODY });
 
   const hashed = await withApi(routes, (port) => runApi(project, home, port, 'plan', '--project', project, '--ids', '#3', '--json'));
-  assert.equal(hashed.out.status, 1);
-  assert.match(hashed.out.stderr, /tracker items are named by issue number inside a run — got #3/);
+  assertRefused(hashed.out, 1, /tracker items are named by issue number inside a run — got #3/);
 
   const absent = await withApi(routes, (port) => runApi(project, home, port, 'plan', '--project', project, '--ids', '99', '--json'));
-  assert.equal(absent.out.status, 1);
-  assert.match(absent.out.stderr, /unknown item id: 99/);
+  assertRefused(absent.out, 1, /unknown item id: 99/);
 });
 
 // --- the in-review guard (execute pr mode, spec decision 9) -----------------
@@ -586,6 +634,24 @@ test('plan on a tracker project gates an unvetted issue', async (t) => {
   assert.deepEqual(gated.questions, []);
 });
 
+test('init on a tracker project records each issue’s own points, and null for one nobody scored', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const items = [apiItem(project, 3, { points: 5 }), apiItem(project, 4), apiItem(project, 6, { points: 2 })];
+  const bodies = { 3: GROOMED_TASK_BODY, 4: GROOMED_TASK_BODY, 6: GROOMED_TASK_BODY };
+
+  const { out } = await withApi(gateRoutes(items, bodies), (port) => runApi(project, home, port, 'init', '--project', project));
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue.map((q) => [q.id, q.points]),
+    [
+      ['3', 5],
+      ['4', null],
+      ['6', 2]
+    ]
+  );
+});
+
 test('--ids naming an unvetted issue gates it rather than dropping it', async (t) => {
   const { home, project } = trackerFixture(t);
   const items = [apiItem(project, 3, { unvetted: true }), apiItem(project, 4)];
@@ -679,8 +745,7 @@ test('a tracker id missing from both reads is refused, and the refusal names the
 
   const { out, requests } = await withApi(routes, (port) => runApi(project, home, port, 'plan', '--project', project, '--ids', '99', '--json'));
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /unknown item id: 99/);
+  assertRefused(out, 1, /unknown item id: 99/);
   assert.match(out.stderr, /tracker cache/);
   assert.match(out.stderr, /polled \d+ s ago/);
   assert.equal(requests.filter((r) => r.path === '/api/items').length, 2, 'two reads a poll apart, then the refusal');
@@ -741,30 +806,115 @@ test('#586: a pull that timed out or died on a signal refuses init with its own 
   assert.equal(pullFailure('/t', 'main', { status: 0, signal: null, stdout: 'Already up to date.\n' }), null);
 });
 
+/**
+ * Gives `project` an `origin` that is one commit ahead on `base`, and returns that commit — the remote's tip. The remote starts as a bare clone, so it shares
+ * the project's history; the commit is pushed from a second clone, so the project has never seen it. `project` needs at least one commit on `base`.
+ *
+ * `diverged` also commits in the project root, which must hold `base`: git then refuses to fast-forward because both sides moved, not because the histories
+ * are unrelated. Every git call is checked (#892): `pullFailure` prints "cannot fast-forward" for ANY failed pull, so an unchecked setup that never pushed
+ * would pass the diverged case for the wrong reason.
+ */
+function remoteAhead(t, project, { base = 'main', diverged = false } = {}) {
+  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-remote-')));
+  t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+  const remote = path.join(scratch, 'remote.git');
+  const seed = path.join(scratch, 'seed');
+
+  gitOk(scratch, 'clone', '-q', '--bare', project, remote);
+  gitOk(scratch, 'clone', '-q', '-b', base, remote, seed);
+  fs.writeFileSync(path.join(seed, 'theirs.txt'), 'theirs\n');
+  gitOk(seed, 'add', '-A');
+  gitOk(seed, 'commit', '-q', '-m', 'theirs');
+  gitOk(seed, 'push', '-q', 'origin', base);
+
+  if (diverged) {
+    fs.writeFileSync(path.join(project, 'mine.txt'), 'mine\n');
+    gitOk(project, 'add', '-A');
+    gitOk(project, 'commit', '-q', '-m', 'mine');
+  }
+  gitOk(project, 'remote', 'add', 'origin', remote);
+  return branchTip(remote, base);
+}
+
+const branchTip = (repo, branch) => gitOk(repo, 'rev-parse', '--verify', `refs/heads/${branch}`).trim();
+
+/** `init` on a tracker project with one ready bug, so a run that starts has a queue to write. */
+async function initTracker(project, home, ...args) {
+  const routes = gateRoutes([apiItem(project, 3, { section: 'bugs' })], { 3: GROOMED_BUG_BODY });
+  const { out } = await withApi(routes, (port) => runApi(project, home, port, 'init', '--project', project, ...args));
+  return out;
+}
+
+test('init fast-forwards a base that is behind origin, in the root that holds it', async (t) => {
+  const { home, project } = trackerFixture(t);
+  commitEverything(project, 'seed');
+  const tip = remoteAhead(t, project);
+  assert.notEqual(branchTip(project, 'main'), tip);
+
+  const out = await initTracker(project, home);
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(branchTip(project, 'main'), tip);
+  assert.equal(fs.existsSync(path.join(project, 'theirs.txt')), true, 'the root holds main, so its working tree moves with it');
+  assert.equal(fs.existsSync(runFile(home, project)), true);
+});
+
+test('init fast-forwards a base that is behind origin in the second worktree that holds it, and leaves the root alone', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const tree = addWorktree(project, 'feature', 'feature/x');
+  const tip = remoteAhead(t, project, { base: 'feature/x' });
+  const mainBefore = branchTip(project, 'main');
+  assert.notEqual(branchTip(project, 'feature/x'), tip);
+
+  const out = await initTracker(project, home, '--base', 'feature/x');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(branchTip(project, 'feature/x'), tip);
+  assert.equal(fs.existsSync(path.join(tree, 'theirs.txt')), true);
+  assert.equal(branchTip(project, 'main'), mainBefore);
+  assert.equal(fs.existsSync(path.join(project, 'theirs.txt')), false);
+});
+
+test('init pulls nothing when origin is ahead of a base no tree holds', async (t) => {
+  const { home, project } = trackerFixture(t);
+  commitEverything(project, 'seed');
+  gitOk(project, 'branch', 'feature/x');
+  const tip = remoteAhead(t, project, { base: 'feature/x' });
+  const before = branchTip(project, 'feature/x');
+
+  const out = await initTracker(project, home, '--base', 'feature/x');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(branchTip(project, 'feature/x'), before);
+  assert.notEqual(git(project, 'cat-file', '-e', tip).status, 0, 'origin’s commit was fetched, so something pulled');
+});
+
+test('init leaves a base that already equals origin where it is', async (t) => {
+  const { home, project } = trackerFixture(t);
+  commitEverything(project, 'seed');
+  const tip = remoteAhead(t, project);
+  gitOk(project, 'pull', '-q', '--ff-only', 'origin', 'main');
+  assert.equal(branchTip(project, 'main'), tip);
+
+  const out = await initTracker(project, home);
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(branchTip(project, 'main'), tip);
+});
+
 test('init refuses when the base cannot fast-forward onto origin, and writes nothing', async (t) => {
   const { home, project } = trackerFixture(t);
-  // A real diverged remote: a bare repo with one commit the project does not
-  // have, and a project with one commit of its own.
-  const remote = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-remote-')));
-  t.after(() => fs.rmSync(remote, { recursive: true, force: true }));
-  spawnSync('git', ['init', '-q', '--bare', '-b', 'main', remote], { encoding: 'utf8' });
-
-  const seed = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-seed-')));
-  t.after(() => fs.rmSync(seed, { recursive: true, force: true }));
-  spawnSync('git', ['clone', '-q', remote, seed], { encoding: 'utf8' });
-  fs.writeFileSync(path.join(seed, 'theirs.txt'), 'theirs\n');
-  commitEverything(seed, 'theirs');
-  spawnSync('git', ['-C', seed, 'push', '-q', 'origin', 'main'], { encoding: 'utf8' });
-
-  fs.writeFileSync(path.join(project, 'mine.txt'), 'mine\n');
-  commitEverything(project, 'mine');
-  spawnSync('git', ['-C', project, 'remote', 'add', 'origin', remote], { encoding: 'utf8' });
+  commitEverything(project, 'seed');
+  const tip = remoteAhead(t, project, { diverged: true });
+  const before = branchTip(project, 'main');
 
   const { out } = await withApi(gateRoutes([], {}), (port) => runApi(project, home, port, 'init', '--project', project));
 
-  assert.equal(out.status, 1, out.stdout);
-  assert.match(out.stderr, /cannot fast-forward/);
+  assertRefused(out, 1, /cannot fast-forward/);
   assert.equal(fs.existsSync(runFile(home, project)), false);
+  assert.equal(branchTip(project, 'main'), before);
+  // The pull fetched origin's commit and it shares history with the base, so divergence is what git refused.
+  gitOk(project, 'merge-base', 'main', tip);
 });
 
 test('init and stage exit 8 with nothing written when the API is down', async (t) => {
@@ -787,6 +937,32 @@ test('init and stage exit 8 with nothing written when the API is down', async (t
   assert.equal(staged.status, 8);
   assert.equal(fs.readFileSync(runFile(home, project), 'utf8'), before);
 });
+
+// An API that answers and REFUSES is neither down (8) nor empty. Read as empty, a refused index is a run with nothing to do, and a refused body is an item with
+// no plan: the first drains nothing, the second skips the whole backlog as `ungroomed`, and both exit 0.
+for (const [what, route, refusal] of [
+  ['index', '/api/items', 'index unreadable'],
+  ['body read', '/api/items/body', 'body unreadable'],
+]) {
+  test(`plan and init exit 9 with nothing written when the API refuses the ${what}`, async (t) => {
+    const { home, project } = trackerFixture(t);
+    const routes = {
+      ...gateRoutes([apiItem(project, 3, { section: 'bugs' })], { 3: GROOMED_BUG_BODY }),
+      [route]: { status: 503, body: { error: refusal } },
+    };
+
+    const { requests } = await withApi(routes, async (port) => {
+      for (const command of ['plan', 'init']) {
+        const out = await runApi(project, home, port, command, '--project', project);
+        assert.equal(out.status, 9, `${command}: ${out.stdout}${out.stderr}`);
+        assert.match(out.stderr, new RegExp(refusal));
+      }
+    });
+
+    assert.equal(fs.existsSync(runFile(home, project)), false);
+    assert.equal(posts(requests, 'queue').length, 0, 'no issue is marked queued by a run that never started');
+  });
+}
 
 // --- C-1 … C-5: task-48, what the rest of the run publishes -----------------
 //
@@ -849,6 +1025,25 @@ test('C-1: finish stamps finished on the last-touched claimed item, and only tha
   assert.equal(beats[0].body.finished.at, run.updatedAt, 'the stamp and the journal name one instant');
 });
 
+// C-1's last-touched item is also its last in the queue. Here it is the middle one — the shape a resumed earlier item leaves — so neither queue end passes.
+test('C-1: finish stamps the claim touched last, wherever it sits in the queue', async (t) => {
+  const { home, project } = await seededTrackerRun(t, [
+    { id: '3', stage: 'merged', at: '2026-09-19T10:00:00.000Z', claim: 503 },
+    { id: '5', stage: 'merged', at: '2026-09-19T10:05:00.000Z', claim: 505 },
+    { id: '7', stage: 'skipped', at: '2026-09-19T10:02:00.000Z', claim: 507 },
+  ]);
+
+  const { out, requests } = await withApi({ '/api/items/heartbeat': { status: 201, body: { commentId: 505, record: { v: 1 } } } }, (port) =>
+    runApi(project, home, port, 'finish', '--status', 'done'),
+  );
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(
+    posts(requests, 'heartbeat').map((r) => r.body.commentId),
+    [505],
+  );
+});
+
 test('C-2: finish with the API down exits 0, says so once, and the run file still reads done', async (t) => {
   const { home, project } = await seededTrackerRun(t, [{ id: '3', stage: 'merged', claim: 503 }]);
   const port = await closedPort();
@@ -858,6 +1053,19 @@ test('C-2: finish with the API down exits 0, says so once, and the run file stil
   assert.equal(out.status, 0, out.stderr);
   assert.equal(out.stderr.trim().split('\n').length, 1, out.stderr);
   assert.match(out.stderr, /finished stamp on 3 could not be sent/);
+  assert.equal(JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).status, 'done');
+});
+
+// The other arm: an API that answers and refuses. The stamp is what tells other machines the run ended, so losing it has to be said.
+test('C-2: finish whose finished stamp the API refuses exits 0, says so once, and the run file still reads done', async (t) => {
+  const { home, project } = await seededTrackerRun(t, [{ id: '3', stage: 'merged', claim: 503 }]);
+
+  const { out } = await withApi({ '/api/items/heartbeat': { status: 500, body: { error: 'beat rejected' } } }, (port) =>
+    runApi(project, home, port, 'finish', '--status', 'done'),
+  );
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(out.stderr.trim(), 'finished stamp on 3 was refused: beat rejected');
   assert.equal(JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).status, 'done');
 });
 
@@ -884,6 +1092,23 @@ test('C-3: attention posts one marker comment mentioning the token-s user, and s
   assert.equal(bare.length, 1);
   assert.doesNotMatch(bare[0].body.body, /@/);
 });
+
+for (const [what, port, line] of [
+  ['refused', null, /attention comment on #5 was refused: github said no/],
+  ['unreachable', closedPort, /attention comment on #5 could not be sent: /],
+]) {
+  test(`C-3: an attention comment that is ${what} is one stderr line, exit 0, and the entry is still recorded`, async (t) => {
+    const { home, project } = await seededTrackerRun(t, [{ id: '5', stage: 'parked', claim: 505 }]);
+    const attention = (p) => runApi(project, home, p, 'attention', '5', '--kind', 'parked', '--detail', 'x');
+    const routes = { '/api/trackers': TRACKERS('futin'), '/api/items/comment': { status: 502, body: { error: 'github said no' } } };
+
+    const out = port === null ? (await withApi(routes, attention)).out : await attention(await port());
+
+    assert.equal(out.status, 0, out.stderr);
+    assert.match(out.stderr, line);
+    assert.deepEqual(JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).attention, [{ id: '5', kind: 'parked', detail: 'x' }]);
+  });
+}
 
 test('C-4: heartbeat keeps every claim the run still holds alive, and none it released', async (t) => {
   const { home, project } = await seededTrackerRun(t, [
@@ -1132,6 +1357,54 @@ test('C-5: reconcile reads who holds each item, and another run-s live claim mea
   const down = await runApi(project, home, await closedPort(), 'reconcile', '--json');
   assert.equal(down.status, 0, down.stderr);
   assert.deepEqual(JSON.parse(down.stdout).map((r) => r.claim), ['unknown', 'unknown']);
+});
+
+// A refusal has no `record`, which must not read as `none`: a resumed driver would be told an item is free when its holder could not be read.
+test('C-5: a claim read the API refuses reads unknown, with one stderr line per item', async (t) => {
+  const { home, project } = await seededTrackerRun(t, [{ id: '3', stage: 'reviewing', claim: 503 }]);
+
+  const { out } = await withApi({ '/api/items/claim': { status: 503, body: { error: 'claims unavailable' } } }, (port) =>
+    runApi(project, home, port, 'reconcile', '--json'),
+  );
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(
+    JSON.parse(out.stdout).map((r) => [r.id, r.claim, r.suggestion]),
+    [['3', 'unknown', 'park']],
+  );
+  assert.equal(out.stderr.trim(), 'could not read the claim on #3: claims unavailable');
+});
+
+test('C-6: a stale claim from another run and a released one read released, no claim reads none, and none of them skips', async (t) => {
+  const { home, project } = await seededTrackerRun(t, [
+    { id: '3', stage: 'reviewing', claim: 503 },
+    { id: '5', stage: 'reviewing', claim: 505 },
+    { id: '7', stage: 'reviewing', claim: 507 },
+  ]);
+  const stale = new Date(Date.now() - 20 * 60_000).toISOString();
+  const other = { runId: 'run-20260101-000000' };
+  const records = {
+    // A crashed machine's claim: unreleased, another run's, past the stale window.
+    '#3': { v: 1, session: 'B', heartbeat: stale, run: other },
+    // Given back, with a heartbeat that would still read live.
+    '#5': { v: 1, session: 'B', heartbeat: new Date().toISOString(), run: other, released: { at: stale } },
+    '#7': null,
+  };
+
+  const { out } = await withApi({ '/api/items/claim': (_body, url) => ({ body: { commentId: 9, record: records[url.searchParams.get('id')] } }) }, (port) =>
+    runApi(project, home, port, 'reconcile', '--json'),
+  );
+
+  assert.equal(out.status, 0, out.stderr);
+  const rows = JSON.parse(out.stdout);
+  assert.deepEqual(
+    rows.map((r) => [r.id, r.claim, r.suggestion]),
+    [
+      ['3', 'released', 'park'],
+      ['5', 'released', 'park'],
+      ['7', 'none', 'park'],
+    ],
+  );
 });
 
 // --- Q-1 … Q-7: `orchestrator:queued`, the driver's half (task-55) -----------

@@ -229,6 +229,12 @@ describe('parseClaim and untrusted comments (#266)', () => {
     expect(parseClaim(comment({ body: forged(patch) }), NO_WRITERS)).toBeNull();
   });
 
+  /* The total only decorates the Runs page, so a bad one must not cost the claim its standing: a dropped claim is an item two machines both work. */
+  it('keeps a claim whose run carries a queueTotal nobody writes', () => {
+    const run = { runId: 'r', startedAt: 's', mergeMode: 'merge', questionMode: 'park', maxItems: null, base: 'main', queueTotal: 'ten' };
+    expect(parseClaim(comment({ body: forged({ run }) }), NO_WRITERS)).not.toBeNull();
+  });
+
   /* A heartbeat is stamped by the server a moment before the edit that carries it, so the comment's own `updated_at` — GitHub's clock, not the writer's —
      bounds it. A far-future one is clamped to that bound plus the skew allowance, and then goes stale on the ordinary clock. */
   it('clamps a heartbeat from the future to the comment-s updated_at plus the skew allowance', () => {

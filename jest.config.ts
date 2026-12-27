@@ -18,8 +18,9 @@ const config: Config = {
   // imported, and defaults `BM_WATCHDOG=off` for every suite. That is not a
   // convenience: without it, any suite that builds `AppModule` arms the
   // orchestrator watchdog, whose bootstrap scan reads the DEVELOPER'S REAL
-  // `~/.backlog-manager/orchestrator/` directory unless the suite overrode
-  // `BM_ORCH_HOME` — and a crashed run sitting there would make `pnpm test`
+  // `~/.backlog-manager/orchestrator/` directory wherever `BM_ORCH_HOME` is
+  // unset (`env.ts` gives it a temp path too) — and a crashed run sitting
+  // there would make `pnpm test`
   // spawn a real agent session against the developer's own repo. See that
   // file's own header for the full reasoning.
   setupFiles: ['reflect-metadata', '<rootDir>/test/helpers/env.ts'],

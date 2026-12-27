@@ -6,7 +6,8 @@
 
 /**
  * Letters, digits and dashes, at most 64. Deliberately wider than a uuid: the id is the dashboard's, and this server only has to know that it is safe to put in a
- * query string and in a hold's FILE NAME (`usage-hold-<id>.json`) — no separator, no dot, no whitespace. `orchestrate.mjs` and `tick.mjs` hold the same rule by hand.
+ * query string and in a hold's FILE NAME (`usage-hold-<id>.json`) — no separator, no dot, no whitespace. `orchestrate.mjs` and `tick-hold.mjs` hold the
+ * same rule by hand, pinned to this one by `test/guards/usage-hold-twin.test.ts`.
  */
 const ACCOUNT_ID = /^[A-Za-z0-9-]{1,64}$/;
 

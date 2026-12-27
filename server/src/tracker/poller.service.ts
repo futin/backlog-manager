@@ -531,8 +531,10 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * Every repo's stored interval, for the call sites that DEGRADE: any failure of the read — Mongo down, the import not ready, or a bug — answers the empty map,
    * so `intervalFor` reads every repo as `15s` and the sweep keeps its schedule (a throw here would end the chain). A database outage is the expected case and
    * silent; anything else is logged once. The gate (`syncOffBlocks`) reads the repository itself and lets the outage through as a 503.
+   *
+   * Public for `TrackerController`, which reads the map once per request and asks `summaryFrom` per row: each call here is a read of the whole collection.
    */
-  private async intervals(): Promise<Map<string, SyncInterval>> {
+  async intervals(): Promise<Map<string, SyncInterval>> {
     try {
       const map = await this.syncStore.readAll();
       this.intervalsFailureLogged = false;
@@ -567,26 +569,30 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * Start the chain, or confirm it is already running. Idempotent in both
    * directions, like the watchdog's: every caller is a "something might be
    * connected now" signal rather than a command — the bootstrap hook, and the
-   * GitHub adapter on every `list`, which is reached exactly when a project
+   * GitHub adapter's `begin`, which a board read reaches exactly when a project
    * resolved to `github` and so is the cheapest honest trigger there is. A
    * repo connected after this process booted is polled from the first board
    * read that touches it, with no restart.
+   *
+   * Answers the interval map it read — empty when it read none, on a stopped chain — so the request that armed the poller can fill every row from that one
+   * read instead of asking for the collection again per project (#934).
    */
-  async arm(): Promise<void> {
-    if (this.chain.stopped) return;
+  async arm(): Promise<ReadonlyMap<string, SyncInterval>> {
+    if (this.chain.stopped) return new Map();
     const intervals = await this.intervals();
     // Everything after the read is synchronous, so two concurrent arms cannot both pass the timer check below and start two chains.
-    if (this.chain.stopped) return;
+    if (this.chain.stopped) return intervals;
     if (!this.shouldPoll(intervals)) {
       this.chain.disarm();
-      return;
+      return intervals;
     }
     // A pending timer OR a tick mid-flight both mean the chain is alive: a
     // tick clears its own timer on entry, so checking the timer alone would
     // let a concurrent `arm()` start a second chain in that window.
     this.chain.noteArm();
-    if (this.chain.armed || this.chain.running !== null) return;
+    if (this.chain.armed || this.chain.running !== null) return intervals;
     void this.tick();
+    return intervals;
   }
 
   disarm(): void {
@@ -758,7 +764,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * merge into a feature branch, and a base not learned yet.
    *
    * Read by `mapIssue` through `GithubSource`, which is the whole point: the label is lifted by DERIVATION, never by a write — the server writes tracker items
-   * only through the eleven guarded routes, and a merge seen by the poller is not one of them. Every gate that reads `inReview` inherits the answer.
+   * only through the twelve guarded routes, and a merge seen by the poller is not one of them. Every gate that reads `inReview` inherits the answer.
    */
   reviewLifted(repo: string, number: number): boolean {
     const state = this.repos.get(repo);
@@ -946,7 +952,13 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    */
   async summary(repo: string): Promise<SourceSummary> {
     // Degrades: with the store down the card shows the default, never an error — the items list and the Sources card are reads, and the writes gate on their own.
-    const interval = intervalFor(await this.intervals(), repo);
+    return this.summaryFrom(repo, await this.intervals());
+  }
+
+  /** `summary` over an interval map the caller already holds — one read, many rows (#934). The map is one request's own and is never kept past it, so a saved
+   *  interval shows on the next read. */
+  summaryFrom(repo: string, intervals: ReadonlyMap<string, SyncInterval>): SourceSummary {
+    const interval = intervalFor(intervals, repo);
     const state = this.repos.get(repo);
     if (githubToken() === null) {
       return { repo, polledAt: state?.polledAt ?? null, access: 'no-token', detail: null, interval };
@@ -1542,7 +1554,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
   }
 
   /**
-   * Create whichever of the ten labels (spec §5.2, plus task-52's and the pr-mode spec's) the repo is missing, once
+   * Create whichever of the seventeen labels (`TRACKER_LABELS`, `labels.ts`) the repo is missing, once
    * per repo per process. Idempotent twice over: only the missing ones are
    * created, and a 422 from a create — another machine's poller won the race —
    * counts as success, because the label exists either way and that is the
@@ -1569,7 +1581,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     // to "the container is an array": `[1]` or `[{}]` would throw on
     // `undefined.toLowerCase()` one line down, which is the same
     // throw-ends-the-sweep hazard the guard above exists for, one level in. An element this drops is a label this process cannot
-    // name, so it cannot be compared against the ten either way.
+    // name, so it cannot be compared against the seventeen either way.
     const present = new Set(
       listed.data.filter((l): l is { name: string } => typeof (l as { name?: unknown })?.name === 'string').map((l) => l.name.toLowerCase())
     );

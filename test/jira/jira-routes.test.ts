@@ -1,4 +1,5 @@
-import { homedir } from 'node:os';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
@@ -1142,6 +1143,58 @@ describe('configured — GET /api/jira/sessions', () => {
       expect(live.pageOpen(Date.now())).toBe(true);
     } finally {
       note.mockRestore();
+    }
+  });
+
+  // #936: the client's review gate compares repos, and only this side can read the `.git` file that says whose worktree a folder is.
+  it('serves each live link’s `folders`, for the folder it was linked with and for its row’s, and null once ended', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'bm-sessions-folders-'));
+    try {
+      const main = join(base, 'pay');
+      mkdirSync(join(main, '.git'), { recursive: true });
+      const worktree = (path: string, name: string): string => {
+        mkdirSync(path, { recursive: true });
+        writeFileSync(join(path, '.git'), `gitdir: ${main}/.git/worktrees/${name}\n`);
+        return path;
+      };
+      const inside = worktree(join(main, '.worktrees', 'feat-x'), 'feat-x');
+      const beside = worktree(join(base, 'pay-x'), 'pay-x');
+      live.addLink({ ...pair('PAY-140', 'unlocated'), repo: inside });
+      live.addLink({ ...pair('PAY-141', 'located'), repo: '/work/other' });
+      live.addLink({ ...pair('PAY-142', 'over'), repo: inside });
+      // Started in a subfolder: of the main checkout with no row, of a linked worktree with one.
+      const client = join(main, 'client');
+      mkdirSync(client);
+      mkdirSync(join(inside, 'client'));
+      live.addLink({ ...pair('PAY-143', 'sub-unlocated'), repo: client });
+      live.addLink({ ...pair('PAY-144', 'sub-located'), repo: '/work/other' });
+      live.end('PAY-142', 'over', 'stopped');
+      live.setRows(
+        [
+          { id: 'located', status: 'working', gitBranch: 'feat/x', projectPath: beside },
+          { id: 'sub-located', status: 'working', gitBranch: 'feat/x', projectPath: join(inside, 'client') }
+        ],
+        Date.now()
+      );
+
+      const body = (await get('/sessions').expect(200)).body;
+      const folders = Object.fromEntries(
+        body.links.map((l: { sessionId: string; folders: { repo: string[]; row: string[] } | null }) => [l.sessionId, l.folders])
+      );
+      const trees = join(main, '.worktrees');
+      // `/work` is on no disk here: with no `.git` to say where the checkout ends, every folder above counts.
+      const other = ['/work/other', '/work', '/'];
+      expect(folders).toMatchObject({
+        'live-1': { repo: ['/work/pay', '/work', '/'] },
+        'gone-1': null,
+        unlocated: { repo: [inside, trees, main], row: [] },
+        located: { repo: other, row: [beside, main] },
+        over: null,
+        'sub-unlocated': { repo: [client, main], row: [] },
+        'sub-located': { repo: other, row: [join(inside, 'client'), inside, trees, main] }
+      });
+    } finally {
+      rmSync(base, { recursive: true, force: true });
     }
   });
 });

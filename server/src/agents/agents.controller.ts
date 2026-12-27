@@ -11,7 +11,25 @@ import { dashboardSessionDetail } from './dashboard-sessions.util';
 import { spawnOutcomeUnknown } from './spawn-outcome.util';
 import { isSessionId } from '../jira/session-id.util';
 import { isAgentAction } from '../../../shared/agent';
-import type { AgentBranchesPayload, AgentDispatchRequest, AgentDispatchResult, AgentPlan, ItemDispatchResult, AgentsStatus, MergeCheckResult, PauseResult, StopResult, SubagentDetail, WatchdogConfig, WatchdogStatus } from '../../../shared/types';
+import type {
+  AgentBranchesPayload,
+  AgentDispatchRequest,
+  AgentDispatchResult,
+  AgentPlan,
+  AgentPlanRequest,
+  AgentsStatus,
+  ItemDispatchResult,
+  MergeCheckResult,
+  PauseResult,
+  RunPauseRequest,
+  RunResumeRequest,
+  RunStopRequest,
+  StopResult,
+  SubagentDetail,
+  Unchecked,
+  WatchdogConfig,
+  WatchdogStatus
+} from '../../../shared/types';
 
 /**
  * Under /api like every other controller — test/guards/vite-proxy.test.ts asserts it
@@ -51,7 +69,7 @@ export class AgentsController {
    */
   @UseGuards(SameOriginPostGuard)
   @Post('plan')
-  plan(@Body() body: { itemPath?: unknown } | undefined): Promise<AgentPlan> {
+  plan(@Body() body: Unchecked<AgentPlanRequest> | undefined): Promise<AgentPlan> {
     const itemPath = typeof body?.itemPath === 'string' ? body.itemPath.trim() : '';
     if (itemPath === '') throw new HttpException({ error: 'itemPath is required' }, 400);
     return this.agents.plan(itemPath);
@@ -207,7 +225,9 @@ export class AgentsController {
       // typo quietly resolving to the default would put a claim there that
       // nobody made.
       questionMode: body?.questionMode,
-      // Same posture again, and this one has the sharpest reason of the three
+      // The same posture once more: absent is the default of 2, present and off the 1-to-6 scale is a 400, and `resolveFixLoopLimit` alone tells them apart.
+      fixLoopLimit: body?.fixLoopLimit,
+      // Same posture again, and this one has the sharpest reason of them all
       // to be judged in the service rather than here: `resolveBase` needs the
       // PROJECT to judge the value at all — a base is proved against the
       // branches that exist in that one repository, not against a compiled-in
@@ -293,7 +313,7 @@ export class AgentsController {
    */
   @UseGuards(SameOriginPostGuard)
   @Post('resume')
-  async resume(@Body() body: { project?: unknown } | undefined): Promise<AgentDispatchResult> {
+  async resume(@Body() body: Unchecked<RunResumeRequest> | undefined): Promise<AgentDispatchResult> {
     const project = typeof body?.project === 'string' ? body.project.trim() : '';
     if (project === '') throw new HttpException({ error: 'project is required' }, 400);
     const result = await this.agents.resume(project, 'board');
@@ -346,7 +366,7 @@ export class AgentsController {
   @UseGuards(SameOriginPostGuard)
   @Post('pause')
   @HttpCode(200)
-  pause(@Body() body: { project?: unknown; cancel?: unknown } | undefined): PauseResult {
+  pause(@Body() body: Unchecked<RunPauseRequest> | undefined): PauseResult {
     const project = typeof body?.project === 'string' ? body.project.trim() : '';
     if (project === '') throw new HttpException({ error: 'project is required' }, 400);
     return this.agents.pause(project, body?.cancel === true);
@@ -386,7 +406,7 @@ export class AgentsController {
   @UseGuards(SameOriginPostGuard)
   @Post('stop')
   @HttpCode(200)
-  async stop(@Body() body: { project?: unknown; cancel?: unknown } | undefined): Promise<StopResult> {
+  async stop(@Body() body: Unchecked<RunStopRequest> | undefined): Promise<StopResult> {
     const project = typeof body?.project === 'string' ? body.project.trim() : '';
     if (project === '') throw new HttpException({ error: 'project is required' }, 400);
     if (body?.cancel === true) {
@@ -478,7 +498,7 @@ export class AgentsController {
     if (typeof body !== 'object' || body === null || Array.isArray(body)) {
       throw new HttpException({ error: 'bad body' }, 400);
     }
-    const b = body as Partial<Record<keyof WatchdogConfig, unknown>>;
+    const b = body as Unchecked<WatchdogConfig>;
     const patch: Partial<WatchdogConfig> = {};
     if (b.enabled !== undefined) patch.enabled = b.enabled as WatchdogConfig['enabled'];
     if (b.tickMs !== undefined) patch.tickMs = b.tickMs as WatchdogConfig['tickMs'];

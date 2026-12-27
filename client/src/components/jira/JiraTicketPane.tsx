@@ -1,11 +1,12 @@
 import { useJiraContext } from '../../hooks/JiraContext';
 import { useTimeZone } from '../../hooks/TimeZoneContext';
 import { displayPath } from '../../lib/jira-branch-choice';
-import { issueDatesLine, priorityTone } from '../../lib/jira';
+import { issueDatesLine } from '../../lib/jira';
 import { formatCreated } from '../../lib/item-age';
 import type { JiraIssue, JiraIssueDetail } from '../../../../shared/types';
 import { Fact } from '../ui/Fact';
 import { Glyph } from '../ui/Glyphs';
+import { PriorityPill } from '../ui/PriorityPill';
 import { Description } from './Description';
 
 /**
@@ -39,7 +40,6 @@ export function JiraTicketPane({
   const { zone } = useTimeZone();
   const { data, config } = useJiraContext();
   const boardNames = detail === null || config.state !== 'ready' ? [] : config.boards.filter((b) => detail.boards.includes(b.id)).map((b) => b.name);
-  const prio = src.priority === null || src.priority === '' ? null : priorityTone(src.priority);
 
   return (
     <div className="jira-ticket-grid">
@@ -63,12 +63,9 @@ export function JiraTicketPane({
               {src.reporter}
             </Fact>
           )}
-          {prio !== null && src.priority !== null && (
+          {src.priority !== null && src.priority !== '' && (
             <Fact label="Priority" icon={<Glyph name="flag" />}>
-              <span className="jira-card-prio" data-tone={prio} title={`priority ${src.priority}`}>
-                {prio !== 'other' && <Glyph name={prio === 'high' ? 'up' : prio === 'med' ? 'equals' : 'down'} size={10} />}
-                {src.priority}
-              </span>
+              <PriorityPill priority={src.priority} />
             </Fact>
           )}
           {src.labels.length > 0 && (

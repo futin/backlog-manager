@@ -79,7 +79,7 @@ function watchdog(phase: WatchdogPhase): WatchdogStatus {
 
 // The tick breaker's page payload. Both `Kind`s answer the same body: `useTicks` has no arming condition beyond `live`, so there is no "quiet" world for the
 // answer to describe — see GATED below.
-const TICKS: TicksPayload = { config: { haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, source: 'default' }, projects: [] };
+const TICKS: TicksPayload = { config: { haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, maxPoints: null, source: 'default' }, projects: [] };
 
 // The GitLab reader's payload. Both `Kind`s answer the same body: `useGitlab` is armed constant `true` (the Sources row needs the status whatever GitLab
 // says), so nothing in its answer can disarm it. Complete and typed, no cast: `useGitlab` refuses a payload short of a field it dereferences (#885), and a

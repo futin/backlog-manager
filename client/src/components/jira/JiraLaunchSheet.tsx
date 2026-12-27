@@ -26,7 +26,7 @@ import { transitionOptions } from '../../lib/jira-moves';
 import { projectLabel } from '../../lib/project-label';
 import { reviewHalfLabel } from '../../lib/review-copy';
 import { clampMode, modesUpTo, projectDispatchGate } from '../../../../shared/agent';
-import { JIRA_BUILTIN_LABELS, JIRA_PROMPT_MAX, jiraActionParam } from '../../../../shared/types';
+import { JIRA_BUILTIN_TILE_LABELS, JIRA_PROMPT_MAX, jiraActionParam } from '../../../../shared/types';
 import type { GitlabMr, JiraAction, JiraDispatchResult, JiraIssue, JiraLink, LaunchSurface, PermissionMode, ReviewHalf, ReviewSkillMr } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
 import { FormSheet } from '../ui/FormSheet';
@@ -366,8 +366,8 @@ export function JiraLaunchSheet({
   }
   const skillSub = skillAction !== null ? skillName(skillAction) : unread === null ? `${runSkills.length} on this machine` : 'not known';
   const tiles: { key: string; title: string; sub: string; glyph: 'play' | 'document' | 'sparkle'; on: boolean; disabled?: boolean; hint?: string; pick: () => void }[] = [
-    { key: 'execute', title: 'End to end', sub: 'plan, change, test, PR', glyph: 'play', on: action === 'execute', pick: () => pickAction('execute') },
-    { key: 'context', title: 'Ticket loaded', sub: 'you drive', glyph: 'document', on: action === 'context', pick: () => pickAction('context') },
+    { key: 'execute', title: JIRA_BUILTIN_TILE_LABELS.execute, sub: 'plan, change, test, PR', glyph: 'play', on: action === 'execute', pick: () => pickAction('execute') },
+    { key: 'context', title: JIRA_BUILTIN_TILE_LABELS.context, sub: 'you drive', glyph: 'document', on: action === 'context', pick: () => pickAction('context') },
     {
       key: 'skill',
       title: 'A skill',

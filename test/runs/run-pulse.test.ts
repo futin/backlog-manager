@@ -52,7 +52,7 @@ describe('runsWorking', () => {
      `remoteAsLive`, which keeps the `remote: true` literal at run time — so the derivation asks `isRemoteRun` rather than trusting which array a caller
      happened to hand it. */
   it('is false when the only running run is a remote one', () => {
-    const remote = remoteAsLive({ ...fixture, status: 'running', fresh: true, remote: true, repo: 'octo/alpha', host: null });
+    const remote = remoteAsLive({ ...fixture, status: 'running', fresh: true, remote: true, repo: 'octo/alpha', host: null, queueTotal: null });
     expect(runsWorking([remote], [])).toBe(false);
   });
 
@@ -72,6 +72,10 @@ describe('liveRunCount', () => {
 
   it('adds a running remote run', () => {
     expect(liveRunCount([run({ status: 'running' }), run({ status: 'paused' }), run({ status: 'done' })], [{ status: 'running' }])).toBe(3);
+  });
+
+  it('adds a paused remote run, and not a finished one', () => {
+    expect(liveRunCount([], [{ status: 'paused' }, { status: 'done' }])).toBe(1);
   });
 
   it('is 0 for nothing', () => {

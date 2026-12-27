@@ -555,12 +555,14 @@ describe('guard 9 — the strip’s height and the well’s gap are one token', 
 
   /**
    * The Jira ui-verify fixes that are pure geometry, pinned as the rule text that carries them (jsdom measures nothing; the browser re-measure is the proof):
-   * D9 the Detail fact's pill is not pushed right, D16 the deck's crumb is the 12 px ink3 line, D19 the setup tree list and its branch can shrink, D20 a skill row
-   * stays a row under the phone fold, D21 the add-path field sizes by content there, D18 the launch tiles are one column there.
+   * D9 the priority pill carries no push of its own (the card's slot does), so the Detail fact's sits at the left, D16 the deck's crumb is the 12 px ink3
+   * line, D19 the setup tree list and its branch can shrink, D20 a skill row stays a row under the phone fold, D21 the add-path field sizes by content there,
+   * D18 the launch tiles are one column there.
    */
   it('keeps the Jira ui-verify geometry fixes', () => {
     const body = (selector: string): string => styleRules.find((r) => r.selector === selector)?.body ?? '';
-    expect(body('.jira-detail-facts .jira-card-prio')).toMatch(/margin-left:\s*0/);
+    expect(body('.ui-prio')).not.toMatch(/margin/);
+    expect(body('.jira-card-prio-slot')).toMatch(/margin-left:\s*auto/);
     expect(body('.jira-deck-face .jira-card-crumb')).toMatch(/font-size:\s*12px[^}]*color:\s*var\(--ink3\)/);
     expect(body('.jira-setup-trees')).toMatch(/min-width:\s*0/);
     expect(body('.jira-wt-branch')).toMatch(/min-width:\s*0[^}]*text-overflow:\s*ellipsis/);

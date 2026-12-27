@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   ARCHIVED_SIDECARS_KEPT,
   RUN_STALE_MS,
@@ -21,9 +22,14 @@ import {
   worktreeAddArgs,
   worktreeAddTimedOut
 } from './orchestrate.mjs';
+import { planHash, planSection } from './drift-lib.mjs';
 import {
+  SCRIPT,
+  STREAM_INIT,
   TASK_9_BODY,
   TASK_9_REL,
+  TEST_SESSION_ID,
+  assertRefused,
   commitEverything,
   git,
   leftover,
@@ -93,6 +99,67 @@ test('init writes a run.json whose key set matches the contract fixture exactly,
   assert.deepEqual(new Set(Object.keys(written.queue[0])), new Set(Object.keys(fixture.queue[0])));
 });
 
+// --- story points: a snapshot in the run file, and never a gate input ------
+
+/** Rewrites one fixture item's frontmatter so it carries exactly these `points:` lines — none, one, or a value off the scale. */
+function setPoints(file, ...values) {
+  const text = fs.readFileSync(file, 'utf8').replace(/^points:.*\n/gm, '');
+  fs.writeFileSync(file, text.replace(/^(title: .*\n)/m, `$1${values.map((v) => `points: ${v}\n`).join('')}`));
+}
+
+const pointsById = (home, project) => Object.fromEntries(JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue.map((q) => [q.id, q.points]));
+
+test('init records each item’s points from the committed file, null for one nobody scored or a value off the scale', (t) => {
+  const { home, project } = orchFixture(t);
+  const scored = seedReadyTask(project, 'task-1', 'scored');
+  setPoints(scored, 3);
+  seedReadyTask(project, 'task-2', 'not scored');
+  setPoints(seedReadyTask(project, 'task-3', 'off the scale'), 4);
+  commitEverything(project, 'items');
+  // The working copy says 8 and the run executes the committed item, so 3 is what this run is of.
+  setPoints(scored, 8);
+  // Never committed: the run cannot see its content, so it records no score for it either.
+  setPoints(seedReadyTask(project, 'task-4', 'uncommitted'), 5);
+
+  const out = run(project, home, 'init', '--project', project);
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(pointsById(home, project), { 'task-1': 3, 'task-2': null, 'task-3': null, 'task-4': null });
+});
+
+test('init reads points off the working copy where there is no git view to read', (t) => {
+  const { home, project } = orchFixture(t);
+  setPoints(seedReadyTask(project, 'task-1', 'scored'), 13);
+
+  const out = run(project, home, 'init', '--project', project);
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(pointsById(home, project), { 'task-1': 13 });
+});
+
+test('a score changes no verdict and no order: the queue with and without scores differs in `points` alone', (t) => {
+  const { home, project } = planGitFixture(t);
+  const queue = () => {
+    const out = plan(project, home, '--max', '1', '--json');
+    assert.equal(out.status, 0, out.stderr);
+    return JSON.parse(out.stdout);
+  };
+  const bare = queue();
+  assert.ok(bare.length > 2 && bare.every((row) => row.points === null), JSON.stringify(bare.map((r) => r.points)));
+
+  // Descending, so a queue that sorted by score would come out in the other order.
+  const scale = [13, 8, 5, 3, 2, 1];
+  const dirs = ['bugs', 'tasks'].map((s) => path.join(project, 'backlog', s, 'open')).filter((d) => fs.existsSync(d));
+  const files = dirs.flatMap((d) => fs.readdirSync(d).map((f) => path.join(d, f)));
+  files.forEach((file, i) => setPoints(file, scale[i % scale.length]));
+  commitEverything(project, 'scores');
+
+  const scored = queue();
+  assert.ok(new Set(scored.map((r) => r.points)).size > 1);
+  const strip = (rows) => rows.map(({ points, ...row }) => row);
+  assert.deepEqual(strip(scored), strip(bare));
+});
+
 test('init prints { runId, dir } JSON on success', (t) => {
   const { home, project } = orchFixture(t);
 
@@ -122,8 +189,32 @@ test('init --project must be an absolute path — a relative one is a usage erro
 
   const out = run(project, home, 'init', '--project', 'not/absolute');
 
-  assert.equal(out.status, 1);
+  assertRefused(out, 1, /^usage: orchestrate\.mjs init --project <abs path>/m);
   assert.equal(fs.existsSync(runFile(home, project)), false);
+  // A write keyed by the path as GIVEN would land under `<home>/not%2Fabsolute/`, which the line above never looks at.
+  assert.deepEqual(fs.readdirSync(home), [], 'init must write nothing anywhere under BM_ORCH_HOME');
+});
+
+// A run.json that does not parse was hand-edited or damaged: this tool is its only writer, so reading it as "no run" would let `init` overwrite the one record
+// of what happened. Two different exits — `init` cannot proceed as given (1), every other command finds no run it can act on (3).
+test('a run.json that does not parse is refused and left byte for byte: init exits 1, a command that reads the run exits 3', (t) => {
+  const { home, project } = orchFixture(t);
+  const file = runFile(home, project);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const damaged = '{"runId": "run-2026';
+  fs.writeFileSync(file, damaged);
+
+  for (const [status, ...args] of [
+    [1, 'init', '--project', project],
+    [3, 'heartbeat'],
+    [3, 'stage', 'task-1', 'preflight']
+  ]) {
+    const out = run(project, home, ...args);
+    assert.equal(out.status, status, `${args[0]}: ${out.stderr}`);
+    assert.match(out.stderr, /exists but does not parse as JSON/);
+    assert.equal(fs.readFileSync(file, 'utf8'), damaged, `${args[0]} must not touch the file`);
+  }
+  assert.equal(fs.existsSync(runsDir(home, project)), false, 'nothing is archived either');
 });
 
 // --- Test case 2: a fresh running lock refuses a second init, untouched ----
@@ -590,8 +681,7 @@ test('init --ids naming an unknown item exits 1 and leaves an existing done run.
 
   const out = run(project, home, 'init', '--project', project, '--ids', 'ghost-1');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /ghost-1/);
+  assertRefused(out, 1, /unknown item id: ghost-1/);
   assert.equal(fs.existsSync(runFile(home, project)), true);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))), 'the done run.json was modified');
   assert.equal(fs.existsSync(runsDir(home, project)), false, 'nothing should have been archived');
@@ -609,10 +699,44 @@ test('init --max given a negative number exits 1 and leaves an existing done run
 
   const out = run(project, home, 'init', '--project', project, '--max', '-1');
 
-  assert.equal(out.status, 1);
+  assertRefused(out, 1, /--max must be a non-negative integer: -1/);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))), 'the done run.json was modified');
   assert.equal(fs.existsSync(runsDir(home, project)), false, 'nothing should have been archived');
   assert.equal(run(project, home, 'status').status, 0);
+});
+
+// The two shapes a sign check alone would let through: `abc` becomes NaN, against which no count ever compares true, so the cap would silently not exist, and
+// `1.5` is a cap no whole number of items can meet.
+for (const max of ['abc', '1.5']) {
+  test(`init --max ${max} exits 1, names the value and writes nothing`, (t) => {
+    const { home, project } = orchFixture(t);
+    seedReadyTask(project, 'task-1', 'Some task');
+
+    const out = run(project, home, 'init', '--project', project, '--max', max);
+
+    assertRefused(out, 1, /--max must be a non-negative integer: /);
+    assert.ok(out.stderr.includes(`--max must be a non-negative integer: ${max}`), out.stderr);
+    assert.deepEqual(fs.readdirSync(home), []);
+  });
+}
+
+// An explicit empty selection is "nothing", never "no restriction": a caller that joins a possibly-empty list into the flag must not start a run over the whole
+// backlog. The unflagged `init` at the end proves the store did hold something to queue.
+test('init --ids with an empty value queues nothing, while init without the flag queues everything open', (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyBug(project, 'bug-1', 'Some bug');
+  seedReadyTask(project, 'task-1', 'Some task');
+  const queued = () => JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue.map((q) => q.id);
+
+  const empty = run(project, home, 'init', '--project', project, '--ids', '');
+
+  assert.equal(empty.status, 0, empty.stderr);
+  assert.deepEqual(queued(), []);
+
+  assert.equal(run(project, home, 'finish', '--status', 'done').status, 0);
+  const whole = run(project, home, 'init', '--project', project);
+  assert.equal(whole.status, 0, whole.stderr);
+  assert.deepEqual(queued(), ['bug-1', 'task-1']);
 });
 
 // Fix round 1 (Minor): confirms the reordering also kills the stray-empty-
@@ -624,7 +748,7 @@ test('init --ids naming an unknown item on a brand-new project creates no direct
 
   const out = run(project, home, 'init', '--project', project, '--ids', 'ghost-1');
 
-  assert.equal(out.status, 1);
+  assertRefused(out, 1, /unknown item id: ghost-1/);
   assert.equal(fs.existsSync(path.join(home, encodeURIComponent(project))), false, 'a stray project directory was created despite init failing');
 });
 
@@ -704,7 +828,7 @@ test('stage task-5 nonsense exits 1 and leaves run.json byte-unchanged', (t) => 
 
   const out = run(project, home, 'stage', 'task-5', 'nonsense');
 
-  assert.equal(out.status, 1);
+  assertRefused(out, 1, /unknown stage: nonsense/);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
 });
 
@@ -715,13 +839,12 @@ test('stage with an unknown item id exits 1 and leaves run.json byte-unchanged',
 
   const out = run(project, home, 'stage', 'ghost-1', 'dispatched');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /ghost-1/);
+  assertRefused(out, 1, /unknown item id: ghost-1/);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
 });
 
 // --- Fix round 1 (Task 6+7 review): `stage --fix-loop` ---------------------
-// The SKILL enforces "at most two fix loops per item," and before this flag
+// The SKILL enforces a limit on fix loops per item (the run's `fixLoopLimit`), and before this flag
 // existed there was nothing on disk to enforce it against: `fixLoops` was
 // minted as 0 by makeQueueItem and never written again, so the ceiling lived
 // only in the orchestrator session's memory — which a crash plus a `--resume`
@@ -741,7 +864,7 @@ test('stage --fix-loop increments fixLoops, accumulates across a re-read, and le
   const out = run(project, home, 'stage', 'task-4', 'fixing', '--fix-loop');
 
   assert.equal(out.status, 0, out.stderr);
-  assert.deepEqual(JSON.parse(out.stdout), { id: 'task-4', stage: 'fixing', fixLoops: 1 });
+  assert.deepEqual(JSON.parse(out.stdout), { id: 'task-4', stage: 'fixing', fixLoops: 1, fixLoopLimit: 2 });
 
   const after = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
   const item = after.queue.find((q) => q.id === 'task-4');
@@ -771,6 +894,52 @@ test('stage without --fix-loop never touches fixLoops, and prints its usual two-
   assert.equal(out.status, 0, out.stderr);
   assert.deepEqual(JSON.parse(out.stdout), { id: 'task-4', stage: 'fixing' });
   assert.equal(JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue.find((q) => q.id === 'task-4').fixLoops, 0);
+});
+
+// The driver compares two numbers and both come off this one line, so the limit has to be the run's own and never the default.
+test('stage --fix-loop prints the limit the run was started with', (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-4', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project, '--fix-loops', '4').status, 0);
+
+  const out = run(project, home, 'stage', 'task-4', 'fixing', '--fix-loop');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(JSON.parse(out.stdout), { id: 'task-4', stage: 'fixing', fixLoops: 1, fixLoopLimit: 4 });
+});
+
+// A run begun by an older runner has no such field, and a `--resume` of it must read as the two loops that run was promised. Reading is not repairing: the
+// file stays as its own `init` wrote it.
+test('stage --fix-loop on a run file with no fixLoopLimit prints 2 and does not write the field back', (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-4', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project, '--fix-loops', '4').status, 0);
+  const file = runFile(home, project);
+  const older = JSON.parse(fs.readFileSync(file, 'utf8'));
+  delete older.fixLoopLimit;
+  fs.writeFileSync(file, JSON.stringify(older, null, 2));
+
+  const out = run(project, home, 'stage', 'task-4', 'fixing', '--fix-loop');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(JSON.parse(out.stdout), { id: 'task-4', stage: 'fixing', fixLoops: 1, fixLoopLimit: 2 });
+  assert.equal(Object.hasOwn(JSON.parse(fs.readFileSync(file, 'utf8')), 'fixLoopLimit'), false);
+});
+
+// The tool counts and reports; it never refuses. The limit decides when the DRIVER stops on its own, and a person who reads a parked item may tell it to keep
+// fixing — a refusal here would leave that loop uncounted, or not run at all.
+test('stage --fix-loop past the limit still succeeds and still counts', (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-4', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  assert.equal(run(project, home, 'stage', 'task-4', 'fixing', '--fix-loop').status, 0);
+  assert.equal(run(project, home, 'stage', 'task-4', 'fixing', '--fix-loop').status, 0);
+
+  const third = run(project, home, 'stage', 'task-4', 'fixing', '--fix-loop');
+
+  assert.equal(third.status, 0, third.stderr);
+  assert.deepEqual(JSON.parse(third.stdout), { id: 'task-4', stage: 'fixing', fixLoops: 3, fixLoopLimit: 2 });
+  assert.equal(JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue.find((q) => q.id === 'task-4').fixLoops, 3);
 });
 
 // --- Test case 6: no *.tmp litter survives any successful command ---------
@@ -865,6 +1034,38 @@ test('attention --kind parked ignores --questions-json entirely', (t) => {
   assert.deepEqual(after.queue[0].questions, []);
 });
 
+// Every bad --questions-json shape is refused before anything is written. Both kinds are driven: `parked` never applies the questions, but a bad file handed to
+// it is still a broken call and must fail as loudly as it does for the kind that reads them.
+for (const kind of ['needs-answers', 'parked']) {
+  test(`attention --kind ${kind} refuses an unreadable, unparseable or wrongly-shaped --questions-json, leaving run.json byte-unchanged`, (t) => {
+    const { home, project } = orchFixture(t);
+    seedReadyTask(project, 'task-6', 'Some task');
+    assert.equal(run(project, home, 'init', '--project', project).status, 0);
+    const before = fs.readFileSync(runFile(home, project));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-questions-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    // `null` content is a file that was never written. The object entry is the shape `assume --json` takes, so it is the mix-up a caller is likeliest to make.
+    const shape = /must be a JSON array of strings/;
+    const cases = [
+      ['missing.json', null, /ENOENT/],
+      ['unparseable.json', '["cut off', /JSON/],
+      ['object.json', '{"question":"x"}', shape],
+      ['entries.json', '["fine",{"question":"x"}]', shape]
+    ];
+    for (const [name, content, why] of cases) {
+      const file = path.join(dir, name);
+      if (content !== null) fs.writeFileSync(file, content);
+
+      const out = run(project, home, 'attention', 'task-6', '--kind', kind, '--detail', 'x', '--questions-json', file);
+
+      assertRefused(out, 1, why, name);
+      assert.ok(out.stderr.includes(file), `${name}: the refusal must name the file: ${out.stderr}`);
+      assert.ok(before.equals(fs.readFileSync(runFile(home, project))), `${name}: run.json was modified`);
+    }
+  });
+}
+
 test('attention with an unknown kind exits 1 and leaves run.json byte-unchanged', (t) => {
   const { home, project } = orchFixture(t);
   seedReadyTask(project, 'task-6', 'Some task');
@@ -873,7 +1074,31 @@ test('attention with an unknown kind exits 1 and leaves run.json byte-unchanged'
 
   const out = run(project, home, 'attention', 'task-6', '--kind', 'bogus', '--detail', 'x');
 
-  assert.equal(out.status, 1);
+  assertRefused(out, 1, /unknown kind: bogus/);
+  assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
+});
+
+test("attention for an id that is not in this run's queue exits 1 and leaves run.json byte-unchanged", (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-6', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  const before = fs.readFileSync(runFile(home, project));
+
+  const out = run(project, home, 'attention', 'ghost-1', '--kind', 'parked', '--detail', 'x');
+
+  assertRefused(out, 1, /unknown item id: ghost-1/);
+  assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
+});
+
+test('attention without --detail exits 1 with its usage and leaves run.json byte-unchanged', (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-6', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  const before = fs.readFileSync(runFile(home, project));
+
+  const out = run(project, home, 'attention', 'task-6', '--kind', 'parked');
+
+  assertRefused(out, 1, /usage: orchestrate\.mjs attention/);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
 });
 
@@ -941,9 +1166,7 @@ test('init --merge-mode nonsense exits 1, names the two valid values, and writes
 
   const out = run(project, home, 'init', '--project', project, '--merge-mode', 'nonsense');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /merge/);
-  assert.match(out.stderr, /branch/);
+  assertRefused(out, 1, /--merge-mode must be one of merge, branch, pr \(got nonsense\)/);
   assert.deepEqual(fs.readdirSync(home), [], 'init must write nothing anywhere under BM_ORCH_HOME when --merge-mode is invalid');
 });
 
@@ -954,7 +1177,7 @@ test('init --merge-mode with no value exits 1 and writes nothing', (t) => {
 
   const out = run(project, home, 'init', '--project', project, '--merge-mode');
 
-  assert.equal(out.status, 1);
+  assertRefused(out, 1, /--merge-mode must be one of merge, branch, pr \(got no value\)/);
   assert.deepEqual(fs.readdirSync(home), [], 'init must write nothing anywhere under BM_ORCH_HOME when --merge-mode has no value');
 });
 
@@ -1011,9 +1234,7 @@ test('init --question-mode auto exits 1, names both legal values, and writes not
 
   const out = run(project, home, 'init', '--project', project, '--question-mode', 'auto');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /decide/);
-  assert.match(out.stderr, /park/);
+  assertRefused(out, 1, /--question-mode must be one of decide, park \(got auto\)/);
   assert.deepEqual(fs.readdirSync(home), [], 'init must write nothing anywhere under BM_ORCH_HOME when --question-mode is invalid');
 });
 
@@ -1022,8 +1243,7 @@ test('init --question-mode with no value exits 1, says so, and writes nothing', 
 
   const out = run(project, home, 'init', '--project', project, '--question-mode');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /no value/);
+  assertRefused(out, 1, /--question-mode must be one of decide, park \(got no value\)/);
   assert.deepEqual(fs.readdirSync(home), [], 'init must write nothing anywhere under BM_ORCH_HOME when --question-mode has no value');
 });
 
@@ -1040,6 +1260,84 @@ test('init --merge-mode branch --question-mode decide sets both fields independe
   assert.equal(written.mergeMode, 'branch');
   assert.equal(written.mergeModeEffective, 'branch');
   assert.equal(written.questionMode, 'decide');
+});
+
+// --- the fix-loop limit in the run file -------------------------------------
+// Run-scoped like the two modes above and checked in the same place, with one difference in kind: it is a number, so the ways to misspell it are the ways
+// JavaScript is lenient about numbers, and each of those gets a row below.
+
+test('init with no --fix-loops flag writes 2, key set unchanged from the contract fixture', (t) => {
+  const { home, project } = orchFixture(t);
+  const fixture = JSON.parse(fs.readFileSync(FIXTURE_PATH, 'utf8'));
+
+  const out = run(project, home, 'init', '--project', project);
+
+  assert.equal(out.status, 0, out.stderr);
+  const written = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
+  assert.equal(written.fixLoopLimit, 2);
+  assert.deepEqual(new Set(Object.keys(written)), new Set(Object.keys(fixture)));
+});
+
+// Strict equality, so a limit recorded as the text '4' fails: the driver compares it with a counter that is a number.
+test('init --fix-loops records the number, both ends of the range included', (t) => {
+  for (const limit of [1, 4, 6]) {
+    const { home, project } = orchFixture(t);
+
+    const out = run(project, home, 'init', '--project', project, '--fix-loops', String(limit));
+
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).fixLoopLimit, limit);
+  }
+});
+
+// Everything `Number()` would wave through is here on purpose: `''` is 0 to it, `' 3 '` and `3.0` and `+3` are 3, `1e0` is 1 and `0x2` is 2. The flag is
+// written by the server as one digit, so any other spelling is a hand call that did not mean what it typed.
+test('init --fix-loops refuses anything but one digit from 1 to 6, and writes nothing at all', (t) => {
+  for (const bad of ['0', '7', '2.5', 'two', '', ' 3 ', '3.0', '1e0', '0x2', '+3', '-1']) {
+    const { home, project } = orchFixture(t);
+
+    const out = run(project, home, 'init', '--project', project, '--fix-loops', bad);
+
+    assertRefused(out, 1, /--fix-loops must be a whole number from 1 to 6 \(got /, `--fix-loops ${JSON.stringify(bad)}`);
+    assert.ok(out.stderr.includes(`(got ${bad})`), `the refusal of ${JSON.stringify(bad)} does not quote it: ${out.stderr}`);
+    assert.deepEqual(fs.readdirSync(home), [], `init wrote something under BM_ORCH_HOME for --fix-loops ${JSON.stringify(bad)}`);
+  }
+});
+
+test('init --fix-loops with no value exits 1, says so, and writes nothing', (t) => {
+  const { home, project } = orchFixture(t);
+
+  const out = run(project, home, 'init', '--project', project, '--fix-loops');
+
+  assertRefused(out, 1, /--fix-loops must be a whole number from 1 to 6 \(got no value\)/);
+  assert.deepEqual(fs.readdirSync(home), [], 'init must write nothing anywhere under BM_ORCH_HOME when --fix-loops has no value');
+});
+
+// The empty-home cases above cannot see a check that runs too late, because there is nothing there to lose. This one has a finished run to lose: `init`
+// archives it before writing the next.
+test('init --fix-loops 9 over a finished run leaves its run.json byte-identical and archives nothing', (t) => {
+  const { home, project } = orchFixture(t);
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  assert.equal(run(project, home, 'finish', '--status', 'done').status, 0);
+  const before = fs.readFileSync(runFile(home, project), 'utf8');
+
+  const out = run(project, home, 'init', '--project', project, '--fix-loops', '9');
+
+  assertRefused(out, 1, /--fix-loops must be a whole number from 1 to 6 \(got 9\)/);
+  assert.equal(fs.readFileSync(runFile(home, project), 'utf8'), before);
+  assert.equal(fs.existsSync(runsDir(home, project)), false, 'nothing is archived either');
+});
+
+test('init --merge-mode branch --question-mode decide --fix-loops 5 sets all three', (t) => {
+  const { home, project } = orchFixture(t);
+
+  const out = run(project, home, 'init', '--project', project, '--merge-mode', 'branch', '--question-mode', 'decide', '--fix-loops', '5');
+
+  assert.equal(out.status, 0, out.stderr);
+  const written = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
+  assert.equal(written.mergeMode, 'branch');
+  assert.equal(written.questionMode, 'decide');
+  assert.equal(written.fixLoopLimit, 5);
 });
 
 // --- the reviewer config, recorded once at init ----------------------------
@@ -1084,8 +1382,7 @@ test('init refuses a non-object --review-config', (t) => {
 
     const out = run(project, home, 'init', '--project', project, '--review-config', bad);
 
-    assert.equal(out.status, 1, `--review-config ${bad} was accepted`);
-    assert.match(out.stderr, /--review-config/, `the refusal of ${bad} does not name the flag`);
+    assertRefused(out, 1, /--review-config must be a JSON object/, `--review-config ${bad}`);
     assert.deepEqual(fs.readdirSync(home), [], `init wrote something under BM_ORCH_HOME for --review-config ${bad}`);
   }
 });
@@ -1161,8 +1458,7 @@ test('assume with no --json exits 1 and prints the usage', (t) => {
 
   const out = run(project, home, 'assume', 'bug-1');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /--json/);
+  assertRefused(out, 1, /^usage: orchestrate\.mjs assume <itemId> --json/m);
 });
 
 test('assume --json naming a file that does not exist exits 1 and names the path', (t) => {
@@ -1171,8 +1467,7 @@ test('assume --json naming a file that does not exist exits 1 and names the path
 
   const out = run(project, home, 'assume', 'bug-1', '--json', missing);
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /nope\.json/);
+  assertRefused(out, 1, /--json .*nope\.json: ENOENT/);
 });
 
 test('assume --json holding an object rather than an array exits 1 and says an array was expected', (t) => {
@@ -1180,8 +1475,7 @@ test('assume --json holding an object rather than an array exits 1 and says an a
 
   const out = run(project, home, 'assume', 'bug-1', '--json', assumptionsFile(t, {}));
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /array/);
+  assertRefused(out, 1, /--json must be a JSON array of \{question, answer\} objects/);
 });
 
 test('assume --json holding an entry with no answer key exits 1 and names the missing key', (t) => {
@@ -1189,8 +1483,23 @@ test('assume --json holding an entry with no answer key exits 1 and names the mi
 
   const out = run(project, home, 'assume', 'bug-1', '--json', assumptionsFile(t, [{ question: 'q' }]));
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /answer/);
+  assertRefused(out, 1, /--json entry is missing a string 'answer' key/);
+});
+
+// The other half of the pair, and an entry that is no pair at all: both are refused with nothing appended.
+test('assume --json holding an entry with no question key, or a non-object entry, exits 1 and writes nothing', (t) => {
+  const { home, project } = decideRun(t);
+  const before = fs.readFileSync(runFile(home, project));
+
+  for (const [payload, message] of [
+    [[{ answer: 'a' }], /missing a string 'question' key/],
+    [['text'], /entries must be \{question, answer\} objects/]
+  ]) {
+    const out = run(project, home, 'assume', 'bug-1', '--json', assumptionsFile(t, payload));
+
+    assertRefused(out, 1, message, JSON.stringify(payload));
+    assert.ok(before.equals(fs.readFileSync(runFile(home, project))), `${JSON.stringify(payload)}: run.json was modified`);
+  }
 });
 
 test("assume for an id that is not in this run's queue exits 1", (t) => {
@@ -1198,8 +1507,7 @@ test("assume for an id that is not in this run's queue exits 1", (t) => {
 
   const out = run(project, home, 'assume', 'nope-9', '--json', assumptionsFile(t, [{ question: 'q', answer: 'a' }]));
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /nope-9/);
+  assertRefused(out, 1, /unknown item id: nope-9/);
 });
 
 // THE case this whole command exists to be constrained by. A run told to
@@ -1217,8 +1525,7 @@ test('assume is refused under a park-mode run, naming the mode, leaving run.json
 
   const out = run(project, home, 'assume', 'bug-1', '--json', assumptionsFile(t, [{ question: 'q', answer: 'a' }]));
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /park/);
+  assertRefused(out, 1, /assume is refused: this run's questionMode is 'park'/);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
 });
 
@@ -1233,7 +1540,7 @@ test('assume is refused on a run started with no --question-mode flag at all', (
 
   const out = run(project, home, 'assume', 'bug-1', '--json', assumptionsFile(t, [{ question: 'q', answer: 'a' }]));
 
-  assert.equal(out.status, 1);
+  assertRefused(out, 1, /assume is refused: this run's questionMode is 'park'/);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
 });
 
@@ -1313,6 +1620,34 @@ test('merge-mode branch --note records a downgrade: mergeMode stays merge, merge
   assert.equal(after.mergeMode, 'merge');
   assert.equal(after.mergeModeEffective, 'branch');
   assert.equal(after.mergeModeNote, 'classifier denied the merge on bug-14');
+});
+
+// The downgrade happens once per run and cannot be redone, so one recorded without its reason would lose that reason for good.
+test('merge-mode branch without --note exits 1 naming the flag, and leaves run.json byte-unchanged', (t) => {
+  const { home, project } = orchFixture(t);
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  const before = fs.readFileSync(runFile(home, project));
+
+  const out = run(project, home, 'merge-mode', 'branch');
+
+  assertRefused(out, 1, /requires --note/);
+  assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
+});
+
+// The message is asserted, not only the exit code: the one-way guard further down refuses an unknown target too, but as a move that is not allowed, which would
+// send a caller with a typo looking at the run instead of at their own argument.
+test('merge-mode with an unknown or missing target exits 1 and lists the legal ones, leaving run.json byte-unchanged', (t) => {
+  const { home, project } = orchFixture(t);
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  const before = fs.readFileSync(runFile(home, project));
+
+  const unknown = run(project, home, 'merge-mode', 'brnach', '--note', 'x');
+  assertRefused(unknown, 1, /target must be one of merge, branch, pr \(got brnach\)/);
+
+  const missing = run(project, home, 'merge-mode');
+  assertRefused(missing, 1, /target must be one of merge, branch, pr \(got no value\)/);
+
+  assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
 });
 
 // Case 9 — the downgrade is one-way: a run already effective-branch must
@@ -1470,8 +1805,7 @@ test('attention --kind branched is refused as an unknown kind — ATTENTION_KIND
 
   const out = run(project, home, 'attention', 'task-60', '--kind', 'branched', '--detail', 'x');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /unknown kind/);
+  assertRefused(out, 1, /unknown kind: branched/);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
 });
 
@@ -1497,7 +1831,7 @@ test('finish with an unrecognized --status exits 1 and leaves run.json byte-unch
 
   const out = run(project, home, 'finish', '--status', 'bogus');
 
-  assert.equal(out.status, 1);
+  assertRefused(out, 1, /^usage: orchestrate\.mjs finish --status/m);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
 });
 
@@ -1509,6 +1843,54 @@ test('finish with no run exits 3', (t) => {
   assert.equal(out.status, 3);
 });
 
+// --- a refusal is told from a crash ---------------------------------------
+
+test('assertRefused fails on an uncaught exception that exits with the same code, and passes on a one-line refusal', () => {
+  const crash = { status: 1, stdout: '', stderr: 'TypeError: x\n    at f (file.mjs:1:1)' };
+  // The reason matches the crash on purpose, so what fails here is the stack trace and not the missing sentence.
+  assert.throws(() => assertRefused(crash, 1, /TypeError: x/), /uncaught exception/);
+
+  const refusal = { status: 1, stdout: '', stderr: 'unknown item id: ghost-1\n' };
+  assertRefused(refusal, 1, /unknown item id: ghost-1/);
+  assert.throws(() => assertRefused(refusal, 1, /usage: /), /for another reason/);
+  assert.throws(() => assertRefused({ ...refusal, status: 0 }, 1, /unknown item id: ghost-1/), /expected exit 1/);
+});
+
+// Every bare exit-1 status assertion in `text`, as the title of the test it sits in. Read a line at a time: no assertion in these suites splits its first two
+// arguments over two lines, and one that did would be reported by nobody, which is the limit of a text guard.
+function bareExitOnes(text) {
+  let title = '(outside any test)';
+  const found = [];
+  for (const line of text.split('\n')) {
+    title = /^\s*test\((['"`])(.*)\1,/.exec(line)?.[2] ?? title;
+    if (/\bstatus, 1\b/.test(line)) found.push(title);
+  }
+  return found;
+}
+
+test('every exit-1 assertion in the orchestrate suites goes through assertRefused, but for a closed list', () => {
+  // These expect 1 for a red verification, not a refusal: stderr is empty and the rows the test reads next are the evidence. A new entry needs its reason here.
+  const allowed = [
+    { why: 'a failing command in verify.json', at: 'verify runs backlog/verify.json commands in order, capturing pass/fail and tails; exit 1 on any failure' },
+    { why: 'an unspawnable command and a failing one, both red rows', at: 'verify distinguishes "could not run this command" from a command that ran and failed' },
+    { why: 'a command killed at its time limit, a red row', at: 'verify kills a command that outlives BM_VERIFY_TIMEOUT_MS and records it as a red "timed out" row, then runs the next command' }
+  ];
+  const dir = path.dirname(SCRIPT);
+  const suites = fs.readdirSync(dir).filter((f) => /^orchestrate.*\.test\.mjs$/.test(f));
+  assert.ok(suites.length >= 12, `only ${suites.length} suites found — the scan is no longer reaching them`);
+
+  const found = suites.flatMap((f) => bareExitOnes(fs.readFileSync(path.join(dir, f), 'utf8')));
+
+  assert.deepEqual(found.sort(), allowed.map((a) => a.at).sort(), 'an uncaught exception exits 1 too: use assertRefused with the sentence the tool prints');
+});
+
+test('bareExitOnes names the test a bare assertion sits in, with or without a message', () => {
+  const bare = 'status' + ', 1';
+  const text = ["test('one', (t) => {", `  assert.equal(out.${bare});`, '});', "test('two', () => {", `  assert.equal(run(a).${bare}, 'why');`, '});'].join('\n');
+  assert.deepEqual(bareExitOnes(text), ['one', 'two']);
+  assert.deepEqual(bareExitOnes("test('three', () => {\n  assertRefused(out, 1, /x/);\n  assert.equal(out.status" + ', 10);\n});'), []);
+});
+
 // --- misc CLI shape ----------------------------------------------------
 
 test('an unknown command exits 1', (t) => {
@@ -1516,20 +1898,36 @@ test('an unknown command exits 1', (t) => {
 
   const out = run(project, home, 'bogus-command');
 
-  assert.equal(out.status, 1);
+  assertRefused(out, 1, /^unknown command: bogus-command/m);
 });
 
 test("stage, heartbeat, attention, finish, and status all resolve the project from cwd via the nearest .git ancestor, not from init's --project argument alone", (t) => {
   const { home, project } = orchFixture(t);
   const nested = path.join(project, 'a', 'b');
   fs.mkdirSync(nested, { recursive: true });
+  seedReadyTask(project, 'task-1', 'a task');
   assert.equal(run(project, home, 'init', '--project', project).status, 0);
 
   // Run from a subdirectory of the same repo — resolveProjectRoot must walk
   // up to the same root `init` was given, or this would 404 the run.
-  const out = run(nested, home, 'heartbeat');
+  // `finish` last: it ends the run the four before it need.
+  for (const args of [
+    ['heartbeat'],
+    ['stage', 'task-1', 'preflight'],
+    ['attention', 'task-1', '--kind', 'parked', '--detail', 'merge conflict'],
+    ['status', '--json'],
+    ['finish', '--status', 'done']
+  ]) {
+    const out = run(nested, home, ...args);
+    assert.equal(out.status, 0, `${args[0]}: ${out.stderr}`);
+  }
 
-  assert.equal(out.status, 0, out.stderr);
+  // All of it landed in the run `init` wrote, and nothing was keyed by the subdirectory.
+  const written = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
+  assert.equal(written.queue[0].stage, 'preflight');
+  assert.equal(written.attention.length, 1);
+  assert.equal(written.status, 'done');
+  assert.deepEqual(fs.readdirSync(home), [encodeURIComponent(project)]);
 });
 
 // --- Task 4: `plan` — the queue builder + refusal gate ----------------------
@@ -1631,6 +2029,14 @@ test('gateBug refuses a deferral Fix, not only exactly "unknown"', () => {
   }
 });
 
+// A bare `## Fix` heading has nothing to work and `UNKNOWN` does not match blank text; a missing heading has nothing either. Each is refused by name.
+test('gateBug refuses an empty ## Fix, mid-body or last, and a missing ## Fix heading', () => {
+  for (const body of ['## Cause\n\nc\n\n## Fix\n\n\n## X\n', '## Cause\n\nc\n\n## Fix\n\n  \n']) {
+    assert.deepEqual(gateBug(body).reasons, ['## Fix has no content under it — it is still empty'], JSON.stringify(body));
+  }
+  assert.deepEqual(gateBug('## Cause\n\nc\n').reasons, ['## Fix heading is missing']);
+});
+
 // #639: the board (`sectionText`, server/src/items/parse.util.ts) and the tick (tick-lib.mjs) match a section's start heading case-insensitively, so a
 // `## fix` or `## plan` body reads as groomed there. The gate must find the same heading, or it refuses as "heading is missing" an item every other reader
 // calls ready, and the run never drains it. The FIX case pins that a lowercase heading is still gated, not skipped.
@@ -1641,6 +2047,13 @@ test('gateBug and gateTask find a ## Fix / ## Plan heading whatever its case (#6
   assert.match(placeholder[0], /## Fix is still a placeholder/);
   assert.deepEqual(gateTask('## Goal\n\ng\n\n## plan\n\nstep one\n').reasons, []);
   assert.deepEqual(gateTask('## Goal\n\ng\n\n## Plan\n\nstep one\n').reasons, []);
+});
+
+// The task half of the same refusal: a `## Plan` left at the capture placeholder has a heading and has content, so only this clause stops it reading as ready.
+test('gateTask refuses a Plan that is still the "unknown" placeholder', () => {
+  const { reasons } = gateTask('## Goal\n\ng\n\n## Plan\n\nunknown\n\n## Done when\n');
+  assert.equal(reasons.length, 1);
+  assert.match(reasons[0], /## Plan is still the "unknown" placeholder/);
 });
 
 test('the gate\'s UNKNOWN is a copy of server/src/items/parse.util.ts\'s', () => {
@@ -1661,6 +2074,22 @@ test('plan: a task with TBD in its Plan is needs-answers, with non-empty questio
   assert.equal(items.length, 1, 'a needs-answers item must still be listed, not dropped');
   assert.equal(items[0].gate, 'needs-answers');
   assert.ok(items[0].questions.length > 0);
+});
+
+// The TBD check reads the whole body: an undecided test case is as open a question as an undecided step, though the Plan itself is complete.
+test('plan: a TBD outside ## Plan, in ## Test cases, still makes the task needs-answers', (t) => {
+  const { home, project } = planFixture(t);
+  fs.writeFileSync(
+    path.join(project, 'backlog', 'tasks', 'open', 'task-30-fixture.md'),
+    '---\nid: task-30\ntitle: Undecided test case\ncreated: 2026-08-01\n---\n\n## Plan\n\nstep one\n\n## Test cases\n\nTBD\n'
+  );
+
+  const out = plan(project, home, '--ids', 'task-30', '--json');
+
+  assert.equal(out.status, 0, out.stderr);
+  const [item] = JSON.parse(out.stdout);
+  assert.equal(item.gate, 'needs-answers');
+  assert.deepEqual(item.questions, ['There is a TBD in this item — what still needs deciding before it can run?']);
 });
 
 // Case 6: the default order (no --ids) is bugs oldest-first then tasks
@@ -1686,14 +2115,65 @@ test('plan --ids restricts and re-orders to exactly the given sequence', (t) => 
   assert.deepEqual(ids, ['task-1', 'bug-2']);
 });
 
+// Queued twice, the second row could never leave `pending`, and it would take a `--max` slot.
+test('init --ids with a repeated id queues it once, in first-seen order', (t) => {
+  const { home, project } = planGitFixture(t);
+
+  const out = run(project, home, 'init', '--project', project, '--ids', 'task-1,bug-2,task-1');
+
+  assert.equal(out.status, 0, out.stderr);
+  const written = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
+  assert.deepEqual(
+    written.queue.map((q) => q.id),
+    ['task-1', 'bug-2']
+  );
+});
+
+test('plan --ids with a repeated id lists it once, and the repeat takes no --max slot', (t) => {
+  const { home, project } = planFixture(t);
+
+  const out = plan(project, home, '--ids', 'task-1,task-1,bug-7', '--max', '2', '--json');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(
+    JSON.parse(out.stdout).map((i) => [i.id, i.gate, i.beyondMax]),
+    [
+      ['task-1', 'ready', false],
+      ['bug-7', 'ready', false]
+    ]
+  );
+});
+
 test('plan --ids naming an unknown id exits 1 and names it', (t) => {
   const { home, project } = planFixture(t);
 
   const out = plan(project, home, '--ids', 'task-1,ghost-9', '--json');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /ghost-9/);
+  assertRefused(out, 1, /unknown item id: ghost-9/);
 });
+
+// `plan` previews what `init` would queue, so an empty selection has to read as empty here as well, not as the whole backlog.
+test('plan --ids with an empty value previews an empty queue, not the whole one', (t) => {
+  const { home, project } = planFixture(t);
+
+  const out = plan(project, home, '--ids', '', '--json');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(JSON.parse(out.stdout), []);
+});
+
+// `plan` validates --max on its own, separately from `init`, so `init`'s refusals say nothing about this one.
+for (const max of ['-1', '1.5', 'abc']) {
+  test(`plan --max ${max} exits 1, names the value and prints no queue`, (t) => {
+    const { home, project } = planFixture(t);
+
+    const out = plan(project, home, '--max', max, '--json');
+
+    assertRefused(out, 1, /--max must be a non-negative integer: /);
+    assert.ok(out.stderr.includes(`--max must be a non-negative integer: ${max}`), out.stderr);
+    assert.equal(out.stdout, '');
+  });
+}
 
 // Case 7: --max 2 marks everything after the 2nd READY item as beyondMax —
 // bug-2 is ungroomed and sits before either ready item, so it stays false;
@@ -1772,6 +2252,104 @@ test('plan: a ## Done when command not found in verify.json or package.json is a
   assert.equal(item.reasons.length, 0, 'an unresolved Done-when command is a question, never a gate failure');
   assert.ok(item.questions.some((q) => q.includes('this-script-does-not-exist')));
 });
+
+// A groom writes a `## Points` line after `## Verify`. The runner must not see it: the gate, the commands `verify` runs and the hash a stale-plan mark is
+// filed under are all what they were before the heading existed. `verify` is run for real, because the reader of `## Done when` is not exported.
+test('a ## Points section after ## Verify changes neither the gate, nor the verify commands, nor the plan hash', (t) => {
+  const body = '## Goal\n\ng\n\n## Plan\n\n1. Do it.\n\n## Done when\n\n```bash\nnpm run noop\n```\n\n## Verify\n\n- `node -v` exits 0\n';
+  const read = (text) => {
+    const { home, project } = orchFixture(t);
+    const rel = path.join('backlog', 'tasks', 'open', 'task-1-scored.md');
+    fs.mkdirSync(path.dirname(path.join(project, rel)), { recursive: true });
+    fs.writeFileSync(path.join(project, 'package.json'), JSON.stringify({ name: 'fixture', scripts: { noop: 'node -v' } }));
+    fs.writeFileSync(path.join(project, rel), `---\nid: task-1\ntitle: Scored\ncreated: 2026-08-01\n---\n\n${text}`);
+
+    const planned = plan(project, home, '--json');
+    assert.equal(planned.status, 0, planned.stderr);
+    const [{ gate, reasons, questions }] = JSON.parse(planned.stdout);
+
+    assert.equal(run(project, home, 'init', '--project', project).status, 0);
+    const verified = run(project, home, 'verify', 'task-1', '--cwd', project, '--json');
+    assert.equal(verified.status, 0, verified.stderr);
+    return { gate, reasons, questions, commands: JSON.parse(verified.stdout).map((row) => row.cmd), hash: planHash(planSection(text, 'tasks')) };
+  };
+
+  const without = read(body);
+  assert.equal(without.gate, 'ready');
+  assert.deepEqual(without.commands, ['npm run noop']);
+  assert.deepEqual(read(`${body}\n## Points\n\nLike task-3: one area, nothing unknown.\n`), without);
+});
+
+
+// #928: the other half of the allowlist — a bare `pnpm|npm|yarn [run] <script>` naming a script of the project's own package.json. The half decides which
+// commands an unattended `verify` may spawn with a shell (bug-253), so what matters most is the refusals: a rule loosened to "starts with a known script" would
+// pass every accepting row below and let `pnpm run test && <anything>` through. `orchestrate-claim.test.mjs` holds `verify`'s own table over the same rule.
+
+// One task per command, each fenced alone under `## Done when`, in one project whose package.json is `pkgText` (`null`: none at all). Answers the gated items
+// in the commands' order.
+function gateDoneWhenCommands(t, pkgText, commands) {
+  const { home, project } = orchFixture(t);
+  if (pkgText !== null) fs.writeFileSync(path.join(project, 'package.json'), pkgText);
+  const dir = path.join(project, 'backlog', 'tasks', 'open');
+  fs.mkdirSync(dir, { recursive: true });
+  commands.forEach((cmd, i) => {
+    fs.writeFileSync(
+      path.join(dir, `task-${i + 1}-dw.md`),
+      `---\nid: task-${i + 1}\ntitle: Row ${i + 1}\ncreated: 2026-08-01\n---\n\n## Plan\n\nReal, groomed plan content.\n\n## Done when\n\n\`\`\`bash\n${cmd}\n\`\`\`\n`
+    );
+  });
+
+  const out = plan(project, home, '--json');
+
+  assert.equal(out.status, 0, out.stderr);
+  const byId = new Map(JSON.parse(out.stdout).map((item) => [item.id, item]));
+  return commands.map((_, i) => byId.get(`task-${i + 1}`));
+}
+
+function assertAsksAbout(item, cmd) {
+  assert.equal(item.gate, 'needs-answers', `\`${cmd}\` passed the allowlist`);
+  assert.equal(item.questions.length, 1, cmd);
+  assert.ok(item.questions[0].includes(`\`${cmd}\``), item.questions[0]);
+}
+
+const GATE_PACKAGE_JSON = JSON.stringify({ scripts: { test: 'node a.js', 'build:web': 'node b.js', typecheck: 'node c.js' } });
+
+const GATE_SCRIPT_ROWS = [
+  { cmd: 'pnpm run test', known: true },
+  { cmd: 'pnpm test', known: true },
+  { cmd: 'npm run build:web', known: true },
+  { cmd: 'yarn typecheck', known: true },
+  { cmd: '$ pnpm run test', known: true },
+  { cmd: 'pnpm run missing', known: false },
+  { cmd: 'pnpm run test -- --watch', known: false },
+  { cmd: 'pnpm run test && rm -rf x', known: false },
+  { cmd: 'pnpm run test; id', known: false },
+  { cmd: 'pnpm exec jest', known: false },
+  { cmd: 'npx test', known: false },
+  { cmd: 'pnpm  run  test extra', known: false },
+  // Names every plain object answers for through its prototype. No such script is declared, so none may count as one.
+  { cmd: 'pnpm run constructor', known: false },
+  { cmd: 'pnpm run toString', known: false }
+];
+
+test('plan: a ## Done when command passes only as a bare package-manager call of a script package.json declares', (t) => {
+  const items = gateDoneWhenCommands(t, GATE_PACKAGE_JSON, GATE_SCRIPT_ROWS.map((row) => row.cmd));
+
+  GATE_SCRIPT_ROWS.forEach(({ cmd, known }, i) => {
+    if (known) assert.deepEqual([items[i].gate, items[i].questions], ['ready', []], cmd);
+    else assertAsksAbout(items[i], cmd);
+  });
+});
+
+for (const [name, pkgText] of [
+  ['no package.json at all', null],
+  ['a package.json that does not parse', '{ "scripts": { "test": ']
+]) {
+  test(`plan: with ${name}, a script command under ## Done when is a question, not a crash`, (t) => {
+    const [item] = gateDoneWhenCommands(t, pkgText, ['pnpm run test']);
+    assertAsksAbout(item, 'pnpm run test');
+  });
+}
 
 // --- init wires the same gate in ---------------------------------------
 // Not one of the eight `plan` cases either, but the brief's whole point is
@@ -1970,6 +2548,24 @@ test('plan against a store that is not a git work tree falls back to the working
   assert.equal(item.gate, 'ready');
   assert.deepEqual(item.reasons, []);
   assert.ok(!/commit/i.test(out.stdout + out.stderr), `fallback should say nothing about commits: ${out.stdout}${out.stderr}`);
+});
+
+// A project directory inside some other repository is not that repository's top: `git show <base>:backlog/…` would resolve against the outer root, find
+// nothing and report every groomed item as uncommitted. It takes the working-copy fallback instead.
+test('plan on a project nested inside another git repository gates the working copy and mentions no commit', (t) => {
+  const { home, project } = planFixture(t);
+  const outer = path.dirname(project);
+  assert.equal(git(outer, 'init', '-q', '-b', 'main').status, 0);
+  fs.writeFileSync(path.join(outer, 'README.md'), 'outer repository\n');
+  assert.equal(git(outer, 'add', 'README.md').status, 0);
+  assert.equal(git(outer, '-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '-q', '-m', 'outer').status, 0);
+
+  const out = plan(project, home, '--ids', 'task-1', '--json');
+
+  assert.equal(out.status, 0, out.stderr);
+  const [item] = JSON.parse(out.stdout);
+  assert.equal(item.gate, 'ready');
+  assert.deepEqual(item.reasons, []);
 });
 
 // --- task-13: a runner-fix item is hoisted to the front of the queue -------
@@ -2288,6 +2884,34 @@ test('isZombieStatState treats a leading Z (zombie/defunct) as dead, everything 
   assert.equal(isZombieStatState(''), false);
 });
 
+// The classifier above proves the string check; this proves `pidAlive` ASKS it. The pid is a live child, and the `ps` first on PATH decides what state it is
+// reported in — a real zombie cannot be made deterministically, and `watch` sees exactly the same two answers either way.
+test('watch treats a pid that ps reports as a zombie as gone, and one it reports as sleeping as alive', (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-9', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { stdio: 'ignore' });
+  t.after(() => child.kill());
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-ps-'));
+  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+
+  const watch = (state, budgetMs) => {
+    fs.writeFileSync(path.join(bin, 'ps'), `#!/bin/sh\necho '${state}'\n`, { mode: 0o755 });
+    return spawnSync(
+      process.execPath,
+      [SCRIPT, 'watch', 'task-9', '--pid', String(child.pid), '--jsonl', STREAM_INIT, '--interval-ms', '20', '--budget-ms', String(budgetMs)],
+      { cwd: project, encoding: 'utf8', env: { ...process.env, BM_ORCH_HOME: home, BM_ORCH_CONTROL_HOME: `${home}-control`, CLAUDE_CODE_SESSION_ID: TEST_SESSION_ID, PATH: `${bin}${path.delimiter}${process.env.PATH}` } }
+    );
+  };
+
+  // Exit 0 is "the child is gone"; exit 3 is "the budget ran out with it still there". The zombie's budget is generous so a slow machine cannot turn one into
+  // the other: a `watch` that asks returns on its first tick.
+  const zombie = watch('Z+', 5000);
+  assert.equal(zombie.status, 0, zombie.stderr);
+  const sleeping = watch('S+', 100);
+  assert.equal(sleeping.status, 3, sleeping.stderr);
+});
+
 // #705: the gate reads an item's `## Plan`, `## Fix` and `## Done when` through drift-lib's `extractSection`, the one the plan hash already used. A private
 // copy here is what let the two readers disagree about a heading's case (#639) — one fix reached the hash and missed the gate — so this pins the source:
 // no local definition, and the name imported from the beside-copy. Behaviour cannot catch a copy re-added identically; it would be green until it drifted.
@@ -2335,4 +2959,30 @@ test('every git worktree add in orchestrate.mjs goes through worktreeAddArgs (#7
   const bare = calls.filter((c) => /'worktree',\s*'add'/.test(c) || /\.\.\.addArgs\b/.test(c));
   assert.deepEqual(bare, [], 'a git worktree add is spawned without worktreeAddArgs — route it through the helper so the timeout applies');
   assert.ok((src.match(/worktreeAddArgs\(/g) ?? []).length >= 3, 'worktreeAddArgs must be defined and used at both worktree-add sites');
+});
+
+// --- a linked worktree of a bare main repo ----------------------------------
+
+// The refusal normally names the main checkout to re-run from. A bare main repo has none: its shared git dir is the repository itself, and that directory's
+// parent is just wherever it was put. Naming the parent would send the operator somewhere that holds no checkout, so the message has to say it cannot tell.
+test('a linked worktree of a bare repo is refused without naming a project root it cannot know', (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-1', 'Some task');
+  commitEverything(project, 'seed');
+  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-bare-')));
+  t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+  const bare = path.join(scratch, 'main.git');
+  const worktree = path.join(scratch, 'tree');
+  const cloned = git(project, 'clone', '-q', '--bare', project, bare);
+  assert.equal(cloned.status, 0, cloned.stderr);
+  const added = git(bare, 'worktree', 'add', '-q', worktree, '-b', 'backlog/task-1', 'main');
+  assert.equal(added.status, 0, added.stderr);
+
+  // Both ways in: the cwd walk every other verb uses, and `init`'s own --project.
+  for (const out of [run(worktree, home, 'heartbeat'), run(project, home, 'init', '--project', worktree)]) {
+    assertRefused(out, 1, /main working tree could not be determined/);
+    assert.ok(out.stderr.includes(`${worktree} is a linked git worktree`), out.stderr);
+    assert.doesNotMatch(out.stderr, /its project root is/);
+  }
+  assert.deepEqual(fs.readdirSync(home), [], 'nothing may be written under BM_ORCH_HOME');
 });

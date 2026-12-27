@@ -380,6 +380,16 @@ export interface BacklogItem {
    */
   tickOutcome?: { outcome: TickOutcomeKind; kind: 'execute' | 'groom'; hash?: string; at: string; host: string };
   /**
+   * The item's story points: how big its plan is next to the finished items of the same project. A tracker item reads it off its `points:<n>` label
+   * (`map-issue.ts`), a files item off its `points:` frontmatter line (`scan.util.ts`), and both show a score wherever they find one, whatever the section.
+   *
+   * **A number or no key at all**, by `planReview`'s rule and each reader's own spread: absent is "not scored", drawn as `—` on the Orchestrate sheet and as
+   * nothing on a card, and never read as `0`, because an item nobody has scored is not a small one. No dispatch or orchestrator gate reads it. Three limits a
+   * person sets do: the Board's `Max points` filter, the Orchestrate sheet's points filter, and a tick's `maxPoints` (`TickConfig`), which leaves an item above
+   * it, or one nobody has scored, unexecuted.
+   */
+  points?: Points;
+  /**
    * Who holds this TRACKER item's claim right now (#225) — the lowest-id unreleased claim (`heldClaim`, #348), which is the same claim `started` and `phase`
    * are read from. Absent for a files item, an unclaimed issue and a released claim, by the spread `runnerFix` uses, so `'holder' in item` means what it says.
    *
@@ -389,6 +399,20 @@ export interface BacklogItem {
    * run's id, and a run-held claim offers no control at all.
    */
   holder?: ItemHolder;
+}
+
+/**
+ * Every value a score can have, ascending: the Fibonacci-like scale Jira story points use, whose gaps widen because a big item is guessed at more roughly than
+ * a small one. The one home of the list for the server and the client; the skill tools hold a hand copy (a skill's `tools/` may import nothing from here),
+ * pinned by `test/guards/item-reader-twin.test.ts`, and the tick's own by `test/guards/tick-breaker-twin.test.ts`.
+ */
+export const POINTS = [1, 2, 3, 5, 8, 13] as const;
+
+export type Points = (typeof POINTS)[number];
+
+/** Numbers only: `'5'` off a request body is a mistake worth hearing about, not a five. */
+export function isPoints(value: unknown): value is Points {
+  return (POINTS as readonly unknown[]).includes(value);
 }
 
 /** `BacklogItem.holder`'s shape. */
@@ -552,8 +576,19 @@ export interface SweepRefusal {
   retryAt?: string;
 }
 
+/** `POST /api/github/sweep`'s body: `repo` names the one repository to sweep, absent sweeps every connected one. The other three sweep routes take no fields. */
+export interface GithubSweepRequest {
+  repo?: string;
+}
+
+/** `POST /api/trackers/sync`'s body: one repo's sync interval on this machine (#17). */
+export interface TrackerSyncRequest {
+  repo: string;
+  interval: SyncInterval;
+}
+
 /**
- * `GET /api/trackers` — everything the Shared Settings page's Sources card and
+ * `GET /api/trackers` — everything the Sources card on Settings › General and
  * GitHub › Settings' Sync card draw (task-45, spec §5.6), and deliberately nothing else. There is no
  * connections file — a project is connected by committing `backlog/source.json`,
  * which is `backlog.mjs connect`'s job and nobody else's. The card's one write,
@@ -925,6 +960,16 @@ export interface GitlabPayload {
   mrs: GitlabMr[];
 }
 
+/** `POST /api/gitlab/sync`'s body: this machine's GitLab sweep interval (#527). */
+export interface GitlabSyncRequest {
+  interval: SyncInterval;
+}
+
+/** `POST /api/prs/refresh`'s body: `repo` forces that one repository's read, absent forces every repo the list reads. */
+export interface PrRefreshRequest {
+  repo?: string;
+}
+
 /** `POST /api/prs/merge`. `headSha` is the head the page read (40 lowercase hex); GitHub refuses the merge with a 409 if the head has moved since. */
 export interface PrMergeRequest {
   repo: string;
@@ -1148,6 +1193,16 @@ export interface JiraBuiltinModelsWrite extends JiraModelEffort {
   builtin: JiraBuiltinModelKey;
 }
 
+/**
+ * `POST /api/jira/builtin-models`'s body, a type of its own beside the validated answer above, as `JiraRepoDefaultsWrite` is beside its result: the Skills
+ * card always sends both halves of the pair, `null` for "Settings default", which the answer spells as an absent key.
+ */
+export interface JiraBuiltinModelsRequest {
+  builtin: JiraBuiltinModelKey;
+  model: string | null;
+  effort: string | null;
+}
+
 /** `POST /api/jira/issue/assign`'s body. The account is always the server's own `me` — a body carrying another is ignored. */
 export interface JiraIssueAssignRequest {
   key: string;
@@ -1202,7 +1257,10 @@ export function isJiraBuiltin(raw: unknown): raw is JiraBuiltin {
   return typeof raw === 'string' && (JIRA_BUILTINS as readonly string[]).includes(raw);
 }
 
-/** The built-ins' menu words (spec §7), one home so the menu, the launch sheet's Action select and a test read the same strings. */
+/**
+ * The built-ins' full names (spec §7): the Run menu's rows, the Skills card's, and a link's label on Sessions and the List. The launch sheet's tiles are the
+ * one surface with shorter words of its own, `JIRA_BUILTIN_TILE_LABELS`.
+ */
 export const JIRA_BUILTIN_LABELS: Record<JiraBuiltin, string> = {
   execute: 'Work it end to end',
   context: 'Open with the ticket loaded',
@@ -1210,6 +1268,15 @@ export const JIRA_BUILTIN_LABELS: Record<JiraBuiltin, string> = {
   review: 'Review the MR',
   // Like `review`, a link label and never a menu row: a reply draft starts from the mention on Jira › Mentions, not from Run ▾.
   reply: 'Draft a reply'
+};
+
+/**
+ * The launch sheet's tile titles for the two built-ins it offers (DESIGN.md §8.9.5): shorter than the menu's names, because a tile draws a glyph over the title
+ * and says the rest on its own line under it. `review` and `reply` have none — a review sheet's one tile is named by its half, and a reply never opens it.
+ */
+export const JIRA_BUILTIN_TILE_LABELS: Record<Extract<JiraBuiltin, 'execute' | 'context'>, string> = {
+  execute: 'End to end',
+  context: 'Ticket loaded'
 };
 
 /** Which half of the review a `review` Run does: ask CodeRabbit to review, or fix what it found (spec 6). The server derives it and 409s a mismatch.
@@ -1442,9 +1509,14 @@ export interface JiraLink {
  * throws is logged and costs nothing else by contract, so without this the store can run memory-only for its whole life and a restart drops every link and
  * unlink with nobody told: 2026-11-04, a path in the compose stack's read-only mount. Optional in the type only so older fixtures stay valid; the route always
  * sends it, and the client reads an absent one as `null`.
+ *
+ * `folders` is every folder a live link's session counts for, once for the link's `repo` and once for its row's `projectPath` (`[]` with no row or no path):
+ * the folder and those above it in the same repository, and the main checkout a linked worktree was cut from. The server lists them (`sessionFolders`)
+ * because that takes reading `.git` on disk, and the review gate compares them with the MR's candidate repos. `null` for an ended link; absent only from a
+ * server older than the field.
  */
 export interface JiraSessionsPayload {
-  links: (JiraLink & { state: JiraSessionState; row: DashboardRow | null; stateSince: string })[];
+  links: (JiraLink & { state: JiraSessionState; row: DashboardRow | null; stateSince: string; folders?: { repo: string[]; row: string[] } | null })[];
   reachable: boolean;
   rowsAt: string | null;
   saveError?: JiraSaveError | null;
@@ -1527,7 +1599,10 @@ export interface JiraStatusPayload {
   /** `sweep` is every call the last tick made, however many boards it swept; `last429At` is an ISO instant or `null`. */
   calls: { sweep: number; last429At: string | null };
   live: Record<string, JiraLiveSession>;
-  /** The poller's `armed` getter: a tick is scheduled. The Connection row's `every 15 s` / `idle` has no other source. Always `false` while unconfigured. */
+  /**
+   * True while a tick is scheduled or a sweep is running. Not the poller's `armed` getter, which is false for the length of a sweep. The Connection row's
+   * `every 15 s` / `idle` has no other source. Always `false` while unconfigured.
+   */
   armed: boolean;
   /**
    * `os.homedir()`, read per call, `null` while unconfigured. The Repositories card shows a path under `$HOME` as `~` and the browser has no other way to
@@ -1892,6 +1967,31 @@ export interface AgentPlan {
  */
 export type LaunchSurface = 'dashboard' | 'desktop';
 
+/** Body of `POST /api/agents/plan`: the absolute path of the item the launch sheet was opened for, in a body so it stays out of logs and history. */
+export interface AgentPlanRequest {
+  itemPath: string;
+}
+
+/**
+ * Body of `POST /api/agents/pause`: the project whose run stops at its next item boundary. `cancel: true` withdraws the request, and only a literal `true`
+ * does — anything else is read as a pause.
+ */
+export interface RunPauseRequest {
+  project: string;
+  cancel?: boolean;
+}
+
+/** Body of `POST /api/agents/stop`. `cancel` is here only to be refused: a stop cannot be withdrawn, so `cancel: true` is a 409 (bug-53) and the board never sends it. */
+export interface RunStopRequest {
+  project: string;
+  cancel?: boolean;
+}
+
+/** Body of `POST /api/agents/resume`: the project whose crashed or paused run to resume. */
+export interface RunResumeRequest {
+  project: string;
+}
+
 /** Body of `POST /api/agents/dispatch`. */
 export interface AgentDispatchRequest {
   itemPath: string;
@@ -1969,10 +2069,10 @@ export type ItemDispatchResult = AgentDispatchResult | { surface: 'desktop' };
  * prompt (the server composes the prompt itself; see `AgentsService.ORCHESTRATE_PROMPT`).
  *
  * This is the NARROW shape. The server's `AgentOrchestrateRequest` (`server/src/agents/agents.service.ts`) is derived from it with `permissionMode`,
- * `mergeMode` and `questionMode` widened to `string` and `ids` to `unknown`, because it reads a body it cannot trust and its `resolve*` methods are the one
- * place each of those becomes the union; a caller composing the request on the client already has the real unions in scope, so there is no reason to widen
- * them just to send them over the wire. Every other field is this declaration's own on both sides, and a compile-time assertion beside the server type fails
- * the typecheck when the two key sets disagree in either direction.
+ * `mergeMode` and `questionMode` widened to `string` and `fixLoopLimit`, `ids` and `review` to `unknown`, because it reads a body it cannot trust and its
+ * `resolve*` methods are the one place each of those becomes the real type; a caller composing the request on the client already has the real types in scope,
+ * so there is no reason to widen them just to send them over the wire. Every other field is this declaration's own on both sides, and a compile-time assertion
+ * beside the server type fails the typecheck when the two key sets disagree in either direction.
  */
 export interface StartOrchestrateRequest {
   /** The registered project's absolute path — `RegistryProject.path`, the same string `OrchestratorRun.project` carries. Never a dashboard dirName: that key
@@ -1992,6 +2092,11 @@ export interface StartOrchestrateRequest {
    * read out of the archive months later, where "the runner was told to park" and "nobody said" are different claims.
    */
   questionMode?: QuestionMode;
+  /**
+   * How many fix loops each item gets, `FIX_LOOP_LIMIT_MIN` to `FIX_LOOP_LIMIT_MAX`. Sent on every launch for `questionMode`'s reason: absent resolves to
+   * `FIX_LOOP_LIMIT_DEFAULT`, the figure an untouched sheet shows, but the value is written into `run.json`, where "told 2" and "nobody said" differ.
+   */
+  fixLoopLimit?: number;
   /**
    * The branch this run gates at, cuts worktrees from and merges into. Absent means `main`.
    *
@@ -2031,9 +2136,12 @@ export interface StartOrchestrateRequest {
  */
 export interface MergeCheckResult {
   covered: boolean;
-  /** Absolute path of the settings file whose `permissions.allow` entry covers the merge, or `null` when nothing does. Display-only data for the sheet's
-   *  setup hint — the client only ever reads it, never writes it (the design's own non-goal: the sheet must never offer to write the file for the user). */
+  /** Absolute path of the settings file whose `permissions.allow` list covers the merge by itself, or `null` when none does — which includes `covered: true`
+   *  from rules split across files, so read `covered` for the answer and never `source !== null`. Display-only data for the sheet's setup hint —
+   *  the client only ever reads it, never writes it (the design's own non-goal: the sheet must never offer to write the file for the user). */
   source: string | null;
+  /** The `mergeAllowRules` entries whose commands no settings file allows yet — what the setup hint lists. Empty exactly when `covered` is true. */
+  missing: string[];
 }
 
 /**
@@ -2093,6 +2201,17 @@ export interface JiraDispatchRequest {
    * `JIRA_PROMPT_MAX`). The link, worktree choice and every write still follow the other fields.
    */
   prompt?: string;
+}
+
+/** Body of `POST /api/agents/jira-stop`, `/jira-link` and `/jira-unlink`: one session of one ticket, because a ticket can hold several live ones. */
+export interface JiraSessionRequest {
+  key: string;
+  sessionId: string;
+}
+
+/** Body of `POST /api/agents/jira-open-desktop`. No key: the hand-over is about the session, not a ticket. */
+export interface JiraOpenDesktopRequest {
+  sessionId: string;
 }
 
 /**
@@ -2329,6 +2448,18 @@ export type QuestionMode = 'decide' | 'park';
  * caller restates the union by hand.
  */
 export const QUESTION_MODES: readonly QuestionMode[] = ['decide', 'park'];
+
+/**
+ * How many fix loops one orchestrated item gets before the run hands it to a person: a whole number from MIN to MAX, DEFAULT when nobody said. Review findings
+ * and failing checks spend the same count (`RunQueueItem.fixLoops`), so this is one limit per item and not one per kind.
+ *
+ * Three constants and not a list like `QUESTION_MODES` above, because this is a scale: the launch route and the tool ask whether a number is on it, and the
+ * settings row steps along it. Each stays an `export const` on one line — `orchestrate.mjs` imports nothing from here and keeps a hand copy, and the test that
+ * holds the two together reads these lines.
+ */
+export const FIX_LOOP_LIMIT_MIN = 1;
+export const FIX_LOOP_LIMIT_MAX = 6;
+export const FIX_LOOP_LIMIT_DEFAULT = 2;
 
 /**
  * The orchestrator's one-way pipeline for a single queue item, pending
@@ -2582,6 +2713,13 @@ export interface RunQueueItem {
   /** The backlog item's own id — the same id `backlog.mjs` uses. */
   id: string;
   title: string;
+  /**
+   * The item's story points when the run started, `null` for one nobody had scored. A snapshot, never re-read: the retro compares scores with what the items
+   * cost, and a score corrected after the work would make that comparison agree with itself. It gates and orders nothing.
+   *
+   * Optional for the reason `usage` below is: `init` always writes it, and every run file older than the field has no such key.
+   */
+  points?: Points | null;
   stage: RunStage;
   /**
    * The headless `claude -p` session working this item, or `null` before
@@ -2938,6 +3076,14 @@ export interface OrchestratorRun {
    */
   questionMode: QuestionMode;
   /**
+   * How many fix loops an item of this run gets — `init --fix-loops`' value, or `FIX_LOOP_LIMIT_DEFAULT` when the flag was omitted. Written once by `init`; a
+   * resume keeps it. An item's own `fixLoops` is the count held against it, and may end up higher: a person at the keyboard can say "keep fixing".
+   *
+   * **Absent means a run on another machine**, and there it means unknown, never 2: a claim comment publishes an item's count and no limit. A LOCAL run always
+   * has it, because `sanitizeMergeFields` reads a file without a usable one as the default — what every run before this field really had.
+   */
+  fixLoopLimit?: number;
+  /**
    * Which session is driving this run (bug-19) — its `CLAUDE_CODE_SESSION_ID`
    * and when it took the run over — or `null` for a run nobody has claimed.
    *
@@ -3131,6 +3277,12 @@ export type RemoteRun = OrchestratorRun & {
    * was taken. Read by the orchestrate route, which refuses a second launch to the machine already draining the repo (`a run of <repo> is live on <label>`).
    */
   host: string | null;
+  /**
+   * The run's whole queue length, off the newest claim that publishes one (`ClaimRun.queueTotal`), and never less than `queue.length`. `queue` holds only the
+   * items the run has CLAIMED, so a count must be read over this. `null` when no claim publishes it — an older driver — which a reader must say rather than
+   * print the claimed count as the total.
+   */
+  queueTotal: number | null;
 };
 
 /**
@@ -3172,9 +3324,11 @@ export interface DashboardEntry {
 /**
  * What an entry POST may send: `bmUrl` and `host` may be left out, and the server stores their defaults (`validateEntry`); what it reads back is a
  * `DashboardEntry`. `accountId: null` clears a local entry's pick (POST /home's rule for the same fact); absent keeps it. The off switch is not here: a save
- * keeps the stored one, so an edit never switches a dashboard back on.
+ * keeps the stored one, so an edit never switches a dashboard back on. Every field but `accountId` is `DashboardEntry`'s own, because that is the type
+ * `validateEntry` reads the body through: a field declared again here could be renamed here alone, and the server would store its default instead (#935).
  */
-export type DashboardEntryInput = Omit<DashboardEntry, 'bmUrl' | 'host' | 'accountId' | 'enabled'> & { bmUrl?: string; host?: string; accountId?: string | null };
+export type DashboardEntryInput = Omit<DashboardEntry, 'bmUrl' | 'host' | 'accountId' | 'enabled'> &
+  Partial<Pick<DashboardEntry, 'bmUrl' | 'host'>> & { accountId?: string | null };
 
 /** This machine's own presentation: everything optional, and home's URL and token stay `BM_AGENTS_URL` / `BM_AGENTS_TOKEN`, never in the file. */
 export interface HomeEntry {
@@ -3185,6 +3339,32 @@ export interface HomeEntry {
   models?: string[];
   efforts?: string[];
 }
+
+/** `POST /api/dashboards/entries`'s body. `replaces` is the existing entry's name when the save renames it, which keeps its place in the prefer order. */
+export interface DashboardEntryWrite {
+  entry: DashboardEntryInput;
+  replaces?: string;
+}
+
+/** `POST /api/dashboards/entries/delete`'s body: the remote's name, spelled exactly as the stored row. */
+export interface DashboardNameRequest {
+  name: string;
+}
+
+/** `POST /api/dashboards/entries/enabled`'s body: the off switch of one remote. */
+export interface DashboardEnabledWrite {
+  name: string;
+  enabled: boolean;
+}
+
+/**
+ * `POST /api/dashboards/home`'s body, a patch: an absent key keeps what is stored and `null` clears it back to its default. At most one of `account` and
+ * `accountId` may ride, since they describe one fact.
+ */
+export type DashboardHomePatch = { [K in keyof HomeEntry]?: HomeEntry[K] | null };
+
+/** `POST /api/dashboards/settings`'s body, a patch: an absent key keeps what is stored. `order` names every configured machine, `home` included, once each. */
+export type DashboardSettingsPatch = Partial<Pick<DashboardsFile, 'order' | 'strategy' | 'threshold'>>;
 
 /** The dashboards settings as the server reads them AFTER normalisation; every stored key but `dashboards` may be missing. */
 export interface DashboardsFile {
@@ -3306,13 +3486,30 @@ export interface ProjectOffers {
  *
  * Since #824 a remote's Name and Machine name are here too, and those two are more than a length, so each rule comes as a predicate answering the server's own
  * sentence (or `null`): `validateEntry` returns it as the 400 and the sheet draws it beside a held Save. Since #884 the two URLs have theirs as well,
- * `dashboardUrlProblem`: a typed `ftp://x` or `my host` used to reach the server and come back as a 400 the sheet could have said itself.
+ * `dashboardUrlProblem`: a typed `ftp://x` or `my host` used to reach the server and come back as a 400 the sheet could have said itself. Since #935 so do
+ * the label and the account, whose sentences the sheet spelled by hand and, for the label, differently.
  */
 export const DASHBOARD_LABEL_MAX = 24;
 export const DASHBOARD_ACCOUNT_MAX = 40;
 export const DASHBOARD_MAX_REMOTES = 8;
 export const DASHBOARD_NAME_MAX = 24;
 export const DASHBOARD_HOST_MAX = 64;
+
+/**
+ * The bounds of the suggestion's threshold, a whole percent. A request outside them is a 400, a stored value is clamped into them, and the Suggest card rounds
+ * and clamps what was typed before it posts, so a person never meets that 400.
+ */
+export const DASHBOARD_THRESHOLD_LIMITS = { min: 1, max: 100 } as const;
+
+/** Why `label` cannot be a machine's label, or `null`. Judges the text as given, so a caller trims first; that a BLANK one means "the default" is each caller's own rule. */
+export function dashboardLabelProblem(label: string): string | null {
+  return label.length < 1 || label.length > DASHBOARD_LABEL_MAX ? `label must be 1–${DASHBOARD_LABEL_MAX} characters` : null;
+}
+
+/** Why `account` cannot be an account label, or `null`. An empty one is no problem: it is how a form clears the label. */
+export function dashboardAccountProblem(account: string): string | null {
+  return account.length > DASHBOARD_ACCOUNT_MAX ? `account must be at most ${DASHBOARD_ACCOUNT_MAX} characters` : null;
+}
 
 /**
  * A letter, then letters, digits and underscores, up to `DASHBOARD_NAME_MAX` characters in all: the name becomes part of an env var (`BM_AGENTS_TOKEN_<NAME>`),
@@ -3674,6 +3871,12 @@ export const TICK_CAP_LIMITS = {
  */
 export const TICK_USAGE_LIMITS = { min: 1, max: 100, default: 80 } as const;
 
+/**
+ * What the Settings card writes when a person switches the tick's largest item (`maxPoints`) on. Like `TICK_USAGE_LIMITS.default` it is NOT a read fallback:
+ * a file without the key has no limit. Three is the largest score that still means "a few files in one area, nothing unknown".
+ */
+export const TICK_POINTS_DEFAULT: Points = 3;
+
 /** One finished tick, as `state.json`'s `recent` records it. Strings, not unions: the rule must survive a value a future `tick.mjs` writes that this build
  *  has never heard of (an unknown `outcome` neither counts nor stops a streak). */
 export interface TickRecentEntry {
@@ -3697,7 +3900,9 @@ export interface TickLock {
  * and the reason in `error`: the file is never replaced while it is in that state, so the numbers on screen are not settings anyone can act on until a person
  * has fixed the file by hand. `lowRiskAutoMerge` is the one boolean beside them: whether an execute a tick launches in `pr` mode arms auto-merge when the diff
  * classifies as low-risk; absent from the file and in the unreadable state it is `false`, the opt-in default. `maxUsage` is the five-hour usage cap in percent
- * (`TICK_USAGE_LIMITS`), `null` when the cap is off — the file's absence, a non-integer in it, and the unreadable state all read `null`.
+ * (`TICK_USAGE_LIMITS`), `null` when the cap is off — the file's absence, a non-integer in it, and the unreadable state all read `null`. `maxPoints` is the
+ * highest score a tick executes, itself included, and `null` when there is no limit — read by the same absent-means-off rule, except that a whole number between
+ * two scores reads as the lower one, so a hand-edited `4` does not switch the limit off. With a limit set, an item nobody has scored is not executed either.
  */
 export interface TickConfig {
   haltAfter: number;
@@ -3705,19 +3910,25 @@ export interface TickConfig {
   maxPrs: number;
   lowRiskAutoMerge: boolean;
   maxUsage: number | null;
+  maxPoints: Points | null;
   source: 'default' | 'file' | 'unreadable';
   error?: string;
 }
 
 /**
- * The five `TickConfig` keys `POST /api/ticks/config` sets, in the order its 400s check them. One list for both sides (#778): the server's controller walks
- * it to validate a body and the client's Settings card writes a `TickConfigPatch` built from it, so a sixth key is added here once and the compiler then
- * names every place that has to learn it — before this, the client and the server each spelled the five out in their own `Pick`, free to drift apart.
+ * The six `TickConfig` keys `POST /api/ticks/config` sets, in the order its 400s check them. One list for both sides (#778): the server's controller walks
+ * it to validate a body and the client's Settings card writes a `TickConfigPatch` built from it, so a new key is added here once and the compiler then
+ * names every place that has to learn it — before this, the client and the server each spelled them out in their own `Pick`, free to drift apart.
  */
-export const TICK_CONFIG_KEYS = ['haltAfter', 'maxPlans', 'maxPrs', 'lowRiskAutoMerge', 'maxUsage'] as const;
+export const TICK_CONFIG_KEYS = ['haltAfter', 'maxPlans', 'maxPrs', 'lowRiskAutoMerge', 'maxUsage', 'maxPoints'] as const;
 export type TickConfigKey = (typeof TICK_CONFIG_KEYS)[number];
 /** The values the Settings card can set — any non-empty subset of `TICK_CONFIG_KEYS` in one write (an empty one is the route's `400 nothing to set`). */
 export type TickConfigPatch = Partial<Pick<TickConfig, TickConfigKey>>;
+
+/** `POST /api/ticks/reset`'s body: the halted project, as the absolute path its tick state is kept under. */
+export interface TickResetRequest {
+  project: string;
+}
 
 /**
  * `last-decide.json`: the caps the project's last COUNTING `tick.mjs decide` saw — one that printed `execute`, `groom` or the final `idle`, never a dry run,
@@ -3806,7 +4017,7 @@ export interface OrchestratorArchivePayload {
 
 /* ===========================================================================
  * The write side of a tracker project (task-46, spec §6) — the claim protocol's
- * vocabulary and the ten write routes' request/response shapes.
+ * vocabulary and the eleven write routes' request/response shapes.
  *
  * It sits at the END of this file, after `RUN_STALE_MS`, for one mechanical
  * reason worth stating rather than rediscovering: `CLAIM_STALE_MS` is an ALIAS
@@ -3991,7 +4202,7 @@ export type ClaimFinishedStatus = 'done' | 'aborted' | 'failed' | 'paused';
 export const CLAIM_FINISHED_STATUSES: readonly ClaimFinishedStatus[] = ['done', 'aborted', 'failed', 'paused'];
 
 /**
- * Which run a claim belongs to (task-47, spec §7.1) — the six facts about an
+ * Which run a claim belongs to (task-47, spec §7.1) — the facts about an
  * orchestrator run that ride in EVERY one of its claims, redundantly.
  *
  * Redundant on purpose. A run's items are claims on different issues, and the
@@ -4022,6 +4233,13 @@ export interface ClaimRun {
   maxItems: number | null;
   /** The ref every item of this run is cut from and merged into. */
   base: string;
+  /**
+   * How many items the run's queue holds, claimed or not. An item the run has not reached has no claim, so this is the only trace of it another machine can
+   * read, and without it a run of ten that has claimed three drew as `2 of 3`. Never derived from `maxItems` (a cap, `null` when uncapped) or from the
+   * `orchestrator:queued` labels (they carry no run id, and a crashed run leaves them behind). Optional because claims written before it exist and an older
+   * driver still writes them; absent means "not published", never zero.
+   */
+  queueTotal?: number;
 }
 
 /**
@@ -4146,6 +4364,10 @@ export interface ItemCreateRequest extends ItemWriteRequest {
   /** `true` creates the issue already carrying `plan-review` (backlog-tick: a plan written unattended). Strictly `=== true`, `runnerFix`'s parse rule, and
    *  riding the create call itself so the issue is never born unlabelled. */
   planReview?: boolean;
+  /** The score the item is born with, as its `points:<n>` label in the create call itself. Sent by `backlog.mjs import` alone, which carries a files item's
+   *  `points:` line over: a second request would leave a stopped import with an unscored issue that its own idempotency check then skips. Anything but one of
+   *  the six is a 400, `kind`'s rule. */
+  points?: Points;
   /** The item this one came from — a promotion or a revive. Prepended to the
    *  body as `_From #<n>._`, which is the GitHub-native cross-link; nothing
    *  derived reads it, exactly as nothing derived read `from:` in frontmatter. */
@@ -4424,6 +4646,22 @@ export const BODY_HASH_HEADER = 'x-bm-body-hash';
 export interface ItemPlanReviewResult {
   id: string;
   planReview: boolean;
+}
+
+/**
+ * `POST /api/items/points` — set an item's story points, or clear them with `null`; the twelfth write route. `points` is one of `POINTS` or a literal `null`,
+ * and anything else, absence included, is a 400: "no value" must be said, because a caller that forgot the field must not clear a score. A number is refused
+ * (409) for an issue that is not a bug or a task on the server's fresh read; `null` is accepted on any, so a stray score can always be cleared.
+ */
+export interface ItemPointsRequest extends ItemWriteRequest {
+  id: string;
+  points: Points | null;
+}
+
+/** What `points` answers on success: the item and the score as it now stands. */
+export interface ItemPointsResult {
+  id: string;
+  points: Points | null;
 }
 
 /**

@@ -795,11 +795,11 @@ describe('DashboardsPage', () => {
       render(<DashboardsPage />);
       await userEvent.click(await screen.findByRole('button', { name: `Edit ${long}` }));
       expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
-      expect(screen.getByText('label must be at most 24 characters')).toBeInTheDocument();
+      expect(screen.getByText('label must be 1–24 characters')).toBeInTheDocument();
       await userEvent.type(screen.getByRole('textbox', { name: 'Label' }), '{Backspace}');
       expect(screen.getByRole('textbox', { name: 'Label' })).toHaveValue('A'.repeat(24));
       expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
-      expect(screen.queryByText('label must be at most 24 characters')).toBeNull();
+      expect(screen.queryByText('label must be 1–24 characters')).toBeNull();
       expect(posts(fn)).toHaveLength(0);
     });
 
@@ -1673,16 +1673,53 @@ describe('DashboardsPage', () => {
       await waitFor(() => expect(screen.getByRole('spinbutton', { name: 'Threshold' })).toHaveValue(90));
     });
 
-    it('shows the server’s 400 for an out-of-range threshold and puts the stored value back in the field', async () => {
-      const fn = stubFetch({ post: () => ({ status: 400, body: { error: 'threshold must be an integer 1–100' } }) });
+    // The route refuses all three (`dashboards-routes.test.ts`), so before #935 each typed one drew its 400 instead of saving.
+    it.each([
+      ['79.5', 81, 80],
+      ['150', 80, 100],
+      ['0', 80, 1]
+    ])('rounds and clamps a typed %s before it posts it', async (typed, stored, sent) => {
+      const fn = stubFetch({ get: viewOf({ threshold: stored }), post: () => ({ status: 200, body: viewOf({ threshold: sent }) }) });
+      render(<DashboardsPage />);
+      const field = await screen.findByRole('spinbutton', { name: 'Threshold' });
+      await userEvent.clear(field);
+      await userEvent.type(field, typed);
+      await userEvent.tab();
+      await waitFor(() => expect(posts(fn)).toHaveLength(1));
+      expect(posts(fn)[0]).toEqual({ route: 'settings', body: { threshold: sent } });
+      await waitFor(() => expect(screen.getByRole('spinbutton', { name: 'Threshold' })).toHaveValue(sent));
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('posts nothing for a typed value that clamps to the stored one, and shows the stored one again', async () => {
+      const fn = stubFetch({ get: viewOf({ threshold: 100 }) });
+      render(<DashboardsPage />);
+      const field = await screen.findByRole('spinbutton', { name: 'Threshold' });
+      await userEvent.clear(field);
+      await userEvent.type(field, '150');
+      await userEvent.tab();
+      await waitFor(() => expect(screen.getByRole('spinbutton', { name: 'Threshold' })).toHaveValue(100));
+      expect(posts(fn)).toHaveLength(0);
+    });
+
+    it('shows a refused threshold write and puts the stored value back in the field', async () => {
+      const fn = stubFetch({ post: () => ({ status: 503, body: { error: 'the settings store is not reachable' } }) });
       await renderPage();
       const field = screen.getByRole('spinbutton', { name: 'Threshold' });
       await userEvent.clear(field);
-      await userEvent.type(field, '101');
+      await userEvent.type(field, '70');
       await userEvent.tab();
 
-      expect(await screen.findByRole('alert')).toHaveTextContent('threshold must be an integer 1–100');
-      expect(posts(fn)[0].body).toEqual({ threshold: 101 });
+      expect(await screen.findByRole('alert')).toHaveTextContent('the settings store is not reachable');
+      expect(posts(fn)[0].body).toEqual({ threshold: 70 });
+      await waitFor(() => expect(screen.getByRole('spinbutton', { name: 'Threshold' })).toHaveValue(80));
+
+      // The same refused value again: nothing about the card's props has changed since, so the field cannot lean on a change to be put back (#936).
+      const again = screen.getByRole('spinbutton', { name: 'Threshold' });
+      await userEvent.clear(again);
+      await userEvent.type(again, '101');
+      await userEvent.tab();
+      await waitFor(() => expect(posts(fn)).toHaveLength(2));
       await waitFor(() => expect(screen.getByRole('spinbutton', { name: 'Threshold' })).toHaveValue(80));
     });
   });

@@ -38,7 +38,7 @@ paths: ["test/**", ".claude/rules/**"]
   split is which runner executes a file, not which ones one word covers; that half is the `pnpm test` rule in `.claude/rules/scripts.md`. Cases that pin a
   **skill's prose** rather than a tool live in `skills/backlog/tools/backlog.test.mjs` too (`backlog-groom`'s stamp order and its closing `Groomed on disk only`
   line, `backlog-execute`'s pre-review checks and the `agents/backlog-reviewer.md` half that reads them): that glob is the node runner's only reach into
-  `skills/` — the other half of the pair, `scripts/*.test.mjs`, covers `scripts/` alone — and none of those files sits beside a `tools/` directory.
+  `skills/` — the other half of the pair, `scripts/*.test.mjs`, covers `scripts/` alone — and no suite beside those files reads them.
   The one exception is deliberate — the `Groomed on disk only` cases assert `skills/backlog-orchestrate/SKILL.md`'s half of that seam too, in this suite
   rather than in `orchestrate-prompts.test.mjs`, because the rule is two skills agreeing on one sentence and a suite that reads only one half cannot catch them drifting
   apart; the reviewer/execute pair is the same shape. They read that file, never import it — the "one skill's `tools/` may never import another's" rule is

@@ -20,7 +20,7 @@ export interface MongoProxy {
  * A TCP proxy in front of the run's shared memory Mongo, for ONE suite's own connection. The memory server cannot be paused itself: every jest worker uses it,
  * so a pause would stall every other suite. `withMongoDown` covers a CLOSED connection; this covers the two states it cannot produce, an open connection with
  * nothing behind it and a server that is only slow. A command is found by its BSON key (type byte, name, NUL) in the raw request, which is enough for an
- * uncompressed local connection.
+ * uncompressed local connection. The type is a string for a command that names its collection and an int32 for one that does not (`commitTransaction: 1`).
  */
 export async function mongoProxy(target: string): Promise<MongoProxy> {
   const to = new URL(target);
@@ -49,7 +49,7 @@ export async function mongoProxy(target: string): Promise<MongoProxy> {
     }
     client.on('data', (chunk: Buffer) => {
       const text = delays.size > 0 ? chunk.toString('latin1') : '';
-      const matched = [...delays].filter(([name]) => text.includes(`\u0002${name}\u0000`));
+      const matched = [...delays].filter(([name]) => text.includes(`\u0002${name}\u0000`) || text.includes(`\u0010${name}\u0000`));
       for (const [name] of matched) counts.set(name, (counts.get(name) ?? 0) + 1);
       const wait = Math.max(0, ...matched.map(([, ms]) => ms));
       if (wait > 0) setTimeout(() => forward(upstream, chunk), wait);
@@ -84,13 +84,13 @@ export async function mongoProxy(target: string): Promise<MongoProxy> {
 }
 
 /**
- * Lowers the general operation limit for the connections opened from now on, and returns the undo. A case that proves "this work outlives the general limit"
- * would otherwise have to run for longer than the real one.
+ * Lowers the general operation limit (one wait for an answer) for the connections opened from now on, and returns the undo. A case that proves "this work
+ * outlives the general limit" would otherwise have to run for longer than the real one.
  */
 export function setGeneralLimit(ms: number): () => void {
-  const saved = MONGO_CONNECT_OPTIONS.timeoutMS;
-  MONGO_CONNECT_OPTIONS.timeoutMS = ms;
+  const saved = MONGO_CONNECT_OPTIONS.socketTimeoutMS;
+  MONGO_CONNECT_OPTIONS.socketTimeoutMS = ms;
   return () => {
-    MONGO_CONNECT_OPTIONS.timeoutMS = saved;
+    MONGO_CONNECT_OPTIONS.socketTimeoutMS = saved;
   };
 }

@@ -242,8 +242,9 @@ decision, and reopening those issues by hand is its fix.
   from a crashed one; like every publish to the issue it is best-effort, one stderr line on failure and exit `0`. The tool also keeps `orchestrator:queued` — the
   run's plan, on the issues — by itself: `init` adds it to every queue item, a skip takes it off, and every `finish` but `paused` (and so every `abort`) sweeps it
   off each item the run never claimed; you run nothing for it, and a failed label write is a warning, never a park.
-- **`heartbeat`** also heartbeats every claim the run still holds — `needs-answers` items included — so a long review cannot let the in-flight item's claim go
-  stale and read to another machine as a crashed run it may contest. Nothing extra to run; the same one line does both.
+- **`heartbeat`** also heartbeats every claim the run still holds — `needs-answers` items included — and so does every beat of the `keepalive` a review starts,
+  so neither a long merge nor a long review can let the in-flight item's claim go stale and read to another machine as a crashed run it may contest. Nothing
+  extra to run; the same one line does both.
 - **`--abort` gives every claim the run still holds back**, with the reason `aborted`, before it ends the run. Nothing to do by hand: the tool does it,
   best-effort, and a refusal is one stderr line rather than a failed abort. It matters because a run torn down this way reaches no terminal stage, and an
   unreleased claim keeps the item's dispatch control disabled on every machine's board — going stale does not clear it.

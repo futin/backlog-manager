@@ -1,7 +1,7 @@
 import { unwrap } from './agents';
 import { sendGet, sendJson } from './http';
 import { formatDatedClock } from './run-time';
-import type { TickConfig, TickConfigPatch, TickProject, TickRecentEntry, TicksPayload } from '../../../shared/types';
+import type { TickConfig, TickConfigPatch, TickProject, TickRecentEntry, TickResetRequest, TicksPayload } from '../../../shared/types';
 
 /**
  * The client's half of the tick breaker (spec `2026-10-22-tick-breaker-design.md`, "Client"): the three calls Runs › Ticks and the Settings card make, and the
@@ -27,6 +27,8 @@ function isTicksPayload(data: unknown): data is TicksPayload {
   if (typeof c.lowRiskAutoMerge !== 'boolean') return false;
   // `null` is "no usage hold" and the card asks `maxUsage !== null`, so an absent one drew the hold as switched on, with no value to show (#885).
   if (c.maxUsage !== null && typeof c.maxUsage !== 'number') return false;
+  // The same for the largest item: `null` is "no limit" and an absent one would draw as a limit with no value.
+  if (c.maxPoints !== null && typeof c.maxPoints !== 'number') return false;
   if (!(c.source === 'default' || c.source === 'file' || c.source === 'unreadable')) return false;
   if (!Array.isArray(p.projects)) return false;
   return p.projects.every(
@@ -66,7 +68,7 @@ export async function updateTickConfig(patch: TickConfigPatch): Promise<TicksPay
 /** `POST /api/ticks/reset` — a halted project's Reset. `project` is the row's absolute `root`, which is the server's key for it. */
 export async function resetTicks(project: string): Promise<TicksPayload> {
   return ticksFrom(
-    await sendJson('/api/ticks/reset', { project }),
+    await sendJson('/api/ticks/reset', { project } satisfies TickResetRequest),
     '/api/ticks/reset'
   );
 }

@@ -16,6 +16,9 @@ import {
   orchestrateQueue,
   prOffered as sourceOffersPr,
   resolveSelection,
+  selectionRefusal,
+  selectVisible,
+  splitByPoints,
   toggleSelected,
   uncommittedFates,
   withoutIds,
@@ -24,7 +27,7 @@ import {
 } from '../lib/orchestrate-draft';
 import { clampMode, modesUpTo } from '../../../shared/agent';
 import { RUN_IN_PROGRESS_CODE } from '../../../shared/types';
-import type { BacklogItem, MergeCheckResult, MergeMode, PermissionMode, ProjectSummary, QuestionMode, ReviewConfig } from '../../../shared/types';
+import type { BacklogItem, MergeCheckResult, MergeMode, PermissionMode, Points, ProjectSummary, QuestionMode, ReviewConfig } from '../../../shared/types';
 
 /**
  * Everything the Orchestrate sheet's three step views and its footer read (#306) — one props currency, so each view renders alone from a hand-built one
@@ -45,14 +48,24 @@ export interface OrchestrateDraft {
   mergeModeLabels: Record<MergeMode, string>;
   questionMode: QuestionMode;
   setQuestionMode: (mode: QuestionMode) => void;
+  /** How many fix loops each item gets, 1 to 6. */
+  fixLoopLimit: number;
+  setFixLoopLimit: (limit: number) => void;
   base: string;
   setBase: (base: string) => void;
   branches: string[];
   mergeCoverage: MergeCheckResult | null;
   queue: QueueRow[];
   queueIds: string[];
+  /** The `max points` pick, `null` for "any". */
+  maxPoints: Points | null;
+  setMaxPoints: (max: Points | null) => void;
+  /** The rows the limit leaves on screen — the whole `queue` under "any". Every field below that counts or lists rows speaks about these alone. */
+  visible: QueueRow[];
   selectedIds: string[];
   narrowed: boolean;
+  /** Why the selection cannot start, or `null`; `emptySelection` is that as the one flag `next` and Start are held back on. */
+  refusal: string | null;
   emptySelection: boolean;
   isSelected: (id: string) => boolean;
   uncommittedIds: string[];
@@ -166,11 +179,16 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
    */
   const [questionMode, setQuestionMode] = useState<QuestionMode>(settings.orchestrateDefaultQuestionMode);
   /**
+   * The fix-loop stepper, seeded from Settings and overridable for this launch only, as the two modes above are. No range check here: `clampSettings` has
+   * already put a stored figure on the 1 to 6 scale, and the stepper offers no other.
+   */
+  const [fixLoopLimit, setFixLoopLimit] = useState<number>(settings.orchestrateDefaultFixLoops);
+  /**
    * The base picker (task-44) — the branch this run gates at, cuts worktrees
    * from and merges into.
    *
    * **Seeded to the literal `'main'`, NOT from Settings**, and that is a
-   * deliberate departure from both pickers directly above rather than an
+   * deliberate departure from the three pickers directly above rather than an
    * oversight to be tidied up into consistency later. `mergeMode` and
    * `questionMode` each have two permanently sensible values, so a stored
    * preference stays true indefinitely. A base is temporary by construction:
@@ -318,10 +336,22 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
    */
   const [order, setOrder] = useState<string[] | null>(null);
 
+  /**
+   * The points limit, `null` for "any". It opens on "any" every time and is stored nowhere, like every other pick this sheet makes about ONE run: a limit
+   * carried over from the last launch would quietly shorten the next one.
+   *
+   * It never writes to `selected`. What it hides leaves the run through the derivations below, which read the visible rows, so lifting it gives every tick
+   * back exactly as the person left it.
+   */
+  const [maxPoints, setMaxPoints] = useState<Points | null>(null);
+
   const queue = orchestrateQueue(items);
   const queueIds = queue.map(({ item }) => item.id);
-  const { selectedIds, narrowed, emptySelection, isSelected } = resolveSelection(queueIds, selected);
-  const { uncommittedIds, absentCount, staleCount, fateOf } = uncommittedFates(queue, uncommitted);
+  const { visible } = splitByPoints(queue, maxPoints);
+  const visibleIds = visible.map(({ item }) => item.id);
+  const { selectedIds, narrowed, isSelected } = resolveSelection(visibleIds, selected);
+  const refusal = selectionRefusal(queue.length, visible.length, selectedIds.length, maxPoints);
+  const { uncommittedIds, absentCount, staleCount, fateOf } = uncommittedFates(visible, uncommitted);
   /** Only the flagged rows that are still ticked — the control's own count,
    *  so pressing it once disables it rather than leaving a button that claims
    *  there is still something to deselect. */
@@ -372,7 +402,8 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
 
   const start = (): void => {
     // The Start chip is disabled on it too (`OrchestrateSheet`); this is the defence for a path that reaches `start` without the chip.
-    if (reviewLimitInvalid) return;
+    // The same for a refused selection: under a points limit the ids ride along even when there are none, and the queue is polled, so it can empty on step 3.
+    if (reviewLimitInvalid || refusal !== null) return;
     run(
       () =>
         startOrchestrate(
@@ -383,8 +414,10 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
             mergeMode,
             machine: runOn.request,
             questionMode,
+            fixLoopLimit,
             base,
             narrowed,
+            limited: maxPoints !== null,
             order,
             arranged,
             mode,
@@ -462,15 +495,21 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
     mergeModeLabels,
     questionMode,
     setQuestionMode,
+    fixLoopLimit,
+    setFixLoopLimit,
     base,
     setBase,
     branches,
     mergeCoverage,
     queue,
     queueIds,
+    maxPoints,
+    setMaxPoints,
+    visible,
     selectedIds,
     narrowed,
-    emptySelection,
+    refusal,
+    emptySelection: refusal !== null,
     isSelected,
     uncommittedIds,
     absentCount,
@@ -481,8 +520,8 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
     arranged,
     byId,
     toggle,
-    selectAll: () => setSelected(null),
-    selectNone: () => setSelected(new Set()),
+    selectAll: () => setSelected((prev) => selectVisible(prev, queueIds, visibleIds)),
+    selectNone: () => setSelected((prev) => (maxPoints === null ? new Set() : withoutIds(prev, queueIds, visibleIds))),
     deselectUncommitted,
     move,
     resetOrder: () => setOrder(null),

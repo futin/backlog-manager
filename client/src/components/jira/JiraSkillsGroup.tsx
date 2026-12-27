@@ -12,6 +12,7 @@ import { knownPair, pairLabel } from '../../lib/jira-model-effort';
 import { JIRA_BUILTIN_LABELS, JIRA_SKILL_NAME_MAX_CHARS, JIRA_SKILL_PROMPT_MAX_CHARS } from '../../../../shared/types';
 import type {
   JiraBuiltinModelKey,
+  JiraBuiltinModelsRequest,
   JiraIdRequest,
   JiraSkill,
   JiraSkillGroup,
@@ -110,9 +111,9 @@ const SCOPE = "this machine · the prompts a card's Run menu and an MR's Review 
  * - **The Run menu's rows** (restyle spec §4.4): a `GlyphTile` (play and document for the two built-ins, sparkle for a skill), the label over a command
  *   sub-line, then the row's model and effort as quiet text after it (`· opus · high`, `· Settings default`, a missing half `default`) — the pair the launch
  *   sheet preselects. There is no `default` badge or `Make default` chip any more: the pair is what a row says about itself. Under
- *   `Built in` come `Work it end to end` and `Open with the ticket loaded` — from `JIRA_BUILTIN_LABELS`, the one place those names live, so the menu,
- *   the launch sheet and this card cannot disagree on a word; then `Your run skills · N`, the same grouping the menu draws. Review's one
- *   built-in is `Review bot`, the split's left half on an MR. Each of the three built-ins carries an `Edit` chip whose editor is the head and the two selects only
+ *   `Built in` come `Work it end to end` and `Open with the ticket loaded` — from `JIRA_BUILTIN_LABELS`, the one place those names live, so the
+ *   menu and this card cannot disagree on a word (the launch sheet's tiles have shorter ones, `JIRA_BUILTIN_TILE_LABELS`); then `Your run skills · N`, the
+ *   same grouping the menu draws. Review's one built-in is `Review bot`, the split's left half on an MR. Each of the three built-ins carries an `Edit` chip whose editor is the head and the two selects only
  *   (no name, template or group: those are code), saved through `POST /api/jira/builtin-models` — `null` for `Settings default`, both null deleting the entry.
  *   The former default-action setting is no longer read or written here.
  * - **A skill's row** keeps its `×`, which asks through `ui/Confirm` inline in its place — a skill is a name other people's `Run ▾` menus
@@ -234,8 +235,7 @@ export function JiraSkillsGroup() {
   /** A built-in's pair: `Settings default` goes as `null`, and the server deletes the entry when both are. The same `write()` as the skill routes, so a landed
    *  save reloads the status and the sub-line follows what is stored. */
   function saveBuiltin(builtin: JiraBuiltinModelKey, draft: { model: string; effort: string }): void {
-    // `JiraBuiltinModelsWrite` types the pair as optional strings; the route's doc says `null` also means unset, which is what this sends.
-    const body: JiraSkillsWriteBodies['builtin-models'] = {
+    const body: JiraBuiltinModelsRequest = {
       builtin,
       model: draft.model || null,
       effort: draft.effort || null

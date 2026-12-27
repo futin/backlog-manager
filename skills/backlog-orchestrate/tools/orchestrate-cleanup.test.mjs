@@ -22,6 +22,7 @@ import {
   STREAM_REFUSED_HOOK,
   STREAM_USAGE,
   TEST_SESSION_ID,
+  assertRefused,
   branchList,
   commitEverything,
   effectiveStop,
@@ -443,8 +444,7 @@ test('cleanup 8: stage inspecting — exit 1, and nothing is removed', (t) => {
 
   const out = cleanupCmd(fx, CL_ID);
 
-  assert.equal(out.status, 1, out.stdout + out.stderr);
-  assert.match(out.stderr, /inspecting/);
+  assertRefused(out, 1, /the stage is inspecting; only merged and branched have a cleanup to run/);
   assert.equal(fs.existsSync(path.join(fx.project, '.worktrees', CL_ID)), true);
   assert.ok(branchList(fx.project).includes(`backlog/${CL_ID}`));
   assert.equal(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'), before, 'the run file changed');
@@ -456,8 +456,7 @@ test('cleanup 9: merge mode with no recorded base tree — exit 1, the worktree 
 
   const out = cleanupCmd(fx, CL_ID);
 
-  assert.equal(out.status, 1, out.stdout + out.stderr);
-  assert.match(out.stderr, /base tree/);
+  assertRefused(out, 1, /the run file records no base tree/);
   assert.equal(fs.existsSync(path.join(fx.project, '.worktrees', CL_ID)), true, 'the worktree was removed before the refusal');
   assert.ok(branchList(fx.project).includes(`backlog/${CL_ID}`));
   assert.equal(stageOf(fx), 'merged');
@@ -471,8 +470,7 @@ test('cleanup 9b: a recorded base tree that no longer exists — exit 1, nothing
 
   const out = cleanupCmd(fx, CL_ID);
 
-  assert.equal(out.status, 1, out.stdout + out.stderr);
-  assert.match(out.stderr, /no longer exists/);
+  assertRefused(out, 1, /the recorded base tree .* no longer exists/);
   assert.equal(fs.existsSync(path.join(fx.project, '.worktrees', CL_ID)), true);
   assert.ok(branchList(fx.project).includes(`backlog/${CL_ID}`));
 });
@@ -510,12 +508,26 @@ test('cleanup 12: argv and item refusals — exit 1 with nothing written', (t) =
   const fx = mergedFixture(t);
   const before = fs.readFileSync(runFile(fx.home, fx.project), 'utf8');
 
-  for (const args of [[], ['--force'], [CL_ID, 'extra'], ['task-99']]) {
+  const usage = /^usage: orchestrate\.mjs cleanup/m;
+  for (const [args, reason] of [[[], usage], [['--force'], usage], [[CL_ID, 'extra'], usage], [['task-99'], /unknown item id: task-99/]]) {
     const out = cleanupCmd(fx, ...args);
-    assert.equal(out.status, 1, `cleanup ${args.join(' ')}: ${out.stdout}${out.stderr}`);
+    assertRefused(out, 1, reason, `cleanup ${args.join(' ')}`);
   }
   assert.equal(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'), before);
   assert.equal(fs.existsSync(path.join(fx.project, '.worktrees', CL_ID)), true);
+});
+
+// `cleanup` removes a worktree and deletes a branch, so a session that does not hold the run's lease must be turned away before either.
+test('cleanup 13: a session that is not the run\'s driver is refused with exit 7 — the worktree, the branch and the run file stay', (t) => {
+  const fx = mergedFixture(t);
+  const before = fs.readFileSync(runFile(fx.home, fx.project), 'utf8');
+
+  const out = runAs('sess-other', fx.project, fx.home, 'cleanup', CL_ID);
+
+  assert.equal(out.status, 7, `${out.stdout}${out.stderr}`);
+  assert.equal(fs.existsSync(path.join(fx.project, '.worktrees', CL_ID)), true);
+  assert.ok(branchList(fx.project).includes(`backlog/${CL_ID}`));
+  assert.equal(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'), before);
 });
 
 test('cleanup never forces a removal and never merges or pushes — the tool runs no `--force`, `git merge` or `git push` of its own on this path', () => {
@@ -631,7 +643,7 @@ test('inspect 5e: a saved file that cannot be written — exit 1 naming it, and 
 
   const out = inspectCmd(fx, INSPECT_ID);
 
-  assert.equal(out.status, 1, `${out.stdout}${out.stderr}`);
+  assertRefused(out, 1, /the refused calls could not be saved/);
   assert.ok(out.stderr.includes(saved), out.stderr);
   assert.ok(before.equals(fs.readFileSync(runFile(fx.home, fx.project))), 'the item was staged although its refused calls were not saved');
 });
@@ -653,15 +665,14 @@ test('inspect 7: an unreadable transcript — exit 1 naming the file, and nothin
   const missing = inspectFixture(t, { state: 'done', outcome: true, transcript: null });
   const before = fs.readFileSync(runFile(missing.home, missing.project), 'utf8');
   const out = inspectCmd(missing, INSPECT_ID, '--jsonl', path.join(missing.logs, `${INSPECT_ID}-retry-1.jsonl`));
-  assert.equal(out.status, 1, `${out.stdout}${out.stderr}`);
-  assert.match(out.stderr, /could not be read/);
+  assertRefused(out, 1, /--jsonl .*-retry-1\.jsonl: could not be read/);
   assert.equal(fs.readFileSync(runFile(missing.home, missing.project), 'utf8'), before, 'the run file changed');
 
   // A directory where the DEFAULT transcript should be: it exists but cannot be read — never a clean run either.
   const dirAt = inspectFixture(t, { state: 'done', outcome: true, transcript: null });
   fs.mkdirSync(path.join(dirAt.logs, `${INSPECT_ID}.jsonl`));
   const beforeDir = fs.readFileSync(runFile(dirAt.home, dirAt.project), 'utf8');
-  assert.equal(inspectCmd(dirAt, INSPECT_ID).status, 1);
+  assertRefused(inspectCmd(dirAt, INSPECT_ID), 1, /--jsonl .*\.jsonl: could not be read \(EISDIR/);
   assert.equal(fs.readFileSync(runFile(dirAt.home, dirAt.project), 'utf8'), beforeDir);
 });
 
@@ -782,9 +793,18 @@ test("inspect 9: refusals — another session's lease is 7, an unknown item and 
   assert.equal(leased.status, 7, leased.stderr);
   assert.match(leased.stderr, /sess-a/);
 
-  for (const args of [[], ['--jsonl', 'x'], [INSPECT_ID, 'extra'], ['task-99'], [INSPECT_ID, '--jsonl'], [INSPECT_ID, '--jsonl', path.join(fx.logs, 'other-1.jsonl')]]) {
+  const usage = /^usage: orchestrate\.mjs inspect/m;
+  const cases = [
+    [[], usage],
+    [['--jsonl', 'x'], usage],
+    [[INSPECT_ID, 'extra'], usage],
+    [['task-99'], /unknown item id: task-99/],
+    [[INSPECT_ID, '--jsonl'], usage],
+    [[INSPECT_ID, '--jsonl', path.join(fx.logs, 'other-1.jsonl')], /a transcript for task-5 must be named /]
+  ];
+  for (const [args, reason] of cases) {
     const out = runAs('sess-a', fx.project, fx.home, 'inspect', ...args);
-    assert.equal(out.status, 1, `inspect ${args.join(' ')}: ${out.stdout}${out.stderr}`);
+    assertRefused(out, 1, reason, `inspect ${args.join(' ')}`);
   }
   assert.equal(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'), before);
 });

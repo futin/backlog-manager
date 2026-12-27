@@ -18,6 +18,7 @@ import {
   MC_ID,
   SCRIPT,
   TEST_SESSION_ID,
+  assertRefused,
   basedFixture,
   branchList,
   commitEverything,
@@ -297,8 +298,7 @@ test('merge-check: a timed-out show-ref is an error, not "there is no branch"', 
 
   const out = runHanging(fx, { patterns: ['show-ref'] }, 'merge-check', MC_ID);
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /show-ref .*did not finish within 2 s/);
+  assertRefused(out, 1, /show-ref .*did not finish within 2 s/);
   assert.doesNotMatch(out.stderr, /there is no branch/);
   assert.notEqual(stageOf(fx), 'merging', 'the refusal came after a write');
 });
@@ -332,8 +332,7 @@ test('plan: a drift read that hit its limit ends the command with its sentence, 
 
   const out = runHanging(fx, { patterns: ['rev-list -1'] }, 'plan', '--project', fx.project, '--json');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /^git .*rev-list -1 .*did not finish within 2 s\n$/);
+  assertRefused(out, 1, /^git .*rev-list -1 .*did not finish within 2 s\n$/);
   assert.equal(out.stdout, '');
 });
 

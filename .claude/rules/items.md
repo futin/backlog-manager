@@ -4,12 +4,12 @@ paths: ["server/src/items/**", "server/src/git-run.util.ts", "server/src/release
 
 # Rules scoped to these paths, mechanism included — CLAUDE.md repeats only the cross-cutting ones' headlines; the reasoning is in docs/subsystems/invariants.md
 
-- **The eleven `/api/items/*` write routes are guarded like the agents POSTs, refused for a `files` project, and serialised per item.** Every one of them is
+- **The twelve `/api/items/*` write routes are guarded like the agents POSTs, refused for a `files` project, and serialised per item.** Every one of them is
   `@UseGuards(SameOriginPostGuard)` (`items-write.controller.ts`, one decorator on the class) and each is a thin pass-through to an `ItemWriter` method:
   `ItemsService.writerFor` gates the `project` against the registry by a RAW string compare, resolves the marker per request, and answers `unregistered` (404)
   / `files` (400, `this project's items are files — the skills write them directly`) / `unsupported` (400, carrying `resolveSource`'s own reason) / the call.
   None of those four makes a network request. `FilesSource` has no `writer` at all, and that absence IS the rule. The adapter answers a VALUE for every
-  failure (`WriteRefusal`), and `answer` (`write-answer.util.ts`, #270) is the only mapping from one to a status — the ten routes here, `abort` and the
+  failure (`WriteRefusal`), and `answer` (`write-answer.util.ts`, #270) is the only mapping from one to a status — the eleven routes here, `abort` and the
   `GET /api/items/claim` read all go through it: `no-token` 503 · `not-found` 404 · `conflict` 409 · `rate-limited`
   429 · anything else 502. `heartbeat` also takes `finished: { at, status }` (task-48), validated field by field and accepted on a RELEASED claim, where it
   sets `finished` and nothing else — `finish` stamps a claim its terminal stage already released. `claim` takes an optional `host` (bug-46), validated by
@@ -40,11 +40,15 @@ paths: ["server/src/items/**", "server/src/git-run.util.ts", "server/src/release
   `#<n> changed since you read it` with no label touched. `GET /api/items/body` names the text it served in `x-bm-body-hash` (`BODY_HASH_HEADER`), the value the
   board's Approve plan sends back. A request without `ifBodyHash` stays valid and unchecked, for the CLI; the board never sends one (`PlanApprove` is held while
   it has no hash).
-  Its label is `PLAN_REVIEW_LABEL` (`tracker/labels.ts`), the eleventh.
+  Its label is `PLAN_REVIEW_LABEL` (`tracker/labels.ts`), the eleventh. The twelfth, `points`, takes `{ project, id, points }` with `points` one of `POINTS`
+  (`shared/types.ts`) or `null` to clear, anything else a 400; an absent key is not `null`. It replaces one label out of six, on the same per-URN chain, in this
+  order: a fresh read, a 409 `#<n> is not a bug or a task` (a clear is never refused for that), the missing label ADDED, every other `points:*` label REMOVED (a
+  404 is success), a re-read into the cache. The add goes first so a failure half way leaves two scores, read as the higher one and reported, and never none;
+  the refusal is answered, the re-read still runs, and the same request finishes the job. `create` takes an optional `points` too.
   The two READS beside them are unguarded like every other GET: `GET /api/items/claim`, which exists because `start` and `stop` are two processes, and
   `GET /api/items/held` (`localHold`, `items/held.util.ts`), which reports a local `execute/<n>` branch and `.worktrees/execute-<n>` for the Lift review
   confirmation, behind `writable` and the repo and id checks, and decides nothing. Why:
-  [invariants.md](docs/subsystems/invariants.md#the-eleven-item-write-routes-are-guarded-refused-for-files-and-serialised-per-item)
+  [invariants.md](docs/subsystems/invariants.md#the-twelve-item-write-routes-are-guarded-refused-for-files-and-serialised-per-item)
 - **A project's source is a committed marker, resolved per request, and an `unsupported` one never falls back to `files`.** `resolveSource`
   (`server/src/items/sources/resolve.util.ts`) reads `backlog/source.json` per request, caches nothing, and answers `missing` / `files` / `tracker` /
   `unsupported`; `ItemsService` dispatches over the adapters registered under `ITEM_SOURCES` and **throws at boot** if two claim one kind. Absent means `files`;

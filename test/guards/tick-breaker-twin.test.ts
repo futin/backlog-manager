@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { readTickFile, streakOf } from '../../server/src/tick/tick-breaker.util';
-import { TICK_CAP_LIMITS, TICK_HALT_LIMITS, TICK_USAGE_LIMITS, type TickRecentEntry } from '../../shared/types';
+import { POINTS, TICK_CAP_LIMITS, TICK_HALT_LIMITS, TICK_USAGE_LIMITS, type TickRecentEntry } from '../../shared/types';
 import { runMjs } from '../helpers/mjs-twin';
 
 /**
@@ -35,17 +35,18 @@ const STREAK_CASES: Array<[string, unknown, string | undefined]> = [
 ];
 
 const FILE_BODIES: Array<[string, string]> = [
-  ['valid', JSON.stringify({ haltAfter: 5, maxPlans: 4, maxPrs: 6, lowRiskAutoMerge: true, maxUsage: 70 })],
-  ['out of range high', JSON.stringify({ haltAfter: 99, maxPlans: 99, maxPrs: 99, maxUsage: 101 })],
-  ['out of range low', JSON.stringify({ haltAfter: 0, maxPlans: -3, maxPrs: 0, maxUsage: 0 })],
-  ['floats', JSON.stringify({ haltAfter: 2.5, maxPlans: 1.5, maxPrs: 3.2, maxUsage: 50.5 })],
-  ['strings', JSON.stringify({ haltAfter: '5', maxPlans: '4', maxPrs: '6', maxUsage: '70', lowRiskAutoMerge: 'true' })],
-  ['nulls', JSON.stringify({ haltAfter: null, maxPlans: null, maxPrs: null, maxUsage: null, lowRiskAutoMerge: null })],
+  ['valid', JSON.stringify({ haltAfter: 5, maxPlans: 4, maxPrs: 6, lowRiskAutoMerge: true, maxUsage: 70, maxPoints: 8 })],
+  ['out of range high', JSON.stringify({ haltAfter: 99, maxPlans: 99, maxPrs: 99, maxUsage: 101, maxPoints: 99 })],
+  ['out of range low', JSON.stringify({ haltAfter: 0, maxPlans: -3, maxPrs: 0, maxUsage: 0, maxPoints: 0 })],
+  ['floats', JSON.stringify({ haltAfter: 2.5, maxPlans: 1.5, maxPrs: 3.2, maxUsage: 50.5, maxPoints: 2.5 })],
+  ['strings', JSON.stringify({ haltAfter: '5', maxPlans: '4', maxPrs: '6', maxUsage: '70', maxPoints: '5', lowRiskAutoMerge: 'true' })],
+  ['nulls', JSON.stringify({ haltAfter: null, maxPlans: null, maxPrs: null, maxUsage: null, maxPoints: null, lowRiskAutoMerge: null })],
+  ['a score between two', JSON.stringify({ maxPoints: 4 })],
   ['missing keys', JSON.stringify({})],
   ['lowRiskAutoMerge 1', JSON.stringify({ lowRiskAutoMerge: 1 })]
 ];
 
-const FIELDS = ['haltAfter', 'maxPlans', 'maxPrs', 'maxUsage', 'lowRiskAutoMerge'] as const;
+const FIELDS = ['haltAfter', 'maxPlans', 'maxPrs', 'maxUsage', 'maxPoints', 'lowRiskAutoMerge'] as const;
 
 describe('the tick breaker is one rule in tick-breaker.mjs and server/src/tick/tick-breaker.util.ts', () => {
   let dir: string;
@@ -54,6 +55,7 @@ describe('the tick breaker is one rule in tick-breaker.mjs and server/src/tick/t
     constants: Record<string, number>;
     streaks: Array<{ streak: number; since: string | null }>;
     reads: Array<Record<string, unknown>>;
+    points: number[];
   };
 
   beforeAll(() => {
@@ -64,12 +66,13 @@ describe('the tick breaker is one rule in tick-breaker.mjs and server/src/tick/t
       return file;
     });
     tool = runMjs(
-      { b: 'skills/backlog-tick/tools/tick-breaker.mjs' },
+      { b: 'skills/backlog-tick/tools/tick-breaker.mjs', lib: 'skills/backlog-tick/tools/tick-lib.mjs' },
       `const { HALT_DEFAULT, HALT_MIN, HALT_MAX, MAX_PLANS_DEFAULT, MAX_PRS_DEFAULT, CAP_MIN, CAP_MAX, USAGE_MIN, USAGE_MAX } = m.b;
        return {
          constants: { HALT_DEFAULT, HALT_MIN, HALT_MAX, MAX_PLANS_DEFAULT, MAX_PRS_DEFAULT, CAP_MIN, CAP_MAX, USAGE_MIN, USAGE_MAX },
          streaks: input.streaks.map(([recent, resetAt]) => m.b.streakOf(recent, resetAt ?? undefined)),
-         reads: input.files.map((f) => m.b.readTickSettings(f))
+         reads: input.files.map((f) => m.b.readTickSettings(f)),
+         points: m.lib.POINTS
        };`,
       { streaks: STREAK_CASES.map(([, recent, resetAt]) => [recent, resetAt ?? null]), files }
     );
@@ -94,6 +97,10 @@ describe('the tick breaker is one rule in tick-breaker.mjs and server/src/tick/t
     ['USAGE_MAX', TICK_USAGE_LIMITS.max]
   ])('tick-breaker.mjs %s equals shared/types.ts', (name, expected) => {
     expect({ [name]: tool.constants[name] }).toEqual({ [name]: expected });
+  });
+
+  it('tick-lib.mjs POINTS equals shared/types.ts, the list maxPoints is read against', () => {
+    expect(tool.points).toEqual([...POINTS]);
   });
 
   it.each(STREAK_CASES.map((c, i) => [c[0], i] as const))('streakOf agrees: %s', (_name, i) => {

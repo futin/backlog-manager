@@ -114,6 +114,7 @@ describe('readTickFile / writeTickFile', () => {
         maxPrs: 2,
         lowRiskAutoMerge: false,
         maxUsage: null,
+        maxPoints: null,
         resetAt: {},
         source: 'default',
       });
@@ -127,6 +128,7 @@ describe('readTickFile / writeTickFile', () => {
         maxPrs: 2,
         lowRiskAutoMerge: false,
         maxUsage: null,
+        maxPoints: null,
         resetAt: {},
         source: 'file',
       });
@@ -135,7 +137,7 @@ describe('readTickFile / writeTickFile', () => {
       expect(readTickFile(withFile({ haltAfter: '7' }))).toMatchObject({ haltAfter: 3 });
       expect(readTickFile(withFile({ haltAfter: 2.5 }))).toMatchObject({ haltAfter: 3 });
       // a file with no haltAfter at all is still a file
-      expect(readTickFile(withFile({}))).toEqual({ ok: true, haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, resetAt: {}, source: 'file' });
+      expect(readTickFile(withFile({}))).toEqual({ ok: true, haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, maxPoints: null, resetAt: {}, source: 'file' });
     });
 
     // PINNED: the same rows as `USAGE_CLAMP` in `tick-breaker.test.mjs` (Task 2). An integer clamps into 1-100; anything else in the FILE reads as null (the cap
@@ -159,6 +161,38 @@ describe('readTickFile / writeTickFile', () => {
     });
     it('reads maxUsage null from a missing file', () => {
       expect(readTickFile(join(dir, 'nope.json'))).toMatchObject({ maxUsage: null });
+    });
+
+    // PINNED: the same rows as `POINTS_CAP_CLAMP` in `tick-breaker.test.mjs`. A whole number between two scores reads as the lower one — a hand-edited `4` must
+    // not switch the limit off and let a 13 run — and anything that is not a whole number reads as null (no limit).
+    const POINTS_CAP_CLAMP: Array<[unknown, number | null]> = [
+      [1, 1],
+      [2, 2],
+      [3, 3],
+      [4, 3],
+      [5, 5],
+      [6, 5],
+      [7, 5],
+      [8, 8],
+      [12, 8],
+      [13, 13],
+      [14, 13],
+      [99, 13],
+      [0, 1],
+      [-5, 1],
+      [2.5, null],
+      ['5', null],
+      [true, null],
+      [null, null],
+      [[5], null],
+      [undefined, null]
+    ];
+    it.each(POINTS_CAP_CLAMP)('reads maxPoints %p as %p', (raw, expected) => {
+      const body = raw === undefined ? {} : { maxPoints: raw };
+      expect(readTickFile(withFile(body))).toMatchObject({ maxPoints: expected });
+    });
+    it('reads maxPoints null from a missing file', () => {
+      expect(readTickFile(join(dir, 'nope.json'))).toMatchObject({ maxPoints: null });
     });
 
     // PINNED: the same rows as `CAP_CLAMP` in `tick-breaker.test.mjs`, so the board and `tick.mjs decide` read a hand-edited cap the same way.
@@ -240,36 +274,48 @@ describe('readTickFile / writeTickFile', () => {
       writeTickFile({ maxUsage: 90 }, file);
       expect(readTickFile(file)).toMatchObject({ maxUsage: 90 });
     });
+    it('carries maxPoints through a Reset and another key’s save, and stores null or a new value when the patch says so', () => {
+      const file = withFile({ maxPoints: 5, haltAfter: 4 });
+      writeTickFile({ resetAt: { '/p': T(1) } }, file);
+      expect(onDisk(file)).toMatchObject({ maxPoints: 5, haltAfter: 4 });
+      writeTickFile({ haltAfter: 6 }, file);
+      expect(onDisk(file)).toMatchObject({ maxPoints: 5, haltAfter: 6 });
+      writeTickFile({ maxPoints: null }, file);
+      expect(readFileSync(file, 'utf8')).toContain('"maxPoints": null');
+      expect(readTickFile(file)).toMatchObject({ maxPoints: null });
+      writeTickFile({ maxPoints: 8 }, file);
+      expect(onDisk(file)).toMatchObject({ maxPoints: 8, haltAfter: 6 });
+    });
     it('from absent, a resetAt-only patch creates the file with haltAfter 3', () => {
       const file = join(dir, 'settings', 'tick.json');
       writeTickFile({ resetAt: { '/p': T(1) } }, file);
-      expect(onDisk(file)).toEqual({ haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, resetAt: { '/p': T(1) } });
+      expect(onDisk(file)).toEqual({ haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, maxPoints: null, resetAt: { '/p': T(1) } });
     });
 
     it('from absent, a haltAfter-only patch writes an empty resetAt', () => {
       const file = join(dir, 'tick.json');
       writeTickFile({ haltAfter: 5 }, file);
-      expect(onDisk(file)).toEqual({ haltAfter: 5, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, resetAt: {} });
+      expect(onDisk(file)).toEqual({ haltAfter: 5, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, maxPoints: null, resetAt: {} });
     });
 
     it('patching haltAfter keeps an existing resetAt', () => {
       const file = withFile({ haltAfter: 3, resetAt: { '/p': T(1), '/q': T(2) } });
       writeTickFile({ haltAfter: 7 }, file);
-      expect(onDisk(file)).toEqual({ haltAfter: 7, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, resetAt: { '/p': T(1), '/q': T(2) } });
+      expect(onDisk(file)).toEqual({ haltAfter: 7, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, maxPoints: null, resetAt: { '/p': T(1), '/q': T(2) } });
     });
 
     it('patching one resetAt key keeps the others, and the file’s haltAfter', () => {
       const file = withFile({ haltAfter: 6, resetAt: { '/p': T(1), '/q': T(2) } });
       writeTickFile({ resetAt: { '/p': T(9) } }, file);
-      expect(onDisk(file)).toEqual({ haltAfter: 6, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, resetAt: { '/p': T(9), '/q': T(2) } });
+      expect(onDisk(file)).toEqual({ haltAfter: 6, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, maxPoints: null, resetAt: { '/p': T(9), '/q': T(2) } });
     });
 
     it('patching one cap keeps haltAfter, resetAt and the other cap', () => {
       const file = withFile({ haltAfter: 6, maxPrs: 4, resetAt: { '/p': T(1) } });
       writeTickFile({ maxPlans: 4 }, file);
-      expect(onDisk(file)).toEqual({ haltAfter: 6, maxPlans: 4, maxPrs: 4, lowRiskAutoMerge: false, maxUsage: null, resetAt: { '/p': T(1) } });
+      expect(onDisk(file)).toEqual({ haltAfter: 6, maxPlans: 4, maxPrs: 4, lowRiskAutoMerge: false, maxUsage: null, maxPoints: null, resetAt: { '/p': T(1) } });
       writeTickFile({ maxPrs: 1 }, file);
-      expect(onDisk(file)).toEqual({ haltAfter: 6, maxPlans: 4, maxPrs: 1, lowRiskAutoMerge: false, maxUsage: null, resetAt: { '/p': T(1) } });
+      expect(onDisk(file)).toEqual({ haltAfter: 6, maxPlans: 4, maxPrs: 1, lowRiskAutoMerge: false, maxUsage: null, maxPoints: null, resetAt: { '/p': T(1) } });
     });
 
     it('clamps an out-of-range cap to the nearest bound', () => {
@@ -321,7 +367,7 @@ describe('readTickFile / writeTickFile', () => {
     it('writes a trailing newline and 2-space JSON, like the other settings files', () => {
       const file = join(dir, 'tick.json');
       writeTickFile({ haltAfter: 4 }, file);
-      expect(readFileSync(file, 'utf8')).toBe('{\n  "haltAfter": 4,\n  "maxPlans": 3,\n  "maxPrs": 2,\n  "lowRiskAutoMerge": false,\n  "maxUsage": null,\n  "resetAt": {}\n}\n');
+      expect(readFileSync(file, 'utf8')).toBe('{\n  "haltAfter": 4,\n  "maxPlans": 3,\n  "maxPrs": 2,\n  "lowRiskAutoMerge": false,\n  "maxUsage": null,\n  "maxPoints": null,\n  "resetAt": {}\n}\n');
     });
   });
 });
