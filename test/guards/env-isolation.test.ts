@@ -27,7 +27,7 @@ const OVERWRITTEN = [
 /* Defaulted with `||=`: a suite's own value is meant to survive. */
 const DEFAULTED = ['BM_ORCH_CONTROL_HOME'];
 /* Read by the server and written by the skills alone, so env.ts may leave them: a suite that needs one points it at its own fixture. */
-const READ_ONLY = ['BM_ORCH_HOME', 'BM_PR_RESOLVE_HOME', 'BM_REGISTRY_FILE'];
+const READ_ONLY = ['BM_ORCH_HOME', 'BM_PR_RESOLVE_HOME', 'BM_REGISTRY_FILE', 'BM_RESOLVE_PARKED_HOME'];
 
 const SERVER_SRC = join(__dirname, '..', '..', 'server', 'src');
 

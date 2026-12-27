@@ -133,7 +133,8 @@ paths: ["server/src/tracker/**"]
   `open`, `merged_at`, `closed_at` and `pullRefs(body)` per PR, `pullBases` one `GET /pulls/<n>` answer per merged PR for the process (asked only for a
   still-labelled OPEN `in-review` issue's `decidingPull` — the LATEST closed referencing PR, none open — a `404` skipped without touching `access`, and so is
   every other failed read that is not a limit (#421), while a limit is recorded and stops the rest of the sync), and
-  `reviewLifted` is what `mapIssue` drops `inReview` on.
+  `reviewLifted` is what `mapIssue` drops `inReview` on. `openPull` (the newest open one referencing an issue) and `syncedAt` read the same cache for Resolve
+  parked.
   Rate limits are values, never exceptions: a sleeping repo gets no request at all, and `detail` names the reset TIME. The seventeen labels
   live in `server/src/tracker/labels.ts`, are created idempotently on a repo's first successful sync — phase 2's one write to GitHub — and agree with
   `connect`'s issue forms by a source-reading guard (`test/tracker/tracker-labels.test.ts`), never an import. Six of them are `points:<n>`, one per value of

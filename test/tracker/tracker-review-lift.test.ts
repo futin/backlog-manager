@@ -502,6 +502,52 @@ describe('reviewLifted', () => {
   });
 });
 
+/* What the parked-items view asks (#251): WHICH pull request is open for an issue, and how old that answer is. The age is the last sync that finished, because a
+   pull request a session opened since is not in this index yet. */
+describe('openPull and syncedAt', () => {
+  it('names the open PR that references the issue, and the newest when there are two', async () => {
+    const { poller: p } = poller([
+      ['/issues?', { status: 200, body: [issue(266), issue(267), pr(370, 'Refs #266', null), pr(374, 'Closes #266', null), pr(371, 'Refs #266', null)] }]
+    ]);
+    await p.tick();
+    expect([p.openPull('futin/x', 266), p.openPull('futin/x', 267)]).toEqual([374, null]);
+    p.disarm();
+  });
+
+  it('answers null for a PR that closed unmerged and for one that merged', async () => {
+    const { poller: p } = poller([
+      ['/issues?', { status: 200, body: [issue(266), issue(267), pr(362, 'Refs #266', null, 'closed', MERGED), pr(363, 'Refs #267', MERGED)] }]
+    ]);
+    await p.tick();
+    expect([p.openPull('futin/x', 266), p.openPull('futin/x', 267)]).toEqual([null, null]);
+    p.disarm();
+  });
+
+  it('answers null before the first sync, unlike reviewPullOpen, and for a repo it does not poll', () => {
+    const { poller: p } = poller([]);
+    expect([p.openPull('futin/x', 266), p.syncedAt('futin/x')]).toEqual([null, null]);
+    expect([p.openPull('other/repo', 266), p.syncedAt('other/repo')]).toEqual([null, null]);
+  });
+
+  it('syncedAt is when the last sync finished, and a sync that failed does not move it', async () => {
+    let down = false;
+    const { poller: p } = poller([['/issues?', () => (down ? { status: 500, body: { message: 'boom' } } : { status: 200, body: [issue(266)] })]]);
+    const aMoment = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 5));
+    const before = Date.now();
+    await p.tick();
+    const first = p.syncedAt('futin/x') as number;
+    expect(first >= before && first <= Date.now()).toBe(true);
+    await aMoment();
+    down = true;
+    await p.tick();
+    expect(p.syncedAt('futin/x')).toBe(first);
+    down = false;
+    await p.tick();
+    expect(p.syncedAt('futin/x') as number).toBeGreaterThan(first);
+    p.disarm();
+  });
+});
+
 /* The question behind the second in-review sentence: is a PR that references this issue OPEN right now? `decidingPull`'s first answer, read off the same index
    `reviewLifted` reads, so the two can never disagree about which PRs reference an issue. An unsynced repo answers `true` — the conservative reading, which
    keeps today's sentence and offers no Lift. */

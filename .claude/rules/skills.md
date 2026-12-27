@@ -47,9 +47,9 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   none of either. Its copies of the tool's rules — `prResolveHome`, `fileKey`, `parseFileKey` (the tool's `parseKey`, which the outcome prune uses), the target grammar, the outcome list and the lock TTL, all in
   `server/src/agents/pr-resolve.util.ts` — are pinned against the tool by `test/guards/pr-resolve-twin.test.ts`, and a change to one is a change to both. Why:
   [invariants.md](docs/subsystems/invariants.md#backlog-managerpr-resolve-has-exactly-one-writer-and-the-server-only-reads-it)
-- **`~/.backlog-manager/resolve-parked/` has exactly one writer, `resolve.mjs`; the server only reads it.** One progress file a run, `<project
-  key>/<runId>.json`, and one `lock` per project beside it, every write a temp file plus a rename; `$BM_RESOLVE_PARKED_HOME` overrides the home. The lock
-  follows `pr-resolve`'s rules, every write renews it, and a session without it writes nothing. The run file is never written. The skill and its states are in
+- **`~/.backlog-manager/resolve-parked/` has exactly one writer, `resolve.mjs`; the server only reads it.** One progress file a run, `<runId>.json` under the
+  project's key, and one `lock` per project beside it, every write a temp file plus a rename; `$BM_RESOLVE_PARKED_HOME` overrides the home. The lock follows
+  `pr-resolve`'s rules, every write renews it, and a session without it writes nothing. The run file is never written. The skill and its states are in
   `docs/subsystems/skills.md`.
 - **A tick does at most one unit of work, only when the project is idle, and never executes a plan that still carries `plan-review`.** `tick.mjs decide` prints
   ONE verdict — `execute`, `groom`, `recover`, `busy` or `idle` — and writes the lock only for the first two; the skill carries that verdict out in its own

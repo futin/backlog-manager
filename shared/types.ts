@@ -825,6 +825,56 @@ export interface PrResolvePayload {
   resolves: PrResolveState[];
 }
 
+// ── Resolve parked items ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// `docs/subsystems/api.md`. Resolve parked starts one `backlog-resolve` session on an ended run's parked items; the server keeps the in-memory reservation
+// (`agents/resolve-parked.service.ts`) and reads the session's progress file and lock, and says of every parked item whether it still needs work.
+
+/** Where a resolve session is with one item, as it writes it. `checking`, `asks` and `working` are the ones only a live session can be in. */
+export type ResolveParkedState = 'checking' | 'asks' | 'working' | 'pr-open' | 'closed' | 'held' | 'left';
+
+/** `POST /api/agents/dispatch-resolve-parked`'s body — nothing else is read: the trigger is composed server-side, and the items are the session's to find. */
+export interface ResolveParkedRequest {
+  project: string;
+  runId: string;
+}
+
+/** One parked item, under the newest run that parked it. */
+export interface ResolveParkedItem {
+  /** The bare issue number. */
+  id: string;
+  title: string;
+  /** Why it was parked, from the newest run that recorded a branch for it. */
+  reason: string | null;
+  /** What a session would do with it first. A guess made from the run file alone; the session decides after its own check. */
+  hint: string;
+  /** From the tracker's cache; `unknown` until this process has synced the repo once. */
+  issue: 'open' | 'closed' | 'unknown';
+  pr: { number: number; url: string } | null;
+  /** Whether it still needs work: its issue is not closed and no pull request is open for it. */
+  counts: boolean;
+  /** The session's word for it; `stopped` when its session is gone and left it unfinished; `null` when no session touched it, or what one said is over. */
+  state: ResolveParkedState | 'stopped' | null;
+  note: string | null;
+  loop: number | null;
+  loops: number | null;
+}
+
+/** One ended run with parked items. A run is still listed when none of its items counts any more. */
+export interface ResolveParkedRun {
+  project: string;
+  runId: string;
+  /** The session working on this run's items; `sessionId` is `null` while the spawn is still answering, or when it never said. */
+  live: { sessionId: string | null } | null;
+  /** How many questions the live session asked in its one round. */
+  questions: number;
+  items: ResolveParkedItem[];
+}
+
+/** `GET /api/agents/resolve-parked`'s answer: this machine's ended runs of GitHub-backed projects that have a parked item no later run took over. */
+export interface ResolveParkedPayload {
+  runs: ResolveParkedRun[];
+}
+
 // ── GitLab connection (Jira › delivery) ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 // Spec: docs/superpowers/specs/2026-11-12-gitlab-connection-design.md §5–§6. Read-only, in memory, keyed by GitLab project; `server/src/gitlab/poller.service.ts`
 // is the one writer of everything below.

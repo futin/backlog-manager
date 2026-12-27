@@ -2774,7 +2774,7 @@ So the one method that makes the call, `AgentsService.launch()`, says which of t
 was never made reached nobody: both started nothing. Everything else — a timeout, a connection that dropped, a 2xx this server can read no session id out of —
 is `SpawnOutcomeUnknown`, the same 502 with a sentence that ends in what to do about it. `ETIMEDOUT` is deliberately not on the never-connected list, because
 the operating system reports it for an established connection too, and calling a started session "nothing" is the expensive mistake here. A class rather than a
-phrase in the message, for the reason `RUN_IN_PROGRESS_CODE` is a code: five callers decide on it, and a reworded sentence must not change what they decide.
+phrase in the message, for the reason `RUN_IN_PROGRESS_CODE` is a code: six callers decide on it, and a reworded sentence must not change what they decide.
 
 Each launch keeps what it already had, and each has an end that needs no person: `RUN_STALE_MS`, or sooner whatever would have retired the record of a launch
 that worked — a run file for an orchestrate, a claim above the floor for an item. The floor is the one read before the spawn, because the session can claim
@@ -2787,6 +2787,33 @@ look, and the alternative was two sessions.
 The item reservation (`itemSpawning`) is new with the same change. Everything `dispatch()` checks is a record somebody writes later — a run, a claim, a remote's
 starting entry — so two clicks inside one spawn cleared all of it and started two sessions, which the claim protocol then settled only after both had begun
 work.
+
+## Resolving parked items: the session decides, the server only starts it and reads
+
+An ended run leaves its parked items with nobody on them (#251). **Resolve parked** starts one session on all of them, and what that session does with an item
+depends on things only it can find: whether the change is already on the target, whether a refused call was harmless, whether old work still applies. The server
+could read some of that. It does not, because an answer worked out twice is two answers, and the one drawn on the button would be the older one. So the trigger
+carries the run's id and nothing else, and the words beside each item before a press are called a hint and are allowed to be wrong.
+
+**One session a project, not one a run.** Two sessions would branch and claim in the same repo, and an item parked by two runs belongs to the newer one only,
+which two sessions reading at different moments need not agree on. The map in memory refuses the second press. The skill's lock refuses what the map cannot see:
+a session typed by hand, or one started before the server restarted.
+
+**Three things can say what became of an item, and they are not equals.** The tracker's cache is the truth about issues and pull requests, but it is as old as
+the last sync, so the pull request a session opened a minute ago is not in it. The progress file is exact about that, and stays on disk forever. Hence the
+order: a `pr-open` or `closed` newer than the last sync is believed, and after that sync the tracker is. Without the first half every finished item would flash
+back as parked; without the second, a pull request closed without merging would hide its item for good. After the session is gone its other words hold only
+while they can still be true: `checking`, `asks` and `working` need somebody working and read as stopped, and `left` and `held` keep their note, which is the
+only place that says why.
+
+**The session's end is its lock gone beside a progress file it wrote.** `finish` removes the lock and leaves the file. The lock alone would not do, because a
+session that has not reached `start` yet has none either. The file alone would not, because it is there from the first minute.
+
+**An item only counts in the newest run that parked it, and only if its id is an issue number.** A project that moved to GitHub keeps its older run files, whose
+queues hold ids like `bug-3`. Nothing can claim those, open a pull request for them or tell that they are done, so they would hold the button up forever.
+
+The two sides may not import each other, so the server keeps a copy of the tool's rules about runs and paths. `test/guards/resolve-parked-twin.test.ts` runs
+both over one set of files, because a copy that is only compared as text can agree in words and differ in what it picks.
 
 ## A resume is serialized at three layers
 

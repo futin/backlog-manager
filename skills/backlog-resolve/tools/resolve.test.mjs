@@ -250,6 +250,15 @@ test('an item parked again without a branch is the newer run\'s, with the older 
   assert.deepEqual(reasonOf(from.run, '863'), { kind: 'fix-exhausted', reason: 'real' });
 });
 
+test('an item from before the project moved to GitHub is no parked item: its id names no issue', () => {
+  const fx = fixture();
+  save(fx, runOf(A, [row('bug-3'), row('#41'), row('task-12')]));
+  assert.deepEqual(listed(fx, A), ['41']);
+  save(fx, runOf(A, [row('bug-3'), row('task-12')]));
+  const r = cli(fx, 's1', ['start', '--run', A]);
+  assert.deepEqual([r.code, /no parked item/.test(r.out.why)], [3, true]);
+});
+
 test('an item no run recorded a branch for keeps the asked run as its source', () => {
   const fx = fixture();
   save(fx, runOf(A, [row('41', { branch: null }), row('42')], { attention: [{ id: '41', kind: 'parked', detail: 'older' }] }));

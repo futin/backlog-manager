@@ -84,9 +84,12 @@ function parkedRun(runs, id) {
   return null;
 }
 
-/** The ids still parked in `entry`, in its queue order. */
+/**
+ * The ids still parked in `entry`, in its queue order. Only issue numbers: a run from before the project moved to GitHub parked `bug-3`, which names no issue, so
+ * nothing could ever claim it, open a pull request for it or tell that it is done.
+ */
 export function parkedIn(runs, entry) {
-  return entry.run.queue.map((item) => bareId(item.id)).filter((id) => parkedRun(runs, id) === entry);
+  return entry.run.queue.map((item) => bareId(item.id)).filter((id) => /^\d+$/.test(id) && parkedRun(runs, id) === entry);
 }
 
 /**
