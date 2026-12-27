@@ -278,6 +278,8 @@ describe('ItemsStep', () => {
       expect(box('#2')).not.toBeChecked();
       expect(box('#2')).toHaveAccessibleDescription(HOLD_REASON);
       expect(screen.getAllByText(HOLD_REASON)).toHaveLength(1);
+      // In the title's own column: beside the row's head it began under the checkbox instead of under the title it is about.
+      expect(screen.getByText(HOLD_REASON).closest('.run-drawer-item-title')).toHaveTextContent(/^item 2/);
       for (const id of ['#1', '#3', '#4']) {
         expect(box(id)).toBeEnabled();
         expect(box(id)).toBeChecked();

@@ -252,6 +252,13 @@ export function ItemsStep({ draft }: StepProps) {
                         )}
                       </span>
                     )}
+                    {/* In the title's cell, so it starts where the title does
+                        whatever the width of the id before it. */}
+                    {held !== null && (
+                      <span id={noteId} className="orchestrate-held-note">
+                        {held}
+                      </span>
+                    )}
                   </span>
                   {/* A number alone reads as nothing to a screen reader,
                       and a dash as less; `img` is the role that may carry
@@ -261,11 +268,6 @@ export function ItemsStep({ draft }: StepProps) {
                   </span>
                   <span className={`orchestrate-preview-action ${action}`}>{actionLabel(item, action)}</span>
                 </div>
-                {held !== null && (
-                  <div id={noteId} className="orchestrate-held-note">
-                    {held}
-                  </div>
-                )}
               </div>
             ))}
           </div>
