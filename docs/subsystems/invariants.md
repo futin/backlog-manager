@@ -5426,8 +5426,9 @@ off. So `stage <n> parked` and `stage <n> needs-answers` claim it by `preflight`
 not this run's to stop. Any other refusal still writes the stop, with one stderr line, because the person has to be told whether or not GitHub answers.
 
 **One accepted gap.** `needs-answers` does not release the claim, so the stage reaches the issue only through a heartbeat, and a heartbeat that failed is one
-stderr line. If that publish and every later one fail, `finish` releases a claim that still names the stage before, and the item is not held. The attention
-comment and the run file still carry the question, and the cost is what every stop cost before: one more run that stops on it.
+stderr line. `finish` therefore publishes it once more right before it releases, and a resumed run does so for every item it takes again, because the takeover's
+new claim starts with no stage. If all of those fail, the claim is released without the stop on it, and the item is not held. The attention comment and the run
+file still carry the question, and the cost is what every stop cost before: one more run that stops on it.
 
 A files project keeps no claim, so it has no hold, no `Clear hold` and no `backlog.mjs unhold`.
 

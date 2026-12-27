@@ -1292,7 +1292,12 @@ test('bug-40: abort releases every claim the run still holds, reason aborted, be
   }
 
   const order = requests.filter((r) => r.method === 'POST' && ['/api/items/release', '/api/items/heartbeat'].includes(r.path)).map((r) => r.path);
-  assert.deepEqual(order, ['/api/items/release', '/api/items/release', '/api/items/heartbeat'], 'the finished stamp must land after every release');
+  // The first beat publishes the `needs-answers` stop on the claim about to be released.
+  assert.deepEqual(
+    order,
+    ['/api/items/release', '/api/items/heartbeat', '/api/items/release', '/api/items/heartbeat'],
+    'the finished stamp must land after every release',
+  );
 });
 
 test('bug-40: a refused release is one stderr line and abort still exits 0 with the run aborted', async (t) => {
@@ -1345,7 +1350,38 @@ test('#240: finish --status done releases a needs-answers claim, reason finished
   assert.equal(released[0].body.reason, 'finished');
   assert.equal(released[0].body.runId, runId);
   const order = requests.filter((r) => r.method === 'POST' && ['/api/items/release', '/api/items/heartbeat'].includes(r.path)).map((r) => r.path);
-  assert.deepEqual(order, ['/api/items/release', '/api/items/heartbeat'], 'the finished stamp must land after the release');
+  assert.deepEqual(
+    order,
+    ['/api/items/heartbeat', '/api/items/release', '/api/items/heartbeat'],
+    'the stop is published, the claim released, and the finished stamp must land after the release',
+  );
+});
+
+// The hold on an item a run stopped for a person is read off the stage its claim carries. A resume takes the item again on a NEW comment, which starts with
+// no stage, so without these two publishes the stop left with the old comment and the next run took the item again.
+test('a resumed run publishes the stage of each item it re-claims, on the new claim', async (t) => {
+  const { home, project } = await seededTrackerRun(t, [
+    { id: '5', stage: 'needs-answers', claim: 505 },
+    { id: '7', stage: 'parked', claim: 507 },
+  ]);
+  const routes = { ...FINISH_ROUTES, '/api/items/claim': { status: 201, body: { commentId: 605, record: { v: 1 } } } };
+  const { out, requests } = await withApi(routes, (port) => runApi(project, home, port, 'claim'));
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(posts(requests, 'heartbeat').map((r) => [r.body.id, r.body.commentId, r.body.state?.stage]), [['#5', 605, 'needs-answers']]);
+});
+
+test('finish publishes a needs-answers stage before it gives the claim back, and only that one', async (t) => {
+  const { home, project } = await seededTrackerRun(t, [
+    { id: '5', stage: 'needs-answers', claim: 505 },
+    { id: '7', stage: 'reviewing', claim: 507 },
+  ]);
+  const { out, requests } = await withApi(FINISH_ROUTES, (port) => runApi(project, home, port, 'finish', '--status', 'done'));
+  assert.equal(out.status, 0, out.stderr);
+  const sent = requests
+    .filter((r) => r.method === 'POST' && r.body?.commentId === 505 && r.body.finished === undefined)
+    .map((r) => [r.path, r.body.state?.stage ?? r.body.reason]);
+  assert.deepEqual(sent, [['/api/items/heartbeat', 'needs-answers'], ['/api/items/release', 'finished']]);
+  assert.deepEqual(posts(requests, 'heartbeat').filter((r) => r.body.state !== undefined).map((r) => r.body.id), ['#5']);
 });
 
 test('#240: finish --status failed releases too', async (t) => {

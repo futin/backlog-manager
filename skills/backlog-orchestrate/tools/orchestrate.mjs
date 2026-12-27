@@ -1384,6 +1384,9 @@ function cmdClaim(argv) {
     }
     run.updatedAt = nowISO();
     writeRunAtomic(dir, run);
+    // The takeover posted a new comment per item, and a new claim carries no stage. A `needs-answers` item may never be touched again by this run, so its stop
+    // would stay on the retired comment and the item would read as free once the run ends: `deriveHold` reads the newest claim's stage and no other.
+    heartbeatHeldClaims(run);
     console.log(JSON.stringify({ runId: run.runId, driver: run.driver, updatedAt: run.updatedAt, reclaimed }));
     return 0;
   }
@@ -5604,7 +5607,10 @@ function cmdFinish(argv) {
     if (status !== 'paused') {
       const reason = status === 'aborted' ? 'aborted' : 'finished';
       for (const item of run.queue) {
-        if (item.claim !== undefined && !CLAIM_RELEASE_STAGES.has(item.stage)) trackerRelease(run, item, reason);
+        if (item.claim === undefined || CLAIM_RELEASE_STAGES.has(item.stage)) continue;
+        // The last chance to say why the item stopped: the hold is read off this claim's stage, and every heartbeat since the stop may have failed.
+        if (item.stage === 'needs-answers') trackerHeartbeat(run, item);
+        trackerRelease(run, item, reason);
       }
     }
     trackerFinish(run, status);

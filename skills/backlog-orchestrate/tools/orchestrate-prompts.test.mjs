@@ -1192,6 +1192,7 @@ test('the body no longer carries the rare-path prose, and the four references ho
   // Moved, not deleted: each needle is a rule or a template that now lives in exactly one reference, and is absent from the body.
   for (const [file, needle, rule] of [
     ['questions.md', 'assume <id> --json', 'a decided answer is recorded with `assume`'],
+    ['questions.md', '--detail "stop reason 4 — a product fork no document settles: <the decision that is open, your words>"', 'a stop under `decide` names the open decision, which is what the board shows as why the item is held'],
     ['questions.md', 'A decided answer is an assumption', 'a decided answer is written as an assumption, never as a human ruling'],
     ['stopping.md', 'You are here because `stage <id> preflight` or `stage <id> dispatched` exited `6`', 'the pause path'],
     ['stopping.md', 'You are here because a command exited `10`', 'the stop path'],
