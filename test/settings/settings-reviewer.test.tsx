@@ -374,6 +374,7 @@ describe('the Orchestrate sheet Reviewer section', () => {
           source="github"
           items={[]}
           spawnMaxPermission="acceptEdits"
+          now={Date.now()}
           onClose={() => {}}
           refresh={() => {}}
         />

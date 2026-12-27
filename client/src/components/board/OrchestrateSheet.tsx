@@ -79,6 +79,7 @@ export function OrchestrateSheet({
   source,
   items,
   spawnMaxPermission,
+  now,
   onClose,
   refresh
 }: {
@@ -106,6 +107,8 @@ export function OrchestrateSheet({
    *  place for the two to drift apart, buying nothing the submit's own
    *  error path doesn't already cover. */
   spawnMaxPermission: PermissionMode | null;
+  /** `BoardView`'s own clock, so an item in progress on its card is in progress here (`splitInProgress`, lib/orchestrate-draft.ts). */
+  now: number;
   onClose: () => void;
   /** `useOrchestratorRuns()`'s own refresh — called after both a
    *  successful start (so the strip has the new run before the next
@@ -115,7 +118,7 @@ export function OrchestrateSheet({
 }) {
   // Every piece of the run's state but `step` — the picks, the three reads, the selection, the order and `start` — is the hook's (#306), and the step views
   // below are presentational over what it returns.
-  const draft = useOrchestrateDraft({ project, source, items, spawnMaxPermission, refresh, onClose });
+  const draft = useOrchestrateDraft({ project, source, items, spawnMaxPermission, now, refresh, onClose });
   const { busy, emptySelection, runOn, start, reviewLimitInvalid } = draft;
   /**
    * Which of the three steps is on screen (design §7). Held here rather than

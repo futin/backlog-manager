@@ -1966,6 +1966,21 @@ test('plan: a task with a real ## Plan is ready, with empty reasons', (t) => {
   assert.deepEqual(item.reasons, []);
 });
 
+// Case 1b: the same item with a session's stamp on it. No repository here, so this is the working-copy branch of the gate; the committed branch and the
+// tracker have their own cases in orchestrate-tracker.test.mjs.
+test('plan with no git view: an item a session is working is gated, with that reason first', (t) => {
+  const { home, project } = planFixture(t);
+  const file = path.join(project, 'backlog', 'tasks', 'open', 'task-1-show-a-queue-preview-before-an-orchestrator-run-starts.md');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('---\n', '---\nstarted: 2026-12-27T08:00:00Z\nphase: execute\n'));
+
+  const queue = JSON.parse(plan(project, home, '--json').stdout);
+
+  const gated = queue.find((q) => q.id === 'task-1');
+  assert.equal(gated.gate, 'ungroomed');
+  assert.equal(gated.reasons[0], 'a session is already working this item (executing since 2026-12-27T08:00:00Z)');
+  assert.equal(queue.find((q) => q.id === 'bug-7').gate, 'ready');
+});
+
 // Case 2: the heading is there, but nothing under it — ungroomed, and the
 // reason has to actually say so, not just fail silently.
 test('plan: a task whose ## Plan heading has only whitespace under it is ungroomed, and the reason names the empty Plan', (t) => {

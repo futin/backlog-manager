@@ -2,7 +2,7 @@ import { actionLabel } from '../../../../../shared/agent';
 import { Chip } from '../../ui/Chip';
 import { Pill } from '../../ui/Pill';
 import { Select } from '../../ui/Select';
-import { hiddenText, pointsSummary, pointsText, splitByPoints } from '../../../lib/orchestrate-draft';
+import { ALL_IN_PROGRESS, hiddenText, pointsSummary, pointsText, splitByPoints } from '../../../lib/orchestrate-draft';
 import { POINTS } from '../../../../../shared/types';
 import type { StepProps } from './types';
 
@@ -20,6 +20,7 @@ export function ItemsStep({ draft }: StepProps) {
     narrowed,
     selectedIds,
     queue,
+    inProgress,
     maxPoints,
     setMaxPoints,
     visible,
@@ -37,11 +38,13 @@ export function ItemsStep({ draft }: StepProps) {
     deselectUncommitted
   } = draft;
   const { above, unscored } = splitByPoints(queue, maxPoints);
-  const hidden = hiddenText(above, unscored, maxPoints);
+  const hidden = hiddenText(inProgress, above, unscored, maxPoints);
   const summary = pointsSummary(
     visible.filter(({ item }) => isSelected(item.id)),
     maxPoints
   );
+  // Nothing to offer because sessions hold all of it: the empty state says so itself, so the refusal line below, the same sentence, stays out.
+  const allInProgress = queue.length === 0 && inProgress > 0;
   return (
     <div className="orchestrate-step-body" data-testid="orchestrate-step-items">
       <div className="sheet-note">
@@ -147,7 +150,7 @@ export function ItemsStep({ draft }: StepProps) {
       )}
 
       {queue.length === 0 ? (
-        <div className="drawer-empty">nothing groomed and open in this project</div>
+        <div className="drawer-empty">{allInProgress ? ALL_IN_PROGRESS : 'nothing groomed and open in this project'}</div>
       ) : (
         <>
           {/* Buttons rather than a tri-state header checkbox: an
@@ -266,8 +269,9 @@ export function ItemsStep({ draft }: StepProps) {
           `start`: the two are the same refusal one screen apart, and
           blocking it here means the state can never reach a screen
           that would have to explain itself all over again. The words are
-          `selectionRefusal`'s: a points limit has two of its own. */}
-      {refusal !== null && <div className="sheet-note">{refusal}</div>}
+          `selectionRefusal`'s: a points limit has two of its own, and
+          the one for a queue wholly in progress is drawn above. */}
+      {refusal !== null && !allInProgress && <div className="sheet-note">{refusal}</div>}
     </div>
   );
 }

@@ -102,6 +102,7 @@ describe('isAllowedHost', () => {
       expect(isAllowedHost('corp.example.evil.test:4322', env)).toBe(false);
       // A look-alike domain anyone can register ends in the same letters; only the entry's own dot keeps it out, and with it the bare apex.
       expect(isAllowedHost('evilcorp.example:4322', env)).toBe(false);
+      expect(isAllowedHost('x.evilcorp.example:4322', env)).toBe(false);
       expect(isAllowedHost('corp.example:4322', env)).toBe(false);
     });
 

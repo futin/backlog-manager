@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { RUN_STALE_MS } from '../../shared/types';
-import type { OrchestratorRun, RunStage } from '../../shared/types';
+import type { OrchestratorRun, RunQueueItem, RunStage } from '../../shared/types';
 import rawFixture from '../fixtures/orchestrator-run.json';
 
 // The fixture is authored as plain JSON (it is also loaded by the standalone
@@ -48,6 +48,69 @@ describe('the orchestrator-run fixture', () => {
     expect(fixture.queue.length).toBeGreaterThan(0);
     for (const item of fixture.queue) {
       expect(KNOWN_STAGES).toContain(item.stage);
+    }
+  });
+
+  /** Each field of `T` against whether a run file may lack it. Typed this way the compiler refuses an object that misses, invents or mislabels a field. */
+  type Shape<T> = { [K in keyof T]-?: undefined extends T[K] ? 'optional' : 'required' };
+  const RUN_SHAPE: Shape<OrchestratorRun> = {
+    runId: 'required',
+    project: 'required',
+    status: 'required',
+    startedAt: 'required',
+    updatedAt: 'required',
+    unpausedAt: 'optional',
+    maxItems: 'required',
+    base: 'required',
+    baseTree: 'optional',
+    mergeMode: 'required',
+    mergeModeEffective: 'required',
+    mergeModeNote: 'required',
+    prTarget: 'required',
+    prUrl: 'required',
+    questionMode: 'required',
+    fixLoopLimit: 'optional',
+    driver: 'optional',
+    reviewConfig: 'optional',
+    queue: 'required',
+    attention: 'required'
+  };
+  const ITEM_SHAPE: Shape<RunQueueItem> = {
+    id: 'required',
+    title: 'required',
+    points: 'optional',
+    stage: 'required',
+    sessionId: 'required',
+    pid: 'required',
+    worktree: 'required',
+    branch: 'required',
+    cutCommit: 'optional',
+    permissionMode: 'required',
+    fixLoops: 'required',
+    stageAt: 'required',
+    verification: 'required',
+    questions: 'required',
+    note: 'required',
+    assumptions: 'required',
+    usage: 'optional',
+    claim: 'optional',
+    claimBilled: 'optional'
+  };
+
+  /** The required fields `value` lacks, and the fields it carries that the type does not have. */
+  function drift(value: object, shape: Record<string, 'optional' | 'required'>): { missing: string[]; unknown: string[] } {
+    return {
+      missing: Object.keys(shape).filter((key) => shape[key] === 'required' && !Object.hasOwn(value, key)),
+      unknown: Object.keys(value).filter((key) => !Object.hasOwn(shape, key))
+    };
+  }
+
+  // The `as` cast at the top hides a field the types gained, lost or renamed since the fixture was written, and every consumer of the fixture then tests a
+  // run no tool writes.
+  it('has every required field of the types, and none the types do not know', () => {
+    expect(drift(fixture, RUN_SHAPE)).toEqual({ missing: [], unknown: [] });
+    for (const item of fixture.queue) {
+      expect({ id: item.id, ...drift(item, ITEM_SHAPE) }).toEqual({ id: item.id, missing: [], unknown: [] });
     }
   });
 

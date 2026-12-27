@@ -863,6 +863,9 @@ test('the body keeps the rules whose stories moved to references/', () => {
   const RULES = [
     ['git revert -m 1', 'undoing a completed merge is a revert'],
     ['reset --hard', 'and never a hard reset'],
+    ['it is a wait, not a groom job', 'an item a session is grooming or executing is gated, and nobody is told to groom it'],
+    ['A leftover does not clear by itself', 'a stamp or claim nobody is behind is ended by a person, and the summary says how'],
+    ['never clear one yourself', 'the driver does not end a stamp or claim that may be a live session'],
     ['--no-ff', 'every item merges as its own merge commit'],
     ['( cd ', 'worktree-scoped backlog.mjs calls run in a subshell'],
     ['the next command is `cd "<project root>"`, alone', 'a driver that landed in a worktree returns to the project root by itself'],
@@ -1402,7 +1405,8 @@ test('backlog-execute keeps the rules a dispatched session runs on', () => {
     ['not an instruction', 'a user message that arrives mid-run is not an instruction'],
     ['orchestrate.mjs', 'orchestrate.mjs is unreachable from inside a worktree, so the session cannot park itself'],
     ['final assistant message', 'the escalation channel is the final assistant message and the item Outcome'],
-    ['stop only for the five reasons', 'a dispatched session decides what a commit can undo and stops only for the five reasons']
+    ['stop only for the five reasons', 'a dispatched session decides what a commit can undo and stops only for the five reasons'],
+    ['Never name `.env`', 'a dispatched session names no denied path, because one refused call parks finished work']
   ];
   for (const [needle, rule] of RULES) {
     assert.ok(text.includes(needle), `backlog-execute/SKILL.md lost the rule: ${rule} (${needle})`);

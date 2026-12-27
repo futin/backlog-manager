@@ -1694,6 +1694,150 @@ test('plan: an execute/<n> branch does not gate a tracker issue, whose guard is 
   assert.equal(JSON.parse(out.stdout).find((r) => r.id === '12').gate, 'ready');
 });
 
+// --- an item a session is grooming or executing is gated ---------------------
+// Two sessions on one item is two worktrees and two answers for one piece of work. The board's Orchestrate sheet leaves such an item out; a run started any
+// other way, or an item somebody picks up after the launch, has only this gate. A files item's stamp is written by `backlog.mjs start` into the working copy
+// and is normally never committed, so it is the one fact this gate reads there and not at `<base>`.
+const STAMPED_AT = '2026-12-27T08:00:00Z';
+const progressReason = (label, since = STAMPED_AT) => `a session is already working this item (${label} since ${since})`;
+const BUG_7 = ['backlog', 'bugs', 'open', 'bug-7-dispatch-launch-sheet-drops-the-selected-model-on-a-fast-double-click.md'];
+const BUG_2 = ['backlog', 'bugs', 'open', 'bug-2-settings-hue-swatch-preview-lags-one-theme-change-behind.md'];
+
+// The same shape and reason as `markPlanReview`. `lines` goes into the frontmatter as it is, so a case can put another key beside the stamp.
+function stampStarted(file, phase, lines = '') {
+  const text = fs.readFileSync(file, 'utf8');
+  assert.ok(text.startsWith('---\n'), `expected a frontmatter fence in ${file}`);
+  fs.writeFileSync(file, text.replace('---\n', `---\nstarted: ${STAMPED_AT}\nphase: ${phase}\n${lines}`));
+}
+
+test('plan: an uncommitted started stamp gates a files item, with the reason first', (t) => {
+  const { home, project } = planGitFixture(t);
+  stampStarted(path.join(project, ...PLAN_REVIEW_TASK_1), 'execute');
+
+  const queue = JSON.parse(plan(project, home, '--json').stdout);
+  const gated = queue.find((q) => q.id === 'task-1');
+  assert.equal(gated.gate, 'ungroomed');
+  assert.equal(gated.reasons[0], progressReason('executing'));
+  assert.deepEqual(gated.questions, []);
+  assert.equal(queue.find((q) => q.id === 'bug-7').gate, 'ready', 'a sibling with no stamp stays ready');
+});
+
+test('plan --max: an item in progress takes no slot', (t) => {
+  const { home, project } = planGitFixture(t);
+  stampStarted(path.join(project, ...BUG_7), 'groom');
+
+  const queue = JSON.parse(plan(project, home, '--max', '1', '--json').stdout);
+  assert.equal(queue.find((q) => q.id === 'bug-7').reasons[0], progressReason('grooming'));
+  const next = queue.find((q) => q.id === 'task-1');
+  assert.equal(next.gate, 'ready');
+  assert.equal(next.beyondMax, false);
+});
+
+test('plan --ids naming an item in progress lists and gates it rather than dropping it', (t) => {
+  const { home, project } = planGitFixture(t);
+  stampStarted(path.join(project, ...PLAN_REVIEW_TASK_1), 'execute');
+
+  const out = plan(project, home, '--ids', 'task-1', '--json');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(
+    JSON.parse(out.stdout).map((q) => [q.id, q.gate, q.reasons[0]]),
+    [['task-1', 'ungroomed', progressReason('executing')]]
+  );
+});
+
+test('plan: nothing but the stamp is read off the working copy of a committed item', (t) => {
+  const { home, project } = planGitFixture(t);
+  const before = JSON.parse(plan(project, home, '--json').stdout);
+  stampStarted(path.join(project, ...PLAN_REVIEW_TASK_1), 'execute', 'runner-fix: true\npoints: 13\n');
+
+  const after = JSON.parse(plan(project, home, '--json').stdout);
+  assert.deepEqual(
+    after.map((q) => [q.id, q.points, q.hoisted]),
+    before.map((q) => [q.id, q.points, q.hoisted])
+  );
+  assert.equal(after.find((q) => q.id === 'task-1').reasons[0], progressReason('executing'));
+});
+
+test('plan: an item in progress that is ungroomed at base keeps both reasons, in progress first', (t) => {
+  const { home, project } = planGitFixture(t);
+  const baseReasons = JSON.parse(plan(project, home, '--ids', 'bug-2', '--json').stdout)[0].reasons;
+  assert.ok(baseReasons.length > 0, 'bug-2 is ungroomed in the fixture');
+  // Groomed in the working copy only, so a gate that took the body from there as well would lose the reasons `<base>` gives.
+  const file = path.join(project, ...BUG_2);
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('## Cause\n\nunknown', '## Cause\n\nA stale memo.').replace('## Fix\n\nunknown', '## Fix\n\nKey the memo on the theme.'));
+  stampStarted(file, 'groom');
+
+  const [gated] = JSON.parse(plan(project, home, '--ids', 'bug-2', '--json').stdout);
+  assert.deepEqual(gated.reasons, [progressReason('grooming'), ...baseReasons]);
+});
+
+test('plan: an item in progress that an execute branch also holds reads in progress, then held', (t) => {
+  const { home, project } = planGitFixture(t);
+  stampStarted(path.join(project, ...PLAN_REVIEW_TASK_1), 'execute');
+  assert.equal(git(project, 'branch', 'execute/task-1').status, 0);
+
+  const gated = JSON.parse(plan(project, home, '--json').stdout).find((q) => q.id === 'task-1');
+  assert.deepEqual(gated.reasons, [progressReason('executing'), EXECUTE_HELD_REASON]);
+});
+
+test('plan: an item not committed on base keeps only that reason, stamped or not', (t) => {
+  const { home, project } = planGitFixture(t);
+  fs.writeFileSync(path.join(project, TASK_9_REL), TASK_9_BODY);
+  stampStarted(path.join(project, TASK_9_REL), 'groom');
+
+  const item = JSON.parse(plan(project, home, '--json').stdout).find((q) => q.id === 'task-9');
+  assert.equal(item.reasons.length, 1);
+  assert.match(item.reasons[0], /^not committed on main/);
+});
+
+const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+test('plan on a tracker project gates an issue a live claim holds, with the reason first', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const items = [apiItem(project, 3, { started: STAMPED_AT, phase: 'groom', holder: { session: 's-3', heartbeat: minutesAgo(1) } }), apiItem(project, 4)];
+
+  const { out } = await withApi(gateRoutes(items, { 3: GROOMED_TASK_BODY, 4: GROOMED_TASK_BODY }), (port) => runApi(project, home, port, 'plan', '--project', project, '--json'));
+
+  assert.equal(out.status, 0, out.stderr);
+  const rows = JSON.parse(out.stdout);
+  const gated = rows.find((r) => r.id === '3');
+  assert.equal(gated.gate, 'ungroomed');
+  assert.equal(gated.reasons[0], progressReason('grooming'));
+  assert.deepEqual(gated.questions, []);
+  assert.equal(rows.find((r) => r.id === '4').gate, 'ready');
+});
+
+test('plan on a tracker project: a silent hand claim lets the issue through, a silent run claim does not', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const silent = { session: 's', heartbeat: minutesAgo(16) };
+  const items = [
+    apiItem(project, 3, { started: STAMPED_AT, phase: 'execute', holder: silent }),
+    apiItem(project, 4, { started: STAMPED_AT, phase: 'execute', holder: { ...silent, run: 'run-20261227-080000' } })
+  ];
+
+  const { out } = await withApi(gateRoutes(items, { 3: GROOMED_TASK_BODY, 4: GROOMED_TASK_BODY }), (port) => runApi(project, home, port, 'plan', '--project', project, '--json'));
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(
+    JSON.parse(out.stdout).map((r) => [r.id, r.gate, r.reasons]),
+    [
+      ['3', 'ready', []],
+      ['4', 'ungroomed', [progressReason('executing')]]
+    ]
+  );
+});
+
+test('an in-review issue a live claim holds reads in progress, then in review', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const items = [apiItem(project, 3, { inReview: true, started: STAMPED_AT, phase: 'execute', holder: { session: 's-3', heartbeat: minutesAgo(1) } })];
+
+  const { out } = await withApi(gateRoutes(items, { 3: GROOMED_TASK_BODY }), (port) => runApi(project, home, port, 'plan', '--project', project, '--json'));
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(JSON.parse(out.stdout)[0].reasons, [progressReason('executing'), IN_REVIEW_REASON]);
+});
+
 // --- #887: the pre-flight record is tied to the body the gate read -----------
 //
 // `verify` runs a `## Done when` command nobody allowlisted only because `stage <n> preflight` recorded it as one the gate saw. The gate and the record are two

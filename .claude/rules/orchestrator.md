@@ -258,8 +258,12 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   sets `BacklogItem.queued` and only the card reads it, as `queuedReading`'s `'live' | 'stale' | null`. A `files` project makes no label call on any path. Why:
   [invariants.md](docs/subsystems/invariants.md#orchestratorqueued-is-a-plan-never-a-claim)
 - **The server's `orchestrator/` module is a read-only view of the run-state directory**, save the one file it writes there (`pause-control.util.ts`) and, in the database, the watchdog config and the tracker sync intervals `POST /api/trackers/sync` (`tracker-sync.controller.ts`) writes.
+- **An item a session is grooming or executing is gated `ungroomed`, its reason first.** `inProgressGate` is the outermost gate of both sources. Its rule,
+  `progressBlock` in `orchestrate.mjs`, is a hand copy of `client/src/lib/item-progress.ts`'s; `test/guards/progress-block-twin.test.ts` runs both. For a
+  committed files item it takes `started` and `phase`, and nothing else, from the working copy, because a stamp is normally never committed. An item not on
+  `<base>` keeps its one reason.
 - **A files item an execute branch or tree holds is gated `ungroomed`, never dropped.** `executeHeld` matches `execute/<id>` and `.worktrees/execute-<id>` exactly, and
-  `executeHeldGate` sits over `planReviewGate` in both content branches of `buildGatedQueue`, so its reason reads first. `trackerCandidates` never calls it. The
+  `executeHeldGate` sits over `planReviewGate` in both content branches of `buildGatedQueue`, so its reason reads before that one's. `trackerCandidates` never calls it. The
   sentence is a hand copy of `EXECUTE_HELD_REASON`, pinned by `test/agents/agents-shared.test.ts`; `executeTaken` and `executeHeldBlock` are its twins (#427),
   and the names all three probe are pinned across `shared/agent.ts` + `held.util.ts`, `orchestrate.mjs` and `tick-lib.mjs` by
   `test/guards/execute-held-twin.test.ts` (#657).
