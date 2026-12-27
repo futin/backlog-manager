@@ -162,6 +162,12 @@ not spent on an item execute would refuse in its first minute:
   `feature/x` reads `ready` in a default preview and `ungroomed` in the run that follows. This is the one place in this file where forgetting a flag produces a
   wrong answer rather than an error.
 
+  **An item somebody is already grooming or executing is gated too, and it is a wait, not a groom job**: `a session is already working this item (…)`, or `the
+  board's own session … holds this item`. It is read from the item file in the working copy, or from the issue's claim in a tracker project, and it clears when
+  that session stops. **A leftover does not clear by itself**: when nobody is behind the stamp or claim any more, a person ends it — with
+  `backlog.mjs stop <id> --abandon` in a files project, the two commands in `references/tracker.md` §3 in a tracker project, Stop & release on the board for
+  the board's own session. You cannot tell a leftover from a live session, so never clear one yourself.
+
 - **`needs-answers`** — the gate passed, but the item still carries an open question (a `TBD`, a question line in the plan, a `## Done when` naming a command
   this project cannot resolve). Still a candidate; see pre-flight.
 
@@ -384,7 +390,8 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" pl
   ```
 
   `stage`, not `attention`: the attention list takes exactly three kinds — `needs-answers`, `parked`, `fix-exhausted` — and anything else exits `1`. An
-  ungroomed item is not something that went wrong in this run, it is work waiting on `/backlog-groom`, and the drawer reads it off the stage.
+  ungroomed item is not something that went wrong in this run, it is work waiting on what its reason names — usually `/backlog-groom` — and the drawer reads it
+  off the stage.
 
 - **exit `1`, "unknown item id"** → the item is no longer open (somebody archived or rejected it since `init`). Not an error worth stopping for:
   `stage <id> skipped --note "no longer open"` and continue.
@@ -1241,8 +1248,9 @@ is no PR, and `finish` itself deletes the empty run branch or keeps it with one 
 `--status` takes `done`, `aborted`, `failed` or `paused`; anything else exits `1`. Tracker: `finish` also stamps that status on the last-touched claim and the tool
 keeps `orchestrator:queued` by itself — best-effort, nothing to run (`references/tracker.md` §10). Then summarise for the user from `status --json`: what merged or branched,
 what parked and why, what was skipped as `ungroomed` or `needs-answers` and therefore wants a groom pass before the next run — a plan-stale item among them,
-with its marker line. A clean item — no fix loops, no
-retries, green first try — should have produced no ping at all along the way; the summary is where it finally gets mentioned.
+with its marker line — and, apart from those, what was skipped because a session was already working it: give the reason with its `since` time, and say it is
+ready again once that session stops, or once a person clears a leftover (the gate reasons above name the command). A clean item — no fix loops, no retries,
+green first try — should have produced no ping at all along the way; the summary is where it finally gets mentioned.
 
 **Any item that finished `branched` owes the user a merge list.** Name those branches in queue order — each was verified against the base its predecessor
 started from, and one carried over from an earlier run (§3's own recognition step) against that run's — with the literal command per branch, and say which
@@ -1345,5 +1353,6 @@ Two rules stay here, because a reader who stops at this line still has to know t
 `/backlog` shows the board with every merged item archived — but a `branched` item still reads as open there, because its archive move is committed on
 `backlog/<id>` and lands only when that branch is merged. **Merge those branches before the next run**: until you do, those items stay open and the next run
 queues them again (it recognises the shape and passes them through untouched, §3 — but that is a re-report, not progress). Items left as `ungroomed` or
-`needs-answers` are a `/backlog-groom` pass away from being ready for the next run; parked items are a human decision, and their branches are still there.
+`needs-answers` are a `/backlog-groom` pass away from being ready for the next run, save one a session was already working, which is ready again once that
+session stops or a person clears its leftover stamp or claim; parked items are a human decision, and their branches are still there.
 Anything the work surfaced along the way — a new bug, a follow-on idea — is a `/backlog-capture`, not an edit to an item this run already merged.

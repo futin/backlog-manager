@@ -92,6 +92,11 @@ the gate read and not ones added to the issue since (#887):
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" stage <n> preflight --body-hash <the bodyHash plan --json printed for this item>
 ```
 
+The gate has already skipped an issue the cache shows as held (`a session is already working this item (…)`, staged `ungroomed`), so this call settles only what
+the cache could not show: a claim made since the last poll. A hand claim silent for 15 minutes passes the gate and is retired here. One a run or the board's own
+session holds does not pass, however old, so a claim left behind by a run that has ended keeps its issue out of every run until a person clears it with
+`backlog.mjs start <n>`, then `backlog.mjs stop <n> --abandon`.
+
 Three outcomes, and the tool prints which:
 
 - **`{"id":"<n>","stage":"preflight"}`** — the run holds it. Carry on.
