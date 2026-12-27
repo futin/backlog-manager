@@ -58,6 +58,13 @@ read once, spend its whole teardown in subprocesses, and write that read back �
 applies those to a fresh read. A session id fills an empty field and never replaces one, because the file's value is the newer fact. `finish` is a plain
 `mutateRun`, with its branch removal and tracker publishes outside it. A lock past its deadline is exit `1` before abort signals or removes anything.
 
+**The run file says where each item was cut from** (#251). `RunQueueItem.cutCommit` is the full sha of the base at the moment `worktree <id>` made the item's
+branch. A session that continues a parked item later has to tell the item's own commits from the ones its base already held, and nothing else says that
+reliably: a `pr` run's branch is deleted once its pull request is merged, a squash merge leaves none of its commits on the target, and the run branch's name
+may be used again. It is read inside the new tree right after the add, not at `init`, because the base moves while a run works. A reattached branch is never
+recorded: its tip already holds the item's work, so recording it would make that work look like the base's. `null`, and the field's absence in an older file,
+both mean unknown, and a failed read leaves `null` with one stderr line, because nothing in the run itself depends on it.
+
 `stage`, `attention`, `assume` and `heartbeat` joined them with `keepalive` (#951), the helper that stamps the run while a review holds the driver's
 foreground. Until then the driver was their only caller and nothing ran beside them; now a beat can land between any one's read and its write, and either blind
 write loses the other's — a `stage` put back to `reviewing`, a `fixLoops` count undone, an attention entry gone. Each still validates, spawns and calls the API
@@ -913,6 +920,31 @@ refuses the whole change. It used to list the risky paths and pass the rest, so 
 click, a file wrongly accepted merges unseen — so a new kind is added to a list on purpose, never by default. The lists are described in
 [skills.md](skills.md).
 
+**Continuing parked work keeps every limit above and loosens three habits, each only on its own flag.** An item an orchestrator run gave up on often holds
+finished or nearly finished work, and before `--continue-from` the only ways on were by hand or from nothing. The flag lets execute start from the parked
+`backlog/<id>` or from an earlier `execute/<id>`; what it may do to git does not grow — its own tree, its own branch, no force, no merge into a base. Four
+choices in it are not obvious:
+
+- **The tree is cut from the fetched `origin/<base>`, where an ordinary run cuts from local `<base>`.** Local is right for a freshly groomed item, committed there
+  and nowhere else. A parked item is a tracker item, and right after its run's pull request merges on GitHub the local base lacks the code the item was built
+  on: cutting there would turn finished work into conflicts. The review measures against the same commit, or that code would read as this item's change.
+- **The parked change arrives as one commit, not as its history.** The parked branch was cut from a run branch, so its history carries other items' commits, and
+  none of them has the `Execute-Base:` line a takeover on another machine demands. `carry.mjs` works out which part is the item's own; the parked worktree is only
+  ever read, because it may hold the one copy of edits nobody committed.
+- **A second press merges instead of squashing**, because by then the branch may be on the remote, and rewriting it would need the force-push this skill never
+  makes. That merge may resolve a mechanical conflict and the takeover's may not: a person asked for this item to be finished, while a takeover happens
+  unasked, between two sessions neither of which chose the other.
+- **The first press writes down what it took over, by content.** Its commit names the parked tip and the tree it carried, uncommitted edits included. The next
+  press goes on from `execute/<id>`, and by then a later run may have worked on in the parked worktree: the tip alone would miss edits, and the branch's mere
+  existence proves nothing. The tree still matches after a conflict was resolved, which redoing the merge would not.
+- **An empty `execute/<id>` never stays behind.** When the change cannot be brought over, the tree and branch go: the next press prefers `execute/<id>` over the
+  parked branch, and an empty one would hide the work it was meant to continue.
+
+`--fix-rounds` counts a red check as a round, where §7 stops at once, because that is how the orchestrator counted when it parked the item, and the number a
+person picks on **Resolve parked** has to mean the same thing in both places. `--open-with-findings` opens a pull request its own review rejects, which only a
+person can decide: it carries a yes already given, so it demands `--fix-rounds 0`, still demands green checks and a complete review, marks what that person had
+not seen, and is refused beside auto-merge, which would merge the findings unseen.
+
 **A Jira Run's push is not a skill's, so it does not contradict this rule** (Jira repo/branch, spec §6). This rule is about this plugin's skills operating on
 backlog items. A Jira Run started with **Open MR when done** ticked is told by its prompt to push its branch and open one merge request once the work is done:
 that push is the spawned session following its prompt, in a foreign repository the board only maps, and only when the person ticked the switch — without it
@@ -1274,7 +1306,8 @@ and a reader must not treat that as corrupt.
 **A claim carries no limit.** `ClaimRun`, the run block a claim comment publishes, is read by machines on other versions, and nothing there acts on the limit.
 So another machine's run is served without the field, and its loop count is shown alone: a default filled in would state a limit that run may not have.
 
-A single-item run (`backlog-execute --finish pr`, a tick's execute) is no orchestrator run, has no run file, and keeps its own two fix rounds.
+A single-item run (`backlog-execute --finish pr`, a tick's execute) is no orchestrator run, has no run file, and keeps its own two fix rounds unless
+`--fix-rounds` gives it another number.
 
 ## `orchestrate.mjs` is always invoked from the project root, never from inside a per-item worktree
 
@@ -1628,7 +1661,7 @@ orchestrate case goes into the file for its topic; a file that grows past ~60 s 
 
 Cases that pin a skill's PROSE — `backlog-groom`'s stamp order and its closing `Groomed on disk only` line, `backlog-execute`'s pre-review checks and the
 `agents/backlog-reviewer.md` half that reads them — have no suite of their own to sit in: `backlog-groom` has no `tools/`, the suites in
-`backlog-execute/tools/` cover `low-risk.mjs` alone, and `agents/` is not under `skills/` at all, so no suite of theirs reads the prose. They live in
+`backlog-execute/tools/` cover its two CLIs alone, and `agents/` is not under `skills/` at all, so no suite of theirs reads the prose. They live in
 `skills/backlog/tools/backlog.test.mjs`, which the node runner does reach,
 rather than in a `tools/` directory invented to hold a test for prose no tool reads. The `Groomed on disk only` cases go one step further and assert
 `skills/backlog-orchestrate/SKILL.md`'s half of the seam in that same suite although orchestrate has `orchestrate*.test.mjs` of its own, because the rule is
@@ -2760,7 +2793,7 @@ So the one method that makes the call, `AgentsService.launch()`, says which of t
 was never made reached nobody: both started nothing. Everything else — a timeout, a connection that dropped, a 2xx this server can read no session id out of —
 is `SpawnOutcomeUnknown`, the same 502 with a sentence that ends in what to do about it. `ETIMEDOUT` is deliberately not on the never-connected list, because
 the operating system reports it for an established connection too, and calling a started session "nothing" is the expensive mistake here. A class rather than a
-phrase in the message, for the reason `RUN_IN_PROGRESS_CODE` is a code: five callers decide on it, and a reworded sentence must not change what they decide.
+phrase in the message, for the reason `RUN_IN_PROGRESS_CODE` is a code: six callers decide on it, and a reworded sentence must not change what they decide.
 
 Each launch keeps what it already had, and each has an end that needs no person: `RUN_STALE_MS`, or sooner whatever would have retired the record of a launch
 that worked — a run file for an orchestrate, a claim above the floor for an item. The floor is the one read before the spawn, because the session can claim
@@ -2773,6 +2806,35 @@ look, and the alternative was two sessions.
 The item reservation (`itemSpawning`) is new with the same change. Everything `dispatch()` checks is a record somebody writes later — a run, a claim, a remote's
 starting entry — so two clicks inside one spawn cleared all of it and started two sessions, which the claim protocol then settled only after both had begun
 work.
+
+## Resolving parked items: the session decides, the server only starts it and reads
+
+An ended run leaves its parked items with nobody on them (#251). **Resolve parked** starts one session on all of them, and what that session does with an item
+depends on things only it can find: whether the change is already on the target, whether a refused call was harmless, whether old work still applies. The server
+could read some of that. It does not, because an answer worked out twice is two answers, and the one drawn on the button would be the older one. So the trigger
+carries the run's id and nothing else, and the words beside each item before a press are called a hint and are allowed to be wrong.
+
+**One session a project, not one a run.** Two sessions would branch and claim in the same repo, and an item parked by two runs belongs to the newer one only,
+which two sessions reading at different moments need not agree on. The map in memory refuses the second press. The skill's lock refuses what the map cannot see:
+a session typed by hand, or one started before the server restarted.
+
+**Three things can say what became of an item, and they are not equals.** The tracker's cache is the truth about issues and pull requests, but it is as old as
+the last sync, so the pull request a session opened a minute ago is not in it. The progress file is exact about that, and stays on disk forever. Hence the
+order: a `pr-open` or `closed` newer than the last sync is believed, and after that sync the tracker is. Without the first half every finished item would flash
+back as parked; without the second, a pull request closed without merging would hide its item for good. The tracker finds an item's pull request by the issues
+its body names, and one never names any: the run's own, which may hold the item's finished work. So the pull request in the file is asked about by its number
+as well, or the item would come back as parked on every sync until that one merges. After the session is gone its other words hold only
+while they can still be true: `checking`, `asks` and `working` need somebody working and read as stopped, and `left` and `held` keep their note, which is the
+only place that says why.
+
+**The session's end is its lock gone beside a progress file it wrote.** `finish` removes the lock and leaves the file. The lock alone would not do, because a
+session that has not reached `start` yet has none either. The file alone would not, because it is there from the first minute.
+
+**An item only counts in the newest run that parked it, and only if its id is an issue number.** A project that moved to GitHub keeps its older run files, whose
+queues hold ids like `bug-3`. Nothing can claim those, open a pull request for them or tell that they are done, so they would hold the button up forever.
+
+The two sides may not import each other, so the server keeps a copy of the tool's rules about runs and paths. `test/guards/resolve-parked-twin.test.ts` runs
+both over one set of files, because a copy that is only compared as text can agree in words and differ in what it picks.
 
 ## A resume is serialized at three layers
 

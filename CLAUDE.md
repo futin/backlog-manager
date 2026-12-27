@@ -1,6 +1,6 @@
 # backlog-manager
 
-Claude Code plugin repo: ten skills under `skills/` (eight backlog skills, `jira` and `pr-resolve`) plus a local NestJS + React app that shows every registered
+Claude Code plugin repo: eleven skills under `skills/` (nine backlog skills, `jira` and `pr-resolve`) plus a local NestJS + React app that shows every registered
 project's backlog on one kanban-by-type board. MongoDB holds the server's settings and Jira state; the registry file and each project's `backlog/` directory stay files.
 
 ## Commands
@@ -44,7 +44,7 @@ One line per seam; the mechanism is in the subsystem docs linked there, and the 
 - [`.claude/DESIGN.md`](.claude/DESIGN.md) — the client's visual language. Not a `.claude/rules/` file.
 - `shared/` — `types.ts` (all shared shapes), `agent.ts` (the predicates both sides must agree on), `theme.css`, `jira-branch.ts`, `jira-sessions.ts`,
   `review.ts`, `pr-origin.ts`, `local-dashboard.ts`, `table-columns.ts`.
-- `skills/` — the ten skills this repo publishes, one directory each, with their CLIs under `tools/`.
+- `skills/` — the eleven skills this repo publishes, one directory each, with their CLIs under `tools/`.
   → [docs/subsystems/skills.md](docs/subsystems/skills.md)
 - `agents/` — the plugin's own agents, one file each: `backlog-reviewer.md` and `backlog-finding-checker.md`.
 - `.claude/rules/` — the path-scoped mechanism files, listed in the next section.

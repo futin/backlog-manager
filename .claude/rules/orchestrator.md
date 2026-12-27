@@ -193,6 +193,9 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
 - **Undoing an already-completed orchestrator merge is `git revert -m 1`, never `git reset --hard`** — proved empirically: the reset silently destroyed
   unrelated uncommitted work with no reflog entry to recover it. `git merge --abort` still handles an in-progress conflicted merge. Why:
   [invariants.md](docs/subsystems/invariants.md#undoing-an-already-completed-orchestrator-merge-is-git-revert--m-1-never-git-reset---hard)
+- **`RunQueueItem.cutCommit` is the sha a NEW item branch was cut at, read by `recordCutCommit` right after `worktree <id>`'s add and written through
+  `mutateRun`.** A reattached branch leaves it as it was, since its tip holds the item's work. `null` or absent means unknown, never the base; a failed read is
+  one stderr line, exit `0`. No claim carries it. Its one reader is `backlog-resolve`.
 - **`orchestrate.mjs` is always invoked from the project root, never from inside a per-item worktree.** Every command but `init` walks up from its cwd and
   **refuses** a linked worktree (exit `1`, naming the worktree and the project root); `init` runs the same refusal over `--project`. The discriminator is a
   `commondir` entry in the `gitdir:` target, not "`.git` is a file". Worktree-scoped flags (`stage --worktree`/`--branch`, `verify --cwd`) are exempt. Why:

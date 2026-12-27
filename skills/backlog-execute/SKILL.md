@@ -120,6 +120,18 @@ trigger, once, before `show`:
   agent's own) configure the reviewer pr-mode.md §7 dispatches. Any `--review-…` without `--finish pr` → stop and name that rule; never
   ignore it and never fall back to a mode without the review. They are passed to §7 exactly as typed and are not part of the mode line. With none, the
   review uses Settings' `review.json`, else the defaults.
+- **`--continue-from <branch>`, `--fix-rounds <n>` and `--open-with-findings` are read in the same pass**, from the same place. They finish an item an
+  orchestrator run parked, and `backlog-resolve` is what types them. Any of the three without `--finish pr`, or in a files project → stop and name that rule;
+  never fall back to a session without the flag.
+  - `--continue-from` takes `backlog/<id>` or `execute/<id>` with this item's own id; any other value → stop. It starts from that branch instead of from
+    nothing: pr-mode.md §2 says when to read `${CLAUDE_PLUGIN_ROOT}/skills/backlog-execute/references/continue-from.md`, and never read it without the flag.
+  - `--fix-rounds` outside 1 to 6 → stop, except `0` beside `--open-with-findings`. It replaces the two rounds of pr-mode.md §7 with one count that red checks
+    spend too.
+  - `--open-with-findings` without `--fix-rounds 0` → stop. `--open-with-findings` beside `--auto-merge` or `--low-risk-auto-merge` → stop: a PR opened with
+    known findings waits for a person. It opens the PR although the review still says `fix`, with the findings at the top.
+
+  The mode line names each one present — `finish mode: pr → PR into <base>, continue from execute/<id>, 2 fix rounds, open with findings`. Under an
+  `[orchestrator-run` marker all three are ignored, like every finish flag.
 
 ## Pick an item
 
@@ -477,7 +489,7 @@ whatever time was spent and drops `started` along with it, because there's nothi
   dirty tree can sweep in unrelated in-flight work that has nothing to do with this item. Leave the working tree as it is; tell the user what files changed
   and let them stage and commit it themselves — or, under an `[orchestrator-run` marker, list them in the final message instead, because the run commits that
   worktree itself in its next step and no user is reading. The marker overrides `pr` mode too. In `pr` mode (`references/pr-mode.md`) it commits only in the
-  tree it cut, or verified clean, for this item; pushes only that tree's own branch, never `<base>` and never with force; and never merges; with
+  tree it cut, or verified clean, for this item, or in the item's own `execute/<id>` tree when `--continue-from` names it; pushes only that tree's own branch, never `<base>` and never with force; and never merges; with
   `--auto-merge` — or `--low-risk-auto-merge`, when its classifier calls the diff low-risk — it arms GitHub auto-merge on its own PR and GitHub merges
   (`references/auto-merge.md`).
 - **Never touches `ideas/`, `refactors/` or `out-of-scope/`.** An idea isn't executable by definition, and neither is a refactor — promoting either into a task

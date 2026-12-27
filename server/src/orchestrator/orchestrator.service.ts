@@ -26,6 +26,14 @@ export function orchHome(): string {
   return process.env.BM_ORCH_HOME || join(homedir(), '.backlog-manager', 'orchestrator');
 }
 
+/** One run of the archive with where it came from (`archiveFiles`). */
+export interface ArchiveFile {
+  /** The project's directory under the state home: `encodeURIComponent(<absolute project path>)`. */
+  dir: string;
+  file: string;
+  run: OrchestratorArchiveRun;
+}
+
 /**
  * Which entries directly under `orchHome()` are PROJECT DIRS — the directories only, by `withFileTypes`, never by name. A missing `root` still throws, so each
  * caller keeps its own empty-state `catch` exactly as it was.
@@ -651,6 +659,14 @@ export class OrchestratorService {
    * or need a second route — revisit when the payload passes 10 MB.
    */
   async archive(): Promise<OrchestratorArchivePayload> {
+    return { runs: (await this.archiveFiles()).map(({ run }) => run) };
+  }
+
+  /**
+   * `archive()`'s runs, each with the file it was read from and its project's directory name. The resolve-parked reader needs both: two files can carry one run
+   * id, a run's side files sit in a directory named after the FILE, and the directory name is the project's key whatever the file says of itself.
+   */
+  async archiveFiles(): Promise<ArchiveFile[]> {
     const root = orchHome();
     let entries: string[];
     try {
@@ -661,23 +677,24 @@ export class OrchestratorService {
       // so nothing in the memo survives either.
       this.archiveMemo.clear();
       this.warnings.keepProjects([]);
-      return { runs: [] };
+      return [];
     }
     this.warnings.keepProjects(entries);
 
-    const runs: OrchestratorArchiveRun[] = [];
+    const runs: ArchiveFile[] = [];
     const listed = new Set<string>();
     for (const name of entries) {
       const dir = join(root, name);
-      const projectRuns: OrchestratorArchiveRun[] = [];
+      const projectRuns: ArchiveFile[] = [];
 
       // run.json — this project's current/latest run, if any. Absent is a
       // legitimate shape (a crashed-then-cleaned project dir with only
       // archived history left, or one whose only run never finished
       // writing this file) — readOneRun already skip-and-warns on it, so
       // there is nothing further to do here beyond checking for null.
-      const current = await readOneRunAsync(join(dir, 'run.json'), runFileLabel('run.json', name), this.warnings);
-      if (current) projectRuns.push(toArchiveEntry(current, true));
+      const currentFile = join(dir, 'run.json');
+      const current = await readOneRunAsync(currentFile, runFileLabel('run.json', name), this.warnings);
+      if (current) projectRuns.push({ dir: name, file: currentFile, run: toArchiveEntry(current, true) });
 
       // runs/ — every run this project has archived, one file per
       // superseded run. A project with only ever one run has no runs/ dir
@@ -693,7 +710,7 @@ export class OrchestratorService {
         const st = await stat(path).catch(() => null);
         const memo = this.archiveMemo.get(path);
         if (st && memo && memo.mtimeMs === st.mtimeMs && memo.size === st.size) {
-          projectRuns.push(memo.entry);
+          projectRuns.push({ dir: name, file: path, run: memo.entry });
           continue;
         }
         const archived = await readOneRunAsync(path, runFileLabel(`runs/${file}`, name), this.warnings);
@@ -706,7 +723,7 @@ export class OrchestratorService {
         const entry = toArchiveEntry(archived, false);
         if (st) this.archiveMemo.set(path, { mtimeMs: st.mtimeMs, size: st.size, entry });
         else this.archiveMemo.delete(path);
-        projectRuns.push(entry);
+        projectRuns.push({ dir: name, file: path, run: entry });
       }
 
       // Newest first within this project. Plain string comparison is
@@ -717,13 +734,13 @@ export class OrchestratorService {
       // so descending order correctly puts it first. Projects themselves
       // are appended in readdirSync order rather than interleaved; the
       // client re-sorts the flattened list globally (Task 4).
-      projectRuns.sort((a, b) => (a.runId < b.runId ? 1 : a.runId > b.runId ? -1 : 0));
+      projectRuns.sort(({ run: a }, { run: b }) => (a.runId < b.runId ? 1 : a.runId > b.runId ? -1 : 0));
       runs.push(...projectRuns);
     }
 
     // A file or project gone from disk leaves the memo with this request.
     for (const path of this.archiveMemo.keys()) if (!listed.has(path)) this.archiveMemo.delete(path);
-    return { runs };
+    return runs;
   }
 
   /**

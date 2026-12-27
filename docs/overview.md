@@ -1,6 +1,6 @@
 # backlog-manager
 
-A Claude Code plugin that publishes eight backlog skills — capture, groom, execute, orchestrate, retro, tick, review and a read-only board printer — and a
+A Claude Code plugin that publishes nine backlog skills — capture, groom, execute, orchestrate, resolve, retro, tick, review and a read-only board printer — and a
 `jira` skill that reads and moves a Jira ticket through the local API, and a `pr-resolve` skill that merges a conflicting GitHub PR's base into its head,
 together with a local web app that shows every registered project's backlog on one board. MongoDB holds the server's settings and Jira state; the registry file and each project's `backlog/`
 directory _are_ the data, and everything the app displays about a backlog is derived from them on the way out.
@@ -21,7 +21,7 @@ are GitHub issues rather than files: there the skills still decide every write, 
 | [subsystems/board.md](subsystems/board.md)           | the client: the five sections, and what the browser derives rather than fetches                                         |
 | [subsystems/releases.md](subsystems/releases.md)     | the board's own versions: `GET /api/releases` from the checkout's tags, the rail's version chip and the What's new drawer |
 | [.claude/DESIGN.md](../.claude/DESIGN.md)            | the client's visual language: the reference design (§1–7, copied from the dashboard) and how this board applies it (§8) |
-| [subsystems/skills.md](subsystems/skills.md)         | the ten skills, the CLIs beneath them, and the two agents                                                               |
+| [subsystems/skills.md](subsystems/skills.md)         | the eleven skills, the CLIs beneath them, and the two agents                                                               |
 | [subsystems/invariants.md](subsystems/invariants.md) | the rationale behind the rules whose "why" outruns one line — most encode a failure that already happened               |
 | [workflows/development.md](workflows/development.md) | running the app while you work on it: stack or host, ports, verification, failure modes                                 |
 | [workflows/publishing.md](workflows/publishing.md)   | getting a skill edit out of the working tree and into the installed plugin                                              |
@@ -41,7 +41,7 @@ Deliberately not tracked, and each for a stated reason in [`.docs-sync.yml`](.do
 
 ### The data plane
 
-MongoDB holds the server's settings and Jira state (api.md's Database section); eight file artefacts hold everything else, and the single-writer column is the load-bearing part:
+MongoDB holds the server's settings and Jira state (api.md's Database section); nine file artefacts hold everything else, and the single-writer column is the load-bearing part:
 
 | artefact                                             | one writer                                         | read by                                                                                                     |
 | ---------------------------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
@@ -53,6 +53,7 @@ MongoDB holds the server's settings and Jira state (api.md's Database section); 
 | `~/.backlog-manager/tick/`                           | `skills/backlog-tick/tools/tick.mjs`               | the server's `tick/` module, read-only, for `GET /api/ticks`                                                |
 | `~/.backlog-manager/reviews/`                        | `skills/backlog-review/tools/review.mjs`           | `review.mjs` alone, the next `scope` on the same branch, for an incremental re-review                      |
 | `~/.backlog-manager/pr-resolve/`                     | `skills/pr-resolve/tools/pr-resolve.mjs`           | the server's `agents/` module, read-only, for `GET /api/agents/pr-resolve`                                   |
+| `~/.backlog-manager/resolve-parked/`                 | `skills/backlog-resolve/tools/resolve.mjs`         | the server's `agents/` module, read-only, for `GET /api/agents/resolve-parked`                               |
 
 The `settings/` row is the one exception to the direction of travel: everything else under `~/.backlog-manager` flows tool → server, and the control file — one
 per project, holding a pause request or a stop request (bug-39) — flows server → tool. The retro home travels nowhere at all — one tool writes it and the same tool
@@ -122,7 +123,7 @@ rail ends in a version chip that opens a What's new drawer of every release, rea
 
 ### The skills — [full doc](subsystems/skills.md)
 
-Ten skills under `skills/`, the CLIs beneath them, each the only writer of its own home where it has one ([Interfaces](subsystems/skills.md#interfaces)
+Eleven skills under `skills/`, the CLIs beneath them, each the only writer of its own home where it has one ([Interfaces](subsystems/skills.md#interfaces)
 names them), and two agents under
 `agents/`: one the orchestrator dispatches per file group to review an item's branch before it merges (and execute, before a `pr`-mode push; a Jira Execute Run,
 before its transition; and `/backlog-review`, on any checkout), and one that checks each new Critical or Important finding of that review against the code

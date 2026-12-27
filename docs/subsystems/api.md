@@ -432,6 +432,23 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
   under `~/.backlog-manager/pr-resolve/` (the skill's tool is its one writer; `$BM_PR_RESOLVE_HOME` overrides the home). An entry is dropped when an outcome
   file carries its session id, and past the 120 s grace when the dashboard's one-session row says it is not live; a lookup that throws counts as live. The
   lookups run in parallel, and a file that is not a key or fails validation is skipped. The client joins this to `GET /api/prs` by `repo#number` and head SHA.
+- `POST /api/agents/dispatch-resolve-parked` `{ project, runId }` — the board's Resolve parked on an ended run (`resolve-parked.controller.ts` →
+  `ResolveParkedService.dispatch`), behind `SameOriginPostGuard`. Nothing else is read: the trigger `/backlog-manager:backlog-resolve --run <runId>` is composed
+  from the run file and the project's lock. The ladder, each refusal an `{ error }`: 400 malformed body; 404 `no run <runId> for this project` (an unregistered
+  project gets the same sentence); 409 a run that has not ended, a project that is not GitHub-backed, sync off, a run live or starting in the project; the
+  dashboard gate's own sentence (409, or 502 when dispatch is on and the dashboard is unreachable); 409 `no parked item is left in this run`; then one
+  synchronous reservation per PROJECT (409 `parked items of this project are already being resolved`); then the lock, as for `dispatch-pr-resolve`: a live owner
+  is that same 409, a dead one adds `--reclaim <id>`, one that names no session refuses for 3 hours. 503 when the registry or the database cannot answer. It
+  spawns in the project's main checkout with `permissionMode: auto`, remote control ON (the session asks its questions in one round) and the default model and
+  effort, and answers 201 `{ sessionId }`. A spawn that started nothing drops the reservation; one whose outcome is unknown keeps it for 15 minutes, or takes
+  the session id from the lock the session wrote.
+- `GET /api/agents/resolve-parked` — `{ runs: ResolveParkedRun[] }`, always a 200: every ended run on this machine, archived ones included, of a registered
+  GitHub-backed project that has a parked item no later run took over. Each item carries its reason (from the newest run that recorded a branch for it), a
+  `hint` of what a session would do first, and what became of it: `counts` is false once its issue is closed or a pull request for it is open, read from the
+  tracker poller's cache, and an item that cache does not know counts. A pull request the session recorded for the item is asked about by its own number too
+  (`pullOpen`): the run's own names no issue. `live` is the session working on the run, `null` when none is; its `sessionId` is `null`
+  while it starts. `state`, `note`, `loop` and `loops` come from the skill's progress file under `~/.backlog-manager/resolve-parked/`
+  (`$BM_RESOLVE_PARKED_HOME`), which this server only reads. A registry that cannot be read hides no run.
 - `GET /api/agents/watchdog`, `POST /api/agents/watchdog/config` — the run watchdog's live state, read out of this process's own memory and the `watchdog` settings document it
   owns, plus the four server-side knobs behind it.
 - `GET /api/agents/merge-check` — a local, read-only look at whether a project's Claude Code settings allow every `git merge` command a run issues, judged over
@@ -524,7 +541,8 @@ Every new outbound read — the offers' dashboard and board reads, usage, home's
 and 15 s management
 reads, and every spawn and stop keeps 10 s.
 
-`BM_AGENTS` off turns away `dispatch`, `dispatch-jira`, `dispatch-pr-resolve`, `orchestrate` and `resume` — the five that spawn something (`jira-stop`,
+`BM_AGENTS` off turns away `dispatch`, `dispatch-jira`, `dispatch-pr-resolve`, `dispatch-resolve-parked`, `orchestrate` and `resume` — the six that spawn
+something (`jira-stop`,
 `jira-link` and `jira-open-desktop` answer 409 with the same sentence, `sessions/:id/subagents` a 409 `agents are off`; `jira-unlink` calls nothing and is
 not gated). `status` exists to report that gate, so it answers either
 way, and `pause`, `watchdog`, `watchdog/config` and `merge-check` never call the dashboard at all: two read this process's own state, one writes the

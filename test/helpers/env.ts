@@ -179,14 +179,16 @@ process.env.BM_TICK_FILE = join(mkdtempSync(join(tmpdir(), 'bm-tick-file-')), 't
 process.env.BM_TICK_HOME = join(mkdtempSync(join(tmpdir(), 'bm-tick-home-')), 'tick');
 
 /**
- * `BM_REGISTRY_FILE`, `BM_ORCH_HOME`, `BM_PR_RESOLVE_HOME` — what the skills write and the server only reads: the project list, the run files and the PR
- * resolve outcomes. Nothing is damaged when a suite reads the developer's own, but its answer then depends on which projects and runs that machine happens to
- * have. A path under a fresh temp directory that does not exist yet reads as no projects, no runs and no outcomes. `=`, not `||=`, as above.
+ * `BM_REGISTRY_FILE`, `BM_ORCH_HOME`, `BM_PR_RESOLVE_HOME`, `BM_RESOLVE_PARKED_HOME` — what the skills write and the server only reads: the project list, the
+ * run files, the PR resolve outcomes and the parked-items progress. Nothing is damaged when a suite reads the developer's own, but its answer then depends on
+ * which projects and runs that machine happens to have. A path under a fresh temp directory that does not exist yet reads as none of any. `=`, not `||=`, as
+ * above.
  * `test/guards/env-isolation.test.ts` requires a line in this file for every `BM_*_FILE` and `BM_*_HOME` that `server/src` names.
  */
 process.env.BM_REGISTRY_FILE = join(mkdtempSync(join(tmpdir(), 'bm-registry-')), 'registry.json');
 process.env.BM_ORCH_HOME = join(mkdtempSync(join(tmpdir(), 'bm-orch-')), 'orchestrator');
 process.env.BM_PR_RESOLVE_HOME = join(mkdtempSync(join(tmpdir(), 'bm-pr-resolve-')), 'pr-resolve');
+process.env.BM_RESOLVE_PARKED_HOME = join(mkdtempSync(join(tmpdir(), 'bm-resolve-parked-')), 'resolve-parked');
 
 /**
  * `BM_MONGO_URL` — this suite file's own database on the run's memory replica set (`global-setup.ts` starts it and exports its base). `=`, not `||=`, for the
