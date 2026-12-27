@@ -531,6 +531,29 @@ describe('LaunchSheet', () => {
         expect(screen.getByRole('button', { name: 'launch' })).toBeEnabled();
       });
 
+      // Two fields report validity through one callback, so the sheet must wait on both: the second one parsing again may not clear the first one's red.
+      it('stays locked while either number field is red, and sends the cap once both parse', async () => {
+        const { calls, section, limit } = await openPrReviewer();
+        const max = within(section).getByRole('textbox', { name: 'Max reviewers' });
+        const launch = () => screen.getByRole('button', { name: 'launch' });
+        await userEvent.type(max, '0');
+        expect(launch()).toBeDisabled();
+        await userEvent.clear(limit);
+        await userEvent.type(limit, '0');
+        await userEvent.clear(limit);
+        await userEvent.type(limit, '300');
+        expect(launch()).toBeDisabled();
+        // The limit field unmounting reports itself valid; the cap is still red.
+        await userEvent.click(within(section).getByRole('button', { name: 'Same for all groups' }));
+        expect(launch()).toBeDisabled();
+        await userEvent.click(within(section).getByRole('button', { name: 'Big and small groups' }));
+        await userEvent.clear(max);
+        expect(launch()).toBeEnabled();
+        await userEvent.type(max, '4');
+        const body = await launchNow(calls);
+        expect(body.review).toEqual({ ...DEFAULT_REVIEW_CONFIG, maxGroups: 4 });
+      });
+
       it('unlocks launch when Finish goes to In place, and the request carries no review key', async () => {
         const { calls, limit } = await openPrReviewer();
         await userEvent.clear(limit);

@@ -133,9 +133,9 @@ function queuedSave(config: ReviewConfig, seq: number): QueuedSave {
   return { config, seq, done, resolve };
 }
 
-function stripFileError(setting: ReviewConfig & { fileError?: true }): ReviewConfig {
-  const { mode, same, big, small, smallMaxLines } = setting;
-  return { mode, same, big, small, smallMaxLines };
+// Drops the one key that is not the config's, rather than listing the ones that are: a list here is how a new config member is lost on read and then on save.
+function stripFileError({ fileError: _fileError, ...config }: ReviewConfig & { fileError?: true }): ReviewConfig {
+  return config;
 }
 
 /**

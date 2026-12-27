@@ -140,6 +140,52 @@ describe('ReviewerGroup', () => {
     expect(limit).not.toHaveAttribute('aria-invalid', 'true');
   });
 
+  // The one optional member: empty is "no cap", saved as a body without the key, so a machine with no cap keeps a file an older skill install can read.
+  it('draws Max reviewers empty with no cap, saves a number, and saves no key once cleared', async () => {
+    const fn = stubFetch({ get: DEFAULT_REVIEW_CONFIG });
+    render(<ReviewerGroup />);
+
+    const max = await screen.findByRole('textbox', { name: 'Max reviewers' });
+    expect(max).toHaveValue('');
+    expect(max).not.toHaveAttribute('aria-invalid');
+    await userEvent.type(max, '4');
+    await userEvent.tab();
+    await waitFor(() => expect(posts(fn)).toHaveLength(1));
+    expect(postedBody(fn)).toEqual({ ...DEFAULT_REVIEW_CONFIG, maxGroups: 4 });
+    await waitFor(() => expect(max).toHaveValue('4'));
+
+    await userEvent.clear(max);
+    await userEvent.tab();
+    await waitFor(() => expect(posts(fn)).toHaveLength(2));
+    expect(postedBody(fn, 1)).toEqual(DEFAULT_REVIEW_CONFIG);
+    expect(max).toHaveValue('');
+    // Leaving an untouched empty field sends nothing.
+    await userEvent.click(max);
+    await userEvent.tab();
+    expect(posts(fn)).toHaveLength(2);
+  });
+
+  it.each(['0', '51', '2.5', 'abc'])('marks Max reviewers %s invalid and sends nothing', async (text) => {
+    const fn = stubFetch({ get: DEFAULT_REVIEW_CONFIG });
+    render(<ReviewerGroup />);
+    const max = await screen.findByRole('textbox', { name: 'Max reviewers' });
+    await userEvent.type(max, text);
+    await userEvent.tab();
+    expect(max).toHaveValue(text);
+    expect(max).toHaveAttribute('aria-invalid', 'true');
+    expect(posts(fn)).toHaveLength(0);
+  });
+
+  it('shows a saved cap in both modes, and keeps it through an edit to another field', async () => {
+    const fn = stubFetch({ get: { ...DEFAULT_REVIEW_CONFIG, maxGroups: 6, fileError: true } });
+    render(<ReviewerGroup />);
+    expect(await screen.findByRole('textbox', { name: 'Max reviewers' })).toHaveValue('6');
+    await userEvent.click(screen.getByRole('button', { name: 'Same for all groups' }));
+    await waitFor(() => expect(posts(fn)).toHaveLength(1));
+    expect(postedBody(fn)).toEqual({ ...DEFAULT_REVIEW_CONFIG, mode: 'same', maxGroups: 6 });
+    expect(screen.getByRole('textbox', { name: 'Max reviewers' })).toHaveValue('6');
+  });
+
   it('says a refused save was not saved, in the shared wording', async () => {
     stubFetch({ get: DEFAULT_REVIEW_CONFIG, post: () => ({ status: 400, body: { error: 'invalid review config: small.model' } }) });
     render(<ReviewerGroup />);
@@ -405,5 +451,13 @@ describe('the Orchestrate sheet Reviewer section', () => {
     await userEvent.selectOptions(within(section).getByRole('combobox', { name: 'Small groups — model' }), 'haiku');
     const body = await start(calls);
     expect(body.review).toEqual({ ...DEFAULT_REVIEW_CONFIG, small: { model: 'haiku', effort: null } });
+  });
+
+  it('sends review when only the cap changes, or is cleared', async () => {
+    const calls = stubSheet({ ...DEFAULT_REVIEW_CONFIG, maxGroups: 6 });
+    const section = await openModes();
+    await userEvent.clear(within(section).getByRole('textbox', { name: 'Max reviewers' }));
+    const body = await start(calls);
+    expect(body.review).toEqual(DEFAULT_REVIEW_CONFIG);
   });
 });

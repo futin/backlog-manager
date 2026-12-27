@@ -10,6 +10,7 @@ import {
   fetchOrchestratorRuns,
   fetchUncommitted,
   cancelPauseOrchestrate,
+  parseMaxGroups,
   parseSmallMaxLines,
   pauseOrchestrate,
   readHeld,
@@ -18,7 +19,15 @@ import {
   sessionUrl,
   startOrchestrate
 } from '../../client/src/lib/agents';
-import { REVIEW_EFFORTS, REVIEW_MODELS, REVIEW_SMALL_MAX_LINES_MAX, REVIEW_SMALL_MAX_LINES_MIN, reviewWord } from '../../shared/agent';
+import {
+  REVIEW_EFFORTS,
+  REVIEW_MAX_GROUPS_MAX,
+  REVIEW_MAX_GROUPS_MIN,
+  REVIEW_MODELS,
+  REVIEW_SMALL_MAX_LINES_MAX,
+  REVIEW_SMALL_MAX_LINES_MIN,
+  reviewWord
+} from '../../shared/agent';
 import { expectAbortReachesFetch } from '../helpers/abort-reaches-fetch';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import type {
@@ -406,6 +415,23 @@ describe('parseSmallMaxLines', () => {
     ['12a', null]
   ])('parses %j as %p', (input, expected) => {
     expect(parseSmallMaxLines(input)).toBe(expected);
+  });
+});
+
+// The cap's field has the same grammar over its own bounds; empty is "no cap", which is the field's business, so here it is not a number.
+describe('parseMaxGroups', () => {
+  it.each<[string, number | null]>([
+    [String(REVIEW_MAX_GROUPS_MIN), REVIEW_MAX_GROUPS_MIN],
+    [String(REVIEW_MAX_GROUPS_MAX), REVIEW_MAX_GROUPS_MAX],
+    [' 4 ', 4],
+    [String(REVIEW_MAX_GROUPS_MIN - 1), null],
+    [String(REVIEW_MAX_GROUPS_MAX + 1), null],
+    ['2.5', null],
+    ['1e1', null],
+    ['', null],
+    ['abc', null]
+  ])('parses %j as %p', (input, expected) => {
+    expect(parseMaxGroups(input)).toBe(expected);
   });
 });
 
