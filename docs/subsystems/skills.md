@@ -243,7 +243,7 @@ that arrived through `| jq` as 65,536 bytes and a parse error, while a `> file.j
 `backlog.mjs`, `api-call.mjs`, `jira.mjs` and `tick.mjs` end `process.exitCode = await main(...)`: the rule is that nothing holds the event loop open when
 `main` returns, and each awaits every `fetch` to completion with `connection: close`; their request timeouts are an unref'd `AbortSignal.timeout` and every
 child `tick.mjs` runs is `spawnSync`. The source guard accepts the awaited form for those four and requires the synchronous one of `orchestrate.mjs`,
-`retro.mjs`, `review.mjs`, `pr-resolve.mjs`, `low-risk.mjs` and `carry.mjs`; `backlog.test.mjs`'s `CLI_SOURCES` is where the list of files lives, never a count in prose.
+`retro.mjs`, `review.mjs`, `pr-resolve.mjs`, `low-risk.mjs`, `carry.mjs` and `resolve.mjs`; `backlog.test.mjs`'s `CLI_SOURCES` is where the list of files lives, never a count in prose.
 
 Every `git worktree add` in `orchestrate.mjs` (`worktree`, `merge-check`) goes through `worktreeAddArgs`: bounded at 300 s with terminal prompts off, because a
 `post-checkout` hook or git-lfs smudge could otherwise block the synchronous driver forever. A killed add is exit `1` (`worktree`) or a park (`merge-check`), and

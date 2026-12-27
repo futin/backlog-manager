@@ -4343,6 +4343,8 @@ const CLI_SOURCES = {
   'low-risk.mjs': fileURLToPath(new URL('../../backlog-execute/tools/low-risk.mjs', import.meta.url)),
   // backlog-execute's carrier. Its one JSON line lists every commit and path a parked item holds, so it can outgrow a pipe's buffer.
   'carry.mjs': fileURLToPath(new URL('../../backlog-execute/tools/carry.mjs', import.meta.url)),
+  // backlog-resolve's CLI. `check` prints every parked item's facts on one line, each with `carry.mjs`'s whole answer inside.
+  'resolve.mjs': fileURLToPath(new URL('../../backlog-resolve/tools/resolve.mjs', import.meta.url)),
 }
 
 // Comment lines are stripped before matching because retro.mjs's own note
@@ -4377,6 +4379,7 @@ const ENTRY_SHAPES = {
   'pr-resolve.mjs': ['process.exitCode = main('],
   'low-risk.mjs': ['process.exitCode = main('],
   'carry.mjs': ['process.exitCode = main('],
+  'resolve.mjs': ['process.exitCode = main('],
 }
 
 test('every skill CLI ends through process.exitCode, never process.exit', () => {

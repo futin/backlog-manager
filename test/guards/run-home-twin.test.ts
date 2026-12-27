@@ -2,11 +2,12 @@ import { runMjs } from '../helpers/mjs-twin';
 
 /**
  * #251: where a project's run files live is `orchestrate.mjs`'s rule — `$BM_ORCH_HOME`, else `~/.backlog-manager/orchestrator`, then the project path as one
- * encoded segment. A skill's tools import nothing from another skill's, so `skills/backlog-execute/tools/carry.mjs` holds a copy of `orchHome` and
- * `projectDir`. A copy that drifted would read an empty directory: every parked item would look like one no run had ever recorded. Each answer is stated by
- * hand, so a drift in the original goes red too. A red case means the copies disagree: change EVERY copy.
+ * encoded segment. A skill's tools import nothing from another skill's, so `skills/backlog-execute/tools/carry.mjs` and
+ * `skills/backlog-resolve/tools/resolve-lib.mjs` each hold a copy of `orchHome` and `projectDir`. A copy that drifted would read an empty directory: every
+ * parked item would look like one no run had ever recorded. Each answer is stated by hand, so a drift in the original goes red too. A red case means the copies
+ * disagree: change EVERY copy.
  */
-const COPIES = ['skills/backlog-orchestrate/tools/orchestrate.mjs', 'skills/backlog-execute/tools/carry.mjs'];
+const COPIES = ['skills/backlog-orchestrate/tools/orchestrate.mjs', 'skills/backlog-execute/tools/carry.mjs', 'skills/backlog-resolve/tools/resolve-lib.mjs'];
 
 const CASES: { name: string; env: Record<string, string>; home: string }[] = [
   { name: 'the override', env: { BM_ORCH_HOME: '/state/runs' }, home: '/state/runs' },
