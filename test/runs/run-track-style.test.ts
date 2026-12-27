@@ -223,10 +223,19 @@ describe('stage-track four-state stylesheet rules (task-38)', () => {
   });
 });
 
+/* The fix-loop pill is `2 of 4` where the run's limit is known. It is absolutely positioned from the middle of its own column, so the width it may wrap at is
+   what is left of that column — 22 px of a 64 px one — and a text with spaces in it breaks over three lines there unless the sheet forbids it. */
+describe('stage-track fix-loop pill', () => {
+  it('keeps its text on one line', () => {
+    const css = readStyles().replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(ruleBlock(css, '.run-track-loops') as string).toMatch(/(^|[\s;])white-space\s*:\s*nowrap/);
+  });
+});
+
 /* #474: at 390 px seven `minmax(0, 1fr)` columns are about 39 px each, and `dispatched` alone is 54 px at the 11 px floor, so the stage words clipped. Under
    700 px each column is floored at 64 px and the track scrolls sideways inside itself (DESIGN §8.11's Matrix move), still seven equal columns (§8.4.3). The
-   `×N` pill sits at `top: -4px`, and `overflow-x: auto` makes the y-axis `auto` too, so the block moves 6 px of the margin into padding to keep it inside the
-   scroll box. jsdom lays nothing out and evaluates no media query, so this is read from the sheet. */
+   fix-loop pill sits at `top: -4px`, and `overflow-x: auto` makes the y-axis `auto` too, so the block moves 6 px of the margin into padding to keep it inside
+   the scroll box. jsdom lays nothing out and evaluates no media query, so this is read from the sheet. */
 describe('stage-track phone width (#474)', () => {
   const css = readStyles().replace(/\/\*[\s\S]*?\*\//g, '');
   const phone = mediaBlocks(css, '@media (max-width: 700px)').find((block) => ruleBlock(block, '.run-track') !== null);

@@ -10,8 +10,8 @@ import { MERGE_MODES } from '../../../../shared/types';
 import type { MergeMode, QuestionMode } from '../../../../shared/types';
 
 /*
- * The Orchestrator card (.claude/DESIGN.md §8.6) — the three run-scoped defaults the Orchestrate sheet seeds its pickers from, saved in this browser. Moved out of
- * `SettingsView` (settings-by-product task 2) so Runs › Settings can draw it; its behaviour, copy and storage keys are unchanged.
+ * The Orchestrator card (.claude/DESIGN.md §8.6) — the three run-scoped defaults the Orchestrate sheet seeds its pickers from, saved in this browser. Moved
+ * out of `SettingsView` (settings-by-product task 2) so Runs › Settings can draw it; its behaviour, copy and storage keys are unchanged.
  */
 
 /**

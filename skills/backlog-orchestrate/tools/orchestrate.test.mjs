@@ -1340,8 +1340,8 @@ test('init --fix-loops records the number, both ends of the range included', (t)
   }
 });
 
-// Everything `Number()` would wave through is here on purpose: `''` is 0 to it, `' 3 '` and `3.0` and `+3` are 3, `1e0` is 1 and `0x2` is 2. The flag is written
-// by the server as one digit, so any other spelling is a hand call that did not mean what it typed.
+// Everything `Number()` would wave through is here on purpose: `''` is 0 to it, `' 3 '` and `3.0` and `+3` are 3, `1e0` is 1 and `0x2` is 2. The flag is
+// written by the server as one digit, so any other spelling is a hand call that did not mean what it typed.
 test('init --fix-loops refuses anything but one digit from 1 to 6, and writes nothing at all', (t) => {
   for (const bad of ['0', '7', '2.5', 'two', '', ' 3 ', '3.0', '1e0', '0x2', '+3', '-1']) {
     const { home, project } = orchFixture(t);
@@ -1367,8 +1367,8 @@ test('init --fix-loops with no value exits 1, says so, and writes nothing', (t) 
   assert.deepEqual(fs.readdirSync(home), [], 'init must write nothing anywhere under BM_ORCH_HOME when --fix-loops has no value');
 });
 
-// The empty-home cases above cannot see a check that runs too late, because there is nothing there to lose. This one has a finished run to lose: `init` archives
-// it before writing the next.
+// The empty-home cases above cannot see a check that runs too late, because there is nothing there to lose. This one has a finished run to lose: `init`
+// archives it before writing the next.
 test('init --fix-loops 9 over a finished run leaves its run.json byte-identical and archives nothing', (t) => {
   const { home, project } = orchFixture(t);
   assert.equal(run(project, home, 'init', '--project', project).status, 0);

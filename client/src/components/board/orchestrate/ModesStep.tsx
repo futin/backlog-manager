@@ -40,8 +40,8 @@ function mergeAllowSnippet(project: string): string {
 
 /**
  * ModesStep — the Orchestrate sheet's step 3, `modes` (.claude/DESIGN.md §8.7 Overlays): where the run goes and how it runs — machine, permission, model,
- * effort, merge mode, question mode, fix loops and base — with the notes and the setup hint those picks earn. Presentational over the `OrchestrateDraft` it is handed
- * (#306): the picks are the hook's state, the merge-check answer its read, and `error` is `start`'s, so the step renders alone in a test.
+ * effort, merge mode, question mode, fix loops and base — with the notes and the setup hint those picks earn. Presentational over the `OrchestrateDraft`
+ * it is handed (#306): the picks are the hook's state, the merge-check answer its read, and `error` is `start`'s, so the step renders alone in a test.
  */
 export function ModesStep({ draft }: StepProps) {
   const {

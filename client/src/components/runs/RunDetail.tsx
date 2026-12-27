@@ -615,7 +615,13 @@ export function RunDetail({
                   is a fact about the RUN this item is in, and `row` (a
                   per-item `DetailRow`) carries no such field — an item
                   cannot say which mode the run around it is running. */}
-              <StageTrack item={row} now={clock} live={runLive} mergeModeEffective={source.mergeModeEffective} />
+              <StageTrack
+                item={row}
+                now={clock}
+                live={runLive}
+                mergeModeEffective={source.mergeModeEffective}
+                fixLoopLimit={source.fixLoopLimit}
+              />
 
               {/* task-27: what this item's sessions cost, printed UNDER the
                   track's own durations rather than folded into the head's
