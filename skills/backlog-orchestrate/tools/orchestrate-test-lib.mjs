@@ -93,6 +93,16 @@ export function run(cwd, home, ...args) {
   });
 }
 
+// The CLI turned a call down: exit `code`, with the sentence `reason` matches on stderr. The status alone proves nothing, because node exits 1 for an uncaught
+// exception too — a check deleted from the tool, with a TypeError three lines later, kept every bare status assertion green. So a stack trace on stderr fails
+// this whatever else was printed. `orchestrate.test.mjs` has the guard that keeps a bare one from coming back.
+export function assertRefused(out, code, reason, message = 'the call') {
+  const said = `status ${out.status}, stdout: ${out.stdout}\nstderr: ${out.stderr}`;
+  assert.equal(out.status, code, `${message}: expected exit ${code}, got ${said}`);
+  assert.doesNotMatch(out.stderr, /^ {4}at /m, `${message}: exited ${code} on an uncaught exception, not a refusal — ${said}`);
+  assert.match(out.stderr, reason, `${message}: refused for another reason — ${said}`);
+}
+
 // Project keying is encodeURIComponent(<abs path>), reversible with
 // decodeURIComponent — asserted directly against the CLI's own file layout
 // here so every other test in this file can compute where run.json landed

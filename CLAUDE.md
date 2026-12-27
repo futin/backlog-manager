@@ -34,16 +34,16 @@ inside the compose stack they are fixed. `pnpm run tailnet` reads `BM_WEB_PORT` 
 
 ## Layout
 
-One line per seam; the full description of each is in [docs/overview.md](docs/overview.md#every-seam-in-detail), the mechanism in the subsystem docs linked
-there, and the reasoning behind the rules below in [docs/subsystems/invariants.md](docs/subsystems/invariants.md).
+One line per seam; the mechanism is in the subsystem docs linked there, and the reasoning behind the rules below in
+[docs/subsystems/invariants.md](docs/subsystems/invariants.md).
 
 - `server/src/` — Nest, every route under `/api`, one module per directory: `health/`, `database/`, `items/`, `agents/`, `tracker/`, `jira/`, `gitlab/`, `orchestrator/`,
   `hub/`, `releases/`, `tick/`, `settings/`, `registry/`; plus `static.ts`, `security.ts`, `allowed-hosts.ts`, `origin.guard.ts`, `git-run.util.ts`,
-  `atomic-write.util.ts`, `outbound.util.ts`. → [docs/subsystems/api.md](docs/subsystems/api.md)
+  `atomic-write.util.ts`, `outbound.util.ts`, `poll-chain.util.ts`. → [docs/subsystems/api.md](docs/subsystems/api.md)
 - `client/src/` — React SPA: Files, GitHub, Jira, Runs and Settings behind a side rail. → [docs/subsystems/board.md](docs/subsystems/board.md)
 - [`.claude/DESIGN.md`](.claude/DESIGN.md) — the client's visual language. Not a `.claude/rules/` file.
 - `shared/` — `types.ts` (all shared shapes), `agent.ts` (the predicates both sides must agree on), `theme.css`, `jira-branch.ts`, `jira-sessions.ts`,
-  `review.ts`, `pr-origin.ts`, `local-dashboard.ts`.
+  `review.ts`, `pr-origin.ts`, `local-dashboard.ts`, `table-columns.ts`.
 - `skills/` — the ten skills this repo publishes, one directory each, with their CLIs under `tools/`.
   → [docs/subsystems/skills.md](docs/subsystems/skills.md)
 - `agents/` — the plugin's own agents, one file each: `backlog-reviewer.md` and `backlog-finding-checker.md`.
@@ -156,7 +156,8 @@ happened.
 
 - Comments explain _why_, at length, and the existing density is deliberate — match it rather than stripping it.
 - **A PR title must pass `ci / pr-title`** (it becomes the squash commit — `main` merges squash-only): `feat|fix|perf` (`!` allowed) or
-  `docs|chore|test|refactor|ci|build`, optional lowercase `(scope)`, `: `, a description. `feat`/`fix`/`perf` cut a release (`.github/workflows/release.yml`).
+  `docs|chore|test|refactor|ci|build`, optional lowercase `(scope)`, `: `, a description. `feat`/`fix`/`perf` go into the next nightly release
+  (`.github/workflows/release.yml`).
 - **A PR body is `.github/pull_request_template.md` — read it before `gh pr create` and pass the filled copy with `--body-file`.** `--body` bypasses the
   template, and Claude Code's own `## Summary` / `## Test plan` default is not this repo's shape. A `feat`/`fix`/`perf` body without `## What's new` fails
   `ci / pr-title` (its lines become the release notes, [ci.md](docs/workflows/ci.md#releases)). Why: #448 was the 4th or 5th PR opened with the default

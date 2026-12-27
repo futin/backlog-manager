@@ -27,6 +27,7 @@ import {
   TASK_9_REL,
   addWorktree,
   apiItem,
+  assertRefused,
   claimRoutes,
   closedPort,
   commitEverything,
@@ -144,9 +145,7 @@ test('an unsupported source marker refuses the plan by name, and never falls bac
 
   const out = await runApi(project, home, port, 'plan', '--project', project, '--json');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /source\.json/);
-  assert.match(out.stderr, /jira/);
+  assertRefused(out, 1, /source\.json names source kind "jira", which this tool cannot orchestrate/);
   // The load-bearing negative: the item on disk is NOT reported.
   assert.doesNotMatch(out.stdout, /task-1/);
 });
@@ -171,8 +170,7 @@ test('a github marker with no usable repo is refused, never treated as files', a
 
   const out = await runApi(project, home, port, 'plan', '--project', project, '--json');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /valid "repo"/);
+  assertRefused(out, 1, /names kind "github" with no valid "repo"/);
 });
 
 // --- A-1: the helper's own exit codes ---------------------------------------
@@ -420,8 +418,7 @@ test('an open idea and an open refactor never enter a tracker queue, and --ids r
 
   for (const id of ['7', '8']) {
     const named = await withApi(routes, (port) => runApi(project, home, port, 'plan', '--project', project, '--ids', id, '--json'));
-    assert.equal(named.out.status, 1, named.out.stdout);
-    assert.match(named.out.stderr, new RegExp(`unknown item id: ${id} `));
+    assertRefused(named.out, 1, new RegExp(`unknown item id: ${id} `));
   }
 });
 
@@ -430,12 +427,10 @@ test('--ids on a tracker project takes bare numbers only, and names the shape it
   const routes = gateRoutes([apiItem(project, 3, { section: 'bugs' })], { 3: GROOMED_BUG_BODY });
 
   const hashed = await withApi(routes, (port) => runApi(project, home, port, 'plan', '--project', project, '--ids', '#3', '--json'));
-  assert.equal(hashed.out.status, 1);
-  assert.match(hashed.out.stderr, /tracker items are named by issue number inside a run — got #3/);
+  assertRefused(hashed.out, 1, /tracker items are named by issue number inside a run — got #3/);
 
   const absent = await withApi(routes, (port) => runApi(project, home, port, 'plan', '--project', project, '--ids', '99', '--json'));
-  assert.equal(absent.out.status, 1);
-  assert.match(absent.out.stderr, /unknown item id: 99/);
+  assertRefused(absent.out, 1, /unknown item id: 99/);
 });
 
 // --- the in-review guard (execute pr mode, spec decision 9) -----------------
@@ -750,8 +745,7 @@ test('a tracker id missing from both reads is refused, and the refusal names the
 
   const { out, requests } = await withApi(routes, (port) => runApi(project, home, port, 'plan', '--project', project, '--ids', '99', '--json'));
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /unknown item id: 99/);
+  assertRefused(out, 1, /unknown item id: 99/);
   assert.match(out.stderr, /tracker cache/);
   assert.match(out.stderr, /polled \d+ s ago/);
   assert.equal(requests.filter((r) => r.path === '/api/items').length, 2, 'two reads a poll apart, then the refusal');
@@ -916,8 +910,7 @@ test('init refuses when the base cannot fast-forward onto origin, and writes not
 
   const { out } = await withApi(gateRoutes([], {}), (port) => runApi(project, home, port, 'init', '--project', project));
 
-  assert.equal(out.status, 1, out.stdout);
-  assert.match(out.stderr, /cannot fast-forward/);
+  assertRefused(out, 1, /cannot fast-forward/);
   assert.equal(fs.existsSync(runFile(home, project)), false);
   assert.equal(branchTip(project, 'main'), before);
   // The pull fetched origin's commit and it shares history with the base, so divergence is what git refused.

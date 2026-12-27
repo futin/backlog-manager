@@ -588,7 +588,7 @@ export interface TrackerSyncRequest {
 }
 
 /**
- * `GET /api/trackers` — everything the Shared Settings page's Sources card and
+ * `GET /api/trackers` — everything the Sources card on Settings › General and
  * GitHub › Settings' Sync card draw (task-45, spec §5.6), and deliberately nothing else. There is no
  * connections file — a project is connected by committing `backlog/source.json`,
  * which is `backlog.mjs connect`'s job and nobody else's. The card's one write,
@@ -1582,7 +1582,10 @@ export interface JiraStatusPayload {
   /** `sweep` is every call the last tick made, however many boards it swept; `last429At` is an ISO instant or `null`. */
   calls: { sweep: number; last429At: string | null };
   live: Record<string, JiraLiveSession>;
-  /** The poller's `armed` getter: a tick is scheduled. The Connection row's `every 15 s` / `idle` has no other source. Always `false` while unconfigured. */
+  /**
+   * True while a tick is scheduled or a sweep is running. Not the poller's `armed` getter, which is false for the length of a sweep. The Connection row's
+   * `every 15 s` / `idle` has no other source. Always `false` while unconfigured.
+   */
   armed: boolean;
   /**
    * `os.homedir()`, read per call, `null` while unconfigured. The Repositories card shows a path under `$HOME` as `~` and the browser has no other way to

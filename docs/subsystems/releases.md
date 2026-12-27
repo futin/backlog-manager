@@ -8,7 +8,7 @@ dashboard's release pipeline and its chip and drawer; the look is `.claude/DESIG
 Code: `server/src/releases/` (the route, and the service wiring release-kit's reader to `runGit`), `client/src/components/ReleasesDrawer.tsx` (the wrapper
 over ui-kit's drawer), the chip in `SideRail.tsx`, the wiring in `AppShell` (`App.tsx`). Since #298 every decision the chip and drawer make — the label, the
 dot, the fetch, the drawer's shell and markup — is `ui-kit`'s (`github:futin/ui-kit`, `useWhatsNew`, `VersionChip`, `ReleasesDrawer`); this repo keeps the
-Escape stack, the phone reading and the notes renderer, and themes the kit through the `--uk-*` block in `styles.css`.
+Escape stack and the phone reading, the notes are drawn by ui-kit's `renderNotesHtml`, and this repo themes the kit through the `--uk-*` block in `styles.css`.
 
 ## `GET /api/releases`
 

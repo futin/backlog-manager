@@ -63,7 +63,8 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   carries a `limit` stamp (`at`, `until`, `transcript`) that only `stage --session` drops, and `reconcile` suggests `resume-after-limit` (with `limitSlot` and
   `limitSessionId`) whenever the worktree exists and the item's newest transcript by mtime ended on the limit with a session id, stamp or no stamp — the
   driver, not `reconcile`, decides by the hold's `until`, and `inspect` on a limit transcript refuses a stop with exit `10` before writing anything. Readers are
-  twins — `readHoldFile` (server), `readUsageHoldTwin` (`tick.mjs`) — each taking the later of its account's file and `usage-hold.json`, or every file when it
+  twins — `readHoldFiles` (server), `readUsageHoldTwin` (`skills/backlog-tick/tools/tick-hold.mjs`), run beside `readUsageHold` and over the writer's own
+  output by `test/guards/usage-hold-twin.test.ts` — each taking the later of its account's file and `usage-hold.json`, or every file when it
   cannot tell the account, and a missing, corrupt or
   past file is no hold. A limit moves no retry slot, no `fixLoops`, no watchdog `attempts` or `consecutiveFailures`, no tick breaker, and records no attention
   entry. A wrong hold is cleared by a person deleting the file. Why:
@@ -139,7 +140,8 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `check-ref-format --branch` accepts `origin/main`, a SHA and any unknown name. A missing branch is a refusal, never a create. Why:
   [invariants.md](docs/subsystems/invariants.md#the-merge-happens-in-whichever-tree-holds-the-base-and-the-run-removes-only-the-tree-it-made)
 - **Merge mode is run-scoped: chosen per launch, defaulted from Settings, and carried spawn → prompt → `init` → run file.** `MergeMode` (`shared/types.ts`) is
-  `merge | branch | pr`, `isMergeMode` its one guard, and `orchestrate.mjs` keeps its own `MERGE_MODES` copy in the same order, pinned equal by a node test.
+  `merge | branch | pr`, `isMergeMode` its one guard, and `orchestrate.mjs` keeps its own `MERGE_MODES` copy in the same order, pinned equal by
+  `test/guards/run-vocabulary-twin.test.ts`, as `RUN_STAGES` and `QUESTION_MODES` are.
   The sheet sends `mergeMode` on **every** launch; `init` writes `mergeMode`, `mergeModeEffective` (moves `merge` or `pr` → `branch` once, never back) and
   `mergeModeNote`. **Absent means `merge`; present-but-invalid is a 400, never a clamp.** `pr` runs on a run branch recorded as `base`, with its target in
   `prTarget` and the PR opened at finish (next bullet). Why:
@@ -205,7 +207,8 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   [invariants.md](docs/subsystems/invariants.md#a-pause-request-is-a-file-the-server-writes-and-the-tool-reads)
 - **A stop is the control file's SECOND `kind`, and nothing resumes a stopped run** (bug-39). `PauseRequest.kind` is `'pause' | 'stop'` and **absent means
   `'pause'`**; one control fact per project stays one file (a stop overwrites a pause and back, pause's `cancel` deletes either); the two predicates are DISJOINT on
-  both sides, `stopRequestEffective` being the pause predicate's two clauses plus `kind === 'stop'`. `POST /api/agents/stop` is `pause`'s sibling — guarded,
+  both sides (`test/guards/control-request-twin.test.ts` runs both), `stopRequestEffective` being the pause predicate's two clauses plus
+  `kind === 'stop'`. `POST /api/agents/stop` is `pause`'s sibling — guarded,
   `cancel: true` refused 409 before the run lookup (bug-53: a stop cannot be withdrawn), independent of `BM_AGENTS`, `running` fresh **or stale**,
   or `paused` (#305) — and then attempts ONE `/backlog-orchestrate --abort` spawn: recording the fact and ending the run are two outcomes and only the first
   is guaranteed, so a gate refusal is a 200 carrying `abortRefused`, never an error. The spawn is unconditional, because a live driver is evicted by the abort

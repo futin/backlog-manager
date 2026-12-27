@@ -13,6 +13,7 @@ import {
   STREAM_USAGE,
   STREAM_USAGE_NO_NUMBERS,
   apiItem,
+  assertRefused,
   claimRoutes,
   closedPort,
   gateBodyHash,
@@ -351,8 +352,7 @@ test('stage merged in a tracker project requires --outcome, and writes nothing w
     return runApi(project, home, port, 'stage', '3', 'merged');
   });
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /--outcome/);
+  assertRefused(out, 1, /a tracker item is closed by `stage <id> merged --outcome <file>`/);
   assert.equal(JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue[0].stage, 'preflight');
   assert.equal(posts(requests, 'state').length, 0);
   assert.equal(posts(requests, 'release').length, 0);
@@ -365,8 +365,7 @@ test('--outcome is refused for a files project, where the item file already carr
 
   const out = run(project, home, 'stage', 'task-1', 'merged', '--outcome', '/tmp/whatever.md');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /--outcome is only for/);
+  assertRefused(out, 1, /--outcome is only for `stage <id> merged` in a tracker project/);
   assert.equal(JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue[0].stage, 'pending');
 });
 
@@ -732,8 +731,7 @@ test('snapshot is refused for a files project', (t) => {
 
   const out = run(project, home, 'snapshot', 'task-1');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /snapshot is for a tracker project/);
+  assertRefused(out, 1, /snapshot is for a tracker project/);
 });
 
 test('verify reads a tracker item-s Done when out of the snapshot, not out of any backlog file', async (t) => {

@@ -4254,11 +4254,11 @@ function isMain(url) {
 // and a `--json` payload is cut at exactly 65,536 bytes, while a `> file.json`
 // redirect — synchronous on POSIX — stays perfectly fine, which is why every
 // hand check passed. Safe for THIS file specifically because nothing in it
-// holds the event loop open: every read is synchronous `fs`, its one child
-// process (`connect`'s `git remote get-url`) is a `spawnSync` that is reaped
-// before the call returns, and there is no server anywhere in it. Its one
-// timer is each API request's `AbortSignal.timeout` (#586), which Node unrefs,
-// so it bounds a hung request without holding the loop open once main returns.
+// holds the event loop open: every file read is synchronous `fs`, its git
+// children are all `spawnSync`, reaped before the call returns, and there is no
+// server anywhere in it. Each API request's `AbortSignal.timeout` (#586) is a
+// timer Node unrefs, so it bounds a hung request without holding the loop open
+// once main returns, and the import's pacing `setTimeout` is awaited.
 // A future edit that adds one must close its handle rather than restore
 // `process.exit()`, which would bring the truncation back with it.
 //

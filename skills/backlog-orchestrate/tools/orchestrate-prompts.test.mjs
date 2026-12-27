@@ -25,6 +25,7 @@ import {
   STREAM_REFUSED_PERMISSION_CHECK,
   STREAM_REFUSED_PERMISSION_CHECK_PARTS,
   addWorktree,
+  assertRefused,
   orchFixture,
   run,
   runFile,
@@ -401,7 +402,7 @@ test('denials on a missing --jsonl exits 1 rather than reporting a clean run', (
 
   const out = run(project, home, 'denials', '--jsonl', path.join(project, 'nope.jsonl'));
 
-  assert.equal(out.status, 1);
+  assertRefused(out, 1, /--jsonl .*nope\.jsonl: could not be read/);
 });
 
 /* --- sortDenials: who refused a call decides whether it parks the item -------------------------------------------------
@@ -526,8 +527,8 @@ test('denials over a session the usage limit cut in two reads both halves, and s
   assert.deepEqual(JSON.parse(fs.readFileSync(printed.refusedFile, 'utf8')).map((d) => d.kind), ['hook', 'classifier']);
 
   const missing = run(project, home, 'denials', '--jsonl', path.join(dir, 'gone.jsonl'), '--jsonl', rest, '--save');
-  assert.equal(missing.status, 1, 'an unreadable half read as a clean one');
-  assert.equal(run(project, home, 'denials', '--jsonl', cut, '--jsonl').status, 1);
+  assertRefused(missing, 1, /--jsonl .*gone\.jsonl: could not be read/, 'an unreadable half read as a clean one');
+  assertRefused(run(project, home, 'denials', '--jsonl', cut, '--jsonl'), 1, /^usage: orchestrate\.mjs denials --jsonl <file>/m);
 });
 
 test('denials --save refuses a transcript whose name does not end in .jsonl, and writes nothing', (t) => {
@@ -539,8 +540,7 @@ test('denials --save refuses a transcript whose name does not end in .jsonl, and
 
   const out = run(project, home, 'denials', '--jsonl', transcript, '--save');
 
-  assert.equal(out.status, 1, `${out.stdout}${out.stderr}`);
-  assert.match(out.stderr, /\.jsonl/);
+  assertRefused(out, 1, /the refused calls are saved beside a \.jsonl file only/);
   assert.ok(before.equals(fs.readFileSync(transcript)), 'the transcript was overwritten');
   assert.deepEqual(fs.readdirSync(dir), ['task-5.log']);
 });
@@ -713,7 +713,7 @@ test('a command run from inside a linked worktree refuses with exit 1 and names 
 
   const out = run(worktreePath, home, 'heartbeat');
 
-  assert.equal(out.status, 1, `expected the worktree refusal, got status ${out.status}: ${out.stderr}`);
+  assertRefused(out, 1, /is a linked git worktree, not a project root/);
   assert.match(out.stderr, new RegExp(worktreePath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'refusal must name the worktree it was run from');
   assert.match(out.stderr, new RegExp(project.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'refusal must name the project root to re-run from');
   // The live run is untouched, and nothing was keyed under the worktree.
@@ -731,7 +731,7 @@ test('the worktree refusal fires from a subdirectory of the worktree too — the
 
   const out = run(nested, home, 'heartbeat');
 
-  assert.equal(out.status, 1, `expected the worktree refusal, got status ${out.status}: ${out.stderr}`);
+  assertRefused(out, 1, /is a linked git worktree, not a project root/);
   assert.match(out.stderr, new RegExp(worktreePath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 });
 
@@ -742,7 +742,7 @@ test('init --project pointed at a linked worktree refuses with exit 1 and writes
 
   const out = run(project, home, 'init', '--project', worktreePath);
 
-  assert.equal(out.status, 1, `expected the worktree refusal, got status ${out.status}: ${out.stderr}`);
+  assertRefused(out, 1, /is a linked git worktree, not a project root/);
   assert.match(out.stderr, new RegExp(worktreePath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   assert.deepEqual(fs.readdirSync(home), [], 'init must write nothing anywhere under BM_ORCH_HOME when it refuses');
 });
@@ -756,8 +756,7 @@ test('a directory in no git repository at all still exits 1 with the original "n
 
   const out = run(orphan, home, 'heartbeat');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /no \.git found/);
+  assertRefused(out, 1, /no \.git found/);
 });
 
 test('a submodule working tree resolves to itself and is never refused — commondir, not "\.git is a file", is the discriminator', (t) => {
@@ -831,16 +830,20 @@ test("the body's recovery stub points at references/recovery.md", () => {
   assert.ok(fs.existsSync(path.join(REFERENCES, 'recovery.md')), 'references/recovery.md is gone');
 });
 
-test('references/recovery.md keeps all six reconcile verdicts', () => {
+// The verdicts recovery.md explains, in file order: a bullet of its own that opens with the name, not the bare word — "inspection", "parked" and "skips" are
+// all over the rest of the file.
+const verdictBullets = (text) => [...text.matchAll(/^- \*\*`([^`]+)`\*\* —/gm)].map((m) => m[1]);
+
+test('references/recovery.md explains exactly the six reconcile verdicts', () => {
   // `reconcile` prints exactly one of six suggestions per item (`skip` since
   // task-48, tracker projects only; `resume-after-limit` since #628). A
   // recovery doc missing one strands a run on the case it dropped, with no
-  // other file saying what that word means.
+  // other file saying what that word means — and one it explains that
+  // `reconcile` never prints is a verdict renamed on one side only.
   const text = fs.readFileSync(path.join(REFERENCES, 'recovery.md'), 'utf8');
-  for (const verdict of ['resume-after-limit', 'resume-session', 'redispatch-after-stop', 'inspect', 'park', 'skip']) {
-    // Its own bullet, not the bare word: "inspection", "parked" and "skips" are all over the rest of the file.
-    assert.match(text, new RegExp(`^- \\*\\*\`${verdict}\`\\*\\* — `, 'm'), `recovery.md no longer explains the "${verdict}" verdict`);
-  }
+  const six = ['inspect', 'park', 'redispatch-after-stop', 'resume-after-limit', 'resume-session', 'skip'];
+  assert.deepEqual(verdictBullets(text).sort(), six);
+  assert.deepEqual(verdictBullets(`${text}\n- **\`adopt\`** — a seventh.\n`).sort(), ['adopt', ...six], 'a seventh verdict bullet goes unread');
 });
 
 test('references/recovery.md still bills a resumed session rather than abandoning it', () => {
@@ -2396,7 +2399,9 @@ test('SKILL.md reads a branch -d refusal against the tree it was run in', () => 
   );
 });
 
-test('every project-root git command in SKILL.md is on the HEAD-independent allowlist', () => {
+// The git commands in `text`'s fenced blocks that run in the project root and are not on the allowlist, each as its whole line. See the test below for why it
+// is an allowlist.
+function projectRootOffenders(text) {
   // The general guard, and it is an ALLOWLIST rather than a search for the
   // bad shape — because the property that matters cannot be seen in the
   // string.
@@ -2420,6 +2425,10 @@ test('every project-root git command in SKILL.md is on the HEAD-independent allo
   // invoking tree's HEAD, and either moves it to `<base tree>` or adds it
   // below with the reason it is safe.
   //
+  // It reads fenced blocks only. A command named in inline code, in the
+  // middle of a sentence, is not checked: the prose has to be able to name
+  // the wrong command in order to forbid it.
+  //
   // That is the whole claim. This guard does not detect HEAD-dependence and
   // is not a substitute for the `cleanup` cases, which run the two specific
   // commands bug-38 moved, and the test above it, which pins the prose that reads their refusals.
@@ -2439,42 +2448,76 @@ test('every project-root git command in SKILL.md is on the HEAD-independent allo
     { why: 'log over an explicit <base>..branch range', re: /^log --oneline <base>\.\.backlog\/<id>(?=\s|$)/ },
   ];
 
-  const text = fs.readFileSync(SKILL_MD, 'utf8');
-  const marker = 'git -C "$PWD" ';
-  const offenders = [];
-  for (const raw of text.split('\n')) {
-    const line = raw.trim();
-    const at = line.indexOf(marker);
-    // Command lines only — `^git` for a plain invocation, and the `(` and
-    // `&&` forms a fenced block uses when it wraps one in a subshell.
-    if (at === -1 || !/^[(\s]*(git|.*&&\s*git)\b/.test(line.slice(0, at + 4))) continue;
-    const rest = line.slice(at + marker.length);
-    if (!allowed.some((a) => a.re.test(rest))) offenders.push(line);
-  }
-  // A bare `git …` runs in the project root too: the driver never leaves it. Fenced commands only, so prose that names a command is not read as one, and
-  // quoted strings are blanked first so a `;` or a `git` inside a -m message is text.
+  // A bare `git …` runs in the project root too: the driver never leaves it. It is held to the same list, and to these besides — bare forms only.
   const bareAllowed = [
-    { why: '§2 merge probe: HEAD into itself changes nothing', re: /^merge --no-ff --no-edit HEAD$/ },
-    { why: '§2 tracker merge probe: HEAD into itself changes nothing', re: /^merge --no-ff( -m "")+ HEAD$/ },
+    { why: '§2 merge probe: asks whether the project root may merge at all, and HEAD into itself changes nothing', re: /^merge --no-ff --no-edit HEAD$/ },
+    { why: '§2 tracker merge probe: the same question in the tracker merge\'s shape', re: /^merge --no-ff( -m "")+ HEAD$/ },
     { why: '§10 summary: printed for the person to run later, never run by the driver', re: /^merge --no-ff backlog\/<id>$/ },
   ];
+  const offenders = [];
   for (const command of fencedCommands(text)) {
-    const bare = command.replace(/"[^"]*"/g, '""').replace(/'[^']*'/g, "''");
-    for (const [, , rest] of bare.matchAll(/(^|[(;&|])\s*git\s+(?!-C\s)([^;&|)]*)/g)) {
-      if (!bareAllowed.some((a) => a.re.test(rest.trim()))) offenders.push(command);
+    // Quoted strings are blanked first, so a `;` or a `git` inside a -m message is text. `"$PWD"` alone is kept: it is what says which tree this is.
+    const bare = command.replace(/"[^"]*"/g, (q) => (q === '"$PWD"' ? q : '""')).replace(/'[^']*'/g, "''");
+    for (const [, , rest] of bare.matchAll(/(^|[(;&|])\s*git\s+([^;&|)]*)/g)) {
+      const root = /^-C "\$PWD"\s+(.*)$/.exec(rest);
+      if (!root && /^-C\s/.test(rest)) continue; // another tree, named
+      const list = root ? allowed : [...allowed, ...bareAllowed];
+      if (!list.some((a) => a.re.test((root?.[1] ?? rest).trim()))) offenders.push(command);
     }
   }
+  return offenders;
+}
+
+test('every project-root git command in SKILL.md is on the HEAD-independent allowlist', () => {
+  const offenders = projectRootOffenders(fs.readFileSync(SKILL_MD, 'utf8'));
   assert.deepEqual(
     offenders,
     [],
     'a git command runs in the project root without being on the HEAD-independent allowlist.\n' +
       'Work out whether it depends on the HEAD of the tree it runs in: if it does, point it at "<base tree>";\n' +
-      'if it does not, add its shape to the allowlist in this test with the reason.\n' +
+      'if it does not, add its shape to the allowlist in projectRootOffenders with the reason.\n' +
       offenders.join('\n'),
   );
 });
 
+test('projectRootOffenders judges a git command with and without -C "$PWD", and leaves another tree and prose alone', () => {
+  const fenced = (...lines) => ['1. Run it:', '', '   ```bash', ...lines.map((l) => `   ${l}`), '   ```'].join('\n');
+  for (const bad of [
+    'git branch -d backlog/<id>',
+    'git -C "$PWD" branch -d backlog/<id>',
+    'git merge --no-ff backlog/other',
+    'git -C "$PWD" merge --no-ff --no-edit HEAD',
+    'echo ok; git -C "$PWD" status',
+  ]) {
+    assert.deepEqual(projectRootOffenders(fenced(bad)), [bad]);
+  }
+  const good = ['git -C "$PWD" worktree list', 'git worktree list', 'git merge --no-ff --no-edit HEAD', 'git -C "<base tree>" branch -d backlog/<id>', 'git -C "$PWD/.worktrees/<id>" status'];
+  assert.deepEqual(projectRootOffenders(fenced(...good)), []);
+  assert.deepEqual(projectRootOffenders('Never run `git branch -d backlog/<id>` there.'), []);
+});
+
 // --- W-1 / W-2: the push-and-pull prose (task-47) ---------------------------
+
+// A push as this skill writes one, `git -C "<tree>" push …`, and the bare form.
+const PUSH_RE = /\bgit(\s+-[cC]\s+("[^"]*"|'[^']*'|\S+))*\s+push\b/;
+
+// Every push in `text`'s fenced blocks, with the paragraph nearest above its block, joined to one line.
+function pushesWithParagraph(text) {
+  const rows = text.split('\n');
+  const fenced = fencedLines(text);
+  const inside = new Set(fenced.map((l) => l.line));
+  return fenced
+    .filter((l) => PUSH_RE.test(l.text))
+    .map((l) => {
+      let fence = l.line; // 1-based, walked up to the opening fence's own row
+      while (inside.has(fence)) fence -= 1;
+      let end = fence - 1; // rows above the fence
+      while (end > 0 && rows[end - 1].trim() === '') end -= 1;
+      let start = end;
+      while (start > 0 && rows[start - 1].trim() !== '') start -= 1;
+      return { command: l.text.trim(), paragraph: rows.slice(start, end).map((r) => r.trim()).join(' ') };
+    });
+}
 
 test('SKILL.md carries the tracker push and pull, and leaves the files merge line alone', () => {
   const text = fs.readFileSync(SKILL_MD, 'utf8');
@@ -2491,12 +2534,18 @@ test('SKILL.md carries the tracker push and pull, and leaves the files merge lin
   // tracker-shaped edit that also rewrote the ordinary merge would pass every
   // assertion above.
   assert.ok(text.includes('git -C "<base tree>" merge --no-ff --no-edit backlog/<id>'), 'the files merge line changed');
-  // Matched as this skill writes a push, `git -C "<tree>" push …`. The two below are the tracker ones; a third is a push no tracker rule covers.
+  // The two below are the tracker ones; a third is a push no tracker rule covers.
+  const pushes = pushesWithParagraph(text);
   assert.deepEqual(
-    fencedCommands(text).filter((l) => /\bgit(\s+-[cC]\s+("[^"]*"|'[^']*'|\S+))*\s+push\b/.test(l)),
+    pushes.map((p) => p.command),
     ['git -C "$PWD/.worktrees/<n>" push -u origin backlog/<n>', 'git -C "<base tree>" push origin <base>'],
     'a files-path push appeared in SKILL.md'
   );
+  // And each is under a paragraph that says whose it is. A push moved below a files paragraph keeps the list above intact.
+  for (const { command, paragraph } of pushes) assert.match(paragraph, /tracker project/, `"${command}" is not introduced as a tracker project's: ${paragraph}`);
+  const filesMerge = fencedBlocks(text).filter((block) => block.includes('--no-ff --no-edit backlog/<id>'));
+  assert.equal(filesMerge.length, 1, `expected one files merge block, found ${filesMerge.length}`);
+  assert.doesNotMatch(filesMerge[0], /\bpush\b/, 'the files merge block pushes');
 });
 
 test('SKILL.md says a classifier-denied PUSH parks, in the push paragraph itself', () => {

@@ -18,6 +18,7 @@ import {
   STREAM_NO_RESULT,
   STREAM_USAGE,
   STREAM_USAGE_NO_NUMBERS,
+  assertRefused,
   basedFixture,
   commitEverything,
   git,
@@ -146,8 +147,7 @@ test('a limit continuation transcript records kind limit with its loop number, a
 test('a transcript named for no slot is refused, naming all four legal shapes', (t) => {
   const { home, project } = usageRun(t);
   const out = run(project, home, 'usage', 'task-5', '--jsonl', transcriptAs(t, STREAM_USAGE, 'task-5-other.jsonl'));
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /task-5-limit-<n>\.jsonl/);
+  assertRefused(out, 1, /task-5-limit-<n>\.jsonl/);
 });
 
 // recovery.md tells a resumed driver to re-run this for any transcript whose
@@ -210,9 +210,7 @@ test('usage on an unreadable transcript exits 1 and writes nothing', (t) => {
 
   const out = run(project, home, 'usage', 'task-5', '--jsonl', path.join(project, 'task-5.jsonl'));
 
-  assert.equal(out.status, 1);
-  // The reason too: an uncaught ENOENT also exits 1.
-  assert.match(out.stderr, /--jsonl .*task-5\.jsonl: could not be read/);
+  assertRefused(out, 1, /--jsonl .*task-5\.jsonl: could not be read/);
   assert.equal(fs.readFileSync(runFile(home, project), 'utf8'), before);
 });
 
@@ -245,8 +243,7 @@ test('a transcript whose name matches none of the three shapes exits 1 and names
 
   const out = run(project, home, 'usage', 'task-5', '--jsonl', transcriptAs(t, STREAM_USAGE, 'task-6.jsonl'));
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /task-5-fix-<n>\.jsonl/);
+  assertRefused(out, 1, /a transcript for task-5 must be named .*task-5-fix-<n>\.jsonl/);
   assert.equal(fs.readFileSync(runFile(home, project), 'utf8'), before);
 });
 
@@ -255,8 +252,7 @@ test('usage with no --jsonl exits 1 and prints the usage line', (t) => {
 
   const out = run(project, home, 'usage', 'task-5');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /usage: orchestrate\.mjs usage/);
+  assertRefused(out, 1, /usage: orchestrate\.mjs usage/);
 });
 
 test("usage for an id that is not in this run's queue exits 1", (t) => {
@@ -264,8 +260,7 @@ test("usage for an id that is not in this run's queue exits 1", (t) => {
 
   const out = run(project, home, 'usage', 'nope-9', '--jsonl', transcriptAs(t, STREAM_USAGE, 'nope-9.jsonl'));
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /unknown item id: nope-9/);
+  assertRefused(out, 1, /unknown item id: nope-9/);
 });
 
 // It writes the run file, so it is bound by the lease exactly as `stage` is —
@@ -517,12 +512,10 @@ test('fix-mode refuses an unknown id, a missing id and a missing run', (t) => {
   const { home, project } = fixModeRun(t, {});
 
   const unknown = run(project, home, 'fix-mode', 'nope-9');
-  assert.equal(unknown.status, 1);
-  assert.match(unknown.stderr, /nope-9/);
+  assertRefused(unknown, 1, /unknown item id: nope-9/);
 
   const bare = run(project, home, 'fix-mode');
-  assert.equal(bare.status, 1);
-  assert.match(bare.stderr, /usage: orchestrate\.mjs fix-mode/);
+  assertRefused(bare, 1, /usage: orchestrate\.mjs fix-mode/);
 
   const empty = orchFixture(t);
   assert.equal(run(empty.project, empty.home, 'fix-mode', 'task-5').status, 3);
@@ -762,7 +755,7 @@ for (const [label, value, why] of [
 
     const out = run(project, home, 'init', '--project', project, '--base', value);
 
-    assert.equal(out.status, 1, `expected exit 1, got ${out.status}: ${out.stdout}${out.stderr}`);
+    assertRefused(out, 1, /--base must be an existing local branch: /);
     assert.ok(out.stderr.includes(JSON.stringify(value)), `the refusal does not name the offending value: ${out.stderr}`);
     assert.equal(fs.existsSync(runFile(home, project)), false, 'init wrote a run file for a base it refused');
   });
@@ -776,8 +769,7 @@ test('init --base refuses an existing branch whose name a shell would expand —
 
   const out = run(project, home, 'init', '--project', project, '--base', 'feat$(id)');
 
-  assert.equal(out.status, 1, `expected exit 1, got ${out.status}: ${out.stdout}${out.stderr}`);
-  assert.match(out.stderr, /"feat\$\(id\)" is not a valid branch name \(only letters, digits, \. _ \/ - are allowed\)/);
+  assertRefused(out, 1, /"feat\$\(id\)" is not a valid branch name \(only letters, digits, \. _ \/ - are allowed\)/);
   assert.equal(fs.existsSync(runFile(home, project)), false, 'init wrote a run file for a base it refused');
 });
 
@@ -800,7 +792,7 @@ test('init --base refuses a base that is neither a branch nor the branch HEAD is
 
   const out = run(project, home, 'init', '--project', project, '--base', 'feature/x');
 
-  assert.equal(out.status, 1, `expected exit 1, got ${out.status}: ${out.stdout}${out.stderr}`);
+  assertRefused(out, 1, /--base must be an existing local branch: "feature\/x" is not a branch/);
   assert.equal(fs.existsSync(runFile(home, project)), false);
 });
 
