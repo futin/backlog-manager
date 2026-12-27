@@ -714,7 +714,7 @@ for (const max of ['abc', '1.5']) {
 
     const out = run(project, home, 'init', '--project', project, '--max', max);
 
-    assert.equal(out.status, 1);
+    assertRefused(out, 1, /--max must be a non-negative integer: /);
     assert.ok(out.stderr.includes(`--max must be a non-negative integer: ${max}`), out.stderr);
     assert.deepEqual(fs.readdirSync(home), []);
   });
@@ -1013,8 +1013,7 @@ for (const kind of ['needs-answers', 'parked']) {
 
       const out = run(project, home, 'attention', 'task-6', '--kind', kind, '--detail', 'x', '--questions-json', file);
 
-      assert.equal(out.status, 1, `${name}: ${out.stderr}`);
-      assert.match(out.stderr, why, name);
+      assertRefused(out, 1, why, name);
       assert.ok(out.stderr.includes(file), `${name}: the refusal must name the file: ${out.stderr}`);
       assert.ok(before.equals(fs.readFileSync(runFile(home, project))), `${name}: run.json was modified`);
     }
@@ -1041,8 +1040,7 @@ test("attention for an id that is not in this run's queue exits 1 and leaves run
 
   const out = run(project, home, 'attention', 'ghost-1', '--kind', 'parked', '--detail', 'x');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /unknown item id: ghost-1/);
+  assertRefused(out, 1, /unknown item id: ghost-1/);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
 });
 
@@ -1054,8 +1052,7 @@ test('attention without --detail exits 1 with its usage and leaves run.json byte
 
   const out = run(project, home, 'attention', 'task-6', '--kind', 'parked');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /usage: orchestrate\.mjs attention/);
+  assertRefused(out, 1, /usage: orchestrate\.mjs attention/);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
 });
 
@@ -1376,8 +1373,7 @@ test('assume --json holding an entry with no question key, or a non-object entry
   ]) {
     const out = run(project, home, 'assume', 'bug-1', '--json', assumptionsFile(t, payload));
 
-    assert.equal(out.status, 1, JSON.stringify(payload));
-    assert.match(out.stderr, message);
+    assertRefused(out, 1, message, JSON.stringify(payload));
     assert.ok(before.equals(fs.readFileSync(runFile(home, project))), `${JSON.stringify(payload)}: run.json was modified`);
   }
 });
@@ -1510,8 +1506,7 @@ test('merge-mode branch without --note exits 1 naming the flag, and leaves run.j
 
   const out = run(project, home, 'merge-mode', 'branch');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /requires --note/);
+  assertRefused(out, 1, /requires --note/);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
 });
 
@@ -1523,12 +1518,10 @@ test('merge-mode with an unknown or missing target exits 1 and lists the legal o
   const before = fs.readFileSync(runFile(home, project));
 
   const unknown = run(project, home, 'merge-mode', 'brnach', '--note', 'x');
-  assert.equal(unknown.status, 1);
-  assert.match(unknown.stderr, /target must be one of merge, branch, pr \(got brnach\)/);
+  assertRefused(unknown, 1, /target must be one of merge, branch, pr \(got brnach\)/);
 
   const missing = run(project, home, 'merge-mode');
-  assert.equal(missing.status, 1);
-  assert.match(missing.stderr, /target must be one of merge, branch, pr \(got no value\)/);
+  assertRefused(missing, 1, /target must be one of merge, branch, pr \(got no value\)/);
 
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
 });
@@ -2052,7 +2045,7 @@ for (const max of ['-1', '1.5', 'abc']) {
 
     const out = plan(project, home, '--max', max, '--json');
 
-    assert.equal(out.status, 1);
+    assertRefused(out, 1, /--max must be a non-negative integer: /);
     assert.ok(out.stderr.includes(`--max must be a non-negative integer: ${max}`), out.stderr);
     assert.equal(out.stdout, '');
   });
@@ -2863,9 +2856,8 @@ test('a linked worktree of a bare repo is refused without naming a project root 
 
   // Both ways in: the cwd walk every other verb uses, and `init`'s own --project.
   for (const out of [run(worktree, home, 'heartbeat'), run(project, home, 'init', '--project', worktree)]) {
-    assert.equal(out.status, 1, out.stderr);
+    assertRefused(out, 1, /main working tree could not be determined/);
     assert.ok(out.stderr.includes(`${worktree} is a linked git worktree`), out.stderr);
-    assert.match(out.stderr, /main working tree could not be determined/);
     assert.doesNotMatch(out.stderr, /its project root is/);
   }
   assert.deepEqual(fs.readdirSync(home), [], 'nothing may be written under BM_ORCH_HOME');

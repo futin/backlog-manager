@@ -418,8 +418,7 @@ test('an open idea and an open refactor never enter a tracker queue, and --ids r
 
   for (const id of ['7', '8']) {
     const named = await withApi(routes, (port) => runApi(project, home, port, 'plan', '--project', project, '--ids', id, '--json'));
-    assert.equal(named.out.status, 1, named.out.stdout);
-    assert.match(named.out.stderr, new RegExp(`unknown item id: ${id} `));
+    assertRefused(named.out, 1, new RegExp(`unknown item id: ${id} `));
   }
 });
 

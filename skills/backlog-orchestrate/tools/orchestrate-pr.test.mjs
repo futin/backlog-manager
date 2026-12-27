@@ -821,10 +821,9 @@ test('pr 4.7: pr-draft refuses when the run branch or the target branch is gone 
 
     const out = run(fx.project, fx.home, 'pr-draft');
 
-    assert.equal(out.status, 1, `${name}: ${out.stdout}`);
+    assertRefused(out, 1, /Nothing was written/, name);
     assert.equal(out.stdout, '', name);
     assert.ok(out.stderr.includes(`git log refs/heads/main..refs/heads/${fx.runBranch} failed in `), `${name}: ${out.stderr}`);
-    assert.match(out.stderr, /Nothing was written/, name);
     assert.equal(fs.existsSync(prDir(fx)), false, `${name}: nothing may be written under <dir>/pr/`);
     assert.ok(before.equals(fs.readFileSync(fx.file)), `${name}: the run file must be unchanged`);
   }
