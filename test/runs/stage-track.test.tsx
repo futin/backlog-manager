@@ -593,6 +593,8 @@ describe('StageTrack — the skipped node', () => {
     const badge = screen.getByTestId('run-track-s-5-loops');
     expect(badge).toHaveTextContent('×3');
     expect(screen.getByTestId('run-track-s-5-fixing')).toContainElement(badge);
+    // Last in its column, under the duration: beside the dot it would reach the next node's (run-track-style.test.ts has the widths).
+    expect(screen.getByTestId('run-track-s-5-fixing').lastElementChild).toBe(badge);
     unmount();
 
     render(<StageTrack item={trackItem('s-6', 'merged', stamps, 0)} now={T0 + 10_000} live={false} mergeModeEffective="merge" fixLoopLimit={undefined} />);

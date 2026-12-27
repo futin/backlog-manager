@@ -320,6 +320,10 @@ export function StageTrack({
             data-out={dataOut}
           >
             <span className={`run-track-dot run-track-dot-${drawn}`} aria-hidden="true" />
+            <span className={`run-track-name run-track-name-${drawn}`}>{dot.stage}</span>
+            <span className={valueClass} data-testid={`run-track-${item.id}-${dot.stage}-val`}>
+              {value.text}
+            </span>
             {dot.stage === 'fixing' && item.fixLoops > 0 && (
               <span
                 className="run-track-loops"
@@ -336,10 +340,6 @@ export function StageTrack({
                 {loops.text}
               </span>
             )}
-            <span className={`run-track-name run-track-name-${drawn}`}>{dot.stage}</span>
-            <span className={valueClass} data-testid={`run-track-${item.id}-${dot.stage}-val`}>
-              {value.text}
-            </span>
           </div>
         );
       })}
