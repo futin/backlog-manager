@@ -353,8 +353,8 @@ own-item grooms included. Nothing is recorded for a held-back item, and the peek
 this project is `idle: tracker cache holds no items for <repo> (polled <polledAt>)`. All three come before the busy check, lock nothing and record nothing; the
 next tick is the retry. A future `until` in a usage hold that counts for this tick is `idle: held: Claude usage limit until <until>` (step 3c, #628): the later
 of `<orchHome>/usage-hold-<accountUuid>.json` for the Claude account the tick runs on and `usage-hold.json`, which names no account and counts for all; a tick
-that cannot tell its own account counts every file. It is read by `readUsageHoldTwin` and taken after the breaker: a hold is the account's wait, not this
-project's failure, so it records nothing either. The server's half is
+that cannot tell its own account counts every file. It is read by `readUsageHoldTwin` (`tick-hold.mjs`) and taken after the breaker: a hold is the account's
+wait, not this project's failure, so it records nothing either. The server's half is
 one log line per repo per process, `tracker <repo>: cold sync <status> — <n> issues cached, <pages> page(s)`, at the end of its first successful sync, so an
 empty cache can be told from one that filled and was emptied. `--dry-run` writes nothing, not even the lock; `--peek` is the scheduler's pre-spawn gate (no
 lock, no stale-lock claim, no `state.json`, `last-decide.json` only on the final `idle`, exit `10` for `idle`/`busy`) and must repeat every `decide` flag the

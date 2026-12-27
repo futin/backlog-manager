@@ -77,7 +77,8 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   `bootedAt` differs from the lock's, at most once in a row (`environment twice: ` → `failed`). `decide` answers `idle`, reason
   `held: Claude usage limit until <until>`, while the hold file of the tick's own Claude account (`<orchHome>/usage-hold-<accountUuid>.json`, `ownAccountUuid`)
   or `usage-hold.json` holds a future `until` — every file when it cannot tell its account — (step 3c, after the breaker, before any API read), through
-  `readUsageHoldTwin`, a twin of `orchestrate.mjs`'s `readUsageHold`. Step 3d, right after it, holds the tick as `idle`, reason
+  `readUsageHoldTwin` (`tick-hold.mjs`), a twin of `orchestrate.mjs`'s `readUsageHold` held to it by `test/guards/usage-hold-twin.test.ts`. Step 3d, right
+  after it, holds the tick as `idle`, reason
   `held: five-hour usage <n>% ≥ <cap>%[ until <resetsAt>]`, while `GET /api/dashboards/usage?account=<own>` reports that account's five-hour window at or over
   the cap
   (`--max-usage P`, else `tick.json`'s `maxUsage`, else off and no request is made); it records nothing and FAILS OPEN — no reading, a down stack, a timeout or

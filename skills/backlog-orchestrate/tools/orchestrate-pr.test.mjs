@@ -141,21 +141,7 @@ function handPrRun(t, { id = 'task-1', items = [{ id, title: 'Some task' }] } = 
   return { ...fx, runBranch, file };
 }
 
-// 3.1
-test('pr 3.1: the tool’s MERGE_MODES copy equals shared/types.ts’s, read from both sources', () => {
-  const listOf = (source, pattern) => {
-    const m = pattern.exec(source);
-    assert.ok(m, `no MERGE_MODES declaration matching ${pattern}`);
-    return JSON.parse(m[1].replace(/'/g, '"'));
-  };
-  const tool = listOf(fs.readFileSync(SCRIPT, 'utf8'), /^const MERGE_MODES = (\[[^\]]*\]);$/m);
-  const types = listOf(
-    fs.readFileSync(path.join(path.dirname(SCRIPT), '..', '..', '..', 'shared', 'types.ts'), 'utf8'),
-    /^export const MERGE_MODES: readonly MergeMode\[\] = (\[[^\]]*\]);$/m
-  );
-  assert.deepEqual(tool, types);
-  assert.deepEqual(tool, ['merge', 'branch', 'pr']);
-});
+// 3.1, the MERGE_MODES copy against shared/types.ts's, is test/guards/run-vocabulary-twin.test.ts's, beside the stages and the question modes.
 
 // 3.2
 test('pr 3.2: init --merge-mode pr mints backlog/run-<today>-1 at main and records base, prTarget and a null prUrl', async (t) => {
