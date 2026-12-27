@@ -736,6 +736,8 @@ disconnected fails at once instead of waiting ten seconds — `serverSelectionTi
 once, fails on a Mongo-down boot and never retries; `MigrationService` builds every store's collections and indexes itself, on bootstrap and on each `connected`
 event. The connection is `lazyConnection`, so the app boots with Mongo down: `DbStateService` notices a failed first attempt and reopens every two seconds until it
 lands (the driver reconnects by itself once it has been up), and `GET /api/health` reports `db: 'connected' | 'unavailable'`.
+The tests connect with the same options plus one, `runtimeAdapters: { os }`, set in `test/helpers/env.ts`: jest refuses the dynamic `import('os')` the driver makes
+since 7.9, and `mongod` rejects the handshake sent without it. The server needs none of that, so the option stays out of `MONGO_CONNECT_OPTIONS`.
 
 **How long an operation may take.** The driver has no limit for a whole operation (its `timeoutMS` does nothing since 7.8), so `MONGO_CONNECT_OPTIONS` bounds
 each wait: `socketTimeoutMS: 3000` for an answer, then, for the one retry on a new connection, `waitQueueTimeoutMS: 2000` and `connectTimeoutMS: 2000`. A Mongo
