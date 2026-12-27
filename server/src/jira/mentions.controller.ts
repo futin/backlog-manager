@@ -12,7 +12,7 @@ import type {
   JiraMentionsPayload,
   JiraThreadPayload,
   SweepRefusal,
-  Unchecked,
+  Unchecked
 } from '../../../shared/types';
 import { SameOriginPostGuard } from '../origin.guard';
 import { jiraEnv } from './env.util';
@@ -102,8 +102,9 @@ export class JiraMentionsController {
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
   async dismiss(@Body() body: unknown): Promise<JiraMentionsPayload> {
-    const key = this.keyOf(body);
-    const ids = this.commentIdsOf(body);
+    const sent = body as Unchecked<JiraMentionsDismissRequest> | null;
+    const key = this.keyOf(sent?.key);
+    const ids = this.commentIdsOf(sent?.commentIds);
     this.requireConfigured();
     this.store.assertReady();
     const dismissedAt = new Date(Date.now()).toISOString();
@@ -121,7 +122,7 @@ export class JiraMentionsController {
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
   async restore(@Body() body: unknown): Promise<JiraMentionsPayload> {
-    const key = this.keyOf(body);
+    const key = this.keyOf((body as Unchecked<JiraMentionsKeyRequest> | null)?.key);
     this.requireConfigured();
     this.store.assertReady();
     await this.store.restore(key);
@@ -133,10 +134,11 @@ export class JiraMentionsController {
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
   async draft(@Body() body: unknown): Promise<JiraMentionsPayload> {
-    const key = this.keyOf(body);
-    const sessionId = (body as Unchecked<JiraMentionDraftRequest> | null)?.sessionId;
+    const sent = body as Unchecked<JiraMentionDraftRequest> | null;
+    const key = this.keyOf(sent?.key);
+    const sessionId = sent?.sessionId;
     if (!isSessionId(sessionId)) throw new HttpException({ error: 'invalid session id' }, 400);
-    const text = this.textOf(body);
+    const text = this.textOf(sent?.text);
     this.requireConfigured();
     this.store.assertReady();
     if (!this.live.liveLinks().some((l) => l.how === 'reply' && l.key === key && l.sessionId === sessionId)) {
@@ -152,7 +154,7 @@ export class JiraMentionsController {
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
   async discardDraft(@Body() body: unknown): Promise<JiraMentionsPayload> {
-    const key = this.keyOf(body);
+    const key = this.keyOf((body as Unchecked<JiraMentionsKeyRequest> | null)?.key);
     this.requireConfigured();
     this.store.assertReady();
     await this.store.dropDraft(key);
@@ -164,8 +166,9 @@ export class JiraMentionsController {
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
   async reply(@Body() body: unknown): Promise<JiraMentionReplyAnswer> {
-    const key = this.keyOf(body);
-    const text = this.textOf(body);
+    const sent = body as Unchecked<JiraMentionReplyRequest> | null;
+    const key = this.keyOf(sent?.key);
+    const text = this.textOf(sent?.text);
     this.requireConfigured();
     this.store.assertReady();
     const result = await this.poller.postReply(key, text);
@@ -225,18 +228,17 @@ export class JiraMentionsController {
 
   /**
    * The body's `text`, or the draft and reply routes' 400s: not a string or blank (`text must be a non-empty string`), over `JIRA_REPLY_MAX_CHARS` (`text too
-   * long`). Each body read below goes through `Unchecked<>` of the shared request type (#778), so a field renamed there breaks the read at compile time.
+   * long`). This and the two readers below take the VALUE: each route reads it through `Unchecked<>` of its own shared request type (#778, #935), so a field
+   * renamed in that one type breaks that route's read at compile time.
    */
-  private textOf(body: unknown): string {
-    const text = (body as Unchecked<JiraMentionDraftRequest | JiraMentionReplyRequest> | null)?.text;
+  private textOf(text: unknown): string {
     if (typeof text !== 'string' || text.trim() === '') throw new HttpException({ error: 'text must be a non-empty string' }, 400);
     if (text.length > JIRA_REPLY_MAX_CHARS) throw new HttpException({ error: 'text too long' }, 400);
     return text;
   }
 
   /** The body's `key`, or the 400 every key gets (`isJiraKey`, case-sensitive). */
-  private keyOf(body: unknown): string {
-    const key = (body as Unchecked<JiraMentionsKeyRequest> | null)?.key;
+  private keyOf(key: unknown): string {
     if (typeof key !== 'string' || !isJiraKey(key)) throw new HttpException({ error: 'invalid issue key' }, 400);
     return key;
   }
@@ -245,16 +247,15 @@ export class JiraMentionsController {
    * The body's `commentIds`: an array of 1 to `JIRA_MENTIONS_DISMISS_MAX` decimal-string ids, deduplicated. A number is refused rather than coerced — Jira's
    * ids are strings, and a client that sends a number has lost the id's identity somewhere (a 20-digit id does not survive a JS number).
    */
-  private commentIdsOf(body: unknown): string[] {
-    const raw = (body as Unchecked<JiraMentionsDismissRequest> | null)?.commentIds;
-    if (!Array.isArray(raw) || raw.length === 0 || raw.length > JIRA_MENTIONS_DISMISS_MAX) {
+  private commentIdsOf(ids: unknown): string[] {
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > JIRA_MENTIONS_DISMISS_MAX) {
       throw new HttpException({ error: `commentIds must be 1 to ${JIRA_MENTIONS_DISMISS_MAX} comment ids` }, 400);
     }
-    for (const id of raw) {
+    for (const id of ids) {
       if (typeof id === 'string' && COMMENT_ID.test(id)) continue;
       throw new HttpException({ error: `${typeof id === 'string' ? id : JSON.stringify(id)} is not a comment id` }, 400);
     }
-    return [...new Set(raw as string[])];
+    return [...new Set(ids as string[])];
   }
 
   private requireConfigured(): void {

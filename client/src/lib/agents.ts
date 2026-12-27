@@ -3,6 +3,7 @@ import type {
   AgentDispatchRequest,
   AgentDispatchResult,
   AgentPlan,
+  AgentPlanRequest,
   AgentsStatus,
   ExecuteFinish,
   ItemAbortRequest,
@@ -23,6 +24,9 @@ import type {
   ReviewConfig,
   ReviewEffort,
   ReviewModel,
+  RunPauseRequest,
+  RunResumeRequest,
+  RunStopRequest,
   StartOrchestrateRequest,
   StartingRun,
   StopResult,
@@ -156,7 +160,7 @@ export async function fetchAgentsStatus(signal?: AbortSignal): Promise<AgentsSta
  *  query string puts it in history and in logs. */
 export async function fetchAgentPlan(itemPath: string): Promise<AgentPlan> {
   return unwrap<AgentPlan>(
-    await sendJson('/api/agents/plan', { itemPath })
+    await sendJson('/api/agents/plan', { itemPath } satisfies AgentPlanRequest)
   );
 }
 
@@ -339,7 +343,7 @@ export async function startOrchestrate(req: StartOrchestrateRequest): Promise<Ag
  */
 export async function pauseOrchestrate(project: string): Promise<PauseResult> {
   return unwrap<PauseResult>(
-    await sendJson('/api/agents/pause', { project })
+    await sendJson('/api/agents/pause', { project } satisfies RunPauseRequest)
   );
 }
 
@@ -348,7 +352,7 @@ export async function pauseOrchestrate(project: string): Promise<PauseResult> {
  *  it is a literal here rather than anything derived from a caller. */
 export async function cancelPauseOrchestrate(project: string): Promise<PauseResult> {
   return unwrap<PauseResult>(
-    await sendJson('/api/agents/pause', { project, cancel: true })
+    await sendJson('/api/agents/pause', { project, cancel: true } satisfies RunPauseRequest)
   );
 }
 
@@ -370,7 +374,7 @@ export async function cancelPauseOrchestrate(project: string): Promise<PauseResu
  */
 export async function stopOrchestrate(project: string): Promise<StopResult> {
   return unwrap<StopResult>(
-    await sendJson('/api/agents/stop', { project })
+    await sendJson('/api/agents/stop', { project } satisfies RunStopRequest)
   );
 }
 
@@ -432,7 +436,7 @@ export async function liftReview(project: string, id: string): Promise<ItemRevie
  */
 export async function resumeOrchestrate(project: string): Promise<AgentDispatchResult> {
   return unwrap<AgentDispatchResult>(
-    await sendJson('/api/agents/resume', { project })
+    await sendJson('/api/agents/resume', { project } satisfies RunResumeRequest)
   );
 }
 

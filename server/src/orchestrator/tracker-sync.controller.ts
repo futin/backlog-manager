@@ -9,7 +9,7 @@ import { RegistryService } from '../registry/registry.service';
 import { isRepo } from '../tracker/github.client';
 import { TrackerPollerService } from '../tracker/poller.service';
 import { TrackerSyncRepository } from '../tracker/tracker-sync.repository';
-import { DEFAULT_SYNC_INTERVAL, isSyncInterval } from '../../../shared/types';
+import { DEFAULT_SYNC_INTERVAL, isSyncInterval, type TrackerSyncRequest, type Unchecked } from '../../../shared/types';
 
 /**
  * `POST /api/trackers/sync` — set one repo's sync interval on this machine (#17, spec §6). The one write path onto the `trackerSync` collection, which
@@ -50,7 +50,7 @@ export class TrackerSyncController {
   @Post('sync')
   @HttpCode(200)
   async sync(@Body() body: unknown): Promise<SourceSummary> {
-    const b = body !== null && typeof body === 'object' && !Array.isArray(body) ? (body as { repo?: unknown; interval?: unknown }) : null;
+    const b = body !== null && typeof body === 'object' && !Array.isArray(body) ? (body as Unchecked<TrackerSyncRequest>) : null;
     if (b === null || typeof b.repo !== 'string' || !isRepo(b.repo)) throw new HttpException({ error: 'repo must be owner/name' }, 400);
     const repo = b.repo;
     const interval = b.interval;

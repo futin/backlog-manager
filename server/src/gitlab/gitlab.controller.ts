@@ -1,6 +1,14 @@
 import { Body, Controller, Get, HttpCode, HttpException, Post, UseGuards } from '@nestjs/common';
 
-import { isSyncInterval, SYNC_INTERVALS, type GitlabPayload, type SweepRefusal, type SyncInterval } from '../../../shared/types';
+import {
+  isSyncInterval,
+  SYNC_INTERVALS,
+  type GitlabPayload,
+  type GitlabSyncRequest,
+  type SweepRefusal,
+  type SyncInterval,
+  type Unchecked
+} from '../../../shared/types';
 import { SameOriginPostGuard } from '../origin.guard';
 import { GitlabPollerService } from './poller.service';
 import { GitlabSyncRepository } from './gitlab-sync.repository';
@@ -53,7 +61,7 @@ export class GitlabController {
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
   async sync(@Body() body: unknown): Promise<{ interval: SyncInterval }> {
-    const b = body !== null && typeof body === 'object' && !Array.isArray(body) ? (body as { interval?: unknown }) : null;
+    const b = body !== null && typeof body === 'object' && !Array.isArray(body) ? (body as Unchecked<GitlabSyncRequest>) : null;
     const interval = b?.interval;
     if (!isSyncInterval(interval)) throw new HttpException({ error: `interval must be one of ${Object.keys(SYNC_INTERVALS).join(', ')}` }, 400);
     await this.syncRepo.writeInterval(interval);

@@ -1,4 +1,4 @@
-import type { SweepRefusal } from '../../../shared/types';
+import type { GithubSweepRequest, SweepRefusal } from '../../../shared/types';
 import { errorOf, postJson } from './http';
 import { formatZonedClock } from './time-zone';
 
@@ -18,7 +18,7 @@ export const SERVICE_NAME: Record<SweepService, string> = { github: 'GitHub', ji
 
 export async function postSweep(service: SweepService, target?: string): Promise<SweepOutcome> {
   try {
-    const answer = await postJson(URLS[service], service === 'github' && target !== undefined ? { repo: target } : undefined);
+    const answer = await postJson(URLS[service], service === 'github' && target !== undefined ? ({ repo: target } satisfies GithubSweepRequest) : undefined);
     if (answer.ok) return { ok: true };
     // Every refusal a sweep route answers is `{ error }` — the 409 and the 429 are `SweepRefusal`s, the 400/404 the routes' own — so `errorOf` reads them all.
     const body = answer.body as Partial<Record<keyof SweepRefusal, unknown>> | null;

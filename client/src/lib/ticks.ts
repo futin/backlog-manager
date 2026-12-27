@@ -1,7 +1,7 @@
 import { unwrap } from './agents';
 import { sendGet, sendJson } from './http';
 import { formatDatedClock } from './run-time';
-import type { TickConfig, TickConfigPatch, TickProject, TickRecentEntry, TicksPayload } from '../../../shared/types';
+import type { TickConfig, TickConfigPatch, TickProject, TickRecentEntry, TickResetRequest, TicksPayload } from '../../../shared/types';
 
 /**
  * The client's half of the tick breaker (spec `2026-10-22-tick-breaker-design.md`, "Client"): the three calls Runs › Ticks and the Settings card make, and the
@@ -68,7 +68,7 @@ export async function updateTickConfig(patch: TickConfigPatch): Promise<TicksPay
 /** `POST /api/ticks/reset` — a halted project's Reset. `project` is the row's absolute `root`, which is the server's key for it. */
 export async function resetTicks(project: string): Promise<TicksPayload> {
   return ticksFrom(
-    await sendJson('/api/ticks/reset', { project }),
+    await sendJson('/api/ticks/reset', { project } satisfies TickResetRequest),
     '/api/ticks/reset'
   );
 }

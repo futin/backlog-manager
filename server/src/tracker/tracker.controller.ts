@@ -9,7 +9,15 @@ import { GithubClient, isRepo, type CallWindow } from './github.client';
 import { TRACKER_SOURCE_KINDS, resolveSource } from '../items/sources/resolve.util';
 import { RegistryService, registryProjectsOr503 } from '../registry/registry.service';
 import { boundedWait } from '../outbound.util';
-import { GITHUB_SWEEP_WAIT_MS, type SweepRefusal, type SyncInterval, type TrackerProjectRow, type TrackersPayload } from '../../../shared/types';
+import {
+  GITHUB_SWEEP_WAIT_MS,
+  type GithubSweepRequest,
+  type SweepRefusal,
+  type SyncInterval,
+  type TrackerProjectRow,
+  type TrackersPayload,
+  type Unchecked
+} from '../../../shared/types';
 
 /**
  * `GET /api/trackers` — Settings › General's Sources card and GitHub ›
@@ -68,7 +76,7 @@ export class TrackerController {
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
   async sweep(@Body() body: unknown): Promise<TrackersPayload> {
-    const fields = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+    const fields = typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Unchecked<GithubSweepRequest>) : {};
     const raw = fields.repo;
     if (raw !== undefined && !isRepo(raw)) throw new HttpException({ error: 'repo must be an owner/name repository' }, 400);
     const repo = raw as string | undefined;
