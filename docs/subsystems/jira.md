@@ -84,8 +84,9 @@ All in `shared/types.ts`, the code's own list (`JiraIssue`, `JiraBoard`, `JiraBo
 `JiraDispatchRequest`/`Result`, …). What the types do not say: `JiraBoard.interval` is the existing `SyncInterval` and `DEFAULT_JIRA_INTERVAL` is `1m`;
 `JiraIssueWriteResult` is `{ ok: true, reread: boolean }`, the answer of both issue writes; `JiraStatusPayload.live` (`Record<key, JiraLiveSession>`) and
 `JiraIssueDetail.session` (the key's `JiraLiveSession` or `null`) are filled by the controller from the link store, not by the poller. The payload carries
-`armed`, the poller's `armed` getter — the Connection card's `every 15 s` / `idle` (the figure is `jiraPollEvery()`, derived from `JIRA_POLL_MS`, #739) has no
-other source — and `home`, `os.homedir()` read per call, `null` while unconfigured, because the Repositories card shows a path under `$HOME` as `~` and the
+`armed`, true while a tick is scheduled or a sweep is running (the poller's `armed` getter alone is false for the length of a sweep, so the payload does not use
+it) — the Connection card's `every 15 s` / `idle` (the figure is `jiraPollEvery()`, derived from `JIRA_POLL_MS`, #739) has no other source — and `home`,
+`os.homedir()` read per call, `null` while unconfigured, because the Repositories card shows a path under `$HOME` as `~` and the
 browser has no other way to know `$HOME` (compose passes the host's `HOME` through, so the container's `homedir()` is the host's). `JiraAccess` is `ok |
 unconfigured | unsupported | unauthorized | forbidden | rate-limited | unreachable`; `JiraTokenKind` is `classic | scoped`. `isJiraKey`
 (`^[A-Z][A-Z0-9_]+-\d+$`) and `JIRA_KEY_RE` live there too, beside the existing `SYNC_INTERVALS`.
@@ -570,14 +571,16 @@ fails for it. Retention (`JIRA_HISTORY_PER_KEY` 20, `JIRA_HISTORY_MAX_AGE_MS` 90
 
 The methods, by what reads them. **The Run's** — `reserve` (the synchronous per-key Run gate: quiet-only for a Run; for a review, by where the key's sessions
 are — it refuses another review or a Run `locate` cannot place), `runBlock` (why a Run is refused), `confirm` (over a live `branch` or `manual` link for the
-same pair it upgrades that entry to `run`), `release` (a `starting` entry only) — and the reads that serve them, `get`, `snapshot` (the status payload's
+same pair it upgrades that entry to `run`), `release` (a `starting` entry only), `keepUnanswered` (a spawn whose outcome is unknown: its
+`starting` entry stands for `RUN_STALE_MS`, 15 min, #877) — and the reads that serve them, `get`, `snapshot` (the status payload's
 `live`), `confirmed` and `hasConfirmed`, all of which see `run` links alone. **The reconciler's and the page's** — `links`, `liveLinks` and `hasLive` (every
 `how`), `end(key, sessionId, reason)`, `reattach`, `markQuiet` and `clearQuiet`, and the dashboard cache `setRows`, `rowsAt`, `rowFor`, `activeRows` (the
 `working` and `question` rows, the review dispatch's branch gate's read), `markUnreachable`, `reachable`, `notePageRead`, `pageOpen` and `onPageOpened`, which
 is memory only and never stored. `reposChanged`, which `POST /api/jira/repos` calls after a save, tells every `onReposChanged` listener — the reconciler
 and, since the GitLab connection, the GitLab poller, each re-arming. `addLink`, `unlink`, `isSuppressed`, `unsuppress`, `markNeverLink` and `isNeverLink` are
-for branch-detected and hand-made links: the reconciler's detection pass makes the first, and no route makes the second yet. There is no `clear`: a session
-ends, it is not deleted. Live links are capped at `JIRA_LIVE_CAP` (100, a `starting` one counted): one more ends the oldest live link as `expired`, never a
+for branch-detected and hand-made links: the reconciler's detection pass makes the first, and `POST /api/agents/jira-link` the second
+([below](#post-apiagentsjira-link-and-jira-unlink)). There is no `clear`: a session ends, it is not deleted. Live links are capped at `JIRA_LIVE_CAP` (100, a
+`starting` one counted): one more ends the oldest live link as `expired`, never a
 `starting` one; a live link older than `JIRA_LIVE_TTL_MS` (8 h, counted from the later of `startedAt` and `reattachedAt`) ends `expired` lazily, with no timer.
 `JiraModule` provides and exports it; `AgentsModule` imports `JiraModule`, so the dispatch, the stop and the reconciler reach it and the poller never does.
 
@@ -828,19 +831,9 @@ rule](invariants.md#a-jira-branch-name-obeys-one-rule-and-jiramjs-carries-its-on
   the modal's own row (`JiraWorktreeRow`) and its copy-only `Remove`; `treeLiveKey` disables a row a live key's branch is on. The launch sheet says a Continue
   on such a branch (`continueOffTicket`) in one note, `this tree won't show on the card — it's listed under the repo in Setup`; it refuses nothing.
 
-## Tests
-
-jest in `test/jira/` (the routes that live in `agents/` have `agents-*` suites; the review state suites are in `test/gitlab/`), none reaching a real Jira;
-`skills/jira/tools/jira.test.mjs` (node) covers `worktree` over real temp repos and its own Tables A and B, and holds the source guard that the CLI carries no
-credential. `test/helpers/jira.ts` is `FakeJira`, an in-memory Jira over the endpoints above with a call log and a per-request failure hook;
-`test/helpers/env.ts` blanks the three keys so no suite inherits a developer's credentials; `test/guards/compose-env.test.ts` pins the compose passthrough.
-`test/helpers/jira-links-env.ts` gives every test its own `BM_JIRA_LINKS_FILE` and `BM_JIRA_MENTIONS_FILE` in a temp directory, so none touches a developer's
-real ones; the link store is Mongo now and the file is only its first-boot import source, but the import renames it once imported, so a shared path would
-hand one case's file to whichever case imports next.
-
 <!-- docs-sync:
   sources:
     - server/src/jira
   kind: subsystem
-  verified: 73b5a6cee0dc22feea54d8d9b0ae34c879c66851
+  verified: 677ee012c2639d9cf57569a3bfa2a3d7a03f7e7c
 -->

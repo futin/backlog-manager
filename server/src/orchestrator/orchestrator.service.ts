@@ -31,7 +31,7 @@ export function orchHome(): string {
  * caller keeps its own empty-state `catch` exactly as it was.
  *
  * `orchHome()` stopped being a listing of project dirs alone in #628: the usage-hold files (`usage-hold.json`, `usage-hold-<account>.json`) live there — written by
- * orchestrate.mjs's `usageHoldPath()` (temp file plus rename, so a `.usage-hold.json.<pid>.….tmp` can sit there for a moment too), read by tick.mjs and `usage-hold.util.ts`.
+ * orchestrate.mjs's `usageHoldPath()` (temp file plus rename, so a `.usage-hold.json.<pid>.….tmp` can sit there for a moment too), read by tick-hold.mjs and `usage-hold.util.ts`.
  * Read as a project dir, such a file is a `run.json` lookup under a FILE, which `runs()` reported as an unreadable run on every 5 s poll (#761). A name filter
  * ("skip `usage-hold.json`") would miss its temp file today and the next machine-wide file tomorrow; a directory filter cannot. A DIRECTORY without a
  * `run.json` still warns in `runs()` and `archive()`: that is a real oddity in a project dir, unlike a file a tool keeps here on purpose.

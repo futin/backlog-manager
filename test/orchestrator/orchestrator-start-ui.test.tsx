@@ -19,6 +19,7 @@ import { RUN_IN_PROGRESS_CODE } from '../../shared/types';
 import type {
   AgentsStatus,
   BacklogItem,
+  MergeCheckResult,
   OrchestratorRun,
   OrchestratorRunsPayload,
   ProjectOffers,
@@ -70,6 +71,13 @@ const READY: AgentsStatus = {
   spawnAvailable: true,
   spawnMaxPermission: 'acceptEdits',
   projectPaths: ['/abs/alpha']
+};
+
+/** A merge-check answer for a project whose settings files grant neither merge command. */
+const UNCOVERED: MergeCheckResult = {
+  covered: false,
+  source: null,
+  missing: ['Bash(git merge --no-ff *)', 'Bash(git -C "/abs/alpha" merge --no-ff *)']
 };
 
 const PROJECTS: ProjectSummary[] = [
@@ -176,7 +184,7 @@ describe('toolbar Orchestrate button', () => {
         : url.includes('/api/orchestrator/runs')
           ? ({ runs, starting: [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload)
           : url.includes('/api/agents/merge-check')
-            ? { covered: true, source: null }
+            ? { covered: true, source: null, missing: [] }
             : // task-32: the sheet fires this on mount, unconditionally (unlike
               // merge-check, no mode gates it). Its own branch rather than the
               // `/api/items` catch-all below for exactly the reason merge-check's
@@ -622,7 +630,7 @@ describe('OrchestrateSheet', () => {
    */
   function stubOrchestrate(
     res: { ok: boolean; status: number; body: unknown },
-    mergeCheck: { covered: boolean; source: string | null } | 'fail' = { covered: true, source: null },
+    mergeCheck: MergeCheckResult | 'fail' = { covered: true, source: null, missing: [] },
     // task-44. Defaulted to 'ok' so every case above is untouched; 'fail'
     // is what lets one case prove a failed branch read still launches.
     // 'nomain' (#285) answers a list without `main`, for the union-in-front case.
@@ -1358,7 +1366,7 @@ describe('OrchestrateSheet', () => {
 
   // --- Test case 4 -----------------------------------------------------
   it('shows the setup hint, naming the file and the JSON to paste, when merge-check reports no coverage', async () => {
-    stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: false, source: null });
+    stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, UNCOVERED);
     await renderSheet();
     await toModes();
 
@@ -1368,11 +1376,11 @@ describe('OrchestrateSheet', () => {
     // — case 5 below is the mirror case (waiting for something to stay
     // ABSENT), which `findBy` cannot prove and is handled differently.
     expect(await screen.findByText(/settings\.local\.json/)).toBeInTheDocument();
-    // #884: the check reads three files and answers `covered: false` only when none covers every command, so the hint states that — never that one file has
-    // no rule, which is untrue of a settings.local.json holding a narrower one — and names the per-user file only as the place to add the rule.
+    // #884: the check reads three files and answers `covered: false` only when all three TOGETHER miss a command, so the hint states that — never that one
+    // file has no rule, which is untrue of a settings.local.json holding a narrower one — and names the per-user file only as the place to add the rule.
     const hint = document.querySelector('.orchestrate-merge-hint p')?.textContent ?? '';
-    expect(hint).toContain('No settings file allows every git merge command this run uses.');
-    expect(hint).toContain('/abs/alpha/.claude/settings.local.json');
+    expect(hint).toContain('Your settings files, taken together, do not allow every git merge command this run uses.');
+    expect(hint).toContain('Add this to /abs/alpha/.claude/settings.local.json, creating it');
     expect(hint).not.toMatch(/has no git merge allow rule/);
     expect(screen.getByText('git merge')).toBeInTheDocument();
     // Both rules of the pair (#269): the -C one, naming this project's own path, covers a real merge; the other the -C-less probe.
@@ -1380,10 +1388,22 @@ describe('OrchestrateSheet', () => {
     expect(JSON.parse(json)).toEqual({ permissions: { allow: ['Bash(git merge --no-ff *)', 'Bash(git -C "/abs/alpha" merge --no-ff *)'] } });
   });
 
+  // The rules another settings file already grants are left out: listed anyway, the hint reads as if that file had never been checked.
+  it('lists only the rules merge-check reports missing', async () => {
+    const mergeRule = 'Bash(git -C "/abs/alpha" merge --no-ff *)';
+    stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: false, source: null, missing: [mergeRule] });
+    await renderSheet();
+    await toModes();
+
+    expect(await screen.findByText(/settings\.local\.json/)).toBeInTheDocument();
+    const json = document.querySelector('.orchestrate-merge-hint-json')?.textContent ?? '';
+    expect(JSON.parse(json)).toEqual({ permissions: { allow: [mergeRule] } });
+  });
+
   // A pr run asks the classifier for the same `git merge` at every item, so the no-allow-rule hint applies to it exactly as it does to merge (spec §5).
   it('shows the setup hint for pr mode as it does for merge mode', async () => {
     localStorage.setItem('backlog-manager.settings', JSON.stringify({ orchestrateDefaultMergeMode: 'pr' }));
-    stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: false, source: null });
+    stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, UNCOVERED);
     await renderSheet({ source: 'github' });
     await toModes();
 
@@ -1392,7 +1412,7 @@ describe('OrchestrateSheet', () => {
 
   it('shows no setup hint for branch mode even when merge-check reports no coverage', async () => {
     localStorage.setItem('backlog-manager.settings', JSON.stringify({ orchestrateDefaultMergeMode: 'branch' }));
-    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: false, source: null });
+    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, UNCOVERED);
     await renderSheet({ source: 'github' });
     await toModes();
 
@@ -1488,7 +1508,7 @@ describe('OrchestrateSheet', () => {
       settle({
         ok: true,
         status: 200,
-        json: () => Promise.resolve({ covered: true, source: '/abs/alpha/.claude/settings.json' })
+        json: () => Promise.resolve({ covered: true, source: '/abs/alpha/.claude/settings.json', missing: [] })
       } as Response);
     });
 
@@ -1977,7 +1997,7 @@ describe('OrchestrateSheet', () => {
     // offer alternatives to the default, so losing it must cost only the
     // alternatives — a sheet that refused to start here would fail every
     // ordinary run over a feature that run never used.
-    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: true, source: null }, 'fail');
+    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: true, source: null, missing: [] }, 'fail');
     await renderSheet();
     await toModes();
 
@@ -1989,7 +2009,7 @@ describe('OrchestrateSheet', () => {
 
   // #285: the branch list is a `useFetched` read — anything but `ok` reads as `['main']`, and an `ok` lacking `main` gets it unioned in front.
   it('offers exactly one base, main, when the branch read fails', async () => {
-    stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: true, source: null }, 'fail');
+    stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: true, source: null, missing: [] }, 'fail');
     await renderSheet();
     await toModes();
     const options = [...(screen.getByLabelText('Base branch') as HTMLSelectElement).options].map((o) => o.value);
@@ -1997,7 +2017,7 @@ describe('OrchestrateSheet', () => {
   });
 
   it('puts main first when the branch read lacks it', async () => {
-    stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: true, source: null }, 'nomain');
+    stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: true, source: null, missing: [] }, 'nomain');
     await renderSheet();
     await toModes();
     await waitFor(() => expect((screen.getByLabelText('Base branch') as HTMLSelectElement).options).toHaveLength(3));
@@ -2024,7 +2044,7 @@ describe('OrchestrateSheet', () => {
   // Merge mode back as the person had it (Review Focus 5) and leaves a narrowed-away model on the Settings default.
   describe('run on', () => {
     const OK = { ok: true, status: 201, body: { sessionId: 'sess-9' } };
-    const covered = { covered: true, source: null };
+    const covered = { covered: true, source: null, missing: [] };
     const options = (label: string): string[] => [...(screen.getByLabelText(label) as HTMLSelectElement).options].map((o) => o.value);
 
     it('draws no group for home-only offers and sends the body it always sent, with no machine key', async () => {
@@ -2171,7 +2191,7 @@ describe('OrchestrateSheet', () => {
     });
 
     it('does not ask for the local merge-check while a remote machine is picked', async () => {
-      const calls = stubOrchestrate(OK, { covered: false, source: null }, 'ok', proSuggested());
+      const calls = stubOrchestrate(OK, UNCOVERED, 'ok', proSuggested());
       await renderSheet();
       await toModes();
       await waitFor(() => expect(screen.getByRole('button', { name: 'Start on Pro' })).toBeEnabled());

@@ -1,6 +1,6 @@
 # The skills
 
-Ten skills under `skills/` — eight backlog skills, `jira` and `pr-resolve` — two agents under `agents/`, and seven CLIs beneath the skills, each the only writer
+Ten skills under `skills/` — eight backlog skills, `jira` and `pr-resolve` — two agents under `agents/`, and the CLIs beneath the skills, each the only writer
 of what it owns: `backlog.mjs` (items and the registry), `orchestrate.mjs` (the run file), `tick.mjs` (the tick home), `pr-resolve.mjs` (the pr-resolve home),
 `retro.mjs` (the retro home) and `review.mjs` (the review home); `jira.mjs` writes no file of its own and reaches Jira only through the local API, its one git
 command (`worktree`) aside. `orchestrate.mjs` also runs one single-purpose helper as a child (`api-call.mjs`, task-47), and `backlog-execute` carries
@@ -35,12 +35,12 @@ run that merged nothing has its empty run branch deleted by `finish`. The mechan
 what an absent flag means — works in the tree it starts in and never commits or pushes. In a tracker project an `in-place` execute never closes the issue
 either: it posts the Outcome as a comment, puts `in-review` on so no gate runs the item again, and releases the claim, and the issue closes when a commit
 carrying `Closes #<n>` reaches the default branch — a board prompt's commit rule makes the session write that line into its own commit. `pr` makes execute one
-of the two other skills that write git (groom is the other, below): it works in its own worktree (`.worktrees/execute-<id>` on `execute/<id>`), commits there,
-has `backlog-reviewer` review the diff (at most two fix rounds), pushes that branch and opens a pull request into `base` with `gh pr create` — on a tracker
-project the branch is pushed after each commit, before the review, so a session that takes over a stale claim continues from it (#834). It never merges,
-never pushes `base`, never force-pushes, and under an `[orchestrator-run` marker ignores the mode entirely — inside a run the orchestrator still owns git.
-`base` is the trigger's `--base`, else the remote's default branch (`origin/HEAD`), else `main`. An unknown or doubled `--finish` stops execute rather than
-falling back to either mode.
+of the three skills that write git outside an orchestrator run (groom, below, and [`pr-resolve`](#pr-resolve) are the others): it works in its own worktree
+(`.worktrees/execute-<id>` on `execute/<id>`), commits there, has `backlog-reviewer` review the diff (at most two fix rounds), pushes that branch and opens a
+pull request into `base` with `gh pr create` — on a tracker project the branch is pushed after each commit, before the review, so a session that takes over a
+stale claim continues from it (#834). It never merges, never pushes `base`, never force-pushes, and under an `[orchestrator-run` marker ignores the mode
+entirely — inside a run the orchestrator still owns git. `base` is the trigger's `--base`, else the remote's default branch (`origin/HEAD`), else `main`. An
+unknown or doubled `--finish` stops execute rather than falling back to either mode.
 In a tracker project nothing is archived: the claim is held through the review, and after the last push `backlog.mjs review <id> on` puts the `in-review` label on,
 so every gate reads the open issue as `a PR is open for this item` until the PR merges (the board and the server say `in review, but no open PR references this
 item` while none does; the skills' copies keep the first sentence, reading the label alone) — a `Closes #<n>` merge shuts the issue, and a `Refs #<n>` one into
@@ -136,6 +136,7 @@ and a byte ratchet on the model-invocable total (4,911 B before #557, 2,398 B af
   below.
 - `skills/pr-resolve/tools/pr-resolve.mjs` — `pr-resolve`'s own CLI, and the pr-resolve home's only writer. `parse <owner/repo#N> [--reclaim <id>]` prints
   the target's worktree, lock and outcome paths; `lock take|release` holds one resolve per PR (exit `3` refused); `outcome` writes the record the board reads.
+  The merge of the PR's base into its head is the skill's, never the tool's.
   See [`pr-resolve`](#pr-resolve) below.
 - `skills/backlog-orchestrate/tools/api-call.mjs` — one HTTP request and nothing else, run by `orchestrate.mjs` with `spawnSync` (task-47). It exists so the
   parent can stay synchronous: `fetch` is asynchronous and `orchestrate.mjs`'s entry guard rests on nothing holding the event loop open, so the asynchrony is
@@ -353,8 +354,8 @@ own-item grooms included. Nothing is recorded for a held-back item, and the peek
 this project is `idle: tracker cache holds no items for <repo> (polled <polledAt>)`. All three come before the busy check, lock nothing and record nothing; the
 next tick is the retry. A future `until` in a usage hold that counts for this tick is `idle: held: Claude usage limit until <until>` (step 3c, #628): the later
 of `<orchHome>/usage-hold-<accountUuid>.json` for the Claude account the tick runs on and `usage-hold.json`, which names no account and counts for all; a tick
-that cannot tell its own account counts every file. It is read by `readUsageHoldTwin` and taken after the breaker: a hold is the account's wait, not this
-project's failure, so it records nothing either. The server's half is
+that cannot tell its own account counts every file. It is read by `readUsageHoldTwin` (`tick-hold.mjs`) and taken after the breaker: a hold is the account's
+wait, not this project's failure, so it records nothing either. The server's half is
 one log line per repo per process, `tracker <repo>: cold sync <status> — <n> issues cached, <pages> page(s)`, at the end of its first successful sync, so an
 empty cache can be told from one that filled and was emptied. `--dry-run` writes nothing, not even the lock; `--peek` is the scheduler's pre-spawn gate (no
 lock, no stale-lock claim, no `state.json`, `last-decide.json` only on the final `idle`, exit `10` for `idle`/`busy`) and must repeat every `decide` flag the
@@ -508,6 +509,8 @@ readable leaves its finding confirmed and its claim standing. Both agents are pu
   `settings/tick.json`, which `decide` and `status` read.
 - **The pr-resolve home** — `pr-resolve.mjs` writes `~/.backlog-manager/pr-resolve/` (`$BM_PR_RESOLVE_HOME`) and nothing else does: the outcome files and
   the per-PR locks. The server reads both, per request, and writes neither.
+- **The review home** — `review.mjs` writes `~/.backlog-manager/reviews/` (`$BM_REVIEW_HOME`) and nothing else does; only the next review of the same branch
+  reads it. The server neither reads nor writes it.
 - **The plugin install** — a run resolves its own skill files through the plugin-root path its skill text was loaded with,
   a copy of the pushed `HEAD`. Getting an edit there is
   [workflows/publishing.md](../workflows/publishing.md).

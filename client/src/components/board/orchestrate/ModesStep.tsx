@@ -1,4 +1,3 @@
-import { mergeAllowRules } from '../../../../../shared/agent';
 import { MERGE_MODES, QUESTION_MODES } from '../../../../../shared/types';
 import type { MergeMode, PermissionMode, QuestionMode } from '../../../../../shared/types';
 import { prRequiredText } from '../../../lib/dashboards';
@@ -28,14 +27,15 @@ const QUESTION_MODE_LABELS: Record<QuestionMode, string> = {
 };
 
 /**
- * The exact JSON the setup hint (§6) tells a reader to paste for `project`: `mergeAllowRules`, the pair `merge-check.util.ts` is tested against — one for the
+ * The exact JSON the setup hint (§6) tells a reader to paste: the rules merge-check reports `missing`, which are the part of `mergeAllowRules` (shared/agent.ts)
+ * that no settings file grants yet — a rule already granted is left out, or the hint reads as if that file was never checked. That pair is one for the
  * preflight probe's `git merge --no-ff … HEAD`, one for the real merges' `git -C "<project>" merge --no-ff …`. Until #269 this was the single
  * `Bash(git merge:*)`, which matches the probe and no real merge: the sheet said "covered" while every merge still went to the classifier. Never the broader
  * `Bash(git:*)`, which grants every git subcommand, and never a `*` before `merge` (`mergeAllowRules` says why). `JSON.stringify(..., null, 2)` rather than a
  * hand-typed multi-line template so this can never drift from actually-valid JSON.
  */
-function mergeAllowSnippet(project: string): string {
-  return JSON.stringify({ permissions: { allow: mergeAllowRules(project) } }, null, 2);
+function mergeAllowSnippet(missing: string[]): string {
+  return JSON.stringify({ permissions: { allow: missing } }, null, 2);
 }
 
 /**
@@ -182,8 +182,8 @@ export function ModesStep({ draft }: StepProps) {
       {/* The setup hint (§6) — shown only under `merge` mode, and only
           once the check has actually come back uncovered (brief cases
           4/5/6/7 above). States as FACT only what the check knows —
-          that none of the three files it read covers every merge command
-          of the run, never that one named file has no rule, which a
+          that the three files it read, taken together, do not cover every
+          merge command of the run, never that one named file has no rule, which a
           narrower rule in it would make untrue (#884) — and the
           effect as a LIKELIHOOD, the same two-part shape
           `dispatchGate`'s own reason string uses (shared/agent.ts) and
@@ -208,13 +208,13 @@ export function ModesStep({ draft }: StepProps) {
       {mergeMode !== 'branch' && mergeCoverage !== null && !mergeCoverage.covered && (
         <div className="sheet-note orchestrate-merge-hint">
           <p>
-            No settings file allows every <code>git merge</code> command this run uses. The run may still merge without one, but not reliably — the
-            auto-mode classifier's verdict on that exact command varies between runs. Add this to <code>{project}/.claude/settings.local.json</code>,
-            creating it if it does not exist yet (or merge the two entries into an existing <code>permissions.allow</code> list rather than replacing
-            it). This is the per-user file, so the rule stays out of the shared <code>settings.json</code> your team commits — put it there instead if you
-            want everyone to inherit it:
+            Your settings files, taken together, do not allow every <code>git merge</code> command this run uses. The run may still merge, but not
+            reliably — the auto-mode classifier's verdict on that exact command varies between runs.
+            Add this to <code>{project}/.claude/settings.local.json</code>, creating it if it does not exist yet (or add to an existing
+            <code>permissions.allow</code> list rather than replacing it). This is the per-user file, so the rule stays
+            out of the shared <code>settings.json</code> your team commits — put it there instead if you want everyone to inherit it:
           </p>
-          <pre className="orchestrate-merge-hint-json">{mergeAllowSnippet(project)}</pre>
+          <pre className="orchestrate-merge-hint-json">{mergeAllowSnippet(mergeCoverage.missing)}</pre>
         </div>
       )}
 

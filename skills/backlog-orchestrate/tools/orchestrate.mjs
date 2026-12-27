@@ -410,10 +410,12 @@ export function pauseRequestEffective(control, run) {
 // ABSENT `kind` can never satisfy, so every control file written before this
 // key existed goes on meaning exactly the pause it has always meant.
 //
-// Byte-equivalent to the server's own `stopRequestEffective`
+// The same rule as the server's own `stopRequestEffective`
 // (`server/src/orchestrator/pause-control.util.ts`), duplicated rather than
 // imported for the boundary reason `pauseRequestEffective` above already
 // gives: a skill's `tools/` may never import from the server.
+// `test/guards/control-request-twin.test.ts` runs both pairs of predicates,
+// each through its own `readPauseRequest`, over one table of control files.
 //
 // Read at three places, and they are three different kinds of reader: the
 // `stage` gate (refuse every transition), `cmdWatch`'s per-tick body (kill
@@ -1399,7 +1401,8 @@ function cmdClaim(argv) {
 // silently accepted. `branched` sits right after `merged` — same terminal
 // position in the pipeline as the union itself documents: one success exit
 // per MergeMode, and a queue item reaches exactly one of the two, never
-// both.
+// both. Pinned equal to the union, order included, by
+// test/guards/run-vocabulary-twin.test.ts, as the two lists below are.
 const RUN_STAGES = [
   'pending',
   'preflight',
@@ -1435,9 +1438,9 @@ const RUN_STAGES = [
 // `init --merge-mode` and the `merge-mode` command below both validate
 // against this exact list, rather than a hand-written `=== 'merge' || ===
 // 'branch'` chain, for the same "one copy of the vocabulary" reason
-// RUN_STAGES is a list and not a scattered set of string literals — and a
-// node test pins it equal to shared/types.ts's copy by reading both sources,
-// since an import is not available to do it.
+// RUN_STAGES is a list and not a scattered set of string literals — and
+// test/guards/run-vocabulary-twin.test.ts pins it equal to shared/types.ts's
+// copy by reading both sources, since an import is not available to do it.
 const MERGE_MODES = ['merge', 'branch', 'pr'];
 
 // The QuestionMode vocabulary, verbatim from shared/types.ts's own
@@ -1452,7 +1455,8 @@ const MERGE_MODES = ['merge', 'branch', 'pr'];
 // not obligation, which is why `attention --kind needs-answers` stays legal
 // under it. `init --question-mode` validates against this exact list rather
 // than a hand-written `=== 'decide' || === 'park'` chain, for the "one copy
-// of the vocabulary" reason MERGE_MODES' own comment gives.
+// of the vocabulary" reason MERGE_MODES' own comment gives, and the same
+// guard pins it.
 const QUESTION_MODES = ['decide', 'park'];
 
 // The fix-loop limit's range and default, by hand from shared/types.ts like the two lists above and pinned to it by the same suite. The limit is how many fix
@@ -6228,6 +6232,7 @@ export function detectUsageLimit(file) {
 // `$CLAUDE_CONFIG_DIR` when that is set, else in the home. A folder that is set and holds no usable file is `null` and never the home's login: that login is
 // another account, and a hold filed under it would stop the wrong work and leave the right work running. The id becomes part of a file name, so it is
 // proved here; the rule is the server's `isAccountId` (server/src/settings/home-account.util.ts), kept by hand because `skills/` imports nothing from it.
+// The tick has a twin of this function (skills/backlog-tick/tools/tick-hold.mjs); `test/guards/usage-hold-twin.test.ts` pins all three.
 const ACCOUNT_ID = /^[A-Za-z0-9-]{1,64}$/;
 export function ownAccountUuid(env = process.env) {
   try {
@@ -6242,7 +6247,8 @@ export function ownAccountUuid(env = process.env) {
 // Beside the project directories, not inside one: the limit is the ACCOUNT's, so a hold one project's run detected holds every project's work on that
 // account. One file per account, because two accounts on one machine have two limits: with one file, the later reset of one stopped the work of the other.
 // `null` is `usage-hold.json`, for a login this process cannot name; readers count it for every account. orchestrate.mjs is the files' one writer
-// (writeUsageHold); the server and tick.mjs read them through twins of readUsageHold.
+// (writeUsageHold); the server and the tick read them through twins of readUsageHold (`readHoldFiles`,
+// usage-hold.util.ts; `readUsageHoldTwin`, tick-hold.mjs), which `test/guards/usage-hold-twin.test.ts` runs beside it and over what the writer writes.
 export function usageHoldPath(accountUuid = null) {
   return path.join(orchHome(), accountUuid === null ? 'usage-hold.json' : `usage-hold-${accountUuid}.json`);
 }

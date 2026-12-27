@@ -38,8 +38,9 @@ import type { OrchestratorRun } from '../../../shared/types';
  * rests on.
  *
  * **Why the effectiveness predicate is duplicated rather than shared.**
- * `orchestrate.mjs` carries its own `pauseRequestEffective`, byte-equivalent
- * to the one below. A skill's `tools/` may never import from this server
+ * `orchestrate.mjs` carries its own `pauseRequestEffective`, the same rule
+ * as the one below (`test/guards/control-request-twin.test.ts` runs both
+ * copies of both predicates over one table of control files). A skill's `tools/` may never import from this server
  * (nor the reverse) — the same boundary that already forces `orchHome()` to
  * exist twice, and `linkedWorktreeInfo` to exist twice. The predicate is
  * DERIVED on both sides and stored on neither: a stored verdict would be a
@@ -181,8 +182,8 @@ export function pauseRequestEffective(request: PauseRequest | null, run: Pick<Or
  * A separate exported predicate rather than a `kind` argument on the one
  * above: three of the four readers ask only one of the two questions, and a
  * shared entry point with a mode parameter is one call site away from asking
- * the wrong one. `orchestrate.mjs` carries its own byte-equivalent copy, for
- * the boundary reason this file's header gives.
+ * the wrong one. `orchestrate.mjs` carries its own copy, for the boundary
+ * reason this file's header gives, held to this one by the same guard.
  */
 export function stopRequestEffective(request: PauseRequest | null, run: Pick<OrchestratorRun, 'runId' | 'startedAt' | 'unpausedAt'>): boolean {
   if (request === null) return false;

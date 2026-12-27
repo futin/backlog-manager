@@ -142,7 +142,7 @@ function stub(answer: UncommittedAnswer): { url: string; body: unknown }[] {
       return Promise.resolve({
         ok: true,
         status: 200,
-        json: () => Promise.resolve({ covered: true, source: null })
+        json: () => Promise.resolve({ covered: true, source: null, missing: [] })
       } as Response);
     }
     calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
@@ -633,7 +633,7 @@ describe('OrchestrateSheet — the uncommitted flag', () => {
       }
       if (url.includes('/api/agents/branches')) return json({ branches: ['main', 'feature/x'] });
       if (url.includes('/api/dashboards/offers')) return json(homeOnly());
-      if (url.includes('/api/agents/merge-check')) return json({ covered: true, source: null });
+      if (url.includes('/api/agents/merge-check')) return json({ covered: true, source: null, missing: [] });
       return json({});
     }) as jest.Mock;
     renderSheet();

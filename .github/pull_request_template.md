@@ -1,5 +1,6 @@
 <!--
-Title: Conventional Commits — feat(scope): / fix(scope): / docs: / chore: — `ci / pr-title` checks it, and feat/fix/perf cut a release on merge.
+Title: Conventional Commits — feat(scope): / fix(scope): / docs: / chore: — `ci / pr-title` checks it. feat/fix/perf go into the next nightly
+release (release.yml); a merge releases nothing by itself.
 Lowercase, imperative, no trailing period. Scope is the subsystem (board, orchestrate, tracker, jira, backlog, skills, agents, settings…).
 
 House rules for the body:

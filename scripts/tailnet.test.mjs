@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 
-import { CLI_CANDIDATES, offArgs, readEnvVar, resolveWebPort, serveArgs, serveFailureRemedies, shownCli } from './tailnet.mjs';
+import { CLI_CANDIDATES, listening, main, offArgs, readEnvVar, resolveWebPort, serveArgs, shownCli } from './tailnet.mjs';
 
 // scripts/tailnet.mjs publishes the Vite dev server onto the tailnet, and the
 // whole reason it exists rather than a hand-typed `tailscale serve` is that the
@@ -17,11 +17,11 @@ import { CLI_CANDIDATES, offArgs, readEnvVar, resolveWebPort, serveArgs, serveFa
 // it produces is a 502 from Tailscale on the phone, which reads as a Tailscale
 // problem rather than a config one, so it is worth catching here.
 //
-// Two halves. The pure helpers are imported and called directly. The command
-// dispatch is driven as a CLI, because that is where the exit codes and the
-// argv parsing live, and `--dry-run` prints the command instead of running it —
-// a test that reconfigured this machine's network to prove a string would be a
-// worse test than no test.
+// Three parts. The pure helpers are imported and called directly. The argv
+// parsing is driven as a CLI with `--dry-run`, which prints the command instead
+// of running it — a test that reconfigured this machine's network to prove a
+// string would be a worse test than no test. The real paths call `main` with a
+// fake world, further down.
 const CLI = join(dirname(fileURLToPath(import.meta.url)), 'tailnet.mjs');
 
 // The script's own environment, minus anything the ambient shell may have set.
@@ -173,138 +173,179 @@ test('finds the Windows-side CLI under WSL, after every native one, and prints i
   assert.equal(shownCli(undefined), 'tailscale');
 });
 
-// The real `up`, `down` and `status`, against a fake CLI: a shell script that appends its argv to a log and exits as told. It runs `main` in a child process so
-// the printed output is captured whole. CLI_CANDIDATES is emptied there first, so a `main` that ignored the injected `find` would find no CLI at all rather
-// than this machine's real tailscale.
-const DRIVER = `
-const { CLI_CANDIDATES, main } = await import(process.env.FAKE_SCRIPT);
-CLI_CANDIDATES.length = 0;
-process.exitCode = await main(JSON.parse(process.env.FAKE_ARGV), { find: () => process.env.FAKE_CLI || undefined });
-`;
+// The real `up`, `down` and `status`, called in this process with a fake world: `run` records every CLI call and answers as told, `isListening` is told what to
+// say, and the output is captured. Neither the real tailscale nor a port is ever touched. `find` is how the fake CLI gets in, and `cli: undefined` is a machine
+// without one.
+const FAKE_CLI = '/fake/tailscale';
 
-function runFake(args, { port, serveExit = 0, statusExit = 0, statusJson = '{}', missing = false } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'bm-tailnet-fake-'));
-  const cli = join(dir, 'tailscale');
-  const log = join(dir, 'calls');
-  writeFileSync(
-    cli,
-    `#!/bin/sh\necho "$*" >> "$FAKE_LOG"\nif [ "$1 $2" = "status --json" ]; then printf '%s' "$FAKE_STATUS_JSON"; exit ${statusExit}; fi\nexit ${serveExit}\n`
-  );
-  chmodSync(cli, 0o755);
-  const result = spawnSync(process.execPath, ['--input-type=module', '-e', DRIVER], {
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      BM_WEB_PORT: String(port),
-      FAKE_SCRIPT: pathToFileURL(CLI).href,
-      FAKE_ARGV: JSON.stringify(args),
-      FAKE_CLI: missing ? '' : cli,
-      FAKE_LOG: log,
-      FAKE_STATUS_JSON: statusJson
-    }
+async function runMain(args, { port = 5177, listening: alive = true, serve = { status: 0 }, statusJson = { status: 0, stdout: '{}' }, ...world } = {}) {
+  const calls = [];
+  const out = { stdout: '', stderr: '' };
+  const sink = (name) => ({ write: (text) => (out[name] += text) });
+  const cli = 'cli' in world ? world.cli : FAKE_CLI;
+  const status = await main(args, {
+    find: () => cli,
+    run: (file, argv) => {
+      assert.equal(file, FAKE_CLI);
+      calls.push(argv);
+      return argv.join(' ') === 'status --json' ? statusJson : serve;
+    },
+    isListening: async (asked) => {
+      assert.equal(asked, port);
+      return alive;
+    },
+    stdout: sink('stdout'),
+    stderr: sink('stderr'),
+    env: { BM_WEB_PORT: String(port) }
   });
-  return { ...result, calls: existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [] };
+  return { status, calls, ...out };
 }
 
-// A loopback port with something behind it, and one with nothing: bound, read, then released.
-async function loopbackPort(t, { open }) {
-  const server = createServer();
-  await new Promise((done) => server.listen(0, '127.0.0.1', done));
-  const { port } = server.address();
-  if (open) t.after(() => server.close());
-  else await new Promise((done) => server.close(done));
-  return port;
-}
+const statusAnswer = (self) => ({ status: 0, stdout: JSON.stringify({ Self: self }) });
 
-test('up registers the serve and prints the MagicDNS URL, without its trailing dot', async (t) => {
-  const port = await loopbackPort(t, { open: true });
-  const statusJson = JSON.stringify({ Self: { DNSName: 'box.example.ts.net.', TailscaleIPs: ['100.64.0.1'] } });
-  const { status, stdout, stderr, calls } = runFake(['up'], { port, statusJson });
-
-  assert.equal(status, 0, stderr);
-  assert.deepEqual(calls, [serveArgs(port).join(' '), 'status --json']);
-  assert.ok(stdout.includes(`serving http://box.example.ts.net:${port} to your tailnet`), stdout);
-  assert.doesNotMatch(stdout, /nothing is listening/);
-});
-
-test('up falls back to the tailnet IP without MagicDNS, and to a placeholder when the status read fails', async (t) => {
-  const port = await loopbackPort(t, { open: true });
-  const byIp = runFake(['up'], { port, statusJson: JSON.stringify({ Self: { TailscaleIPs: ['100.64.0.1'] } }) });
-  assert.ok(byIp.stdout.includes(`serving http://100.64.0.1:${port} `), byIp.stdout);
-
-  for (const fake of [{ statusExit: 1, statusJson: JSON.stringify({ Self: { DNSName: 'ignored.' } }) }, { statusJson: 'not json' }]) {
-    const { status, stdout } = runFake(['up'], { port, ...fake });
-    assert.equal(status, 0);
-    assert.ok(stdout.includes(`serving http://<this-machine>.<your-tailnet>.ts.net:${port} `), stdout);
-  }
-});
-
-test('up warns when nothing is listening on the port, and still registers it', async (t) => {
-  const port = await loopbackPort(t, { open: false });
-  const { status, stdout, calls } = runFake(['up'], { port });
-
-  assert.equal(status, 0);
-  assert.ok(stdout.includes(`warning: nothing is listening on 127.0.0.1:${port}`), stdout);
-  assert.equal(calls[0], serveArgs(port).join(' '));
-});
-
-test('a refused serve passes the exit code on and claims nothing is served', async (t) => {
-  const port = await loopbackPort(t, { open: true });
-  const { status, stdout, stderr, calls } = runFake(['up'], { port, serveExit: 3 });
-
-  assert.equal(status, 3);
+// Read from what a refused serve PRINTS, section by section: the script's source holds every one of these strings whether or not the message does. Both
+// remedies have to be present because the failure this hit on a fresh WSL node was the single word `Logged out.`, and a message offering only `--operator`
+// sends you after a permission problem you do not have; `tailscale status` is what tells the two apart.
+function assertRemedies(stderr, port) {
   assert.ok(stderr.includes(`tailscale refused to serve port ${port}.`), stderr);
-  assert.doesNotMatch(stdout, /serving http/);
-  assert.deepEqual(calls, [serveArgs(port).join(' ')]);
-});
-
-test('down unregisters the same port, and passes a refusal on', () => {
-  const ok = runFake(['down'], { port: 5187 });
-  assert.equal(ok.status, 0, ok.stderr);
-  assert.deepEqual(ok.calls, ['serve --http=5187 off']);
-  assert.equal(ok.stderr, '');
-
-  const refused = runFake(['down'], { port: 5187, serveExit: 4 });
-  assert.equal(refused.status, 4);
-  assert.match(refused.stderr, /tailscale refused to serve port 5187\./);
-});
-
-test('status asks the CLI and says whether the port has anything behind it', async (t) => {
-  for (const [open, verdict] of [
-    [true, 'listening'],
-    [false, 'nothing there']
-  ]) {
-    const port = await loopbackPort(t, { open });
-    const { status, stdout, calls } = runFake(['status'], { port });
-    assert.equal(status, 0);
-    assert.deepEqual(calls, ['serve status']);
-    assert.ok(stdout.includes(`127.0.0.1:${port}: ${verdict}`), stdout);
-  }
-});
-
-test('a missing CLI exits 2 and says where it looked', () => {
-  const { status, stderr, calls } = runFake(['up'], { port: 5187, missing: true });
-
-  assert.equal(status, 2);
-  assert.match(stderr, /tailscale CLI not found/);
-  assert.deepEqual(calls, []);
-});
-
-test('names the logged-out cause, not just the operator one', () => {
-  // The failure this actually hit on a fresh WSL node: `tailscale serve`
-  // printed the single word `Logged out.`, and a message offering only
-  // `--operator` sends you after a permission problem you do not have. Both
-  // remedies have to be present, and `status` is what tells the two apart.
-  // Read from what a refused serve PRINTS, section by section: the script's source holds every one of these strings whether or not the message does.
-  const { stderr } = runFake(['down'], { port: 5187, serveExit: 1 });
   const section = (from, to) => stderr.slice(stderr.indexOf(from), stderr.indexOf(to));
   const loggedOut = section('If it said `Logged out.`', 'If it complained about access');
   const access = section('If it complained about access', 'If it complained about the port');
-
-  for (const remedy of serveFailureRemedies()) {
+  for (const remedy of ['tailscale status', 'sudo tailscale set --operator=$USER', 'tailscale up']) {
     assert.ok(loggedOut.includes(remedy), `the logged-out section lost its ${remedy} remedy:\n${stderr}`);
   }
   assert.ok(access.includes('sudo tailscale set --operator=$USER'), `the access section lost its remedy:\n${stderr}`);
+}
+
+test('up registers the serve and prints the MagicDNS URL, without its trailing dot', async () => {
+  const statusJson = statusAnswer({ DNSName: 'box.tail1.ts.net.', TailscaleIPs: ['100.64.0.1'] });
+  const { status, stdout, stderr, calls } = await runMain(['up'], { statusJson });
+
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(calls, [serveArgs(5177), ['status', '--json']]);
+  assert.ok(stdout.includes('serving http://box.tail1.ts.net:5177 to your tailnet'), stdout);
+  assert.doesNotMatch(stdout, /warning/);
+  assert.equal(stderr, '');
+});
+
+test('up falls back to the tailnet IP without MagicDNS, and to a placeholder when the status read fails', async () => {
+  const byIp = await runMain(['up'], { statusJson: statusAnswer({ TailscaleIPs: ['100.64.0.1'] }) });
+  assert.equal(byIp.status, 0);
+  assert.ok(byIp.stdout.includes('serving http://100.64.0.1:5177 '), byIp.stdout);
+
+  for (const statusJson of [
+    { ...statusAnswer({ DNSName: 'ignored.' }), status: 1 },
+    { status: 0, stdout: 'not json' }
+  ]) {
+    const { status, stdout } = await runMain(['up'], { statusJson });
+    assert.equal(status, 0);
+    assert.ok(stdout.includes('serving http://<this-machine>.<your-tailnet>.ts.net:5177 '), stdout);
+  }
+});
+
+test('up warns when nothing is listening on the port, and still registers it', async () => {
+  const { status, stdout, calls } = await runMain(['up'], { listening: false });
+
+  assert.equal(status, 0);
+  assert.match(stdout, /^warning: nothing is listening on 127\.0\.0\.1:5177 .*`pnpm run docker:up`/);
+  assert.deepEqual(calls[0], serveArgs(5177));
+});
+
+test('a refused serve passes the exit code on, prints the remedies and claims nothing is served', async () => {
+  const { status, stdout, stderr, calls } = await runMain(['up'], { serve: { status: 3 } });
+
+  assert.equal(status, 3);
+  assertRemedies(stderr, 5177);
+  assert.doesNotMatch(stdout, /serving/);
+  assert.deepEqual(calls, [serveArgs(5177)]);
+});
+
+test('a CLI that never exited by itself (killed, or not startable) is an exit 1, never a success', async () => {
+  for (const command of ['up', 'down']) {
+    const { status, stderr } = await runMain([command], { serve: { status: null } });
+    assert.equal(status, 1, command);
+    assertRemedies(stderr, 5177);
+  }
+});
+
+test('down unregisters the same port, and passes a refusal on', async () => {
+  const ok = await runMain(['down']);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.deepEqual(ok.calls, [offArgs(5177)]);
+  assert.equal(ok.stderr, '');
+
+  // Another port than the default, so a `main` that ignored the injected `env` cannot pass here.
+  const refused = await runMain(['down'], { port: 5199, serve: { status: 2 } });
+  assert.equal(refused.status, 2);
+  assert.deepEqual(refused.calls, [offArgs(5199)]);
+  assertRemedies(refused.stderr, 5199);
+});
+
+test('status asks the CLI and says whether the port has anything behind it', async () => {
+  for (const [alive, verdict] of [
+    [true, 'listening'],
+    [false, 'nothing there']
+  ]) {
+    const { status, stdout, calls } = await runMain(['status'], { listening: alive });
+    assert.equal(status, 0);
+    assert.deepEqual(calls, [['serve', 'status']]);
+    assert.ok(stdout.includes(`127.0.0.1:5177: ${verdict}\n`), stdout);
+  }
+});
+
+test('without a CLI every command exits 2, says where it looked and runs nothing; --dry-run still works', async () => {
+  for (const command of ['up', 'down', 'status']) {
+    const { status, stderr, calls } = await runMain([command], { cli: undefined });
+    assert.equal(status, 2, command);
+    assert.match(stderr, /tailscale CLI not found/);
+    for (const path of CLI_CANDIDATES) assert.ok(stderr.includes(`  ${path}\n`), `${command} does not list ${path}:\n${stderr}`);
+    assert.deepEqual(calls, []);
+  }
+
+  const dry = await runMain(['up', '--dry-run'], { cli: undefined });
+  assert.equal(dry.status, 0);
+  assert.equal(dry.stdout, `tailscale ${serveArgs(5177).join(' ')}\n`);
+  assert.deepEqual(dry.calls, []);
+});
+
+test('listening is true for an open loopback port and false once it has closed', async () => {
+  const server = createServer();
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  const { port } = server.address();
+  try {
+    assert.equal(await listening(port), true);
+  } finally {
+    await new Promise((done) => server.close(done));
+  }
+  assert.equal(await listening(port), false);
+});
+
+// The cases above replace `run`, `isListening` and the streams, so this one leaves all of them at their defaults: a child process, a CLI that is a shell script,
+// and a port this test opened. CLI_CANDIDATES is emptied first, so a `main` that ignored the injected `find` would find no CLI rather than this machine's real
+// tailscale.
+const DRIVER = `
+const { CLI_CANDIDATES, main } = await import(process.env.FAKE_SCRIPT);
+CLI_CANDIDATES.length = 0;
+process.exitCode = await main(['up'], { find: () => process.env.FAKE_CLI });
+`;
+
+test('up spawns the CLI it found, shows the output of its own and probes the real port', async (t) => {
+  const server = createServer();
+  await new Promise((done) => server.listen(0, '127.0.0.1', done));
+  t.after(() => server.close());
+  const { port } = server.address();
+  const cli = join(mkdtempSync(join(tmpdir(), 'bm-tailnet-fake-')), 'tailscale');
+  writeFileSync(cli, `#!/bin/sh\nif [ "$1" = status ]; then echo '{"Self":{"DNSName":"box.tail1.ts.net."}}'; else echo "fake: $*"; fi\n`);
+  chmodSync(cli, 0o755);
+  const { status, stdout, stderr } = spawnSync(process.execPath, ['--input-type=module', '-e', DRIVER], {
+    encoding: 'utf8',
+    env: { ...process.env, BM_WEB_PORT: String(port), FAKE_SCRIPT: pathToFileURL(CLI).href, FAKE_CLI: cli }
+  });
+
+  assert.equal(status, 0, stderr);
+  assert.ok(stdout.includes(`fake: ${serveArgs(port).join(' ')}\n`), stdout);
+  assert.ok(stdout.includes(`serving http://box.tail1.ts.net:${port} to your tailnet`), stdout);
+  assert.doesNotMatch(stdout, /warning/);
 });
 
 test('hardcodes no port of its own', () => {
