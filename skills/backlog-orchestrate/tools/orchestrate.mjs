@@ -4582,8 +4582,8 @@ const ATTENTION_USAGE = 'usage: orchestrate.mjs attention <itemId> --kind <needs
 const ATTENTION_KINDS = ['needs-answers', 'parked', 'fix-exhausted'];
 
 // Line 1 of an attention COMMENT on a tracker item's issue (task-48). The
-// server parses it with `ATTENTION_LINE` (`server/src/orchestrator/
-// remote-runs.util.ts`) to put the entry on the run another machine sees, and
+// server parses it with `ATTENTION_LINE` (`server/src/tracker/
+// attention.ts`) to put the entry on the run another machine sees, and
 // this file cannot import that — a plugin skill's `tools/` stands alone — so
 // the two agree through a source-reading guard (`test/runs/remote-runs.test.ts`,
 // G-1) that substitutes into THIS declaration. Keep it one arrow function
@@ -5562,7 +5562,7 @@ function cmdFinish(argv) {
   // lease take, which is what authorises a `runId`-only release (bug-42).
   //
   // The reason is `aborted` for an abort and `finished` otherwise, and both
-  // are deliberately NOT a `RunStage`: `remote-runs.util.ts` reads a release
+  // are deliberately NOT a `RunStage`: `claim-state.ts` reads a release
   // reason as the item's stage when it is one, so either spelling leaves the
   // item's last reported stage — `needs-answers`, say — intact on every other
   // machine's Runs page. The releases land before `trackerFinish`'s stamp,
@@ -7890,7 +7890,7 @@ function cmdAbort() {
   // "Still holds" is the same predicate `cmdHeartbeat` uses, including the
   // marker-preserved items above: their worktree was left in place, but the
   // run that claimed the issue is over either way. The reason is `'aborted'`
-  // and deliberately NOT a `RunStage` — `remote-runs.util.ts` reads a release
+  // and deliberately NOT a `RunStage` — `claim-state.ts` reads a release
   // reason as the item's stage when it happens to be one, so this spelling
   // leaves the item's last reported stage intact on every other machine's
   // Runs page. Counters are billed the ordinary way (no `counters` argument,

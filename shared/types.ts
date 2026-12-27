@@ -4231,7 +4231,7 @@ export interface ClaimRun {
  * reader needs to draw the item, and nothing else.
  *
  * Its one reader is task-48's cross-machine run assembly
- * (`readClaimState` in `server/src/orchestrator/remote-runs.util.ts`), which
+ * (`readClaimState` in `server/src/tracker/claim-state.ts`), which
  * reads it tolerantly — field by field, dropping any that is mis-shaped — and
  * only ever to DRAW a remote run, never to decide anything. It is declared here rather
  * than inside the tool because the tool cannot export a type at all (a plugin

@@ -1,4 +1,4 @@
-import { parseAttention, type ParsedAttention } from '../../server/src/orchestrator/remote-runs.util';
+import { parseAttention, type ParsedAttention } from '../../server/src/tracker/attention';
 import { parseClaim, renderClaim } from '../../server/src/tracker/claim';
 import type { GithubComment } from '../../server/src/tracker/github.client';
 import { ANY_MARKER_LINE, hasMarkerLine, openingJson, readMarked } from '../../server/src/tracker/marker.util';

@@ -1182,7 +1182,7 @@ test('bug-40: abort releases every claim the run still holds, reason aborted, be
     'abort released the wrong set of claims — "still holds" is claim set and the stage not one that already released it',
   );
   for (const r of released) {
-    // NOT a `RunStage`: `remote-runs.util.ts` reads a release reason as the
+    // NOT a `RunStage`: `claim-state.ts` reads a release reason as the
     // item's stage when it happens to be one, and otherwise leaves the last
     // reported stage alone. `aborted` is deliberately not a stage name.
     assert.equal(r.body.reason, 'aborted');

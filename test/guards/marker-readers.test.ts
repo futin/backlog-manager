@@ -32,9 +32,9 @@ interface Entry {
 const FILES: Readonly<Record<string, Entry>> = {
   'shared/types.ts': { roles: ['defines'] },
   'server/src/tracker/marker.util.ts': { roles: ['defines'], patterns: ['ANY_MARKER_LINE'] },
+  'server/src/tracker/attention.ts': { roles: ['defines', 'reads'], patterns: ['ATTENTION_LINE'] },
   'server/src/tracker/claim.ts': { roles: ['writes', 'reads'] },
   'server/src/tracker/tick-outcome.ts': { roles: ['reads'] },
-  'server/src/orchestrator/remote-runs.util.ts': { roles: ['defines', 'reads'], patterns: ['ATTENTION_LINE'] },
   'server/src/items/items-write.controller.ts': { roles: ['refuses'] },
   'server/src/tracker/poller.service.ts': {
     roles: ['exception'],

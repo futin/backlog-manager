@@ -2,8 +2,10 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { runUsageTotals } from '../../client/src/lib/run-stats';
-import { ATTENTION_LINE, deriveRemoteRuns, parseAttention, readClaimState } from '../../server/src/orchestrator/remote-runs.util';
+import { deriveRemoteRuns } from '../../server/src/orchestrator/remote-runs.util';
+import { ATTENTION_LINE, parseAttention } from '../../server/src/tracker/attention';
 import { renderClaim } from '../../server/src/tracker/claim';
+import { readClaimState } from '../../server/src/tracker/claim-state';
 import type { WriterLookup } from '../../server/src/tracker/trust.util';
 import type { GithubComment } from '../../server/src/tracker/github.client';
 import { CLAIM_MARKER } from '../../shared/types';

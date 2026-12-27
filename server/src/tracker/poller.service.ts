@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type { OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 
+import { ATTENTION_PREFIX } from './attention';
 import { claimsByIssue } from './claim';
 import { GithubClient, isRepo, type GithubComment, type GithubIssue, type GithubResponse } from './github.client';
 import { IN_REVIEW_LABEL, TRACKER_LABELS, TRACKER_LABEL_NAMES } from './labels';
@@ -15,7 +16,6 @@ import { TRACKER_SOURCE_KINDS, resolveSource } from '../items/sources/resolve.ut
 import { RegistryService } from '../registry/registry.service';
 import type { SourceSummary } from '../items/sources/source';
 import { CLAIM_MARKER, GITHUB_SWEEP_WAIT_MS, TICK_OUTCOME_MARKER, SYNC_INTERVALS, TRACKER_POLL_MS, type SyncInterval } from '../../../shared/types';
-import { ATTENTION_PREFIX } from '../orchestrator/remote-runs.util';
 import { boundedWait } from '../outbound.util';
 import { PollChain } from '../poll-chain.util';
 
