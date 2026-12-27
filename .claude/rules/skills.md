@@ -66,8 +66,8 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   `shared/agent.ts`, with hand-kept copies in `orchestrate.mjs` and the execute skill): the board's Run, the server's `plan`/`dispatch` ladder
   (`planReviewBlock`, always after `inReviewBlock`), the orchestrator's queue and `backlog-execute`'s own refusal. An outsider-filed tracker item carries a rung
   between those two, `unvettedBlock` (`UNVETTED_REASON`, #341), lifted only by a groom's pinned `body` write, and one a run stopped for a person a rung above
-  that, `holdBlock` (`HOLD_REASON`), which a tick skips and `backlog-execute` refuses, a `--fix-rounds` trigger excepted; only a person clears it, never a
-  skill.
+  that, `holdBlock` (`HOLD_REASON`), which a tick skips and `backlog-execute` refuses, a `--fix-rounds` trigger excepted. No skill clears it, save that a finished
+  groom lifts one left by a question.
   The mark is written for an outsider-filed tracker item and on every files project; a groom whose verdict carries
   `planReview: false` — `args` with `--own-item` before the marker, chosen by `decide` from the API row's `filedByUs: true` — writes none, and is offered only
   while execute is not capped (the base a local branch, and open `execute/*` PRs counted and under the cap); otherwise the groom half of `idle` reads
@@ -132,8 +132,7 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   deleted. Why:
   [invariants.md](docs/subsystems/invariants.md#backlogmjs-in-a-tracker-project-needs-the-stack-up)
 - **`import` writes the marker first and deletes the files last, and the `bm:imported` footer is its idempotency key.** The thirteen write routes refuse a
-  `files`
-  project, so no request `backlog.mjs import github [owner/repo] [--no-forms]` makes could precede the marker; the deletion is the transaction's commit and runs
+  `files` project, so no request `backlog.mjs import github [owner/repo] [--no-forms]` makes could precede the marker; the deletion is the transaction's commit and runs
   only after pass 2 has rewritten every cross-link. A re-run rebuilds `old id → #n` from the `<!-- bm:imported from=<id> … -->` footer on each indexed issue and
   skips those items — the footer is on the tracker, where a crash cannot lose it, and the readable `_Imported from …_` line beside it is never parsed. Counters
   ride ONE synthetic `claim` + `release` (`reason: 'imported'`) BEFORE the close, because `claim` refuses a closed issue — so both `done/` and a rejected
