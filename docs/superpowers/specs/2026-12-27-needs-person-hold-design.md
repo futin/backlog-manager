@@ -157,6 +157,7 @@ strip's solid amber means somebody is on the item now, which is the opposite of 
 **Modal.** The reason in full, the run, machine, worktree and branch, then `Clear hold`. Both mounts of the modal (Board and Archive) pass what it needs.
 
 **Orchestrate sheet.** A held row stays listed, cannot be ticked, and shows the sentence. It is not in the counts or in the ids sent.
+An item in progress is left out of the sheet (#1013) and is never also held, since a hold needs an item nobody has claimed.
 
 ## Beside "Resolve parked"
 

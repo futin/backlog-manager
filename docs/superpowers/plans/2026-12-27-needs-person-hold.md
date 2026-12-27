@@ -70,7 +70,7 @@ A move with no behaviour change, so that `tracker/` can read a claim's stage wit
 **Files:**
 - Create: `server/src/tracker/claim-state.ts`, `server/src/tracker/attention.ts`
 - Modify: `server/src/orchestrator/remote-runs.util.ts:44-290`, `server/src/orchestrator/orchestrator.service.ts:11`, `server/src/tracker/poller.service.ts:18`
-- Modify (comments naming the old home): `shared/types.ts:4234`, `skills/backlog-orchestrate/tools/orchestrate.mjs:4539-4542, 5519, 7847`,
+- Modify (comments naming the old home): `shared/types.ts:4234`, `skills/backlog-orchestrate/tools/orchestrate.mjs:4585-4588, 5565, 7893`,
   `skills/backlog-orchestrate/tools/orchestrate-tracker.test.mjs:1185`
 - Test: `test/guards/marker-readers.test.ts:32-57`, `test/tracker/{marker-reader,tracker-poll}.test.ts`, `test/runs/remote-runs.test.ts`
 
@@ -193,7 +193,7 @@ Rules `deriveHold` implements, in order:
 ### Task 4: The skills' gates
 
 **Files:**
-- Modify: `skills/backlog-orchestrate/tools/orchestrate.mjs:2275-2475`, `skills/backlog-tick/tools/tick.mjs:800-830`, `skills/backlog-execute/SKILL.md:214-227`,
+- Modify: `skills/backlog-orchestrate/tools/orchestrate.mjs:2290-2522`, `skills/backlog-tick/tools/tick.mjs:800-830`, `skills/backlog-execute/SKILL.md:214-227`,
   `skills/backlog-execute/references/backlog-tick.md:21`, `skills/backlog-orchestrate/references/tracker.md`
 - Test: `skills/backlog-orchestrate/tools/orchestrate-tracker.test.mjs`, `skills/backlog-tick/tools/tick.test.mjs`, `skills/backlog/tools/backlog.test.mjs`,
   `test/agents/agents-shared.test.ts`
@@ -202,7 +202,8 @@ Rules `deriveHold` implements, in order:
 - Consumes: the API row's `hold` and `groomed`; Task 3's `HOLD_REASON`.
 - Produces: in `orchestrate.mjs`, `const HOLD_REASON = '…'` on one line (the twin test reads source) and `holdGate(item, verdict)`, shaped like `unvettedGate`
   and nested between
-  `inReviewGate` and `unvettedGate`, speaking only when `item.groomed === true`.
+  `inReviewGate` and `unvettedGate`, speaking only when `item.groomed === true`. `inProgressGate` stays the outermost: it needs a live claim and a hold needs
+  none, so the two never speak together. The comment above the nesting counts four marks; it becomes five.
 
 - [ ] **Step 1: Write the failing tests.**
   - `plan --json` over the API: a held groomed item is `gate: 'ungroomed'` with the sentence as `reasons[0]` and `questions: []`; the same when `--ids` names
@@ -228,8 +229,7 @@ Rules `deriveHold` implements, in order:
 ### Task 5: Every stop leaves a claim, and says what is open
 
 **Files:**
-- Modify: `skills/backlog-orchestrate/tools/orchestrate.mjs` (`cmdStage`, 4315-4440), `skills/backlog-orchestrate/SKILL.md:437` and the prose around 445 and
-  534,
+- Modify: `skills/backlog-orchestrate/tools/orchestrate.mjs` (`cmdStage`, 4362-4487), `skills/backlog-orchestrate/SKILL.md:444` and the prose around 452 and 541,
   `skills/backlog-orchestrate/references/{check-failures,tracker}.md`
 - Test: `skills/backlog-orchestrate/tools/orchestrate-tracker.test.mjs`, `skills/backlog-orchestrate/tools/orchestrate-prompts.test.mjs`
 
@@ -411,20 +411,24 @@ with accept label `Confirm` and the text below; success calls `onCleared`; a fai
 Draws a view. The spec's "On screen" (Orchestrate sheet) section is the reference.
 
 **Files:**
-- Modify: `client/src/lib/orchestrate-draft.ts:40-170`, `client/src/hooks/useOrchestrateDraft.ts:348-375`,
+- Modify: `client/src/lib/orchestrate-draft.ts:40-215`, `client/src/hooks/useOrchestrateDraft.ts:354-364, 516-538` and its result type at 62-73,
   `client/src/components/board/orchestrate/ItemsStep.tsx`, `client/src/styles.css`
 - Test: `test/orchestrator/{orchestrate-draft.test.ts,orchestrate-draft-hook.test.*,orchestrate-steps.test.tsx}`
 
 **Interfaces:**
 - Consumes: `holdBlock`.
-- Produces: `splitHeld(rows: QueueRow[]): { queue: QueueRow[]; held: QueueRow[] }`, by `holdBlock(item) !== null`; `selectionRefusal(queueLength, visibleLength,
-  tickedLength, max, heldLength)`. The hook's `queue` becomes the rows a run can take, so
-  ids, counts, the points split, `narrowed`, `toggle` and `select all` need no change of their own. It also returns `listed: QueueRow[]`: held and visible rows
-  in `orchestrateQueue`'s order.
+- Produces: `splitHeld(rows: QueueRow[]): { queue: QueueRow[]; held: QueueRow[] }`, by `holdBlock(item) !== null`, applied to
+  `splitInProgress(...).free`; `selectionRefusal(queueLength, visibleLength, tickedLength, max, inProgress, held)`, `held` a count like `inProgress`. The hook's
+  `queue` becomes the rows a run can take, so the counts and the points split need no change of their own. It also returns `listed: QueueRow[]`: held and
+  visible rows in `orchestrateQueue`'s order.
+- The hook's existing `heldIds` means rows in PROGRESS. Rename it (`leftOutIds`) and let it carry the rows on hold too, both cut by the points limit as today, so
+  `resolveSelection`'s third argument, `select all` and `select none` treat the two alike: neither is ever selected, and an unticked one still narrows. Without
+  that, an item unticked and then put on hold would let the request become the whole queue, and run if the hold were cleared before its turn.
 
 Rules: held rows stay listed under every points limit and are in no count (`N of M selected`, the points total, the hidden line). An ungroomed held row is not
 "held" here, because the run only reports it as ungroomed. When `queue` is empty and `held` is not, `next` is
-refused with `every item in this queue is on hold. Clear a hold first.`
+refused with `every item in this queue is on hold. Clear a hold first.` It speaks before `ALL_IN_PROGRESS` and before the limit's refusal, and `ItemsStep`'s
+`allInProgress` also requires no held row, or its empty state would replace the list that shows them. Rows in progress stay hidden and counted as today.
 
 - [ ] **Step 1: Write the failing tests.**
   - Queue: free `#1` (2 points), held `#2` (3), free `#3` (8), held ungroomed `#4` (1). `splitHeld` → `#1 #3 #4` and `#2`.
@@ -435,10 +439,13 @@ refused with `every item in this queue is on hold. Clear a hold first.`
   - Limit `5`: `#2` still listed, `2 of 2 selected`, hidden line `1 hidden: 1 above 5`, ids `#1 #4`.
   - Only `#2` in the queue → the refusal above, `next` disabled, with `any` and with a limit (Review Focus 1). No items at all → today's empty text and no
     refusal.
-  - An item that becomes held while the sheet is open and ticked leaves the ids.
+  - An item that becomes held while the sheet is open and ticked leaves the ids, and comes back ticked when the hold is cleared.
+  - `#1` unticked, then held: with every other row ticked the request still carries `ids`, without `#1`.
+  - One held row and one in progress, nothing else: the held row is listed, the hidden line reads `1 hidden: 1 in progress`, and the refusal is the hold's.
+    Only rows in progress → `ALL_IN_PROGRESS`, as today.
 - [ ] **Step 2: Run and see them fail:** `pnpm exec jest test/orchestrator/orchestrate-draft.test.ts test/orchestrator/orchestrate-draft-hook
   test/orchestrator/orchestrate-steps.test.tsx`
-- [ ] **Step 3: Implement.** `orchestrate-steps.test.tsx:96-104` derives the hook's chain by hand; update it with the hook. Replace the row comment that says a
+- [ ] **Step 3: Implement.** `orchestrate-steps.test.tsx:108-122` derives the hook's chain by hand; update it with the hook. Replace the row comment that says a
   checkbox is never disabled: an ungroomed row is not, a held one is.
 - [ ] **Step 4: Run again, and typecheck.** Expect PASS.
 - [ ] **Step 5: Commit** `feat(orchestrate): list a held item without letting it be picked`.
