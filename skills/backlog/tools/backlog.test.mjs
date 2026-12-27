@@ -3328,6 +3328,40 @@ test('backlog-reviewer runs a named silent-failure lens over every hunk', () => 
   }
 })
 
+// The reviewer runs in every registered project, and this repo's own layout — a root CLAUDE.md with an `## Invariants` section — is the exception among them:
+// others keep the file at `.claude/CLAUDE.md`, or call the section `## Code rules` or `## Global constraints`, or write bare bullets under no heading. A lookup
+// that names one path and one heading finds nothing there and says nothing about it, which reads exactly like a change that broke no rule.
+test('backlog-reviewer finds a repo\'s rules at either CLAUDE.md path and under any heading', () => {
+  const checks = reviewerSection(CHECKS_HEADING)
+  const RULES = [
+    ['`<worktree>/CLAUDE.md` and `<worktree>/.claude/CLAUDE.md`', 'both places the file can sit'],
+    ['read each one that exists', 'one file present does not end the search'],
+    ['whatever heading it sits under, or none', 'a rule is found by what it says, not by its heading'],
+    ['the `.claude/rules/*.md` whose `paths:` covers it', 'the path-scoped rule files are still opened per touched file'],
+    ['how a session works', 'rules about the session, not the code, are left out'],
+  ]
+  for (const [needle, rule] of RULES) {
+    assert.ok(checks.includes(needle), `backlog-reviewer.md lost the rules lookup: ${rule} (${needle})`)
+  }
+  assert.ok(!checks.includes('work through its **Invariants** section'), 'the lookup is back to one heading, which most registered repos do not have')
+})
+
+// Reading every rule section means reading style rules too, and "breaking a rule is Critical" was written for invariants alone. Without the split, a repo whose
+// rules are mostly conventions would get a `fix` verdict, and so a fix loop, for a misplaced file.
+test('backlog-reviewer keeps Critical for invariants and hard limits, and grades a broken convention by its effect', () => {
+  const checks = reviewerSection(CHECKS_HEADING)
+  assert.ok(checks.includes('Breaking an invariant or a hard limit is Critical by default even when the code "works"'), 'a broken invariant is no longer Critical by default')
+  assert.ok(checks.includes('A broken convention takes the severity its effect earns'), 'a broken convention is no longer graded by the Severity section')
+  assert.ok(checks.includes('Important when a user or a caller meets it'), 'a broken convention a user can see may now pass as a Minor, and so as an approve')
+  assert.ok(checks.includes('names the file and quotes the rule'), 'a broken-rule finding no longer has to quote the rule it relies on')
+})
+
+test('backlog-reviewer records which rule files it read, or that the repo has none', () => {
+  const text = flat(REVIEWER_MD)
+  assert.ok(text.includes('`rules read: <files>`'), 'the `## Checked and clean` record of the rules lookup is gone')
+  assert.ok(text.includes('`rules read: none found`'), 'a repo with no rules is indistinguishable from a skipped check again')
+})
+
 test('backlog-reviewer runs a bounded git-history lens over deleted or rewritten lines', () => {
   const checks = reviewerSection(CHECKS_HEADING)
   const RULES = [

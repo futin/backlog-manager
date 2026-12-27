@@ -478,7 +478,10 @@ explain: prose-only drift keeps its severity only where an agent or tool acts on
 red-proof, sibling-sweep (#909: owed only by an item with a `Sibling search:` line) and `Verify <n>:` lines alone (#627: one per `## Verify` item, a missing one
 Important, a `fail` on a change offered as done Critical), so the
 executor's own verdict cannot anchor the review; it quotes the plan line, as `plan: "…"`, in every unkept-promise finding, and files an observable behaviour
-change the plan never asked for as a `[bug]` Minor tagged `unrequested: `, never Critical or Important on that ground. Two named lenses run inside its
+change the plan never asked for as a `[bug]` Minor tagged `unrequested: `, never Critical or Important on that ground. It looks for the repo's own rules in
+`CLAUDE.md` and `.claude/CLAUDE.md` under any heading, since most registered repos have no `## Invariants` section: a broken invariant or hard limit is
+Critical by default, a broken convention takes the severity of its effect, and `rules read: …` in the report says which files it found.
+Two named lenses run inside its
 correctness check — a silent-failure lens over every hunk, and a git-history lens (`git log -L` against the merge base, at most 5 hunks per group) over the
 lines the change deletes or rewrites, looking for an undone fix (#568). A clean claim about a path that decides allow/deny, filters a set, or handles a default
 or an empty set is tagged `[risk]`, at most 3 per group, so it gets checked like a finding; and a test-mutation lens asks of each rule a new or changed test
