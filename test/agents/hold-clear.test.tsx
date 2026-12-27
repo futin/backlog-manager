@@ -195,6 +195,16 @@ describe('HoldClear, the write', () => {
     expect(screen.queryByTestId('hold-cleared')).toBeNull();
   });
 
+  it('drops an open confirmation when the stop it was about is replaced, so nobody clears one unread', async () => {
+    const { rerender } = render(<HoldClear item={held(PARKED)} onCleared={() => {}} />);
+    await userEvent.click(screen.getByTestId('hold-clear'));
+    expect(screen.getByTestId('hold-clear-confirm')).toBeInTheDocument();
+    rerender(<HoldClear item={held(ASKED)} onCleared={() => {}} />);
+    expect(screen.queryByTestId('hold-clear-confirm')).not.toBeInTheDocument();
+    expect(screen.getByTestId('hold-clear')).toBeInTheDocument();
+    expect(posts).toEqual([]);
+  });
+
   it('sends one request for two quick presses, and leaves no error', async () => {
     let release = (): void => {};
     gate = new Promise((resolve) => (release = resolve));

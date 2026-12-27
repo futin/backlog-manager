@@ -35,7 +35,8 @@ function consequence(hold: ItemHold): string {
  * callback, so a render site with nothing to re-read still says why the item is held.
  */
 export function HoldClear({ item, onCleared }: { item: BacklogItem; onCleared?: () => void }) {
-  const [asking, setAsking] = useState(false);
+  // The comment the open confirmation is about, not a flag: a poll can replace the hold under it, and `Confirm` would then clear a stop nobody has read.
+  const [asking, setAsking] = useState<number | null>(null);
   // The comment whose hold was cleared here, not a flag: a run that stops the item again writes another claim, and that hold has to be read, not hidden
   // under a note about the last one.
   const [cleared, setCleared] = useState<number | null>(null);
@@ -53,7 +54,7 @@ export function HoldClear({ item, onCleared }: { item: BacklogItem; onCleared?: 
 
   // The confirm closes at once, so a second press lands on nothing; `useAction`'s guard covers one that arrives before the repaint.
   const accept = (): void => {
-    setAsking(false);
+    setAsking(null);
     run(() => clearHold({ ...item, hold }), {
       onSuccess: () => {
         setCleared(hold.commentId);
@@ -84,19 +85,19 @@ export function HoldClear({ item, onCleared }: { item: BacklogItem; onCleared?: 
         )}
       </dl>
       {onCleared &&
-        (asking ? (
+        (asking === hold.commentId ? (
           <Confirm
             label="confirm clear hold"
             testId="hold-clear-confirm"
             acceptLabel="Confirm"
             dismissLabel="Keep on hold"
-            onDismiss={() => setAsking(false)}
+            onDismiss={() => setAsking(null)}
             onAccept={accept}
           >
             {consequence(hold)}
           </Confirm>
         ) : (
-          <Chip size={28} data-testid="hold-clear" title="let runs take this item again" disabled={busy} onClick={() => setAsking(true)}>
+          <Chip size={28} data-testid="hold-clear" title="let runs take this item again" disabled={busy} onClick={() => setAsking(hold.commentId)}>
             Clear hold
           </Chip>
         ))}
