@@ -4,6 +4,7 @@ import {
   problemText,
   scanClient,
   scanServer,
+  unionAliases,
   variableKey,
   wrapperKey,
   type Problem,
@@ -251,9 +252,10 @@ describe('every write body is named by a shared type on both sides (#824, #935)'
   const shared = new Set(WIRE_TYPES);
   const load = (...tree: string[]): SourceText[] =>
     sourceFiles(join(ROOT, ...tree)).map((f) => ({ file: relative(ROOT, f).split(sep).join('/'), source: readFileSync(f, 'utf8') }));
+  const unions = unionAliases(load('shared'));
   const client = scanClient(load('client', 'src'), { shared, wrappers: WRAPPERS, variables: TYPED_VARIABLES });
   // `shared/` holds a route's body parser too (`parseTableColumnsBody`), so its reads count as the server's.
-  const server = scanServer([...load('server', 'src'), ...load('shared')], shared);
+  const server = scanServer([...load('server', 'src'), ...load('shared')], { names: shared, unions });
   const verdict = judge([...client.problems, ...server.problems], EXCEPTIONS);
 
   it('the client sends no body, and the server reads none, without a shared type', () => {
@@ -266,6 +268,25 @@ describe('every write body is named by a shared type on both sides (#824, #935)'
     expect(TYPED_VARIABLES.map(variableKey).filter((k) => !client.usedVariables.includes(k))).toEqual([]);
     expect(EXCEPTIONS.filter((e) => e.reason.trim() === '')).toEqual([]);
   });
+
+  it('knows which shared aliases are unions of objects', () => {
+    // Read off the real modules: a derivation that stopped matching would let `Unchecked` of any of these through, with every fixture below still green.
+    expect([...unions]).toEqual(expect.arrayContaining(['JiraBranchChoice', 'JiraRepoRefs', 'JiraMentionsPayload', 'JiraDispatchResult']));
+    for (const one of ['DashboardEntryInput', 'DashboardHomePatch', 'TickConfigPatch', 'TableColumnsValue', 'Section']) expect(unions).not.toContain(one);
+  });
+
+  it.each([
+    ['a union of objects', 'type X = A | { b: string };', true],
+    ['a union in an intersection', 'type X = { a: string } & (A | B);', true],
+    ['an alias of a union', 'type Y = A | B;\ntype X = Y;', true],
+    ['part of a union', 'type X = Partial<A | B>;', true],
+    ['a nullable alias of a union', 'type Y = A | B;\ntype X = Y | null;', true],
+    ['one object or null', 'type X = A | null;', false],
+    ['a union of literals', "type X = 'a' | 'b';", false],
+    ['a record keyed by a union of literals', "type X = Record<'a' | 'b', number>;", false],
+    ['an object with a union field', 'type X = { a: A | B };', false],
+    ['an alias of itself', 'type X = Partial<X>;', false]
+  ])('reads %s', (_, source, union) => expect(unionAliases([{ file: 'shared/x.ts', source }]).has('X')).toBe(union));
 
   it('every type the client sends is one the server reads', () => {
     // Each side naming SOME shared type is not enough: two types would drift apart exactly as two literals did.
@@ -352,7 +373,8 @@ describe('every write body is named by a shared type on both sides (#824, #935)'
 
   describe('what the server reader accepts and refuses', () => {
     const FILE = 'server/src/x/x.controller.ts';
-    const messages = (code: string, file = FILE): string[] => scanServer([{ file, source: code }], new Set(['Shared', 'Other'])).problems.map(problemText);
+    const messages = (code: string, file = FILE): string[] =>
+      scanServer([{ file, source: code }], { names: new Set(['Shared', 'Other', 'Either']), unions: new Set(['Either']) }).problems.map(problemText);
     const route = (param: string, read = ''): string => `class X {\n  @Post()\n  go(@Body() ${param}) {\n    ${read}\n  }\n}`;
 
     it.each([
@@ -383,6 +405,8 @@ describe('every write body is named by a shared type on both sides (#824, #935)'
       ['a variable with an inline type', route('raw: unknown', "const sent: { a?: unknown } = typeof raw === 'object' && raw !== null ? raw : {};")],
       ['fields destructured into an inline type', route('raw: unknown', 'const { a }: { a?: unknown } = raw ?? {};')],
       ['Unchecked of two types at once', route('body: unknown', 'return (body as Unchecked<Shared | Other> | null)?.a;')],
+      ['Unchecked of a shared alias of a union', route('body: unknown', 'return (body as Unchecked<Either>).a;')],
+      ['Unchecked of part of a shared alias of a union', route('body: Unchecked<Partial<Either>>')],
       ['a field read behind a record guard', route('body: unknown', 'if (isRecord(body)) return body.a;')],
       ['a field destructured behind a record guard', route('body: unknown', 'if (isRecord(body)) { const { a } = body; }')]
     ])('refuses %s', (_, code) => expect(messages(code)).toHaveLength(1));

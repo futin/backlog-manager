@@ -232,21 +232,52 @@ const PLAIN = new Set([
 ]);
 
 /**
- * `true` when every object a type names is a shared one: `Unchecked<X>`, `Partial<X>` or `X` itself. Collects the names of X. `Unchecked` of a union is refused:
- * it holds the keys of every arm, so a field two request types share goes on compiling when only one of them renames it.
+ * The type aliases in `files` that stand for a union of object types, however they come to one: `A | B`, an intersection holding one, another such alias, or a
+ * utility type over one (`Partial<A | B>`). `null` and plain or literal values are no arm, so `X | null` and `'a' | 'b'` are not in it. An arm this cannot
+ * resolve counts as an object, which errs towards refusing.
  */
-function readsShared(type: ts.TypeNode, shared: ReadonlySet<string>, into: Set<string>): boolean {
+export function unionAliases(files: readonly SourceText[]): Set<string> {
+  const aliases = new Map<string, ts.TypeNode>();
+  for (const text of files) for (const s of parse(text).statements) if (ts.isTypeAliasDeclaration(s)) aliases.set(s.name.text, s.type);
+
+  const isUnion = (type: ts.TypeNode, seen: readonly string[]): boolean => {
+    if (ts.isParenthesizedTypeNode(type)) return isUnion(type.type, seen);
+    if (ts.isIntersectionTypeNode(type)) return type.types.some((t) => isUnion(t, seen));
+    if (ts.isUnionTypeNode(type))
+      return type.types.filter((t) => !PLAIN.has(t.kind) && !ts.isLiteralTypeNode(t)).length > 1 || type.types.some((t) => isUnion(t, seen));
+    if (!ts.isTypeReferenceNode(type)) return false;
+    const name = type.typeName.getText();
+    const alias = seen.includes(name) ? undefined : aliases.get(name);
+    if (alias !== undefined) return isUnion(alias, [...seen, name]);
+    // The first argument of `Partial`, `Omit`, `Pick` … is the type they reshape; what follows it is a list of keys.
+    const [reshaped] = type.typeArguments ?? [];
+    return reshaped !== undefined && isUnion(reshaped, seen);
+  };
+  return new Set([...aliases].filter(([name, type]) => isUnion(type, [name])).map(([name]) => name));
+}
+
+/** What the server reader knows of `shared/`: every type name it exports, and which of them `unionAliases` found to be a union. */
+export interface SharedTypes {
+  names: ReadonlySet<string>;
+  unions: ReadonlySet<string>;
+}
+
+/**
+ * `true` when every object a type names is a shared one: `Unchecked<X>`, `Partial<X>` or `X` itself. Collects the names of X. `Unchecked` of a union is refused,
+ * whether it is spelled out or behind a shared alias: it holds the keys of every arm, so a field two arms share goes on compiling when only one of them renames it.
+ */
+function readsShared(type: ts.TypeNode, shared: SharedTypes, into: Set<string>): boolean {
   if (PLAIN.has(type.kind)) return true;
   if (ts.isLiteralTypeNode(type)) return true;
   if (ts.isParenthesizedTypeNode(type)) return readsShared(type.type, shared, into);
   if (ts.isArrayTypeNode(type)) return readsShared(type.elementType, shared, into);
   if (ts.isUnionTypeNode(type)) return type.types.every((t) => readsShared(t, shared, into));
   if (ts.isTypeReferenceNode(type) && type.typeName.getText() === 'Unchecked') {
-    const names = type.typeArguments?.[0] === undefined ? null : sharedNames(type.typeArguments[0], shared);
+    const names = type.typeArguments?.[0] === undefined ? null : sharedNames(type.typeArguments[0], shared.names);
     names?.forEach((n) => into.add(n));
-    return names?.length === 1;
+    return names?.length === 1 && !names.some((n) => shared.unions.has(n));
   }
-  const names = sharedNames(type, shared);
+  const names = sharedNames(type, shared.names);
   names?.forEach((n) => into.add(n));
   return names !== null;
 }
@@ -277,7 +308,7 @@ function bodyIn(e: ts.Expression): ts.Identifier | null {
  * a type guard that made it a plain record, where every field name is accepted. That last reading takes `raw` in a controller alone, because outside one `raw`
  * is what this server calls a stored document or an upstream answer.
  */
-export function scanServer(files: readonly SourceText[], shared: ReadonlySet<string>): { problems: Problem[]; types: string[] } {
+export function scanServer(files: readonly SourceText[], shared: SharedTypes): { problems: Problem[]; types: string[] } {
   const problems: Problem[] = [];
   const types = new Set<string>();
   for (const text of files) {
@@ -307,7 +338,7 @@ export function scanServer(files: readonly SourceText[], shared: ReadonlySet<str
           fail(node, `reads ${squash(node.name.getText())} off \`${body.text}\` with no Unchecked<shared type>`);
       } else if (ts.isCallExpression(node) && node.typeArguments !== undefined && node.arguments.some((a) => bodyIn(a) !== null)) {
         // `fieldsOf<X>(body)`: the generic reader is told the type at each call, so the call is where it is named.
-        for (const t of node.typeArguments) sharedNames(t, shared)?.forEach((n) => types.add(n));
+        for (const t of node.typeArguments) sharedNames(t, shared.names)?.forEach((n) => types.add(n));
       } else if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
         const body = bodyIn(node.expression);
         if (body !== null && isUnknown(body)) fail(node, `reads \`${squash(node.getText())}\` with no Unchecked<shared type>`);
