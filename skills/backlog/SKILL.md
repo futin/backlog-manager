@@ -102,6 +102,9 @@ The commands and flags that exist only here, one line each:
 - `plan-review <id> on|off` sets or clears the issue's `plan-review` label — the guard every gate reads as `this plan awaits review`, put there by an unattended
   `backlog-tick` groom so a plan nobody has read is never executed. `off` is how a person approves it. Refused in a files project, where the mark is a
   `plan-review: true` frontmatter line: delete it and commit.
+- `unhold <id>` clears the hold an orchestrator run left on an item it stopped for a person — the guard every gate reads as `a run stopped this item for a
+  person — clear the hold first`. The board's `Clear hold` does the same. Run it only when the user asks for it, never to get an item past a refusal: the hold
+  means somebody has to look at a worktree or answer a question first. Refused in a files project, which keeps no claim to read a hold off.
 
 ## Print it as returned
 

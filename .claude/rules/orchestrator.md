@@ -93,7 +93,9 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   in a Bash call of its own, never by the tool. Why:
   [invariants.md](docs/subsystems/invariants.md#backlog-orchestrate-is-the-only-skill-that-merges-into-a-base-execute-and-groom-commit-and-push-only-in-pr-mode-and-may-arm-github-auto-merge)
 - **On a tracker project the DRIVER owns each item's claim, and the execute session never touches the issue** (task-47). The run claims at
-  `stage <n> preflight` — before the worktree exists — and again on a `stage` out of `parked` to a non-release stage (#250), with `phase: 'execute'` and a
+  `stage <n> preflight` — before the worktree exists — and again on a `stage` out of `parked` to a non-release stage (#250), and at a `parked` or
+  `needs-answers` stop of an item it never claimed, since the hold is read off that claim (lost to another holder → `skipped`; any other refusal → the stop is
+  written, one stderr line) — with `phase: 'execute'` and a
   `ClaimRun` naming the run; it publishes the queue item as `ClaimState`
   through `heartbeat` from every command that changes one (`stage`, `usage`, `verify`, `assume`, `watch`'s tick); and it releases at a terminal stage
   (`merged`, `branched`, `failed`, `skipped`, `parked`, `ungroomed` — never `needs-answers`), billing `executeElapsed`/`executeTokens` on top of the counters
@@ -259,6 +261,8 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `progressBlock` in `orchestrate.mjs`, is a hand copy of `client/src/lib/item-progress.ts`'s; `test/guards/progress-block-twin.test.ts` runs both. For a
   committed files item it takes `started` and `phase`, and nothing else, from the working copy, because a stamp is normally never committed. An item not on
   `<base>` keeps its one reason.
+- **A held item is gated `ungroomed` by `holdGate`, over `unvettedGate` and under `inReviewGate`.** Only a groomed one; `init` records it `pending` and the
+  driver stages it at pre-flight. The sentence is a hand copy of `HOLD_REASON`, pinned by `test/agents/agents-shared.test.ts`. No run clears a hold.
 - **A files item an execute branch or tree holds is gated `ungroomed`, never dropped.** `executeHeld` matches `execute/<id>` and `.worktrees/execute-<id>` exactly, and
   `executeHeldGate` sits over `planReviewGate` in both content branches of `buildGatedQueue`, so its reason reads before that one's. `trackerCandidates` never calls it. The
   sentence is a hand copy of `EXECUTE_HELD_REASON`, pinned by `test/agents/agents-shared.test.ts`; `executeTaken` and `executeHeldBlock` are its twins (#427),

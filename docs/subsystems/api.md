@@ -54,7 +54,7 @@ connected to answers `null`, so the route 404s.
 
 #### The write side (task-46, spec §6.2)
 
-Eleven POST routes under `/api/items/`, in `items-write.controller.ts`, each a thin pass-through to one `ItemWriter` method:
+Twelve POST routes under `/api/items/`, in `items-write.controller.ts`, each a thin pass-through to one `ItemWriter` method:
 
 | Route       | Body                                                      | Does                                                                                                                                                 | Answers                                        |
 | ----------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
@@ -69,6 +69,7 @@ Eleven POST routes under `/api/items/`, in `items-write.controller.ts`, each a t
 | `review`    | `project, id, inReview`                                   | adds (`true`) or removes (`false`) `in-review` (execute `pr` mode, decision 9); `queue`'s twin — a literal boolean or a 400, a removal's 404 is SUCCESS | 201 `{ id, inReview }` |
 | `plan-review` | `project, id, planReview, ifBodyHash?`                  | adds (`true`) or removes (`false`) `plan-review` (backlog-tick); `review`'s twin — a literal boolean or a 400, a removal's 404 is SUCCESS. `create` and `body` carry the same mark as an optional `planReview`, so it lands in the same write as the plan. `ifBodyHash` (#884) is the hash of the body the caller read (`GET /api/items/body`'s `x-bm-body-hash`): the issue is read fresh first, and another body is a 409 with no label touched; absent checks nothing (the CLI's request; the board always sends it), blank or a non-string is a 400 | 201 `{ id, planReview }` / 409 `{ updatedAt }` |
 | `points`    | `project, id, points`                                     | sets (`1, 2, 3, 5, 8, 13`) or clears (`null`) the item's story points: reads the issue fresh, adds the `points:<n>` label, then removes any other one, in that order, so a call that half lands leaves two scores (read as the higher, and reported) and never none. Any other value, an absent key included, is a 400; setting one on an item that is not a bug or a task is a 409. `create` takes an optional `points` in the same vocabulary | 201 `{ id, points }` |
+| `unhold`    | `project, id, commentId, session`                         | ends the hold a run's stop put on the item, by stamping `cleared` on the claim comment `commentId` names; no label moves. Decided over a fresh read: a repeat writes nothing and succeeds, an item somebody holds, one stopped again since (`#<n> was stopped again since you read it`) and one that is not on hold are 409s. `commentId` is a positive integer or a 400 | 201 `{ id, cleared }` / 409 |
 
 Every one carries `@UseGuards(SameOriginPostGuard)`, imported from `server/src/origin.guard.ts` — these create and close issues with a credential
 the browser never sees, which is
@@ -92,7 +93,7 @@ it on a skip, at `finish` and at `--abort`, while two server paths remove it on 
 claimed, and `POST /api/agents/stop` sweeps the run's never-claimed items (below). Nothing on this side reads the label as exclusion: the claim is still the
 only lock.
 
-`review` is one of the twelve item writes, and its label IS read as exclusion, unlike `queue`'s. It has two callers: the item modal's Lift review
+`review` is one of the thirteen item writes, and its label IS read as exclusion, unlike `queue`'s. It has two callers: the item modal's Lift review
 (`ReviewLift.tsx`, off only), and `backlog.mjs review <id> on|off`, run by
 `backlog-execute` in `pr` mode right after it pushes an item's branch (the claim is released then, and the issue stays open until the PR merges) and by a person
 when a PR closes unmerged. `plan`/`dispatch` refuse a mapped `inReview` item with `a PR is open for this item` (`inReviewBlock`, `shared/agent.ts`) — or, when
@@ -113,7 +114,14 @@ refuse a mapped `planReview` item with `this plan awaits review`, always AFTER `
 `ungroomed` with the same sentence. The route has two callers, `backlog.mjs plan-review <id> on|off` and the item modal's `Approve plan` (`PlanApprove.tsx`,
 off only), and a person approves with either: `off` is the approval.
 
-`unvetted` (#341) is the one rung between those two, and it is no label: `mapIssue` derives `BacklogItem.unvetted` for a bug or task whose issue author is untrusted
+`hold` reads between those two as well, and it is no label either: `mapIssue` derives `BacklogItem.hold` (`deriveHold`, `tracker/hold.ts`) for an open item
+whose newest run claim ended at `parked` or `needs-answers` and was not cleared, from the comments the poller keeps. `holdBlock` refuses a groomed one with `a
+run stopped this item for a person — clear the hold first`, after `inReviewBlock` and the execute-held rung and before `unvettedBlock`. The `unhold` route has
+two callers, the item modal's `Clear hold` (`HoldClear.tsx`) and `backlog.mjs unhold <id>`, both a person's act; no run, tick or skill calls it
+([invariants.md](invariants.md#an-item-a-run-stopped-for-a-person-is-held-until-the-user-clears-it)).
+
+`unvetted` (#341) is the last rung before `planReviewBlock`, and it is no label: `mapIssue` derives `BacklogItem.unvetted` for a bug or task whose issue author
+is untrusted
 (`trustedAssociation`, `tracker/trust.util.ts`; #595) and whose body does not hash to the newest well-formed `pin` a parsed claim carries. `unvettedBlock` refuses it with
 `filed from outside the repo — groom it to vet the plan`, AFTER `inReviewBlock` and BEFORE `planReviewBlock`, and the orchestrator gate turns it `ungroomed` with the same
 sentence. Removing `plan-review` does not lift it; only a `body` write by a session holding a live claim does, because that is what writes the pin
@@ -177,7 +185,7 @@ is fixed, because importing it as empty would drop every other repo's setting ba
 unavailable`.
 
 While a repo is `off`, every write path refuses with 409 `{ error: <the sentence> }` (503 `database unavailable` when the sync setting cannot be read, since the
-repo is not known to be off) before any request to GitHub or the dashboard — the eleven `GithubSource` writes, `dispatch`, `orchestrate` and `resume`, and
+repo is not known to be off) before any request to GitHub or the dashboard — the twelve `GithubSource` writes, `dispatch`, `orchestrate` and `resume`, and
 `ItemsAbortService.abort` before its dashboard stop; `plan()` names the same sentence as its `blocked`. The list and the order are in
 [tracker.md](../../.claude/rules/tracker.md) (the sync-off rule). `backlog.mjs` prints the `error` verbatim and exits `1` through its generic non-2xx path — not
 `5`: the stack is up, the setting is the refusal.

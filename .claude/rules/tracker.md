@@ -92,6 +92,14 @@ paths: ["server/src/tracker/**"]
   a hand copy and `unvettedGate` in `trackerCandidates` (over `planReviewGate`, under `inReviewGate`), `tick.mjs`'s `trackerExecuteCandidate` skips `unvetted`,
   and `backlog-execute` refuses it. Removing `plan-review` does not vet; only a trusted session's `body` write under its own live claim does. Why:
   [invariants.md](docs/subsystems/invariants.md#an-outsiders-tracker-issue-is-executable-only-while-its-body-matches-a-pin-a-groom-of-ours-wrote)
+- **An item a run stopped for a person is held until the user clears it.** `deriveHold` (`server/src/tracker/hold.ts`, called by `mapIssue` alone, for an open
+  issue) sets `BacklogItem.hold` from the cached comments, in this order: any unreleased claim → none; the deciding claim is the newest by COMMENT ID among
+  released `execute` claims that name a `run` and were not `lost`; its stage (`stageOf`) must be `parked` or `needs-answers`; `cleared` (`isCleared`, a
+  half-written one reads as not cleared) → none; a `needs-answers` one is also lifted by a finished groom with a higher id, a `parked` one never. `reason` is
+  the run's newest matching attention comment and never decides anything. `ClaimRecord.cleared` has one writer, `GithubSource.unhold`, inside the per-URN
+  `writeChain` over a fresh read, by `clearVerdict`: closed issue → `none`, a holder → `held`, this comment already cleared → `already` (no write), no hold →
+  `none`, another comment decides → `newer`, else `clear`. No label exists for a hold and none may be added. Why:
+  [invariants.md](docs/subsystems/invariants.md#an-item-a-run-stopped-for-a-person-is-held-until-the-user-clears-it)
 - **The GitHub token never leaves the server, and the poller is armed only while something is connected.** `BM_GITHUB_TOKEN` is read by `githubToken()`
   (`server/src/tracker/token.util.ts`) per call and cached nowhere; no route returns it and the browser never talks to `api.github.com` — the credential's
   sibling of "the browser never talks to the dashboard", stated separately because one is about an origin and the other about a secret. `docker-compose.yml`
@@ -172,7 +180,7 @@ paths: ["server/src/tracker/**"]
   it delegates to `syncOffBlocks(paths)`, one `readAll` however many paths and none when no path is a tracker, which `PullRequestsService.build` calls once per
   PR list, after the GitHub reads; `syncOffReason` (`client/src/lib/tracker.ts`) is the client's copy, and both are pinned to
   the same literal in a test, never an import. It answers 409
-  `{ error }` from the eleven `GithubSource` writes — through `writeChain`, inside the per-item serialisation, after the no-token 503 and the id check, before
+  `{ error }` from the twelve `GithubSource` writes — through `writeChain`, inside the per-item serialisation, after the no-token 503 and the id check, before
   any GitHub request (`create` checks it after `ready()`) — from `AgentsService`'s `dispatch`, `orchestrate` and `resume`, before any spawn, and from `ItemsAbortService.abort` before its dashboard stop; `plan()` puts
   it in `blocked`. `WriteRefusal.refused` is `'sync-off'`. `POST /api/trackers/sync` (`orchestrator/tracker-sync.controller.ts`, guarded) answers 400/404/409
   in that order — 409 only for `off`, while a run file on any registered project of the repo reads `running` or `paused`, or a starting entry or an

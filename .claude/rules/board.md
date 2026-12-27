@@ -22,7 +22,8 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   because it MOUNTS later — it always opens while the modal is up — not because of its place in the JSX). `ReleasesDrawer` is the exception: its shell is
   ui-kit's since #298, so the wrapper calls the hook itself
   and passes `closeOnEscape={false}`, and ui-kit's drawer binds no key of its own. One further entry is not a dialog: `ui/Confirm.tsx` (bug-53), the inline confirmation the run's Stop, the
-  item modal's claim release (#225) and Lift review (`ReviewLift`), the board sheet's `Delete board`, the Skills card's `×` (`JiraSkillsGroup`), the Jira Detail's session card `Stop` open, joins the stack while it is drawn, so Escape dismisses it and nothing under it
+  item modal's claim release (#225) and Lift review (`ReviewLift`) and Clear hold (`HoldClear`), the board sheet's `Delete board`, the Skills card's `×`
+  (`JiraSkillsGroup`), the Jira Detail's session card `Stop` open, joins the stack while it is drawn, so Escape dismisses it and nothing under it
   — it paints no scrim and is not counted. The second is `ui/Popover.tsx`, with eleven composers — the tracker's (`components/TrackerChip.tsx`), the band's
   Filters and Sort, the Jira chip's (`components/JiraChip.tsx`), the Jira board picker (`components/jira/JiraBoardPicker.tsx`), the board sheet's roots
   search (`components/jira/JiraBoardSheet.tsx`) `Run ▾`'s panel (`components/jira/JiraRunMenu.tsx`) the Jira Detail's Move-to panel (`components/jira/JiraTicketStrip.tsx`, the Status chip in the ticket body's strip) and `SessionOpen`'s `Session actions` menu (`components/jira/SessionOpen.tsx`, on the deck card and in Detail) and `PrActions`' `Merge menu` (`components/github/PrActions.tsx`, beside every pull request) and the Delivery row's `Review menu` (`components/jira/ReviewMenu.tsx`, the split's `More reviewers` chevron or the ghost `Review ▾`); the Jira board's Filters are `FilterBar`'s own — mounted only while open, which joins the same way and closes
@@ -49,7 +50,8 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   [invariants.md](docs/subsystems/invariants.md#the-strips-height-and-the-wells-gap-are-one-token)
 - **Board-versus-Archive is derived from `updated ?? lastCommit ?? created` and the run payload, never stored.** `isStale`/`leavesBoard`
   (`client/src/lib/item-stale.ts`) are the one implementation and `lastTouched` (`client/src/lib/item-touched.ts`) the one precedence; both predicates take
-  `runs`, required, no `[]` default. Five rules no caller may re-decide: in progress is never stale; held by a fresh run (`runHoldsItem`) is never stale; done
+  `runs`, required, no `[]` default. Six rules no caller may re-decide: in progress is never stale; held by a fresh run (`runHoldsItem`) is never stale; on hold
+  (`item.hold`) is never stale; done
   or rejected is never stale; unparseable or absent stamps read as fresh; a task never leaves the Board, it gains a `stale` marker. `staleDays` (default 30)
   clamps to the DEFAULT below `min`, never to the bound. Why:
   [invariants.md](docs/subsystems/invariants.md#board-versus-archive-is-derived-and-last-touched-has-three-rungs)
@@ -127,9 +129,10 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   "improve" that into disabled buttons. The stated exception is the Jira card's `Run ▾`, which is not a Board dispatch control (next bullet). The per-item blocks keep their button, read by `DispatchButton` in this order: project visibility (`dispatchGate`), a
   local session's `started:` stamp (`progressBlock`, `client/src/lib/item-progress.ts` — ANY stamp, fresh or stale, for a files item; a tracker claim past
   `CLAIM_STALE_MS` lets the click through unless a run or the board's own session holds it, #227), an open PR (`inReviewBlock`, `shared/agent.ts` — a
-  tracker issue labelled `in-review`; `in review, but no open PR references this item` when `inReviewNoPr` says none does), an outsider's issue no groom of ours has pinned
-  (`unvettedBlock`, `shared/agent.ts` — `BacklogItem.unvetted`, #341; after in-review and before plan-review), an
-  orchestrator claim (`runClaimBlock`). `itemLadderBlock` (`shared/agent.ts`, #468) is the one home of the order of in-review, execute-held, unvetted and
+  tracker issue labelled `in-review`; `in review, but no open PR references this item` when `inReviewNoPr` says none does), a hold (`holdBlock`,
+  `shared/agent.ts` — a groomed item a run stopped for a person), an outsider's issue no groom of ours has pinned (`unvettedBlock`, `shared/agent.ts` —
+  `BacklogItem.unvetted`, #341; after the hold and before plan-review), an orchestrator claim (`runClaimBlock`). `itemLadderBlock` (`shared/agent.ts`, #468) is
+  the one home of the order of in-review, execute-held, hold, unvetted and
   plan-review, and the button and the server's `plan`/`dispatch` all read it. One more refusal is the server's alone and `DispatchButton` must not learn it:
   `executeHeldBlock`
   (`server/src/agents/execute-held.util.ts`, #427) reads git, per request, for a files item whose action is `execute`, and reaches that function as a value,
@@ -140,7 +143,8 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   the toolbar Orchestrate control both compose (bug-13, bug-16, #272); the other blocks keep swallowing it. The plan-review rung (`planReviewBlock`, after
   in-review) is the one that changes the button rather than disabling it, and only on the card: given `onReview`, it draws `Review plan`, which opens the item
   (#367) — never while the unvetted rung speaks, since approving a plan does not vet it. That modal has two mounts, `BoardView`'s and `ArchiveView`'s, and an
-  absent callback draws no control, so both pass `onApproved` and `onLifted` — a plan-review bug aged into Archive is approved there (#848) — and only the
+  absent callback draws no control, so both pass `onApproved`, `onLifted` and `onCleared` — a plan-review bug aged into Archive is approved there (#848) — and
+  only the
   Board passes `onReleased`; `test/items/archive.test.tsx` fails a mount missing a prop the other passes, save its listed exceptions. Why:
   [invariants.md](docs/subsystems/invariants.md#environment-level-blocks-hide-the-dispatch-control-per-item-ones-disable-it)
 - **Run ▾ on a Jira card is never hidden for the dashboard's sake: Copy prompt is its second exit, and only Start hides.** `JiraRunMenu`
@@ -295,6 +299,8 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   (`lib/orchestrate-draft.ts`), by the card's own `progressBlock` and `BoardView`'s `now`. The count comes first in the hidden line. It sends no `ids` for them:
   the runner has the same gate. The ticks still cover every open row, so an untick survives, and `narrowed` reads the held ones. With everything in progress,
   `ALL_IN_PROGRESS` refuses.
+- **A held item stays in the Orchestrate sheet's list and out of everything else.** `splitHeld` takes it out of `queue`; only `listed` has it, limit or not. Its
+  checkbox is disabled under `HOLD_REASON`, its tick survives, and an untick narrows. With nothing else left, `ALL_ON_HOLD` refuses first.
 - **Every component cites its `.claude/DESIGN.md` subsection in a header comment.**
 - **A dashboard entry marked `local` is this machine, never a remote.** `useRunOn` sends `machine` for every pick but Home's (`HOME_MACHINE` sends none), and a
   local pick locks nothing — Finish, Merge mode, model and effort stay as on Home. `machineLabelByHost`, `remoteHostsOf`, `resolveOrigin` and PrRow's
