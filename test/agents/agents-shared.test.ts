@@ -858,6 +858,27 @@ describe('inReviewBlock', () => {
     expect(IN_REVIEW_NO_PR_REASON).toBe('in review, but no open PR references this item');
   });
 
+  /* Where the work was last seen (#995), each row the whole sentence: the facts the board has, never "unpushed" — no server can see another machine's git. */
+  it.each([
+    [{ host: 'aj_macbook', onOrigin: true }, 'in review, but no open PR references this item — its branch execute/742 is on origin'],
+    [{ host: null, onOrigin: true }, 'in review, but no open PR references this item — its branch execute/742 is on origin'],
+    [{ host: 'aj_macbook', onOrigin: false }, 'in review, but no open PR references this item — execute/742 is not on origin, last executed on aj_macbook'],
+    [
+      { host: null, onOrigin: false },
+      'in review, but no open PR references this item — execute/742 is not on origin, and no machine is recorded for it'
+    ],
+    [{ host: 'aj_macbook', onOrigin: null }, 'in review, but no open PR references this item — last executed on aj_macbook'],
+    [{ host: null, onOrigin: null }, 'in review, but no open PR references this item']
+  ])('says where the work is for %j', (reviewWork, sentence) => {
+    expect(inReviewBlock(fakeItem({ id: '#742', source: 'github', inReview: true, inReviewNoPr: true, reviewWork }))).toBe(sentence);
+  });
+
+  it('reads reviewWork only beside both flags', () => {
+    const reviewWork = { host: 'aj_macbook', onOrigin: false };
+    expect(inReviewBlock(fakeItem({ id: '#742', source: 'github', inReview: true, reviewWork }))).toBe('a PR is open for this item');
+    expect(inReviewBlock(fakeItem({ id: '#742', source: 'github', inReviewNoPr: true, reviewWork }))).toBeNull();
+  });
+
   it('is null for inReviewNoPr without inReview — the label is what blocks, never the flag alone', () => {
     expect(inReviewBlock(fakeItem({ source: 'github', inReviewNoPr: true }))).toBeNull();
   });

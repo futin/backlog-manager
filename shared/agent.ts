@@ -546,6 +546,8 @@ export const IN_REVIEW_REASON = 'a PR is open for this item';
  * The in-review guard's sentence while NO open PR references the issue (`BacklogItem.inReviewNoPr`, ixray #214): nothing referenced it, the latest one
  * closed unmerged or merged into a non-default base. The label then guards work no PR carries — unpushed on some machine, or lost — and saying a PR is open
  * sent a person looking for one that did not exist. Board and server only; the skills keep `IN_REVIEW_REASON` (above).
+ *
+ * The first part of the sentence, and the whole of it when nothing more is known: `inReviewBlock` ends it with where the work was last seen (#995).
  */
 export const IN_REVIEW_NO_PR_REASON = 'in review, but no open PR references this item';
 
@@ -561,7 +563,24 @@ export const IN_REVIEW_NO_PR_REASON = 'in review, but no open PR references this
  */
 export function inReviewBlock(item: BacklogItem): string | null {
   if (item.inReview !== true) return null;
-  return item.inReviewNoPr === true ? IN_REVIEW_NO_PR_REASON : IN_REVIEW_REASON;
+  if (item.inReviewNoPr !== true) return IN_REVIEW_REASON;
+  const where = reviewWhere(item);
+  return where === null ? IN_REVIEW_NO_PR_REASON : `${IN_REVIEW_NO_PR_REASON} — ${where}`;
+}
+
+/**
+ * Where the work a no-PR review guards was last seen (`BacklogItem.reviewWork`, #995), or null when neither fact is known — an older server's item included.
+ *
+ * It states what was read and never says "unpushed" or "finished": an in-place execute may have left its work uncommitted or on another branch, and a PR
+ * closed unmerged may have had its branch deleted. No server can see another machine's git, so "not on origin, last executed on X" is all there is to say.
+ * An unread origin (`onOrigin: null`) says nothing about the branch at all, because "not on origin" would be a guess.
+ */
+function reviewWhere(item: BacklogItem): string | null {
+  const { host = null, onOrigin = null } = item.reviewWork ?? {};
+  const branch = executeBranchName(item.id.replace(/^#/, ''));
+  if (onOrigin === true) return `its branch ${branch} is on origin`;
+  if (onOrigin === false) return `${branch} is not on origin, ${host === null ? 'and no machine is recorded for it' : `last executed on ${host}`}`;
+  return host === null ? null : `last executed on ${host}`;
 }
 
 /**

@@ -4,6 +4,7 @@ import { GithubSource } from '../../server/src/items/sources/github.source';
 import type { DispatchRecordsService } from '../../server/src/items/dispatch-records.service';
 import { fakeSyncStore } from '../helpers/tracker-sync';
 import { GithubClient } from '../../server/src/tracker/github.client';
+import { renderClaim } from '../../server/src/tracker/claim';
 import { pullRefs, TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { TRACKER_LABELS } from '../../server/src/tracker/labels';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
@@ -37,6 +38,7 @@ function registryOf(...paths: string[]): RegistryService {
 interface Call {
   url: string;
   method: string;
+  ifNoneMatch: string | null;
 }
 
 interface Canned {
@@ -50,7 +52,7 @@ function fakeFetch(rules: [string, Canned | ((call: number) => Canned)][]): { fe
   const calls: Call[] = [];
   const counts = new Map<string, number>();
   const impl = async (url: string, init?: RequestInit): Promise<Response> => {
-    calls.push({ url, method: init?.method ?? 'GET' });
+    calls.push({ url, method: init?.method ?? 'GET', ifNoneMatch: new Headers(init?.headers).get('if-none-match') });
     for (const [rule, answer] of rules) {
       if (!url.includes(rule)) continue;
       const n = (counts.get(rule) ?? 0) + 1;
@@ -590,6 +592,185 @@ describe('reviewPullOpen', () => {
     expect(p.issue('futin/x', 267)).toBeDefined();
     expect(p.reviewPullOpen('futin/x', 266)).toBe(false);
     p.disarm();
+  });
+});
+
+describe('executeOnOrigin', () => {
+  const REPO = 'futin/x';
+  const REFS = '/git/matching-refs/';
+  const refCalls = (calls: Call[]): Call[] => calls.filter((c) => c.url.includes(REFS));
+  const refs = (...names: string[]): Record<string, unknown>[] =>
+    names.map((name) => ({ ref: `refs/heads/${name}`, object: { sha: 'a'.repeat(40), type: 'commit' } }));
+  const issues = (...rows: Record<string, unknown>[]): [string, Canned] => ['/issues?', { status: 200, body: rows }];
+  const LIMIT: Canned = { status: 403, body: { message: 'rate limited' }, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '9999999999' } };
+  const NEXT = '<https://api.github.com/repos/futin/x/git/matching-refs/heads/execute/?page=2>; rel="next"';
+
+  it('reads only refs that are exactly execute/<digits>', async () => {
+    const { poller: p } = poller([
+      [REFS, { status: 200, body: refs('execute/266', 'execute/2660', 'execute/task-3', 'execute/267/x') }],
+      issues(issue(266), issue(267))
+    ]);
+    await p.tick();
+    expect(p.executeOnOrigin(REPO, 266)).toBe(true);
+    expect(p.executeOnOrigin(REPO, 267)).toBe(false);
+    expect(p.executeOnOrigin(REPO, 3)).toBe(false);
+    p.disarm();
+  });
+
+  it('reads an empty list as "not on origin", and a repo never synced as unknown', async () => {
+    const { poller: p } = poller([[REFS, { status: 200, body: [] }], issues(issue(266))]);
+    expect(p.executeOnOrigin(REPO, 266)).toBeNull();
+    await p.tick();
+    expect(p.executeOnOrigin(REPO, 266)).toBe(false);
+    p.disarm();
+  });
+
+  it.each([
+    ['its PR is open', [issue(266), pr(370, 'Refs #266', null)]],
+    ['it is closed', [issue(266, { state: 'closed' })]],
+    ['its review is lifted', [issue(266), pr(362, 'Refs #266', MERGED)]],
+    ['no issue has the label', [issue(266, { labels: [{ name: 'type:bug' }] })]]
+  ])('asks nothing when %s', async (_name, rows) => {
+    const { poller: p, calls } = poller([['/pulls/362', pull(362, 'main')], issues(...rows)]);
+    await p.tick();
+    expect(p.issue(REPO, 266)).toBeDefined();
+    expect(refCalls(calls)).toEqual([]);
+    expect(p.executeOnOrigin(REPO, 266)).toBeNull();
+    p.disarm();
+  });
+
+  it('asks once per sync however many issues are flagged', async () => {
+    const { poller: p, calls } = poller([[REFS, { status: 200, body: refs('execute/266') }], issues(issue(266), issue(267))]);
+    await p.tick();
+    expect(refCalls(calls)).toHaveLength(1);
+    await p.tick();
+    expect(refCalls(calls)).toHaveLength(2);
+    p.disarm();
+  });
+
+  it('sends the last ETag, and keeps the answer on a 304', async () => {
+    const { poller: p, calls } = poller([
+      [REFS, (n) => (n === 1 ? { status: 200, body: refs('execute/266'), headers: { etag: '"r1"' } } : { status: 304 })],
+      issues(issue(266), issue(267))
+    ]);
+    await p.tick();
+    await p.tick();
+    expect(refCalls(calls).map((c) => c.ifNoneMatch)).toEqual([null, '"r1"']);
+    expect(p.executeOnOrigin(REPO, 266)).toBe(true);
+    expect(p.executeOnOrigin(REPO, 267)).toBe(false);
+    p.disarm();
+  });
+
+  // A `304` on page 1 says nothing about page 2, so a paged answer keeps no ETag.
+  it('follows the pages, and sends no ETag after an answer of more than one', async () => {
+    const { poller: p, calls } = poller([
+      ['page=2', { status: 200, body: refs('execute/267') }],
+      [REFS, { status: 200, body: refs('execute/266'), headers: { etag: '"r1"', link: NEXT } }],
+      issues(issue(266), issue(267))
+    ]);
+    await p.tick();
+    expect(p.executeOnOrigin(REPO, 267)).toBe(true);
+    await p.tick();
+    expect(refCalls(calls).map((c) => c.ifNoneMatch)).toEqual([null, null, null, null]);
+    p.disarm();
+  });
+
+  it.each([
+    ['a 500', { status: 500, body: { message: 'boom' } }],
+    ['a 200 that is not a list', { status: 200, body: { message: 'odd' } }],
+    ['a 200 whose second page fails', { status: 200, body: [], headers: { link: NEXT } }]
+  ] as [string, Canned][])('goes back to unknown on %s, with access and the label bootstrap untouched', async (_name, bad) => {
+    let failing = false;
+    const project = githubProject();
+    const { fetch, calls } = fakeFetch([
+      ['page=2', { status: 500, body: { message: 'boom' } }],
+      [REFS, () => (failing ? bad : { status: 200, body: refs('execute/266'), headers: { etag: '"r1"' } })],
+      // The bootstrap is still owed on the failing sync: the first `/labels` read fails.
+      ['/labels', (n) => (n === 1 ? { status: 500, body: {} } : LABELS_PRESENT)],
+      issues(issue(266))
+    ]);
+    const p = new TrackerPollerService(registryOf(project), new GithubClient(fetch), fakeSyncStore().repo);
+    await p.tick();
+    expect(p.executeOnOrigin(REPO, 266)).toBe(true);
+    const before = labelCalls(calls).length;
+
+    failing = true;
+    await p.tick();
+    expect(p.executeOnOrigin(REPO, 266)).toBeNull();
+    expect((await p.summary(REPO)).access).toBe('ok');
+    expect((await p.summary(REPO)).detail).toBeNull();
+    expect(labelCalls(calls).length).toBeGreaterThan(before);
+
+    // The next sync asks again, unconditionally: the ETag went with the answer it named.
+    failing = false;
+    await p.tick();
+    expect(p.executeOnOrigin(REPO, 266)).toBe(true);
+    expect(refCalls(calls).at(-1)?.ifNoneMatch).toBeNull();
+    p.disarm();
+  });
+
+  it.each([
+    ['page 1', [[REFS, LIMIT]]],
+    ['page 2', [['page=2', LIMIT], [REFS, { status: 200, body: [], headers: { link: NEXT } }]]]
+  ] as [string, [string, Canned][]][])('records a limit on %s, answers unknown and spends nothing on labels', async (_name, rules) => {
+    const { poller: p, calls } = poller([...rules, issues(issue(266))]);
+    await p.tick();
+    expect((await p.summary(REPO)).access).toBe('rate-limited');
+    expect(p.executeOnOrigin(REPO, 266)).toBeNull();
+    expect(labelCalls(calls)).toHaveLength(0);
+    p.disarm();
+  });
+
+  it('forgets a good answer when a later read is limited: a failed read never says "not on origin"', async () => {
+    const { poller: p } = poller([[REFS, (n) => (n === 1 ? { status: 200, body: [] } : LIMIT)], issues(issue(266))]);
+    await p.tick();
+    expect(p.executeOnOrigin(REPO, 266)).toBe(false);
+    await p.tick();
+    expect(p.executeOnOrigin(REPO, 266)).toBeNull();
+    p.disarm();
+  });
+
+  it('forgets the answer once nothing needs it, so an item flagged later never reads an old one', async () => {
+    const closed = pr(370, 'Refs #266', null, 'closed', '2026-10-26T00:00:00Z');
+    const seen: (boolean | null)[] = [];
+    const { poller: p } = poller([
+      [REFS, (n) => (n === 1 ? { status: 200, body: refs('execute/266') } : { status: 500, body: {} })],
+      ['/issues?', (n) => ({ status: 200, body: n === 1 ? [issue(266)] : n === 2 ? [pr(370, 'Refs #266', null)] : [closed] })]
+    ]);
+    for (let i = 0; i < 3; i++) {
+      await p.tick();
+      seen.push(p.executeOnOrigin(REPO, 266));
+    }
+    expect(p.reviewPullOpen(REPO, 266)).toBe(false);
+    expect(seen).toEqual([true, null, null]);
+    p.disarm();
+  });
+
+  /* Both callers of `mapIssue`: `list` draws the card, `find` answers `plan` and `dispatch`. One that forgets the poller's answer says a different thing. */
+  it('reaches the item the same way through GithubSource.list and GithubSource.find', async () => {
+    const root = githubProject();
+    const at = '2026-10-19T00:00:00Z';
+    const claim = renderClaim({
+      v: 1,
+      session: 'A',
+      host: 'aj_macbook',
+      phase: 'execute',
+      at,
+      heartbeat: at,
+      counters: { groomElapsed: 0, executeElapsed: 0, groomTokens: 0, executeTokens: 0 },
+      released: { at, reason: 'stopped', by: 'A' }
+    });
+    const issue_url = 'https://api.github.com/repos/futin/x/issues/266';
+    const comment = { id: 10, issue_url, body: claim, html_url: '', user: { login: 'futin' }, created_at: at, updated_at: at };
+    const { poller: p, client } = poller([[REFS, { status: 200, body: [] }], ['/issues/comments?', { status: 200, body: [comment] }], issues(issue(266))], root);
+    await p.tick();
+    const project = { name: 'p0', path: root, createdAt: '2026-08-26T00:00:00.000Z' };
+    const source = new GithubSource(p, client, { get: () => null } as unknown as DispatchRecordsService);
+    const listed = (await source.list(project, { kind: 'github', repo: REPO })).items.find((i) => i.id === '#266');
+    const found = await source.find('gh:futin/x#266', { projects: [project] } as unknown as Parameters<GithubSource['find']>[1]);
+    p.disarm();
+    expect(listed?.reviewWork).toEqual({ host: 'aj_macbook', onOrigin: false });
+    expect(found?.reviewWork).toEqual({ host: 'aj_macbook', onOrigin: false });
   });
 });
 

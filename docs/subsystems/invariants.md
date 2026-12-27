@@ -871,7 +871,7 @@ stops execute rather than falling back to either mode, for the reason an
 `unsupported` source never falls back to `files`. A permission-layer
 denial of a git or `gh` step stops those steps and hands over the remaining commands; it is never retried another way. In a tracker project the pushed item then
 carries the `in-review` label, which every per-item gate reads as `a PR is open for this item` (the board and server as `in review, but no open PR references
-this item` once no open PR references it) — see [the twelve item-write
+this item` once no open PR references it, plus where the work was last seen) — see [the twelve item-write
 routes](#the-twelve-item-write-routes-are-guarded-refused-for-files-and-serialised-per-item).
 
 **Groom's `pr` mode is the same argument applied to a third tree** (the groom-PR spec). A groom used to land on disk only — uncommitted, in the checkout it ran
@@ -2117,7 +2117,11 @@ answer:
   the server reads it too, through `itemLadderBlock`, the one home of the order of these rungs — `plan` and `dispatch()` refuse with the same sentence, `a PR is
   open for this item`, or `in review, but no open PR references this item` (`IN_REVIEW_NO_PR_REASON`) when the mapper's `inReviewNoPr` says no open PR
   references the issue — the label set by an in-place execute, or left by a PR closed unmerged, guards work no PR carries, and saying a PR is open sent a
-  person looking for one that did not exist (ixray #214) — because the label is on the tracker, where
+  person looking for one that did not exist (ixray #214); since #995 that sentence ends with whether `execute/<n>` is on origin and which machine last executed
+  the item, because finished work nobody pushed read the same as work that was lost (two items sat so for a day on 2026-12-05). It never says "unpushed": an
+  in-place execute may have left its work uncommitted or on another branch, a PR closed unmerged may have had its branch deleted, and the server cannot see
+  another machine's git, so "not on origin, last executed on X" is all it knows. Origin is one `matching-refs` read per sync, sent only while an item needs
+  it, and a failed read leaves the branch out of the sentence rather than calling it missing — because the label is on the tracker, where
   any machine's spawn can see it. A files item never carries the flag; its guard is the next entry's. **The guard ends when the work lands, label or
   no label** (#411): a partial fix ships as `Refs #<n>`, which closes nothing, so after #362 merged #266 kept its label and read "a PR is open" with none
   open, until a person noticed. The mapper now drops `inReview` while `TrackerPollerService.reviewLifted` holds — a PR whose body references the issue after a
@@ -4905,7 +4909,8 @@ unlabelled on purpose, so the next session that wins the claim takes it over. Ex
 review approved; a person runs `review <id> off` when the PR closes unmerged, and a `Refs #<n>` PR merged into the default branch
 lifts the flag by derivation without touching the label (#411, the "A PR for this item is open" rung). Every per-item gate reads the mapped `inReview` flag
 through one sentence, `a PR is open for this item` (`IN_REVIEW_REASON`, `shared/agent.ts`, with hand-kept copies in `orchestrate.mjs` and execute's skill
-text) — save that the board and the server say `in review, but no open PR references this item` (`IN_REVIEW_NO_PR_REASON`) while `inReviewNoPr` holds, a
+text) — save that the board and the server say `in review, but no open PR references this item` (`IN_REVIEW_NO_PR_REASON`), plus where the work was last seen
+(#995), while `inReviewNoPr` holds, a
 precision the skills cannot have since they read the label alone: the board's Run button, the server's `plan`/`dispatch` ladder (an uncoded 409) and the orchestrator gate, which turns the item `ungroomed` with that
 reason so no new verdict reaches the run's stages. A files project has no label to carry, so `review` is tracker-only, and a files item's guard is what a
 `--finish pr` execute leaves behind, its `execute/<id>` branch or `.worktrees/execute-<id>` tree (#427): `an execute branch or worktree already holds this item`

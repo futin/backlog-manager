@@ -4,7 +4,7 @@ import { Injectable } from '@nestjs/common';
 import type { OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 
 import { claimsByIssue } from './claim';
-import { GithubClient, isRepo, type GithubComment, type GithubIssue, type GithubResponse } from './github.client';
+import { GithubClient, isRepo, type GithubComment, type GithubIssue, type GithubRef, type GithubResponse } from './github.client';
 import { IN_REVIEW_LABEL, TRACKER_LABELS, TRACKER_LABEL_NAMES } from './labels';
 import { intervalFor } from './sync-config.util';
 import { TrackerSyncRepository } from './tracker-sync.repository';
@@ -218,6 +218,13 @@ export function pullRefs(body: string | null | undefined): number[] {
     if (Number.isSafeInteger(n) && n > 0 && !out.includes(n)) out.push(n);
   }
   return out;
+}
+
+/** The issue number a ref names when it is exactly `refs/heads/execute/<number>` (#995), else `null`: a files id's branch (`execute/task-3`) and a deeper name
+ *  (`execute/12/x`) match GitHub's prefix and are nobody's here. Guarded, as `ensureLabels` guards its rows: a throw here ends the whole sweep. */
+function executeRefNumber(row: GithubRef | null | undefined): number | null {
+  const match = typeof row?.ref === 'string' ? /^refs\/heads\/execute\/([1-9]\d*)$/.exec(row.ref) : null;
+  return match === null ? null : Number(match[1]);
 }
 
 /** Whether an issue carries a label, either shape GitHub sends — `mapIssue`'s `labelNames` reading, kept local because that file imports this one. */
@@ -436,6 +443,12 @@ interface RepoState {
    * base can no longer change, so the answer is never re-asked. Absent means "not known yet", which `reviewLifted` reads as not lifted.
    */
   pullBases: Map<number, boolean>;
+  /**
+   * The issue numbers whose `execute/<n>` branch was on origin at the last read (#995), and that read's ETag — `null` when the answer took more than one page.
+   * The whole field is `null` for "not read", which `executeOnOrigin` passes on. Replaced whole or dropped, never merged: a branch deleted on origin has to
+   * leave the set.
+   */
+  executeRefs: { etag: string | null; numbers: ReadonlySet<number> } | null;
   /**
    * Per login, the last permission verdict read for it and when (#595) — what `writer` answers and what the trust rule reads for a `MEMBER` or
    * `COLLABORATOR`. Filled by `resolveWriters` only, re-asked after `WRITER_TTL_MS`. Lost on restart like the rest of this state: the first sync resolves
@@ -790,6 +803,15 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     const state = this.repos.get(repo);
     if (state === undefined || state.polledAt === null) return true;
     return decidingPull(state.pulls, number) === 'open';
+  }
+
+  /**
+   * Whether the branch `execute/<number>` is on origin (#995), as of the last sync — or `null` when that was not read: a repo never synced, a read that
+   * failed, or a repo with nothing flagged, which asks nothing (`learnExecuteRefs`). `null` is never `false`: the sentence `inReviewBlock` builds then leaves
+   * the branch out rather than saying it is missing.
+   */
+  executeOnOrigin(repo: string, number: number): boolean | null {
+    return this.repos.get(repo)?.executeRefs?.numbers.has(number) ?? null;
   }
 
   /** One cached issue, or `undefined` — the body route's whole lookup. */
@@ -1152,6 +1174,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         lastSyncAt: null,
         pulls: new Map(),
         pullBases: new Map(),
+        executeRefs: null,
         writers: new Map(),
         writersWarned: false,
         writerFailedAt: new Map(),
@@ -1276,6 +1299,9 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     // After the reconcile, for the same reason: `false` here means a limit, recorded as `access`, and a limited repo must not spend requests on labels either.
     // Any other failed PR read is that PR's alone (#421), so the labels below are still reached.
     if (!(await this.learnReviewBases(repo, token, state))) return;
+
+    // After the bases, which decide whether a review is lifted and so whether anything needs this read. `false` is a limit here too.
+    if (!(await this.learnExecuteRefs(repo, token, state))) return;
 
     // The bootstrap, after the first sync that proved the repo is readable
     // (spec §5.2). Phase 2's one write to GitHub.
@@ -1432,6 +1458,52 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       if (res.status !== 200 || typeof ref !== 'string' || typeof fallback !== 'string') continue;
       state.pullBases.set(number, ref === fallback);
     }
+    return true;
+  }
+
+  /**
+   * Learn which `execute/<n>` branches are on origin (#995), so an `in-review` item no open PR references can say whether its work was pushed.
+   *
+   * Asked only while some open issue is in exactly that state, once per sync however many are, and conditionally — a `304` costs no budget. When nothing
+   * needs it the last answer is dropped as well as the request: kept, it would be served to an item flagged later, from before that item's push.
+   *
+   * Every failure drops the answer too, because keeping it would go on saying "not on origin" after a push. A limit is then recorded and returns `false`, as
+   * in `learnReviewBases`; any other failure is this read's alone, so `access` and `detail` stay as the repo-wide reads left them, the sentence falls back to
+   * the machine, and the next sync asks again — which is also how a token that may not read Contents behaves. A page that is not a list is a failure, never
+   * an empty one.
+   */
+  private async learnExecuteRefs(repo: string, token: string, state: RepoState): Promise<boolean> {
+    const needed = [...state.issues.values()].some(
+      (i) => i.state === 'open' && hasLabel(i, IN_REVIEW_LABEL) && !this.reviewLifted(repo, i.number) && !this.reviewPullOpen(repo, i.number)
+    );
+    const known = state.executeRefs;
+    if (!needed) {
+      state.executeRefs = null;
+      return true;
+    }
+
+    const first = await this.client.executeRefs(repo, { token, etag: known?.etag });
+    if (first.status === 304 && known !== null) return true;
+
+    const numbers = new Set<number>();
+    let page = first;
+    for (;;) {
+      const verdict = failureVerdict(page, Date.now());
+      if (page.status !== 200 || !Array.isArray(page.data)) {
+        state.executeRefs = null;
+        if (verdict === null || verdict.sleepUntil === null) return true;
+        this.handleFailure(state, page);
+        return false;
+      }
+      for (const row of page.data) {
+        const number = executeRefNumber(row);
+        if (number !== null) numbers.add(number);
+      }
+      if (page.next === null) break;
+      page = await this.client.page<GithubRef[]>(page.next, { token });
+    }
+    // A `304` on page 1 says nothing about page 2, so only a one-page answer is worth asking about conditionally.
+    state.executeRefs = { etag: page === first ? first.etag : null, numbers };
     return true;
   }
 
