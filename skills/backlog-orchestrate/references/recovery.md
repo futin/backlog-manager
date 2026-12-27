@@ -253,8 +253,8 @@ worktree, and its edits are not committed until the run's next step.
 **In a tracker project it then gives every claim the run still holds back**, with the reason `aborted` and this run's bill, before it ends the run — every
 queue item that carries a claim and has not reached a stage that already released it, the marker-preserved ones included. Without that release the issue keeps
 an unreleased claim comment, the `in-progress` label and the assignee, and the item's dispatch control stays disabled on every machine's board: an unreleased
-claim going stale entitles the next run to contest it but does not clear what the board reads. A failed release is one stderr line and never fails the abort.
-A files run makes no request at all. (For an item stranded by an abort from an older build, `backlog.mjs stop <id> --abandon` releases its claim by hand.)
+claim going stale does not clear what the board reads, and the next run's gate skips the item for the same reason. A failed release is one stderr
+line and never fails the abort. A files run makes no request at all. (For an item stranded by an abort from an older build, `backlog.mjs stop <id> --abandon` releases its claim by hand.)
 
 Before any of that, it fills in every queue item's empty `sessionId` from `<dir>/logs/<id>.jsonl` (bug-52) — a stop inside the dispatch block never reaches
 `watch`, which was the only other reader of the child's init event. A recorded id is never replaced, and a missing or unreadable log leaves the field null.

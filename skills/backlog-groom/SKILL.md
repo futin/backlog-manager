@@ -370,6 +370,9 @@ exactly one such place, step 1's headings.
      branch is cut from the run's branch, so `git diff origin/main...HEAD` lists the earlier items and not this one, and `git diff --exit-code` fails on the
      item's own edits. Write `git diff --name-only HEAD` plus `git status --short` for untracked files; for "a generator changes nothing", compare checksums
      before and after it runs.
+   - **Run each command once before you write its line**, and read what it prints: a test command must name the cases it ran. When the file or the case does not
+     exist yet, run the same command on a suite that does. A command that exits `0` and prints nothing proves nothing, however broken the fix is. One you cannot
+     run here (it needs another machine, or it publishes) says so on its own line.
 
    **`## Verify` is not part of groomed-ness.** A bug is still groomed on Cause and Fix, a task on Plan, and an item without `## Verify` executes exactly as it
    did before this section existed — requiring it would flip every item groomed earlier to ungroomed and make the orchestrator skip them. So a groom that

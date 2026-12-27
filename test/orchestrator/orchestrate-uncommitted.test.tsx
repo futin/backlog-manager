@@ -166,6 +166,7 @@ function renderSheet(items: BacklogItem[] = THREE) {
         source="files"
         items={items}
         spawnMaxPermission="acceptEdits"
+        now={Date.now()}
         onClose={onClose}
         refresh={refresh}
       />

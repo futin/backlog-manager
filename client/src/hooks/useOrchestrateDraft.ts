@@ -19,6 +19,7 @@ import {
   selectionRefusal,
   selectVisible,
   splitByPoints,
+  splitInProgress,
   toggleSelected,
   uncommittedFates,
   withoutIds,
@@ -55,8 +56,12 @@ export interface OrchestrateDraft {
   setBase: (base: string) => void;
   branches: string[];
   mergeCoverage: MergeCheckResult | null;
+  /** The open bugs and tasks nobody is working on (`splitInProgress`'s `free`): what the steps list, count and order. */
   queue: QueueRow[];
+  /** The ids of ALL open bugs and tasks, the ones in progress included, because `selected` speaks about all of them. */
   queueIds: string[];
+  /** How many open bugs and tasks `queue` leaves out because a session holds them. */
+  inProgress: number;
   /** The `max points` pick, `null` for "any". */
   maxPoints: Points | null;
   setMaxPoints: (max: Points | null) => void;
@@ -102,6 +107,8 @@ export interface OrchestrateDraftInput {
   source: ProjectSummary['source'];
   items: BacklogItem[];
   spawnMaxPermission: PermissionMode | null;
+  /** The board's clock (`BoardView`'s `now`), which ages a tracker claim here exactly as it does on the card behind the sheet. */
+  now: number;
   /** `useOrchestratorRuns()`'s own refresh — see `OrchestrateSheet`'s prop of the same name. */
   refresh: () => void;
   onClose: () => void;
@@ -112,7 +119,7 @@ export interface OrchestrateDraftInput {
  * picker, and `start`. `OrchestrateSheet` keeps only `step`, which is screen state (its own comment says why), and the step views are presentational over
  * the `OrchestrateDraft` this returns. The derivations themselves are `lib/orchestrate-draft.ts`'s, called here every render.
  */
-export function useOrchestrateDraft({ project, source, items, spawnMaxPermission, refresh, onClose }: OrchestrateDraftInput): OrchestrateDraft {
+export function useOrchestrateDraft({ project, source, items, spawnMaxPermission, now, refresh, onClose }: OrchestrateDraftInput): OrchestrateDraft {
   const { settings } = useSettings();
   // Reviewer coverage task 11. Every run reviews each item whatever its merge mode, so the sheet always reads the setting; the start body carries `review`
   // only when the pick differs from it (`buildStartRequest`).
@@ -345,12 +352,16 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
    */
   const [maxPoints, setMaxPoints] = useState<Points | null>(null);
 
-  const queue = orchestrateQueue(items);
-  const queueIds = queue.map(({ item }) => item.id);
+  const rows = orchestrateQueue(items);
+  const { free: queue, inProgress } = splitInProgress(rows, now);
+  const queueIds = rows.map(({ item }) => item.id);
   const { visible } = splitByPoints(queue, maxPoints);
   const visibleIds = visible.map(({ item }) => item.id);
-  const { selectedIds, narrowed, isSelected } = resolveSelection(visibleIds, selected);
-  const refusal = selectionRefusal(queue.length, visible.length, selectedIds.length, maxPoints);
+  // The rows in progress keep their ticks: `selected` speaks about every open row, so one that is released while the sheet is open comes back as the person
+  // left it. Only those the limit would show count here, so a row the limit hides stays out of `select all`, `select none` and `narrowed`, held or not.
+  const heldIds = splitByPoints(inProgress, maxPoints).visible.map(({ item }) => item.id);
+  const { selectedIds, narrowed, isSelected } = resolveSelection(visibleIds, selected, heldIds);
+  const refusal = selectionRefusal(queue.length, visible.length, selectedIds.length, maxPoints, inProgress.length);
   const { uncommittedIds, absentCount, staleCount, fateOf } = uncommittedFates(visible, uncommitted);
   /** Only the flagged rows that are still ticked — the control's own count,
    *  so pressing it once disables it rather than leaving a button that claims
@@ -503,6 +514,7 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
     mergeCoverage,
     queue,
     queueIds,
+    inProgress: inProgress.length,
     maxPoints,
     setMaxPoints,
     visible,
@@ -520,8 +532,10 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
     arranged,
     byId,
     toggle,
-    selectAll: () => setSelected((prev) => selectVisible(prev, queueIds, visibleIds)),
-    selectNone: () => setSelected((prev) => (maxPoints === null ? new Set() : withoutIds(prev, queueIds, visibleIds))),
+    // Both speak about the held rows too. `select all` must, or it could never get back to `null` while something is held. `select none` does because whoever
+    // ticks rows by hand after it chose a list, and a released item must not join that list by itself.
+    selectAll: () => setSelected((prev) => selectVisible(prev, queueIds, [...visibleIds, ...heldIds])),
+    selectNone: () => setSelected((prev) => (maxPoints === null ? new Set() : withoutIds(prev, queueIds, [...visibleIds, ...heldIds]))),
     deselectUncommitted,
     move,
     resetOrder: () => setOrder(null),

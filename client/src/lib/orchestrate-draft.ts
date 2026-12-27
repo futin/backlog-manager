@@ -11,6 +11,7 @@ import type {
   UncommittedItems
 } from '../../../shared/types';
 import { modelEffortFlags, reviewOverride } from './agents';
+import { progressBlock } from './item-progress';
 
 /**
  * orchestrate-draft.ts — the Orchestrate sheet's derivations, pure (#306). Every value here used to be computed inline in `OrchestrateSheet`'s render body;
@@ -67,6 +68,25 @@ export function orchestrateQueue(items: BacklogItem[]): QueueRow[] {
     .filter((row): row is QueueRow => row.action !== null);
 }
 
+export interface ProgressSplit {
+  /** The rows the sheet offers. */
+  free: QueueRow[];
+  inProgress: QueueRow[];
+}
+
+/**
+ * The open rows, split by whether a session is already grooming or executing the item.
+ *
+ * The rule is the card's own (`progressBlock`), so the sheet cannot offer an item whose card refuses to start it. A row in progress is left out rather than
+ * greyed out, because this is a list made for picking, and it is counted (`hiddenText`) so a shorter list explains itself. The run asks the same question
+ * again through its own copy of the rule (`progressBlock` in orchestrate.mjs): an untouched sheet sends no ids, so without that check the item would come
+ * straight back in.
+ */
+export function splitInProgress(rows: QueueRow[], now: number): ProgressSplit {
+  const held = (row: QueueRow): boolean => progressBlock(row.item, now) !== null;
+  return { free: rows.filter((row) => !held(row)), inProgress: rows.filter(held) };
+}
+
 /** One item's points in words: the row's accessible name and the summary's total. `undefined` is an item nobody scored, which is never 0. */
 export function pointsText(points: number | undefined): string {
   return points === undefined ? 'not scored' : points === 1 ? '1 point' : `${points} points`;
@@ -113,11 +133,21 @@ export function pointsSummary(ticked: QueueRow[], max: Points | null): string {
   return `${total}${max === null && unscored > 0 ? ` · ${unscored} not scored` : ''}`;
 }
 
-/** The line that says a limit is hiding rows, and why; `null` when it hides none. A zero part is left out. */
-export function hiddenText(above: number, unscored: number, max: Points | null): string | null {
-  const parts = [...(above > 0 ? [`${above} above ${max}`] : []), ...(unscored > 0 ? [`${unscored} not scored`] : [])];
-  return parts.length === 0 ? null : `${above + unscored} hidden: ${parts.join(', ')}`;
+/**
+ * The line that says rows are hidden, and why; `null` when none is. A zero part is left out. Items in progress come first and need no limit to be hidden;
+ * `above` and `unscored` are counted over the rows that are left, so no row is counted twice.
+ */
+export function hiddenText(inProgress: number, above: number, unscored: number, max: Points | null): string | null {
+  const parts = [
+    ...(inProgress > 0 ? [`${inProgress} in progress`] : []),
+    ...(above > 0 ? [`${above} above ${max}`] : []),
+    ...(unscored > 0 ? [`${unscored} not scored`] : [])
+  ];
+  return parts.length === 0 ? null : `${inProgress + above + unscored} hidden: ${parts.join(', ')}`;
 }
+
+/** The refusal when the queue is empty only because sessions hold everything in it. One constant because the Items step draws it as its empty state. */
+export const ALL_IN_PROGRESS = 'every open bug and task here is already being worked on.';
 
 /**
  * Why this selection cannot start, or `null` when it can.
@@ -127,8 +157,11 @@ export function hiddenText(above: number, unscored: number, max: Points | null):
  *
  * Under a limit it IS one, whether the queue is empty or merely all hidden: the request always carries ids then (`buildStartRequest`), the server refuses an
  * empty list, and leaving the list out instead would drain everything, above the limit included.
+ *
+ * A queue that is empty because every item is in progress is a refusal either way, and speaks before the limit does: raising the limit would show nothing.
  */
-export function selectionRefusal(queueLength: number, visibleLength: number, tickedLength: number, max: Points | null): string | null {
+export function selectionRefusal(queueLength: number, visibleLength: number, tickedLength: number, max: Points | null, inProgress: number): string | null {
+  if (queueLength === 0 && inProgress > 0) return ALL_IN_PROGRESS;
   if (max !== null) {
     if (visibleLength === 0) return `nothing in this queue is scored ${max} or below. Raise the limit, or pick any.`;
     return tickedLength === 0 ? 'pick at least one item.' : null;
@@ -169,11 +202,15 @@ export interface Selection {
  * this sequence, plus anything else that shows up" — so the cost is paid
  * deliberately and step 2 states it on screen rather than leaving it to be
  * discovered afterwards. The reset control is what gives it back.
+ *
+ * `inProgressIds` are the rows left out because a session holds them. They are never selected, but an unticked one still narrows: once it leaves the queue
+ * every row that remains may be ticked, and without this the request would drop its `ids`, become the whole queue, and run the unticked item if it were
+ * released before its turn.
  */
-export function resolveSelection(queueIds: string[], selected: Set<string> | null): Selection {
+export function resolveSelection(queueIds: string[], selected: Set<string> | null, inProgressIds: string[]): Selection {
   const isSelected = (id: string): boolean => selected === null || selected.has(id);
   const selectedIds = queueIds.filter(isSelected);
-  const narrowed = selectedIds.length < queueIds.length;
+  const narrowed = selectedIds.length < queueIds.length || !inProgressIds.every(isSelected);
   return { selectedIds, narrowed, isSelected };
 }
 
