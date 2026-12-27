@@ -8,10 +8,13 @@ import {
   DASHBOARD_HOST_MAX,
   DASHBOARD_LABEL_MAX,
   DASHBOARD_NAME_MAX,
+  dashboardAccountProblem,
   dashboardHostProblem,
+  dashboardLabelProblem,
   dashboardNameProblem,
   dashboardUrlProblem,
   type DashboardEntryInput,
+  type DashboardHomePatch,
   type DashboardsView
 } from '../../../../shared/types';
 import { useFetched } from '../../hooks/useFetched';
@@ -60,9 +63,6 @@ import { Select } from '../ui/Select';
 
 type Remote = DashboardsView['dashboards'][number];
 
-/** `account` is the text field's value, `accountId` the select's pick; at most one of them is sent, and neither while nothing about the account changed. */
-export type HomePatch = { label: string | null; account?: string | null; accountId?: string | null; models: string[] | null; efforts: string[] | null };
-
 type Common = { busy: boolean; error: ReactNode; onClose: () => void };
 
 /** An empty list from a stub or an older server means "no narrowing" — the whole list, ticked. */
@@ -71,20 +71,20 @@ export function ticked(list: string[], all: readonly string[]): string[] {
 }
 
 /**
- * The length rules the server's `/home` and `/entries` validators apply (#778), in the server's own words, so Save is held before the 400 rather than after it.
+ * The length rules the server's `/home` and `/entries` validators apply (#778), by the functions they call (#935), so Save is held before the 400 rather than after it.
  * The inputs' `maxLength` stops typing at the limit; this covers a value that is already longer — a paste (browsers differ on truncating one) or a stored value
- * seeded from a time the limit was higher. Trimmed, because the sheet sends the trimmed value and the server measures what it is sent.
+ * seeded from a time the limit was higher. Trimmed, because the sheet sends the trimmed value and the server measures what it is sent. A blank label is not
+ * asked about: it is sent as `null`, which goes back to the default. `label` is `null` on a remote's sheet, which has none.
  */
 function lengthWhy(label: string | null, account: string): string | null {
-  if (label !== null && label.trim().length > DASHBOARD_LABEL_MAX) return `label must be at most ${DASHBOARD_LABEL_MAX} characters`;
-  if (account.trim().length > DASHBOARD_ACCOUNT_MAX) return `account must be at most ${DASHBOARD_ACCOUNT_MAX} characters`;
-  return null;
+  const shown = label === null ? '' : label.trim();
+  return (shown === '' ? null : dashboardLabelProblem(shown)) ?? dashboardAccountProblem(account.trim());
 }
 
 export function DashboardSheet(
   props: Common &
     (
-      | { kind: 'home'; view: DashboardsView; onSave: (patch: HomePatch) => void }
+      | { kind: 'home'; view: DashboardsView; onSave: (patch: DashboardHomePatch) => void }
       | {
           kind: 'remote';
           /** `null` for `Add dashboard`. */
@@ -100,7 +100,7 @@ export function DashboardSheet(
   return props.kind === 'home' ? <HomeSheet {...props} /> : <RemoteSheet {...props} />;
 }
 
-function HomeSheet({ view, busy, error, onClose, onSave }: Common & { view: DashboardsView; onSave: (patch: HomePatch) => void }) {
+function HomeSheet({ view, busy, error, onClose, onSave }: Common & { view: DashboardsView; onSave: (patch: DashboardHomePatch) => void }) {
   const [label, setLabel] = useState(view.home.label);
   const [account, setAccount] = useState(view.home.account ?? '');
   const [models, setModels] = useState(ticked(view.home.models, MODELS));
@@ -137,6 +137,7 @@ function HomeSheet({ view, busy, error, onClose, onSave }: Common & { view: Dash
           error={error}
           onCancel={onClose}
           onSave={() =>
+            // At most one of `account` (the text field) and `accountId` (the select) is sent, and neither while nothing about the account changed.
             onSave({
               label: label.trim() === '' ? null : label.trim(),
               ...(asText ? { account: account.trim() === '' ? null : account.trim() } : {}),

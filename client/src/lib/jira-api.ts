@@ -6,7 +6,7 @@ import type {
   JiraAction,
   JiraBoard,
   JiraBoardWrite,
-  JiraBuiltinModelKey,
+  JiraBuiltinModelsRequest,
   JiraJqlCheckResult,
   JiraReposWrite,
   JiraSkillOrderWrite,
@@ -28,6 +28,8 @@ import type {
   JiraRepoDefaultsWriteResult,
   JiraRepoRefs,
   ReviewSkillMr,
+  JiraOpenDesktopRequest,
+  JiraSessionRequest,
   JiraSessionsPayload,
   JiraStatusPayload,
   JiraIssueTransitions,
@@ -401,7 +403,7 @@ export function dispatchJira(req: JiraDispatchRequest): Promise<JiraDispatchResu
  * rejects with the server's sentence (a 409 for a session id that is not live on the key, say).
  */
 export async function stopJira(key: string, sessionId: string): Promise<void> {
-  await postAgents<{ ok: true }>('/api/agents/jira-stop', { key, sessionId });
+  await postAgents<{ ok: true }>('/api/agents/jira-stop', { key, sessionId } satisfies JiraSessionRequest);
 }
 
 /**
@@ -425,12 +427,12 @@ export async function fetchJiraSessions(open: boolean, signal?: AbortSignal): Pr
 
 /** `POST /api/agents/jira-unlink` — drop one `branch` link (C9). A `run` link is refused with a 409 and the server's sentence. */
 export async function unlinkJira(key: string, sessionId: string): Promise<void> {
-  await postAgents<{ ok: true }>('/api/agents/jira-unlink', { key, sessionId });
+  await postAgents<{ ok: true }>('/api/agents/jira-unlink', { key, sessionId } satisfies JiraSessionRequest);
 }
 
 /** `POST /api/agents/jira-open-desktop` — the dashboard's own hand-over to the Desktop app, guarded there (C2). Rejects with the server's sentence. */
 export async function openDesktopJira(sessionId: string): Promise<void> {
-  await postAgents<{ ok: true }>('/api/agents/jira-open-desktop', { sessionId });
+  await postAgents<{ ok: true }>('/api/agents/jira-open-desktop', { sessionId } satisfies JiraOpenDesktopRequest);
 }
 
 /**
@@ -649,8 +651,7 @@ export interface JiraSkillsWriteBodies {
   skills: JiraSkillWrite;
   'skills/delete': JiraIdRequest;
   'skills/order': JiraSkillOrderWrite;
-  // `null` means unset, as the route's doc says; `JiraBuiltinModelsWrite` types the pair as optional strings.
-  'builtin-models': { builtin: JiraBuiltinModelKey; model: string | null; effort: string | null };
+  'builtin-models': JiraBuiltinModelsRequest;
 }
 
 /** One Skills card write; `fallback` is the card's sentence for that write (`the skill was not saved`, …). */

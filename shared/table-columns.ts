@@ -6,6 +6,8 @@
  * width its header and content stay legible at, so neither a drag nor a stored value can go under it.
  */
 
+import type { Unchecked } from './types';
+
 export type TableId = 'jira-sessions' | 'jira-issues' | 'jira-mentions' | 'runs-ticks' | 'runs-watchdog';
 
 export interface TableColumn {
@@ -20,6 +22,12 @@ export interface TableColumn {
 export type ColumnWidths = Record<string, number>;
 
 export type TableColumnsValue = Partial<Record<TableId, ColumnWidths>>;
+
+/** `POST /api/settings/table-columns`'s body: one table's whole width set, or `null` to reset it. */
+export interface TableColumnsWrite {
+  tableId: TableId;
+  widths: ColumnWidths | null;
+}
 
 /** The widest a column can be, so a stray drag or a hand-edited value cannot push a table off any screen. */
 export const MAX_COLUMN_WIDTH = 1200;
@@ -104,8 +112,9 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
  * where `readEntry` is forgiving — a bad write is refused, a bad stored value is repaired.
  */
 export function parseTableColumnsBody(body: unknown): { ok: true; tableId: TableId; widths: ColumnWidths | null } | { ok: false } {
-  if (!isPlainRecord(body) || !isTableId(body.tableId)) return { ok: false };
-  const { tableId, widths } = body;
+  if (!isPlainRecord(body)) return { ok: false };
+  const { tableId, widths } = body as Unchecked<TableColumnsWrite>;
+  if (!isTableId(tableId)) return { ok: false };
   if (widths === null) return { ok: true, tableId, widths: null };
   if (!isPlainRecord(widths)) return { ok: false };
   const columns = TABLE_COLUMNS[tableId];

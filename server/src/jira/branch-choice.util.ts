@@ -1,5 +1,5 @@
 import { branchCarriesKey, branchNameProblem, worktreePathFor } from '../../../shared/jira-branch';
-import type { JiraAction, JiraBranchChoice, JiraRepoRefs, JiraWorkspace } from '../../../shared/types';
+import type { JiraAction, JiraBranchChoice, JiraDispatchRequest, JiraRepoRefs, JiraWorkspace, Unchecked } from '../../../shared/types';
 
 // The type lives in shared/types.ts since the client's sheet builds one too; re-exported so the server's own imports stay as they were.
 export type { JiraBranchChoice };
@@ -17,16 +17,10 @@ export type { JiraBranchChoice };
 /**
  * The six flat fields as a route hands them over. `unknown` throughout: the query gives strings (and an array for a repeated parameter), the body gives
  * whatever JSON held, and a field of the wrong type is a refusal here, not a cast at the call site. `null` counts as absent, so a client that serialises its
- * unused fields as `null` is not refused for them.
+ * unused fields as `null` is not refused for them. The names are picked from the dispatch body's own type (#935): an all-optional type spelled here takes any
+ * body that shares one field with it, so a field renamed there would still compile and read as absent — a launch without the merge request it asked for.
  */
-export interface JiraBranchChoiceRaw {
-  mode?: unknown;
-  branch?: unknown;
-  base?: unknown;
-  openMr?: unknown;
-  review?: unknown;
-  target?: unknown;
-}
+export type JiraBranchChoiceRaw = Unchecked<Pick<JiraDispatchRequest, 'mode' | 'branch' | 'base' | 'openMr' | 'review' | 'target'>>;
 
 export type JiraBranchChoiceParse = { ok: true; value: JiraBranchChoice } | { ok: false; error: string };
 

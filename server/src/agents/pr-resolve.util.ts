@@ -2,7 +2,7 @@ import { readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import type { PrResolveOutcome, PrResolveRequest } from '../../../shared/types';
+import type { PrResolveOutcome, PrResolveRequest, Unchecked } from '../../../shared/types';
 
 /*
  * pr-resolve.util.ts — the pure half of the pr-resolve route: the on-disk contract the skill's tool (`skills/pr-resolve/tools/pr-resolve-lib.mjs`) writes and
@@ -112,7 +112,7 @@ export function resolveTrigger(repo: string, number: number, reclaim: string | n
 /** The body's shape: a non-array object with `repo` as `owner/name` (the tool's own target grammar) and `number` a positive integer, nothing else read. */
 export function parseResolveBody(body: unknown): PrResolveRequest | null {
   if (body === null || typeof body !== 'object' || Array.isArray(body)) return null;
-  const { repo, number } = body as Record<string, unknown>;
+  const { repo, number } = body as Unchecked<PrResolveRequest>;
   if (typeof repo !== 'string' || !/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo)) return null;
   if (typeof number !== 'number' || !Number.isSafeInteger(number) || number < 1) return null;
   return { repo, number };

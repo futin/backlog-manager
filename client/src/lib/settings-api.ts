@@ -1,8 +1,8 @@
 import { unwrap } from './agents';
 import { errorOf, postJson, sendGet, sendJson } from './http';
 import { parseHeadlessConfig, parseReviewConfig } from '../../../shared/agent';
-import type { ColumnWidths, TableColumnsValue, TableId } from '../../../shared/table-columns';
-import type { HeadlessConfig, HeadlessSetting, ReviewConfig, ReviewSetting, SyncInterval, TimeZoneSetting } from '../../../shared/types';
+import type { ColumnWidths, TableColumnsValue, TableColumnsWrite, TableId } from '../../../shared/table-columns';
+import type { GitlabSyncRequest, HeadlessConfig, HeadlessSetting, ReviewConfig, ReviewSetting, SyncInterval, TimeZoneSetting } from '../../../shared/types';
 
 /**
  * settings-api.ts — the board-wide display settings stored on the API host (#241). Today one: the shared time zone, the `timezone` settings document.
@@ -31,7 +31,7 @@ export async function fetchTimeZone(signal?: AbortSignal): Promise<TimeZoneSetti
  */
 export async function updateTimeZone(timeZone: string | null): Promise<TimeZoneSetting> {
   const data = await unwrap<TimeZoneSetting>(
-    await sendJson('/api/settings/timezone', { timeZone })
+    await sendJson('/api/settings/timezone', { timeZone } satisfies TimeZoneSetting)
   );
   if (!isTimeZoneSetting(data)) throw new Error('malformed /api/settings/timezone response');
   return data;
@@ -46,7 +46,7 @@ export async function fetchTableColumns(signal?: AbortSignal): Promise<TableColu
 
 /** `POST /api/settings/table-columns` — one table's widths, or `null` to reset it. The answer (the whole value) is discarded: local state already holds it. */
 export async function updateTableColumns(tableId: TableId, widths: ColumnWidths | null): Promise<void> {
-  await unwrap<unknown>(await sendJson('/api/settings/table-columns', { tableId, widths }));
+  await unwrap<unknown>(await sendJson('/api/settings/table-columns', { tableId, widths } satisfies TableColumnsWrite));
 }
 
 /**
@@ -115,7 +115,7 @@ export async function updateHeadlessSetting(config: HeadlessConfig): Promise<Hea
 export async function updateGitlabSync(interval: SyncInterval): Promise<void> {
   let res: Awaited<ReturnType<typeof postJson>>;
   try {
-    res = await postJson('/api/gitlab/sync', { interval });
+    res = await postJson('/api/gitlab/sync', { interval } satisfies GitlabSyncRequest);
   } catch (e) {
     throw new Error(`could not save — ${(e as Error).message}`);
   }

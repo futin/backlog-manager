@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 
 import { errorOf, sendGet, sendJson } from '../lib/http';
 import { hasSyncingTracker, isTrackersPayload, syncCycleMs, TRACKER_CYCLE_MS } from '../lib/tracker';
-import type { SyncInterval, TrackersPayload } from '../../../shared/types';
+import type { SyncInterval, TrackerSyncRequest, TrackersPayload } from '../../../shared/types';
 import { useMountedRef } from './useMountedRef';
 import { useNewestReadPoll } from './useNewestReadPoll';
 
@@ -177,7 +177,7 @@ export function useTrackers(): TrackersState {
       };
       let res: Response;
       try {
-        res = await sendJson('/api/trackers/sync', { repo, interval });
+        res = await sendJson('/api/trackers/sync', { repo, interval } satisfies TrackerSyncRequest);
       } catch {
         refuse('the server did not answer — the change may or may not be saved');
         await reload();
