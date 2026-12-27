@@ -190,8 +190,8 @@ view under `board/orchestrate/` over the one `OrchestrateDraft` the hook returns
    machine's dashboard reports (#884). **Base branch seeds from the literal `'main'`, never from Settings** (task-44): its two neighbours have permanently sensible values, while a base
    names one experiment's branch, so a stored one would outlive that experiment and silently send a later run onto a stale feature branch. Its options come from
    `GET /api/agents/branches`, fetched once per sheet open, falling back to `['main']` alone on any failure and never blocking a launch. Plus, in merge and PR
-   mode (a PR run asks the classifier for the same merge at every item), a setup hint fed by `GET /api/agents/merge-check` when no settings file allows every git merge
-   command the run uses, and, for a non-`main` base, a note
+   mode (a PR run asks the classifier for the same merge at every item), a setup hint fed by `GET /api/agents/merge-check` when the project's and the user's
+   settings files, taken together, do not allow every git merge command the run uses (it lists only the rules still missing), and, for a non-`main` base, a note
    saying `main` will not be written. The merge-mode picker's option words come from `mergeModeOptionLabels` (`lib/merge-mode.ts`) and are **derived from the
    picked base** — `Merge to <base>` — so the control and that note are one statement rather than two that can disagree (bug-36). Settings, picking a default
    before any run and so before any base exists, calls the same function with `null` and gets `Merge into the base branch`; `null` there means "no base is

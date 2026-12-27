@@ -28,7 +28,7 @@ beforeEach(() => {
     const answer = (body: unknown): Promise<Response> => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) } as Response);
     if (url.includes('/api/dashboards/offers')) return answer(homeOnly());
     if (url.includes('/api/agents/branches')) return answer({ branches: ['main'] });
-    if (url.includes('/api/agents/merge-check')) return answer({ covered: true, source: null });
+    if (url.includes('/api/agents/merge-check')) return answer({ covered: true, source: null, missing: [] });
     if (url.includes('/api/items/uncommitted')) return answer({ paths: [], absent: [], known: true });
     if (url.endsWith('/api/agents/orchestrate')) {
       launches.push(JSON.parse(String(init?.body)) as { ids?: string[] });
