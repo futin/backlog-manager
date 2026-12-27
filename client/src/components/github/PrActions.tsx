@@ -43,7 +43,7 @@ const isMergeRow = (row: MergeMenuRow): boolean => row.id === 'merge' || row.id.
  *
  * **The main half is `nextMove`'s answer** (`lib/pr-track.ts`), the one derivation every layout shares: `Merging…`, `Resolving…` and `Updating…` while
  * something is already moving the PR, `Auto-merge on` once armed, `Update` on a behind PR, `Resolve` on a conflicting one a session could fix, `Blocked` when
- * GitHub would refuse, `Auto-merge` while checks run, and otherwise `Merge`. The visible word is always the move's label and the accessible name is
+ * GitHub would refuse or checks fail, `Auto-merge` while checks run, and otherwise `Merge`. The visible word is always the move's label and the accessible name is
  * `<label> #n`, so the half says what a press does. It is ink only when the move says so (`Merge` on a PR whose Merge cell is `go`) and outline otherwise.
  *
  * **A busy move disables the whole split.** `Merging…`, `Resolving…` and `Updating…` are moves already under way, and the mock draws them as the split's
@@ -62,8 +62,13 @@ const isMergeRow = (row: MergeMenuRow): boolean => row.id === 'merge' || row.id.
  * row follows `.claude/rules/board.md`'s hidden-versus-disabled split: an environment-level block (`gate` `null` while the agents status is unknown, or
  * `hidden`) leaves it out entirely, while every per-PR reason (`resolveBlock`) keeps it, disabled and saying why. A blocked row is `aria-disabled` and its
  * sub-line IS the reason, pointed at by `aria-describedby`, so the menu says what the half does without a tooltip. The ticked row — the one that does what the
- * main half does — carries an `aria-hidden` tick and the at-rest ground. Focus lands on the first enabled row when the menu opens; Escape (the Popover's) and a
- * pick both hand it back to the chevron. The first method row's tile is the one green mark: it is what the main half merges with.
+ * main half does — carries an `aria-hidden` tick and the at-rest ground. Focus lands on the first enabled row that is not an override when the menu opens;
+ * Escape (the Popover's) and a pick both hand it back to the chevron. The first method row's tile is the one green mark: it is what the main half merges with.
+ *
+ * **A red PR GitHub would still merge can be merged from the menu, and only from there** (`canOverrideChecks`). The half stays `Blocked`; the merge rows come
+ * back live as `… anyway`, each with a red tile and a line that says what fails. Opening the menu and picking the row are the two deliberate steps, so there is
+ * no Confirm, and that is why the menu never opens ON such a row: Enter twice on the chevron would then merge a red PR. Where the override rows are the only
+ * live ones, focus takes the first blocked row, which can hold it and does nothing — `Confirm`'s rule, the safe answer holds the focus.
  *
  * **Merge merges.** The main half and a method row call `onMerge` with a method — the main half with the repo's default, a row with its own — and the page
  * runs the merge at once (spec §4.3) — no Confirm: the method is the question, and the split or the row already named it. Auto-merge and Update do not ask: arming is undone by the same action, and an
@@ -136,9 +141,13 @@ export function PrActions({
     if (off) setOpen(false);
   }, [off]);
 
-  /* The first enabled row takes focus when the menu opens, so a keyboard reader lands inside it and Escape (Popover's) can hand focus back to the chevron. */
+  /* The first enabled row takes focus when the menu opens, so a keyboard reader lands inside it and Escape (Popover's) can hand focus back to the chevron. An
+     override row is passed over, and with nothing else live the first blocked row takes it instead: a second Enter must never merge a red PR (see the header). */
   useEffect(() => {
-    if (open) menuRef.current?.querySelector<HTMLElement>('button:not([aria-disabled="true"])')?.focus();
+    if (!open) return;
+    const menu = menuRef.current;
+    const safe = menu?.querySelector<HTMLElement>('button:not([aria-disabled="true"]):not([data-override])');
+    (safe ?? menu?.querySelector<HTMLElement>('button[aria-disabled="true"]'))?.focus();
   }, [open]);
 
   const arm = (): void => {
@@ -174,10 +183,11 @@ export function PrActions({
     };
   };
   // `tone` is the mock's tile ground (`.tile` / `.tile.g`): the first merge row — the method the main half merges with — is the one green mark; the other
-  // methods, auto-merge, Update and Resolve are neutral, so the default reads first and the reversible actions recede.
+  // methods, auto-merge, Update and Resolve are neutral, so the default reads first and the reversible actions recede. An override row is red whichever its
+  // place: green would call merging past failing checks the expected move.
   const firstMerge = rows.findIndex(isMergeRow);
   const lastMerge = rows.reduce((last, row, i) => (isMergeRow(row) ? i : last), -1);
-  const toneOf = (i: number): GlyphTileTone => (i === firstMerge ? 'green' : 'neutral');
+  const toneOf = (row: MergeMenuRow, i: number): GlyphTileTone => (row.override ? 'red' : i === firstMerge ? 'green' : 'neutral');
 
   const mainId = `${ids}-main`;
   const close = (): void => setOpen(false);
@@ -220,6 +230,7 @@ export function PrActions({
                       aria-labelledby={`${rowId}-label`}
                       aria-describedby={`${rowId}-sub`}
                       aria-disabled={row.block === null ? undefined : 'true'}
+                      data-override={row.override ? '' : undefined}
                       onClick={() => {
                         // The other half of `aria-disabled`: a click on a control that is only labelled disabled still arrives, so this makes it inert.
                         if (row.block !== null) return;
@@ -228,7 +239,7 @@ export function PrActions({
                         actOf(row)();
                       }}
                     >
-                      <GlyphTile glyph={rowGlyph(row.id)} tone={toneOf(i)} size={28} />
+                      <GlyphTile glyph={rowGlyph(row.id)} tone={toneOf(row, i)} size={28} />
                       <span className="prs-keys-text">
                         <span id={`${rowId}-label`} className="prs-keys-label">
                           {row.label}

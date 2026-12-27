@@ -517,7 +517,9 @@ One shell-level chip and two item readings (task-45, [spec](../superpowers/specs
   Docker-internal, as in `PrResolveLine`); else a remote whose `host` or `name` equals it → that dashboard's URL; no machine and no remote configured → Home.
   Anything else is the short session id as plain text, never a guessed link, because a wrong one opens another machine's session list. No URL is ever read from
   the PR body. **Merge merges at once**: no Confirm and no `confirming` key; the split's main half is `nextMove`'s answer and uses the repo's `defaultMethod`, a
-  menu row the method it names. A blocked half or row is `aria-disabled` with its reason (`mergeBlock`, `updateBlock`, `autoMergeBlock`) as title and
+  menu row the method it names. Failing checks block the half, but where GitHub reports the PR `unstable` (a red check nothing requires) the menu's merge rows
+  stay live as `… anyway` (`canOverrideChecks`), red and never the row the menu opens on, and the Merge cell reads `can override`. A blocked half or row is
+  `aria-disabled` with its reason (`mergeBlock`, `updateBlock`, `autoMergeBlock`) as title and
   `aria-describedby`; the split is `disabled` outright only while its PR's write runs (the page's in-flight set, keyed `<repo>#<number>`, `prKey`).
   `updateBlock` reads `conflicts` for a conflicting PR and never refuses a behind one on GitHub's `viewerCanUpdateBranch` alone, which answered false on a
   behind PR the token could update (claude-agents-dashboard#493): the write decides, and a real refusal comes back as the server's permission 502. **A merge is

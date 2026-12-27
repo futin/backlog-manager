@@ -434,6 +434,89 @@ describe('PrActions — blocked halves and the why-line', () => {
   });
 });
 
+describe('PrActions — merging a red PR anyway', () => {
+  // GitHub's word for "mergeable, with a red check nothing requires": the page's stop, not GitHub's (`canOverrideChecks`).
+  const red = { checks: 'failure', mergeState: 'unstable', checkCounts: { total: 3, failing: 1, running: 0 } } as const;
+  const rowOf = (k: string, name: MenuRowName) => within(menu(k)).getByRole('button', { name });
+
+  it('leaves the main half Blocked and inert: the override is a pick in the menu, never the one press', async () => {
+    const user = userEvent.setup();
+    render(<Harness rows={[x5(red)]} />);
+    expect(main('futin/x#5')).toHaveTextContent(/^Blocked$/);
+    expect(main('futin/x#5')).toHaveAttribute('aria-disabled', 'true');
+    expect(main('futin/x#5')).toHaveAttribute('title', 'checks failing');
+    await user.click(main('futin/x#5'));
+    expect(merges).toEqual([]);
+    expect(posts).toEqual([]);
+  });
+
+  it('draws one live row per allowed method, and a pick merges once with its own method and closes the menu', async () => {
+    const user = userEvent.setup();
+    render(<Harness rows={[x5(red), y6({ ...red, checkCounts: null })]} />);
+    await user.click(more('futin/x#5'));
+    expect(rowOf('futin/x#5', 'Squash and merge anyway')).not.toHaveAttribute('aria-disabled');
+    expect(rowOf('futin/x#5', 'Create a merge commit anyway')).not.toHaveAttribute('aria-disabled');
+    expect(description(rowOf('futin/x#5', 'Create a merge commit anyway'))).toHaveTextContent(/^1 of 3 checks failing · merges into main now$/);
+    await user.click(rowOf('futin/x#5', 'Create a merge commit anyway'));
+    expect(merges).toEqual([{ key: 'futin/x#5', method: 'merge' }]);
+    expect(screen.queryByRole('dialog', { name: 'Merge menu' })).toBeNull();
+    expect(posts).toEqual([]);
+  });
+
+  it('a repo allowing one method draws Merge anyway, which merges with that method', async () => {
+    const user = userEvent.setup();
+    render(<Harness rows={[y6(red, { methods: ['rebase'] })]} />);
+    await pick(user, 'futin/y#6', 'Merge anyway');
+    expect(merges).toEqual([{ key: 'futin/y#6', method: 'rebase' }]);
+  });
+
+  it('paints every override tile red and none green; a clean PR keeps its green first method', async () => {
+    const user = userEvent.setup();
+    render(<Harness rows={[x5(red), y6()]} />);
+    const tone = (k: string, name: MenuRowName) => rowOf(k, name).querySelector('.ui-glyph-tile')?.getAttribute('data-tone');
+    await user.click(more('futin/x#5'));
+    expect(tone('futin/x#5', 'Squash and merge anyway')).toBe('red');
+    expect(tone('futin/x#5', 'Create a merge commit anyway')).toBe('red');
+    expect(tone('futin/x#5', 'Update branch')).toBe('neutral');
+    expect(menu('futin/x#5').querySelector('[data-tone="green"]')).toBeNull();
+    await user.click(more('futin/y#6'));
+    expect(tone('futin/y#6', 'Squash and merge')).toBe('green');
+  });
+
+  it('opens on the first enabled row that is not an override', async () => {
+    const user = userEvent.setup();
+    render(<Harness rows={[x5(red)]} />);
+    await user.click(more('futin/x#5'));
+    expect(rowOf('futin/x#5', 'Update branch')).toHaveFocus();
+  });
+
+  it('with the override rows the only live ones, opens on the first blocked row, where Enter does nothing', async () => {
+    const user = userEvent.setup();
+    render(<Harness rows={[x5({ ...red, canUpdateBranch: false })]} />);
+    // By keyboard, the way the slip would happen: Enter on the chevron, then Enter again.
+    more('futin/x#5').focus();
+    await user.keyboard('{Enter}');
+    expect(rowOf('futin/x#5', 'Enable auto-merge')).toHaveFocus();
+    expect(rowOf('futin/x#5', 'Enable auto-merge')).toHaveAttribute('aria-disabled', 'true');
+    await user.keyboard('{Enter}');
+    expect(merges).toEqual([]);
+    expect(posts).toEqual([]);
+  });
+
+  it('closes the row again when a poll turns the PR blocked under an open menu', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<Harness rows={[x5(red)]} />);
+    await user.click(more('futin/x#5'));
+    expect(rowOf('futin/x#5', 'Squash and merge anyway')).not.toHaveAttribute('aria-disabled');
+    rerender(<Harness rows={[x5({ ...red, mergeState: 'blocked' })]} />);
+    const squash = rowOf('futin/x#5', 'Squash and merge');
+    expect(squash).toHaveAttribute('aria-disabled', 'true');
+    expect(description(squash)).toHaveTextContent(/^checks failing$/);
+    await user.click(squash);
+    expect(merges).toEqual([]);
+  });
+});
+
 describe('PrActions — auto-merge and Update branch', () => {
   it('while checks run, the main half arms with the default method; a repo allowing no method reads Blocked and sends nothing', async () => {
     const user = userEvent.setup();
