@@ -281,6 +281,22 @@ half of all fix sessions among them. Resuming keeps the executor's reasoning, wh
 200k is there because a fix loop only grows the context it resumes. The decision is the tool's so that a `--resume`d driver reaches the answer the crashed one
 would have, from the run file alone.
 
+### Why a review starts `keepalive`, and why it looks for the driver's process (#951)
+
+The reviewers are foreground agents of the driver's own session, so from the dispatch to the last report the driver makes no call to `orchestrate.mjs`. `watch`
+stamps the run through a dispatched session and through a verification; nothing stamped it through a review. A review longer than fifteen minutes therefore
+read as a crash, and the watchdog did what it does about one: it resumed the run, and the second session's `claim` was granted, because a stale run is claimable
+by anybody. Two drivers, one run, and the first one found out from an exit `7` when its review came back.
+
+Asking the driver to run `heartbeat` during the review cannot work — it is waiting on its own agents — and raising the fifteen minutes would only make every
+real crash take longer to see. So a helper beats beside it. A helper that beats unconditionally is worse than none: the driver dies, the helper goes on, and
+the run reads healthy with nobody in it. `keepalive` finds the driver's process in Claude Code's session registry before its first beat, refuses to start when
+it cannot, and checks it again before every beat, so a killed driver reads as crashed fifteen minutes later exactly as before. The hour's cap bounds the one
+thing no process check can see, a driver that is running and doing nothing: one interrupted by hand in a terminal left open reads as running until then.
+
+Its pid is recorded nowhere on purpose. `<dir>/logs/<id>.pid` is what `--abort` signals as the item's `claude` session, and nothing needs the helper stopped:
+the first beat after the item leaves `reviewing` ends it.
+
 ---
 
 ## §8 — Verify

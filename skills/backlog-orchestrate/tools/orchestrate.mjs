@@ -932,12 +932,16 @@ export function readRun(dir) {
 // read-modify-write, and two processes that each read, mutate and write
 // leave whichever wrote last (#349). The driver protocol sequences almost
 // every writer — one command at a time, from one session — so a plain
-// `readRun` → mutate → `writeRunAtomic` is safe for them. Two pairings run
+// `readRun` → mutate → `writeRunAtomic` is safe for them. Three pairings run
 // CONCURRENTLY by design: `verify` with `watch` heartbeating the same run file
-// beside it (SKILL.md §8), and `abort` beside a live driver's `watch` or a
-// hand-run `verify` (bug-54, and `finish` is the write abort ends with) — and
-// all four go through `mutateRun` below, abort's opening through `withRunLock`
-// (#427). A future writer that can run alongside another must use `mutateRun`
+// beside it (SKILL.md §8), `abort` beside a live driver's `watch` or a
+// hand-run `verify` (bug-54, and `finish` is the write abort ends with), and
+// `keepalive` beside whatever the driver runs during a review — `stage`,
+// `attention`, `assume`, `heartbeat` (#951, SKILL.md §7) — and all of them go
+// through `mutateRun` below, abort's opening through `withRunLock` (#427). The
+// commands left on the plain shape never overlap a beat: `keepalive` writes
+// only while its item reads `reviewing`, and what moves the item on is a
+// `stage`. A future writer that can run alongside another must use `mutateRun`
 // too, never a bare read and write.
 function writeRunAtomic(dir, run) {
   fs.mkdirSync(dir, { recursive: true });
@@ -979,6 +983,9 @@ function writeRunAtomic(dir, run) {
 // tests that pin it stay fast.
 const RUN_LOCK_RETRY_MS = 20;
 const RUN_LOCK_STALE_MS = 30_000;
+
+// Its own class so `keepalive`, the one caller that has a next tick to retry on, can tell "the lock was busy" from every other exit 1.
+class RunLockTimeout extends OrchestrateError {}
 
 function runLockPath(dir) {
   return path.join(dir, 'run.json.lock');
@@ -1059,7 +1066,7 @@ function withRunLock(dir, fn) {
         continue;
       }
       if (Date.now() >= deadline) {
-        throw new OrchestrateError(`${file}: held by another process past ${runLockTimeoutMs()} ms — run.json was not written`, 1);
+        throw new RunLockTimeout(`${file}: held by another process past ${runLockTimeoutMs()} ms — run.json was not written`, 1);
       }
       sleepSync(RUN_LOCK_RETRY_MS);
     }
@@ -1274,10 +1281,10 @@ const CLAIM_USAGE = 'usage: orchestrate.mjs claim';
 // `force` is passed as `stopRequestEffective(readPauseRequest(run.project), run)`
 // by `cmdAbort` and as a literal `false` by `cmdClaim`, and that split IS the
 // design. What the refusal below actually measures is the freshness of the run
-// FILE, never the liveness of the driver PROCESS — nothing anywhere records a
-// pid for the driver, so no reader can ask whether it still exists — and a
-// session killed one second ago therefore leaves a lease that reads live for
-// fifteen minutes. A recorded control-file request is the evidence this tool
+// FILE, never the liveness of the driver PROCESS — the lease records a session
+// id and no pid, and the one process check there is, `keepalive`'s, answers
+// only for a driver on the machine it runs on — and a session killed one
+// second ago therefore leaves a lease that reads live for fifteen minutes. A recorded control-file request is the evidence this tool
 // has no other way to get: a human act that passed the server's origin guard,
 // naming this run, made after it started. It is deliberately not a flag: a
 // flag is available to every automated caller, including a confused `--resume`
@@ -2537,9 +2544,10 @@ function claimStateOf(item) {
  * Publish this item's state onto its claim. Best-effort, always.
  *
  * Called by every command that changes an item's fields — `stage`, `usage`,
- * `verify`, `assume`, and `watch`'s tick — AFTER the run file is written, so
- * what it publishes is what this machine actually recorded rather than what it
- * was about to.
+ * `verify`, `assume`, and `watch`'s tick — and, for every held claim at once,
+ * by `heartbeat` and `keepalive` (`heartbeatHeldClaims` below), AFTER the run
+ * file is written, so what it publishes is what this machine actually recorded
+ * rather than what it was about to.
  *
  * A failure is one stderr line and never a failure of the command. See this
  * section's header for why; the short version is that `run.json` is the
@@ -2571,6 +2579,21 @@ function trackerHeartbeat(run, item) {
     if (!res.ok) console.error(`heartbeat for ${item.id} was refused: ${apiErrorText(res, 'the API refused it')}`);
   } catch (e) {
     console.error(`heartbeat for ${item.id} could not be sent: ${e.message}`);
+  }
+}
+
+/**
+ * Heartbeat every claim the run still HOLDS — `cmdHeartbeat` and `keepalive`'s one loop.
+ *
+ * task-48, tracker only: before it, `heartbeat` stamped only `run.json`, so a review or a merge longer than fifteen minutes let the in-flight item's claim go
+ * stale — and another machine then read the run as crashed, and was entitled to contest and retire the claim. "Still holds" is `claim` set and the stage not
+ * one that released it, so a `needs-answers` item is included: the run keeps that claim (see `CLAIM_RELEASE_STAGES`). Best-effort per item, through
+ * `trackerHeartbeat`; a files run makes no request. Never under the run lock: each beat is a network call.
+ */
+function heartbeatHeldClaims(run) {
+  if (projectSource(run.project) !== 'github') return;
+  for (const item of run.queue) {
+    if (item.claim !== undefined && !CLAIM_RELEASE_STAGES.has(item.stage)) trackerHeartbeat(run, item);
   }
 }
 
@@ -4127,8 +4150,8 @@ function cmdStage(argv, out = console.log) {
 
   const root = resolveProjectRoot();
   const dir = projectDir(orchHome(), root);
-  const run = readRun(dir);
-  assertDriver(run);
+  const seen = readRun(dir);
+  assertDriver(seen);
 
   // Design §3: enforcement lives in the TOOL, not in SKILL.md's prose — a
   // prose reminder has to survive several hundred turns of a headless
@@ -4147,14 +4170,14 @@ function cmdStage(argv, out = console.log) {
   // is precisely what a merge denied mid-queue degrades an item to (design
   // §5.2) — see the `merge-mode` command below for the run-level half of
   // that same degrade.
-  if (stage === 'merged' && run.mergeModeEffective === 'branch') {
+  if (stage === 'merged' && seen.mergeModeEffective === 'branch') {
     throw new OrchestrateError(
       `this run's merge mode is 'branch' — an item cannot be staged 'merged' under branch mode. Use \`stage ${itemId} branched\` instead.`,
       1
     );
   }
 
-  const item = findQueueItem(run, itemId);
+  const seenItem = findQueueItem(seen, itemId);
 
   // task-17's dispatch gate, in the tool for the same reason the branch-mode
   // `merged` refusal one screen up is: SKILL.md is re-read on every one of a
@@ -4182,7 +4205,7 @@ function cmdStage(argv, out = console.log) {
   //
   // bug-39 reads the control file ONCE here and asks it two disjoint
   // questions, in the order of how wide each refusal is.
-  const control = readPauseRequest(run.project);
+  const control = readPauseRequest(seen.project);
 
   // The STOP gate, and it is deliberately wider than the pause gate below in
   // both dimensions: every stage, and every call rather than only a
@@ -4206,14 +4229,14 @@ function cmdStage(argv, out = console.log) {
   // declined: it would only help the driver that survives long enough to make
   // the call, which is the less dangerous half, at the cost of a hole in a
   // rule currently stated in one sentence.
-  if (stopRequestEffective(control, run)) {
+  if (stopRequestEffective(control, seen)) {
     throw new OrchestrateError(
       `a stop was requested for this run — ${itemId} is not being staged '${stage}'. Nothing was written. End the run with \`--abort\` (\`references/stopping.md\`, "Stopping").`,
       EXIT_STOP_REQUESTED
     );
   }
 
-  if ((stage === 'preflight' || stage === 'dispatched') && item.stage !== stage && pauseRequestEffective(control, run)) {
+  if ((stage === 'preflight' || stage === 'dispatched') && seenItem.stage !== stage && pauseRequestEffective(control, seen)) {
     throw new OrchestrateError(
       `a pause was requested for this run — ${itemId} is not being staged '${stage}'. Nothing was written. Finish the run with \`finish --status paused\` (\`references/stopping.md\`, "Pausing").`,
       6
@@ -4224,7 +4247,7 @@ function cmdStage(argv, out = console.log) {
      Everything from here to `applyQueueItemFields` is skipped outright for a
      files project — `projectSource` is asked once, off the committed marker,
      and O-1 pins that a files run makes no request on any stage. */
-  const tracker = projectSource(run.project) === 'github';
+  const tracker = projectSource(seen.project) === 'github';
 
   // `--outcome` belongs to exactly one (mode, stage) pair, and both halves of
   // that are refused here — before the queue item is touched, so a refusal
@@ -4238,6 +4261,10 @@ function cmdStage(argv, out = console.log) {
       1
     );
   }
+
+  // What a claim taken here adds to the item, applied with everything else in the one write below.
+  let newClaim;
+  let newClaimBilled;
 
   /* **`preflight` is where a tracker run takes the issue**, before the
      worktree exists and before anything is spent on the item. On a TRANSITION
@@ -4254,9 +4281,9 @@ function cmdStage(argv, out = console.log) {
      refused, and another machine free to take it. Same transition-only rule
      and same won/held/throw handling as `preflight`; a move from `parked` to
      another release stage holds nothing, so claims nothing. */
-  const leavingParked = item.stage === 'parked' && !CLAIM_RELEASE_STAGES.has(stage);
-  if (tracker && ((stage === 'preflight' && item.stage !== stage) || leavingParked)) {
-    const claimed = trackerClaim(run, item);
+  const leavingParked = seenItem.stage === 'parked' && !CLAIM_RELEASE_STAGES.has(stage);
+  if (tracker && ((stage === 'preflight' && seenItem.stage !== stage) || leavingParked)) {
+    const claimed = trackerClaim(seen, seenItem);
     if (!claimed.won) {
       /* Another run holds it. The item is SKIPPED and the loop moves on, exit
          `0` — a refusal here is information about the world, not a failure of
@@ -4265,23 +4292,24 @@ function cmdStage(argv, out = console.log) {
          leaving `parked` already has a worktree and a branch, which this
          leaves in place and names, so whoever reads the skip knows what is
          still on disk. */
-      const kept = [item.worktree ?? worktree, item.branch ?? branch].filter((v) => typeof v === 'string' && v !== '');
+      const kept = [seenItem.worktree ?? worktree, seenItem.branch ?? branch].filter((v) => typeof v === 'string' && v !== '');
       const note = leavingParked && kept.length > 0 ? `${claimed.note}; left in place: ${kept.join(', ')}` : claimed.note;
-      applyQueueItemFields(item, { stage: 'skipped', note });
-      run.updatedAt = nowISO();
-      writeRunAtomic(dir, run);
+      const skipped = mutateRun(dir, (current) => {
+        applyQueueItemFields(findQueueItem(current, itemId), { stage: 'skipped', note });
+        current.updatedAt = nowISO();
+      });
       // Out of this run's plan, so off the label. Usually a no-op the route
       // answers 200 for: the winner's claim already removed it (§3.3).
-      trackerQueueLabel(run, [item], false);
+      trackerQueueLabel(skipped, [findQueueItem(skipped, itemId)], false);
       out(JSON.stringify({ id: itemId, stage: 'skipped', note }));
       return 0;
     }
-    item.claim = { commentId: claimed.commentId };
+    newClaim = { commentId: claimed.commentId };
     /* #267: what the new claim's seed already carries of this item's spend. The server seeds a claim from the newest claim's counters, which on leaving
        `parked` are the ones the park's release wrote — this item's `usage` as it stood then — so the release that ends this claim must bill only what
        comes after. Recorded on every claim this command takes, so a second park and re-claim moves it forward rather than keeping the first. Only
        here and never in `cmdClaim`: a resumed driver's re-claim takes over a claim that was never released, whose seed has billed none of it. */
-    if (item.usage !== undefined && item.usage.length > 0) item.claimBilled = usageTotals(item.usage);
+    if (seenItem.usage !== undefined && seenItem.usage.length > 0) newClaimBilled = usageTotals(seenItem.usage);
   }
 
   /* **`merged` closes the issue, and it happens BEFORE the stage is written.**
@@ -4300,8 +4328,8 @@ function cmdStage(argv, out = console.log) {
     }
     // Read before the close, so this path's three requests go out as
     // `GET claim`, `state`, `release` — see `trackerRelease` for why.
-    mergedCounters = claimCountersFor(run, item);
-    trackerClose(run, item, outcome);
+    mergedCounters = claimCountersFor(seen, seenItem);
+    trackerClose(seen, seenItem, outcome);
   }
 
   // #322: the marker and the mark's hash are both read BEFORE the run file is
@@ -4311,7 +4339,7 @@ function cmdStage(argv, out = console.log) {
   // behind for a stage that was not recorded.
   let staleMark = null;
   if (planStale) {
-    const marker = planStaleLine(readItemOutcome(dir, root, run, item).text);
+    const marker = planStaleLine(readItemOutcome(dir, root, seen, seenItem).text);
     if (marker === null) {
       throw new OrchestrateError(
         `${itemId}'s Outcome does not open with a \`${PLAN_STALE_PREFIX}\` line — \`inspect ${itemId}\` reports planStale null, ` +
@@ -4320,17 +4348,25 @@ function cmdStage(argv, out = console.log) {
       );
     }
     note = marker;
-    staleMark = { planHash: currentPlanHash(run, itemId), detail: marker.slice(PLAN_STALE_PREFIX.length).trim() || marker, runId: run.runId, at: nowISO() };
+    staleMark = { planHash: currentPlanHash(seen, itemId), detail: marker.slice(PLAN_STALE_PREFIX.length).trim() || marker, runId: seen.runId, at: nowISO() };
   }
 
-  applyQueueItemFields(item, { stage, session, pid, worktree, branch, note, permissionMode, fixLoop });
-  // #628: a new session id is the continuation the usage limit was waiting for (references/usage-limit.md re-stages with `--session` once the
-  // transcript names it), so the item's `limit` stamp ends here. Here and not in applyQueueItemFields: `watch` writes a session id through that
-  // function on every tick that first reads one, and the stamp must survive the watch that RECORDED it.
-  if (session !== undefined) delete item.limit;
-
-  run.updatedAt = nowISO();
-  writeRunAtomic(dir, run);
+  // Everything above decided; the change itself is applied here, to a fresh read under the run lock (#951). A review's `keepalive` writes this same file beside
+  // this command, and between the first read and here lie git reads, an Outcome file and, on a tracker project, a claim or a close — so writing that first read
+  // back would undo whatever landed meanwhile. The lock cannot cover the whole command for the same reason: `mutateRun` allows no request and no subprocess
+  // under it. `fixLoops` is counted inside for the same reason `claim` is applied inside: the count that matters is the one on disk now.
+  let item;
+  const run = mutateRun(dir, (current) => {
+    item = findQueueItem(current, itemId);
+    if (newClaim !== undefined) item.claim = newClaim;
+    if (newClaimBilled !== undefined) item.claimBilled = newClaimBilled;
+    applyQueueItemFields(item, { stage, session, pid, worktree, branch, note, permissionMode, fixLoop });
+    // #628: a new session id is the continuation the usage limit was waiting for (references/usage-limit.md re-stages with `--session` once the
+    // transcript names it), so the item's `limit` stamp ends here. Here and not in applyQueueItemFields: `watch` writes a session id through that
+    // function on every tick that first reads one, and the stamp must survive the watch that RECORDED it.
+    if (session !== undefined) delete item.limit;
+    current.updatedAt = nowISO();
+  });
   if (staleMark !== null) writeStalePlanMark(dir, itemId, staleMark);
 
   /* The claim's two ends, after the run file is written so that what is
@@ -4434,23 +4470,10 @@ function cmdMergeMode(argv) {
 
 function cmdHeartbeat() {
   const dir = projectDir(orchHome(), resolveProjectRoot());
-  const run = readRun(dir);
-  assertDriver(run);
-  run.updatedAt = nowISO();
-  writeRunAtomic(dir, run);
-  // task-48, tracker only: every claim the run still HOLDS is heartbeated too.
-  // Before this, `heartbeat` stamped only `run.json`, so a review or a merge
-  // longer than fifteen minutes let the in-flight item's claim go stale — and
-  // another machine then read the run as crashed, and was entitled to contest
-  // and retire the claim. "Still holds" is `claim` set and the stage not one
-  // that released it, so a `needs-answers` item is included: the run keeps
-  // that claim (see `CLAIM_RELEASE_STAGES`). Best-effort per item, through
-  // `trackerHeartbeat`; a files run makes no request.
-  if (projectSource(run.project) === 'github') {
-    for (const item of run.queue) {
-      if (item.claim !== undefined && !CLAIM_RELEASE_STAGES.has(item.stage)) trackerHeartbeat(run, item);
-    }
-  }
+  const run = mutateRun(dir, (current) => {
+    current.updatedAt = nowISO();
+  });
+  heartbeatHeldClaims(run);
   console.log(run.updatedAt);
   return 0;
 }
@@ -4521,13 +4544,9 @@ function cmdAttention(argv, out = console.log) {
   }
 
   const dir = projectDir(orchHome(), resolveProjectRoot());
-  const run = readRun(dir);
-  assertDriver(run);
-
-  const item = run.queue.find((q) => q.id === itemId);
-  if (!item) {
-    throw new OrchestrateError(`unknown item id: ${itemId}`, 1);
-  }
+  const seen = readRun(dir);
+  assertDriver(seen);
+  findQueueItem(seen, itemId);
 
   // --questions-json only ever means something for kind needs-answers — the
   // field it mirrors onto the queue item (RunQueueItem.questions) is
@@ -4549,13 +4568,15 @@ function cmdAttention(argv, out = console.log) {
     questions = parsed;
   }
 
-  run.attention.push({ id: itemId, kind, detail });
-  if (kind === 'needs-answers' && questions !== undefined) {
-    item.questions = questions;
-  }
-
-  run.updatedAt = nowISO();
-  writeRunAtomic(dir, run);
+  // Everything above validated this call; only the change itself runs under the run lock, on a fresh read, because a review's `keepalive` writes this same file
+  // beside it (#951).
+  const run = mutateRun(dir, (current) => {
+    current.attention.push({ id: itemId, kind, detail });
+    if (kind === 'needs-answers' && questions !== undefined) {
+      findQueueItem(current, itemId).questions = questions;
+    }
+    current.updatedAt = nowISO();
+  });
   // AFTER the write, as every tracker publish in this file is: the comment is
   // a copy of an entry this machine has already recorded.
   if (projectSource(run.project) === 'github') trackerAttention(run, itemId, kind, detail);
@@ -5265,8 +5286,8 @@ function cmdAssume(argv) {
   }
 
   const dir = projectDir(orchHome(), resolveProjectRoot());
-  const run = readRun(dir);
-  assertDriver(run);
+  const seen = readRun(dir);
+  assertDriver(seen);
 
   // Checked BEFORE the file is opened, let alone parsed, so a refused call
   // reports exactly one thing: that this run parks its unanswerable items.
@@ -5284,9 +5305,9 @@ function cmdAssume(argv) {
   //
   // Absent reads as 'park' for the same reason cmdInit defaults it there:
   // a run file written before this field existed had park's behaviour.
-  if ((run.questionMode ?? 'park') !== 'decide') {
+  if ((seen.questionMode ?? 'park') !== 'decide') {
     throw new OrchestrateError(
-      `assume is refused: this run's questionMode is '${run.questionMode ?? 'park'}', so an item whose questions ` +
+      `assume is refused: this run's questionMode is '${seen.questionMode ?? 'park'}', so an item whose questions ` +
         `nobody answered is parked, not decided — record it with ` +
         `\`attention ${itemId} --kind needs-answers --questions-json <file>\` and stage it 'needs-answers' instead`,
       1
@@ -5296,7 +5317,7 @@ function cmdAssume(argv) {
   // Through the shared lookup rather than a second `run.queue.find`, which
   // is what that helper exists for: a new writer must not become a second
   // code path that can drift from the one `stage` and `watch` already use.
-  const item = findQueueItem(run, itemId);
+  findQueueItem(seen, itemId);
 
   let parsed;
   try {
@@ -5330,10 +5351,14 @@ function cmdAssume(argv) {
   //
   // `?? []` covers a queue item written before this field existed, which a
   // `--resume` against an older run file can genuinely produce.
-  item.assumptions = [...(item.assumptions ?? []), ...parsed];
-
-  run.updatedAt = nowISO();
-  writeRunAtomic(dir, run);
+  //
+  // On a fresh read under the run lock, for `attention`'s reason (#951).
+  let item;
+  const run = mutateRun(dir, (current) => {
+    item = findQueueItem(current, itemId);
+    item.assumptions = [...(item.assumptions ?? []), ...parsed];
+    current.updatedAt = nowISO();
+  });
   // task-47, as in `stage` and `usage`: the item's fields changed, so the
   // published copy follows. Best-effort; a files project never reaches it.
   if (projectSource(run.project) === 'github') trackerHeartbeat(run, item);
@@ -6596,6 +6621,158 @@ function cmdWatch(argv) {
 
     sleepSync(Math.min(intervalMs, left));
   }
+}
+
+// --- keepalive (#951) -------------------------------------------------------
+//
+// A driver in a review makes no call to this tool: SKILL.md §7 dispatches its reviewers in the foreground and waits, and a review can take longer than
+// RUN_STALE_MS. Nothing else stamps run.json then — `watch` belongs to a dispatched session and `verify` to its commands — so a healthy run read as crashed,
+// and the board's watchdog resumed it: a second driver, handed a lease `takeOverRun` had every reason to call dead. `keepalive` is the helper the driver
+// starts in the background beside the review, stamping the run on the driver's behalf.
+//
+// It stamps for a driver that is THERE, never instead of one: an unconditional beat would keep a run whose driver died reading as healthy, which is the one
+// thing `updatedAt` exists to rule out. So it finds the driver's own process first, and stops the moment that process is gone.
+
+// The three functions below are TWINS of the ones in `skills/backlog/tools/backlog.mjs` — `claudeConfigDir`, `procStartOf` and
+// `registryEntryRunning` — copied because a skill's tools import nothing from another skill's. That file carries the reasoning (bug-48, bug-49);
+// `test/guards/session-registry-twin.test.ts` runs both over one table, so a change to one copy is a change to both.
+function claudeConfigDir(env) {
+  return env.CLAUDE_CONFIG_DIR || path.join(env.HOME || os.homedir(), '.claude');
+}
+
+// Field 22 of `/proc/<pid>/stat`, the start time Claude Code records as `procStart` on Linux; `null` where there is no `/proc`.
+function procStartOf(pid) {
+  let stat;
+  try {
+    stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+  } catch {
+    return null;
+  }
+  const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+  return fields[19] ?? null;
+}
+
+// `kill(pid, 0)` answers for the pid; where `/proc` can say when it started, the entry's all-digits `procStart` must match, so a reused pid is not the session.
+function registryEntryRunning(entry) {
+  try {
+    process.kill(entry.pid, 0);
+  } catch (e) {
+    if (e.code !== 'EPERM') return false;
+  }
+  const recorded = String(entry.procStart ?? '');
+  if (!/^\d+$/.test(recorded)) return true;
+  const actual = procStartOf(entry.pid);
+  return actual === null || actual === recorded;
+}
+
+// The running process of `session`, out of Claude Code's own registry (`<configDir>/sessions/<pid>.json`). Twin of `holdingSessionEvidence`, less its
+// self-check: that one asks about ANOTHER session and first proves it can find its own, and here the session asked about is this one, so not finding it is
+// already the refusal. The same three answers, `unknown` for anything in the registry this build does not understand; `alive` carries the entry itself, which
+// `keepalive` re-tests on every tick. Exported for the guard alone.
+export function sessionProcessEvidence(session, env = process.env) {
+  const dir = path.join(claudeConfigDir(env), 'sessions');
+  let names;
+  try {
+    names = fs
+      .readdirSync(dir)
+      .filter((n) => n.endsWith('.json'))
+      .sort();
+  } catch {
+    return { state: 'unknown', why: `${dir} could not be read` };
+  }
+  const entries = [];
+  for (const name of names) {
+    const file = path.join(dir, name);
+    let entry;
+    try {
+      entry = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch {
+      return { state: 'unknown', why: `${file} could not be read as JSON` };
+    }
+    if (entry === null || typeof entry !== 'object' || typeof entry.sessionId !== 'string' || !Number.isInteger(entry.pid)) {
+      return { state: 'unknown', why: `${file} carries no sessionId and pid this build understands` };
+    }
+    entries.push({ file, entry });
+  }
+  for (const { file, entry } of entries) {
+    if (entry.sessionId === session && registryEntryRunning(entry)) return { state: 'alive', file, pid: entry.pid, entry };
+  }
+  return { state: 'gone', why: `${dir} holds no running entry for this session (${session})` };
+}
+
+const KEEPALIVE_USAGE = 'usage: orchestrate.mjs keepalive <itemId> [--interval-ms 60000] [--max-ms 3600000]';
+
+// Beats until the review it was started for is over, then prints one line, `{ id, beats, ended }`, and exits 0. Nothing waits for it and nothing stops it: it
+// ends itself, and `ended` says on what —
+//   `driver-gone`  the driver's process is not running any more. Checked first, so a dead driver gets no further beat.
+//   `run`          the run is not `running` (or is not the run this started on): finished, paused or archived.
+//   `stop`         a stop is effective. No stamp, for `watch`'s reason: `takeOverRun` reads that freshness and would refuse the abort.
+//   `stage`        the item is not `reviewing`: the driver moved it on.
+//   `cap`          `--max-ms` has passed since the start. The one bound on a driver that is running and doing nothing, which no process check can see.
+// A PAUSE ends nothing: a paused run still finishes the item it has.
+//
+// The checks and the stamp are one `mutateRun`, so a beat can only land on a run file that says `reviewing` right then, and never puts an older one back. The
+// claims are heartbeated after it, outside the lock. A lock this tick could not get is one stderr line and the next tick's business — ending on it would leave
+// the rest of the review uncovered — while a foreign lease (7) or a run file that is gone (3) ends the helper like any other command.
+function cmdKeepalive(argv) {
+  const itemId = argv[0];
+  let intervalMs = 60_000;
+  let maxMs = 3_600_000;
+  for (let i = 1; i < argv.length; i++) {
+    if (argv[i] === '--interval-ms') intervalMs = Number(argv[++i]);
+    else if (argv[i] === '--max-ms') maxMs = Number(argv[++i]);
+    else throw new OrchestrateError(KEEPALIVE_USAGE, 1);
+  }
+  if (!itemId || itemId.startsWith('--')) throw new OrchestrateError(KEEPALIVE_USAGE, 1);
+  for (const [flag, value] of [
+    ['--interval-ms', intervalMs],
+    ['--max-ms', maxMs]
+  ]) {
+    if (!Number.isInteger(value) || value <= 0) throw new OrchestrateError(`${flag} must be a positive integer: ${value}`, 1);
+  }
+
+  const dir = projectDir(orchHome(), resolveProjectRoot());
+  const started = readRun(dir);
+  findQueueItem(started, itemId);
+
+  const session = sessionIdentity();
+  if (session === null) {
+    throw new OrchestrateError('keepalive needs CLAUDE_CODE_SESSION_ID to find the driver it beats for — nothing was written', 1);
+  }
+  const driver = sessionProcessEvidence(session);
+  if (driver.state !== 'alive') {
+    throw new OrchestrateError(`keepalive cannot find its driver's process: ${driver.why} — nothing was written`, 1);
+  }
+
+  const startedAt = Date.now();
+  let beats = 0;
+  let ended = null;
+  while (ended === null) {
+    if (!registryEntryRunning(driver.entry)) {
+      ended = 'driver-gone';
+      break;
+    }
+    try {
+      const run = mutateRun(dir, (current) => {
+        if (current.status !== 'running' || current.runId !== started.runId) ended = 'run';
+        else if (stopRequestEffective(readPauseRequest(current.project), current)) ended = 'stop';
+        else if (findQueueItem(current, itemId).stage !== 'reviewing') ended = 'stage';
+        if (ended !== null) return false;
+        current.updatedAt = nowISO();
+        return true;
+      });
+      if (ended !== null) break;
+      beats++;
+      heartbeatHeldClaims(run);
+    } catch (e) {
+      if (!(e instanceof RunLockTimeout)) throw e;
+      console.error(e.message);
+    }
+    if (Date.now() - startedAt >= maxMs) ended = 'cap';
+    else sleepSync(intervalMs);
+  }
+  console.log(JSON.stringify({ id: itemId, beats, ended }));
+  return 0;
 }
 
 // --- verify -------------------------------------------------------------
@@ -8121,6 +8298,7 @@ commands:
   cleanup      after a merge or a branch-mode stop: remove the worktree, delete the merged branch, report a runner fix
   inspect      §5 in one call: stage inspecting (or, on a usage-limit transcript, record the hold and print its limit instead), record the session's cost, count and save the calls it was refused and how many of them block, say where the item stands
   heartbeat    re-stamp the run's updatedAt
+  keepalive    re-stamp it on an interval while an item is reviewing and this session's process is alive (started in the background)
   attention    record something a human should look at
   assume       record a question this run answered itself (decide mode only)
   finish       set the run's final status
@@ -8166,7 +8344,10 @@ commands:
 //      pr mode adds two more of the same shape: `pr-draft` refuses a run that
 //      is not `pr`, has nothing `merged` or already has a `prUrl`, and `pr
 //      --url` refuses a run that is not `pr` (see cmdPrDraft and cmdPr) —
-//      nothing written by either, `<dir>/pr/` included.
+//      nothing written by either, `<dir>/pr/` included. `keepalive` (#951)
+//      is `1` too when it cannot find the process of the session that started
+//      it: no CLAUDE_CODE_SESSION_ID, or no running entry in Claude Code's
+//      registry. Its other ends are all exit `0`, named in `ended`.
 //   3  no run exists for this project (readRun's own refusal) — EXCEPT for
 //      `watch`, which also exits 3 when its own `--budget-ms` elapses with
 //      the child still alive. That second meaning is a deliberate reuse of
@@ -8231,6 +8412,7 @@ export function main(argv) {
     if (cmd === 'cleanup') return cmdCleanup(rest);
     if (cmd === 'inspect') return cmdInspect(rest);
     if (cmd === 'heartbeat') return cmdHeartbeat(rest);
+    if (cmd === 'keepalive') return cmdKeepalive(rest);
     if (cmd === 'attention') return cmdAttention(rest);
     if (cmd === 'assume') return cmdAssume(rest);
     if (cmd === 'finish') return cmdFinish(rest);
@@ -8275,7 +8457,7 @@ function isMain(url) {
 //
 // This file looks like the one that might need the forced exit and does not:
 // every child process is `spawnSync` (reaped before the call returns), and
-// `watch`'s polling sleep is `sleepSync`, an `Atomics.wait` that BLOCKS the
+// `watch` and `keepalive` sleep through `sleepSync`, an `Atomics.wait` that BLOCKS the
 // thread rather than scheduling a timer. There is no `setTimeout`, no
 // `setInterval`, no async/await, no server and no stdin read here, so `main`
 // returning leaves no live handle. A future edit that introduces one must

@@ -46,7 +46,7 @@ live — a cache would show a run frozen at whatever moment the server last happ
 never write it from the server or the client.
 
 One writer is not one writer PROCESS: `verify` runs detached beside the driver's `watch`, and each used to do a blind read-modify-write of the same file, so a
-heartbeat that read before verify's write and wrote after it put the item's old `verification` array back (#349). Both now go through `mutateRun`, which
+heartbeat that read before verify's write and wrote after it put the item's old `verification` array back (#349). Both go through `mutateRun`, which
 holds `<dir>/run.json.lock` (created `wx`, stamped with the pid) across the re-read and the write; a lock whose pid is dead or whose stamp is older than 30 s
 is broken, and a waiter past `BM_RUN_LOCK_TIMEOUT_MS` (default 5000) exits `1` naming the lock with nothing written. `writeRunAtomic` alone is atomic per
 write, never serialised across writes — a further writer that can run concurrently with these goes through `mutateRun` too. The reader never takes the lock.
@@ -57,6 +57,12 @@ read once, spend its whole teardown in subprocesses, and write that read back �
 `withRunLock` section, the teardown runs outside it and only COLLECTS (attention entries, each item's session id and signalled pid), and one `mutateRun` at the end
 applies those to a fresh read. A session id fills an empty field and never replaces one, because the file's value is the newer fact. `finish` is a plain
 `mutateRun`, with its branch removal and tracker publishes outside it. A lock past its deadline is exit `1` before abort signals or removes anything.
+
+`stage`, `attention`, `assume` and `heartbeat` joined them with `keepalive` (#951), the helper that stamps the run while a review holds the driver's
+foreground. Until then the driver was their only caller and nothing ran beside them; now a beat can land between any one's read and its write, and either blind
+write loses the other's — a `stage` put back to `reviewing`, a `fixLoops` count undone, an attention entry gone. Each still validates, spawns and calls the API
+outside the lock and applies only its own change to the read it takes under it. `keepalive` decides under the same lock whether to beat at all, so it can never
+stamp an item that has just left `reviewing`.
 
 The same one reader now also covers `runs/`, the archive directory `cmdInit` writes to when a new run supersedes a finished one (`archiveStem`,
 `orchestrate.mjs`) — before this feature nothing ever read it back, so a project's whole run history sat on disk with no surface showing it beyond the drawer's
@@ -2797,6 +2803,14 @@ exactly one claim is visible afterwards and every subsequent write is checked ag
 and led by someone else. A crashed run is claimable by anybody, which is the point — that is the state a resume exists for, and refusing there would make the
 lease the thing that strands a run.
 
+**A second driver was once this app's own doing, and the fix is a heartbeat, not a process check in the watchdog** (#951). A review runs in the driver's
+foreground and stamped nothing, so one longer than `RUN_STALE_MS` read as a crash, and the sweeper's resume passed all three layers as designed: the run was
+stale, so `claim` was right to grant it. `keepalive` removes the false reading at its source by stamping the run while the review lasts, for as long as the
+driver's own process is in Claude Code's session registry. The other place to ask that question was the sweeper, and it was left alone. The server runs in a
+container, where neither the host's process table nor its registry can be trusted to answer, and `fresh` has more readers than the watchdog — the board's
+`crashed` pill, `init`, `claim` and another machine's Runs page all judge the same stamp — so a check in one of them would leave the rest calling a healthy run
+dead. A driver that dies mid-review still stops being stamped within a minute, and reads as crashed `RUN_STALE_MS` after that.
+
 **The layer-2 lock outlives the sweeper's interest in a run** (review round 1). `resumeSpawnAt` lives on `WatchdogEntry`, and `sweep()` used to prune every
 entry whose run was not `running` — which a `paused` run never is. Any tick, including one armed by a completely different project, deleted the entry and the
 lock with it, and the next Resume click spawned a second session into a run already being resumed. Crashed runs were never exposed, since a crashed run IS
@@ -3103,9 +3117,10 @@ authority ("does the payload have an entry at all") while `MergedRun.isLive` sta
 is the breathing dot, and nothing else does. Which SHEET a row is in is decided by `splitLive` on "does the payload still list this run as `running` or
 `paused`", freshness deliberately excluded: gating that on `fresh` is what used to drop a crashed run into history among finished ones, where a reader scanning
 for trouble does not look. It had to be split because the two fields answer different questions: `status` says whether the run is over, `fresh` says whether the
-heartbeat is recent, and review or merge routinely outlast `RUN_STALE_MS` (57 gaps over 15 minutes across this machine's archived runs, worst two 249 and 206
-minutes). Gating the data on `fresh` handed those windows to `useOrchestratorArchive`, which by design never polls, while the 5s live poll kept arriving and
-being discarded — so the one surface built to watch a run happen froze until a reload.
+heartbeat is recent, and a healthy run can outlast `RUN_STALE_MS` between two heartbeats — a merge still can, and a review did until `keepalive` (#951) — (57
+gaps over 15 minutes across this machine's archived runs when this was measured, worst two 249 and 206 minutes). Gating the data on `fresh` handed those windows
+to `useOrchestratorArchive`, which by design never polls, while the 5s live poll kept arriving and being discarded — so the one surface built to watch a run
+happen froze until a reload.
 
 Both status badges (the Runs row, the detail sheet's `status` fact) read `crashed` through `runStatusChip` (`lib/run-stage.ts`), the one implementation of that
 substitution, derived from the live entry and never from `authority` — an archive record carries no `fresh` field and must keep printing its recorded status.
@@ -5489,7 +5504,8 @@ Three more commands publish to the issue, each after the run file is written and
   author `trustedAssociation` accepts (#266), the rule a claim comment is held to — anyone can comment on a public repo. **Known risk:** GitHub may not notify
   a user of their own `@mention`, and the token is the user's own; the fix for that is a GitHub App identity (spec §15), not a workaround here.
 - **`heartbeat` heartbeats every claim the run still holds** — `claim` set and the stage not in `CLAIM_RELEASE_STAGES`, so `needs-answers` is included. Before
-  this it stamped only `run.json`, and a review longer than fifteen minutes let the in-flight claim go stale and read as crashed on another machine.
+  this it stamped only `run.json`, and a review longer than fifteen minutes let the in-flight claim go stale and read as crashed on another machine. A driver
+  cannot run it while its reviewers do, so a review's beats come from `keepalive` (#951), which heartbeats the same claims.
 
 And **`abort` gives every claim the run still holds back** (bug-40) — the same "still holds" predicate `heartbeat` uses, over the same queue, immediately
 before `abort` delegates to `cmdFinish`. Until bug-40 the only caller of `trackerRelease` was the `stage` path's `CLAIM_RELEASE_STAGES` check, and an abort
