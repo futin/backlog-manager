@@ -22,7 +22,8 @@ by the board's route, which has proved that session dead — never type one, nev
 
 - **Never merge a pull request, arm auto-merge, force anything, remove a worktree or a branch without the person's yes, or work in the main checkout.** Each
   item ends as an open pull request, and the person merges it.
-- **The parked worktree, its index and its branch are only read** until the person says yes to the clean-up. They may hold the only copy of the work.
+- **The parked worktree, its index and its branch are only read** until the person says yes to the clean-up. They may hold the only copy of the work. Look into
+  one with `git --no-optional-locks -C <worktree> …`: a plain `git status` or `git diff` there rewrites its index.
 - **A refused call is never tried another way** — not with another tool, a script or a subagent. What this session may do about one is row 5 below.
 - **No item is changed before every question is answered or given up on.** Until then only the progress file is written.
 - **Never run anything in the background, and never end a turn with something still running.**

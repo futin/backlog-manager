@@ -145,6 +145,8 @@ test('neither text lets anybody merge, force, clean up unasked or touch the main
   }
   holds(SKILL, [
     ["remove a worktree or a branch without the person's yes", 'the parked work may be the only copy'],
+    // Seen in the rehearsal: the session's own `git -C <worktree> status` rewrote the parked index.
+    ['git --no-optional-locks -C', 'a plain `git status` in a parked worktree writes its index'],
     ["worktree remove '<worktree>'", 'the clean-up'],
     ['without `--force`', 'what git refuses stays'],
     ["branch -d '<branch>'", 'an unmerged branch stays'],
