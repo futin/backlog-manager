@@ -2547,7 +2547,9 @@ function unvettedGate(item, verdict) {
 // this machine an item mid-flight, over a write nothing local depends on. The
 // known trade is that a claim can go stale, and be retired by the next
 // contestant, if the API is down for fifteen minutes; that is the protocol
-// working as designed rather than a hole in it.
+// working as designed rather than a hole in it. That contestant is a
+// `backlog.mjs start`, never another run: `progressBlock` gates a run's claim
+// at any age.
 
 // The stages at which the driver has finished with the item and gives the
 // issue back. `needs-answers` is deliberately NOT here: the run is waiting on
@@ -2751,8 +2753,9 @@ function usageTotals(usage) {
  * on the `merged` path the issue is already closed. Failing the command would
  * report a finished item as unfinished. A dangling live claim goes stale on
  * its own within `CLAIM_STALE_MS`, which is the protocol's own repair — of the
- * PROTOCOL only. Going stale entitles the next contestant to retire the claim;
- * it does not clear what the board reads off it (bug-40), so the repair is
+ * PROTOCOL only. Going stale entitles the next `backlog.mjs start` to retire
+ * the claim; it does not clear what the board reads off it (bug-40), nor what
+ * the next run's gate reads (`progressBlock`), so the repair is
  * worth relying on for a rare failed call and was never worth relying on for a
  * release nobody makes. `cmdFinish` is this function's second caller for that
  * reason — the release of every claim a finished or aborted run still holds.

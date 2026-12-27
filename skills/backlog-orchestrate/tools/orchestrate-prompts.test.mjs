@@ -864,6 +864,8 @@ test('the body keeps the rules whose stories moved to references/', () => {
     ['git revert -m 1', 'undoing a completed merge is a revert'],
     ['reset --hard', 'and never a hard reset'],
     ['it is a wait, not a groom job', 'an item a session is grooming or executing is gated, and nobody is told to groom it'],
+    ['A leftover does not clear by itself', 'a stamp or claim nobody is behind is ended by a person, and the summary says how'],
+    ['never clear one yourself', 'the driver does not end a stamp or claim that may be a live session'],
     ['--no-ff', 'every item merges as its own merge commit'],
     ['( cd ', 'worktree-scoped backlog.mjs calls run in a subshell'],
     ['the next command is `cd "<project root>"`, alone', 'a driver that landed in a worktree returns to the project root by itself'],

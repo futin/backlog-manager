@@ -65,7 +65,8 @@ export function ModesStep({ draft }: StepProps) {
     error,
     review,
     setReview,
-    setReviewLimitInvalid
+    setReviewLimitInvalid,
+    refusal
   } = draft;
   const { model, setModel, effort, setEffort } = runOn;
   return (
@@ -226,6 +227,10 @@ export function ModesStep({ draft }: StepProps) {
       {review !== null && (
         <ReviewerFields layout="sheet" value={review} onChange={setReview} onLimitValidChange={(ok) => setReviewLimitInvalid(!ok)} />
       )}
+
+      {/* `next` on step 1 is where a refusal normally stops the person. The queue is polled, though, so the last ticked item can be picked up by a session while
+          this step is open, and `start` must not grey out without a word. */}
+      {refusal !== null && <div className="sheet-note">{refusal}</div>}
 
       {error !== null && <div className="sheet-error">{error}</div>}
     </div>

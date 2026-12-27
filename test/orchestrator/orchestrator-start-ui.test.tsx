@@ -305,6 +305,32 @@ describe('toolbar Orchestrate button', () => {
     expect([...picker.options].map((o) => o.textContent)).toEqual(labels);
   });
 
+  // The clock's own path, board to sheet to hook: a hand claim is only abandoned measured against a real `now`. With any hop handing over a wrong clock the
+  // claim never ages, the card offers the item and the sheet hides it.
+  it('offers an item whose hand claim went silent 16 minutes ago, and not one that is still beating', async () => {
+    const claimed = (n: number, minutes: number): BacklogItem => {
+      const beat = new Date(Date.now() - minutes * 60_000).toISOString();
+      return fakeItem({
+        section: 'bugs',
+        id: `#${n}`,
+        title: `claimed ${n}`,
+        projectPath: PROJECTS[0].path,
+        path: `gh:futin/x#${n}`,
+        source: 'github',
+        started: beat,
+        phase: 'execute',
+        holder: { session: `session-${n}`, heartbeat: beat }
+      });
+    };
+    stub({ projects: [{ ...PROJECTS[0], source: 'github' }], items: [claimed(15, 16), claimed(16, 1)] });
+    await renderNarrowed('github');
+    await userEvent.click(await screen.findByRole('button', { name: 'Orchestrate' }));
+
+    expect(await screen.findByRole('checkbox', { name: 'select #15' })).toBeChecked();
+    expect(screen.queryByRole('checkbox', { name: 'select #16' })).not.toBeInTheDocument();
+    expect(screen.getByText('1 hidden: 1 in progress')).toBeInTheDocument();
+  });
+
   // --- bug-16: the click may re-ask a stale project-visibility block -----
   // The same one-question click bug-13 gave the card, one control over. Every
   // case here renders the real BoardView for the reason bug-13's own board
@@ -1233,6 +1259,7 @@ describe('OrchestrateSheet', () => {
     rerender({ items: [BUG_1, stamped(TASK_1), TASK_2] });
 
     expect(screen.getByRole('button', { name: 'start' })).toBeDisabled();
+    expect(screen.getByText('pick at least one item, or select all to drain the queue.')).toBeInTheDocument();
     expect(calls).toHaveLength(0);
   });
 

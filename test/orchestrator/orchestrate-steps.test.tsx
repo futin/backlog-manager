@@ -359,6 +359,17 @@ describe('ModesStep', () => {
     expect(draft.setFixLoopLimit).not.toHaveBeenCalled();
   });
 
+  // Step 1 is where a refusal is normally met, but the queue is polled: the last ticked item can be picked up by a session while this step is open, and a
+  // `start` that greys out with no word looks broken.
+  it('says why start is refused, and nothing when it is not', () => {
+    const { unmount } = render(<ModesStep draft={makeDraft({ items: [HELD_B] })} />);
+    expect(screen.getByText(ALL_IN_PROGRESS)).toBeInTheDocument();
+    unmount();
+    render(<ModesStep draft={makeDraft()} />);
+    expect(screen.queryByText(ALL_IN_PROGRESS)).not.toBeInTheDocument();
+    expect(screen.queryByText(/pick at least one item/)).not.toBeInTheDocument();
+  });
+
   it('shows start’s error', () => {
     render(<ModesStep draft={makeDraft({ error: 'boom' })} />);
     expect(screen.getByText('boom')).toBeInTheDocument();
