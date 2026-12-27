@@ -15,6 +15,7 @@ import {
   type JiraBoard,
   type JiraBoardWrite,
   type JiraBuiltinModelKey,
+  type JiraBuiltinModelsRequest,
   type JiraBuiltinModelsWrite,
   type JiraModelEffort,
   type JiraQuery,
@@ -304,12 +305,13 @@ function trimmedLengthWithin(value: unknown, max: number): value is string {
  */
 export function parseBoardWrite(body: unknown): Parsed<JiraBoardWrite> {
   if (!isRecord(body)) return { ok: false, error: 'body must be a JSON object' };
+  const sent = body as Unchecked<JiraBoardWrite>;
   let id: string | null = null;
-  if (typeof body.id === 'string') id = body.id;
-  else if (body.id !== undefined && body.id !== null) return { ok: false, error: 'id must be a string or null' };
-  if (!trimmedLengthWithin(body.name, JIRA_NAME_MAX_CHARS)) return { ok: false, error: `name must be 1–${JIRA_NAME_MAX_CHARS} characters` };
-  if (!isSyncInterval(body.interval)) return { ok: false, error: `interval must be one of ${Object.keys(SYNC_INTERVALS).join(', ')}` };
-  const rawRoots = body.roots === undefined ? [] : body.roots;
+  if (typeof sent.id === 'string') id = sent.id;
+  else if (sent.id !== undefined && sent.id !== null) return { ok: false, error: 'id must be a string or null' };
+  if (!trimmedLengthWithin(sent.name, JIRA_NAME_MAX_CHARS)) return { ok: false, error: `name must be 1–${JIRA_NAME_MAX_CHARS} characters` };
+  if (!isSyncInterval(sent.interval)) return { ok: false, error: `interval must be one of ${Object.keys(SYNC_INTERVALS).join(', ')}` };
+  const rawRoots = sent.roots === undefined ? [] : sent.roots;
   if (!Array.isArray(rawRoots)) return { ok: false, error: 'roots must be an array of issue keys' };
   const roots: string[] = [];
   for (const root of rawRoots) {
@@ -318,7 +320,7 @@ export function parseBoardWrite(body: unknown): Parsed<JiraBoardWrite> {
     if (!roots.includes(key)) roots.push(key);
   }
   if (roots.length > JIRA_ROOTS_MAX) return { ok: false, error: `roots holds at most ${JIRA_ROOTS_MAX} issue keys` };
-  const rawQueries = body.queries === undefined ? [] : body.queries;
+  const rawQueries = sent.queries === undefined ? [] : sent.queries;
   if (!Array.isArray(rawQueries)) return { ok: false, error: 'queries must be an array' };
   if (rawQueries.length > JIRA_QUERIES_MAX) return { ok: false, error: `queries holds at most ${JIRA_QUERIES_MAX} queries` };
   const queries: JiraBoardWrite['queries'] = [];
@@ -330,7 +332,7 @@ export function parseBoardWrite(body: unknown): Parsed<JiraBoardWrite> {
     queries.push({ id: typeof q.id === 'string' ? q.id : null, label: q.label.trim(), jql: q.jql.trim() });
   }
   if (roots.length === 0 && queries.length === 0) return { ok: false, error: 'a board needs at least one of roots or queries' };
-  return { ok: true, value: { id, name: body.name.trim(), roots, queries, interval: body.interval } };
+  return { ok: true, value: { id, name: sent.name.trim(), roots, queries, interval: sent.interval } };
 }
 
 /**
@@ -340,20 +342,21 @@ export function parseBoardWrite(body: unknown): Parsed<JiraBoardWrite> {
  */
 export function parseSkillWrite(body: unknown): Parsed<JiraSkillWrite> {
   if (!isRecord(body)) return { ok: false, error: 'body must be a JSON object' };
+  const sent = body as Unchecked<JiraSkillWrite>;
   let id: string | undefined;
-  if (typeof body.id === 'string') id = body.id;
-  else if (body.id !== undefined && body.id !== null) return { ok: false, error: 'id must be a string or null' };
-  if (!trimmedLengthWithin(body.name, JIRA_SKILL_NAME_MAX_CHARS)) return { ok: false, error: `name must be 1–${JIRA_SKILL_NAME_MAX_CHARS} characters` };
-  if (!trimmedLengthWithin(body.prompt, JIRA_SKILL_PROMPT_MAX_CHARS)) {
+  if (typeof sent.id === 'string') id = sent.id;
+  else if (sent.id !== undefined && sent.id !== null) return { ok: false, error: 'id must be a string or null' };
+  if (!trimmedLengthWithin(sent.name, JIRA_SKILL_NAME_MAX_CHARS)) return { ok: false, error: `name must be 1–${JIRA_SKILL_NAME_MAX_CHARS} characters` };
+  if (!trimmedLengthWithin(sent.prompt, JIRA_SKILL_PROMPT_MAX_CHARS)) {
     return { ok: false, error: `prompt must be 1–${JIRA_SKILL_PROMPT_MAX_CHARS} characters` };
   }
-  if (body.group !== undefined && !isSkillGroup(body.group)) return { ok: false, error: 'group must be run or review' };
-  const pair = parseModelEffort(body);
+  if (sent.group !== undefined && !isSkillGroup(sent.group)) return { ok: false, error: 'group must be run or review' };
+  const pair = parseModelEffort(sent);
   if (!pair.ok) return pair;
   const { model, effort } = pair.value;
-  const value: JiraSkillWrite = { name: body.name.trim(), prompt: body.prompt.trim() };
+  const value: JiraSkillWrite = { name: sent.name.trim(), prompt: sent.prompt.trim() };
   if (id !== undefined) value.id = id;
-  if (body.group !== undefined) value.group = body.group;
+  if (sent.group !== undefined) value.group = sent.group;
   if (model !== undefined) value.model = model;
   if (effort !== undefined) value.effort = effort;
   return { ok: true, value };
@@ -363,9 +366,9 @@ export function parseSkillWrite(body: unknown): Parsed<JiraSkillWrite> {
  * The `model` / `effort` of a write body, shared by the skills route and the built-ins' one so both answer the same sentences. `null` and `''` are the editor's
  * "Settings default" and read as absent, like a missing key; anything else must be one of `MODELS` / `EFFORTS`.
  */
-function parseModelEffort(body: Record<string, unknown>): Parsed<{ model?: string; effort?: string }> {
-  const model = body.model === null || body.model === '' ? undefined : body.model;
-  const effort = body.effort === null || body.effort === '' ? undefined : body.effort;
+function parseModelEffort(sent: Unchecked<JiraModelEffort>): Parsed<{ model?: string; effort?: string }> {
+  const model = sent.model === null || sent.model === '' ? undefined : sent.model;
+  const effort = sent.effort === null || sent.effort === '' ? undefined : sent.effort;
   if (model !== undefined && !(typeof model === 'string' && MODELS.includes(model))) return { ok: false, error: `model must be one of ${MODELS.join(', ')}` };
   if (effort !== undefined && !(typeof effort === 'string' && EFFORTS.includes(effort))) {
     return { ok: false, error: `effort must be one of ${EFFORTS.join(', ')}` };
@@ -382,9 +385,10 @@ function parseModelEffort(body: Record<string, unknown>): Parsed<{ model?: strin
  */
 export function parseBuiltinModelsWrite(body: unknown): Parsed<JiraBuiltinModelsWrite> {
   if (!isRecord(body)) return { ok: false, error: 'body must be a JSON object' };
-  const builtin = JIRA_BUILTIN_MODEL_KEYS.find((k) => k === body.builtin);
+  const sent = body as Unchecked<JiraBuiltinModelsRequest>;
+  const builtin = JIRA_BUILTIN_MODEL_KEYS.find((k) => k === sent.builtin);
   if (builtin === undefined) return { ok: false, error: 'builtin must be execute, context or review' };
-  const pair = parseModelEffort(body);
+  const pair = parseModelEffort(sent);
   if (!pair.ok) return pair;
   return { ok: true, value: { builtin, ...pair.value } };
 }

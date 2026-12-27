@@ -2,7 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { asMentionsFailure, type JiraMentionsFailure } from '../lib/jira-mentions';
 import { fetchJiraMentions, postJiraMentions, postJiraReply, type JiraMentionsWriteBodies } from '../lib/jira-api';
-import { JIRA_MENTIONS_POLL_MS, type JiraMentionsPayload, type JiraPostedComment } from '../../../shared/types';
+import {
+  JIRA_MENTIONS_POLL_MS,
+  type JiraMentionsDismissRequest,
+  type JiraMentionsKeyRequest,
+  type JiraMentionsPayload,
+  type JiraPostedComment
+} from '../../../shared/types';
 import { useJiraContext } from './JiraContext';
 import { JIRA_STATUS_FLOOR_MS } from './useJira';
 import { TRACKER_FETCH_SLACK_MS } from './useTrackers';
@@ -176,10 +182,10 @@ export function useJiraMentions({ enabled = true }: { enabled?: boolean } = {}):
     },
     []
   );
-  const dismiss = useCallback((key: string, ids: string[]) => once(key, () => write('dismiss', { key, commentIds: ids })), [once, write]);
-  const restore = useCallback((key: string) => once(key, () => write('restore', { key })), [once, write]);
+  const dismiss = useCallback((key: string, ids: string[]) => once(key, () => write('dismiss', { key, commentIds: ids } satisfies JiraMentionsDismissRequest)), [once, write]);
+  const restore = useCallback((key: string) => once(key, () => write('restore', { key } satisfies JiraMentionsKeyRequest)), [once, write]);
 
-  const discardDraft = useCallback((key: string) => once(key, () => write('draft/discard', { key })), [once, write]);
+  const discardDraft = useCallback((key: string) => once(key, () => write('draft/discard', { key } satisfies JiraMentionsKeyRequest)), [once, write]);
 
   // Single-flight per key, sharing the OUTCOME: the second caller gets the first one's promise (a `once` would resolve it `ok` without a post). The
   // server's own `replying` set is the cross-tab guard; this one stops a double click here from drawing a 409 over a post that worked.

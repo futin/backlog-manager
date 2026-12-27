@@ -6,6 +6,7 @@ import type {
   JiraBoard,
   JiraBuiltinModelsWrite,
   JiraIdRequest,
+  JiraIssueAssignRequest,
   JiraIssueTransitionRequest,
   JiraIssueWriteResult,
   JiraRepoDefaultsWriteResult,
@@ -276,7 +277,7 @@ export class JiraWriteController {
    * `Unchecked<JiraIssueTransitionRequest>` — whose `key` is the assign body's too — so renaming the shared field breaks this read at compile time.
    */
   private issueKey(body: unknown): string {
-    const key = typeof body === 'object' && body !== null ? (body as Unchecked<JiraIssueTransitionRequest>).key : undefined;
+    const key = typeof body === 'object' && body !== null ? (body as Unchecked<JiraIssueAssignRequest | JiraIssueTransitionRequest>).key : undefined;
     if (typeof key !== 'string' || !isJiraKey(key)) throw new HttpException({ error: 'invalid issue key' }, 400);
     return key;
   }

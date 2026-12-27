@@ -816,7 +816,10 @@ changes nothing and answers 503. The reply's `uncertain` mark is persisted befor
 - **The tick home** — `~/.backlog-manager/tick/`, read fresh per request by `tick/` and never written by this server; its only writer is `tick.mjs`. The one
   file this server writes for the breaker is `~/.backlog-manager/settings/tick.json` (`BM_TICK_FILE` overrides it), and it stays a file because `tick.mjs`
   reads it; the watchdog config that once sat beside it is the `watchdog` document of the Mongo `settings` collection now (#749).
-- **The client** — same-origin `fetch` against these routes, plus the built bundle when `static.ts` finds one.
+- **The client** — same-origin `fetch` against these routes, plus the built bundle when `static.ts` finds one. Every body it posts is named by one request type in
+  `shared/`: the client's literal ends in `satisfies <Type>` and the route reads the body as `Unchecked<Type>`, so a field renamed there fails the typecheck on
+  both sides. `test/guards/wire-types.test.ts` finds every such call and read by parsing both trees; the routes only a skill's tool calls are its exceptions,
+  because a tool imports nothing from `shared/`.
 - **A Lookout hub** — polls `/api/hub/widgets` server-side over the tailnet, read-only; the existing `.ts.net` Host allowance is what admits it.
 
 ## Invariants

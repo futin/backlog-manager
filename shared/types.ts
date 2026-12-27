@@ -576,6 +576,17 @@ export interface SweepRefusal {
   retryAt?: string;
 }
 
+/** `POST /api/github/sweep`'s body: `repo` names the one repository to sweep, absent sweeps every connected one. The other three sweep routes take no fields. */
+export interface GithubSweepRequest {
+  repo?: string;
+}
+
+/** `POST /api/trackers/sync`'s body: one repo's sync interval on this machine (#17). */
+export interface TrackerSyncRequest {
+  repo: string;
+  interval: SyncInterval;
+}
+
 /**
  * `GET /api/trackers` — everything the Shared Settings page's Sources card and
  * GitHub › Settings' Sync card draw (task-45, spec §5.6), and deliberately nothing else. There is no
@@ -949,6 +960,16 @@ export interface GitlabPayload {
   mrs: GitlabMr[];
 }
 
+/** `POST /api/gitlab/sync`'s body: this machine's GitLab sweep interval (#527). */
+export interface GitlabSyncRequest {
+  interval: SyncInterval;
+}
+
+/** `POST /api/prs/refresh`'s body: `repo` forces that one repository's read, absent forces every repo the list reads. */
+export interface PrRefreshRequest {
+  repo?: string;
+}
+
 /** `POST /api/prs/merge`. `headSha` is the head the page read (40 lowercase hex); GitHub refuses the merge with a 409 if the head has moved since. */
 export interface PrMergeRequest {
   repo: string;
@@ -1170,6 +1191,16 @@ export interface JiraModelEffort {
  */
 export interface JiraBuiltinModelsWrite extends JiraModelEffort {
   builtin: JiraBuiltinModelKey;
+}
+
+/**
+ * `POST /api/jira/builtin-models`'s body, a type of its own beside the validated answer above, as `JiraRepoDefaultsWrite` is beside its result: the Skills
+ * card always sends both halves of the pair, `null` for "Settings default", which the answer spells as an absent key.
+ */
+export interface JiraBuiltinModelsRequest {
+  builtin: JiraBuiltinModelKey;
+  model: string | null;
+  effort: string | null;
 }
 
 /** `POST /api/jira/issue/assign`'s body. The account is always the server's own `me` — a body carrying another is ignored. */
@@ -1916,6 +1947,31 @@ export interface AgentPlan {
  */
 export type LaunchSurface = 'dashboard' | 'desktop';
 
+/** Body of `POST /api/agents/plan`: the absolute path of the item the launch sheet was opened for, in a body so it stays out of logs and history. */
+export interface AgentPlanRequest {
+  itemPath: string;
+}
+
+/**
+ * Body of `POST /api/agents/pause`: the project whose run stops at its next item boundary. `cancel: true` withdraws the request, and only a literal `true`
+ * does — anything else is read as a pause.
+ */
+export interface RunPauseRequest {
+  project: string;
+  cancel?: boolean;
+}
+
+/** Body of `POST /api/agents/stop`. `cancel` is here only to be refused: a stop cannot be withdrawn, so `cancel: true` is a 409 (bug-53) and the board never sends it. */
+export interface RunStopRequest {
+  project: string;
+  cancel?: boolean;
+}
+
+/** Body of `POST /api/agents/resume`: the project whose crashed or paused run to resume. */
+export interface RunResumeRequest {
+  project: string;
+}
+
 /** Body of `POST /api/agents/dispatch`. */
 export interface AgentDispatchRequest {
   itemPath: string;
@@ -2117,6 +2173,17 @@ export interface JiraDispatchRequest {
    * `JIRA_PROMPT_MAX`). The link, worktree choice and every write still follow the other fields.
    */
   prompt?: string;
+}
+
+/** Body of `POST /api/agents/jira-stop`, `/jira-link` and `/jira-unlink`: one session of one ticket, because a ticket can hold several live ones. */
+export interface JiraSessionRequest {
+  key: string;
+  sessionId: string;
+}
+
+/** Body of `POST /api/agents/jira-open-desktop`. No key: the hand-over is about the session, not a ticket. */
+export interface JiraOpenDesktopRequest {
+  sessionId: string;
 }
 
 /**
@@ -3223,6 +3290,32 @@ export interface HomeEntry {
   efforts?: string[];
 }
 
+/** `POST /api/dashboards/entries`'s body. `replaces` is the existing entry's name when the save renames it, which keeps its place in the prefer order. */
+export interface DashboardEntryWrite {
+  entry: DashboardEntryInput;
+  replaces?: string;
+}
+
+/** `POST /api/dashboards/entries/delete`'s body: the remote's name, spelled exactly as the stored row. */
+export interface DashboardNameRequest {
+  name: string;
+}
+
+/** `POST /api/dashboards/entries/enabled`'s body: the off switch of one remote. */
+export interface DashboardEnabledWrite {
+  name: string;
+  enabled: boolean;
+}
+
+/**
+ * `POST /api/dashboards/home`'s body, a patch: an absent key keeps what is stored and `null` clears it back to its default. At most one of `account` and
+ * `accountId` may ride, since they describe one fact.
+ */
+export type DashboardHomePatch = { [K in keyof HomeEntry]?: HomeEntry[K] | null };
+
+/** `POST /api/dashboards/settings`'s body, a patch: an absent key keeps what is stored. `order` names every configured machine, `home` included, once each. */
+export type DashboardSettingsPatch = Partial<Pick<DashboardsFile, 'order' | 'strategy' | 'threshold'>>;
+
 /** The dashboards settings as the server reads them AFTER normalisation; every stored key but `dashboards` may be missing. */
 export interface DashboardsFile {
   home?: HomeEntry;
@@ -3343,13 +3436,30 @@ export interface ProjectOffers {
  *
  * Since #824 a remote's Name and Machine name are here too, and those two are more than a length, so each rule comes as a predicate answering the server's own
  * sentence (or `null`): `validateEntry` returns it as the 400 and the sheet draws it beside a held Save. Since #884 the two URLs have theirs as well,
- * `dashboardUrlProblem`: a typed `ftp://x` or `my host` used to reach the server and come back as a 400 the sheet could have said itself.
+ * `dashboardUrlProblem`: a typed `ftp://x` or `my host` used to reach the server and come back as a 400 the sheet could have said itself. Since #935 so do
+ * the label and the account, whose sentences the sheet spelled by hand and, for the label, differently.
  */
 export const DASHBOARD_LABEL_MAX = 24;
 export const DASHBOARD_ACCOUNT_MAX = 40;
 export const DASHBOARD_MAX_REMOTES = 8;
 export const DASHBOARD_NAME_MAX = 24;
 export const DASHBOARD_HOST_MAX = 64;
+
+/**
+ * The bounds of the suggestion's threshold, a whole percent. A request outside them is a 400, a stored value is clamped into them, and the Suggest card rounds
+ * and clamps what was typed before it posts, so a person never meets that 400.
+ */
+export const DASHBOARD_THRESHOLD_LIMITS = { min: 1, max: 100 } as const;
+
+/** Why `label` cannot be a machine's label, or `null`. Judges the text as given, so a caller trims first; that a BLANK one means "the default" is each caller's own rule. */
+export function dashboardLabelProblem(label: string): string | null {
+  return label.length < 1 || label.length > DASHBOARD_LABEL_MAX ? `label must be 1–${DASHBOARD_LABEL_MAX} characters` : null;
+}
+
+/** Why `account` cannot be an account label, or `null`. An empty one is no problem: it is how a form clears the label. */
+export function dashboardAccountProblem(account: string): string | null {
+  return account.length > DASHBOARD_ACCOUNT_MAX ? `account must be at most ${DASHBOARD_ACCOUNT_MAX} characters` : null;
+}
 
 /**
  * A letter, then letters, digits and underscores, up to `DASHBOARD_NAME_MAX` characters in all: the name becomes part of an env var (`BM_AGENTS_TOKEN_<NAME>`),
@@ -3764,6 +3874,11 @@ export const TICK_CONFIG_KEYS = ['haltAfter', 'maxPlans', 'maxPrs', 'lowRiskAuto
 export type TickConfigKey = (typeof TICK_CONFIG_KEYS)[number];
 /** The values the Settings card can set — any non-empty subset of `TICK_CONFIG_KEYS` in one write (an empty one is the route's `400 nothing to set`). */
 export type TickConfigPatch = Partial<Pick<TickConfig, TickConfigKey>>;
+
+/** `POST /api/ticks/reset`'s body: the halted project, as the absolute path its tick state is kept under. */
+export interface TickResetRequest {
+  project: string;
+}
 
 /**
  * `last-decide.json`: the caps the project's last COUNTING `tick.mjs decide` saw — one that printed `execute`, `groom` or the final `idle`, never a dry run,

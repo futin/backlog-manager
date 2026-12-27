@@ -12,6 +12,7 @@ import { knownPair, pairLabel } from '../../lib/jira-model-effort';
 import { JIRA_BUILTIN_LABELS, JIRA_SKILL_NAME_MAX_CHARS, JIRA_SKILL_PROMPT_MAX_CHARS } from '../../../../shared/types';
 import type {
   JiraBuiltinModelKey,
+  JiraBuiltinModelsRequest,
   JiraIdRequest,
   JiraSkill,
   JiraSkillGroup,
@@ -234,8 +235,7 @@ export function JiraSkillsGroup() {
   /** A built-in's pair: `Settings default` goes as `null`, and the server deletes the entry when both are. The same `write()` as the skill routes, so a landed
    *  save reloads the status and the sub-line follows what is stored. */
   function saveBuiltin(builtin: JiraBuiltinModelKey, draft: { model: string; effort: string }): void {
-    // `JiraBuiltinModelsWrite` types the pair as optional strings; the route's doc says `null` also means unset, which is what this sends.
-    const body: JiraSkillsWriteBodies['builtin-models'] = {
+    const body: JiraBuiltinModelsRequest = {
       builtin,
       model: draft.model || null,
       effort: draft.effort || null

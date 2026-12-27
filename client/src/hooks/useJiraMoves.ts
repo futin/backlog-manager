@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { MOVE_SETTLE_MS, type JiraMove } from '../lib/jira-moves';
 import { postJiraWrite } from '../lib/jira-api';
-import type { JiraIssue, JiraTransition } from '../../../shared/types';
+import type { JiraIssue, JiraIssueTransitionRequest, JiraTransition } from '../../../shared/types';
 
 /** How long a refused drop's sentence stays under its card before it clears itself (DESIGN.md §8.9.1 — the card's own failure line). */
 export const MOVE_FAILURE_MS = 6_000;
@@ -105,7 +105,7 @@ export function useJiraMoves(onWrote: () => void): JiraMoves {
       // move is fine. Identity is the token because the map is only ever replaced through `commitMoves`, never mutated in place.
       const mine: JiraMove = { to: t.to, landedAt: null };
       commitMoves(new Map(movesRef.current).set(key, mine));
-      postJiraWrite('transition', { key, transitionId: t.id }).then(
+      postJiraWrite('transition', { key, transitionId: t.id } satisfies JiraIssueTransitionRequest).then(
         () => {
           onWroteRef.current();
           // Not ours any more: reconciled away mid-flight (and perhaps moved again since), or the page is gone.

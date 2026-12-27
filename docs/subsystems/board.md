@@ -110,7 +110,8 @@ rather than composing `ProgressRow` (the spec listed it as a composer), and `Num
 policy values are `Select` ladders, and Settings' own numeric rows re-seed on commit with the same idiom rather than the component. It was kept unused because
 the family is part of the 36 px control set guard 7 pins, and because a numeric row was the next Settings addition's obvious control — which is what the
 Dashboards page's Suggest card threshold (1–100 %, #340) turned out to be, and why `disabled` joined its props: a card whose save is in flight must not take a
-new figure (a refused save disables nothing — the field re-mounts on the stored value and the refusal shows under it). A blur that leaves the box empty or
+new figure (a refused save disables nothing — the field re-mounts on the stored value and the refusal shows under it). The card rounds and clamps what was typed
+into `DASHBOARD_THRESHOLD_LIMITS` before it posts, because the route refuses `150` and `79.5` rather than repairing them (#935). A blur that leaves the box empty or
 non-numeric commits nothing and re-seeds it (#588).
 
 Three components sit in `ui/` without being `.ui-*` families, on purpose: `Fact` (hoisted out of `ItemModal`) and `SettingsRow`/`SettingsGroup` (promoted from

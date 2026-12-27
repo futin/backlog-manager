@@ -4,16 +4,19 @@ import { formatSpanCompact } from './run-time';
 import { zonedDayClock } from './time-zone';
 import { USAGE_FRESH_MS } from '../../../shared/agent';
 import type {
+  DashboardEnabledWrite,
   DashboardEntryInput,
+  DashboardEntryWrite,
+  DashboardHomePatch,
+  DashboardNameRequest,
+  DashboardSettingsPatch,
   DashboardsView,
   HomeAccounts,
-  HomeEntry,
   MachineOffer,
   MachinesStatus,
   MachineStatus,
   MachineUsage,
-  ProjectOffers,
-  SuggestStrategy
+  ProjectOffers
 } from '../../../shared/types';
 
 /**
@@ -164,25 +167,28 @@ async function post(path: string, body: unknown): Promise<DashboardsView> {
 
 /** Upsert one remote. `replaces` is the existing entry's name when this is a rename — the server keeps its position in the prefer order. */
 export function saveEntry(entry: DashboardEntryInput, replaces?: string): Promise<DashboardsView> {
-  return post('entries', replaces === undefined ? { entry } : { entry, replaces });
+  return post(
+    'entries',
+    replaces === undefined ? ({ entry } satisfies DashboardEntryWrite) : ({ entry, replaces } satisfies DashboardEntryWrite)
+  );
 }
 
 export function deleteEntry(name: string): Promise<DashboardsView> {
-  return post('entries/delete', { name });
+  return post('entries/delete', { name } satisfies DashboardNameRequest);
 }
 
 /** Switches one remote on or off. Its own route rather than a key of `saveEntry`, so saving the edit sheet can never turn a machine back on. */
 export function setEntryEnabled(name: string, enabled: boolean): Promise<DashboardsView> {
-  return post('entries/enabled', { name, enabled });
+  return post('entries/enabled', { name, enabled } satisfies DashboardEnabledWrite);
 }
 
 /** Home's presentation as a patch: an omitted key keeps what is stored, `null` clears it back to its default (the server's `setHome`). */
-export function saveHome(patch: { [K in keyof HomeEntry]?: HomeEntry[K] | null }): Promise<DashboardsView> {
+export function saveHome(patch: DashboardHomePatch): Promise<DashboardsView> {
   return post('home', patch);
 }
 
 /** Strategy, threshold and prefer order — named for what they decide, the suggestion, though the route is `/settings`. */
-export function saveSuggestion(patch: { strategy?: SuggestStrategy; threshold?: number; order?: string[] }): Promise<DashboardsView> {
+export function saveSuggestion(patch: DashboardSettingsPatch): Promise<DashboardsView> {
   return post('settings', patch);
 }
 
