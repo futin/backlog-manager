@@ -114,9 +114,10 @@ export function resolveSortKey(stored: unknown): SortKey {
  * deserves to sit above the other — the selected sort orders them against each
  * other exactly as it always has.
  *
- * Three readers, and they must not disagree: this rank orders the columns, its
- * `< 2` half is the Status filter's `started` predicate, and the same `< 2` half
- * gates the board's clock (`hasLive`). Its `< 2` half is the set of cards
+ * Three readers, and they must not disagree: this rank orders the columns
+ * (through `sortRank`, which adds the held items), its `< 2` half is the Status
+ * filter's `started` predicate, and the same `< 2` half gates the board's clock
+ * (`hasLive`). Its `< 2` half is the set of cards
  * `liveBarFor` (lib/live-bar.ts) draws a bar for MINUS the `stale` ones: a stale
  * tracker claim is drawn, so a person sees it and can release it, but nobody is
  * working it, so it neither floats up a column nor counts as In progress (#227).
@@ -125,7 +126,8 @@ export function resolveSortKey(stored: unknown): SortKey {
  *
  * The card's queued band (`queuedStripFor`) paints in the same place and is
  * deliberately NOT in that set: an `orchestrator:queued` item is a plan nobody
- * is on yet, so it neither floats up a column nor counts as In progress.
+ * is on yet, so it neither floats up a column nor counts as In progress. A held
+ * item (`heldStripFor`) is not in it either, but it does float: `sortRank`.
  *
  * `now` is the clock the claim is aged against, and `null` asks for the UNAGED
  * reading — `isInProgress` alone, a stale claim still counted live. Exactly one
@@ -141,6 +143,15 @@ export function liveRank(item: BacklogItem, stage: RunStage | undefined, now: nu
 }
 
 /**
+ * Where a card sits in its column, which stopped being the same question as `liveRank`'s when a run's stop began to outlive the run. A held item
+ * (`BacklogItem.hold`) is waiting for the reader exactly as one a live run is blocked on, so it ranks level with that at 0 — and nobody is on it, so `liveRank`
+ * still answers 2, and the In progress filter and the clock leave it alone. One reader, `sortItems`; anything asking "is somebody on this" wants `liveRank`.
+ */
+export function sortRank(item: BacklogItem, stage: RunStage | undefined, now: number): 0 | 1 | 2 {
+  return item.hold !== undefined ? 0 : liveRank(item, stage, now);
+}
+
+/**
  * Onto a copy, never in place — the array belongs to the fetched index.
  *
  * `stageFor` is threaded in rather than read off the item: an orchestrated
@@ -148,7 +159,7 @@ export function liveRank(item: BacklogItem, stage: RunStage | undefined, now: nu
  * comment for why), so the primary key can no longer be a pure function of one
  * item and the lookup has to come from the caller that holds the run payload.
  *
- * `sort` is already resolved (`resolveSortKey`, above), so the lookup cannot miss. `dir` reaches the key's own comparison only: `liveRank` stays the
+ * `sort` is already resolved (`resolveSortKey`, above), so the lookup cannot miss. `dir` reaches the key's own comparison only: `sortRank` stays the
  * primary key in both directions, because "live cards first" is not an order the reader chose and so not one a direction can turn over — the sort
  * popover's foot line says as much.
  */
@@ -156,6 +167,6 @@ export function sortItems(items: BacklogItem[], sort: SortKey, dir: SortDir, sta
   const out = [...items];
   const compare = COMPARATORS[sort];
   const sign = dir === 'asc' ? 1 : -1;
-  out.sort((a, b) => liveRank(a, stageFor(a), now) - liveRank(b, stageFor(b), now) || compare(a, b, sign));
+  out.sort((a, b) => sortRank(a, stageFor(a), now) - sortRank(b, stageFor(b), now) || compare(a, b, sign));
   return out;
 }

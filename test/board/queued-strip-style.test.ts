@@ -38,3 +38,33 @@ describe('queued strip stylesheet rules', () => {
     expect(ruleBlocks(css, '.ui-marker-queued-stale')).toEqual([]);
   });
 });
+
+/* The held band takes the same place, so it takes the same measurements; its paint is the warn pill's, because the item is waiting for the reader. */
+describe('held strip stylesheet rules', () => {
+  const css = readStyles();
+  const held = (): string => ruleBlock(css, '.board-card-held') as string;
+  const decl = (block: string, prop: string): string | undefined => block.match(new RegExp(`(?:^|[;{\\s])${prop}\\s*:\\s*([^;}]+)`))?.[1].trim();
+
+  it.each(['height', 'padding', 'font-size', 'font-weight'])('has the queued band’s %s', (prop) => {
+    const queued = decl(ruleBlock(css, '.board-card-queued') as string, prop);
+    expect(queued).toBeDefined();
+    expect(decl(held(), prop)).toBe(queued);
+  });
+
+  it.each(['color', 'background'])('has the warn pill’s %s', (prop) => {
+    const pill = decl(ruleBlock(css, '.ui-pill-warn') as string, prop);
+    expect(pill).toBeDefined();
+    expect(decl(held(), prop)).toBe(pill);
+  });
+
+  it('wears neither the live fill nor a gradient: nobody is on a held item', () => {
+    expect(held()).not.toMatch(/--fill-live|gradient/);
+  });
+
+  it('cuts a long machine name with an ellipsis on one line', () => {
+    const text = ruleBlock(css, '.board-card-held > span') as string;
+    expect(text).toMatch(/text-overflow\s*:\s*ellipsis/);
+    expect(text).toMatch(/white-space\s*:\s*nowrap/);
+    expect(text).toMatch(/overflow\s*:\s*hidden/);
+  });
+});

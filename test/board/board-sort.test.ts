@@ -1,7 +1,7 @@
-import { COMPARATORS, NATURAL_DIR, liveRank, resolveSortKey, sortItems } from '../../client/src/lib/board-sort';
+import { COMPARATORS, NATURAL_DIR, liveRank, resolveSortKey, sortItems, sortRank } from '../../client/src/lib/board-sort';
 import { ACTIVE_RUN_STAGES } from '../../client/src/lib/run-stage';
 import { CLAIM_STALE_MS } from '../../shared/types';
-import type { BacklogItem, RunStage } from '../../shared/types';
+import type { BacklogItem, ItemHold, RunStage } from '../../shared/types';
 
 /**
  * The Board's sort pipeline, pinned directly (#258). The render tests in board.test.tsx pin the wiring — stored key, resolved key, track label, order —
@@ -39,6 +39,8 @@ function fakeItem(over: Partial<BacklogItem>): BacklogItem {
   };
   return { ...base, ...over };
 }
+
+const HOLD: ItemHold = { kind: 'parked', at: '2026-10-16T10:00:00Z', commentId: 7, run: 'run-1' };
 
 const noStage = (): RunStage | undefined => undefined;
 const titles = (items: BacklogItem[]): string[] => items.map((i) => i.title);
@@ -137,7 +139,49 @@ describe('liveRank', () => {
   });
 });
 
+/* Two questions that used to share one answer: where a card sits in its column, and whether somebody is on it. A held item is first in the one and no in the
+   other. */
+describe('sortRank', () => {
+  it('puts a held item level with a run blocked on a person', () => {
+    expect(sortRank(fakeItem({ hold: HOLD }), undefined, NOW)).toBe(0);
+    expect(sortRank(fakeItem({}), 'parked', NOW)).toBe(0);
+  });
+
+  it('leaves liveRank of a held item where it was, so it is not In progress and runs no clock', () => {
+    expect(liveRank(fakeItem({ hold: HOLD }), undefined, NOW)).toBe(2);
+    expect(liveRank(fakeItem({ hold: HOLD }), undefined, null)).toBe(2);
+  });
+
+  it.each([
+    ['needs-answers', fakeItem({}), 'needs-answers'],
+    ['reviewing', fakeItem({}), 'reviewing'],
+    ['a hand stamp', fakeItem({ started: '2026-10-15' }), undefined],
+    ['nothing', fakeItem({}), undefined]
+  ] as [string, BacklogItem, RunStage | undefined][])('is liveRank for an item with no hold: %s', (_label, item, stage) => {
+    expect(sortRank(item, stage, NOW)).toBe(liveRank(item, stage, NOW));
+  });
+});
+
 describe('sortItems', () => {
+  it.each([
+    ['asc', ['h-apple', 'h-zebra', 'working', 'idle']],
+    ['desc', ['h-zebra', 'h-apple', 'working', 'idle']]
+  ] as const)('puts held items above work, in the picked key’s order between them (name/%s)', (dir, want) => {
+    const items = [
+      fakeItem({ title: 'idle' }),
+      fakeItem({ title: 'working', started: '2026-10-15' }),
+      fakeItem({ title: 'h-zebra', hold: HOLD }),
+      fakeItem({ title: 'h-apple', hold: HOLD })
+    ];
+    expect(titles(sortItems(items, 'name', dir, noStage, NOW))).toEqual(want);
+  });
+
+  it('orders a held item and a run’s blocked one by the picked key alone', () => {
+    const items = [fakeItem({ id: 'bug-2', title: 'a-blocked' }), fakeItem({ title: 'b-held', hold: HOLD }), fakeItem({ id: 'bug-3', title: 'c-blocked' })];
+    const stageFor = (i: BacklogItem): RunStage | undefined => (i.hold === undefined ? 'parked' : undefined);
+    expect(titles(sortItems(items, 'name', 'asc', stageFor, NOW))).toEqual(['a-blocked', 'b-held', 'c-blocked']);
+  });
+
   it('sorts onto a copy and leaves its input alone', () => {
     const input = [fakeItem({ title: 'b' }), fakeItem({ title: 'a' })];
     const before = [...input];

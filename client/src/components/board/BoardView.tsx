@@ -770,6 +770,7 @@ export default function BoardView({ source }: { source: SourceSection }) {
                     reverify={reverifyAgents}
                     queued={queuedFor(item)}
                     machine={machineFor(item)}
+                    holdMachine={machineLabelByHost(dashboards, item.hold?.host)}
                   />
                 ))}
               </BoardColumn>
