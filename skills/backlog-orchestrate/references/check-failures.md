@@ -1,7 +1,7 @@
 # backlog-orchestrate — when a check fails: a review reaches no verdict, a review says `fix` with every loop spent, or `verify` exits non-zero
 
 Read this file **in full** when any of these happens: `merge` prints `"verdict":"incomplete"` after the review procedure's one coverage retry, `scope`
-prints `"files":0`, `scope` or `merge` exits `1`, a review says `verdict: fix` with the item's `fixLoops` already at the run's `fixLoopLimit`, or `verify` exits
+prints `"files":0`, `scope` or `merge` exits `1`, a review says `verdict: fix` with the item's `fixLoops` at or past the run's `fixLoopLimit`, or `verify` exits
 non-zero (`1`, red rows; `5`, nothing to verify with; `11`, a tracker item's `## Done when` names a command the gate never saw and no allowlist approves). All
 are observable results inside the loop, so a fresh run and a `--resume`d one reach it the same way. The ceiling itself — at most `<limit>` fix loops per item,
 the run file's `fixLoopLimit`, **shared** between review and verify and counted in the run file — stays in `SKILL.md` §7, with `fix-mode` and both launchers.
@@ -53,17 +53,19 @@ person to make on the spot, only a gap they have to look at.
 
 ## A review says `fix` with every loop spent (§7)
 
-When a review says `fix` and the item's `fixLoops` is already at the run's `fixLoopLimit` — every loop spent, by review or by verify, since they share the
+When a review says `fix` and the item's `fixLoops` is at or past the run's `fixLoopLimit` — every loop spent, by review or by verify, since they share the
 ceiling — stop looping and hand it to a human:
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" attention <id> --kind fix-exhausted --detail "<limit> fix loops, still: <verdict summary, your words> — report at <dir>/reviews/<id>-<k>.md"
+node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" attention <id> --kind fix-exhausted --detail "<n> fix loops (limit <limit>), still: <verdict summary, your words> — report at <dir>/reviews/<id>-<k>.md"
 ```
 
-`<limit>` is that `fixLoopLimit`, the number itself. `<verdict summary, your words>` is one line of your own on what the reviewer still objects to — never a
-quote from the report. The report path sitting beside it in the same string is the verbatim copy, which is precisely why the entry points at the report rather
-than carrying it (§4's rule, second half). `<k>` is the report this verdict came from — §7's count of this item's reviews — never the limit: a verify-red loop
-re-reviews too, so the exhausting verdict can come from a later review than the limit's number, and one before it may be an `approve`.
+`<n>` is the item's own `fixLoops` and `<limit>` that `fixLoopLimit`, both the numbers themselves, off the run file. Never write the limit in place of the
+count: a fix session with a blocking refusal comes here on whatever loop it was, often the first, and an item a person told to keep fixing is past the limit.
+`<verdict summary, your words>` is one line of your own on what the reviewer still objects to — never a quote from the report. The report path sitting beside it
+in the same string is the verbatim copy, which is precisely why the entry points at the report rather than carrying it (§4's rule, second half). `<k>` is the
+report this verdict came from — §7's count of this item's reviews — never the limit: a verify-red loop re-reviews too, so the exhausting verdict can come from a
+later review than the limit's number, and one before it may be an `approve`.
 
 Then, **with a channel**, ask: merge anyway, keep fixing, skip, or stop the run — their call, on their repo. **With no channel**, `stage <id> parked` and
 continue to the next item, keeping the branch and worktree for them to look at. Never merge unreviewed-through changes silently just because the loop ran out:
@@ -90,13 +92,13 @@ Exit `0` (merge) and the two "has not finished" cases stay in `SKILL.md` §8; th
   not an opinion.
 
   ```bash
-  node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" attention <id> --kind fix-exhausted --detail "<limit> fix loops, verification still red: <the failing command names> — rows in status --json"
+  node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" attention <id> --kind fix-exhausted --detail "<n> fix loops (limit <limit>), verification still red: <the failing command names> — rows in status --json"
   node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" stage <id> parked
   ```
 
-  `<limit>` is the run's `fixLoopLimit`, the number itself, as above. `<the failing command names>` is the names alone — `pnpm test`, `pnpm run typecheck` — and
-  never their output. The rows in `status --json` carry the output and the exit codes, and the detail says so rather than repeating it: captured output is
-  exactly the text §4's rule keeps off a command line.
+  `<n>` and `<limit>` are the item's `fixLoops` and the run's `fixLoopLimit`, as above. `<the failing command names>` is the names alone — `pnpm test`,
+  `pnpm run typecheck` — and never their output. The rows in `status --json` carry the output and the exit codes, and the detail says so rather than repeating
+  it: captured output is exactly the text §4's rule keeps off a command line.
 
   With a channel you may still say so and ask whether to keep fixing, skip, or stop the run — three of the four options above. Never the fourth. Never merge red:
   nothing green-lights a merge except the commands passing.

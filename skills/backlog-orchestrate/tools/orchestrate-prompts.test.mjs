@@ -1162,7 +1162,7 @@ const RARE_PATH_REFERENCES = [
   // `scope` or `merge` exiting 1 — without that last trigger a headless driver handed an error line instead of a verdict has no rule to follow.
   [
     'check-failures.md',
-    [/`verify` exits non-zero/, /review says `fix` with `fixLoops` already at the run's `fixLoopLimit`/, /"verdict":"incomplete"/, /"files":0/, /`scope` or `merge` exits `1`/]
+    [/`verify` exits non-zero/, /review says `fix` with `fixLoops` at or past the run's `fixLoopLimit`/, /"verdict":"incomplete"/, /"files":0/, /`scope` or `merge` exits `1`/]
   ]
 ];
 
@@ -1207,8 +1207,11 @@ test('the body no longer carries the rare-path prose, and the four references ho
     ],
     ['merge-failures.md', 'merge --no-edit <base>', 'the worktree-side resolve'],
     ['merge-failures.md', 'runner fix — the remainder of this run follows the repo copy', 'the runner-fix switch'],
-    ['check-failures.md', '<limit> fix loops, still:', 'the exhausted review loop'],
-    ['check-failures.md', '<limit> fix loops, verification still red', 'the exhausted verify loop'],
+    // The item's own count first: a refused fix session lands here on its first loop, and an item a person sent back is past the limit, so the limit alone
+    // would report loops nobody ran.
+    ['check-failures.md', '--detail "<n> fix loops (limit <limit>), still:', 'the exhausted review loop'],
+    ['check-failures.md', '--detail "<n> fix loops (limit <limit>), verification still red', 'the exhausted verify loop'],
+    ['check-failures.md', "`fixLoops` is at or past the run's `fixLoopLimit`", 'an item a person sent back past the limit is stopped too'],
     ['check-failures.md', 'could not run this command', 'a verify row that never executed']
   ]) {
     assert.ok(read(file).includes(needle), `references/${file} lost ${rule} (${needle})`);
@@ -1219,6 +1222,7 @@ test('the body no longer carries the rare-path prose, and the four references ho
     ['git -C "<base tree>" merge --no-ff --no-edit backlog/<id>', 'the literal merge — the classifier judges the call it sees'],
     ['git revert -m 1', 'undoing a completed merge is a revert'],
     ['At most <limit> fix loops per item', 'the fix-loop ceiling, counted in the run file'],
+    ['from `status --json` whenever you have not seen that line', 'a driver resumed mid-item has not seen the limit either'],
     ['Never merge red', 'a red verification never merges'],
     ['Never restate an unanswered question in prose', 'a prose question ends the turn']
   ]) {
@@ -2038,6 +2042,8 @@ const NOTE_PLACEHOLDERS = new Map([
   // Not prose at all: the count of this item's reviews, which the driver reads off its own report names (SKILL.md §7) — an integer, so it cannot carry a
   // backtick or an apostrophe.
   ['<k>', "the item's review count, an integer"],
+  // The item's own `fixLoops`, a counter only `stage --fix-loop` writes: an integer too.
+  ['<n>', "the item's fix-loop count, an integer"],
   // The run file's own `fixLoopLimit`, a whole number `init` checked against 1 to 6 before it wrote it: an integer for the same reason as the row above.
   ['<limit>', "the run's fix-loop limit, an integer"]
 ]);

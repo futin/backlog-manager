@@ -945,13 +945,14 @@ report path. That stdout is the review's whole result in this session: never rea
   the re-review's `refused calls file` when it is not `null`.
 
 **At most <limit> fix loops per item, counted in the run file — not in your own head.** `<limit>` is the run file's `fixLoopLimit`: read it from the line
-`stage --fix-loop` echoes, or from `status --json` before the first loop; a run file without `fixLoopLimit` reads as `2`. Never take it from the trigger you
-remember, because a resumed driver never saw one. `fixLoops` is what `--fix-loop` maintains, and reading both numbers off the run file is what makes the ceiling
-survive the thing most likely to break it: a crash and a `--resume`, after which the session that was counting is gone and a fresh one takes over an item that
-has already burned some of its loops. A ceiling held in a session's memory silently resets there; one held in the run file does not. The run drawer renders the
-same two numbers, so an item says afterwards how many loops it took and how many it had.
+`stage --fix-loop` echoes, or from `status --json` whenever you have not seen that line, before the first loop or after a `--resume`;
+a run file without `fixLoopLimit` reads as `2`. Never take it from the trigger you remember, because a resumed driver never saw one. `fixLoops` is what
+`--fix-loop` maintains, and reading both numbers off the run file is what makes the ceiling survive the thing most likely to break it: a crash and a `--resume`,
+after which the session that was counting is gone and a fresh one takes over an item that has already burned some of its loops. A ceiling held in a session's
+memory silently resets there; one held in the run file does not. The run drawer renders the same two numbers, so an item says afterwards how many loops it took
+and how many it had.
 
-When a review says `fix` with `fixLoops` already at the run's `fixLoopLimit`, stop looping and read `references/check-failures.md` in full: the item is handed
+When a review says `fix` with `fixLoops` at or past the run's `fixLoopLimit`, stop looping and read `references/check-failures.md` in full: the item is handed
 to a human, never merged silently because the loop ran out — "merge anyway" is a decision a person makes, not a default — and that menu belongs to an unresolved
 review verdict and to nothing else.
 
