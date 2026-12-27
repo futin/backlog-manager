@@ -20,7 +20,7 @@ import { PersonMark } from '../ui/PersonMark';
 import { PriorityPill } from '../ui/PriorityPill';
 import { RepoMark } from '../ui/RepoMark';
 import { TreeMark } from '../ui/TreeMark';
-import { browserPlatform, fullPageTitle, wantsPage, wantsPageAux } from '../../lib/open-intent';
+import { pageClickProps } from '../../lib/open-intent';
 import { JiraMentionMarkFor } from './JiraMentionMarkFor';
 import { JiraRunMenu } from './JiraRunMenu';
 import { MrChip } from './MrChip';
@@ -147,11 +147,7 @@ export function JiraCard({
       // The overlay's copy sits under `aria-hidden` and `inert` for the length of a drag: it must not also be a tab stop.
       tabIndex={float ? -1 : 0}
       aria-describedby={drag?.describedBy}
-      title={onOpenPage === undefined ? undefined : fullPageTitle(browserPlatform())}
-      onClick={(e) => (onOpenPage !== undefined && wantsPage(e) ? onOpenPage(issue) : open())}
-      onAuxClick={(e) => {
-        if (onOpenPage !== undefined && wantsPageAux(e)) onOpenPage(issue);
-      }}
+      {...pageClickProps(open, onOpenPage && (() => onOpenPage(issue)))}
       onKeyDown={(e) => {
         drag?.listeners?.onKeyDown?.(e);
         // A card that cannot lift (`moving…`, or no drag wired) gets no sensor listener from dnd-kit, so Space would fall through to the browser and

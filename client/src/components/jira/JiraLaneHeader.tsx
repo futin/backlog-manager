@@ -1,6 +1,7 @@
 import { browseUrl, cardAgeStamp, crumbOf, crumbText } from '../../lib/jira';
 import { laneCountText } from '../../lib/jira-copy';
 import { type JiraLaneView } from '../../lib/jira-lanes';
+import { pageClickProps } from '../../lib/open-intent';
 import type { SessionCell } from '../../lib/jira-deck';
 import type { SessionLink } from '../../lib/jira-sessions';
 import type { OffBoardRead } from '../../hooks/useOffBoardParent';
@@ -41,11 +42,12 @@ export function LaneChevron({ label, open, locked, onToggle }: { label: string; 
  * kinds, one per `JiraLane['kind']`:
  *
  * **On the board.** The header issue's card laid out as a row — it was a full card before lanes and loses nothing by becoming a header, which is why the mock's
- * reduced header is not the rule (`00-mock-audit.md`). Type tile, key, title (a button that opens Detail, as the card's face does), `↳ <parent>` when the issue
- * has a kept parent (`FoldMark`, the parent's summary as its title — a lane above, or a parent off the board), the crumb by the card's rule (root or mine;
- * never the parent kind, which the chip already says), status, priority, assignee disc (name in its title), age, `↗`, then the right-hand cluster: spread
- * bar and count, the card's own marks (`IssueMarks` — repo, worktree, MR, `Run ▾`, never hidden), and under them the live state line and open control when
- * a session runs on THIS key, and the ended line. The parts are the card's own primitives and sub-components, so the two cannot drift.
+ * reduced header is not the rule (`00-mock-audit.md`). Type tile, key, title (a button that opens Detail, as the card's face does, and like it the ticket page
+ * on a Cmd-, Ctrl- or middle-click — `pageClickProps`, `lib/open-intent.ts`), `↳ <parent>` when the issue has a kept parent (`FoldMark`, the parent's summary
+ * as its title — a lane above, or a parent off the board), the crumb by the card's rule (root or mine; never the parent kind, which the chip already says),
+ * status, priority, assignee disc (name in its title), age, `↗`, then the right-hand cluster: spread bar and count, the card's own marks (`IssueMarks` — repo,
+ * worktree, MR, `Run ▾`, never hidden), and under them the live state line and open control when a session runs on THIS key, and the ended line. The parts are
+ * the card's own primitives and sub-components, so the two cannot drift.
  *
  * **Off the board.** Only what the child's stub knows: type tile and status pill when Jira sent them (each omitted otherwise — never guessed), key, summary,
  * the tag `not on this board` — the visible reason this header has no `Run ▾`, assignee or priority — spread and count, and `↗` composed from the site
@@ -79,6 +81,7 @@ export function JiraLaneHeader({
   site,
   read,
   onOpenIssue,
+  onOpenPage,
   onRun
 }: {
   view: JiraLaneView;
@@ -96,6 +99,8 @@ export function JiraLaneHeader({
   site: string;
   read: OffBoardRead;
   onOpenIssue: (issue: JiraIssue) => void;
+  /** A Cmd-, Ctrl- or middle-click on an ON-board header's title: the ticket page on its issue. Absent, every click opens the modal. */
+  onOpenPage?: (issue: JiraIssue) => void;
   onRun: (issue: JiraIssue, action: JiraAction) => void;
 }) {
   const { lane } = view;
@@ -164,7 +169,7 @@ export function JiraLaneHeader({
           <IssueTypeTile type={issue.type} />
           <span className="jira-card-key">{issue.key}</span>
           <JiraMentionMarkFor issueKey={issue.key} />
-          <button type="button" className="jira-lane-title" onClick={() => onOpenIssue(issue)}>
+          <button type="button" className="jira-lane-title" {...pageClickProps(() => onOpenIssue(issue), onOpenPage && (() => onOpenPage(issue)))}>
             {issue.summary}
           </button>
           {parent !== null && <FoldMark issueKey={parent.key} title={parent.summary} />}

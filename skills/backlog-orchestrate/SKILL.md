@@ -565,6 +565,9 @@ For `none` and `reattach`, create it:
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" worktree <id>
 ```
 
+**Make this call, and §9's `merge-check` and `cleanup`, with the Bash tool's `timeout: 600000`.** Each may wait 300 s on one `git worktree` command before it
+stops it, and the default cuts the call off at 120 s: no verdict, nothing parked, nobody told which tree stalled.
+
 It re-runs the probe itself and refuses (exit `1`, nothing changed) on any other verdict. Otherwise it creates `.worktrees/<id>` — on a new `backlog/<id>` cut
 from the run's base branch (§2, `main` unless the run was started with `--base`) for `none`, on the existing branch for `reattach` — and prints `{ worktree,
 branch, created }`: `worktree` is absolute, and `created` is `"new"` or `"reattached"`. The main working tree is never touched by this, and a dirty main tree
@@ -588,11 +591,13 @@ What it printed decides the next step:
 - **`created: "new"`** — carry on below.
 - **`created: "reattached"`** — record it with the `stage <id> dispatched --worktree … --branch …` line below, then go to **Inspect** (§5), _not_ to dispatch:
   the branch may already carry commits.
-- **`verdict: "park"`**, exit `0` — the item is not present in the worktree checked out from `<base>`. The tool has already recorded the attention entry and
-  staged the item `parked`, and kept the worktree and the branch exactly as every other park path in this file does: delete nothing, `prune` nothing, `-D`
+- **`verdict: "park"`**, exit `0` — either the item is not present in the worktree checked out from `<base>`, or `backlog.mjs show` hit its limit and nobody
+  knows whether it is. `detail` says which: never report the second as a missing item. The tool has already recorded the attention entry and staged the item
+  `parked`, and kept the worktree and the branch exactly as every other park path in this file does: delete nothing, `prune` nothing, `-D`
   nothing. Move on to the next item.
-- **exit `1`** — nothing was recorded. Either a leftover appeared since `leftover` ran (act on that verdict above), or `git worktree add` itself failed or
-  ran past its 300 s bound, and stderr says which — a timed-out one may leave a partial tree, which is kept like every park keeps its tree: park it,
+- **exit `1`** — nothing was recorded, and stderr says which: a leftover appeared since `leftover` ran (act on that verdict above); a git read of the probe
+  `did not finish within <limit>`, which says nothing about whether a branch or a tree exists; or `git worktree add` itself failed or ran past its 300 s bound —
+  a timed-out one may leave a partial tree, which is kept like every park keeps its tree. For the last two, park it:
   `attention <id> --kind parked --detail "worktree creation failed — <what happened, your words>"`, then `stage <id> parked`.
 
 Now write any pre-flight answer into the worktree's copy of the item file (see above), and record the worktree on the run:
@@ -1057,6 +1062,8 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" st
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" cleanup <id>
 ```
 
+(`cleanup` with `timeout: 600000`, §4.)
+
 **In a tracker project, one command comes first** — the branch is pushed before the worktree that holds it is removed:
 
 ```bash
@@ -1089,6 +1096,8 @@ into a branch nobody asked for.
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" merge-check <id>
 ```
+
+(`timeout: 600000`, §4.)
 
 It stages the item `merging`, finds the tree that has `<base>` checked out (creating `.worktrees/_base-<sanitised base>` when none does), tests both
 preconditions there, and prints `{ verdict, baseTree, created, paths?, detail? }` with exit `0` for every verdict. **`<base tree>` below is that `baseTree`.** A
@@ -1146,6 +1155,8 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" st
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" cleanup <id>
 ```
 
+(`cleanup` with `timeout: 600000`, §4.)
+
 **In a tracker project the push comes between the merge and the stage, and the order is not negotiable** — as its own Bash call, never chained onto the
 merge (above):
 
@@ -1164,8 +1175,8 @@ Tracker: `references/tracker.md` §9, _the push and its three outcomes_, has eac
 `cleanup <id>` runs after the stage (and, in a tracker project, after the push) in both modes. It removes the item's worktree with a plain `git worktree remove`
 — **never `--force`**: the one state `--force` would work in, a tree holding something never committed, is the one state it must never be used in — and on the
 merge path only it then deletes `backlog/<id>` with `branch -d` from the base tree and reads the merge commit there for the runner-fix pickup below. It prints
-`{ removed, branchDeleted, branchMergedIntoBase?, runnerFix }`. A non-zero exit is no result: `1` says the item is not `merged` or `branched`, or that no
-`merge-check` recorded a base tree, and nothing was changed.
+`{ removed, branchDeleted, branchMergedIntoBase?, branchError?, runnerFix }`. A non-zero exit is no result: `1` says the item is not `merged` or `branched`,
+or that no `merge-check` recorded a base tree, and nothing was changed.
 
 **The item stays `merged` whatever `removed` says.** The `stage` above landed and was true — the branch is in the base — so never re-stage it to `parked`:
 `removed` only says whether a human is paged.
@@ -1178,7 +1189,8 @@ merge path only it then deletes `backlog/<id>` with `branch -d` from the base tr
 
 `branch -d` runs in the base tree, never `$PWD`: a refusal says something only about the tree it ran in. When `branchDeleted` is `false` and `branchMergedIntoBase`
 is present, `false` means the merge you think happened did not — stop and understand that before the next item builds on a base you may have misread — and
-`true` means the merge is real and the refusal had another cause — `cleanup` asked `git branch --merged <base>` (`references/rationale.md`, §9). The general
+`true` means the merge is real and the refusal had another cause — `cleanup` asked `git branch --merged <base>` (`references/rationale.md`, §9). When it is
+absent beside a `branchError` ending `did not finish within <limit>`, git gave no answer: that is no evidence about the merge, so carry on. The general
 rule: every cleanup command that follows a merge belongs in the tree that merge happened in.
 
 Then the next item starts from the updated `<base>`, so later items build on earlier ones. On a `--base` run that is the whole point: item by item, a phased

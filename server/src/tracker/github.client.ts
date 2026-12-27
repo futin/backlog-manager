@@ -260,6 +260,17 @@ export class GithubClient {
     return this.list<{ name: string }[]>(`${API}/repos/${repo}/labels?per_page=100`, opts);
   }
 
+  /**
+   * Every branch under `execute/` (#995), as git refs. One request however many items the poller asks about, and a conditional one: the answer carries an
+   * ETag. `matching-refs` matches by PREFIX, so the trailing slash is load-bearing — without it `execute-foo` comes back too — and a deeper name
+   * (`execute/12/x`) still does; the caller reads the names it knows and ignores the rest.
+   */
+  async executeRefs(repo: string, opts: { token: string; etag?: string | null }): Promise<GithubResponse<GithubRef[]>> {
+    const bad = refuseRepo<GithubRef[]>(repo, this.rate);
+    if (bad !== null) return bad;
+    return this.list<GithubRef[]>(`${API}/repos/${repo}/git/matching-refs/heads/execute/`, opts);
+  }
+
   /** Phase 2's ONE write to GitHub. A 422 means the label already exists —
    *  another machine's poller won the race — which is a success for a
    *  bootstrap whose whole contract is idempotence, and the poller treats it
@@ -803,6 +814,11 @@ export interface GithubCombinedStatus {
   state: string;
   total_count: number;
   statuses: { context: string; state: string }[];
+}
+
+/** One git ref as `matching-refs` answers it (#995) — the full name, `refs/heads/…`, is all the poller reads. */
+export interface GithubRef {
+  ref: string;
 }
 
 /** The pull-request fields the review lift reads (#411): where it merged, and what the repo's default branch is — both on `base`, so one GET answers both. */

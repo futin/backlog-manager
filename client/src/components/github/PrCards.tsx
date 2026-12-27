@@ -3,6 +3,7 @@ import { Glyph } from '../ui/Glyphs';
 import { GlyphTile } from '../ui/GlyphTile';
 import { Pill } from '../ui/Pill';
 import { Sheet, SheetHead } from '../ui/Sheet';
+import { DepartedOutcomeLine } from './PrOutcomeLine';
 import { PrRow } from './PrRow';
 import { PrRepoNotes } from './PrRepoNotes';
 import { PrTrackHeader } from './PrTrack';
@@ -132,9 +133,7 @@ function RepoSheet(props: PrLayoutProps & { repo: PrRepoView; shown: readonly st
           </p>
         ))}
         {departed.map(({ key, outcome }) => (
-          <p key={key} className={outcome.kind === 'error' ? 'prs-outcome prs-outcome-error' : 'prs-outcome'}>
-            {`#${parsePrKey(key)?.number} ${outcome.text}`}
-          </p>
+          <DepartedOutcomeLine key={key} prKey={key} kind={outcome.kind} text={`#${parsePrKey(key)?.number} ${outcome.text}`} />
         ))}
       </div>
     </Sheet>

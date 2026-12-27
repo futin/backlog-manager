@@ -126,10 +126,12 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   API call, a refused connection is exit `5` with a sentence naming the backlog-manager checkout (it runs in a mapped repository, where `pnpm run dev` means
   something else), and its other codes are `2` (a 4xx), `3` (a 5xx) and `6` (no answer within 90 s, `backlog.mjs`'s deadline). `worktree` makes no request — git
   only, so it works with the stack down — and exits `0`, `1` or `4` (git refused, or a re-check stopped the Run; nothing changed, or
-  the sentence ends `left behind: …` with the command that clears it), never `2`, `3`, `5` or `6`. After a failed `worktree add` it reads the repo, not the exit
-  code (`settleFailedAdd`, #886): a clean tree on the branch is a success with a `post-checkout hook failed: …` note; no tree means the branch this call made
-  is deleted, only at the commit it was made from (`update-ref -d <ref> <commit>`); anything else is left and named; a branch it did not make is never
-  deleted. Why:
+  the sentence ends `left behind: …`, with the command that clears it where one is safe to offer; a killed fast-forward names only the `git status` to look
+  with), never `2`, `3`, `5` or `6`. After a failed `worktree add` it reads the repo, not the exit
+  code (`settleFailedAdd`, #886): a clean tree on the branch is a success with a `post-checkout hook failed: …` note — unless the add was killed at its 300 s
+  limit (#913), which is exit `4` and names the tree as left behind; no tree means the branch this call made is deleted, only at the commit it was made from
+  (`update-ref -d <ref> <commit>`); anything else is left and named; a branch it did not make is never
+  deleted. A timeout from the fast-forward on names the tree as left behind too, an `entered` one included, with no command that clears it. Why:
   [invariants.md](docs/subsystems/invariants.md#backlogmjs-in-a-tracker-project-needs-the-stack-up)
 - **`import` writes the marker first and deletes the files last, and the `bm:imported` footer is its idempotency key.** The thirteen write routes refuse a
   `files` project, so no request `backlog.mjs import github [owner/repo] [--no-forms]` makes could precede the marker; the deletion is the transaction's commit and runs
@@ -175,6 +177,20 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   `retro.mjs`'s is the long-form copy. `backlog.test.mjs`'s `CLI_SOURCES` is where the list of files lives — never a count in prose — and it is the only one of
   the cases that covers an entry point nobody has written yet. Why:
   [invariants.md](docs/subsystems/invariants.md#every-skill-cli-exits-through-processexitcode-never-processexit)
+- **No skill tool starts a program or sends a request without a limit, and a call that hit its limit is "no answer", never "no".** Each tool file that starts
+  programs has ONE runner, a function named `runBounded(command, args, { timeout, … })`, which throws when it is given no positive limit; every other line of
+  the file goes through it, and every `fetch` carries a `signal`. A copy per file, never an import: a skill's `tools/` imports nothing from another's, and
+  `drift-lib.mjs` has its own, byte-identical in its two homes. Limits: 60 s for a local git or `ps` read and for `backlog.mjs show`, 300 s for a `git worktree`
+  verb that writes or removes a checkout (`jira.mjs`'s fast-forward too), and each call that already had one keeps its own. On expiry the runner throws the
+  tool's own error, naming the command and the limit; a call site with a real failure branch passes `timeoutAsResult` (where its runner has it), reads
+  `timedOut` FIRST, and says so by name — it never falls into the branch that reads a non-zero exit as a missing branch, item, tree or process.
+  Prose that tells a session to run a 300 s verb asks for the Bash tool's `timeout: 600000`, or the 120 s default ends the call first; `abort`'s children, and
+  those of `pr-resolve.mjs lock take`'s cleanup, share 420 s, then get 10 s each (`abortLimit`, `cleanupLimit`). `abort` tears nothing down while an item's pid
+  is alive and `ps` gave no name, whatever stopped `ps`. In `jira.mjs` a git that ended with an exit code is finished, even when a hook's background child held
+  its pipe to the limit. `BM_SPAWN_TIMEOUT_MS`, `BM_WORKTREE_TIMEOUT_MS`, `BM_ABORT_BUDGET_MS` and `BM_CLEANUP_BUDGET_MS` shorten these for the suites alone.
+  `test/guards/skill-spawn-bound.test.ts` parses every tool, fails on a tool the skills name or import that it did not read, and
+  fails on a bare call; its one exception is `runVerifyCommand`'s in `orchestrate.mjs`, which carries its own `timeout` and a SIGKILL. Why:
+  [invariants.md](docs/subsystems/invariants.md#a-skill-tool-never-waits-without-a-limit-and-a-timeout-is-never-an-answer)
 - **A skill or agent `description:` carries routing only, as a `>-` block scalar with no `Trigger:` trailer; only `backlog-tick` and `backlog-retro` are
   typed-only.** Guarantees go in the SKILL.md body; `test/guards/skill-descriptions.test.ts` pins the shape and a byte ratchet. Why:
   [skills.md](docs/subsystems/skills.md#descriptions-carry-routing-only)

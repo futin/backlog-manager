@@ -286,6 +286,24 @@ describe('an item whose PR is in review', () => {
     expect(spawned.some((u) => u.endsWith('/api/spawn'))).toBe(false);
   });
 
+  /* #995: origin read, and an execute claim naming its machine. `plan` and `dispatch` both map through `GithubSource.find`. */
+  it('says in both answers that the branch is not on origin and which machine executed it', async () => {
+    const reason = 'in review, but no open PR references this item — execute/31 is not on origin, last executed on linux';
+    const now = new Date().toISOString();
+    gh.executeRefs = [];
+    gh.claim(record({ phase: 'execute', host: 'linux', released: { at: now, reason: 'stopped', by: 'A' } }));
+    await app.get(TrackerPollerService).tick();
+
+    const plan = await request(app.getHttpServer()).post('/api/agents/plan').send({ itemPath: `gh:${FAKE_REPO}#31` }).expect(201);
+    expect(plan.body.blocked).toBe(reason);
+    const res = await request(app.getHttpServer())
+      .post('/api/agents/dispatch')
+      .send({ itemPath: `gh:${FAKE_REPO}#31`, action: 'execute', prompt: 'x', permissionMode: 'acceptEdits' })
+      .expect(409);
+    expect(res.body).toEqual({ error: reason });
+    expect(spawned.some((u) => u.endsWith('/api/spawn'))).toBe(false);
+  });
+
   it('names the open PR once one that says Fixes #31 is listed', async () => {
     gh.issue({
       number: 370,

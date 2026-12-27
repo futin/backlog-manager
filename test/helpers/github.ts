@@ -264,6 +264,12 @@ export class FakeGithub {
    */
   readonly extraRepos = new Set<string>();
 
+  /**
+   * The numbers whose `execute/<n>` branch is on origin, for the poller's `matching-refs` read (#995). `null` — the default — answers that path 404 as an
+   * unknown one, which the poller reads as "origin not read", so a suite that is not about it sees the sentence without a branch.
+   */
+  executeRefs: number[] | null = null;
+
   /** Rows per page. GitHub's own maximum is 100; a case that wants to prove a
    *  caller follows `Link` lowers this to 1. */
   pageSize = 100;
@@ -780,6 +786,11 @@ export class FakeGithub {
     const extra = this.extraRepoRoute(method, path);
     if (extra !== null) return extra;
     if (path === `/repos/${FAKE_REPO}/labels`) return { status: 200, payload: TRACKER_LABELS.map((l) => ({ name: l.name })) };
+
+    if (path === `/repos/${FAKE_REPO}/git/matching-refs/heads/execute/` && this.executeRefs !== null) {
+      const rows = this.executeRefs.map((n) => ({ ref: `refs/heads/execute/${n}`, object: { sha: this.sha(`execute/${n}`), type: 'commit' } }));
+      return { status: 200, payload: rows };
+    }
 
     // The repository-wide comment read the poller makes.
     if (path === `/repos/${FAKE_REPO}/issues/comments`) return this.page([...this.comments.values()].filter((c) => !this.hideFromRepoStream.has(c.id)), url);

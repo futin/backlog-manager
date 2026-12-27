@@ -20,17 +20,16 @@ import {
   boardFilterOptions,
   statusChips,
   effectiveBoardFilters,
-  matchesBoardFilters,
   type JiraAssigneeFilter,
   type JiraBoardFilters,
   type JiraPanelFilters
 } from '../../lib/jira-filters';
 import { fetchJiraBoardStatuses, fetchJiraWorktrees } from '../../lib/jira-api';
 import { jiraUnreadLine } from '../../lib/jira-config';
-import { viewParents, laneViews, type JiraChildrenIndex } from '../../lib/jira-lanes';
+import { viewParents, type JiraChildrenIndex } from '../../lib/jira-lanes';
 import { ticketWorktrees } from '../../lib/jira-branch-choice';
-import { DELIVERY_FILTER_LABELS, effectiveDeliveryFilter, matchesDelivery, ticketDelivery, type DeliveryFilter } from '../../lib/delivery';
-import { boardAgents, endedByKey, sessionCells } from '../../lib/jira-deck';
+import { DELIVERY_FILTER_LABELS, effectiveDeliveryFilter, type DeliveryFilter } from '../../lib/delivery';
+import { endedByKey, filteredBoard, sessionCells } from '../../lib/jira-deck';
 import { offBoardLaneIssues } from '../../lib/jira-list';
 import type { JiraPage } from '../../lib/jira-page';
 import type { JiraAction, JiraIssue, JiraIssueStatus, JiraLiveSession, JiraWorktree, JiraWorktreesPayload } from '../../../../shared/types';
@@ -201,28 +200,21 @@ export function JiraBoardView({
   const [view] = useJiraView();
   // Memoised on the lanes, the filters, the sessions answer and the minute's `now` — `now` only since the `Review open` filter, whose match
   // depends on the clock (a stuck review stops reading `reviewing`); the lane model is not rebuilt by it, and the filter pass over up to 500 issues is a map
-  // lookup each. ONE predicate answers for every surface (parent-lanes spec §6.2): the panel's filters and the search AND, while a delivery filter is picked
-  // and GitLab's index is loaded, the issue's OWN delivery. Filters match per issue — no fold, so no F1 ring: a lane is drawn when its subtree holds a match
-  // or its own header matches (`laneViews`), and the deck keeps a live session whose own ticket matches.
-  //
-  // An off-board lane's head counts for the deck too (DESIGN.md §8.9.1): Timify names a sub-task's branch after its parent, so that session's key
-  // is one the board draws only as a lane head. Its issue is a stub built from the lane (`offBoardLaneIssues`), which `matches` cannot judge the way it
-  // judges a loaded issue — so the deck keeps such a card exactly while its lane is drawn, and `drawnOff` (the same set the header's read checks) is that
-  // answer, computed once here so the deck and the read can never disagree on which off-board lanes the filter left.
+  // lookup each. What the filters keep, and why an off-board lane's head counts, is `filteredBoard`'s (`lib/jira-deck.ts`).
   const { views, deck, matching, cells, ended, drawnOff } = useMemo(() => {
-    const byDelivery = applied.delivery === 'all' || deliveryIndex === null ? null : (i: JiraIssue) => matchesDelivery(applied.delivery, ticketDelivery(i, deliveryIndex), now);
-    const matches = (i: JiraIssue): boolean => matchesBoardFilters(i, applied, me) && (byDelivery === null || byDelivery(i));
-    const offBoard = offBoardLaneIssues(lanes, site);
-    const offKeys = new Set(offBoard.map((i) => i.key));
-    const agents = boardAgents(list.issues, lanes.parentOf, sessions.data, live, offBoard);
-    const drawn = laneViews(lanes, matches);
-    // An off-board lane is always a root (`laneBoard`: nothing on the board says what is above it), so the root views are every one there is.
-    const off = new Set(drawn.filter((v) => v.lane.kind === 'off').map((v) => v.lane.key));
+    const { agents, ...drawn } = filteredBoard({
+      issues: list.issues,
+      lanes,
+      offBoard: offBoardLaneIssues(lanes, site),
+      sessions: sessions.data,
+      live,
+      filters: applied,
+      me,
+      deliveryIndex,
+      now
+    });
     return {
-      views: drawn,
-      drawnOff: off,
-      deck: agents.filter((e) => (offKeys.has(e.issue.key) ? off.has(e.issue.key) : matches(e.issue))),
-      matching: list.issues.filter(matches),
+      ...drawn,
       // A card's session reading is keyed by its OWN key, read off the UNFILTERED agents, so a card a filter keeps says its session even when the deck's
       // copy of that session is filtered out — the deck filters by the session's ticket, the card IS that ticket, so the two never disagree in practice.
       cells: sessionCells(agents, sessions.data?.links ?? []),

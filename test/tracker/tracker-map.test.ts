@@ -224,6 +224,37 @@ describe('issue → BacklogItem', () => {
     expect('inReviewNoPr' in (defaulted ?? {})).toBe(false);
   });
 
+  /* #995: where the guarded work was last seen, present exactly when `inReviewNoPr` is. */
+  describe('reviewWork', () => {
+    const labelled = { labels: [{ name: 'type:task' }, { name: 'in-review' }] };
+    const mapped = (claims: ParsedClaim[], over: { lifted?: boolean; prOpen?: boolean; onOrigin?: boolean | null; issue?: Partial<GithubIssue> } = {}) =>
+      mapIssue(issue(over.issue ?? labelled), REPO, project, claims, NO_WRITERS, over.lifted ?? false, over.prOpen ?? false, null, over.onOrigin)?.item;
+
+    it('names the execute claim’s host and the origin answer', () => {
+      const claims = [claim({ phase: 'execute', host: 'aj_macbook' }, 10), claim({ phase: 'groom', host: 'linux' }, 20)];
+      expect(mapped(claims, { onOrigin: false })?.reviewWork).toEqual({ host: 'aj_macbook', onOrigin: false });
+      expect(mapped(claims, { onOrigin: true })?.reviewWork).toEqual({ host: 'aj_macbook', onOrigin: true });
+    });
+
+    it.each([
+      ['no claim', []],
+      ['a claim with no host', [claim({ phase: 'execute' })]],
+      ['a claim with a blank host', [claim({ phase: 'execute', host: '  ' })]]
+    ])('has a null host for %s, and a null onOrigin when nobody read origin', (_name, claims) => {
+      expect(mapped(claims)?.reviewWork).toEqual({ host: null, onOrigin: null });
+    });
+
+    it.each([
+      ['a PR is open', { prOpen: true }],
+      ['the review is lifted', { lifted: true }],
+      ['the label is absent', { issue: { labels: [{ name: 'type:task' }] } }]
+    ])('is absent when %s', (_name, over) => {
+      const item = mapped([claim({ phase: 'execute', host: 'aj_macbook' })], { ...over, onOrigin: false });
+      expect(item).toBeDefined();
+      expect('reviewWork' in (item ?? {})).toBe(false);
+    });
+  });
+
   /* plan-review (backlog-tick): the same `true | absent` shape as `inReview`, consumed for the same reason. The first case carries BOTH labels so a swapped
      mapping fails; unlike `inReview` it has a second writer (the files scan), which is why the flag's doc comment says so. */
   it('reads plan-review as planReview: true beside inReview: true, so a swapped mapping fails', () => {
@@ -579,7 +610,7 @@ describe('hold', () => {
   );
   const attention = [{ commentId: 101, kind: 'parked' as const, runId: RUN, detail: 'the worktree is dirty' }];
   const map = (over: Partial<GithubIssue> = {}, claims = [parked]) =>
-    mapIssue(issue(over), REPO, project, claims, NO_WRITERS, false, true, null, attention)?.item as BacklogItem;
+    mapIssue(issue(over), REPO, project, claims, NO_WRITERS, false, true, null, null, attention)?.item as BacklogItem;
   const hold = { kind: 'parked', at: '2026-12-20T09:05:00Z', commentId: 100, run: RUN, host: 'me@box', reason: 'the worktree is dirty' };
 
   it('puts the hold on an open issue, takes it off a closed one, and puts it back when the issue is reopened', () => {

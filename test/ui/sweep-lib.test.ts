@@ -1,4 +1,4 @@
-import { postSweep } from '../../client/src/lib/sweep';
+import { postSweep, refusalUntil } from '../../client/src/lib/sweep';
 
 // #778: the four sweep routes answer their 409 and 429 as `SweepRefusal` — `{ error }`, like every other refusal — so `postSweep` reads the sentence through
 // `errorOf` alone. These pin the reader: a body still carrying the old `{ message }` would fall to the status fallback.
@@ -35,5 +35,31 @@ describe('postSweep', () => {
   it.each(['github', 'jira', 'gitlab'] as const)('folds a rejected %s fetch into the status-0 `API unreachable` outcome', async (service) => {
     global.fetch = jest.fn().mockRejectedValue(new TypeError('Failed to fetch')) as unknown as typeof fetch;
     await expect(postSweep(service)).resolves.toEqual({ ok: false, status: 0, message: 'API unreachable', retryAt: null });
+  });
+});
+
+// #936: a refusal line leaves by itself only when every wait it names is over, so the rule is about the whole line and not about one service.
+describe('refusalUntil', () => {
+  const refusal = (status: number, retryAt: string | null) => ({ ok: false as const, status, message: 'x', retryAt });
+  const EARLY = '2026-09-18T12:05:00Z';
+  const LATE = '2026-09-18T12:20:00Z';
+
+  it('is the one 429’s time, and the latest of several', () => {
+    expect(refusalUntil([refusal(429, EARLY)])).toBe(EARLY);
+    expect(refusalUntil([refusal(429, LATE), refusal(429, EARLY)])).toBe(LATE);
+    expect(refusalUntil([refusal(429, EARLY), refusal(429, LATE)])).toBe(LATE);
+  });
+
+  it('is null beside any refusal no clock ends, whatever the order', () => {
+    expect(refusalUntil([refusal(429, EARLY), refusal(502, null)])).toBeNull();
+    expect(refusalUntil([refusal(502, null), refusal(429, EARLY)])).toBeNull();
+    expect(refusalUntil([refusal(429, EARLY), refusal(0, null)])).toBeNull();
+    expect(refusalUntil([refusal(503, EARLY)])).toBeNull();
+  });
+
+  it('is null for a 429 with no readable time, and for no refusal at all', () => {
+    expect(refusalUntil([refusal(429, null)])).toBeNull();
+    expect(refusalUntil([refusal(429, 'soon')])).toBeNull();
+    expect(refusalUntil([])).toBeNull();
   });
 });

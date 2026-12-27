@@ -668,16 +668,6 @@ button.rail-count { cursor: pointer }
 /* The card's head: the type glyph and the key left, the crumb pushed right and ellipsised — the crumb is the one value on the row that can be long
    (`↳ PAY-120 Refund flows`), and the key is the card's handle, so the crumb is what gives. */
 .jira-card-head { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--ink3) }
-/* The priority pill, pushed right on the head: 18 px, 11/500. Jira's five names fold to three tones; a custom name is the low look with no glyph. */
-.jira-card-prio {
-  display: inline-flex; align-items: center; gap: 3px; flex: none; margin-left: auto; height: 18px; padding: 0 8px; border-radius: 999px;
-  font-size: 11px; font-weight: 500; white-space: nowrap;
-}
-.jira-card-prio[data-tone="high"] { background: color-mix(in srgb, var(--red) 12%, var(--strip)); color: var(--red) }
-.jira-card-prio[data-tone="med"] { background: color-mix(in srgb, var(--amber-solid) 14%, var(--strip)); color: var(--amber-ink) }
-.jira-card-prio[data-tone="low"], .jira-card-prio[data-tone="other"] { background: var(--strip-hi); color: var(--ink3) }
-/* In Detail's facts the pill is a value in `dd`, which sits at the start of its column like every other value; the head's push-right is the card's alone. */
-.jira-detail-facts .jira-card-prio { margin-left: 0 }
 /* The lane card's priority slot: a page-owned span around `PriorityPill` (a ui-* family a page rule may not name), pushed to the head's right end. It is
    drawn only with a pill, so a card with no priority keeps its key and crumb at the left, where the deck's head keeps them too. */
 .jira-card-prio-slot { margin-left: auto; flex: none; display: inline-flex }
@@ -2140,8 +2130,6 @@ button.rail-count { cursor: pointer }
 .jira-issues-dlv-more { flex: none; font-size: 12px; color: var(--ink3) }
 /* A cell's text beside a mark ellipsises on its own, so the mark keeps its size (the flex row is `min-width: 0`). */
 .jira-issues-cut { min-width: 0; overflow: hidden; text-overflow: ellipsis }
-/* The card's pill sits right on the card head (`margin-left: auto`); in a cell it sits at the start. */
-.jira-issues-prio { margin-left: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis }
 /* `Run ▾` is there for the keyboard and invisible to the eye until the row is pointed at or focused into: `opacity`, never `display` or `visibility`,
    so it stays in the tab order and `:focus-within` can reveal it. The cell does not clip, or the open menu's panel would be cut at the cell edge. */
 .jira-issues-row td.jira-issues-act { overflow: visible; text-align: right } /* td, to beat `.jira-issues-row td`'s overflow: hidden */
@@ -2608,7 +2596,7 @@ button.rail-count { cursor: pointer }
   padding: 8px 10px; display: flex; flex-direction: column; gap: 4px;
 }
 .run-drawer-item-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap }
-/* An item the run let go of without working it (`isNotRun`, lib/run-detail.ts): the same row, receded, so the live and finished rows above it lead. */
+/* An item the run let go of without working it (`isNotRun`, shared/agent.ts): the same row, receded, so the live and finished rows above it lead. */
 .run-drawer-item-not-run { opacity: .6 }
 .run-drawer-item-id { flex: none; font-size: 12px; color: var(--ink3) }
 .run-drawer-item-title { flex: 1; min-width: 140px; font-size: 12px; color: var(--ink) }
@@ -5207,8 +5195,8 @@ tr.ui-stripe > :first-child { box-shadow: inset 3px 0 0 var(--stripe, transparen
 
 /* The Jira issue's marks (§8.9.1, parent-lanes spec §3.2, §3.4) — one look each wherever the Jira section draws an issue: the lane card and header, Detail,
    the List, Mentions and the children tree all draw `IssueTypeTile` and `PersonMark` / `InitialsDisc` since #658, which deleted the page-local
-   `.jira-card-type` and `.jira-card-av` copies. `.jira-card-prio` and `.jira-status-dot` remain page-local with the same values as `.ui-prio` / `IssueStatus`
-   until those adopt the primitives too; the tints below repeat theirs exactly, so the daylight suite measures the same pairs. */
+   `.jira-card-type` and `.jira-card-av` copies. `.jira-card-prio` followed them in #936. `.jira-status-dot` remains page-local with the same values as
+   `IssueStatus` until it adopts the primitive too. */
 /* IssueTypeTile — an 18 px radius-5 tile round the type glyph. Bug and story are tinted marks; every other type is the neutral tile. */
 .ui-issue-type { display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; border-radius: 5px; background: var(--strip-hi); color: var(--ink2) }
 .ui-issue-type > svg { stroke: currentColor }
@@ -5216,9 +5204,11 @@ tr.ui-stripe > :first-child { box-shadow: inset 3px 0 0 var(--stripe, transparen
 .ui-issue-type[data-tone="story"] { background: color-mix(in srgb, var(--green-solid) 14%, var(--strip)); color: var(--green) }
 /* ProjectTile — the project key's first letter in the neutral tile (§8.9.1, §8.9.2): no glyph, so the size and weight are the letter's own. */
 .ui-issue-type[data-kind="project"] { font-size: 11px; font-weight: 600; line-height: 1 }
-/* PriorityPill — 18 px, 11/500. Jira's five names fold to three tones; a custom name is the low look with no glyph. Where it sits is the composer's. */
+/* PriorityPill — 18 px, 11/500. Jira's five names fold to three tones; a custom name is the low look with no glyph. Where it sits is the composer's:
+   it carries no margin. `max-width` and `overflow` keep it inside the List's fixed-width Priority column, where a site's own priority name can be any length:
+   the name is cut inside the pill, never the pill at the cell's edge. */
 .ui-prio {
-  display: inline-flex; align-items: center; gap: 3px; flex: none; height: 18px; padding: 0 8px; border-radius: 999px;
+  display: inline-flex; align-items: center; gap: 3px; flex: none; max-width: 100%; min-width: 0; overflow: hidden; height: 18px; padding: 0 8px; border-radius: 999px;
   font-size: 11px; font-weight: 500; white-space: nowrap; background: var(--strip-hi); color: var(--ink3);
 }
 .ui-prio[data-tone="high"] { background: color-mix(in srgb, var(--red) 12%, var(--strip)); color: var(--red) }

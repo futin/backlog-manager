@@ -1,6 +1,6 @@
 import { deriveGroomed } from '../items/parse.util';
 import type { AttentionEntry } from './attention';
-import { heldClaim, newestClaim, type ParsedClaim } from './claim';
+import { heldClaim, newestClaim, newestExecuteClaim, type ParsedClaim } from './claim';
 import { deriveHold } from './hold';
 import { bodyHash } from './poller.service';
 import { IN_REVIEW_LABEL, PLAN_REVIEW_LABEL, POINTS_LABELS, QUEUED_LABEL, pointsLabel, pointsOnIssue } from './labels';
@@ -185,6 +185,12 @@ function isUnvetted(section: Section, issue: GithubIssue, claims: readonly Parse
   return pinned === null || pinned.record.pin !== bodyHash(issue.body);
 }
 
+/** The machine that last executed the item, or `null` when no execute claim names one. A blank name is no name: it would end the sentence in "on ". */
+function executeHost(claims: readonly ParsedClaim[]): string | null {
+  const host = newestExecuteClaim(claims)?.record.host?.trim();
+  return host === undefined || host === '' ? null : host;
+}
+
 /**
  * `reviewLifted` is the poller's answer for this issue (#411, `TrackerPollerService.reviewLifted`): the work the `in-review` label guards has merged into
  * the default branch and no referencing PR is open. It overrides the label rather than removing it — this function writes nothing — and defaults to `false`
@@ -192,6 +198,9 @@ function isUnvetted(section: Section, issue: GithubIssue, claims: readonly Parse
  *
  * `reviewPullOpen` is the poller's other answer (`TrackerPollerService.reviewPullOpen`): whether a PR referencing this issue is open. With the label held and
  * no PR open, the item carries `inReviewNoPr`. It defaults to `true` — "a PR is open" — so a caller with no poller keeps today's sentence and draws no Lift.
+ *
+ * `executeOnOrigin` is the poller's third (`TrackerPollerService.executeOnOrigin`, #995): whether the item's `execute/<n>` branch is on origin, `null` for not
+ * read — the default, so a caller with no poller never says a branch is missing.
  *
  * `attention` is this issue's attention comments (`attentionByIssue`), read only for the reason on a `hold`. Without them the item is held all the same.
  */
@@ -204,6 +213,7 @@ export function mapIssue(
   reviewLifted = false,
   reviewPullOpen = true,
   tickOutcome: TickOutcomeRecord | null = null,
+  executeOnOrigin: boolean | null = null,
   attention: readonly AttentionEntry[] = []
 ): MappedIssue | null {
   if (issue.pull_request !== undefined && issue.pull_request !== null) return null;
@@ -341,6 +351,8 @@ export function mapIssue(
     ...(inReview ? { inReview: true as const } : {}),
     // Only ever beside `inReview`: the label held while no referencing PR is open. Absent, never `false`, by the same rule.
     ...(inReviewNoPr ? { inReviewNoPr: true as const } : {}),
+    // Exactly when the flag above is (#995): it is that flag's sentence, and the Lift review it draws, that say where the work is.
+    ...(inReviewNoPr ? { reviewWork: { host: executeHost(claims), onOrigin: executeOnOrigin } } : {}),
     // The same spread (backlog-tick). `planReview` has a second writer, `scan.util.ts`, for a files item's `plan-review: true` line, so the absence is
     // arranged in both places and `'planReview' in item` means the same on either source.
     ...(planReview ? { planReview: true as const } : {}),

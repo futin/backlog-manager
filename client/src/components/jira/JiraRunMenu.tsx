@@ -5,7 +5,7 @@ import { useJiraContext } from '../../hooks/JiraContext';
 import { useJiraSessionsContext } from '../../hooks/JiraSessionsContext';
 import { useParentRead } from '../../hooks/useParentRead';
 import { useNow } from '../../hooks/useNow';
-import { runBlockTitle, runChipState, skillCommand, runStatus, type RunStatus } from '../../lib/jira-actions';
+import { runBlockTitle, runChipState, runHoldSince, skillCommand, runStatus, type RunStatus } from '../../lib/jira-actions';
 import { jiraUnreadLine } from '../../lib/jira-config';
 import { pollAge } from '../../lib/tracker';
 import { JIRA_BUILTIN_LABELS } from '../../../../shared/types';
@@ -35,8 +35,8 @@ import { Popover } from '../ui/Popover';
  *   known, so the title does not send anybody to Setup to map it again. Dashed because the ink skin has no `:disabled` look: a disabled ink Run draws like one
  *   that works, and the title that says otherwise never shows on a phone.
  * - `live` — the button disabled, titled by `runBlockTitle` (`a Run on <KEY> is still working`, `… waiting on you`, `… not quiet yet`, `… not seen by the
- *   dashboard`, `… starting` — the server's 409 ends in the same words), the label reading `Running · <age>` behind a steady green dot. The age is the
- *   status entry's `startedAt` when there is one, else the newest open `run` link's — the same two sources `runChipState` reads. The strip beside it carries
+ *   dashboard`, `… starting` — the server's 409 ends in the same words), the label reading `Running · <age>` behind a steady green dot. The age is
+ *   `runHoldSince`'s: the start of the very session the title speaks of, never the newest one on the key (#936). The strip beside it carries
  *   the session and Detail's Stop. A quiet Run on the key the dashboard still sees no longer makes it `live` (spec 2026-11-17-jira-quiet-run-gate-design.md):
  *   the chip reads `Run` and the next Run starts beside it.
  * - `ready` — the menu: `Built in` (the two built-ins), then `Skills on this machine · N` (omitted at zero), then a footer saying every choice opens the launch
@@ -123,16 +123,8 @@ export function JiraRunMenu({
     button.current?.focus();
   };
 
-  // The newest open `run` link is the fallback source of the age, the same predicate `runChipState` gates on.
-  const liveSince =
-    status.live[issue.key]?.startedAt ??
-    sessions?.links
-      .filter((l) => l.key === issue.key && l.how === 'run' && l.endedAt === null)
-      .map((l) => l.startedAt)
-      .sort()
-      .pop() ??
-    null;
-  const age = state === 'live' ? pollAge(liveSince, now) : null;
+  // Of the session the title names, never one picked here (`runHoldSince`).
+  const age = state === 'live' ? pollAge(runHoldSince(issue, status, sessions), now) : null;
 
   return (
     <div

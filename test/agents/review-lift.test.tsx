@@ -51,6 +51,13 @@ const NOT_FOUND =
   'No execute/214 branch or worktree here. Work left uncommitted in a checkout, or on another machine, does not show up — lift only once you know it is gone or pushed.';
 const UNKNOWN = 'Could not check this machine for execute/214. Lift only once you know the work is gone or pushed.';
 
+/** #995: the same item with what the server knows about its work. */
+const LINUX: BacklogItem = { ...TRACKER, reviewWork: { host: 'Linux', onOrigin: false } };
+const WHERE = 'in review, but no open PR references this item — execute/214 is not on origin, last executed on Linux';
+const NOT_FOUND_LINUX =
+  'No execute/214 branch or worktree here. It was last executed on Linux. Work left uncommitted in a checkout, or on another machine, does not show up — lift only once you know it is gone or pushed.';
+const UNKNOWN_LINUX = 'Could not check this machine for execute/214. It was last executed on Linux. Lift only once you know the work is gone or pushed.';
+
 type Answer = { status: number; body: unknown } | 'hang';
 let held: Answer;
 let post: { status: number; body: unknown };
@@ -91,11 +98,22 @@ describe('ReviewLift, when it draws', () => {
   ])('draws nothing when %s', (_name, item) => {
     render(<ReviewLift item={item as BacklogItem} onLifted={() => {}} />);
     expect(screen.queryByTestId('review-lift')).toBeNull();
+    expect(screen.queryByTestId('review-where')).toBeNull();
   });
 
   it('draws nothing on a render site with nothing to re-read', () => {
     render(<ReviewLift item={TRACKER} />);
     expect(screen.queryByTestId('review-lift')).toBeNull();
+    expect(screen.queryByTestId('review-where')).toBeNull();
+  });
+
+  // The card and the dispatch chip carry the reason in a tooltip, which a phone never shows.
+  it('says where the work is as visible text above the chip', () => {
+    render(<ReviewLift item={LINUX} onLifted={() => {}} />);
+    const where = screen.getByTestId('review-where');
+    expect(where.textContent).toBe(WHERE);
+    expect(where).toHaveClass('item-claim-note');
+    expect(where.compareDocumentPosition(screen.getByTestId('review-lift')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('draws the chip with its text and title', () => {
@@ -145,6 +163,25 @@ describe('ReviewLift, the confirm asks this machine first', () => {
     await waitFor(() => expect(screen.getByTestId('review-lift-confirm').textContent).toContain(UNKNOWN));
   });
 
+  it.each([
+    ['nothing was found', { status: 200, body: { branch: false, tree: false } }, NOT_FOUND_LINUX],
+    ['it could not check', { status: 500, body: { error: 'boom' } }, UNKNOWN_LINUX],
+    ['the work is here, where the machine adds nothing', { status: 200, body: { branch: true, tree: false } }, HELD]
+  ])('names the machine that executed it when %s', async (_name, answer, sentence) => {
+    held = answer;
+    render(<ReviewLift item={LINUX} onLifted={() => {}} />);
+    await openConfirm();
+    await waitFor(() => expect(screen.getByTestId('review-lift-confirm').textContent).toContain(sentence));
+  });
+
+  it('does not name the machine while the read is out', async () => {
+    held = 'hang';
+    render(<ReviewLift item={LINUX} onLifted={() => {}} />);
+    await openConfirm();
+    expect(screen.getByTestId('review-lift-confirm').textContent).toContain(PENDING);
+    expect(screen.getByTestId('review-lift-confirm').textContent).not.toContain('Linux');
+  });
+
   it('reads once per opening, with both parameters encoded', async () => {
     const { rerender } = render(<ReviewLift item={TRACKER} onLifted={() => {}} />);
     await openConfirm();
@@ -166,6 +203,7 @@ describe('ReviewLift, the write', () => {
     await userEvent.click(screen.getByTestId('review-lift-confirm-accept'));
     await waitFor(() => expect(screen.getByTestId('review-lifted').textContent).toBe('review lifted'));
     expect(screen.getByTestId('review-lifted')).toHaveClass('item-claim-note');
+    expect(screen.queryByTestId('review-where')).toBeNull();
     expect(posts).toEqual([{ url: '/api/items/review', body: { project: '/abs/alpha', id: '#214', inReview: false } }]);
     expect(onLifted).toHaveBeenCalledTimes(1);
 
