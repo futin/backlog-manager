@@ -42,8 +42,8 @@ Write `<dir>/questions/<id>-assumed.json` with the **Write tool**, as the `park`
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" assume <id> --json "<dir>/questions/<id>-assumed.json"
 ```
 
-**The array is ordered: the decision the owner is most likely to overrule first, the safest last.** The run drawer renders it in that order, so the order is
-the ranking — there is no rank field, and the `{ question, answer }` shape does not change. Each `question` is the question as the item words it. Each `answer`
+**The array is ordered: the decision the owner is most likely to overrule first, the safest last.** The run's detail sheet renders it in that order, so the order
+is the ranking — there is no rank field, and the `{ question, answer }` shape does not change. Each `question` is the question as the item words it. Each `answer`
 is one line in the shape `<choice> — not <alternative>, because <reason>`: the choice, the alternative it beat, and why — so a reviewer can overrule it without
 reconstructing what else was on the table.
 
