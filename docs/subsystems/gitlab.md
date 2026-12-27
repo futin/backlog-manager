@@ -21,17 +21,16 @@ PAT limited to the projects it may write to, read from the macOS keychain item `
 
 ## The module, file by file
 
-| file                    | what it owns                                                                                                                            |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `env.util.ts`           | `gitlabEnv()`, `GITLAB_ENV` — the pair, read per call; the not-set and malformed-site sentences; `gitlabReviewBot()`, `GITLAB_REVIEW_PAGES`  |
-| `remote.util.ts`        | `parseGitRemote` (scp-style and URL remotes; drops userinfo, keeps a port and nested groups), `remoteOnSite`, `gitlabProjectId`, `isGitlabProjectPath` |
-| `gitlab.client.ts`      | `GitlabClient` — `GET /user`, `GET /projects/:id/merge_requests`, `…/merge_requests/:iid`, `…/merge_requests/:iid/discussions`; `redirect: 'manual'`, 10 s |
-| `review.util.ts`        | `foldReview` — discussions into `GitlabReview` facts; `isTrigger`, `parseSeverity`, `countAddedCommits`; `parseMrChanges` — an MR detail read into `{ files, capped }`, `null` when unusable. Pure, no clock |
-| `mapping.util.ts`       | `resolveGitlabProjects` (Jira repos → GitLab projects via `origin`, and per Jira key the checkouts that did: `repos`), `mrKeys`, `foldPipeline`, `foldMrState` |
-| `poller.service.ts`     | `GitlabPollerService` — the MR cache, the identity, the state, the 429 window, `payload()`, `sweepNow()`, `findMr`, `reposFor`             |
-| `gitlab-sync.repository.ts` | `GitlabSyncRepository` — the `gitlab-sync` settings document, the sweep cadence; `sync-config.util.ts` keeps `gitlabSyncFile` and the interval parse, the import's source |
-| `gitlab.controller.ts`  | `GET /api/gitlab`, `POST /api/gitlab/sweep`, `POST /api/gitlab/sync`                                                                   |
-| `gitlab.module.ts`      | imports `JiraModule` for `JiraLiveService`'s `onReposChanged` listener list and for `JiraConfigRepository` (the per-sweep repos read and the boot's `ready` wait), and `SettingsModule` for `GitlabSyncRepository` |
+The files are named for what they hold; what the names do not say:
+
+- `env.util.ts` reads the pair per call, never cached, and `BM_GITLAB_REVIEW_BOT` the same way.
+- `remote.util.ts`'s `parseGitRemote` drops a remote's userinfo, which can hold a token, and keeps its port and its nested groups. `remoteOnSite` takes an ssh
+  remote on any port, https on no port or 443, and never plain `http`.
+- `gitlab.client.ts` never follows a redirect: a 3xx is a failed read, because following it would send the token to wherever `Location` points. Every call has a
+  10 s limit, and no failure throws; each is a value the poller branches on.
+- `review.util.ts` is pure and has no clock, so what it folds are facts and never a state. `parseMrChanges` answers `null` for a count it cannot use, meaning not
+  read, never zero.
+- `gitlab.module.ts` imports `JiraModule`, never the reverse: for `JiraLiveService`'s `onReposChanged` and for `JiraConfigRepository`, never for Jira's poller.
 
 ## Mapping
 
@@ -136,15 +135,6 @@ with `DeliveryTrack` (`components/ui/`), and the Delivery quick filter — are d
 
 Spec §9's room for a second project was used by the CodeRabbit review work above: `GitlabMr` grew a `review` field, the track a `Review` step, and the server
 stayed read-only toward GitLab — the notes and the fixes are the session's, with its own project-scoped token.
-
-## Tests
-
-`gitlab-env`, `gitlab-remote`, `gitlab-client`, `gitlab-mapping`, `gitlab-poller`, `gitlab-review-fold`, `review-state` and `gitlab-routes` cover the server;
-`compose-env` pins the compose
-pass-through; `delivery-lib` covers `lib/delivery.ts` and `review-copy` `lib/review-copy.ts`; `gitlab-context`, `sources-group`, `jira-delivery-pane`,
-`jira-delivery-surfaces`, `jira-list` and
-`jira-board` cover the client. `test/helpers/gitlab.ts` builds payloads, and `test/helpers/no-gitlab.tsx` hands a pending answer through the raw context, for
-suites that mount `SettingsView` (whose Sources card needs the provider) without stubbing `/api/gitlab`.
 
 <!-- docs-sync:
   sources:

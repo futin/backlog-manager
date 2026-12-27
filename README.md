@@ -483,7 +483,7 @@ Four workflow docs cover the procedures: [running the app](docs/workflows/develo
 ## Repo layout
 
 Each directory (`skills/`, `agents/`, `server/`, `client/`, `shared/`, `backlog/`, `scripts/`, `test/`, `docs/`) has its one-line description in
-[CLAUDE.md's Layout](CLAUDE.md#layout) and in [the overview's seam list](docs/overview.md#every-seam-in-detail). `docs/superpowers/` holds the design specs and
+[CLAUDE.md's Layout](CLAUDE.md#layout). `docs/superpowers/` holds the design specs and
 in-flight plans, `audits/` the dated whole-repo audit reports.
 
 <!-- docs-sync:
