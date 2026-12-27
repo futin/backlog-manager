@@ -5,7 +5,7 @@ import { SameOriginPostGuard } from '../origin.guard';
 import { TickFileUnreadable } from './tick-breaker.util';
 import { TickService } from './tick.service';
 import { POINTS, TICK_CONFIG_KEYS, TICK_USAGE_LIMITS, isPoints } from '../../../shared/types';
-import type { TickConfigKey, TickConfigPatch, TicksPayload } from '../../../shared/types';
+import type { TickConfigKey, TickConfigPatch, TickResetRequest, TicksPayload, Unchecked } from '../../../shared/types';
 
 /**
  * The tick breaker's three routes (spec `2026-10-22-tick-breaker-design.md`, "Server"). `GET /api/ticks` is read-only and unguarded like every other GET;
@@ -55,7 +55,7 @@ export class TickController {
     const patch: TickConfigPatch = {};
     for (const key of TICK_CONFIG_KEYS) {
       if (!Object.hasOwn(body, key)) continue;
-      const v = (body as Record<string, unknown>)[key];
+      const v = (body as Unchecked<TickConfigPatch>)[key];
       switch (KIND[key]) {
         case 'integer':
           if (typeof v !== 'number' || !Number.isInteger(v)) throw new HttpException({ error: `${key} must be an integer` }, 400);
@@ -85,7 +85,7 @@ export class TickController {
   @HttpCode(200)
   reset(@Body() body: unknown): TicksPayload {
     if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new HttpException({ error: 'bad body' }, 400);
-    const { project } = body as { project?: unknown };
+    const { project } = body as Unchecked<TickResetRequest>;
     if (typeof project !== 'string' || !isAbsolute(project)) throw new HttpException({ error: 'project must be an absolute path' }, 400);
     if (!this.ticks.knows(project)) throw new HttpException({ error: 'no tick history for that project' }, 404);
     return this.guarded(() => this.ticks.reset(project));

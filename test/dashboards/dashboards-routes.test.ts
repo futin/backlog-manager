@@ -435,7 +435,7 @@ describe('the dashboards settings routes', () => {
 
     it('rejects a non-integer or out-of-range threshold — a POST does not clamp', async () => {
       await createApp();
-      for (const threshold of [80.5, 0, 101, '80']) {
+      for (const threshold of [79.5, 0, 101, '80']) {
         const res = await post('/settings', { threshold }).expect(400);
         expect(res.body.error).toBe('threshold must be an integer 1–100');
       }

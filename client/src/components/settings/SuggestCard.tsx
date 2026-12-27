@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import type { SuggestStrategy } from '../../../../shared/types';
+import { DASHBOARD_THRESHOLD_LIMITS, type SuggestStrategy } from '../../../../shared/types';
 import { NumberField } from '../ui/NumberField';
 import { SettingsGroup, SettingsRow } from '../ui/SettingsRow';
 
@@ -15,8 +15,9 @@ import { SettingsGroup, SettingsRow } from '../ui/SettingsRow';
  *
  * The lines read "the prefer order" where the old card said "the order above": the list is no longer above them, it is under them, in its own column.
  *
- * The threshold is the 1–100 `NumberField`, which commits on blur; a refused value (the server's 400 for 0 or 101) re-seeds the field from the stored one
- * through `thresholdKey`, so the number shown is the number in force. The card owns no state and sends nothing itself: every write is the page's one
+ * The threshold is a `NumberField`, which commits on blur; what was typed is rounded and clamped into `DASHBOARD_THRESHOLD_LIMITS` before it is posted
+ * (`normaliseThreshold`), so a refusal is never about the number. One that comes anyway (the store down) re-seeds the field from the stored value through
+ * `thresholdKey`, so the number shown is the number in force. The card owns no state and sends nothing itself: every write is the page's one
  * single-flight `write`, handed down as `onStrategy` / `onThreshold`, so a strategy click and a list move can never be in flight together.
  */
 
@@ -25,6 +26,14 @@ const STRATEGIES: { id: SuggestStrategy; name: string; line: string }[] = [
   { id: 'headroom', name: 'Most headroom', line: 'The lowest used figure — the higher of its 5 h and weekly percent' },
   { id: 'runway', name: 'Least likely to run out', line: 'One projected to last past its weekly reset; ties go to the prefer order' }
 ];
+
+/**
+ * What the threshold field commits: `150` → 100, `0` → 1, `79.5` → 80. The route answers all three with a 400 rather than repairing them, so the card repairs
+ * them first, as the tick's usage cap does (`TickGroup`'s `normaliseUsageCap`).
+ */
+function normaliseThreshold(v: number): number {
+  return Math.min(DASHBOARD_THRESHOLD_LIMITS.max, Math.max(DASHBOARD_THRESHOLD_LIMITS.min, Math.round(v)));
+}
 
 export function SuggestCard({
   strategy,
@@ -81,11 +90,12 @@ export function SuggestCard({
           <NumberField
             label="Threshold"
             value={threshold}
-            min={1}
-            max={100}
+            min={DASHBOARD_THRESHOLD_LIMITS.min}
+            max={DASHBOARD_THRESHOLD_LIMITS.max}
             unit="%"
             disabled={locked}
-            onCommit={(v) => {
+            onCommit={(typed) => {
+              const v = normaliseThreshold(typed);
               if (v !== threshold) onThreshold(v);
             }}
           />

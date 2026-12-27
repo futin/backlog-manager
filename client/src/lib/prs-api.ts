@@ -3,6 +3,7 @@ import type {
   AgentDispatchResult,
   PrAutoMergeRequest,
   PrMergeRequest,
+  PrRefreshRequest,
   PrResolvePayload,
   PrResolveRequest,
   PrUpdateBranchRequest,
@@ -52,7 +53,7 @@ export async function fetchPullRequests(signal?: AbortSignal): Promise<PullReque
  * It rides the PR poll's own flight, so that flight's `signal` is its deadline, in place of the one `sendJson` would set (#804).
  */
 export async function refreshPullRequests(repo?: string, signal?: AbortSignal): Promise<PullRequestsPayload> {
-  const res = await sendJson('/api/prs/refresh', repo === undefined ? {} : { repo }, { signal });
+  const res = await sendJson('/api/prs/refresh', repo === undefined ? {} : ({ repo } satisfies PrRefreshRequest), { signal });
   if (!res.ok) throw await readError(res, `could not refresh pull requests (${res.status})`);
   const data: unknown = await res.json().catch(() => null);
   if (!isPayload(data)) throw new Error('unexpected /api/prs/refresh response');

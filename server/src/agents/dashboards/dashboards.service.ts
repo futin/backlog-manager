@@ -1,8 +1,27 @@
 import { HttpException, Injectable } from '@nestjs/common';
 
 import { EFFORTS, MODELS } from '../../../../shared/agent';
-import { DASHBOARD_ACCOUNT_MAX, DASHBOARD_LABEL_MAX, DASHBOARD_MAX_REMOTES } from '../../../../shared/types';
-import type { DashboardEntry, DashboardsFile, DashboardsView, HomeEntry, SuggestStrategy } from '../../../../shared/types';
+import {
+  DASHBOARD_ACCOUNT_MAX,
+  DASHBOARD_MAX_REMOTES,
+  DASHBOARD_THRESHOLD_LIMITS,
+  dashboardAccountProblem,
+  dashboardLabelProblem
+} from '../../../../shared/types';
+import type {
+  DashboardEnabledWrite,
+  DashboardEntry,
+  DashboardEntryInput,
+  DashboardEntryWrite,
+  DashboardHomePatch,
+  DashboardNameRequest,
+  DashboardSettingsPatch,
+  DashboardsFile,
+  DashboardsView,
+  HomeEntry,
+  SuggestStrategy,
+  Unchecked
+} from '../../../../shared/types';
 import { readAgentsConfig, type AgentsConfig } from '../config.util';
 import {
   DEFAULT_STRATEGY,
@@ -241,13 +260,13 @@ export class DashboardsService {
    */
   async upsertEntry(body: unknown): Promise<DashboardsView> {
     if (!isPlainObject(body)) throw bad('bad body');
-    const valid = validateEntry(body.entry);
+    const { entry: rawEntry, replaces } = body as Unchecked<DashboardEntryWrite>;
+    const valid = validateEntry(rawEntry);
     if (typeof valid === 'string') throw bad(valid);
-    const { replaces } = body;
     if (replaces !== undefined && replaces !== null && typeof replaces !== 'string') throw bad('replaces must be a string');
     // The account half of the saving table, judged on the REQUEST's url (a move to another address is a save that is not local, so its pick goes). The raw
     // `accountId` is read, not `valid`'s: the reader's repair drops a malformed id silently, while a person who sends one must hear `unknown account`.
-    const sent = body.entry as Record<string, unknown>;
+    const sent = rawEntry as Unchecked<DashboardEntryInput>;
     const local = isThisMachine(valid.url, readAgentsConfig(process.env).url);
     if (local && sent.account !== undefined && sent.account !== null) throw bad('a dashboard on this machine picks its account; it takes no account text');
     if (!local && sent.accountId !== undefined && sent.accountId !== null) throw bad("accountId is only for an entry on this machine's dashboard");
@@ -304,7 +323,7 @@ export class DashboardsService {
    */
   async deleteEntry(body: unknown): Promise<DashboardsView> {
     if (!isPlainObject(body)) throw bad('bad body');
-    const { name } = body;
+    const { name } = body as Unchecked<DashboardNameRequest>;
     if (typeof name !== 'string') throw bad('name must be a string');
     return this.edit((cur, raw) => {
       if (!cur.dashboards.some((d) => d.name === name)) throw new HttpException({ error: `no dashboard named "${name}"` }, 404);
@@ -334,7 +353,7 @@ export class DashboardsService {
    */
   async setEntryEnabled(body: unknown): Promise<DashboardsView> {
     if (!isPlainObject(body)) throw bad('bad body');
-    const { name, enabled } = body;
+    const { name, enabled } = body as Unchecked<DashboardEnabledWrite>;
     if (typeof name !== 'string') throw bad('name must be a string');
     if (typeof enabled !== 'boolean') throw bad('enabled must be true or false');
     return this.edit((cur, raw) => {
@@ -360,32 +379,36 @@ export class DashboardsService {
    */
   async setHome(body: unknown): Promise<DashboardsView> {
     if (!isPlainObject(body)) throw bad('bad body');
-    if (body.account !== undefined && body.accountId !== undefined) throw bad('send account or accountId, not both');
+    const sent = body as Unchecked<DashboardHomePatch>;
+    if (sent.account !== undefined && sent.accountId !== undefined) throw bad('send account or accountId, not both');
     const patch: Partial<Record<keyof HomeEntry, HomeEntry[keyof HomeEntry] | null>> = {};
-    if (body.label !== undefined) {
-      const label = body.label === null ? null : typeof body.label === 'string' ? body.label.trim() : '';
-      if (label !== null && (label.length < 1 || label.length > DASHBOARD_LABEL_MAX)) throw bad(`label must be 1–${DASHBOARD_LABEL_MAX} characters`);
+    if (sent.label !== undefined) {
+      // A value that is not a string is judged as `''`, which gets the sentence a blank label gets.
+      const label = sent.label === null ? null : typeof sent.label === 'string' ? sent.label.trim() : '';
+      const problem = label === null ? null : dashboardLabelProblem(label);
+      if (problem !== null) throw bad(problem);
       patch.label = label;
     }
-    if (body.account !== undefined) {
-      if (body.account !== null && typeof body.account !== 'string') throw bad('account must be a string');
-      const account = body.account === null ? null : body.account.trim();
-      if (account !== null && account.length > DASHBOARD_ACCOUNT_MAX) throw bad(`account must be at most ${DASHBOARD_ACCOUNT_MAX} characters`);
+    if (sent.account !== undefined) {
+      if (sent.account !== null && typeof sent.account !== 'string') throw bad('account must be a string');
+      const account = sent.account === null ? null : sent.account.trim();
+      const problem = account === null ? null : dashboardAccountProblem(account);
+      if (problem !== null) throw bad(problem);
       patch.account = account || null;
       patch.accountId = null;
     }
-    if (body.models !== undefined) {
-      const models = body.models === null ? null : subsetOf(body.models, MODELS);
-      if (body.models !== null && !models) throw bad(`models must be a non-empty subset of ${MODELS.join(', ')}`);
+    if (sent.models !== undefined) {
+      const models = sent.models === null ? null : subsetOf(sent.models, MODELS);
+      if (sent.models !== null && !models) throw bad(`models must be a non-empty subset of ${MODELS.join(', ')}`);
       patch.models = models;
     }
-    if (body.efforts !== undefined) {
-      const efforts = body.efforts === null ? null : subsetOf(body.efforts, EFFORTS);
-      if (body.efforts !== null && !efforts) throw bad(`efforts must be a non-empty subset of ${EFFORTS.join(', ')}`);
+    if (sent.efforts !== undefined) {
+      const efforts = sent.efforts === null ? null : subsetOf(sent.efforts, EFFORTS);
+      if (sent.efforts !== null && !efforts) throw bad(`efforts must be a non-empty subset of ${EFFORTS.join(', ')}`);
       patch.efforts = efforts;
     }
-    if (body.accountId !== undefined) {
-      const picked = body.accountId === null ? null : await this.checkedAccount(body.accountId);
+    if (sent.accountId !== undefined) {
+      const picked = sent.accountId === null ? null : await this.checkedAccount(sent.accountId);
       patch.accountId = picked?.id ?? null;
       patch.account = picked?.name ?? null;
     }
@@ -423,11 +446,12 @@ export class DashboardsService {
    */
   async setSettings(body: unknown): Promise<DashboardsView> {
     if (!isPlainObject(body)) throw bad('bad body');
-    const { strategy, threshold, order } = body;
+    const { strategy, threshold, order } = body as Unchecked<DashboardSettingsPatch>;
+    const { min, max } = DASHBOARD_THRESHOLD_LIMITS;
     if (strategy !== undefined && (typeof strategy !== 'string' || !STRATEGIES.includes(strategy)))
       throw bad(`strategy must be one of ${STRATEGIES.join(', ')}`);
-    if (threshold !== undefined && (typeof threshold !== 'number' || !Number.isInteger(threshold) || threshold < 1 || threshold > 100))
-      throw bad('threshold must be an integer 1–100');
+    if (threshold !== undefined && (typeof threshold !== 'number' || !Number.isInteger(threshold) || threshold < min || threshold > max))
+      throw bad(`threshold must be an integer ${min}–${max}`);
     if (order !== undefined && (!Array.isArray(order) || order.some((id) => typeof id !== 'string')))
       throw bad('order must list configured machines once each');
     return this.edit((cur, raw) => {

@@ -5,6 +5,7 @@ import {
   tokenVar,
   validateEntry
 } from '../../server/src/agents/dashboards/dashboards-file.util';
+import { dashboardAccountProblem, dashboardLabelProblem } from '../../shared/types';
 import { BAD_DASHBOARD_URLS } from '../helpers/bad-dashboard-urls';
 
 const entry = (name: string, extra: Record<string, unknown> = {}) => ({
@@ -113,6 +114,22 @@ describe('normaliseOrder', () => {
   it('home alone when nothing is configured', () => {
     expect(normaliseOrder(['x'], [])).toEqual(['home']);
   });
+});
+
+// #935: one rule each for the sheet, the route and the reader of the stored document; every caller trims first.
+describe('dashboardLabelProblem / dashboardAccountProblem', () => {
+  it.each([
+    ['', 'label must be 1–24 characters'],
+    ['a', null],
+    ['a'.repeat(24), null],
+    ['a'.repeat(25), 'label must be 1–24 characters']
+  ])('label %p → %p', (label, want) => expect(dashboardLabelProblem(label)).toBe(want));
+
+  it.each([
+    ['', null],
+    ['a'.repeat(40), null],
+    ['a'.repeat(41), 'account must be at most 40 characters']
+  ])('account %p → %p', (account, want) => expect(dashboardAccountProblem(account)).toBe(want));
 });
 
 describe('validateEntry', () => {
