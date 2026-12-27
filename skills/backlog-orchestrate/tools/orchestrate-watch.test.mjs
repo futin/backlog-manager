@@ -21,6 +21,7 @@ import {
   SCRIPT,
   STREAM_INIT,
   TEST_SESSION_ID,
+  assertRefused,
   branchList,
   commitEverything,
   effectiveStop,
@@ -369,7 +370,7 @@ test('watch on a dead child with an unreadable transcript is still exit 1, never
 
   const out = await runAsync(project, home, 'watch', 'task-9', '--pid', String(await deadPid(t)), '--jsonl', dir, '--interval-ms', '30', '--budget-ms', '5000');
 
-  assert.equal(out.status, 1, out.stderr);
+  assertRefused(out, 1, /could not be read .* parse wedge/);
   assert.equal(fs.existsSync(holdFile(home)), false);
 });
 
@@ -395,8 +396,7 @@ test('watch exits 1 when the jsonl file is still missing after the first interva
 
   const out = run(project, home, 'watch', 'task-13', '--pid', String(child.pid), '--jsonl', missingJsonl, '--interval-ms', '30', '--budget-ms', '5000');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /never-written\.jsonl/);
+  assertRefused(out, 1, /--jsonl file not found after the first interval: .*never-written\.jsonl/);
   child.kill('SIGKILL');
 });
 
@@ -414,9 +414,7 @@ test('watch exits 1 when --jsonl names something unreadable as a file at all (a 
 
   const out = run(project, home, 'watch', 'task-14', '--pid', String(child.pid), '--jsonl', dirAsJsonl, '--interval-ms', '30', '--budget-ms', '5000');
 
-  assert.equal(out.status, 1);
-  // The message, not the status alone: an uncaught exception exits 1 too.
-  assert.match(out.stderr, /could not be read .* parse wedge/);
+  assertRefused(out, 1, /could not be read .* parse wedge/);
   child.kill('SIGKILL');
 });
 
@@ -434,7 +432,7 @@ test('watch with an unknown item id exits 1', (t) => {
 
   const out = run(project, home, 'watch', 'ghost-1', '--pid', '999999', '--jsonl', '/nonexistent');
 
-  assert.equal(out.status, 1);
+  assertRefused(out, 1, /unknown item id: ghost-1/);
 });
 
 test('watch missing --pid or --jsonl exits 1', (t) => {
@@ -442,8 +440,8 @@ test('watch missing --pid or --jsonl exits 1', (t) => {
   seedReadyTask(project, 'task-1', 'Some task');
   assert.equal(run(project, home, 'init', '--project', project).status, 0);
 
-  assert.equal(run(project, home, 'watch', 'task-1', '--jsonl', STREAM_INIT).status, 1);
-  assert.equal(run(project, home, 'watch', 'task-1', '--pid', '123').status, 1);
+  assertRefused(run(project, home, 'watch', 'task-1', '--jsonl', STREAM_INIT), 1, /^usage: orchestrate\.mjs watch <itemId> --pid/m);
+  assertRefused(run(project, home, 'watch', 'task-1', '--pid', '123'), 1, /^usage: orchestrate\.mjs watch <itemId> --pid/m);
 });
 
 // The dead pid ends a watch that accepted a bad value on its first check, so a lost refusal shows as a wrong status rather than a hang.
@@ -457,8 +455,7 @@ test('watch refuses a --pid, --interval-ms or --budget-ms that is not a positive
       const flags = { '--pid': gone, '--jsonl': STREAM_INIT, '--interval-ms': '20', '--budget-ms': '200', [flag]: value };
       const out = run(project, home, 'watch', 'task-9', ...Object.entries(flags).flat());
 
-      assert.equal(out.status, 1, `${flag} ${value}: ${out.stderr}`);
-      assert.match(out.stderr, new RegExp(`${flag} must be a positive integer`), `${flag} ${value}`);
+      assertRefused(out, 1, new RegExp(`${flag} must be a positive integer`), `${flag} ${value}`);
     }
   }
   assert.equal(fs.readFileSync(runFile(home, project), 'utf8'), before);
@@ -646,8 +643,7 @@ test('verify.json with a non-string commands entry exits 1 with a clean message,
 
   const out = run(project, home, 'verify', 'task-6', '--cwd', worktree, '--json');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /commands.*string/i);
+  assertRefused(out, 1, /"commands" must be an array of strings/);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))), 'run.json must be untouched on a malformed verify.json');
 });
 
@@ -875,7 +871,7 @@ test('verify with an unknown item id exits 1 and writes nothing', (t) => {
 
   const out = run(project, home, 'verify', 'ghost-1', '--cwd', worktree);
 
-  assert.equal(out.status, 1);
+  assertRefused(out, 1, /unknown item id: ghost-1/);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
 });
 
@@ -886,8 +882,7 @@ test('verify without --cwd exits 1', (t) => {
 
   const out = run(project, home, 'verify', 'task-1');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /usage: orchestrate\.mjs verify <itemId> --cwd <dir>/);
+  assertRefused(out, 1, /usage: orchestrate\.mjs verify <itemId> --cwd <dir>/);
 });
 
 // --- Task 5: reconcile -------------------------------------------------
@@ -1574,8 +1569,7 @@ test('verify exits 1 naming run.json.lock when a live holder keeps the lock past
   t.after(() => fs.rmSync(runLockFile(home, project), { force: true }));
 
   const out = await runAsyncEnv(project, home, { BM_RUN_LOCK_TIMEOUT_MS: '300' }, 'verify', 'task-1', '--cwd', worktree, '--json');
-  assert.equal(out.status, 1, out.stderr);
-  assert.match(out.stderr, /run\.json\.lock/);
+  assertRefused(out, 1, /run\.json\.lock: held by another process past 300 ms/);
   assert.equal(fs.readFileSync(runFile(home, project), 'utf8'), before);
   // The holder's lock is still the holder's: a timed-out waiter never removes it.
   assert.equal(fs.readFileSync(runLockFile(home, project), 'utf8').split('\n')[0], String(process.pid));
@@ -1839,17 +1833,25 @@ test('keepalive refuses with exit 1 and writes nothing when it cannot find its d
   };
   for (const [name, [env, why]] of Object.entries(cases)) {
     const out = await startCli(t, fx, env, 'keepalive', 'task-9', '--interval-ms', '20').done;
-    assert.equal(out.status, 1, `${name}: ${out.stdout}`);
-    assert.match(out.stderr, why, name);
+    assertRefused(out, 1, why, name);
     assert.equal(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'), before, name);
   }
 });
 
 test('keepalive: a bad argument or an unknown item is exit 1, and no run is exit 3', async (t) => {
   const fx = reviewingFixture(t);
-  for (const args of [[], ['task-9', '--interval-ms', '0'], ['task-9', '--interval-ms', 'x'], ['task-9', '--max-ms', '-1'], ['task-9', '--what'], ['task-77']]) {
+  const usage = /^usage: orchestrate\.mjs keepalive/m;
+  const cases = [
+    [[], usage],
+    [['task-9', '--interval-ms', '0'], /--interval-ms must be a positive integer: 0/],
+    [['task-9', '--interval-ms', 'x'], /--interval-ms must be a positive integer: NaN/],
+    [['task-9', '--max-ms', '-1'], /--max-ms must be a positive integer: -1/],
+    [['task-9', '--what'], usage],
+    [['task-77'], /unknown item id: task-77/]
+  ];
+  for (const [args, reason] of cases) {
     const out = await startCli(t, fx, fx.env, 'keepalive', ...args).done;
-    assert.equal(out.status, 1, `keepalive ${args.join(' ')}: ${out.stderr}`);
+    assertRefused(out, 1, reason, `keepalive ${args.join(' ')}`);
   }
   const empty = orchFixture(t);
   assert.equal((await startCli(t, empty, fx.env, 'keepalive', 'task-9').done).status, 3);
