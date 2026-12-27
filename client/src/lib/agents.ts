@@ -564,7 +564,9 @@ function isMergeCheckResult(data: unknown): data is MergeCheckResult {
     typeof data === 'object' &&
     data !== null &&
     typeof (data as MergeCheckResult).covered === 'boolean' &&
-    (typeof (data as MergeCheckResult).source === 'string' || (data as MergeCheckResult).source === null)
+    (typeof (data as MergeCheckResult).source === 'string' || (data as MergeCheckResult).source === null) &&
+    Array.isArray((data as MergeCheckResult).missing) &&
+    (data as MergeCheckResult).missing.every((rule) => typeof rule === 'string')
   );
 }
 

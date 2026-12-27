@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { mergeAllowRules } from '../../../shared/agent';
 import type { MergeCheckResult } from '../../../shared/types';
 
 /**
@@ -35,8 +36,8 @@ import type { MergeCheckResult } from '../../../shared/types';
  * and every merge still goes to the classifier.
  *
  * So the check builds `mergeCommandSamples` — those four commands, with the
- * project's own path, quoted, standing in for `<base tree>` — and a settings
- * file covers when every sample matches at least one of its entries. Samples
+ * project's own path, quoted, standing in for `<base tree>` — and the settings
+ * cover when every sample matches at least one entry in any of the files. Samples
  * rather than a word-prefix compare because a rule can carry its `*`
  * mid-command (`Bash(git -C * merge --no-ff *)`), and the only faithful way to
  * judge that is to run Claude Code's own matching over a command of the real
@@ -53,17 +54,16 @@ import type { MergeCheckResult } from '../../../shared/types';
  * "your merge will work". The check credits whatever a file grants, a wildcard
  * `-C` rule included; only the hint is held to the safe pair.
  *
- * Each file is judged on its own: a pair split between `settings.local.json`
- * and `~/.claude/settings.json` reads as not covered, though Claude Code would
- * union them. That errs toward showing the hint, never toward hiding it, and
- * keeps `source` meaning one file.
+ * The files are judged TOGETHER, because Claude Code unions `permissions.allow` across them: a pair split between the shared `settings.json` and
+ * `settings.local.json` grants both commands. That split is the usual one, not an edge — the probe rule names no path, so a team commits it, while the merge
+ * rule names this machine's own path and belongs in the per-user file. Judging each file alone told those projects to paste rules they already had.
  *
  * A bare `Bash` entry (no parens at all) is Claude Code's own "allow every
  * command" wildcard and always covers.
  */
 
-// `MergeCheckResult`, the shape `mergeCheck` answers — `source` is the absolute path of the ONE settings file the covering entry came from, per the paragraph
-// above — is declared in shared/types.ts (#375), because the client reads the same body and one declaration makes a renamed field fail the typecheck.
+// `MergeCheckResult`, the shape `mergeCheck` answers — `source` is the absolute path of the ONE settings file that covers by itself, `null` when only the
+// union does — is declared in shared/types.ts (#375), because the client reads the same body and one declaration makes a renamed field fail the typecheck.
 
 /**
  * Commands of the four shapes a merge-mode run issues — see the file header.
@@ -100,10 +100,10 @@ function ruleMatcher(entry: string): RegExp | null {
   return new RegExp(`^${source}$`, 's');
 }
 
-/** True when every merge-mode command shape matches at least one of `allow`'s entries. */
-function coversMergeCommands(allow: string[], samples: string[]): boolean {
+/** The merge-mode command shapes that match none of `allow`'s entries — empty when `allow` covers the merge. */
+function uncoveredCommands(allow: string[], samples: string[]): string[] {
   const matchers = allow.map(ruleMatcher).filter((matcher): matcher is RegExp => matcher !== null);
-  return samples.every((command) => matchers.some((matcher) => matcher.test(command)));
+  return samples.filter((command) => !matchers.some((matcher) => matcher.test(command)));
 }
 
 /**
@@ -134,19 +134,18 @@ function readAllowList(file: string): string[] | null {
 }
 
 /**
- * Answers whether a project's Claude Code settings already grant `git
- * merge`, and which file the covering entry came from — read in precedence
- * order, project `.claude/settings.local.json` first, then project
- * `.claude/settings.json`, then `<homeDir>/.claude/settings.json` last. The
- * first file with a covering entry wins outright; a later, broader file is
- * never consulted once an earlier one already answers, matching how Claude
- * Code itself layers these three files.
+ * Answers whether a project's Claude Code settings already grant `git merge`, over the union of the three files' allow lists: project
+ * `.claude/settings.local.json`, project `.claude/settings.json`, `<homeDir>/.claude/settings.json`. The order decides only `source`, which names the first
+ * file that covers by itself; when it takes rules from more than one file, no single path is true and `source` is `null` beside `covered: true`.
+ *
+ * `missing` is the part of `mergeAllowRules` still worth pasting: each recommended rule that matches a command nothing grants yet. The hint lists these and
+ * not the whole pair, because a rule the reader can see in their own `settings.json` makes the hint look like it never read that file.
  *
  * Never throws, by construction: this is read to fill in a hint on a launch
  * sheet (Task 8), and an unreadable settings file must not turn that hint
  * into a failed dialog — every failure this function or `readAllowList` can
  * have degrades to "keep looking", and running out of files degrades to
- * `{ covered: false, source: null }`.
+ * `covered: false` with every recommended rule in `missing`.
  *
  * `projectPath` is assumed to already be a registered project's path — the
  * registry gate that proves that runs one layer up, in
@@ -160,9 +159,14 @@ export function mergeCheck(projectPath: string, homeDir: string): MergeCheckResu
     join(homeDir, '.claude', 'settings.json')
   ];
   const samples = mergeCommandSamples(projectPath);
+  const granted: string[] = [];
   for (const file of candidates) {
     const allow = readAllowList(file);
-    if (allow !== null && coversMergeCommands(allow, samples)) return { covered: true, source: file };
+    if (allow === null) continue;
+    if (uncoveredCommands(allow, samples).length === 0) return { covered: true, source: file, missing: [] };
+    granted.push(...allow);
   }
-  return { covered: false, source: null };
+  const uncovered = uncoveredCommands(granted, samples);
+  const missing = mergeAllowRules(projectPath).filter((rule) => uncoveredCommands([rule], uncovered).length < uncovered.length);
+  return { covered: uncovered.length === 0, source: null, missing };
 }

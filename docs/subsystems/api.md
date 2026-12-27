@@ -414,7 +414,9 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
   lookups run in parallel, and a file that is not a key or fails validation is skipped. The client joins this to `GET /api/prs` by `repo#number` and head SHA.
 - `GET /api/agents/watchdog`, `POST /api/agents/watchdog/config` — the run watchdog's live state, read out of this process's own memory and the `watchdog` settings document it
   owns, plus the four server-side knobs behind it.
-- `GET /api/agents/merge-check` — a local, read-only look at whether a project's main tree is in a state that can receive a merge.
+- `GET /api/agents/merge-check` — a local, read-only look at whether a project's Claude Code settings allow every `git merge` command a run issues, judged over
+  the union of `settings.local.json`, `settings.json` and `~/.claude/settings.json`, as Claude Code itself reads them. `missing` names the recommended
+  rules none of them grants yet.
 - `GET /api/agents/branches?project=` — that project's local branch names, for the Orchestrate sheet's base picker. Read per request, cached nowhere, and
   deliberately not annotated with which tree holds which branch: the sheet needs names, and where a branch is checked out is a question the run answers at merge
   time. Only names matching `BASE_BRANCH_SHAPE` (letters, digits, `.` `_` `/` `-`) are listed — every route that proves a base 400s anything else before git

@@ -2111,9 +2111,12 @@ export interface StartOrchestrateRequest {
  */
 export interface MergeCheckResult {
   covered: boolean;
-  /** Absolute path of the settings file whose `permissions.allow` entry covers the merge, or `null` when nothing does. Display-only data for the sheet's
-   *  setup hint — the client only ever reads it, never writes it (the design's own non-goal: the sheet must never offer to write the file for the user). */
+  /** Absolute path of the settings file whose `permissions.allow` list covers the merge by itself, or `null` when none does — which includes `covered: true`
+   *  from rules split across files, so read `covered` for the answer and never `source !== null`. Display-only data for the sheet's setup hint —
+   *  the client only ever reads it, never writes it (the design's own non-goal: the sheet must never offer to write the file for the user). */
   source: string | null;
+  /** The `mergeAllowRules` entries whose commands no settings file allows yet — what the setup hint lists. Empty exactly when `covered` is true. */
+  missing: string[];
 }
 
 /**

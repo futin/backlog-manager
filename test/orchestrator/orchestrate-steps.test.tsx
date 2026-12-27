@@ -272,7 +272,7 @@ describe('ModesStep', () => {
   });
 
   it('draws the setup hint for an uncovered merge run, and not under branch mode', () => {
-    const uncovered = { covered: false, source: null };
+    const uncovered = { covered: false, source: null, missing: ['Bash(git merge --no-ff *)', 'Bash(git -C "/abs/alpha" merge --no-ff *)'] };
     const { unmount } = render(<ModesStep draft={makeDraft({ mergeCoverage: uncovered, mergeMode: 'merge' })} />);
     expect(screen.getByText('/abs/alpha/.claude/settings.local.json')).toBeInTheDocument();
     expect(screen.getByText(/Bash\(git merge --no-ff \*\)/)).toBeInTheDocument();

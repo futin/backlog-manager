@@ -423,6 +423,18 @@ describe('the Reviewer picker options', () => {
   });
 });
 
+// The hint pastes `missing` verbatim, so a body without it must read as "no answer" rather than draw a snippet of nothing.
+describe('fetchMergeCheck', () => {
+  it.each([
+    ['absent', { covered: false, source: null }],
+    ['not a list', { covered: false, source: null, missing: 'Bash(git merge --no-ff *)' }],
+    ['a list holding a non-string', { covered: false, source: null, missing: [1] }]
+  ])('rejects a body whose missing is %s', async (_label, body) => {
+    global.fetch = jest.fn(() => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) } as Response)) as jest.Mock;
+    await expect(fetchMergeCheck('/p')).rejects.toThrow('malformed');
+  });
+});
+
 // The caller's signal — a poller's deadline (#758), or `useFetched`'s "nobody waits for this any more" (#915) — ends the request, not only the wait for it.
 describe('the caller’s signal reaches the request', () => {
   it.each([
