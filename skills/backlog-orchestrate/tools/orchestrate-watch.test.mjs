@@ -721,6 +721,19 @@ test('verify keeps only the last 8 KiB characters of a tail whose lines are very
   assert.equal(JSON.parse(out.stdout)[0].tail, printed.slice(-8192));
 });
 
+// Which 20 lines: a failing suite says what broke at the end of its log, so the opening lines are the ones to drop.
+test('verify keeps the last 20 lines of a tail, not the first 20', (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-7', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  const worktree = verifyWorktree(t, ['node -e "for (let i = 1; i <= 30; i++) console.log(String(i))"']);
+
+  const out = run(project, home, 'verify', 'task-7', '--cwd', worktree, '--json');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(JSON.parse(out.stdout)[0].tail, Array.from({ length: 20 }, (_, i) => i + 11).join('\n'));
+});
+
 // Same finding, the other half: `result.error` is "we could not run this
 // command", which must never be recorded as if the command had run and
 // reported a failure. E2BIG is the one such error a test can provoke without
@@ -1027,7 +1040,13 @@ function limitReconcileFixture(t, id, { sessionId, marker = false } = {}) {
     assert.equal(out.status, 0, out.stderr);
     return JSON.parse(out.stdout).find((r) => r.id === id);
   };
-  return { home, project, transcript, stamp, reconcileRow };
+  // The command as the resume procedure runs it: no `--json`, one line per item.
+  const reconcileText = () => {
+    const out = run(project, home, 'reconcile');
+    assert.equal(out.status, 0, out.stderr);
+    return out.stdout;
+  };
+  return { home, project, transcript, stamp, reconcileRow, reconcileText };
 }
 
 test('reconcile: a stamped limit on the newest transcript, with a marker and a session id, is resume-after-limit, and nothing is written', (t) => {
@@ -1067,6 +1086,22 @@ test('reconcile: a fix loop that hit the limit resumes the FIXER session, not th
 
   assert.equal(row.suggestion, 'resume-after-limit');
   assert.equal(row.limitSessionId, 'FIXER');
+});
+
+// The resume procedure reads the plain-text report, so the three fields a continuation launch needs must be in it — the fixer's session, not the item's own.
+test('reconcile: the plain-text report carries the transcript, session and slot on a limit row, and none of them on an ordinary row', (t) => {
+  const limited = limitReconcileFixture(t, 'task-48', { sessionId: 'EXEC', marker: true });
+  limited.transcript('healthy.jsonl', 'task-48.jsonl', 30, 'EXEC');
+  const file = limited.transcript('limit-five-hour.jsonl', 'task-48-fix-1.jsonl', 5, 'FIXER');
+  const ordinary = limitReconcileFixture(t, 'task-49', { sessionId: 'EXEC', marker: true });
+  ordinary.transcript('healthy.jsonl', 'task-49.jsonl', 5, 'EXEC');
+
+  assert.equal(
+    limited.reconcileText(),
+    'task-48  stage=dispatched  worktree=true  branch=true  marker=true  session=EXEC  ' +
+      `limitTranscript=${file}  limitSessionId=FIXER  limitSlot=1  -> resume-after-limit\n`
+  );
+  assert.equal(ordinary.reconcileText(), 'task-49  stage=dispatched  worktree=true  branch=true  marker=true  session=EXEC  -> resume-session\n');
 });
 
 test('reconcile: a continuation that hit the limit again chains — its own session id, and the next slot', (t) => {

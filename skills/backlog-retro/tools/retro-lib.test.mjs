@@ -893,16 +893,28 @@ test('computePrevious differences every headline measure against the record', as
       merged: 2,
       costUsd: { measured: 15 },
       costPerMerged: { measured: 7.5 },
-      fixLoops: { itemsAffected: 1 },
-      verdicts: { byPass: { 1: { approve: 1, fix: 1 } } },
+      fixLoops: { itemsAffected: 1, byMode: { resumed: { loops: 2 }, fresh: { loops: 1 } } },
+      // Lopsided, and with a second pass that disagrees: an inverted ratio or one counting pass 2 gives a different number.
+      verdicts: { byPass: { 1: { approve: 3, fix: 1 }, 2: { approve: 0, fix: 5 } } },
       itemWallMin: { median: 45 },
       queueWaitMin: { median: 5 }
     }
   };
   const previous = computePrevious(now, newestRecord(dir));
-  assert.deepEqual(previous.deltas.merged, { then: 1, now: 2, delta: 1 });
-  assert.equal(previous.deltas.costMeasured.delta, 5);
-  assert.equal(previous.deltas.fixLoopRate.then, 0.5);
+  assert.deepEqual(previous.deltas, {
+    runs: { then: 1, now: 1, delta: 0 },
+    items: { then: 2, now: 3, delta: 1 },
+    merged: { then: 1, now: 2, delta: 1 },
+    costMeasured: { then: 10, now: 15, delta: 5 },
+    costPerMergedMeasured: { then: 10, now: 7.5, delta: -2.5 },
+    fixLoopRate: { then: 0.5, now: 0.33, delta: -0.17 },
+    fixVerdictRate: { then: 0.5, now: 0.25, delta: -0.25 },
+    // The record carries no `byMode`, so these two are not comparable.
+    fixLoopsResumed: { then: null, now: 2, delta: null },
+    fixLoopsFresh: { then: null, now: 1, delta: null },
+    itemWallMedianMin: { then: 20, now: 45, delta: 25 },
+    queueWaitMedianMin: { then: 3, now: 5, delta: 2 }
+  });
   // One label out of one is the whole of that record's judgments.
   assert.equal(previous.labelRates.drift, 1);
   assert.equal(previous.labelRates.defect, 0);

@@ -519,6 +519,22 @@ test('#267: re-recording a pre-park transcript after the re-claim bills nothing 
   assert.deepEqual(released.at(-1).body.counters, { groomElapsed: 1, executeElapsed: 2 + 812, groomTokens: 3, executeTokens: 4 + 257_463 });
 });
 
+// A re-recorded entry that shrank is not a refund: the difference against `claimBilled` is floored at zero, never taken off the issue's permanent record.
+test('#267: a pre-park transcript re-recorded with smaller numbers takes nothing back off the claim', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const smaller = transcriptAs(t, STREAM_USAGE, '3.jsonl');
+  fs.writeFileSync(smaller, fs.readFileSync(smaller, 'utf8').replace('"duration_ms": 812345', '"duration_ms": 1000').replace('"output_tokens": 52893', '"output_tokens": 1'));
+
+  const { requests } = await withApi(billingRoutes(project), async (port) => {
+    await parkResumeMerge(t, project, home, port, async () => {
+      assert.equal((await runApi(project, home, port, 'usage', '3', '--jsonl', smaller)).status, 0);
+    });
+  });
+
+  const released = posts(requests, 'release');
+  assert.deepEqual(released.at(-1).body.counters, { groomElapsed: 1, executeElapsed: 2 + 812, groomTokens: 3, executeTokens: 4 + 257_463 });
+});
+
 test('a resumed driver re-claims its own run-s in-flight items under the same runId', async (t) => {
   const { home, project } = trackerFixture(t);
 
@@ -686,6 +702,27 @@ test('snapshot writes the issue body and the session-s Outcome to one file', asy
   const written = fs.readFileSync(path.join(home, encodeURIComponent(project), 'items', '3.md'), 'utf8');
   assert.match(written, /## Cause/);
   assert.match(written, /## Outcome\n\nContract sweep: none found/);
+});
+
+// A refused body read must not be read as an empty issue: the snapshot already on disk is what `verify` and the reviewer read their `## Done when` from.
+test('snapshot exits 9 on a body read the API refuses, and leaves the earlier snapshot as it was', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const target = path.join(home, encodeURIComponent(project), 'items', '3.md');
+  let refuse = false;
+  const body = () => (refuse ? { status: 500, body: { error: 'body read failed' } } : { body: '## Cause\n\nKept.\n' });
+
+  const { out: { out, before } } = await withApi({ ...claimRoutes(project), '/api/items/body': body }, async (port) => {
+    assert.equal((await runApi(project, home, port, 'init', '--project', project)).status, 0);
+    assert.equal((await runApi(project, home, port, 'snapshot', '3')).status, 0);
+    const before = fs.readFileSync(target, 'utf8');
+    refuse = true;
+    return { out: await runApi(project, home, port, 'snapshot', '3'), before };
+  });
+
+  assert.equal(out.status, 9, out.stderr);
+  assert.match(out.stderr, /body read failed/);
+  assert.equal(out.stdout, '');
+  assert.equal(fs.readFileSync(target, 'utf8'), before);
 });
 
 test('snapshot is refused for a files project', (t) => {

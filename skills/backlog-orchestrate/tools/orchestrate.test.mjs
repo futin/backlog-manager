@@ -1055,6 +1055,32 @@ test('attention with an unknown kind exits 1 and leaves run.json byte-unchanged'
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
 });
 
+test("attention for an id that is not in this run's queue exits 1 and leaves run.json byte-unchanged", (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-6', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  const before = fs.readFileSync(runFile(home, project));
+
+  const out = run(project, home, 'attention', 'ghost-1', '--kind', 'parked', '--detail', 'x');
+
+  assert.equal(out.status, 1);
+  assert.match(out.stderr, /unknown item id: ghost-1/);
+  assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
+});
+
+test('attention without --detail exits 1 with its usage and leaves run.json byte-unchanged', (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-6', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  const before = fs.readFileSync(runFile(home, project));
+
+  const out = run(project, home, 'attention', 'task-6', '--kind', 'parked');
+
+  assert.equal(out.status, 1);
+  assert.match(out.stderr, /usage: orchestrate\.mjs attention/);
+  assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
+});
+
 // --- Test case 9: status with no run exits 3 --------------------------------
 
 test('status with no run exits 3', (t) => {
@@ -1369,6 +1395,23 @@ test('assume --json holding an entry with no answer key exits 1 and names the mi
 
   assert.equal(out.status, 1);
   assert.match(out.stderr, /answer/);
+});
+
+// The other half of the pair, and an entry that is no pair at all: both are refused with nothing appended.
+test('assume --json holding an entry with no question key, or a non-object entry, exits 1 and writes nothing', (t) => {
+  const { home, project } = decideRun(t);
+  const before = fs.readFileSync(runFile(home, project));
+
+  for (const [payload, message] of [
+    [[{ answer: 'a' }], /missing a string 'question' key/],
+    [['text'], /entries must be \{question, answer\} objects/]
+  ]) {
+    const out = run(project, home, 'assume', 'bug-1', '--json', assumptionsFile(t, payload));
+
+    assert.equal(out.status, 1, JSON.stringify(payload));
+    assert.match(out.stderr, message);
+    assert.ok(before.equals(fs.readFileSync(runFile(home, project))), `${JSON.stringify(payload)}: run.json was modified`);
+  }
 });
 
 test("assume for an id that is not in this run's queue exits 1", (t) => {
@@ -1856,6 +1899,14 @@ test('gateBug refuses a deferral Fix, not only exactly "unknown"', () => {
   }
 });
 
+// A bare `## Fix` heading has nothing to work and `UNKNOWN` does not match blank text; a missing heading has nothing either. Each is refused by name.
+test('gateBug refuses an empty ## Fix, mid-body or last, and a missing ## Fix heading', () => {
+  for (const body of ['## Cause\n\nc\n\n## Fix\n\n\n## X\n', '## Cause\n\nc\n\n## Fix\n\n  \n']) {
+    assert.deepEqual(gateBug(body).reasons, ['## Fix has no content under it — it is still empty'], JSON.stringify(body));
+  }
+  assert.deepEqual(gateBug('## Cause\n\nc\n').reasons, ['## Fix heading is missing']);
+});
+
 // #639: the board (`sectionText`, server/src/items/parse.util.ts) and the tick (tick-lib.mjs) match a section's start heading case-insensitively, so a
 // `## fix` or `## plan` body reads as groomed there. The gate must find the same heading, or it refuses as "heading is missing" an item every other reader
 // calls ready, and the run never drains it. The FIX case pins that a lowercase heading is still gated, not skipped.
@@ -1895,6 +1946,22 @@ test('plan: a task with TBD in its Plan is needs-answers, with non-empty questio
   assert.ok(items[0].questions.length > 0);
 });
 
+// The TBD check reads the whole body: an undecided test case is as open a question as an undecided step, though the Plan itself is complete.
+test('plan: a TBD outside ## Plan, in ## Test cases, still makes the task needs-answers', (t) => {
+  const { home, project } = planFixture(t);
+  fs.writeFileSync(
+    path.join(project, 'backlog', 'tasks', 'open', 'task-30-fixture.md'),
+    '---\nid: task-30\ntitle: Undecided test case\ncreated: 2026-08-01\n---\n\n## Plan\n\nstep one\n\n## Test cases\n\nTBD\n'
+  );
+
+  const out = plan(project, home, '--ids', 'task-30', '--json');
+
+  assert.equal(out.status, 0, out.stderr);
+  const [item] = JSON.parse(out.stdout);
+  assert.equal(item.gate, 'needs-answers');
+  assert.deepEqual(item.questions, ['There is a TBD in this item — what still needs deciding before it can run?']);
+});
+
 // Case 6: the default order (no --ids) is bugs oldest-first then tasks
 // oldest-first, by id NUMBER — and --ids restricts and re-orders to exactly
 // the given sequence.
@@ -1916,6 +1983,35 @@ test('plan --ids restricts and re-orders to exactly the given sequence', (t) => 
   assert.equal(out.status, 0, out.stderr);
   const ids = JSON.parse(out.stdout).map((i) => i.id);
   assert.deepEqual(ids, ['task-1', 'bug-2']);
+});
+
+// Queued twice, the second row could never leave `pending`, and it would take a `--max` slot.
+test('init --ids with a repeated id queues it once, in first-seen order', (t) => {
+  const { home, project } = planGitFixture(t);
+
+  const out = run(project, home, 'init', '--project', project, '--ids', 'task-1,bug-2,task-1');
+
+  assert.equal(out.status, 0, out.stderr);
+  const written = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
+  assert.deepEqual(
+    written.queue.map((q) => q.id),
+    ['task-1', 'bug-2']
+  );
+});
+
+test('plan --ids with a repeated id lists it once, and the repeat takes no --max slot', (t) => {
+  const { home, project } = planFixture(t);
+
+  const out = plan(project, home, '--ids', 'task-1,task-1,bug-7', '--max', '2', '--json');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(
+    JSON.parse(out.stdout).map((i) => [i.id, i.gate, i.beyondMax]),
+    [
+      ['task-1', 'ready', false],
+      ['bug-7', 'ready', false]
+    ]
+  );
 });
 
 test('plan --ids naming an unknown id exits 1 and names it', (t) => {
@@ -2323,6 +2419,24 @@ test('plan against a store that is not a git work tree falls back to the working
   assert.equal(item.gate, 'ready');
   assert.deepEqual(item.reasons, []);
   assert.ok(!/commit/i.test(out.stdout + out.stderr), `fallback should say nothing about commits: ${out.stdout}${out.stderr}`);
+});
+
+// A project directory inside some other repository is not that repository's top: `git show <base>:backlog/…` would resolve against the outer root, find
+// nothing and report every groomed item as uncommitted. It takes the working-copy fallback instead.
+test('plan on a project nested inside another git repository gates the working copy and mentions no commit', (t) => {
+  const { home, project } = planFixture(t);
+  const outer = path.dirname(project);
+  assert.equal(git(outer, 'init', '-q', '-b', 'main').status, 0);
+  fs.writeFileSync(path.join(outer, 'README.md'), 'outer repository\n');
+  assert.equal(git(outer, 'add', 'README.md').status, 0);
+  assert.equal(git(outer, '-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'commit', '-q', '-m', 'outer').status, 0);
+
+  const out = plan(project, home, '--ids', 'task-1', '--json');
+
+  assert.equal(out.status, 0, out.stderr);
+  const [item] = JSON.parse(out.stdout);
+  assert.equal(item.gate, 'ready');
+  assert.deepEqual(item.reasons, []);
 });
 
 // --- task-13: a runner-fix item is hoisted to the front of the queue -------

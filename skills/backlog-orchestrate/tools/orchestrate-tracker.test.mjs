@@ -1063,6 +1063,19 @@ test('C-2: finish with the API down exits 0, says so once, and the run file stil
   assert.equal(JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).status, 'done');
 });
 
+// The other arm: an API that answers and refuses. The stamp is what tells other machines the run ended, so losing it has to be said.
+test('C-2: finish whose finished stamp the API refuses exits 0, says so once, and the run file still reads done', async (t) => {
+  const { home, project } = await seededTrackerRun(t, [{ id: '3', stage: 'merged', claim: 503 }]);
+
+  const { out } = await withApi({ '/api/items/heartbeat': { status: 500, body: { error: 'beat rejected' } } }, (port) =>
+    runApi(project, home, port, 'finish', '--status', 'done'),
+  );
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(out.stderr.trim(), 'finished stamp on 3 was refused: beat rejected');
+  assert.equal(JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).status, 'done');
+});
+
 test('C-3: attention posts one marker comment mentioning the token-s user, and still records the entry', async (t) => {
   const { home, project, runId } = await seededTrackerRun(t, [{ id: '5', stage: 'parked', claim: 505 }]);
   const routes = (login) => ({
@@ -1351,6 +1364,22 @@ test('C-5: reconcile reads who holds each item, and another run-s live claim mea
   const down = await runApi(project, home, await closedPort(), 'reconcile', '--json');
   assert.equal(down.status, 0, down.stderr);
   assert.deepEqual(JSON.parse(down.stdout).map((r) => r.claim), ['unknown', 'unknown']);
+});
+
+// A refusal has no `record`, which must not read as `none`: a resumed driver would be told an item is free when its holder could not be read.
+test('C-5: a claim read the API refuses reads unknown, with one stderr line per item', async (t) => {
+  const { home, project } = await seededTrackerRun(t, [{ id: '3', stage: 'reviewing', claim: 503 }]);
+
+  const { out } = await withApi({ '/api/items/claim': { status: 503, body: { error: 'claims unavailable' } } }, (port) =>
+    runApi(project, home, port, 'reconcile', '--json'),
+  );
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(
+    JSON.parse(out.stdout).map((r) => [r.id, r.claim, r.suggestion]),
+    [['3', 'unknown', 'park']],
+  );
+  assert.equal(out.stderr.trim(), 'could not read the claim on #3: claims unavailable');
 });
 
 test('C-6: a stale claim from another run and a released one read released, no claim reads none, and none of them skips', async (t) => {

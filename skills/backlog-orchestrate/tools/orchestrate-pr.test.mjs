@@ -574,6 +574,24 @@ test('pr 4.1: pr-draft reads each item’s type from its real merge commit, and 
   });
 });
 
+// `task-1` is a prefix of `task-12`, and `log` lists newest first: matching on the bare id would read the later merge's subject for both items.
+test('pr 4.1: pr-draft picks each item’s own merge commit when one id is a prefix of the other', (t) => {
+  const fx = handPrRun(t, {
+    items: [
+      { id: 'task-1', title: 'First thing' },
+      { id: 'task-12', title: 'Twelfth thing' }
+    ]
+  });
+  landItem(fx, 'task-1', 'First thing', ['feat(a): x']);
+  landItem(fx, 'task-12', 'Twelfth thing', ['chore(b): y']);
+  setQueue(fx, { 'task-1': 'merged', 'task-12': 'merged' });
+
+  const { out, draft } = prDraft(fx);
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(draft.title, 'feat(backlog): 2 items');
+});
+
 // 4.2
 test('pr 4.2: a breaking subject puts ! on a releasing type only', () => {
   const title = (...subjects) => orch.prTitle(subjects.map((subject) => ({ subject })));
