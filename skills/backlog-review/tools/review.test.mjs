@@ -54,6 +54,51 @@ test('config reads review.json', () => {
   assert.deepEqual(JSON.parse(r.stdout), written);
 });
 
+// `maxGroups` is optional: a review.json written before it existed must keep every value it holds, and nothing prints the key for a config without a cap — an
+// older installed review.mjs refuses a key it does not know.
+test('config reads a file without maxGroups as no cap, prints the key only when set, and takes null as unset', () => {
+  const old = { ...DEFAULTS, mode: 'same', same: { model: 'opus', effort: 'high' } };
+  for (const [file, expected] of [
+    [old, old],
+    [{ ...old, maxGroups: null }, old],
+    [{ ...old, maxGroups: 4 }, { ...old, maxGroups: 4 }],
+    [{ ...old, maxGroups: 1 }, { ...old, maxGroups: 1 }],
+    [{ ...old, maxGroups: 50 }, { ...old, maxGroups: 50 }],
+  ]) {
+    const r = run(['config'], file);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stderr, '');
+    assert.equal(r.stdout, `${JSON.stringify(expected)}\n`);
+  }
+});
+
+test('--review-max-groups is taken in both modes', () => {
+  const same = run(['config', '--review-mode', 'same', '--review-max-groups', '4']);
+  assert.equal(same.status, 0, same.stderr);
+  assert.deepEqual(JSON.parse(same.stdout), { ...DEFAULTS, mode: 'same', maxGroups: 4 });
+  const split = run(['config', '--review-mode', 'split', '--review-max-groups=50'], { ...DEFAULTS, maxGroups: 2 });
+  assert.equal(split.status, 0, split.stderr);
+  assert.deepEqual(JSON.parse(split.stdout), { ...DEFAULTS, maxGroups: 50 });
+  // Flags replace the file, its cap included.
+  const none = run(['config', '--review-mode', 'split'], { ...DEFAULTS, maxGroups: 2 });
+  assert.deepEqual(JSON.parse(none.stdout), DEFAULTS);
+});
+
+test('a bad maxGroups is one warning and the defaults from a file, and exit 1 from --review-config', () => {
+  for (const maxGroups of [0, 51, 2.5, '4', true]) {
+    const bad = { ...DEFAULTS, mode: 'same', maxGroups };
+    const file = run(['config'], bad);
+    assert.equal(file.status, 0);
+    assert.equal(file.stderr.trim().split('\n').length, 1, file.stderr);
+    assert.ok(file.stderr.includes('maxGroups must be an integer 1-50'), file.stderr);
+    assert.deepEqual(JSON.parse(file.stdout), DEFAULTS);
+    const arg = run(['config', '--review-config', JSON.stringify(bad)]);
+    assert.equal(arg.status, 1);
+    assert.ok(arg.stderr.includes('--review-config is invalid: maxGroups must be an integer 1-50'), arg.stderr);
+    assert.equal(arg.stdout, '');
+  }
+});
+
 test('config flags override the file', () => {
   const file = { ...DEFAULTS, mode: 'same', same: { model: 'opus', effort: null } };
   const r = run(['config', '--review-mode', 'split', '--review-big-model', 'fable', '--review-small-max-lines', '120'], file);
@@ -98,6 +143,13 @@ test('an invalid flag exits 1 naming it', () => {
     [['--review-mode', 'split', '--review-small-max-lines', '0'], '--review-small-max-lines'],
     [['--review-mode', 'split', '--review-small-max-lines', '10001'], '--review-small-max-lines'],
     [['--review-mode', 'split', '--review-small-max-lines', '3.5'], '--review-small-max-lines'],
+    [['--review-mode', 'same', '--review-max-groups', '0'], '--review-max-groups must be an integer 1-50, got "0"'],
+    [['--review-mode', 'split', '--review-max-groups', '51'], '--review-max-groups must be an integer 1-50, got "51"'],
+    [['--review-mode', 'split', '--review-max-groups', '2.5'], '--review-max-groups'],
+    [['--review-mode', 'split', '--review-max-groups', 'default'], '--review-max-groups'],
+    [['--review-mode', 'split', '--review-max-groups='], '--review-max-groups'],
+    [['--review-mode', 'split', '--review-max-groups'], '--review-max-groups needs a value'],
+    [['--review-max-groups', '4'], '--review-max-groups requires --review-mode'],
     [['--review-model', 'opus'], '--review-mode'],
     [['--review-mode', 'same', '--review-big-model', 'opus'], '--review-big-model'],
     [['--review-mode', 'split', '--review-model', 'opus'], '--review-model'],
@@ -404,6 +456,9 @@ test('scope in full mode diffs from the merge base with the given base', () => {
   assert.deepEqual(r.manifest.files.map((f) => f.path), ['feat.mjs']);
 });
 
+// c/'s lines in the fixtures nothing folds: 60 over 8 files, so b/ (3 files, 30 lines) cannot join it, while 50 stays between the two groups' sizes.
+const C_LINES = [8, 8, 8, 8, 7, 7, 7, 7];
+
 // `count` files under `dir`, each `each` lines long (a single number, or one per file).
 function many(dir, count, each, prefix = 'f') {
   return Object.fromEntries(
@@ -473,6 +528,78 @@ test('scope folds a one-file bucket into the previous bucket, else the next', ()
     next.manifest.groups.map((grp) => [grp.label, grp.files]),
     [['a/', Object.keys(many('a', 10, 1))], ['b/', ['b/one.mjs', 'c/f01.mjs', 'c/f02.mjs']]],
   );
+});
+
+// [label, file count] per group, after checking that every file sits in exactly one group and each group's files are in path order.
+function shapeOf(r, feat) {
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.manifest.groups.flatMap((grp) => grp.files).sort(), Object.keys(feat).sort());
+  for (const grp of r.manifest.groups) assert.deepEqual(grp.files, [...grp.files].sort());
+  return r.manifest.groups.map((grp) => [grp.label, grp.files.length]);
+}
+
+test('scope folds a small bucket of several files into its neighbour', () => {
+  const back = { ...many('a', 6, 1), ...many('b', 2, 1), ...many('c', 6, 1) };
+  assert.deepEqual(shapeOf(scope(repoWith({}, back)), back), [['a/', 8], ['c/', 6]]);
+  const forward = { ...many('a', 10, 1), ...many('b', 2, 1), ...many('c', 3, 1) };
+  assert.deepEqual(shapeOf(scope(repoWith({}, forward)), forward), [['a/', 10], ['b/', 5]]);
+});
+
+test('scope folds a run of small buckets into the fewest groups', () => {
+  // 20 files. Joining the smallest pair first would end at 8, 8 and 4 files; two full groups are possible.
+  const feat = Object.assign({}, ...[2, 2, 2, 2, 1, 1, 2, 2, 2, 2, 2].map((n, i) => many(`d${String(i + 1).padStart(2, '0')}`, n, 1)));
+  assert.deepEqual(shapeOf(scope(repoWith({}, feat)), feat), [['d01/', 10], ['d07/', 10]]);
+});
+
+test('scope folds up to the group limits and not past them', () => {
+  const files = (b) => ({ ...many('a', 5, 1), ...many('b', b, 1), ...many('c', 10, 1) });
+  assert.deepEqual(shapeOf(scope(repoWith({}, files(5))), files(5)), [['a/', 10], ['c/', 10]]);
+  assert.deepEqual(shapeOf(scope(repoWith({}, files(6))), files(6)), [['a/', 5], ['b/', 6], ['c/', 10]]);
+  const sized = (b) => ({ 'a/x.mjs': lines(500), 'b/y.mjs': lines(b), 'c/z.mjs': lines(700) });
+  assert.deepEqual(shapeOf(scope(repoWith({}, sized(300))), sized(300)), [['a/', 2], ['c/', 1]]);
+  assert.deepEqual(shapeOf(scope(repoWith({}, sized(301))), sized(301)), [['a/', 1], ['b/', 1], ['c/', 1]]);
+  const huge = { 'a/huge.mjs': lines(900), ...many('b', 2, 1), ...many('c', 11, 1) };
+  assert.deepEqual(groupOf(scope(repoWith({}, huge)).manifest, 'a/huge.mjs').files, ['a/huge.mjs']);
+});
+
+// a/ (10 files), b/ (3), c/ (8): nothing folds, so only a cap can bring it under three groups.
+const UNFOLDED = { ...many('a', 10, 1), ...many('b', 3, 10), ...many('c', 8, C_LINES) };
+const cap = (n, mode = 'split') => ['--mode', 'full', '--review-mode', mode, '--review-max-groups', String(n)];
+
+test('a cap joins the smallest neighbouring groups past the limits, in both modes', () => {
+  const repo = repoWith({}, UNFOLDED);
+  for (const mode of ['same', 'split']) {
+    // b+c is 11 files and a+b is 13, so the later pair joins, over the 10-file limit.
+    assert.deepEqual(shapeOf(scope(repo, cap(2, mode)), UNFOLDED), [['a/', 10], ['b/', 11]], mode);
+    assert.deepEqual(shapeOf(scope(repo, cap(1, mode)), UNFOLDED), [['a/', 21]], mode);
+    for (const n of [3, 50]) assert.deepEqual(shapeOf(scope(repo, cap(n, mode)), UNFOLDED), [['a/', 10], ['b/', 3], ['c/', 8]], `${mode} ${n}`);
+  }
+  const two = scope(repo, cap(2)).manifest.groups;
+  assert.deepEqual(two.map((grp) => [grp.n, grp.lines]), [[1, 10], [2, 90]]);
+});
+
+test('a cap weighs lines as well as files', () => {
+  // By files the later pair is smaller (2 against 11); by lines it is 1,400 of 800 and the earlier one 710.
+  const feat = { ...many('a', 10, 1), 'b/x.mjs': lines(700), 'c/y.mjs': lines(700) };
+  assert.deepEqual(shapeOf(scope(repoWith({}, feat), cap(2)), feat), [['a/', 11], ['c/', 1]]);
+});
+
+test('a joined group takes the big pair when it passes smallMaxLines, and a pair stays whole', () => {
+  const feat = { ...many('a', 10, 1), 'b/p.mjs': lines(30), 'b/p.test.mjs': lines(20), ...many('c', 9, 1) };
+  const repo = repoWith({}, feat);
+  const args = ['--review-big-model', 'opus', '--review-small-model', 'haiku', '--review-small-max-lines', '50'];
+  const before = scope(repo, [...cap(3), ...args]).manifest.groups;
+  assert.deepEqual(before.map((grp) => [grp.lines, grp.model]), [[10, 'opus'], [50, 'haiku'], [9, 'haiku']]);
+  const after = scope(repo, [...cap(2), ...args]).manifest;
+  assert.deepEqual(after.groups.map((grp) => [grp.lines, grp.model]), [[10, 'opus'], [59, 'opus']]);
+  assert.equal(groupOf(after, 'b/p.mjs'), groupOf(after, 'b/p.test.mjs'));
+});
+
+test('a cap in review.json applies with no flag', () => {
+  const r = scope(repoWith({}, UNFOLDED), ['--mode', 'full'], { ...DEFAULTS, maxGroups: 2 });
+  assert.equal(r.stderr, '');
+  assert.deepEqual(shapeOf(r, UNFOLDED), [['a/', 10], ['b/', 11]]);
+  assert.equal(r.manifest.config.maxGroups, 2);
 });
 
 test('scope gives the same groups for the same input', () => {
@@ -555,8 +682,8 @@ test('scope skips a renamed item passed by its old path', () => {
 });
 
 test('scope gives each group its model and effort', () => {
-  // Three buckets, none foldable: a/ (10 files, 10 lines), b/ (3 files, 30 lines), c/ (3 files, 60 lines) — 16 files, so partitioned.
-  const repo = repoWith({}, { ...many('a', 10, 1), ...many('b', 3, 10), ...many('c', 3, 20) });
+  // Three buckets, none foldable: a/ (10 files, 10 lines), b/ (3 files, 30 lines), c/ (8 files, 60 lines) — 21 files, so partitioned.
+  const repo = repoWith({}, { ...many('a', 10, 1), ...many('b', 3, 10), ...many('c', 8, C_LINES) });
   const pairs = (m) => m.groups.map((grp) => [grp.label, grp.lines, grp.model, grp.effort, grp.rerun, grp.earlier.length]);
 
   const same = scope(repo, ['--review-mode', 'same', '--review-model', 'fable', '--review-effort', 'high']);
@@ -885,9 +1012,9 @@ test('earlier findings are assigned', () => {
   assert.equal(only.stdout, `${JSON.stringify({ mode: 'incremental', files: 1, review: 0, skip: 1, groups: 1 })}\n`);
 });
 
-// Three buckets, none foldable — a/ (10 files, 10 lines), b/ (3 files, 30 lines), c/ (3 files, 60 lines) — scoped with a split config whose models differ
+// Three buckets, none foldable — a/ (10 files, 10 lines), b/ (3 files, 30 lines), c/ (8 files, 60 lines) — scoped with a split config whose models differ
 // per group, so a later round that copies them (and passes no config of its own) is visible.
-const PARTITIONED = { ...many('a', 10, 1), ...many('b', 3, 10), ...many('c', 3, 20) };
+const PARTITIONED = { ...many('a', 10, 1), ...many('b', 3, 10), ...many('c', 8, C_LINES) };
 const SPLIT_ARGS = ['--review-mode', 'split', '--review-small-max-lines', '50', '--review-big-model', 'opus', '--review-small-effort', 'low'];
 const partitionOf = (m) => m.groups.map((grp) => [grp.n, grp.label, grp.files, grp.model, grp.effort]);
 
@@ -902,7 +1029,7 @@ test('--previous keeps the partition', () => {
     finding('C', 'c/f02.mjs'),
     finding('NONE', null)
   ]);
-  write(repo, 'c/f01.mjs', lines(21));
+  write(repo, 'c/f01.mjs', lines(9));
   write(repo, 'd/new.mjs', 'new\n');
   commitAll(repo, 'fix');
   const r = scope(repo, ['--previous', first.out]);
@@ -918,6 +1045,27 @@ test('--previous keeps the partition', () => {
   assert.deepEqual(r.manifest.groups.map((grp) => grp.lines), [11, 30, 61]);
 });
 
+// A `--carried` report finds its group by number, so a cap that joined groups between rounds would credit one group's report to another's files.
+test('--previous keeps its groups under a lower cap, and a round with none is partitioned under the cap', () => {
+  const repo = repoWith({}, PARTITIONED);
+  const first = scope(repo, ['--mode', 'full', ...SPLIT_ARGS]);
+  writeJson(`${first.out}.findings.json`, []);
+  write(repo, 'c/f01.mjs', lines(9));
+  commitAll(repo, 'fix');
+  const kept = scope(repo, ['--previous', first.out, '--review-mode', 'split', '--review-max-groups', '1']);
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.deepEqual(partitionOf(kept.manifest), partitionOf(first.manifest));
+
+  const empty = repoWith({}, { 'pnpm-lock.yaml': 'lock\n' });
+  const none = scope(empty, ['--mode', 'full']);
+  writeJson(`${none.out}.findings.json`, []);
+  for (const [rel, content] of Object.entries(PARTITIONED)) write(empty, rel, content);
+  commitAll(empty, 'fix');
+  const fresh = scope(empty, ['--previous', none.out, '--review-mode', 'split', '--review-max-groups', '2']);
+  assert.equal(fresh.status, 0, fresh.stderr);
+  assert.deepEqual(fresh.manifest.groups.map((grp) => [grp.label, grp.files.length]), [['a/', 10], ['b/', 11]]);
+});
+
 test('--previous does not re-run a later group whose files the fix all removed', () => {
   const repo = repoWith({}, PARTITIONED);
   const first = scope(repo, ['--mode', 'full', ...SPLIT_ARGS]);
@@ -926,7 +1074,7 @@ test('--previous does not re-run a later group whose files the fix all removed',
   commitAll(repo, 'fix');
   const r = scope(repo, ['--previous', first.out]);
   assert.equal(r.status, 0, r.stderr);
-  assert.deepEqual(r.manifest.groups.map((grp) => [grp.label, grp.files.length, grp.rerun]), [['a/', 10, true], ['b/', 0, false], ['c/', 3, false]]);
+  assert.deepEqual(r.manifest.groups.map((grp) => [grp.label, grp.files.length, grp.rerun]), [['a/', 10, true], ['b/', 0, false], ['c/', 8, false]]);
 });
 
 test('--previous after a round with no groups partitions afresh', () => {
@@ -952,7 +1100,7 @@ test('three rounds carry round-2 findings', () => {
   assert.deepEqual(m2.manifest.groups.map((grp) => grp.rerun), [true, true, false]);
   const f2 = finding('F2', 'b/f02.mjs');
   writeJson(`${m2.out}.findings.json`, [f2]);
-  write(repo, 'c/f01.mjs', lines(21));
+  write(repo, 'c/f01.mjs', lines(9));
   commitAll(repo, 'fix 2');
   const m3 = scope(repo, ['--previous', m2.out]);
   assert.equal(m3.status, 0, m3.stderr);
@@ -2234,6 +2382,8 @@ test('review.mjs agrees with shared/agent.ts on the lists, the range and the def
   assert.deepEqual(mjsList('EFFORTS'), list('REVIEW_EFFORTS'));
   assert.equal(mjsNum('SMALL_MAX_LINES_MIN'), num('REVIEW_SMALL_MAX_LINES_MIN'));
   assert.equal(mjsNum('SMALL_MAX_LINES_MAX'), num('REVIEW_SMALL_MAX_LINES_MAX'));
+  assert.equal(mjsNum('MAX_GROUPS_MIN'), num('REVIEW_MAX_GROUPS_MIN'));
+  assert.equal(mjsNum('MAX_GROUPS_MAX'), num('REVIEW_MAX_GROUPS_MAX'));
   assert.deepEqual(defaults, DEFAULTS);
 });
 

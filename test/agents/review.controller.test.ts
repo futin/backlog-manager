@@ -70,6 +70,25 @@ describe('/api/settings/review', () => {
     expect(readFileSync(file, 'utf8')).toBe(before);
   });
 
+  it('stores a cap and answers it, and writes no maxGroups key without one', async () => {
+    const capped = { ...valid, maxGroups: 4 };
+    expect((await post(capped)).body).toEqual(capped);
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(capped);
+    expect((await get()).body).toEqual(capped);
+    for (const body of [{ ...valid, maxGroups: null }, valid]) {
+      expect((await post(body)).status).toBe(200);
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(valid);
+    }
+  });
+
+  it('refuses maxGroups 0 with a 400 naming it, and leaves the file alone', async () => {
+    await post(valid);
+    const res = await post({ ...valid, maxGroups: 0 });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toContain('maxGroups');
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(valid);
+  });
+
   it('refuses without a same-origin content type, and writes nothing', async () => {
     const res = await request(app.getHttpServer()).post('/api/settings/review').set('content-type', 'text/plain').send(JSON.stringify(valid));
     expect(res.status).toBe(403);

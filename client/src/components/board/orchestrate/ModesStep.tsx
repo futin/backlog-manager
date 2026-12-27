@@ -206,7 +206,7 @@ export function ModesStep({ draft }: StepProps) {
           has landed — with no seed there is nothing to compare a pick against, and a pick the request would then drop must never be offered. Placed after
           every note above rather than under the selects row: those notes (base, question mode, merge hint) each explain a select in that row, and
           /ui-verify found the section drawn between the Question mode select and its own note, which read as the note describing the reviewer.
-          #509: the limit field reports whether its draft parses, and the sheet's Start waits while it does not. */}
+          #509: the number fields report whether both drafts parse, and the sheet's Start waits while one does not. */}
       {review !== null && (
         <ReviewerFields layout="sheet" value={review} onChange={setReview} onLimitValidChange={(ok) => setReviewLimitInvalid(!ok)} />
       )}

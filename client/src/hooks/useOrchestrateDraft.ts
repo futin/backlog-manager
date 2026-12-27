@@ -95,8 +95,8 @@ export interface OrchestrateDraft {
   review: ReviewConfig | null;
   setReview: (config: ReviewConfig) => void;
   /**
-   * #509: whether the Reviewer's limit field holds a draft that does not parse. Step 3's Start waits on it, so the run never gets the last valid pick while
-   * the field on screen is red; the field's unmount (stepping back, `Same for all groups`) reports it clear.
+   * #509: whether either of the Reviewer's number fields holds a draft that does not parse. Step 3's Start waits on it, so the run never gets the last valid
+   * pick while a field on screen is red; a field's unmount (stepping back; for the small-group limit, `Same for all groups` too) reports it clear.
    */
   reviewLimitInvalid: boolean;
   setReviewLimitInvalid: (invalid: boolean) => void;

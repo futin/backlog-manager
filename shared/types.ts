@@ -4849,6 +4849,12 @@ export interface ReviewConfig {
   small: ReviewPair;
   /** An integer, 1–10000. */
   smallMaxLines: number;
+  /**
+   * The most group reviewers one review may run, an integer 1–50, in either mode; past it the smallest neighbouring groups are joined, however big that makes
+   * them. Absent is no cap, and it is never stored as `null`: an installed skill older than this key refuses a review.json that carries it, so a machine that
+   * sets no cap must keep a file without it.
+   */
+  maxGroups?: number;
 }
 
 /** `GET /api/settings/review`: the config in force, and `fileError` when review.json exists but could not be used (the defaults are what is shown). */

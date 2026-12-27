@@ -40,6 +40,8 @@ import {
   MODELS,
   REVIEW_EFFORTS,
   REVIEW_MODELS,
+  REVIEW_MAX_GROUPS_MAX,
+  REVIEW_MAX_GROUPS_MIN,
   REVIEW_SMALL_MAX_LINES_MAX,
   REVIEW_SMALL_MAX_LINES_MIN,
   reviewFlags,
@@ -489,14 +491,24 @@ export const REVIEW_MODE_OPTIONS: { value: ReviewConfig['mode']; label: string }
   { value: 'split', label: 'Big and small groups' }
 ];
 
+/** `text` as a whole number within `min`..`max`, or `null`: digits only, so a sign, a decimal and an exponent are all refused rather than coerced. */
+function wholeNumberIn(text: string, min: number, max: number): number | null {
+  if (!/^\d+$/.test(text.trim())) return null;
+  const n = Number(text.trim());
+  return n >= min && n <= max ? n : null;
+}
+
 /**
  * The small-group limit as typed, or `null` when it is not one the server would take: digits only (no sign, no decimal, no exponent — a number input lets all
  * three through) and within `REVIEW_SMALL_MAX_LINES_MIN`..`MAX`, the bounds `parseReviewConfig` enforces. `null` draws the field invalid and sends nothing.
  */
 export function parseSmallMaxLines(text: string): number | null {
-  if (!/^\d+$/.test(text.trim())) return null;
-  const n = Number(text.trim());
-  return n >= REVIEW_SMALL_MAX_LINES_MIN && n <= REVIEW_SMALL_MAX_LINES_MAX ? n : null;
+  return wholeNumberIn(text, REVIEW_SMALL_MAX_LINES_MIN, REVIEW_SMALL_MAX_LINES_MAX);
+}
+
+/** The reviewer cap as typed, by the same grammar over its own bounds. Empty is `null` here too; that it means "no cap" is the field's to know. */
+export function parseMaxGroups(text: string): number | null {
+  return wholeNumberIn(text, REVIEW_MAX_GROUPS_MIN, REVIEW_MAX_GROUPS_MAX);
 }
 
 /**

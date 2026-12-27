@@ -163,8 +163,8 @@ export function LaunchSheet({ item, onClose }: { item: BacklogItem; onClose: () 
   const reviewerOffered = isExecute && isPr;
   const { seed: reviewSeed, pick: reviewPick, setPick: setReviewPick } = useReviewPick(reviewerOffered);
   const reviewer = reviewerOffered ? reviewOverride(reviewSeed, reviewPick) : {};
-  // #509: the limit field reports whether its draft parses, and Launch waits while it does not — a red field beside a live Launch sent the last valid pick,
-  // which the person was no longer looking at. Read only while the reviewer is offered; the field's unmount reports `true`, so leaving PR unlocks it anyway.
+  // #509: the number fields report whether both drafts parse, and Launch waits while one does not — a red field beside a live Launch sent the last valid pick,
+  // which the person was no longer looking at. Read only while the reviewer is offered; the fields' unmount reports `true`, so leaving PR unlocks it anyway.
   const [limitInvalid, setLimitInvalid] = useState(false);
   const reviewerBlocked = reviewerOffered && limitInvalid;
   /**

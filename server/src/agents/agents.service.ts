@@ -151,7 +151,7 @@ const PROMPT_MAX = 8_000;
  * comment that lists some of the influences is worse than one that lists
  * none. The review flags (6) sit with 2, 3 and 4, not with 5: every token is
  * either a fixed flag name or a member `parseReviewConfig` checked against a
- * closed list (model, effort, mode) or an integer range (`smallMaxLines`), so
+ * closed list (model, effort, mode) or an integer range (`smallMaxLines`, `maxGroups`), so
  * a caller picks among values but never supplies a character.
  *
  * `dispatch`'s prompt varies by design: the action the item needs (groom vs.

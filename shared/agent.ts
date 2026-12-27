@@ -1199,6 +1199,8 @@ export const REVIEW_MODELS = ['opus', 'sonnet', 'haiku', 'fable'] as const satis
 export const REVIEW_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const satisfies readonly ReviewEffort[];
 export const REVIEW_SMALL_MAX_LINES_MIN = 1;
 export const REVIEW_SMALL_MAX_LINES_MAX = 10000;
+export const REVIEW_MAX_GROUPS_MIN = 1;
+export const REVIEW_MAX_GROUPS_MAX = 50;
 
 /** Split: big groups on the agent's default, small ones on Sonnet, "small" meaning 300 changed lines or fewer. `same` is stored so a mode switch keeps it. */
 export const DEFAULT_REVIEW_CONFIG: ReviewConfig = {
@@ -1215,11 +1217,16 @@ const hasExactKeys = (o: Record<string, unknown>, keys: string[]): boolean => Ob
 /**
  * Validates a review.json body or a POSTed config: exactly the five keys, pairs exactly `model` and `effort`, members from the closed lists or `null`, and
  * `smallMaxLines` an integer in range. Strict on purpose — a lenient parser would let the board store what the skill's twin then refuses. `member` names the
- * first failure (`smallMaxLines`, `big.model`, `mode`, a pair's own name for a malformed pair, `review` for the object itself).
+ * first failure (`smallMaxLines`, `maxGroups`, `big.model`, `mode`, a pair's own name for a malformed pair, `review` for the object itself).
+ *
+ * `maxGroups` is the one optional key: a review.json or run file written before the cap existed has none and must keep its models. Absent and `null` both read
+ * as no cap, and the config that comes out then has no key at all, so nothing here can write one an older installed skill would refuse.
  */
 export function parseReviewConfig(value: unknown): { ok: true; config: ReviewConfig } | { ok: false; member: string } {
   const top = ['mode', 'same', 'big', 'small', 'smallMaxLines'];
-  if (!isPlainObject(value) || !hasExactKeys(value, top)) return { ok: false, member: 'review' };
+  if (!isPlainObject(value)) return { ok: false, member: 'review' };
+  const { maxGroups: cap = null, ...five } = value;
+  if (!hasExactKeys(five, top)) return { ok: false, member: 'review' };
   if (value.mode !== 'same' && value.mode !== 'split') return { ok: false, member: 'mode' };
   const pairs: Record<string, ReviewConfig['same']> = {};
   for (const name of ['same', 'big', 'small']) {
@@ -1231,7 +1238,10 @@ export function parseReviewConfig(value: unknown): { ok: true; config: ReviewCon
   }
   const n = value.smallMaxLines;
   if (typeof n !== 'number' || !Number.isInteger(n) || n < REVIEW_SMALL_MAX_LINES_MIN || n > REVIEW_SMALL_MAX_LINES_MAX) return { ok: false, member: 'smallMaxLines' };
-  return { ok: true, config: { mode: value.mode, same: pairs.same, big: pairs.big, small: pairs.small, smallMaxLines: n } };
+  const config: ReviewConfig = { mode: value.mode, same: pairs.same, big: pairs.big, small: pairs.small, smallMaxLines: n };
+  if (cap === null) return { ok: true, config };
+  if (typeof cap !== 'number' || !Number.isInteger(cap) || cap < REVIEW_MAX_GROUPS_MIN || cap > REVIEW_MAX_GROUPS_MAX) return { ok: false, member: 'maxGroups' };
+  return { ok: true, config: { ...config, maxGroups: cap } };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -1275,16 +1285,21 @@ export function parseHeadlessConfig(value: unknown): { ok: true; config: Headles
   return { ok: true, config: { enabled: value.enabled, plugins } };
 }
 
-/** The `--review-*` flags that hand `c` to a skill, in the spelling `review.mjs config` takes; `default` is how a flag says "unset". A `null` config is `default`. */
+/**
+ * The `--review-*` flags that hand `c` to a skill, in the spelling `review.mjs config` takes; `default` is how a flag says "unset". A `null` config is `default`.
+ * The cap comes last and only when set: no flag is how it says "no cap", and an installed skill older than the flag exits 1 on it.
+ */
 export function reviewFlags(c: ReviewConfig | null): string[] {
   if (c === null) return ['default'];
   const v = (x: string | null): string => x ?? 'default';
-  if (c.mode === 'same') return ['--review-mode', 'same', '--review-model', v(c.same.model), '--review-effort', v(c.same.effort)];
+  const cap = c.maxGroups === undefined ? [] : ['--review-max-groups', String(c.maxGroups)];
+  if (c.mode === 'same') return ['--review-mode', 'same', '--review-model', v(c.same.model), '--review-effort', v(c.same.effort), ...cap];
   return [
     '--review-mode', 'split',
     '--review-big-model', v(c.big.model), '--review-big-effort', v(c.big.effort),
     '--review-small-model', v(c.small.model), '--review-small-effort', v(c.small.effort),
-    '--review-small-max-lines', String(c.smallMaxLines)
+    '--review-small-max-lines', String(c.smallMaxLines),
+    ...cap
   ];
 }
 
@@ -1306,8 +1321,9 @@ const pairLabel = (p: ReviewConfig['same']): string =>
 /** One line saying who reviews, for a run row or a PR card. An unset config (a run recorded before the setting existed) is `Reviewer: default`. */
 export function reviewerLabel(c: ReviewConfig | null | undefined): string {
   if (!c) return 'Reviewer: default';
-  if (c.mode === 'same') return `Reviewer: ${pairLabel(c.same)}`;
-  return `Reviewer: big ${pairLabel(c.big)}, small ${pairLabel(c.small)} up to ${c.smallMaxLines} lines`;
+  const cap = c.maxGroups === undefined ? '' : `, at most ${c.maxGroups} reviewer${c.maxGroups === 1 ? '' : 's'}`;
+  if (c.mode === 'same') return `Reviewer: ${pairLabel(c.same)}${cap}`;
+  return `Reviewer: big ${pairLabel(c.big)}, small ${pairLabel(c.small)} up to ${c.smallMaxLines} lines${cap}`;
 }
 
 /** A prompt or argument string that carries a review flag. Lookbehind keeps `--reviewed` (no letter after `--review-`) and `--preview-x` out. */

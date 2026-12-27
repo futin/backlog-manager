@@ -24,6 +24,27 @@ describe('parseReviewConfig', () => {
     expect(parseReviewConfig({ ...DEFAULT_REVIEW_CONFIG, smallMaxLines: 10000 }).ok).toBe(true);
   });
 
+  // Optional, because every review.json and run file written before the cap existed has no such key; absent is the one spelling of "no cap" that comes out.
+  it('takes maxGroups 1 to 50, and absent or null as no cap with no key', () => {
+    for (const maxGroups of [1, 4, 50]) {
+      expect(parseReviewConfig({ ...same, maxGroups })).toEqual({ ok: true, config: { ...same, maxGroups } });
+    }
+    for (const value of [same, { ...same, maxGroups: null }]) {
+      const parsed = parseReviewConfig(value);
+      expect(parsed).toEqual({ ok: true, config: same });
+      expect(parsed.ok && 'maxGroups' in parsed.config).toBe(false);
+    }
+  });
+
+  it.each(['4', 2.5, 0, 51, true])('rejects maxGroups %j', (maxGroups) => {
+    expect(parseReviewConfig({ ...DEFAULT_REVIEW_CONFIG, maxGroups })).toEqual({ ok: false, member: 'maxGroups' });
+  });
+
+  it('still names review for a missing key beside a cap', () => {
+    const { smallMaxLines: _n, ...missing } = DEFAULT_REVIEW_CONFIG;
+    expect(parseReviewConfig({ ...missing, maxGroups: 4 })).toEqual({ ok: false, member: 'review' });
+  });
+
   it('names the failing member', () => {
     expect(parseReviewConfig({ ...DEFAULT_REVIEW_CONFIG, big: { model: 'gpt', effort: null } })).toEqual({ ok: false, member: 'big.model' });
     expect(parseReviewConfig({ ...DEFAULT_REVIEW_CONFIG, small: { model: null, effort: 'ultra' } })).toEqual({ ok: false, member: 'small.effort' });
@@ -59,6 +80,15 @@ describe('reviewFlags', () => {
     ]);
   });
 
+  // Last, and only when set: an installed skill older than the flag refuses it, so a config without a cap must not spell it.
+  it('ends with the cap in both modes when one is set', () => {
+    for (const mode of ['same', 'split'] as const) {
+      const config = { ...DEFAULT_REVIEW_CONFIG, mode };
+      expect(reviewFlags(config)).not.toContain('--review-max-groups');
+      expect(reviewFlags({ ...config, maxGroups: 4 })).toEqual([...reviewFlags(config), '--review-max-groups', '4']);
+    }
+  });
+
   it('spells null as default', () => {
     expect(reviewFlags(null)).toEqual(['default']);
   });
@@ -91,7 +121,9 @@ describe('reviewFlags → review.mjs config', () => {
     [
       'split mode with every field set',
       { ...DEFAULT_REVIEW_CONFIG, big: { model: 'opus', effort: 'max' }, small: { model: 'sonnet', effort: 'medium' }, smallMaxLines: 10000 }
-    ]
+    ],
+    ['same mode with a cap', { ...DEFAULT_REVIEW_CONFIG, mode: 'same', maxGroups: 1 }],
+    ['split mode with a cap', { ...DEFAULT_REVIEW_CONFIG, maxGroups: 50 }]
   ];
 
   it.each(configs)('reads %s back unchanged', (_name, config) => {
@@ -110,6 +142,13 @@ describe('reviewerLabel', () => {
 
   it('reads a same config', () => {
     expect(reviewerLabel({ ...DEFAULT_REVIEW_CONFIG, mode: 'same', same: { model: 'fable', effort: 'xhigh' } })).toBe('Reviewer: Fable · XHigh');
+  });
+
+  it('ends with the cap when one is set', () => {
+    expect(reviewerLabel({ ...DEFAULT_REVIEW_CONFIG, maxGroups: 4 })).toBe(
+      'Reviewer: big Agent default · Default, small Sonnet · Default up to 300 lines, at most 4 reviewers'
+    );
+    expect(reviewerLabel({ ...DEFAULT_REVIEW_CONFIG, mode: 'same', maxGroups: 1 })).toBe('Reviewer: Agent default · Default, at most 1 reviewer');
   });
 
   it('reads an unset config', () => {

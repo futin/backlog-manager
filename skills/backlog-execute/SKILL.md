@@ -115,9 +115,9 @@ trigger, once, before `show`:
   and the mode line says `auto-merge` as today. Carried alone, the mode line is `finish mode: pr → PR into <base>, auto-merge if low-risk`. Under an
   `[orchestrator-run` marker it is ignored like every finish flag is.
 - **The `--review-*` flags are read in the same pass**, from the same place — typed, or inside the backticks of a board prompt's closing sentence — and only
-  beside `--finish pr`: `--review-mode same|split` and the model, effort and line-limit flags that follow it (`--review-model`, `--review-effort`,
-  `--review-big-model`, `--review-big-effort`, `--review-small-model`, `--review-small-effort`, `--review-small-max-lines`, the value `default` meaning the
-  agent's own) configure the reviewer pr-mode.md §7 dispatches. Any `--review-…` without `--finish pr` → stop and name that rule; never
+  beside `--finish pr`: `--review-mode same|split` and the model, effort, line-limit and reviewer-cap flags that follow it (`--review-model`, `--review-effort`,
+  `--review-big-model`, `--review-big-effort`, `--review-small-model`, `--review-small-effort`, `--review-small-max-lines`, `--review-max-groups`, the value
+  `default` meaning the agent's own) configure the reviewer pr-mode.md §7 dispatches. Any `--review-…` without `--finish pr` → stop and name that rule; never
   ignore it and never fall back to a mode without the review. They are passed to §7 exactly as typed and are not part of the mode line. With none, the
   review uses Settings' `review.json`, else the defaults.
 - **`--continue-from <branch>`, `--fix-rounds <n>` and `--open-with-findings` are read in the same pass**, from the same place. They finish an item an

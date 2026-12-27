@@ -33,8 +33,8 @@ run branch cut from that base and opens one pull request at the end (sections 2 
 `--question-mode` decides what happens to an item whose open questions nobody is there to answer — `park` (the default: record them, skip the item, keep
 draining) or `decide` (answer them yourself, write the answers into the item, record what you assumed, and execute it), section 3;
 `--fix-loops` is how many fix loops an item gets before it is handed to a human, 1 to 6, 2 when absent (section 7); the review flags —
-`--review-mode` and the `--review-…` model, effort and line-limit flags beside it, spelled as `review.mjs config` takes them — pick the models and efforts §7's
-reviewers run on, recorded once at `init` (section 2); `--resume` takes over a run
+`--review-mode` and the `--review-…` model, effort, line-limit and reviewer-cap flags beside it, spelled as `review.mjs config` takes them — pick §7's
+reviewers: their models, efforts and number, recorded once at `init` (section 2); `--resume` takes over a run
 that was interrupted and `--abort` ends one (section 10). With none of them, the run is every ready item in the project's backlog, in the board's own order,
 merged into `main`, parking anything it cannot get an answer for.
 
@@ -277,8 +277,8 @@ is proven is a human act, not this run's; and `branch` mode is unaffected, since
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-review/tools/review.mjs" config --review-mode split --review-big-model opus
 ```
 
-With no review flags it prints the machine's Settings config, or the defaults. The line is the tool's own JSON — closed-list values and one integer, never
-prose — so it rides a command line single-quoted. `init` records it as `reviewConfig`, and `status --json` carries it, which is where §7 and a resumed session
+With no review flags it prints the machine's Settings config, or the defaults. The line is the tool's own JSON — closed-list values and one or two integers,
+never prose — so it rides a command line single-quoted. `init` records it as `reviewConfig`, and `status --json` carries it, which is where §7 and a resumed session
 read it.
 
 ### Merge mode, and the probe before item 1
