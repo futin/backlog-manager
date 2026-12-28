@@ -307,7 +307,8 @@ A plan is written against one commit and executed against a later one. Four piec
 
 - **The anchor.** `backlog.mjs new` stamps `groomed-at: <HEAD sha>` into a bug's or task's frontmatter — or, in a tracker project, a
   `<!-- bm:groomed-at <sha> -->` footer on the body's last line, which `body` keeps to exactly one — and a groom `stop` re-stamps it. An abandon, an execute
-  stop and an idea or refactor never do. A repository with no commits yet writes no key.
+  stop and an idea or refactor never do. `import` turns the key into that line, above its own footer, with the sha unchanged. A repository with no commits yet
+  writes no key.
 - **`backlog.mjs drift <id> [--base <ref>] [--json]`.** Derived per call from `skills/*/tools/drift-lib.mjs` — two byte-identical copies, one beside each tool,
   because `orchestrate.mjs` imports nothing from `skills/backlog/tools/`, and `drift-lib.test.mjs` pins them equal. The anchor is `groomed-at` (or its
   merge-base with the base, off a side branch), else the last commit before `created:` (a bare date read as UTC midnight), else nothing. The paths are the

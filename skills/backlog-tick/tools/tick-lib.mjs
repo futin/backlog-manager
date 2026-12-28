@@ -161,7 +161,7 @@ export function readFrontmatter(text) {
   return { fields, body: lines.slice(i + 1).join('\n'), complete: true };
 }
 
-// The presence rule `runner-fix:` and `plan-review:` are both read by (`parseItemForGate` in orchestrate.mjs, `parseItemForGate` in backlog.mjs): a key with any value
+// The presence rule `runner-fix:` and `plan-review:` are both read by (`parseItemForGate` in orchestrate.mjs, `isMarked` in import-lib.mjs): a key with any value
 // but `false` marks the item. Absent is unmarked. Only `false` opts out — trimmed and case-insensitive, because `False` and `FALSE` are the same YAML boolean a
 // human meant to write — and `yes`, `true` and a bare key all mark. The reason is the failure each marker exists to prevent: a `plan-review: yes` that silently
 // did not gate would let an unreviewed plan run.

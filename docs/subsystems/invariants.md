@@ -1474,6 +1474,7 @@ but `false` (trimmed, case-insensitive) counting, and on a tracker project it is
 
 `groomed-at:` (#322) is the third key the tool writes on its own, and like the other two it is never hand-written. `new` stamps it with `HEAD`'s sha for a bug
 or task (a tracker body carries it as a `<!-- bm:groomed-at <sha> -->` footer line instead, which `body` keeps to exactly one), and a groom `stop` re-stamps it
+(`import` turns the key into that line, with the sha it already had)
 — never an abandon, never an execute stop, never an idea or refactor, none of which changed a plan. It is an anchor, not a state: `drift` derives from it how
 far the base has moved under the paths the plan names, and stores nothing.
 
@@ -6031,11 +6032,25 @@ would be invisible to every reader that knows where counters live) or dropping t
 **An over-cap body is cut at a `## ` boundary and links the full file at HEAD** (spec §14.14). `IMPORT_BODY_CAP` is 65,000, under GitHub's 65,536, and `fitBody`
 keeps whole `##` segments from the top and appends `_Truncated. Full text: <SHA-pinned blob link>_`. Whole sections rather than a character count, because a body
 stopping mid-sentence reads as corruption while one that ends after its last whole section and says so reads as what it is. The footer's length is subtracted from
-the cap before fitting, so the footer always survives — a body that lost it to truncation would be re-imported as a duplicate issue by the next resume. The link
+the cap before fitting (with the anchor line's, when there is one), so the footer always survives — a body that lost it to truncation would be re-imported as a
+duplicate issue by the next resume. The link
 is what makes two of §8.1's refusals load-bearing: the link pins `backlog/<path>` at HEAD's sha, so HEAD has to be on some `origin/*` ref (otherwise the link
 404s for everyone else) and `backlog/` has to be clean (otherwise the link shows bytes that differ from what was imported). A resume's one exemption is the
 marker the stopped run wrote itself, while no commit carries it (`??` or `A `): the link never points at it, and without the exemption every resume refused on the
 tool's own file (#218). A committed marker edited by hand is still refused.
+
+**The plan-review mark and the groom anchor move with the item** (#1023). Both were frontmatter keys added after the import was written, and an import that
+copies keys one by one lost each of them without a word. The mark is the costly one: on a tracker the `plan-review` label is the whole of it, so an item a tick
+had groomed and nobody had read arrived as an issue every execute gate let through, and the file that held the mark was then deleted. It rides the `create`
+itself, so no moment exists where the issue is there and the label is not. The anchor is the quiet one: without a `bm:groomed-at` line `planDrift` falls back to
+`created`, which for an imported issue is the time of the import, so a plan that had gone stale before it read `none`. The line goes above the footer, which has
+to stay last, and its length comes out of the cap with the footer's.
+
+What stops the next key from going the same way is `IMPORT_KEYS` in `import-lib.mjs`: every key the store knows, as carried or as dropped with the reason. A
+guard in `import-lib.test.mjs` reads the keys out of `backlog.mjs`, `parseItemForGate`, `tick.mjs` and `scan.util.ts` and fails on one the table is missing. A
+key a person made up is not refused, because it is no reason to stop a migration; it is named on stderr before the marker is written. An issue that an older
+version created without the label is NOT repaired by a resume: from there a lost mark and a plan somebody has approved since look the same, and adding the label
+back would undo the approval.
 
 **Three things are lost, and saying which is the point.** A body over the cap keeps only its leading sections plus the link. `tags:` survive in the footer alone,
 because the tracker's label set is the closed seventeen of `labels.ts` and inventing a label per tag would break that. And an item's git history stays in the

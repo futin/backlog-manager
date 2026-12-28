@@ -6912,6 +6912,107 @@ test('import composes each create from the frontmatter the tracker has a field f
   assert.equal(/\bx, y\b/.test(tagsOutsideFooter), false, 'the tags line must not survive anywhere but the footer')
 })
 
+/** One import of `items`, answering its output and what each `create` sent, keyed by title. */
+async function importedCreates(items) {
+  const { dir } = importFixture({ items })
+  const { routes } = githubRoutes({ projectPath: dir })
+  const { out, requests } = await withApi(routes, (port) => runNode(dir, apiEnv(port, { BM_IMPORT_PACE_MS: '0' }), 'import', 'github'))
+  return { out, creates: Object.fromEntries(posts(requests, 'create').map((r) => [r.body.title, r.body])) }
+}
+
+const FIX_BODY = '## Cause\n\nc\n\n## Fix\n\nf'
+const bugWith = (n, title, line) => ({
+  relPath: `bugs/open/bug-${n}-x.md`,
+  text: itemText(`id: bug-${n}\ntitle: ${title}\ncreated: 2026-01-0${n}${line === '' ? '' : `\n${line}`}`, FIX_BODY),
+})
+
+// #1023. On a tracker the label is the whole of the mark, and the file that held it is deleted at the end of the import: a create without it is an unapproved
+// plan every execute gate lets through.
+test('import sends the plan-review mark with the create, by the presence rule every gate reads it with', async () => {
+  const { out, creates } = await importedCreates([
+    bugWith(1, 'true', 'plan-review: true'),
+    bugWith(2, 'yes', 'plan-review: yes'),
+    bugWith(3, 'bare', 'plan-review:'),
+    bugWith(4, 'false', 'plan-review: false'),
+    bugWith(5, 'capital', 'plan-review: False'),
+    bugWith(6, 'none', ''),
+  ])
+
+  assert.equal(out.status, 0, out.stderr)
+  for (const title of ['true', 'yes', 'bare']) assert.equal(creates[title].planReview, true, title)
+  for (const title of ['false', 'capital', 'none']) assert.equal('planReview' in creates[title], false, title)
+  assert.equal(out.stderr.includes('not carried over'), false, out.stderr)
+})
+
+test('import reads runner-fix: False as unmarked, as the gate does', async () => {
+  const { out, creates } = await importedCreates([bugWith(1, 'off', 'runner-fix: False'), bugWith(2, 'on', 'runner-fix: yes')])
+
+  assert.equal(out.status, 0, out.stderr)
+  assert.equal('runnerFix' in creates.off, false)
+  assert.equal(creates.on.runnerFix, true)
+})
+
+const ANCHOR_SHA = '0b7c742de03946ca842abd4a9bc61a3a88aca063'
+const ANCHOR_LINE = `<!-- bm:groomed-at ${ANCHOR_SHA} -->`
+
+test('import carries groomed-at as the body’s one bm:groomed-at line, above the import footer', async () => {
+  const { out, creates } = await importedCreates([
+    // The plan quotes the line itself: a reader takes the first one it meets, so a quote left above ours would become the anchor.
+    {
+      relPath: 'tasks/open/task-1-one.md',
+      text: itemText(`id: task-1\ntitle: one\ncreated: 2026-01-01\ngroomed-at: ${ANCHOR_SHA}`, '## Plan\n\np\n\n<!-- bm:groomed-at abcdef1 -->'),
+    },
+    { relPath: 'ideas/open/idea-2-two.md', text: itemText(`id: idea-2\ntitle: two\ncreated: 2026-01-02\ngroomed-at: ${ANCHOR_SHA}`, 'x') },
+  ])
+
+  assert.equal(out.status, 0, out.stderr)
+  assert.equal(
+    creates.one.body.trimStart(),
+    `## Plan\n\np\n\n${ANCHOR_LINE}\n\n<!-- bm:imported from=task-1 created=2026-01-01 -->\n_Imported from backlog/tasks/open/task-1-one.md_`,
+  )
+  assert.equal(creates.two.body.includes('bm:groomed-at'), false, 'an idea has no plan to drift')
+  assert.equal(out.stderr.includes('not carried over'), false, out.stderr)
+})
+
+test('import leaves out a groomed-at that is no commit hash, and says so once', async () => {
+  const { out, creates } = await importedCreates([bugWith(1, 'bad', 'groomed-at: nonsense')])
+
+  assert.equal(out.status, 0, out.stderr)
+  assert.equal(creates.bad.body.includes('bm:groomed-at'), false)
+  assert.deepEqual(out.stderr.split('\n').filter((line) => line.includes('not carried over')), ['bug-1: not carried over: groomed-at'])
+})
+
+test('import keeps both the groomed-at line and the footer on an over-cap body', async () => {
+  // Sized so that the last section fits beside the footer alone and not beside the footer and the anchor: a cap that forgot the anchor would overshoot here.
+  const footer = '<!-- bm:imported from=task-1 created=2026-01-01 -->\n_Imported from backlog/tasks/open/task-1-big.md_'
+  const head = '## Goal\n\ng\n\n## Plan\n\n'
+  const plan = head + 'a'.repeat(IMPORT_BODY_CAP - footer.length - 2 - head.length - 10)
+  const { out, creates } = await importedCreates([
+    { relPath: 'tasks/open/task-1-big.md', text: itemText(`id: task-1\ntitle: big\ncreated: 2026-01-01\ngroomed-at: ${ANCHOR_SHA}`, plan) },
+  ])
+
+  assert.equal(out.status, 0, out.stderr)
+  const { body } = creates.big
+  assert.ok(body.includes('## Goal'), 'the sections that fit are kept')
+  assert.ok(body.length <= IMPORT_BODY_CAP, `body is ${body.length} characters`)
+  assert.ok(body.endsWith(`${ANCHOR_LINE}\n\n${footer}`), body.slice(-300))
+})
+
+test('import names a frontmatter key it does not know before it creates anything, and still imports the item', async () => {
+  const { out, creates } = await importedCreates([bugWith(1, 'owned', 'owner: x\ndue: friday'), bugWith(2, 'plain', '')])
+
+  assert.equal(out.status, 0, out.stderr)
+  assert.deepEqual(Object.keys(creates), ['owned', 'plain'])
+  assert.deepEqual(out.stderr.split('\n').filter((line) => line.includes('not carried over')), ['bug-1: not carried over: owner, due'])
+
+  // Said up front, for every item, so an import that stops at its first issue has already named what the files hold and the tracker will not.
+  const { dir } = importFixture({ items: [bugWith(1, 'owned', 'owner: x'), bugWith(2, 'also', 'due: friday')] })
+  const { routes } = githubRoutes({ projectPath: dir, overrides: { '/api/items/create': () => ({ status: 502, body: { error: 'github said no' } }) } })
+  const stopped = await withApi(routes, (port) => runNode(dir, apiEnv(port, { BM_IMPORT_PACE_MS: '0' }), 'import', 'github'))
+  assert.notEqual(stopped.out.status, 0)
+  assert.match(stopped.out.stderr, /^bug-1: not carried over: owner\nbug-2: not carried over: due\n[^]*import stopped at bug-1/m)
+})
+
 test('import lifts a done item’s Outcome out of the body and sends it as the closing comment', async () => {
   const { dir } = importFixture({ items: importItems() })
   const { routes } = githubRoutes({ projectPath: dir })
@@ -7613,7 +7714,8 @@ test('.claude/rules/skills.md carries the import invariant bullet', () => {
 // ── Groom drift (#322): the `groomed-at` anchor and the `drift` verb ──────────────────────────────────────────────────────────────────────────────────────
 //
 // The anchor is written by this tool at the three points a plan can change — a files `new`, a groom `stop` on a bug or a task, a tracker `new`/`body` — and
-// nowhere else. `planDrift` itself is pinned in `drift-lib.test.mjs`; these cases pin who stamps, when, and that `drift` reads the same anchor back.
+// nowhere else; `import` only moves an anchor a file already has. `planDrift` itself is pinned in `drift-lib.test.mjs`; these cases pin who stamps, when, and
+// that `drift` reads the same anchor back.
 
 const headOf = (repo) => spawnSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim()
 

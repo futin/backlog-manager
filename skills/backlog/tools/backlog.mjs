@@ -31,11 +31,14 @@ import {
   importOrder,
   countersOf,
   COUNTER_KEYS,
+  isMarked,
+  groomedAtSha,
+  notCarriedOver,
 } from './import-lib.mjs'
 
 // Groom drift (#322): the `groomed-at` anchor and `planDrift`. A module of its own because `orchestrate.mjs` needs the same function and may not import
 // this file — so it imports a byte-identical copy beside itself, and `drift-lib.test.mjs` holds the two together. See that module's header.
-import { SpawnTimeoutError, headSha, stampGroomedAt, parseGroomedAtFooter, planDrift, driftLine } from './drift-lib.mjs'
+import { SpawnTimeoutError, headSha, stampGroomedAt, stripGroomedAtFooter, parseGroomedAtFooter, planDrift, driftLine } from './drift-lib.mjs'
 import { stampFromEnv } from './origin-stamp.mjs'
 
 // The sections whose plan a `groomed-at` anchor dates: the two `backlog-execute` works. An idea, a refactor or an out-of-scope item has no plan to drift.
@@ -3935,6 +3938,13 @@ async function runCommand(argv) {
       console.log(`resuming: ${map.size} of ${ordered.length} item(s) already imported`)
     }
 
+    // What each file holds that its issue will not, said before anything is written (#1023): the files are deleted at the end, so this line is the only notice.
+    // Not a refusal — a key somebody added by hand is no reason to stop a migration.
+    for (const item of ordered) {
+      const lost = notCarriedOver(item.data, ANCHORED_SECTIONS.has(item.section))
+      if (lost.length > 0) console.error(`${item.id}: not carried over: ${lost.join(', ')}`)
+    }
+
     // --- the marker, then the writes (§8.2) ---------------------------------
     //
     // The marker goes down FIRST because the item write routes refuse a `files` project, and it is not rewritten on a resume: it is already this
@@ -4026,19 +4036,27 @@ async function runCommand(argv) {
         }
 
         const footer = renderImportFooter({ id: item.id, created: item.data.created, tags: item.data.tags, relPath: item.relPath })
-        // The cap is spent on the body, so the footer's length is taken out of it first: the footer is the idempotency key a resume reads, and a body that lost
-        // it to truncation would be re-imported as a second issue.
-        const fitted = fitBody(item.body.trimEnd(), IMPORT_BODY_CAP - footer.length - 2, blobLink(repo, git.sha, item.relPath))
-        const issueBody = fitted.text === '' ? footer : `${fitted.text}\n\n${footer}`
+        // A tracker item keeps its plan's anchor (#322) in the body, so `groomed-at:` moves there (#1023). Without it `drift` would measure from `created`,
+        // which for an imported issue is the import, and call a stale plan current. A line the item's own text quotes is dropped first, as every stamp of ours
+        // does: readers take the first one they meet. Above the footer, which has to stay last.
+        const anchor = ANCHORED_SECTIONS.has(item.section) ? groomedAtSha(item.data) : null
+        const text = anchor === null ? item.body.trimEnd() : stripGroomedAtFooter(item.body)
+        const tail = anchor === null ? footer : `${stampGroomedAt('', anchor)}\n${footer}`
+        // The cap is spent on the body, so the length of what follows it is taken out first: the footer is the idempotency key a resume reads, and a body that
+        // lost it to truncation would be re-imported as a second issue.
+        const fitted = fitBody(text, IMPORT_BODY_CAP - tail.length - 2, blobLink(repo, git.sha, item.relPath))
+        const issueBody = fitted.text === '' ? tail : `${fitted.text}\n\n${tail}`
 
         // `from:` is deliberately NOT sent. The route writes it as a `_From #<n>._` line composed from the OTHER item's issue number, and that number does not
         // exist yet for half the store — pass 2 writes the line itself, once every id is known.
         const payload = { project, section: item.section, title: item.data.title, body: issueBody }
         const kind = typeof item.data.kind === 'string' ? item.data.kind.trim() : ''
         if (kind !== '') payload.kind = kind
-        // Presence, not truth, exactly as `parseItemForGate` reads the same marker: a `runner-fix:` key with any value but `false` means the human who groomed
-        // the item said it repairs the runner.
-        if ('runner-fix' in item.data && String(item.data['runner-fix']).trim() !== 'false') payload.runnerFix = true
+        // Presence, not truth, exactly as `parseItemForGate` reads the same two markers. `runner-fix:` means the human who groomed the item said it repairs the
+        // runner. `plan-review:` means nobody has approved the plan yet, and on a tracker the label is the only place that is kept: an issue created without it
+        // passes every execute gate (#1023).
+        if (isMarked(item.data['runner-fix'])) payload.runnerFix = true
+        if (isMarked(item.data['plan-review'])) payload.planReview = true
 
         // Only where a score means something, the two sections `points` sets one on. A stray or malformed line stays behind rather than stopping the import.
         const points = ANCHORED_SECTIONS.has(item.section) ? parsePoints(item.data.points) : undefined
