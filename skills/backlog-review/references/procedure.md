@@ -86,6 +86,24 @@ what.
 
 Read only each reviewer's returned verdict line, never a report file: `merge` reads the reports.
 
+**When the dispatches come back as launched, not finished, hold the turn with short waits.** Where an Agent call blocks until its agent is done, this turn
+already waited: skip this. Some hosts (the desktop app) start every agent in the background whatever the call says, and then wake the session once per finished
+agent, each time at the price of the whole context. So never end the turn on a launched agent. In the next message send this Bash command 24 times, as 24
+separate foreground calls, and nothing else in that message:
+
+```bash
+i=0; while n=$(grep -liE '^verdict:[[:space:]]*[a-z]' <the dispatched groups' reports> 2>/dev/null | wc -l); [ $n -lt <how many> ] && [ $i -lt 12 ]; do sleep 2; i=$((i+1)); done; echo $n of <how many>
+```
+
+Each call waits at most about 25 seconds, so one message holds the turn for at most 10 minutes; the calls run one after another, and once every file is finished
+the rest return at once. The agents' notices then arrive together with the results. Never make it one long wait instead: a call that runs longer is moved to the
+background soon after an agent reports, and the turn comes back. A report counts only when it holds its `verdict:` line, since a file can exist half-written,
+and the command prints a count and never a line of a report. The reports share a prefix, so `<prefix>.{g1,g2,g3}.md` names them briefly (a single one is
+written out: braces around one name do not expand).
+
+When the last call still counts too few, look at which agents have not sent their notice. None: go on to `merge`, which reports a missing report as `uncovered`.
+Some still running: send the same message once more, then go on to `merge` whatever the count.
+
 ## 3. Merge — `review.mjs merge`
 
 ```bash
@@ -120,6 +138,7 @@ with `report path` set to `<report>` with `.md` replaced by `.retry.md`, `group`
 missing), `manifest path`, and the big pair's model and effort (the manifest's `config.big`, or `config.same` when its `mode` is `same`) as the Agent tool's
 parameters. No earlier findings: those stayed with their groups. When `itemChecks` is `missing`, and only then, the dispatch also carries what group 1's did:
 `item file path` — `<item>`, `item checks: yes`, `outcome: none` when `outcome` is `none`, and `refused calls file` when the caller set it.
+A retry that comes back as launched is waited for as in §2, on its own report.
 Then run `merge` again with exactly the arguments of step 3 plus `--retry <report with .retry.md>`, and `--retry-item-checks` when the retry carried
 `item checks: yes` — the report does not show that it did, so a forgotten flag leaves the review `incomplete`. Its stdout replaces the first one. Still
 `incomplete` after that is the result — there is no second retry; the caller says so with the uncovered files, and with the missing item checks.
@@ -142,7 +161,8 @@ node -e 'const ids=new Set(process.argv[2].split(","));for(const c of JSON.parse
 ```
 
 Dispatch one `backlog-manager:backlog-finding-checker` per id, findings and claims together, **all of them in one message**, never in the background — the same
-rule as §2, and wait for every one inside this turn. Each dispatch carries `worktree` — `<tree>`; `from` and `to` — the manifest's; `finding id` — the id;
+rule as §2, and wait for every one inside this turn. Dispatches that come back as launched are waited for with §2's short waits, on the check paths and with
+`^check:` in place of `^verdict:`; a check still missing after them is `merge`'s `unchecked`. Each dispatch carries `worktree` — `<tree>`; `from` and `to` — the manifest's; `finding id` — the id;
 `finding` — the finding as `<path>:<line> — <severity>: <text>`, exactly as `merge` printed it; `anchor` — its `anchor`, or `none`; and `check path` —
 `<report>` with `.md` replaced by `.check-F<n>.md`, `F<n>` being the id. A claim's dispatch is the same with four differences: `kind: claim`, written so;
 `finding id` — its `C<n>`; `finding` — the claim as `<path>:<line> — Claim: <text>`; and `check path` ending `.check-C<n>.md`. Without `kind: claim` the agent

@@ -4111,6 +4111,52 @@ test('backlog-review offers to fix and commits nothing', () => {
   assert.ok(/headless[^.]*no offer/.test(text), 'backlog-review/SKILL.md no longer says a headless session gets no offer')
 })
 
+// The desktop app returns every Agent call as a background launch and wakes the session once per finished agent. One long wait does not help: the first agent
+// to report moves it to the background and the turn comes back. Waits of about 25 s, all sent in one message, held a turn for 3.5 minutes when this was tried.
+test('the review procedure holds the turn with short waits when its agents come back as launched', () => {
+  const text = fs.readFileSync(REVIEW_PROCEDURE_MD, 'utf8')
+  const section = (from, to) => text.slice(text.indexOf(from), text.indexOf(to)).replace(/\s+/g, ' ')
+  const dispatch = section('## 2. Dispatch', '## 3. Merge')
+  const RULES = [
+    ['Where an Agent call blocks until its agent is done, this turn already waited: skip this', 'the foreground case needs no wait'],
+    ['never end the turn on a launched agent', 'nothing is left running when a turn ends'],
+    ['as 24 separate foreground calls', 'the waits are many short calls in one message'],
+    ['at most 10 minutes', 'the whole wait is bounded'],
+    ['Never make it one long wait instead', 'a long wait is moved to the background'],
+    ['A report counts only when it holds its `verdict:` line', 'a half-written report does not count'],
+    ['never a line of a report', 'the wait prints no report text'],
+    ['go on to `merge`, which reports a missing report as `uncovered`', 'what happens at the limit'],
+    ['send the same message once more, then go on to `merge` whatever the count', 'agents still running get one more wait, not an endless one'],
+  ]
+  for (const [needle, rule] of RULES) {
+    assert.ok(dispatch.includes(needle), `procedure.md §2 lost the rule: ${rule} (${needle})`)
+  }
+  assert.ok(section('## 4. One', '## 4b').includes('comes back as launched is waited for as in §2'), '§4 no longer waits for a launched retry')
+  const check = section('## 4b. Check', '## 5. Re-review')
+  assert.ok(check.includes("waited for with §2's short waits"), '§4b no longer points to the wait in §2')
+  assert.ok(check.includes('`^check:` in place of `^verdict:`'), '§4b no longer says which line finishes a check file')
+})
+
+test('the wait command of the review procedure counts finished files only and prints no report text', () => {
+  const line = fs.readFileSync(REVIEW_PROCEDURE_MD, 'utf8').split('\n').find((l) => l.startsWith('i=0; while n=$(grep'))
+  assert.ok(line, 'procedure.md lost its wait command')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-wait-'))
+  fs.writeFileSync(path.join(dir, 'r.g1.md'), '# Review — x\n\nverdict: approve\n\n## Coverage\n- SECRET-BODY — clean\n')
+  fs.writeFileSync(path.join(dir, 'r.g2.md'), '# Review — x\n\nverdict: fix\n')
+  fs.writeFileSync(path.join(dir, 'r.g3.md'), '# Review — x\n\n')
+  const run = (names, many, cmd = line) =>
+    spawnSync('bash', ['-c', cmd
+      .replace("<the dispatched groups' reports>", names.map((n) => `'${path.join(dir, n)}'`).join(' '))
+      .replaceAll('<how many>', String(many))
+      .replace('sleep 2', 'sleep 0')], { encoding: 'utf8', timeout: 20000 })
+  assert.equal(run(['r.g1.md', 'r.g2.md'], 2).stdout.trim(), '2 of 2')
+  // half-written and missing files: the loop runs out instead of ending early, and says how many are done
+  assert.equal(run(['r.g1.md', 'r.g3.md', 'r.g4.md'], 3).stdout.trim(), '1 of 3')
+  fs.writeFileSync(path.join(dir, 'r.check-F1.md'), 'check: refuted\nevidence: a.mjs:1 SECRET\n')
+  assert.equal(run(['r.check-F1.md'], 1, line.replace('^verdict:', '^check:')).stdout.trim(), '1 of 1')
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
 // A review that went through several compactions fixed on with a context that was mostly summary. The offer of a fresh session is only useful when that session
 // has its input (the report) and its rules (skip to the fix, same checkout, same two rounds), so each of those is pinned beside the offer itself.
 test('backlog-review offers a fresh session after two auto-compactions, with what that session needs', () => {
