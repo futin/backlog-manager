@@ -57,8 +57,8 @@ Two commands, the same in both kinds of project. `backlog-groom` runs them; run 
 - `points <id> <1|2|3|5|8|13|none>` sets a bug's or a task's story points, or clears them. In a files project it rewrites the item's `points:` line and nothing
   else, and the change stays uncommitted. Points say how much work an item is; the one thing that skips an item for its
   score, or for having none, is a limit a person set, on the board's Orchestrate sheet or for the tick.
-- `points-refs [--unscored]` prints finished items a new plan can be compared with, up to two per score: points, id, execute tokens, title. With `--unscored` it
-  prints the items that still need a score. It writes nothing.
+- `points-refs [--unscored]` prints finished items a new plan can be compared with, up to two of the newest per score: points, id, title. With `--unscored` it
+  prints the items that still need a score, and that form alone prints execute tokens, between id and title. It writes nothing.
 
 ## In a tracker project
 

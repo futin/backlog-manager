@@ -5452,6 +5452,11 @@ person, so plans can collect on a project that only a limited machine works on. 
 dollars; nothing converts one into the other. A 5 here and a 5 in another project say nothing about each other. The fixed descriptions in groom's reference are
 for a project with fewer than three scored finished items.
 
+The finished items it prints are the newest two of each value, never picked by their execute tokens, and it prints no token count beside them. That counter is a
+bill, not a size: it leaves out a session that was killed, and it holds the reviewers only for an item that was not run by the orchestrator, so two items with
+the same score once read 189,021 and 4,005,905 tokens. The newest ones are closest to today's code and scoring habits; one that was scored wrongly is put right
+with `points <id> <n>`.
+
 **The scale is checked, against scores nobody touched afterwards.** `orchestrate.mjs init` copies each item's score into the run file and nothing re-reads it,
 so a score corrected after the work cannot make the retro agree with itself. `backlog-retro` groups every dispatched item by that recorded score and prints the
 median cost and the share that needed a fix loop. If a 5 does not cost more than a 2, the scores are measuring nothing, and the table is where that shows.
