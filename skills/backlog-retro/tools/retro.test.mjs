@@ -842,6 +842,19 @@ test('a usage entry with no transcript leaves its item not costed, and both tran
   assert.deepEqual([whole.costed, whole.medianCostUsd], [1, 6]);
 });
 
+// The session a usage limit cut off goes on under `<id>-limit-<n>.jsonl`, and what it spent there is as much the item's as the rest.
+test('a killed usage-limit continuation keeps its item out of the median, and a finished one counts', (t) => {
+  const cut = okResult(3, 10, { is_error: true, result: 'usage limit reached' });
+  const killed = eightPointRow(retroFixture(t), [{ logs: { '': cut, '-limit-1': undefined, '-retry-1': okResult(2) } }]);
+  assert.deepEqual([killed.costed, killed.medianCostUsd], [0, null]);
+  const usage = [
+    { sessionId: 's', kind: 'execute', costUsd: 3, turns: 10 },
+    { sessionId: 's', kind: 'limit', loop: 1, costUsd: 2, turns: 10 }
+  ];
+  const finished = eightPointRow(retroFixture(t), [{ usage, logs: { '': cut, '-limit-1': okResult(2) } }]);
+  assert.deepEqual([finished.costed, finished.medianCostUsd], [1, 5]);
+});
+
 test('a recorded cost of exactly 0 is a measurement', (t) => {
   const row = eightPointRow(retroFixture(t), [{ logs: { '': okResult(0) } }]);
   assert.deepEqual([row.costed, row.medianCostUsd], [1, 0]);

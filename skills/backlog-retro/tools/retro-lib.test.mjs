@@ -228,6 +228,7 @@ test('classifyLog reads the dispatch slot out of the file name', async () => {
   assert.deepEqual(classifyLog('bug-26.jsonl'), { itemId: 'bug-26', kind: 'execute', loop: null });
   assert.deepEqual(classifyLog('task-6-fix-2.jsonl'), { itemId: 'task-6', kind: 'fix', loop: 2 });
   assert.deepEqual(classifyLog('bug-4-retry-1.jsonl'), { itemId: 'bug-4', kind: 'retry', loop: 1 });
+  assert.deepEqual(classifyLog('bug-4-limit-1.jsonl'), { itemId: 'bug-4', kind: 'limit', loop: 1 });
   // The sidecars beside a transcript are not transcripts.
   assert.equal(classifyLog('bug-26.err'), null);
   assert.equal(classifyLog('bug-26.pid'), null);
@@ -240,6 +241,7 @@ test('classifyLog reads a tracker item’s bare-number id, and still refuses its
   assert.deepEqual(classifyLog('18.jsonl'), { itemId: '18', kind: 'execute', loop: null });
   assert.deepEqual(classifyLog('18-fix-2.jsonl'), { itemId: '18', kind: 'fix', loop: 2 });
   assert.deepEqual(classifyLog('18-retry-1.jsonl'), { itemId: '18', kind: 'retry', loop: 1 });
+  assert.deepEqual(classifyLog('18-limit-2.jsonl'), { itemId: '18', kind: 'limit', loop: 2 });
   assert.equal(classifyLog('18.err'), null);
   assert.equal(classifyLog('18.pid'), null);
   // No writer ever puts a `#` in a path, so a file carrying one is a file nobody wrote and must not classify as an item.

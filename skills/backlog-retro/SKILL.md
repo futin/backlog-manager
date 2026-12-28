@@ -66,7 +66,7 @@ The keys of `reviews` are exactly the `file` values the sweep printed. `candidat
 Markdown, in this fixed section order so two reports diff cleanly:
 
 1. **Headline** — spend, cost per merged item, rework share, context re-read, median item wall.
-2. **Where the money went** — by actor (execute / fix / retry / driver), by token type, by project, bugs versus tasks. Then the table by
+2. **Where the money went** — by actor (execute / fix / retry / limit / driver), by token type, by project, bugs versus tasks. Then the table by
    story points (`totals.byPoints`: dispatched items, `costed` — how many of them have their whole cost recorded, which is what the median is taken over —
    median cost and the share that needed a fix loop, "not scored" last); a 5 that does not cost more than a 2 is a finding about the scores, not about the
    items. A row whose `costed` is below its `items` has a measurement gap (a killed session, a missing transcript): report a comparison that rests on such a

@@ -21,6 +21,8 @@ const SUCCESS_STAGES = new Set(['merged', 'branched']);
 // The two dispatch slots that are rework. `execute` is the work; a `retry`
 // is the runner going again after a crash and a `fix` is the reviewer
 // sending it back, and both cost money the item was not supposed to need.
+// A `limit` continuation is neither: it is the same work going on after a
+// usage limit, so it counts in `measured` and never as rework.
 const REWORK_KINDS = new Set(['fix', 'retry']);
 
 // ONE convention for a median, used everywhere one appears: the mean of the
