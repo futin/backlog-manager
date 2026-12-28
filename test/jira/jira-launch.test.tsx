@@ -1497,6 +1497,40 @@ describe('JiraLaunchSheet — prefill from the last session', () => {
     });
   });
 
+  // The repository half of the note says what WAS taken, not what the session would give: a repository already on the sheet when the answer lands stays.
+  describe('the sessions answer landing after the repository was chosen (#1025)', () => {
+    const LATE_WEB = [linkOf({ repo: '/Users/ada/pay-web', surface: null })];
+
+    it('draws no note when the reader picked another repository first', async () => {
+      const view = await mount({ status: TWO, links: null });
+      await userEvent.click(repoPick('pay'));
+      await waitFor(() => expect(startButton()).toBeEnabled());
+      view.withSessions(LATE_WEB);
+      expect(pressedIn('Repository')).toBe('pay');
+      expect(hint()).not.toBeInTheDocument();
+      await settle();
+    });
+
+    it('draws no note when the single mapped path was kept and the session\'s repository was mapped after it', async () => {
+      const view = await mount({ links: null });
+      await waitFor(() => expect(startButton()).toBeEnabled());
+      view.withStatus(TWO);
+      view.withSessions(LATE_WEB);
+      expect(pressedIn('Repository')).toBe('pay');
+      expect(hint()).not.toBeInTheDocument();
+      await settle();
+    });
+
+    it('takes the repository and says so when none was chosen yet', async () => {
+      const view = await mount({ status: TWO, links: null });
+      expect(pressedIn('Repository')).toBeNull();
+      view.withSessions(LATE_WEB);
+      expect(pressedIn('Repository')).toBe('pay-web');
+      expect(hint()).toBeInTheDocument();
+      await waitFor(() => expect(startButton()).toBeEnabled());
+    });
+  });
+
   it('a review sheet takes nothing from the session', async () => {
     server.agents = agents({ desktopAvailable: true, launchSurfaceDefault: 'dashboard' });
     await mount({

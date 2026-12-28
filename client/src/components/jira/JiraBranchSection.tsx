@@ -66,7 +66,9 @@ export interface BranchState {
  * person has not edited the draft, and never while the sheet says `held`, which is while the choice on screen is already spoken for: a Start that is out
  * carries it, and an edited prompt names its branch in text nothing here can rewrite, so moving the draft would send a prompt for one branch beside fields
  * for another. The seed waits rather than being dropped: it applies when the hold ends. `preferredApplied` is recorded at the seed and not asked again
- * later, because "it would apply now" and "it was applied" differ in exactly that case.
+ * later, because "it would apply now" and "it was applied" differ in exactly that case. Refs that were not read seed no `preferred`, early or late, and the
+ * draft opens on the stored defaults. That is a choice, not a limit: Continue takes a typed branch there and the server accepts it, but nothing can say the
+ * session's branch still exists (`preferredBranchApplies`), so naming it is left to the person.
  *
  * `noCheckout` is a trigger-only review's lock (spec §5): the choice is `none`, whatever the draft holds, because the server refuses a trigger with any other
  * mode. It outranks `locked`, so a sheet that opened on the request half (branch locked) and was switched to trigger by a 409 re-derives its choice here.

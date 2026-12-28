@@ -177,7 +177,13 @@ export function JiraLaunchSheet({
   // branch fields and an edited prompt are written for it from then on, so a later mapping must not move them to another repository (#1025).
   const [pickedRepo, setRepo] = useState('');
   const repo = pickedRepo !== '' ? pickedRepo : (linkRepo ?? (paths.length === 1 ? paths[0] : ''));
-  if (pickedRepo === '' && repo !== '') setRepo(repo);
+  // Whether the last session gave the repository, recorded when it is kept, as `surfaceFromLink` is for Open in: a session that lands after a pick gives none,
+  // though it names a mapped one. Only among several, since a single mapped path is the same either way.
+  const [repoFromLink, setRepoFromLink] = useState(false);
+  if (pickedRepo === '' && repo !== '') {
+    setRepo(repo);
+    setRepoFromLink(linkRepo !== null && paths.length > 1);
+  }
   // Why the repository on screen can no longer be launched in, or `null`: a newer read of the settings maps the project without it (#1025). Asked of the
   // mapping and not of `paths`, since a review's are the merge request's candidates, handed in once at open. The repository, clicked or derived, is
   // kept and Start held, rather than dropped: dropping it would re-seed the branch fields, and with one path left would move an edited prompt to a
@@ -228,11 +234,9 @@ export function JiraLaunchSheet({
   const held = busy || edited !== null;
   const branch = useBranchState(action, repo, issue.key, issue.summary, defaults, review?.mr.sourceBranch ?? null, preferred, trigger, held);
   const branchSent = branch.ready && branch.refusal === null;
-  // The hint is drawn only when a field was actually taken from the link: a repository among several (a single mapped path is the same either way), an Open
-  // in that is drawn, or a branch the refs still list. `now` ticks a minute at a time only while there is a link to age.
-  const prefilled =
-    link !== null &&
-    ((linkRepo !== null && paths.length > 1) || (surfaceFromLink && offersDesktop) || (branch.ready && branch.preferredApplied));
+  // The hint is drawn only when a field was actually taken from the link. Each of the three reads what was recorded when its field was seeded, never whether
+  // the link would seed it now: the sessions can land after the reader has chosen (#1025). `now` ticks a minute at a time only while there is a link to age.
+  const prefilled = link !== null && (repoFromLink || (surfaceFromLink && offersDesktop) || (branch.ready && branch.preferredApplied));
   const now = useNow(link !== null);
   const choiceKey = JSON.stringify(branch.choice);
   // The choice the preview may be asked about — the live one once it has stood still (I1). Typing (a field or a switch inside the same mode) waits
