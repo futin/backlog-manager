@@ -6202,7 +6202,9 @@ answered stayed pending for every later ask to join. `sendGet` (`lib/http.ts`) i
 - The outcome is raced against the abort. Most readers turn a body that does not parse into `null`, so an aborted body would read as `malformed response`.
 
 `sendJson` makes the same three (#1026), through the one function both call, and the guard also fails on an export of `http.ts` that hands back a `Response`,
-the shape that lets a body be read outside the deadline. It asks the type checker, not the text, so an alias or a default export cannot slip past it.
+the shape that lets a body be read outside the deadline. It asks the type checker, not the text, so an alias, a default export or
+`export const raw = fetch` is caught like a plain function. A `Response` cast to another type, or passed on through a callback, is not; the guard's own comment
+lists what it leaves out.
 
 **A dropped answer is not a cancelled request (#1026).** The Jira board's drag, the machine offers, the Lift review check and the board sheet's cached list each
 ignored an answer nobody wanted any more and left its request running. Six quick lifts on a slow Jira were enough to fill the browser's ~6 connections, and the

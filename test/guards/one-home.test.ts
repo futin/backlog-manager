@@ -333,7 +333,14 @@ describe('one home per copied behaviour (#658)', () => {
     `Response` is that hole however it is spelled, so the type checker is asked what each export gives its caller: a default export, an alias, an inferred
     type and a `Response` inside an object all read the same to it, where matching the source text saw only the spellings somebody had thought of. `any` is
     refused as well, because it can hide a `Response` — and it is what `Response` itself would turn into if the DOM types ever failed to load.
-    A reader a caller passes in may still return the `Response` it is given; that is the caller's file, which this rule does not read.
+
+    What it deliberately does not cover, so an empty result claims no more than this:
+    - a `Response` whose type was given up: cast to another type, typed `unknown` (as `postJson`'s `body` rightly is), or thrown;
+    - a piece of one under a type of its own: the `body` stream, a bound `res.text`, a `Pick<Response, 'text'>`;
+    - a `Response` that reaches the caller through a parameter: given to a callback, which is what a reader is, or written into an object passed in. A
+      reader may return the `Response` it is given; that is the caller's file, which this rule does not read;
+    - an object whose type is declared in another file and holds one among its members (`window`, whose `fetch` is one): such a type is opened for what a call
+      to it returns and for its type arguments only. For the DOM and ES types that is the choice; no file of ours is meant, since `http.ts` imports none.
   */
   const libFiles = new Map<string, ts.SourceFile | undefined>();
 
@@ -362,25 +369,32 @@ describe('one home per copied behaviour (#658)', () => {
     const module = checker.getSymbolAtLocation(sf);
     if (module === undefined) throw new Error(`${FETCH_HOME} is not a module`);
 
-    /** The word for what `type` gives away: a `Response`, an `any`, or nothing. Walks unions, type arguments, base types, and a type of ours' results and
-     *  properties. */
+    /** The word for what `type` gives away: a `Response`, an `any`, or nothing. */
     const leak = (type: ts.Type, seen: Set<ts.Type>): 'a Response' | 'any' | null => {
       if (seen.has(type)) return null;
       seen.add(type);
       if (type.flags & ts.TypeFlags.Any) return 'any';
-      if (type.symbol?.name === 'Response') return 'a Response';
-      const inside: ts.Type[] = type.isUnionOrIntersection() ? [...type.types] : [];
-      if (type.flags & ts.TypeFlags.Object && (type as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference) {
-        inside.push(...checker.getTypeArguments(type as ts.TypeReference));
+      // `Body` is the half of `Response` that is read, and the interface it extends.
+      if (type.symbol?.name === 'Response' || type.symbol?.name === 'Body') return 'a Response';
+      const inside: (ts.Type | undefined)[] = type.isUnionOrIntersection() ? [...type.types] : [];
+      // `<T extends Response>`: a caller that names no `T` is handed the constraint.
+      if (type.flags & ts.TypeFlags.Instantiable) inside.push(checker.getBaseConstraintOfType(type));
+      // What a call gives back counts wherever the signature is declared: `export const raw = fetch` is typed by the DOM's file, not by this one.
+      for (const s of [...type.getCallSignatures(), ...type.getConstructSignatures()]) {
+        inside.push(s.getReturnType(), ...(s.getTypeParameters() ?? []).map((p) => p.getDefault()));
       }
-      if (type.isClassOrInterface()) inside.push(...checker.getBaseTypes(type));
-      // Only a type written in this file is opened up: a DOM or ES type's own members (`Error`, `Promise.then`) are not what an export hands back.
-      if (type.symbol?.declarations?.some((d) => d.getSourceFile() === sf)) {
-        inside.push(...[...type.getCallSignatures(), ...type.getConstructSignatures()].map((s) => s.getReturnType()));
+      inside.push(...checker.getIndexInfosOfType(type).map((i) => i.type));
+      const flags = type.flags & ts.TypeFlags.Object ? (type as ts.ObjectType).objectFlags : 0;
+      if (flags & ts.ObjectFlags.Reference) inside.push(...checker.getTypeArguments(type as ts.TypeReference));
+      // Members are opened only for a type written in this file, or mapped from another (`Readonly<…>`): a DOM or ES type's own (`AbortSignal.reason`, an
+      // `any`) are not what an export hands back.
+      if (flags & ts.ObjectFlags.Mapped || type.symbol?.declarations?.some((d) => d.getSourceFile() === sf)) {
+        const generic = flags & ts.ObjectFlags.Reference ? (type as ts.TypeReference).target : type;
+        if (generic.isClassOrInterface()) inside.push(...checker.getBaseTypes(generic));
         inside.push(...type.getProperties().map((p) => checker.getTypeOfSymbolAtLocation(p, sf)));
       }
       for (const t of inside) {
-        const found = leak(t, seen);
+        const found = t === undefined ? null : leak(t, seen);
         if (found !== null) return found;
       }
       return null;
@@ -417,6 +431,19 @@ describe('one home per copied behaviour (#658)', () => {
     ['export const raw = async (url: string) => ({ res: await fetch(url) });', 'raw hands back a Response'],
     ['export const api = { raw: (url: string) => fetch(url) };', 'api hands back a Response'],
     ['export class Api {\n  raw(url: string) {\n    return fetch(url);\n  }\n}', 'Api hands back a Response'],
+    // A signature declared outside `http.ts`: the DOM's own `fetch`, as it is, bound, as a member and as a result.
+    ['export const raw = fetch;', 'raw hands back a Response'],
+    ['export { fetch as raw };', 'raw hands back a Response'],
+    ['export const raw = fetch.bind(null);', 'raw hands back a Response'],
+    ['export const api = { raw: fetch };', 'api hands back a Response'],
+    ['export const raw = () => fetch;', 'raw hands back a Response'],
+    // A `Response` behind a type parameter, an index signature, a mapped type, a generic interface, and the `Body` it extends.
+    ['export const raw = <T extends Response>(url: string) => fetch(url) as Promise<T>;', 'raw hands back a Response'],
+    ['export const raw = <T = Response>(url: string) => fetch(url) as Promise<T>;', 'raw hands back a Response'],
+    ['export const sent: { [url: string]: Promise<Response> } = {};', 'sent hands back a Response'],
+    ['export const raw = async (url: string): Promise<Readonly<{ res: Response }>> => ({ res: await fetch(url) });', 'raw hands back a Response'],
+    ['interface Reply<T> extends Response { of?: T }\nexport const raw = (url: string): Promise<Reply<1>> => fetch(url);', 'raw hands back a Response'],
+    ['export const raw = (url: string): Promise<Body> => fetch(url);', 'raw hands back a Response'],
     ['export const raw = async (url: string): Promise<any> => fetch(url);', 'raw hands back any']
   ])('the Response rule names %j', (planted, message) => {
     const src = readFileSync(join(ROOT, FETCH_HOME), 'utf8');
@@ -426,6 +453,11 @@ describe('one home per copied behaviour (#658)', () => {
   it('the Response rule passes a reader that takes one, and a type that names one', () => {
     const src = 'export type Reader<T> = (res: Response) => T;\nexport const ok = <T>(read: Reader<T>): Promise<T> => fetch("/api/x").then(read);\n';
     expect(responseExports(src)).toEqual({ exported: ['ok'], offenders: [] });
+  });
+
+  it('the Response rule passes a DOM object that merely has an `any` among its members', () => {
+    const src = 'export const stop = () => new AbortController();\nexport const later = (ms: number) => setTimeout(() => undefined, ms);\n';
+    expect(responseExports(src)).toEqual({ exported: ['stop', 'later'], offenders: [] });
   });
 
   it.each(['refetch()', 'fetchJiraDetail(key)', 'state.refetch()', 'prefetch(url)', '// await fetch(url)', '/* window.fetch(url) */'])(
