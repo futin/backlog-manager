@@ -304,6 +304,28 @@ test('readSession separates a spend limit from any other error', async (t) => {
   assert.equal(readSession(other, {}).result.terminated, 'error');
 });
 
+// #1029: the CLI reports the account usage limit as a 429 on the result or a `rate_limit` error on the last assistant event, and never says "spend limit".
+// `test/guards/usage-limit-twin.test.ts` holds this rule to orchestrate.mjs's `detectUsageLimit`.
+test('readSession names a usage-limit apart from a spend limit and any other error', async (t) => {
+  const { readSession } = await import('./lib/sessions.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-retro-log-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const terminated = (...events) => {
+    const file = path.join(dir, 'a-1.jsonl');
+    fs.writeFileSync(file, events.map((e) => `${JSON.stringify(e)}\n`).join(''));
+    return readSession(file, {}).result.terminated;
+  };
+  const limited = { type: 'assistant', message: {}, error: 'rate_limit' };
+  const clean = { type: 'assistant', message: {} };
+  const failed = (fields = {}) => ({ type: 'result', is_error: true, ...fields });
+
+  assert.equal(terminated(clean, failed({ api_error_status: 429 })), 'usage-limit', 'a 429');
+  assert.equal(terminated(limited, failed()), 'usage-limit', 'a rate_limit assistant error without a 429');
+  assert.equal(terminated(limited, failed({ api_error_status: 429, result: "You've hit your spend limit" })), 'spend-limit', 'a spend limit with a 429');
+  assert.equal(terminated(clean, failed({ api_error_status: 500 })), 'error', 'a 500');
+  assert.equal(terminated(limited, clean, failed()), 'error', 'a rate_limit the session recovered from');
+});
+
 test('readSession reports a killed session as result: null but still measures its context', async (t) => {
   const { readSession } = await import('./lib/sessions.mjs');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-retro-log-'));
@@ -1057,6 +1079,25 @@ test('the mode split matches sessions and reviews within one storage location, n
   );
   assert.deepEqual(totals.fixLoops.byMode.resumed.nextPass, { approve: 0, fix: 1 });
   assert.deepEqual(totals.fixLoops.byMode.fresh.nextPass, { approve: 1, fix: 0 });
+});
+
+// #1029: the fix-loop cost used to include crash retries, so one retry and no fix round printed `0 loop(s), $5.00`.
+test('retries are costed beside the fix loops and never inside them', async () => {
+  const { computeTotals } = await import('./lib/totals.mjs');
+  const work = modeSession('bug-1', { sessionId: 's1', cost: 9 });
+  const retry = modeSession('bug-1-retry-1', { sessionId: 's2', cost: 5 });
+  const fix = modeSession('bug-1-fix-1', { sessionId: 's2', cost: 2 });
+
+  const retryOnly = computeTotals(modeSweep([work, retry]));
+  assert.equal(retryOnly.fixLoops.costUsd, 0);
+  assert.deepEqual(retryOnly.retries, { count: 1, costUsd: 5 });
+
+  const both = computeTotals(modeSweep([work, retry, fix]));
+  assert.equal(both.fixLoops.costUsd, 2);
+  assert.equal(both.fixLoops.byMode.resumed.costUsd + both.fixLoops.byMode.fresh.costUsd, both.fixLoops.costUsd);
+  assert.deepEqual(both.retries, { count: 1, costUsd: 5 });
+
+  assert.deepEqual(computeTotals(modeSweep([work])).retries, { count: 0, costUsd: 0 });
 });
 
 test('computePrevious reads a record with no mode split as not comparable, never as zero loops', async (t) => {

@@ -1888,7 +1888,8 @@ script rather than a documented one-liner is drift. A `tailscale serve` typed by
 repo, outside git, and surviving reboots. compose reads `BM_WEB_PORT` from `.env`; the moment that variable moves because something else on the machine claimed
 5177, the copy inside tailscaled keeps pointing at the old port and the phone gets a bare 502 from Tailscale, which reads as a Tailscale fault rather than a
 stale mapping. This machine already sits on a non-default `BM_WEB_PORT`, so that is not hypothetical. The script resolves the port the way compose resolves it —
-an exported variable wins over the file, and the fallback is the compose default — so there is no second copy to keep in sync, and `scripts/tailnet.test.mjs`
+an exported variable wins over the file, a repeated key keeps its last line, and an empty value falls back to the compose default like a
+missing one — so there is no second copy to keep in sync, and `scripts/tailnet.test.mjs`
 asserts against the source text that `5177` appears exactly once and no other port literal appears at all.
 
 Three properties are deliberate and each costs something if traded away:
@@ -6037,7 +6038,8 @@ is one extra comment per item that has counters, which is the cheapest of the op
 would be invisible to every reader that knows where counters live) or dropping them (losing the only record of how long somebody spent).
 
 **An over-cap body is cut at a `## ` boundary and links the full file at HEAD** (spec §14.14). `IMPORT_BODY_CAP` is 65,000, under GitHub's 65,536, and `fitBody`
-keeps whole `##` segments from the top and appends `_Truncated. Full text: <SHA-pinned blob link>_`. Whole sections rather than a character count, because a body
+keeps whole `##` segments from the top (a `## ` line inside a code fence starts none, #1029) and appends `_Truncated. Full text: <SHA-pinned blob link>_`. Whole
+sections rather than a character count, because a body
 stopping mid-sentence reads as corruption while one that ends after its last whole section and says so reads as what it is. The footer's length is subtracted from
 the cap before fitting (with the anchor line's, when there is one), so the footer always survives — a body that lost it to truncation would be re-imported as a
 duplicate issue by the next resume. The link

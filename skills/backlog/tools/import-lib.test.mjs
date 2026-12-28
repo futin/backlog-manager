@@ -61,6 +61,55 @@ test('splitOutcome ignores a level-three ### Outcome', () => {
   assert.equal(outcome, '')
 })
 
+// #1029: item text quotes the format it is written in, so a plan can hold a fenced `## Outcome` template. Read as the heading, the template was posted as the
+// closing comment and the body kept an unclosed fence plus the real Outcome.
+
+test('splitOutcome skips a fenced ## Outcome and lifts the real one', () => {
+  const fence = '```\n## Outcome\ntemplate\n```'
+  const { rest, outcome } = splitOutcome(`## Plan\n${fence}\n\n## Outcome\nreal\n`)
+  assert.equal(outcome, 'real')
+  assert.equal(rest, `## Plan\n${fence}\n`)
+})
+
+test('splitOutcome takes the last of two unfenced ## Outcome headings', () => {
+  const { rest, outcome } = splitOutcome('## Outcome\nfirst try\n\n## Outcome\nsecond try\n')
+  assert.equal(outcome, 'second try')
+  assert.equal(rest, '## Outcome\nfirst try\n')
+})
+
+test('splitOutcome leaves a body whose only ## Outcome is fenced identical', () => {
+  const body = '## Plan\n```md\n## Outcome\ntemplate\n```\nafter\n'
+  assert.deepEqual(splitOutcome(body), { rest: body, outcome: '' })
+})
+
+test('splitOutcome does not end the Outcome at a ## line inside a fence', () => {
+  const { rest, outcome } = splitOutcome('## Outcome\n```\n## not a heading\n```\ntail\n\n## Notes\ny\n')
+  assert.equal(outcome, '```\n## not a heading\n```\ntail')
+  assert.equal(rest, '## Notes\ny\n')
+})
+
+test('splitOutcome reads a tilde fence, and closes a fence only on its own character at its own length', () => {
+  for (const [open, inner, close] of [
+    ['~~~ md', 'x', '~~~'],
+    ['~~~', '```', '~~~'],
+    ['````', '```', '````'],
+    ['   ```js', '~~~', '  `````'],
+    ['```', '``` not a close', '```'],
+  ]) {
+    // The fenced template comes AFTER the real heading, so the last-heading rule alone would pick it.
+    const notes = `## Notes\n${open}\n${inner}\n## Outcome\ntemplate\n${close}\n`
+    const { rest, outcome } = splitOutcome(`## Outcome\nreal\n\n${notes}`)
+    assert.equal(outcome, 'real', open)
+    assert.equal(rest, notes, open)
+  }
+})
+
+test('splitOutcome does not read inline code or a four-space indent as an opening fence', () => {
+  for (const line of ['```inline``` code', '    ```']) {
+    assert.equal(splitOutcome(`## Plan\n${line}\n\n## Outcome\nreal\n`).outcome, 'real', line)
+  }
+})
+
 // --- renderImportFooter / parseImportFooter ----------------------------------
 // Two lines doing two different jobs: the HTML comment is the idempotency key a resume reads (§8.6) and the readable line is for a human scrolling the issue.
 // Keeping them separate is what lets the parser match only the marker, so a body that merely mentions an old id is never mistaken for an imported one.
@@ -174,6 +223,18 @@ test('fitBody answers the trailer alone when the preamble itself is over cap', (
   assert.equal(fitted.truncated, true)
   assert.ok(fitted.text.startsWith('_Truncated. Full text:'), fitted.text)
   assert.equal(fitted.text, `_Truncated. Full text: ${LINK}_`)
+})
+
+test('fitBody keeps a fence whole or drops it whole when the cap falls inside a fenced ## line', () => {
+  const a = `## A\n${'a'.repeat(300)}`
+  const b = `## B\n\`\`\`\n${'b'.repeat(200)}\n## fenced\n${'c'.repeat(200)}\n\`\`\``
+  const d = `## D\n${'d'.repeat(600)}`
+  // Room for A and the top of B, up to the fenced line: B goes as one piece.
+  const dropped = fitBody([a, b, d].join('\n'), 700, LINK)
+  assert.equal(dropped.text, `${a}\n\n_Truncated. Full text: ${LINK}_`)
+  // Room for A and all of B, and the fence is still closed.
+  const kept = fitBody([a, b, d].join('\n'), 1000, LINK)
+  assert.equal(kept.text, `${a}\n${b}\n\n_Truncated. Full text: ${LINK}_`)
 })
 
 test('fitBody cuts a 70,000-character body to under IMPORT_BODY_CAP', () => {
