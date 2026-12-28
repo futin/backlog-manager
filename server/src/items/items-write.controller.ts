@@ -222,12 +222,13 @@ export class ItemsWriteController {
     const finished = claimFinishedOf(raw.finished);
 
     const w = writable(this.items.writerFor(project));
-    // `state` is the ONE field on these twelve routes taken outright, and it is
-    // safe for the reason the dispatch route's `prompt` is not: no predicate
-    // branches on it. It is the `ClaimState` task-47's driver publishes,
-    // round-tripped into a comment this app wrote and back out again; its one
-    // reader (task-48's remote-run assembly) only DRAWS it, and reads it
-    // tolerantly. `run`, one route over, is the opposite case and is validated
+    // `state` is the ONE field on these thirteen routes taken outright. It is the
+    // `ClaimState` task-47's driver publishes, round-tripped into a comment this
+    // app wrote and back out again, and both its readers go through
+    // `readClaimState`, which drops what is not well formed. Task-48's remote-run
+    // assembly only DRAWS it. `tracker/hold.ts` decides on ONE field, `stage`: a
+    // wrong one here can put a hold on the issue or hide one, never start
+    // anything, and only the claim's own holder or run can send it. `run`, one route over, is the opposite case and is validated
     // field by field for exactly that reason — and so is `finished`, which a
     // derived run's status is decided from.
     return answer(await w.writer.heartbeat(w.project, w.marker, { project, id, commentId, session, runId, state: raw.state, finished }));
@@ -419,7 +420,8 @@ function commentIdOf(value: unknown): number {
  * (`GithubSource.claim`), so a value of the wrong type here does not merely
  * travel through and come back out again — it silently matches no run,
  * contests its own run's claim, and the resumed driver loses the item it
- * already held. `state` has no such reading and is round-tripped verbatim.
+ * already held. `state` is round-tripped verbatim: its one deciding reader,
+ * `tracker/hold.ts`, takes only `stage` from it, and checks it on the way out.
  *
  * Each refusal NAMES the field, `run.mergeMode` rather than `run`, because the
  * caller is a CLI composing this object out of a run file: "something in `run`

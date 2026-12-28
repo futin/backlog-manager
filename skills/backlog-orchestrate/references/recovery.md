@@ -172,7 +172,8 @@ it does not stop a resume. A files project's rows have no `claim` key at all.
   ```
 
   `--detail` is mandatory on every `attention` call — omitting it exits `1` with the usage line, and an attention row with no detail would be a drawer entry
-  that says nothing anyway. Then let the next run pick the item up from the top.
+  that says nothing anyway. The next run takes the item from the top: in a files project at once, in a tracker project only after a person has cleared the hold
+  this park puts on it (`Clear hold` in the item on the board, or `backlog.mjs unhold <n>`), so say that in the summary.
 
 **Then pick up the usage the crashed driver never recorded.** SKILL.md §5 stamps what each dispatched session cost onto its queue item, and a run that died
 between a session finishing and that call landing has the number sitting in `logs/` with nothing pointing at it — and the logs are pruned long before the run

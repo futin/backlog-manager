@@ -111,8 +111,8 @@ Three outcomes, and the tool prints which:
 
 ## §3 Pre-flight, per item — A stop claims too
 
-**`stage <n> parked` and `stage <n> needs-answers` claim the issue first when this run never did**, because the claim comment is the only record of the stop that
-outlives the run: the board's band, the next run's gate and a tick's pick are all read off it. Without one the stop leaves nothing to hold, and the next run
+**`stage <n> parked` and `stage <n> needs-answers` claim the issue first when this run never did, or handed its claim over**, because the claim comment is the
+only record of the stop that outlives the run: the board's band, the next run's gate and a tick's pick are all read off it. Without one the stop leaves nothing to hold, and the next run
 takes the item again and stops on the same decision. The claim is `preflight`'s own, and two of its outcomes read the same here:
 
 - **`"stage":"skipped"`**, exit `0` — somebody else holds the issue, so it is theirs and not this run's to stop. Move to the next item.
@@ -120,6 +120,9 @@ takes the item again and stops on the same decision. The claim is `preflight`'s 
   Do not retry it: the item is out of this run either way, and `attention` has already told the person.
 
 An issue this run already claimed is not claimed again. A `parked` item's claim is released at once and a `needs-answers` one at `finish`; the hold outlives both.
+
+**A resumed run does not take a `needs-answers` item back once its claim was ended**, by a groom, a cleared hold or anybody's `start`. `claim` prints one stderr
+line, `<n> is not claimed again: …`, and goes on. Leave the item at `needs-answers`: a person may have settled it, and the next run reads what the issue says.
 
 ## §3 Pre-flight, per item — Hunt for open questions: `attention` becomes a comment
 

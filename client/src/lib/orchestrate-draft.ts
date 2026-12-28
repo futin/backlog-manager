@@ -181,7 +181,8 @@ export const ALL_ON_HOLD = 'every item in this queue is on hold. Clear a hold fi
  * empty list, and leaving the list out instead would drain everything, above the limit included.
  *
  * A queue that is empty because every item is in progress is a refusal either way, and speaks before the limit does: raising the limit would show nothing.
- * So is one where the only items left are on hold, and it speaks first of all: a hold is the one of these the reader can lift.
+ * So is one where the only items left are on hold, and it speaks first of all: a hold is the one of these the reader can lift. "Left" counts the ungroomed
+ * rows, which stay in the queue held or not: a queue of those alone may be started, with or without a held item beside it, and the run then reports each one.
  */
 export function selectionRefusal(
   queueLength: number,

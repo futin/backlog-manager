@@ -45,7 +45,7 @@ paths: ["server/src/items/**", "server/src/git-run.util.ts", "server/src/release
   order: a fresh read, a 409 `#<n> is not a bug or a task` (a clear is never refused for that), the missing label ADDED, every other `points:*` label REMOVED (a
   404 is success), a re-read into the cache. The add goes first so a failure half way leaves two scores, read as the higher one and reported, and never none;
   the refusal is answered, the re-read still runs, and the same request finishes the job. `create` takes an optional `points` too. The thirteenth, `unhold`,
-  takes `{ project, id, commentId, session }` with `commentId` a positive integer or a 400, and stamps `cleared` on that claim comment (`clearVerdict`,
+  takes `{ project, id, commentId, session? }` with `commentId` a positive integer or a 400, and stamps `cleared` on that claim comment (`clearVerdict`,
   `tracker/hold.ts`, over a fresh read); it moves no label, a repeat writes nothing and succeeds, and held, stopped-again and not-on-hold are 409s.
   The two READS beside them are unguarded like every other GET: `GET /api/items/claim`, which exists because `start` and `stop` are two processes, and
   `GET /api/items/held` (`localHold`, `items/held.util.ts`), which reports a local `execute/<n>` branch and `.worktrees/execute-<n>` for the Lift review

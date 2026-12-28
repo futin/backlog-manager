@@ -115,6 +115,19 @@ describe('HoldClear, what it shows', () => {
     ]);
   });
 
+  // Neither of the two implies the other: a run can record a branch and lose its worktree, or be stopped over a tree it never made a branch for.
+  it.each([
+    ['worktree', { worktree: '/home/u/alpha/.worktrees/execute-31' }, '/home/u/alpha/.worktrees/execute-31'],
+    ['branch', { branch: 'execute/31' }, 'execute/31']
+  ])('draws the %s alone when the claim has only that', (label, over, value) => {
+    render(<HoldClear item={held({ kind: 'parked', at: daysAgoStamp(1), commentId: 9001, run: 'r1', ...over })} onCleared={() => {}} />);
+    expect(facts()).toEqual([
+      ['on hold', NO_REASON],
+      ['run', 'r1'],
+      [label, value]
+    ]);
+  });
+
   it('shows a long reason as plain text, its line breaks kept', () => {
     const reason = 'first line\n<b>x</b> in the second\nthird';
     render(<HoldClear item={held({ ...PARKED, reason })} onCleared={() => {}} />);
@@ -165,12 +178,12 @@ describe('HoldClear, the confirmation', () => {
   });
 });
 
-describe('HoldClear, the write', () => {
-  async function confirm(): Promise<void> {
-    await userEvent.click(screen.getByTestId('hold-clear'));
-    await userEvent.click(screen.getByTestId('hold-clear-confirm-accept'));
-  }
+async function confirm(): Promise<void> {
+  await userEvent.click(screen.getByTestId('hold-clear'));
+  await userEvent.click(screen.getByTestId('hold-clear-confirm-accept'));
+}
 
+describe('HoldClear, the write', () => {
   it('sends the comment it is showing, once, and asks for a re-read', async () => {
     const onCleared = jest.fn();
     const { rerender } = render(<HoldClear item={held(PARKED)} onCleared={onCleared} />);
@@ -255,6 +268,43 @@ describe('ItemModal draws HoldClear', () => {
     const lift = screen.getByTestId('review-lift');
     expect(dispatch.compareDocumentPosition(clear) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(clear.compareDocumentPosition(lift) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  // The modal traps no focus, so the keyboard can open a card behind it while it stays mounted: whatever the first item's control was in the middle of must not
+  // follow. The other item has the same number in another repo, because an id alone does not name an item on a board of several projects.
+  it('carries neither a refusal nor an open question over to the next item', async () => {
+    const other: BacklogItem = { ...held({ ...ASKED }), title: 'the other', path: 'gh:futin/y#31' };
+    const first = held(PARKED);
+    const modal = (item: BacklogItem) => <ItemModal item={item} hues={HUES} onClose={() => {}} onCleared={() => {}} />;
+    answer = { status: 409, body: { error: '#31 was stopped again since — reload and read the new reason' } };
+    const { rerender } = render(modal(first));
+    await screen.findByText('body');
+    await confirm();
+    await screen.findByTestId('hold-clear-error');
+    rerender(modal(other));
+    await screen.findByText('body');
+    expect(screen.queryByTestId('hold-clear-error')).toBeNull();
+    expect(screen.getByTestId('hold-clear')).toBeEnabled();
+
+    await userEvent.click(screen.getByTestId('hold-clear'));
+    expect(screen.getByTestId('hold-clear-confirm')).toBeInTheDocument();
+    rerender(modal(first));
+    await screen.findByText('body');
+    expect(screen.queryByTestId('hold-clear-confirm')).toBeNull();
+  });
+
+  it('does not carry the open question of another control over either', async () => {
+    const first: BacklogItem = { ...ITEM, inReview: true, inReviewNoPr: true };
+    const other: BacklogItem = { ...first, title: 'the other', path: 'gh:futin/y#31' };
+    const modal = (item: BacklogItem) => <ItemModal item={item} hues={HUES} onClose={() => {}} onLifted={() => {}} />;
+    const { rerender } = render(modal(first));
+    await screen.findByText('body');
+    await userEvent.click(screen.getByTestId('review-lift'));
+    expect(await screen.findByTestId('review-lift-confirm')).toBeInTheDocument();
+    rerender(modal(other));
+    await screen.findByText('body');
+    expect(screen.queryByTestId('review-lift-confirm')).toBeNull();
+    expect(screen.getByTestId('review-lift')).toBeEnabled();
   });
 
   it('shows the reason with no Clear hold when the mount passes no onCleared', async () => {

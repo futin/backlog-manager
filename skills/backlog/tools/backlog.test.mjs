@@ -3650,6 +3650,7 @@ test('backlog-execute refuses a held item, names both ways to clear it, and lets
     ['`Clear hold`', "the board's way out"],
     ['`backlog.mjs unhold <id>`', "the terminal's way out"],
     ['`--fix-rounds`', 'the one trigger that may work on a held item'],
+    ['"commentsUnread":true', 'an item whose comments are unread may be on hold, so it is refused too'],
   ]
   for (const [needle, rule] of RULES) {
     assert.ok(section.includes(needle), `backlog-execute/SKILL.md lost the rule: ${rule} (${needle})`)
@@ -7842,6 +7843,12 @@ test('API mode: unhold on an item with no hold, or on none at all, says so and p
   assert.equal(free.out.status, 1)
   assert.equal(free.out.stderr, '#31 is not on hold\n')
   assert.deepEqual(unholdPosts(free.requests), [])
+
+  // While the server cannot tell the claims yet, "not on hold" would be a guess, and somebody would take it for an answer.
+  const unread = await withApi(unholdRoutes(dir, { commentsUnread: true }), async (port) => runNode(dir, apiEnv(port), 'unhold', '31'))
+  assert.equal(unread.out.status, 1)
+  assert.equal(unread.out.stderr, 'the comments on this issue have not been read yet — try again in a moment\n')
+  assert.deepEqual(unholdPosts(unread.requests), [])
 
   const gone = await withApi(unholdRoutes(dir), async (port) => runNode(dir, apiEnv(port), 'unhold', '32'))
   assert.equal(gone.out.status, 1)

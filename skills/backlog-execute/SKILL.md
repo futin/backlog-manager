@@ -246,6 +246,8 @@ whole execute session spent on it. The section check is what makes the gate tota
   `a run stopped this item for a person — clear the hold first` — an orchestrator run parked it or left it on open questions, and nobody has settled that yet.
   Name both ways to clear it: `Clear hold` in the item on the board, or `backlog.mjs unhold <id>`. Clearing is the person's act, never this skill's. One
   exception: a trigger carrying `--fix-rounds` goes on, because it was started to finish exactly such an item; it leaves the hold as it is.
+- **Either, in a tracker project, in either finish mode:** refuse an item whose `show <id> --json` carries `"commentsUnread":true`, with
+  `the comments on this issue have not been read yet — try again in a moment`. The server cannot say yet whether the item is on hold.
 
 `## Cause` isn't part of this gate on its own — but `superpowers:systematic-debugging` re-confirms it live before any change is made anyway (see Dispatch
 below), so an unreliable cause doesn't slip through even though the gate itself doesn't inspect it.

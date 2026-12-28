@@ -40,29 +40,31 @@ export function dispatchAvailable(item: BacklogItem, status: AgentsStatus | null
  *    disabled on every single card, for a reason that is not about any of
  *    them, is noise; "BM_AGENTS is off" belongs in Settings, which reports it.
  *
- * There are SEVEN per-item blocks, not one: the dashboard cannot see this
+ * There are EIGHT per-item blocks, not one: the dashboard cannot see this
  * item's project (derived here, from `status`), a local skill session already
- * holds this item (derived here too, by `progressBlock` — one of the five the
+ * holds this item (derived here too, by `progressBlock` — one of the six the
  * item itself can answer, since `started:` is right there in its
  * frontmatter), a PR is open for this item, or the label is held with no
  * open PR referencing it (`inReviewBlock`, the next one: a tracker issue's
  * `in-review` label, from execute's `pr` mode, and `inReviewNoPr` beside it), a run stopped it for a
- * person and nobody has cleared that (`holdBlock`, the third: `hold`), an outsider filed it and no
- * groom has pinned its body yet (`unvettedBlock`, the fourth: `unvetted`, #341),
- * its plan was written unattended and awaits a person's review (`planReviewBlock`, the fifth of those:
+ * person and nobody has cleared that (`holdBlock`: `hold`), the server has not yet read
+ * the comments a hold would be derived from (`commentsUnreadBlock`: `commentsUnread`, the
+ * seconds after a restart), an outsider filed it and no
+ * groom has pinned its body yet (`unvettedBlock`: `unvetted`, #341),
+ * its plan was written unattended and awaits a person's review (`planReviewBlock`, the last of those:
  * the `plan-review` label or frontmatter line backlog-tick sets, rendered
  * exactly as the in-review one is — a ladder rung, nothing visual of its own,
- * so no DESIGN.md subsection of its own either; those four this file reads as
+ * so no DESIGN.md subsection of its own either; the five after `progressBlock` this file reads as
  * one answer, `itemLadderBlock`, which holds their order), and an
  * orchestrator run has already claimed this item (handed in as `runBlock`,
  * because nothing in the item file or the status payload can know it). All
- * seven disable with their reason; see the comment above `gateBlock` below for
+ * eight disable with their reason; see the comment above `gateBlock` below for
  * why they read in that order.
  *
- * Exactly ONE of the seven lets a click do something anyway, and that is
+ * Exactly ONE of the eight lets a click do something anyway, and that is
  * bug-13: a project-visibility block is the only one that can be silently
  * out of date, so clicking it RE-ASKS the status (`reverify`) and opens the
- * sheet if the block has cleared. The other six are refused as before — see
+ * sheet if the block has cleared. The other seven are refused as before — see
  * `reverify`'s own prop comment for why the asymmetry is the whole fix and
  * not an inconsistency.
  *
@@ -127,7 +129,7 @@ export function DispatchButton({
    *
    * bug-13. While its reads succeed `useAgents` refetches on mount and window focus only, and that
    * cadence is deliberate (see its own comment). It is also, for one of the
-   * seven per-item blocks, unrecoverable: a board whose window never loses
+   * eight per-item blocks, unrecoverable: a board whose window never loses
    * focus keeps whatever `projectPaths` it last fetched, and while a stale
    * *enable* self-corrects (the click opens the sheet, whose `plan()`
    * re-derives the block server-side), a stale *disable* cannot — the sheet
@@ -173,8 +175,8 @@ export function DispatchButton({
    * project visibility → in progress → the item ladder (`itemLadderBlock`, which
    * holds the order of its own rungs) → run claim. The first still returns
    * `null` above (no control at all — see the file comment and `dispatchGate`
-   * for why), and the other seven disable with a reason. The run claim reads
-   * LAST of the seven because it is the most volatile and the least
+   * for why), and the other eight disable with a reason. The run claim reads
+   * LAST of the eight because it is the most volatile and the least
    * fundamental: with dispatch off or the project invisible there is nothing
    * to say about a run, and a reason naming a stage would send the reader to
    * watch a queue when what needs fixing is the dashboard.
@@ -187,10 +189,10 @@ export function DispatchButton({
    * no stamp at all — and when they do, the file wins.
    */
   const gateBlock = disabledReason(gate);
-  /* The six a click can never clear, in that same precedence — split out
+  /* The seven a click can never clear, in that same precedence — split out
      from the gate's own block rather than folded into one string because
-     bug-13's re-ask has to know WHICH of the seven is speaking. Kept as one
-     value because the answer it feeds is the same for all six: refuse, ask
+     bug-13's re-ask has to know WHICH of the eight is speaking. Kept as one
+     value because the answer it feeds is the same for all seven: refuse, ask
      nothing. */
   /* The item ladder sits between them: its facts are on the item this board renders, so it outranks the volatile run claim, while a live session's stamp
      still names the more immediate fact. */

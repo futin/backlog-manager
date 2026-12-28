@@ -147,6 +147,12 @@ describe('sortRank', () => {
     expect(sortRank(fakeItem({}), 'parked', NOW)).toBe(0);
   });
 
+  it('keeps a held item first while a session started by hand is on it, because the decision is still the reader’s', () => {
+    const item = fakeItem({ hold: HOLD, started: '2026-10-15' });
+    expect(sortRank(item, undefined, NOW)).toBe(0);
+    expect(liveRank(item, undefined, NOW)).toBe(1);
+  });
+
   it('leaves liveRank of a held item where it was, so it is not In progress and runs no clock', () => {
     expect(liveRank(fakeItem({ hold: HOLD }), undefined, NOW)).toBe(2);
     expect(liveRank(fakeItem({ hold: HOLD }), undefined, null)).toBe(2);

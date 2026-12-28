@@ -304,6 +304,17 @@ describe('useOrchestrateDraft — items on hold', () => {
     expect(draft().selectedIds).toEqual(['#1', '#2', '#4']);
   });
 
+  // Select none unticks what the reader can see. The held item was hidden by the limit, so nobody unticked it.
+  it('keeps a held item ticked through a select none made while the limit hid it', async () => {
+    const { draft, limit, rerender } = await open(FOUR);
+    limit(1);
+    act(() => draft().selectNone());
+    rerender({ items: FREE });
+    limit(null);
+    expect(draft().isSelected('#2')).toBe(true);
+    expect(draft().isSelected('#4')).toBe(false);
+  });
+
   // Otherwise the request would become the whole queue, and take the unticked item if its hold were cleared before its turn.
   it('still sends a list when the one unticked item is the one on hold', async () => {
     const { draft, rerender, launch } = await open(FREE);

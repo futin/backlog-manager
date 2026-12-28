@@ -1,6 +1,6 @@
 import { deriveGroomed } from '../items/parse.util';
 import type { AttentionEntry } from './attention';
-import { heldClaim, newestClaim, newestExecuteClaim, type ParsedClaim } from './claim';
+import { heldClaim, newestClaim, newestExecuteClaim, pinOf, type ParsedClaim } from './claim';
 import { deriveHold } from './hold';
 import { bodyHash } from './poller.service';
 import { IN_REVIEW_LABEL, PLAN_REVIEW_LABEL, POINTS_LABELS, QUEUED_LABEL, pointsLabel, pointsOnIssue } from './labels';
@@ -155,9 +155,6 @@ export function sectionOf(issue: GithubIssue): { section: Section; status: ItemS
  * lifecycle this board knows, and one arriving as an untyped idea would put a
  * row on the board that nobody filed.
  */
-/** A pin worth comparing: `bodyHash`'s shape, 64 lowercase hex. Anything else in `ClaimRecord.pin` is ignored rather than trusted (#341). */
-const PIN_SHAPE = /^[0-9a-f]{64}$/;
-
 /**
  * Is this issue a bug or a task whose body no trusted session has vouched for (#341)?
  *
@@ -178,8 +175,7 @@ function isUnvetted(section: Section, issue: GithubIssue, claims: readonly Parse
   if (trustedAssociation(issue.author_association, issue.user?.login, writers)) return false;
   let pinned: ParsedClaim | null = null;
   for (const claim of claims) {
-    const pin = claim.record.pin;
-    if (typeof pin !== 'string' || !PIN_SHAPE.test(pin)) continue;
+    if (pinOf(claim.record) === null) continue;
     if (pinned === null || claim.commentId > pinned.commentId) pinned = claim;
   }
   return pinned === null || pinned.record.pin !== bodyHash(issue.body);
@@ -281,8 +277,8 @@ export function mapIssue(
   //     keeps after a `stop` too.
   const held = heldClaim(claims);
   const newest = newestClaim(claims);
-  // A third question over the same claims: did a run stop this item for a person? `deriveHold` answers `null` whenever `held` is set. A closed issue waits for
-  // nobody, and reopening it brings the hold back because nothing was written.
+  // A third question over the same claims: did a run stop this item for a person? `deriveHold` judges the runs' claims, so a hold can stand beside a `held`
+  // that a session started by hand took. A closed issue waits for nobody, and reopening it brings the hold back because nothing was written.
   const hold = status === 'open' ? deriveHold(claims, attention) : null;
   const counters: ClaimCounters = newest?.record.counters ?? { groomElapsed: 0, executeElapsed: 0, groomTokens: 0, executeTokens: 0 };
 

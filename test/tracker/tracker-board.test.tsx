@@ -436,6 +436,8 @@ describe('the held band', () => {
     await renderBoard([issueItem({ hold: hold() })]);
     await waitFor(() => expect(band('an issue')).toHaveTextContent(/^needs you · parked 2h ago · linux_secondary$/));
     expect(band('an issue')).toHaveAttribute('title', 'the merge conflicts with main');
+    // The hatch is a class of its own, so the stylesheet suite cannot see a held band that wears it.
+    expect(band('an issue')).not.toHaveClass('hatch');
     expect(live('an issue')).toBeNull();
   });
 

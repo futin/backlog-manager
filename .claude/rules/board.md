@@ -132,9 +132,11 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   tracker issue labelled `in-review`, while it is open: a rejected one's `capture` is not blocked;
   `in review, but no open PR references this item` when `inReviewNoPr` says none does, ended by `reviewWork`'s facts:
   `execute/<n>` on origin or not, and the machine that last executed it, an unread origin left out, #995), a hold (`holdBlock`, `shared/agent.ts` — a groomed
-  item a run stopped for a person), an outsider's issue no groom of ours has pinned (`unvettedBlock`, `shared/agent.ts` — `BacklogItem.unvetted`, #341; after
+  item a run stopped for a person), comments the server has not read yet (`commentsUnreadBlock`, `shared/agent.ts` — `BacklogItem.commentsUnread`, the seconds
+  after a restart, or a claimant whose write access is not known), an outsider's issue no groom of ours has pinned (`unvettedBlock`,
+  `shared/agent.ts` — `BacklogItem.unvetted`, #341; after
   the hold and before plan-review), an orchestrator claim (`runClaimBlock`). `itemLadderBlock` (`shared/agent.ts`, #468) is the one home of the order of
-  in-review, execute-held, hold, unvetted and
+  in-review, execute-held, hold, unread comments, unvetted and
   plan-review, and the button and the server's `plan`/`dispatch` all read it. One more refusal is the server's alone and `DispatchButton` must not learn it:
   `executeHeldBlock`
   (`server/src/agents/execute-held.util.ts`, #427) reads git, per request, for a files item whose action is `execute`, and reaches that function as a value,

@@ -34,7 +34,10 @@ function claim(commentId: number, released: string | null, over: Partial<ClaimRe
 }
 
 const hand = (commentId: number, released: string | null, over: Partial<ClaimRecord> = {}): ParsedClaim => claim(commentId, released, { run: undefined, ...over });
-const groom = (commentId: number, released: string | null): ParsedClaim => hand(commentId, released, { phase: 'groom' });
+const PIN = 'a'.repeat(64);
+/** A groom that wrote the body, which is what puts a pin on its claim. `over` takes the pin off or breaks it. */
+const groom = (commentId: number, released: string | null, over: Partial<ClaimRecord> = {}): ParsedClaim =>
+  hand(commentId, released, { phase: 'groom', pin: PIN, ...over });
 
 const entry = (commentId: number, kind: AttentionEntry['kind'], detail: string, runId = runIdOf(100)): AttentionEntry => ({ commentId, kind, runId, detail });
 
@@ -110,19 +113,33 @@ describe('deriveHold', () => {
     expect(deriveHold([claim(100, 'parked'), claim(200, 'lost')], [])?.commentId).toBe(100);
   });
 
-  it('is not shown while anybody holds the item, however old their heartbeat', () => {
-    expect(deriveHold([claim(100, 'parked'), hand(200, null, { heartbeat: new Date().toISOString() })], [])).toBeNull();
-    expect(deriveHold([claim(100, 'parked'), hand(200, null, { heartbeat: '2020-01-01T00:00:00.000Z' })], [])).toBeNull();
-    expect(deriveHold([claim(100, 'parked'), groom(200, null)], [])).toBeNull();
+  it.each<[string, ParsedClaim]>([
+    ['a live hand claim', hand(200, null, { heartbeat: new Date().toISOString() })],
+    ['a hand claim gone stale', hand(200, null, { heartbeat: '2020-01-01T00:00:00.000Z' })],
+    ['a groom still running', groom(200, null)]
+  ])('stays beside %s, because taking the item decides nothing', (_, holder) => {
+    expect(deriveHold([asked(100), holder], [])?.commentId).toBe(100);
+  });
+
+  it.each([new Date().toISOString(), '2020-01-01T00:00:00.000Z'])('is not shown while a newer run holds the item, heartbeat %s', (heartbeat) => {
+    expect(deriveHold([claim(100, 'parked'), claim(200, null, { heartbeat })], [])).toBeNull();
+    expect(deriveHold([claim(100, 'parked'), claim(200, null, { heartbeat, state: { stage: 'needs-answers' } })], [])).toBeNull();
   });
 
   it.each(['stopped', 'abandoned'])('is back once a hand execute lets go as %s, because nobody decided anything', (reason) => {
     expect(deriveHold([claim(100, 'parked'), hand(200, reason)], [])?.commentId).toBe(100);
+    expect(deriveHold([asked(100), hand(200, reason)], [])?.commentId).toBe(100);
+    // With a pin it differs from the groom that lifts the hold in `phase` alone.
+    expect(deriveHold([asked(100), hand(200, reason, { pin: PIN })], [])?.commentId).toBe(100);
   });
 
   it('is lifted by a newer groom for needs-answers, and not for parked', () => {
     expect(deriveHold([asked(100), groom(200, 'stopped')], [])).toBeNull();
     expect(deriveHold([claim(100, 'parked'), groom(200, 'stopped')], [])?.commentId).toBe(100);
+  });
+
+  it.each([undefined, '', 'A'.repeat(64), 'a'.repeat(63), 7])('is not lifted by a groom that wrote no body: pin %p', (pin) => {
+    expect(deriveHold([asked(100), groom(200, 'stopped', { pin: pin as never })], [])?.commentId).toBe(100);
   });
 
   it.each(['lost', 'stale', 'abandoned', 'aborted'])('is not lifted by a groom that ended %s', (reason) => {
@@ -205,9 +222,12 @@ describe('clearVerdict', () => {
   const cleared = { cleared: { at: STOPPED_AT, by: 'board' } };
   const CASES: [string, ParsedClaim[], number, boolean, ReturnType<typeof clearVerdict>['kind']][] = [
     ['a closed issue', [claim(100, 'parked')], 100, false, 'none'],
-    ['a live claim beside the hold', [claim(100, 'parked'), hand(200, null, { heartbeat: new Date().toISOString() })], 100, true, 'held'],
-    ['a stale claim beside the hold', [claim(100, 'parked'), hand(200, null)], 100, true, 'held'],
-    ['a live claim beside a cleared one', [claim(100, 'parked', cleared), hand(200, null)], 100, true, 'held'],
+    ['a live hand claim beside the hold', [claim(100, 'parked'), hand(200, null, { heartbeat: new Date().toISOString() })], 100, true, 'clear'],
+    ['a stale hand claim beside the hold', [claim(100, 'parked'), hand(200, null)], 100, true, 'clear'],
+    ['a hand claim beside a cleared one', [claim(100, 'parked', cleared), hand(200, null)], 100, true, 'already'],
+    ['a newer run at work', [claim(100, 'parked'), claim(200, null)], 100, true, 'held'],
+    ['a newer run at work beside a cleared stop', [claim(100, 'parked', cleared), claim(200, null)], 100, true, 'held'],
+    ['the run that stopped, still holding its claim', [claim(100, null, { state: { stage: 'needs-answers' } })], 100, true, 'held'],
     ['the sent claim, cleared already', [claim(100, 'parked', cleared)], 100, true, 'already'],
     ['the sent claim, holding', [claim(90, 'parked'), claim(100, 'parked'), hand(300, 'stopped')], 100, true, 'clear'],
     ['the sent claim, holding for answers', [asked(100)], 100, true, 'clear'],
@@ -227,8 +247,8 @@ describe('clearVerdict', () => {
 
   it('hands back the claim to stamp, and the holder to name', () => {
     expect(clearVerdict([claim(90, 'parked'), claim(100, 'parked')], 100, true)).toEqual({ kind: 'clear', claim: claim(100, 'parked') });
-    // The lowest unreleased id, which is who the claim protocol says holds it.
-    expect(clearVerdict([claim(100, 'parked'), hand(300, null), hand(200, null)], 100, true)).toEqual({ kind: 'held', holder: hand(200, null) });
+    // The run and not the hand session beside it: only the run can still turn the item into something else.
+    expect(clearVerdict([claim(100, 'parked'), claim(300, null), hand(200, null)], 100, true)).toEqual({ kind: 'held', holder: claim(300, null) });
   });
 });
 

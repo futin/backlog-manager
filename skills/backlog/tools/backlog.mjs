@@ -4196,6 +4196,11 @@ async function runCommand(argv) {
       const index = await apiGet('/api/items')
       const item = (index.items ?? []).find((it) => it.projectPath === project && it.id === wanted)
       if (item === undefined) throw new BacklogError(`no item ${wanted} in ${project}`, 1)
+      // "Not on hold" would be a guess while the server cannot tell the issue's claims yet. The sentence is `COMMENTS_UNREAD_REASON` in `shared/agent.ts`,
+      // copied because this file cannot import it and pinned to it by a jest twin test.
+      if (item.hold === undefined && item.commentsUnread === true) {
+        throw new BacklogError('the comments on this issue have not been read yet — try again in a moment', 1)
+      }
       if (item.hold === undefined) throw new BacklogError(`${wanted} is not on hold`, 1)
       await apiPost('unhold', { project, id: wanted, commentId: item.hold.commentId, session: sessionIdentity() })
       console.log(`hold cleared: ${wanted}`)

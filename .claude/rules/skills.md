@@ -70,8 +70,9 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   `shared/agent.ts`, with hand-kept copies in `orchestrate.mjs` and the execute skill): the board's Run, the server's `plan`/`dispatch` ladder
   (`planReviewBlock`, always after `inReviewBlock`), the orchestrator's queue and `backlog-execute`'s own refusal. An outsider-filed tracker item carries a rung
   between those two, `unvettedBlock` (`UNVETTED_REASON`, #341), lifted only by a groom's pinned `body` write, and one a run stopped for a person a rung above
-  that, `holdBlock` (`HOLD_REASON`), which a tick skips and `backlog-execute` refuses, a `--fix-rounds` trigger excepted. No skill clears it, save that a finished
-  groom lifts one left by a question.
+  that, `holdBlock` (`HOLD_REASON`), which a tick skips and `backlog-execute` refuses, a `--fix-rounds` trigger excepted.
+  Both refuse a `commentsUnread` item too. No skill
+  clears a hold, save that a finished groom that wrote the body (its claim carries a `pin`) lifts one left by a question.
   The mark is written for an outsider-filed tracker item and on every files project; a groom whose verdict carries
   `planReview: false` — `args` with `--own-item` before the marker, chosen by `decide` from the API row's `filedByUs: true` — writes none, and is offered only
   while execute is not capped (the base a local branch, and open `execute/*` PRs counted and under the cap); otherwise the groom half of `idle` reads

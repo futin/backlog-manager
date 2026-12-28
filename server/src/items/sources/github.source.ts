@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import {
   claimantLogins,
   claimsByIssue,
+  issuesWithUnresolvedClaimant,
   claimsFor,
   currentClaim,
   isLive,
@@ -174,6 +175,7 @@ export class GithubSource implements ItemSource, ItemWriter {
     const tickOutcomes = tickOutcomesByIssue(this.poller.comments(repo), writers);
     // The same shape once more, for the reason on an item a run stopped.
     const attention = attentionByIssue(this.poller.comments(repo), writers);
+    const unresolved = issuesWithUnresolvedClaimant(this.poller.comments(repo), writers);
     const items: BacklogItem[] = [];
     const errors: string[] = [];
     for (const issue of this.poller.issues(repo)) {
@@ -197,7 +199,7 @@ export class GithubSource implements ItemSource, ItemWriter {
       // is pruned and forgotten on a timetable of its own.
       const holder = mapped.item.holder;
       if (holder !== undefined && this.dispatches.get(holder.session) !== null) holder.dispatched = true;
-      items.push(mapped.item);
+      items.push(this.markUnread(repo, mapped.item, unresolved.has(issue.number)));
       errors.push(...mapped.errors);
     }
     return { items, errors };
@@ -255,7 +257,19 @@ export class GithubSource implements ItemSource, ItemWriter {
       this.poller.executeOnOrigin(found.repo, found.issue.number),
       attentionByIssue(this.poller.comments(found.repo), this.poller.writerLookup(found.repo)).get(found.issue.number)
     );
-    return mapped === null ? null : mapped.item;
+    if (mapped === null) return null;
+    const unresolved = issuesWithUnresolvedClaimant(this.poller.comments(found.repo), this.poller.writerLookup(found.repo));
+    return this.markUnread(found.repo, mapped.item, unresolved.has(found.issue.number));
+  }
+
+  /**
+   * Says on the item that its claims are not known: the repo's comments were never read, or this issue has a claim by somebody whose permission is not known
+   * yet (`issuesWithUnresolvedClaimant`). The mapper cannot say it: it is handed no claims either way, and "none" and "not known" look the same to it. Both of
+   * its callers come through here, so the board, the dispatch check and the orchestrator's queue see one answer.
+   */
+  private markUnread(repo: string, item: BacklogItem, unresolvedClaimant: boolean): BacklogItem {
+    if (item.status !== 'open') return item;
+    return this.poller.commentsRead(repo) && !unresolvedClaimant ? item : { ...item, commentsUnread: true };
   }
 
   /** The live connection state (spec §5.4), straight off the poller. A marker

@@ -2615,10 +2615,10 @@ describe('unhold', () => {
   it.each([
     ['live', 0],
     ['stale', 2 * CLAIM_STALE_MS]
-  ])('refuses while a %s claim holds the item, and names the holder', async (_, age) => {
+  ])('refuses while a newer run holds the item with a %s claim, and names the holder', async (_, age) => {
     await seed();
     const heartbeat = new Date(Date.now() - age).toISOString();
-    gh.claim(record({ session: 'H', host: 'me@box', phase: 'execute', heartbeat }), 31, 300);
+    gh.claim(record({ ...parked('run-2'), released: undefined, session: 'H', host: 'me@box', phase: 'execute', heartbeat }), 31, 300);
     const res = await unhold().expect(409);
     expect(res.body).toEqual({
       error: '#31 is held by session H',
@@ -2626,6 +2626,16 @@ describe('unhold', () => {
     });
     expect(res.body.holder.ageMs).toBeGreaterThanOrEqual(age);
     expect(writes()).toEqual([]);
+  });
+
+  /* The person clearing it may be the one working it, and a session that took the item to look at it has decided nothing. */
+  it('clears beside a session started by hand, and leaves that claim alone', async () => {
+    await seed();
+    const byHand = record({ session: 'H', host: 'me@box', phase: 'execute', heartbeat: new Date().toISOString() });
+    gh.claim(byHand, 31, 300);
+    await unhold().expect(201);
+    expect(claimIn(100)?.cleared?.by).toBe('board');
+    expect(claimIn(300)).toEqual(byHand);
   });
 
   it('refuses a commentId that is not one and a blank session, with no request', async () => {

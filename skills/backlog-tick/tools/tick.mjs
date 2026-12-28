@@ -833,18 +833,20 @@ function filesExecuteCandidate({ root }, base, state, maxPoints) {
 }
 
 // Tracker: the API's own rows for this project. The body is fetched only for an issue that passed every other check, and one whose body cannot be read is
-// passed over this tick — its failure record cannot be checked against it. Four API marks take an issue out besides an ungroomed body: `planReview` (a plan
+// passed over this tick — its failure record cannot be checked against it. Five API marks take an issue out besides an ungroomed body: `planReview` (a plan
 // nobody has approved), `inReview` (a PR already open), `unvetted` (#341 — filed from outside the repo and not yet pinned by a trusted groom, so its plan is
 // a stranger's text; the server's `UNVETTED_REASON` gate says the same), and `hold` (a run stopped it for a person, who has not cleared it — skipped before the
-// points counts, so it is never reported as held back by a limit). An unvetted groomed bug is no groom candidate either (`groomed` is true), so a tick
-// never vets one: that is a person's or a trusted session's groom.
+// points counts, so it is never reported as held back by a limit), and `commentsUnread` beside it (the server has not read the comments a hold is derived
+// from since it started, so the next tick asks again). An unvetted groomed bug is no groom candidate either (`groomed` is true), so a tick never vets one:
+// that is a person's or a trusted session's groom.
 async function trackerExecuteCandidate({ root }, mine, state, maxPoints) {
   const items = mine
     .filter((it) => it.status === 'open' && (it.section === 'bugs' || it.section === 'tasks'))
     .map((it) => ({ ...it, runnerFix: it.runnerFix === true }));
   const held = { above: 0, unscored: 0 };
   for (const it of orderExecute(items)) {
-    if (it.groomed !== true || it.planReview === true || it.inReview === true || it.unvetted === true || it.hold !== undefined) continue;
+    if (it.groomed !== true || it.planReview === true || it.inReview === true || it.unvetted === true) continue;
+    if (it.hold !== undefined || it.commentsUnread === true) continue;
     if (executeTaken(root, it.id)) continue;
     // A row with no `points` key (nobody scored it, or an older server) is not scored.
     const why = heldByPoints(pointsOf(it.points), maxPoints);
@@ -887,8 +889,13 @@ function filesGroomCandidate({ root }, state) {
 // `ownAllowed` false (execute capped, step 6 says why) drops every item a repo writer filed BEFORE `groomTaken`, the body read and the failure record, and
 // `throttled` reports that at least one was dropped — so the idle reason names the throttle whenever an own item was waiting, even one those later checks
 // would have skipped too. It answers `{ item, throttled }`; `item` is `null` when nothing qualified.
+//
+// `commentsUnread` is the one API mark this pick reads. A hold does not stop a groom, but a session at work on the issue does, and `busyReason` sees that
+// session only through the `holder` such a row may be missing. The next tick asks again.
 async function trackerGroomCandidate({ root }, mine, state, ownAllowed) {
-  let items = mine.filter((it) => it.status === 'open' && ((it.section === 'bugs' && it.groomed === false) || it.section === 'refactors'));
+  let items = mine.filter(
+    (it) => it.status === 'open' && it.commentsUnread !== true && ((it.section === 'bugs' && it.groomed === false) || it.section === 'refactors')
+  );
   let throttled = false;
   if (!ownAllowed) {
     const others = items.filter((it) => it.filedByUs !== true);

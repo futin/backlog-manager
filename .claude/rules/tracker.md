@@ -5,7 +5,7 @@ paths: ["server/src/tracker/**"]
 # Rules scoped to these paths, mechanism included — CLAUDE.md repeats only the cross-cutting ones' headlines; the reasoning is in docs/subsystems/invariants.md
 
 - **The claim protocol is one comment per session per issue, and the LOWEST live comment id wins.** `server/src/tracker/claim.ts` is the one implementation of
-  what a claim IS (render, parse, `claimsFor`, `isLive`, `newestClaim`, `newestExecuteClaim`, `winner`, `currentClaim`, `heldClaim`);
+  what a claim IS (render, parse, `claimsFor`, `isLive`, `newestClaim`, `newestExecuteClaim`, `winner`, `currentClaim`, `heldClaim`, `pinOf`);
   `GithubSource.claim` is the one implementation of taking one. **`parseClaim` trusts no comment on its say-so** (#266): a comment `trustedAssociation`
   refuses is not a claim — anything but `OWNER`, or a `MEMBER`/`COLLABORATOR` GitHub has confirmed can write (#595; absent is trusted — only a hand-built
   comment lacks it) — nor is a record whose fields lack the shape
@@ -80,7 +80,8 @@ paths: ["server/src/tracker/**"]
   `GithubSource.allClaims` resolves the claimants (`claimantLogins`) of the comments it read before deciding a claim, `fresh` — past both hold-offs — and
   refuses (`upstream`, a 502) while `unresolvedClaimants` names a claimant still unresolved. `GithubIssue.author_association` is read off every issue. `mapIssue` sets `BacklogItem.unvetted: true`
   (spread-absent otherwise, `planReview`'s rule, one writer) through `isUnvetted` exactly when the section is `bugs` or `tasks`, the issue's author is
-  untrusted, and the newest PARSED claim whose `pin` is 64 lowercase hex (`PIN_SHAPE`) — released claims included, an outsider's claim comment already dropped
+  untrusted, and the newest PARSED claim whose `pin` is 64 lowercase hex (`pinOf`, `claim.ts`) — released claims included,
+  an outsider's claim comment already dropped
   by `parseClaim` — does not equal `bodyHash(issue.body)` (`poller.service.ts`, the one body hasher), or no such claim exists. `groomed` is untouched: still
   headings only. The pin is `ClaimRecord.pin`, written only by `GithubSource.pinBody` from `patchBody`, inside the same per-URN `writeChain`, straight after the
   PATCH lands and before either label move: when the request's `session` holds a LIVE claim (`liveClaims`, read fresh via `allClaims`), that claim comment is
@@ -92,13 +93,18 @@ paths: ["server/src/tracker/**"]
   a hand copy and `unvettedGate` in `trackerCandidates` (over `planReviewGate`, under `inReviewGate`), `tick.mjs`'s `trackerExecuteCandidate` skips `unvetted`,
   and `backlog-execute` refuses it. Removing `plan-review` does not vet; only a trusted session's `body` write under its own live claim does. Why:
   [invariants.md](docs/subsystems/invariants.md#an-outsiders-tracker-issue-is-executable-only-while-its-body-matches-a-pin-a-groom-of-ours-wrote)
-- **An item a run stopped for a person is held until the user clears it.** `deriveHold` (`server/src/tracker/hold.ts`, called by `mapIssue` alone, for an open
-  issue) sets `BacklogItem.hold` from the cached comments, in this order: any unreleased claim → none; the deciding claim is the newest by COMMENT ID among
-  released `execute` claims that name a `run` and were not `lost`; its stage (`stageOf`) must be `parked` or `needs-answers`; `cleared` (`isCleared`, a
-  half-written one reads as not cleared) → none; a `needs-answers` one is also lifted by a finished groom with a higher id, a `parked` one never. `reason` is
-  the run's newest matching attention comment and never decides anything. `ClaimRecord.cleared` has one writer, `GithubSource.unhold`, inside the per-URN
-  `writeChain` over a fresh read, by `clearVerdict`: closed issue → `none`, a holder → `held`, this comment already cleared → `already` (no write), no hold →
-  `none`, another comment decides → `newer`, else `clear`. No label exists for a hold and none may be added. Why:
+- **An item a run stopped for a person is held until the user clears it.** `deriveHold` (`server/src/tracker/hold.ts`) decides it; `mapIssue` alone sets
+  `BacklogItem.hold` from it, for an open issue, over the cached comments. In this order: the deciding claim is the newest by COMMENT ID among `execute` claims
+  that name a `run` and were not `lost`; while it is unreleased → none, and a hand or groom claim on the item, live or stale, leaves the hold standing; its
+  stage (`stageOf`) must be `parked` or `needs-answers`; `cleared` (`isCleared`, a half-written one reads as not cleared) → none; a `needs-answers` one is also
+  lifted by a finished groom with a higher id AND a `pin` (it wrote the body), a `parked` one never. `reason` is the run's newest matching attention comment
+  and never decides anything. `ClaimRecord.cleared` has one writer, `GithubSource.unhold`, inside the per-URN `writeChain` over a fresh read, by
+  `clearVerdict`: closed issue → `none`, the deciding run claim unreleased → `held`, this comment already cleared → `already` (no write), no hold → `none`,
+  another comment decides → `newer`, else `clear`. `GithubSource.markUnread` sets `BacklogItem.commentsUnread` on every open item of a repo whose comments this
+  process has not read to the end once (`TrackerPollerService.commentsRead`),
+  and on one open issue with a claim comment by a login that has no write verdict yet
+  (`issuesWithUnresolvedClaimant`, `claim.ts`; released claims count, a verdict of `false` does not). Every execute gate refuses a groomed one: an absent `hold`
+  then means "not known". No label exists for a hold and none may be added. Why:
   [invariants.md](docs/subsystems/invariants.md#an-item-a-run-stopped-for-a-person-is-held-until-the-user-clears-it)
 - **The GitHub token never leaves the server, and the poller is armed only while something is connected.** `BM_GITHUB_TOKEN` is read by `githubToken()`
   (`server/src/tracker/token.util.ts`) per call and cached nowhere; no route returns it and the browser never talks to `api.github.com` — the credential's

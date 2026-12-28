@@ -375,9 +375,21 @@ export interface BacklogItem {
    * sentence; a groom does not.
    *
    * **Optional, an object or absent, and never `false` or `null`,** by `unvetted`'s rule, with ONE writer: `server/src/tracker/map-issue.ts`. Only an open
-   * issue carries it, and never beside a `holder`. A files item has no claim to read, so it never carries it.
+   * issue carries it. It can stand beside a `holder`, when a session started by hand took the item after the stop, and never beside a run's.
+   * A files item has no
+   * claim to read, so it never carries it.
    */
   hold?: ItemHold;
+  /**
+   * An open TRACKER item whose claims this server cannot tell yet, so a missing `hold` or `holder` here means "not looked at" and not "none". Either the
+   * repo's comments have not been read to the end since the server started — every open item of the repo then, for the seconds up to the first sync or for as
+   * long as that read keeps failing — or this one issue has a claim comment by somebody whose permission is not known yet, which can outlast the read.
+   * `commentsUnreadBlock` refuses an execute on it. The orchestrator waits one poll, then refuses to build a queue when every item carries it and gates only
+   * the ones that do otherwise. A tick passes over the item, for an execute and for a groom.
+   *
+   * **Optional, `true` or absent, and never `false`,** by `unvetted`'s rule, with ONE writer: `GithubSource.markUnread`.
+   */
+  commentsUnread?: true;
   /**
    * A TRACKER item, in ANY section, whose issue author `trustedAssociation` trusts — `OWNER`, a `MEMBER`/`COLLABORATOR` with confirmed write access, or an
    * issue with no `author_association` at all (the shared "absent is trusted" rule). The bare authorship fact, distinct from `unvetted`: no pin changes it,
@@ -2957,8 +2969,13 @@ export interface RunQueueItem {
    *
    * Optional for the reason `usage` above is: every run file already on disk
    * predates it, and both archive endpoints leave an absent one absent.
+   *
+   * `handedOver` marks a claim this run HOLDS NO MORE: a resume found the stop's claim ended by somebody and did not take it back. The comment is still this
+   * run's own, so the id stays: `finished` is stamped on it like on any other, and without that an item the run stopped last would leave other machines
+   * showing the run as open. Nothing beats it, releases it or claims it again, save a `stage` that puts the item back to work or stops it for a person
+   * again (`parked`, `needs-answers`), which stores a new claim.
    */
-  claim?: { commentId: number };
+  claim?: { commentId: number; handedOver?: true };
   /**
    * How much of `usage` the current claim's counters already carry (#267), as the same billable totals `orchestrate.mjs` sums at release: wall-clock
    * milliseconds and non-cache-read tokens. Written by `stage` when it takes a claim on an item that already has usage — in practice the re-claim on leaving
@@ -4267,9 +4284,11 @@ export interface ClaimRecord {
    * the trusted record of which body a groom approved. It lives here because a claim comment is the one record on an issue that only a trusted author can
    * carry (`parseClaim` drops an outsider's), and because the `bm:groomed-at` footer lives IN the body, where the body's author can forge it.
    *
-   * Read by exactly one thing, `mapIssue`'s `unvetted` derivation, and only off a well-formed value: `wellFormed` does NOT refuse a record whose `pin` is
-   * malformed, because the claim still governs who holds the item and a bad pin must not cost the holder that — the mapper simply ignores a pin that is not
-   * 64 lowercase hex, which leaves the item unvetted, the fail-closed direction. `release` and `heartbeat` spread the record, so they carry it unchanged.
+   * Read by two things, both through `pinOf` (`server/src/tracker/claim.ts`) and so only off a well-formed value: `mapIssue`'s `unvetted` derivation compares
+   * it with the body, and `hold.ts` takes its presence as "this groom wrote the plan", which is what lifts a `needs-answers` hold. `wellFormed` does NOT
+   * refuse a record whose `pin` is malformed, because the claim still governs who holds the item and a bad pin must not cost the holder that — both readers
+   * ignore a pin that is not 64 lowercase hex, which leaves the item unvetted and held, the fail-closed direction. `release` and `heartbeat` spread the
+   * record, so they carry it unchanged.
    */
   pin?: string;
 }
@@ -4360,10 +4379,12 @@ export interface ClaimRun {
  * route's `state` field (spec §7.1) — exactly the `RunQueueItem` fields a
  * reader needs to draw the item, and nothing else.
  *
- * Its one reader is task-48's cross-machine run assembly
- * (`readClaimState` in `server/src/tracker/claim-state.ts`), which
- * reads it tolerantly — field by field, dropping any that is mis-shaped — and
- * only ever to DRAW a remote run, never to decide anything. It is declared here rather
+ * It has two readers, both through `readClaimState`
+ * (`server/src/tracker/claim-state.ts`), which reads it tolerantly — field by
+ * field, dropping any that is mis-shaped. Task-48's cross-machine run assembly
+ * only DRAWS a remote run from it. `hold.ts` also decides from it, on `stage`
+ * alone: that is what says a run stopped the item for a person, so a build that
+ * renames a stage or stops publishing one frees every held item. It is declared here rather
  * than inside the tool because the tool cannot export a type at all (a plugin
  * skill's `tools/` is plain `.mjs`), and a shape whose whole purpose is to be
  * read by a second program needs one written-down home.
@@ -4610,8 +4631,8 @@ export interface ItemAbortResult {
 
 /** `POST /api/items/heartbeat`. `state` is the `ClaimState` task-47's driver
  *  publishes, carried opaque here and round-tripped into the record when
- *  given — its only reader is the remote-run assembly, which reads it
- *  tolerantly. `finished` (task-48) is `finish`'s stamp, validated field by
+ *  given — its readers are the remote-run assembly and the hold
+ *  (`server/src/tracker/hold.ts`), both tolerant. `finished` (task-48) is `finish`'s stamp, validated field by
  *  field by the route and accepted on a released claim too — see
  *  `ClaimRecord.finished`. */
 export interface ItemHeartbeatRequest extends ItemWriteRequest {

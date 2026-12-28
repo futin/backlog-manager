@@ -37,7 +37,7 @@ export const NATURAL_DIR: Record<SortKey, SortDir> = { created: 'desc', name: 'a
  *
  * A record keyed on `SortKey`, not the three-branch if/else this used to be:
  * `sortItems` below gives every sort a shared primary key (live work
- * first — `liveRank`), and a primary key that has to run in front of whichever comparator
+ * first, and an item waiting on a person with it — `sortRank`), and a primary key that has to run in front of whichever comparator
  * is selected can only be written once against a record's shared call site —
  * three separate branches would each need their own copy of it.
  *
@@ -144,8 +144,11 @@ export function liveRank(item: BacklogItem, stage: RunStage | undefined, now: nu
 
 /**
  * Where a card sits in its column, which stopped being the same question as `liveRank`'s when a run's stop began to outlive the run. A held item
- * (`BacklogItem.hold`) is waiting for the reader exactly as one a live run is blocked on, so it ranks level with that at 0 — and nobody is on it, so `liveRank`
- * still answers 2, and the In progress filter and the clock leave it alone. One reader, `sortItems`; anything asking "is somebody on this" wants `liveRank`.
+ * (`BacklogItem.hold`) is waiting for the reader exactly as one a live run is blocked on, so it ranks level with that at 0.
+ * `liveRank` does not learn of it: with
+ * nobody on the item it still answers 2, and the In progress filter and the clock leave it alone. A session started by hand on a held item changes neither
+ * half — somebody is on it, and the decision is still the reader's — so it stays at 0 here while `liveRank` says 1. One reader, `sortItems`; anything asking
+ * "is somebody on this" wants `liveRank`.
  */
 export function sortRank(item: BacklogItem, stage: RunStage | undefined, now: number): 0 | 1 | 2 {
   return item.hold !== undefined ? 0 : liveRank(item, stage, now);

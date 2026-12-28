@@ -57,8 +57,15 @@ describe('held strip stylesheet rules', () => {
     expect(decl(held(), prop)).toBe(pill);
   });
 
+  // Every block that names the class, a grouped or compound one too: the hatch is a shared rule, so a held band would pick it up outside its own block.
   it('wears neither the live fill nor a gradient: nobody is on a held item', () => {
-    expect(held()).not.toMatch(/--fill-live|gradient/);
+    const blocks = ruleBlocks(css, '.board-card-held', { compound: true });
+    expect(blocks.length).toBeGreaterThan(0);
+    for (const block of blocks) expect(block).not.toMatch(/--fill-live|gradient/);
+  });
+
+  it('is a flex row, which is what lets its text shrink to the ellipsis', () => {
+    expect(decl(held(), 'display')).toBe('flex');
   });
 
   it('cuts a long machine name with an ellipsis on one line', () => {

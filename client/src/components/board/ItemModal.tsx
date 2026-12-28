@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { elapsedSince, formatSeconds } from '../../lib/item-age';
 import { isInProgress, isLiveWork } from '../../lib/item-progress';
 import { renderMarkdown } from '../../lib/markdown';
@@ -244,10 +245,14 @@ export function ItemModal({
           <DispatchButton item={item} status={agents ?? null} onDispatch={onDispatch} runBlock={runBlock} reverify={reverify} />
         </div>
       )}
-      <HoldClear item={item} onCleared={onCleared} />
-      {onLifted && <ReviewLift item={item} onLifted={onLifted} />}
-      {onApproved && <PlanApprove item={item} plan={{ body, hash, failed }} onApproved={onApproved} />}
-      {onReleased && <ClaimRelease item={item} onReleased={onReleased} remoteHosts={remoteHosts} />}
+      {/* Keyed because the modal can be handed another item in place: it traps no focus, so the keyboard can open a card behind it. An open question, a
+          refusal or a request still out belongs to the item it was about, and that is true of all four, so one key covers them. */}
+      <Fragment key={item.path}>
+        <HoldClear item={item} onCleared={onCleared} />
+        {onLifted && <ReviewLift item={item} onLifted={onLifted} />}
+        {onApproved && <PlanApprove item={item} plan={{ body, hash, failed }} onApproved={onApproved} />}
+        {onReleased && <ClaimRelease item={item} onReleased={onReleased} remoteHosts={remoteHosts} />}
+      </Fragment>
     </div>
   );
 

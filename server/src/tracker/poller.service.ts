@@ -396,6 +396,12 @@ interface RepoState {
    * this one moves only from what the comments responses themselves return.
    */
   commentsHwm: string | null;
+  /**
+   * This process has read the repo's comments to the end at least once. `polledAt` cannot say it: the issues read stamps that before the comments request goes
+   * out, so after a restart whose comments read fails, a repo looks polled while no claim, and so no hold, has been seen. Never set back: a later failure
+   * leaves the cache as old as `polledAt` says, which is a stale answer and not a missing one.
+   */
+  commentsRead: boolean;
   issuesEtag: string | null;
   commentsEtag: string | null;
   /**
@@ -834,6 +840,14 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
   }
 
   /**
+   * Whether this process has read the repo's comments to the end at least once (`RepoState.commentsRead`). `false` for a repo it has not synced. Until it is
+   * `true`, an item with no claim and no hold on it is one nobody has looked at, which the mapper's callers have to say.
+   */
+  commentsRead(repo: string): boolean {
+    return this.repos.get(repo)?.commentsRead === true;
+  }
+
+  /**
    * Whether the branch `execute/<number>` is on origin (#995), as of the last sync — or `null` when that was not read: a repo never synced, a read that
    * failed, a repo with nothing flagged, which asks nothing (`learnExecuteRefs`), or an issue flagged since the read, whose push may be newer than it.
    * `null` is never `false`: the sentence `inReviewBlock` builds then leaves the branch out rather than saying it is missing.
@@ -1198,6 +1212,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         comments: new Map(),
         hwm: null,
         commentsHwm: null,
+        commentsRead: false,
         issuesEtag: null,
         commentsEtag: null,
         issueChecks: new Map(),
@@ -1311,7 +1326,10 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       let page = comments;
       for (;;) {
         this.absorbComments(state, page.data ?? []);
-        if (page.next === null) break;
+        if (page.next === null) {
+          state.commentsRead = true;
+          break;
+        }
         const nextPage = await this.client.page<GithubComment[]>(page.next, { token });
         if (this.handleFailure(state, nextPage)) return;
         if (nextPage.status !== 200) break;

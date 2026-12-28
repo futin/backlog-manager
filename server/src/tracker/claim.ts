@@ -285,6 +285,26 @@ export function claimsByIssue(comments: Iterable<GithubComment>, writers: Writer
 }
 
 /**
+ * The issues that have a claim comment whose author's permission this server has not learned yet, so nobody can say whether that comment is a real claim.
+ *
+ * `parseClaim` drops such a comment, which is right for the protocol: an unverified writer holds nothing. For a READER it makes "not known yet" look exactly
+ * like "nobody", and the hold a run left on the issue goes missing with it. The comments being read is not enough, because the permission lookups run after
+ * that read and can fail on their own; `GithubSource.markUnread` asks this so such an issue says "not looked at" instead of "free".
+ *
+ * Released claims count too, because a parked item's hold is read off a released one. Only `undefined` counts: a verdict of `false` is an answer. It is per
+ * issue and never per repo, since a token that may not read permissions leaves its rows here for good, and one such row must not stop the whole queue.
+ */
+export function issuesWithUnresolvedClaimant(comments: Iterable<GithubComment>, writers: WriterLookup): Set<number> {
+  const out = new Set<number>();
+  for (const comment of comments) {
+    if (typeof comment.issue_url !== 'string') continue;
+    const tail = ISSUE_TAIL.exec(comment.issue_url);
+    if (tail !== null && unresolvedClaimants([comment], writers).length > 0) out.add(Number(tail[1]));
+  }
+  return out;
+}
+
+/**
  * Is this claim still held?
  *
  * Two conditions, and the ORDER of the fields they read is the whole rule: a
@@ -311,6 +331,18 @@ export function isLive(record: ClaimRecord, nowMs: number): boolean {
  * blocking the next claimant. The only claim on an issue that records no work at all.
  */
 export const LOST_REASON = 'lost';
+
+/** `pinBody`'s value: a sha256 as `bodyHash` writes it, 64 lowercase hex characters. */
+const PIN_SHAPE = /^[0-9a-f]{64}$/;
+
+/**
+ * The claim's `pin`, or `null` for none and for one of any other shape. A pin says that the session holding this claim wrote the issue's body. `wellFormed`
+ * lets a malformed one through, because a bad pin must not cost the holder the claim, so every reader has to ignore it here.
+ */
+export function pinOf(record: ClaimRecord): string | null {
+  const pin: unknown = record.pin;
+  return typeof pin === 'string' && PIN_SHAPE.test(pin) ? pin : null;
+}
 
 /**
  * The most recently POSTED claim — highest comment id — released or not, or

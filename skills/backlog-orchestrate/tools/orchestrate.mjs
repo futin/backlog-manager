@@ -1425,7 +1425,14 @@ function cmdClaim(argv) {
   const reclaimed = [];
   if (projectSource(run.project) === 'github') {
     for (const item of run.queue) {
-      if (item.claim === undefined || CLAIM_RELEASE_STAGES.has(item.stage)) continue;
+      if (!holdsClaim(item)) continue;
+      if (item.stage === 'needs-answers' && stopHandedOver(run, item)) {
+        // Marked and not deleted: the comment is still this run's, and `trackerFinish` stamps `finished` on it. With the id gone, a run whose only claimed item
+        // this is would never be seen to end on another machine.
+        item.claim = { ...item.claim, handedOver: true };
+        console.error(`${item.id} is not claimed again: its claim was released since this run stopped it, so what holds it now is for the issue to say`);
+        continue;
+      }
       const taken = trackerClaim(run, item);
       if (taken.won) {
         item.claim = { commentId: taken.commentId };
@@ -2338,10 +2345,11 @@ function trackerById(mine) {
 //   * `hoisted` reads `item.runnerFix`, the label, where the files walk reads
 //     a frontmatter key.
 //
-// And three additions the files walk has no counterpart for: `item.inReview`, the
+// And four additions the files walk has no counterpart for: `item.inReview`, the
 // `in-review` label, gates the item through `inReviewGate` (execute `pr` mode),
-// `item.hold`, a stop a person has not cleared, gates it through `holdGate`, and
-// `item.unvetted`, an outsider-filed issue no trusted groom has pinned, gates it
+// `item.hold`, a stop a person has not cleared, gates it through `holdGate`,
+// `item.commentsUnread`, claims the server cannot tell yet, through
+// `commentsUnreadGate`, and `item.unvetted`, an outsider-filed issue no trusted groom has pinned, gates it
 // through `unvettedGate` (#341).
 //
 // Ordering is bugs then tasks, oldest ISSUE NUMBER first — the same rule the
@@ -2349,6 +2357,23 @@ function trackerById(mine) {
 // reason: the oldest open thing has been waiting longest.
 function trackerCandidates(projectRoot, { ids, drift = false, base = BASE_REF_DEFAULT }) {
   let mine = trackerIndexItems(projectRoot);
+  // A server that has not read the repo's comments since it started knows no holds and no claims, so every gate below would pass an item a run stopped for a
+  // person. That is the state for a few seconds after a restart, so it buys one re-read at the next poll, exactly as a missing `--ids` entry does below. When
+  // every item is still unread after that, the queue is refused at once: a list with each item gated would say nothing more. When only some are, the comments
+  // were read and those issues wait for the permission of whoever claimed them; that can last, so they are gated one by one (`commentsUnreadGate`) and the
+  // rest of the queue goes on.
+  if (mine.some((item) => item.commentsUnread === true)) {
+    sleepSync(trackerRetryDelayMs(trackerPolledAt(projectRoot)));
+    mine = trackerIndexItems(projectRoot);
+    if (mine.length > 0 && mine.every((item) => item.commentsUnread === true)) {
+      throw new OrchestrateError(
+        `the tracker cache (${trackerPollAgeText(trackerPolledAt(projectRoot))}) has not read this repo's issue comments since the server started, or not ` +
+          'learned who may write the claims in them, on two reads a poll apart, so items on hold or already claimed cannot be told from free ones. ' +
+          'No queue was built; re-run once the board shows the repo synced.',
+        1
+      );
+    }
+  }
   // The bare issue number is the id INSIDE a run, and `#31` is the id
   // everywhere else. `#` opens a comment in every shell SKILL.md's fenced
   // blocks use, and this id is substituted into dozens of them — so the `#`
@@ -2444,12 +2469,15 @@ function trackerCandidates(projectRoot, { ids, drift = false, base = BASE_REF_DE
       title: item.title,
       points: pointsOrNull(item.points),
       hoisted: item.runnerFix === true,
-      // Five per-item marks, innermost applied first so each outer one puts its reason in front: plan-review, then unvetted (#341), then the hold, then
-      // in-review, then in progress. The reasons therefore read in progress, in-review, hold, unvetted, plan-review — the order the card's Run button checks
-      // them in.
+      // Six per-item marks, innermost applied first so each outer one puts its reason in front: plan-review, then unvetted (#341), then claims not known, then
+      // the hold, then in-review, then in progress. The reasons therefore read in progress, in-review, hold, comments unread, unvetted, plan-review — the order
+      // the card's Run button checks them in.
       ...inProgressGate(
         progressBlock(item, now),
-        inReviewGate(item, holdGate(item, unvettedGate(item, planReviewGate(item.planReview === true, gateItem(item.section, text, projectRoot)))))
+        inReviewGate(
+          item,
+          holdGate(item, commentsUnreadGate(item, unvettedGate(item, planReviewGate(item.planReview === true, gateItem(item.section, text, projectRoot)))))
+        )
       ),
       planHash: planHash(planSection(text, item.section) ?? ''),
       // `plan`'s two extras. `bodyHash` (#887) says which body this verdict is about, for `stage <id> preflight --body-hash` (`recordGateDoneWhen`).
@@ -2561,12 +2589,25 @@ const UNVETTED_REASON = 'filed from outside the repo — groom it to vet the pla
 // machine's tools — so it reads ready to `gateItem` and must not reach dispatch. Shaped exactly like `planReviewGate` — `ungroomed`, the reason first,
 // `questions` emptied, membership untouched — so no new verdict reaches `RunStage`, and `--ids` naming one says why rather than silently running nothing.
 // It reads the item, not a flag, because only the tracker path can carry it: a files item is written into the repo by somebody with commit access, so the
-// files walk never calls it. The caller applies it OVER `planReviewGate` and UNDER `holdGate` and `inReviewGate`, so an item with those marks reads in-review,
-// then the hold, then unvetted, then plan-review: an open PR is the strongest fact, and "a stranger wrote this" outranks "a person has not read it yet" because approving a
-// plan-review mark does not vet the body — only a trusted groom's `body` write, which pins it, does.
+// files walk never calls it. The caller applies it OVER `planReviewGate` and UNDER `commentsUnreadGate`, `holdGate` and `inReviewGate`, so an item with those
+// marks reads in-review, then the hold, then comments unread, then unvetted, then plan-review: an open PR is the strongest fact, and "a stranger wrote
+// this" outranks "a person has not read it yet" because approving a plan-review mark does not vet the body — only a trusted groom's `body` write, which pins
+// it, does.
 function unvettedGate(item, verdict) {
   if (item.unvetted !== true) return verdict;
   return { ...verdict, gate: 'ungroomed', reasons: [UNVETTED_REASON, ...verdict.reasons], questions: [] };
+}
+
+// The fifth HAND-KEPT copy, of `COMMENTS_UNREAD_REASON` in `shared/agent.ts`, pinned to it by the same jest twin suite as the others.
+const COMMENTS_UNREAD_REASON = 'the comments on this issue have not been read yet — try again in a moment';
+
+// An item whose claims the server cannot tell yet: it may be on hold or taken, and the row cannot say so. Tracker only, and shaped like `holdGate`, its silence
+// on an ungroomed item included, because it stands in for a hold nobody can see. It is what lets one issue wait for its claimant's permission while the rest
+// of the queue runs; `trackerCandidates` refuses the queue instead when no item could be read. Applied OVER `unvettedGate` and UNDER `holdGate`: a hold that
+// IS known says more.
+function commentsUnreadGate(item, verdict) {
+  if (item.commentsUnread !== true || (item.groomed !== true && verdict.gate === 'ungroomed')) return verdict;
+  return { ...verdict, gate: 'ungroomed', reasons: [COMMENTS_UNREAD_REASON, ...verdict.reasons], questions: [] };
 }
 
 // The hold's sentence — the fourth HAND-KEPT copy, of `HOLD_REASON` in `shared/agent.ts`, for the same reason as the three above: this file cannot import it.
@@ -2576,11 +2617,13 @@ const HOLD_REASON = 'a run stopped this item for a person — clear the hold fir
 // An item an earlier run stopped for a person (`parked`, `needs-answers`) carries `hold` on the API item until that person clears it. Its plan is still
 // groomed and nobody holds its claim, so it reads ready to `gateItem`, and a second run would spend itself on the decision the first one could not make.
 // Shaped like `unvettedGate` — `ungroomed`, the reason first, `questions` emptied, membership untouched — and, like it, tracker only: the hold is read off
-// the claim comment a files item does not have. It speaks only for an item the SERVER calls groomed, the condition `holdBlock` reads: an ungroomed one is
-// refused already, and grooming it is a way to answer what it stopped on. The caller applies it OVER `unvettedGate` and UNDER `inReviewGate`: an open PR is
-// what the work became after the stop, so it is the stronger fact, and a mark on the plan matters only once a person has said the item may run at all.
+// the claim comment a files item does not have. It is silent only on an ungroomed item this gate refuses anyway, because grooming that one is a way to answer
+// what it stopped on. `groomed: false` alone is not enough to stay silent: `gateBug` asks a bug for its Fix and the server asks for its Cause too, so a held
+// bug with no Cause reads ready here and only this line keeps it out of the run.
+// The caller applies it OVER `commentsUnreadGate` and UNDER `inReviewGate`: an open
+// PR is what the work became after the stop, so it is the stronger fact, and a mark on the plan matters only once a person has said the item may run at all.
 function holdGate(item, verdict) {
-  if (item.hold === undefined || item.groomed !== true) return verdict;
+  if (item.hold === undefined || (item.groomed !== true && verdict.gate === 'ungroomed')) return verdict;
   return { ...verdict, gate: 'ungroomed', reasons: [HOLD_REASON, ...verdict.reasons], questions: [] };
 }
 
@@ -2714,7 +2757,7 @@ function claimStateOf(item) {
  * so another machine's run asserting ours is still a 409.
  */
 function trackerHeartbeat(run, item) {
-  if (item.claim === undefined) return;
+  if (item.claim === undefined || item.claim.handedOver === true) return;
   try {
     const res = apiCall('POST', '/api/items/heartbeat', {
       project: claimProjectOf(run),
@@ -2731,17 +2774,42 @@ function trackerHeartbeat(run, item) {
 }
 
 /**
+ * Whether a `needs-answers` item's claim has been ended by somebody else since this run took it, asked once per such item on a resume.
+ *
+ * A run that is down for a while loses that claim: any `start` retires a stale one, and the person who then groomed the item or cleared its hold has answered
+ * the stop. A re-claim would post a NEWER run claim and publish the old stage on it, which is a stop nobody made, and the item would be on hold again. There
+ * is nothing to win by taking it either way: while nobody decided anything, the released claim still carries the stop and so still holds the item.
+ *
+ * Only an answer that names another claim, or this run's own claim released, says so. A read that failed, or found no claim, is `false`, and the re-claim
+ * goes ahead as it does for every other item.
+ */
+function stopHandedOver(run, item) {
+  const res = apiCall('GET', `/api/items/claim?project=${encodeURIComponent(claimProjectOf(run))}&id=${encodeURIComponent(claimItemId(item.id))}`);
+  const record = res.ok && res.data !== null && typeof res.data === 'object' ? res.data.record : undefined;
+  if (record === undefined || record === null) return false;
+  return record.run?.runId !== run.runId || record.released !== undefined;
+}
+
+/**
+ * Does this run still hold the item's claim? `claim` set, not marked as handed over by a resume, and the stage not one that released it. A `needs-answers` item
+ * is held: the run keeps that claim (see `CLAIM_RELEASE_STAGES`).
+ */
+function holdsClaim(item) {
+  return item.claim !== undefined && item.claim.handedOver !== true && !CLAIM_RELEASE_STAGES.has(item.stage);
+}
+
+/**
  * Heartbeat every claim the run still HOLDS — `cmdHeartbeat` and `keepalive`'s one loop.
  *
  * task-48, tracker only: before it, `heartbeat` stamped only `run.json`, so a review or a merge longer than fifteen minutes let the in-flight item's claim go
- * stale — and another machine then read the run as crashed, and was entitled to contest and retire the claim. "Still holds" is `claim` set and the stage not
- * one that released it, so a `needs-answers` item is included: the run keeps that claim (see `CLAIM_RELEASE_STAGES`). Best-effort per item, through
+ * stale — and another machine then read the run as crashed, and was entitled to contest and retire the claim.
+ * "Still holds" is `holdsClaim`. Best-effort per item, through
  * `trackerHeartbeat`; a files run makes no request. Never under the run lock: each beat is a network call.
  */
 function heartbeatHeldClaims(run) {
   if (projectSource(run.project) !== 'github') return;
   for (const item of run.queue) {
-    if (item.claim !== undefined && !CLAIM_RELEASE_STAGES.has(item.stage)) trackerHeartbeat(run, item);
+    if (holdsClaim(item)) trackerHeartbeat(run, item);
   }
 }
 
@@ -2837,7 +2905,7 @@ function usageTotals(usage) {
  * reason — the release of every claim a finished or aborted run still holds.
  */
 function trackerRelease(run, item, reason, counters = undefined) {
-  if (item.claim === undefined) return;
+  if (item.claim === undefined || item.claim.handedOver === true) return;
   try {
     // Read here unless the caller already read them. `stage <n> merged` reads
     // them BEFORE it closes the issue, so the three requests that path makes
@@ -2947,7 +3015,7 @@ function unclaimedQueueItems(run) {
 }
 
 /**
- * Take the issue for this run, at `preflight` or on a resume.
+ * Take the issue for this run: at `preflight`, on a resume, on leaving `parked`, and on a stop for a person when the run holds no claim yet.
  *
  * Three outcomes, and the middle one is the whole point of the phase:
  *
@@ -2958,7 +3026,8 @@ function unclaimedQueueItems(run) {
  *     the right answer is to skip it and move to the next one. Exit `0`.
  *   * **Anything else** — a throw with exit `9`. A 503 with no token, a 502
  *     from GitHub: the run cannot know whether it holds the item, and
- *     proceeding on that would be two sessions on one issue.
+ *     proceeding on that would be two sessions on one issue. `cmdStage` catches
+ *     this one for a stop, which proceeds with nothing and must be written.
  *
  * The 409 is told from the rest by its `holder`, which only the claim route's
  * conflict answer carries — never by parsing the sentence.
@@ -4454,12 +4523,17 @@ function cmdStage(argv, out = console.log) {
      and same won/held/throw handling as `preflight`; a move from `parked` to
      another release stage holds nothing, so claims nothing. */
   const leavingParked = seenItem.stage === 'parked' && !CLAIM_RELEASE_STAGES.has(stage);
+  // The same for a `needs-answers` item whose claim a resume did not take back (`stopHandedOver`): work must not go on under no claim. One that still has its
+  // claim holds the issue already.
+  const unclaimed = seenItem.claim === undefined || seenItem.claim.handedOver === true;
+  const leavingUnclaimedStop =
+    seenItem.stage === 'needs-answers' && unclaimed && stage !== 'needs-answers' && !CLAIM_RELEASE_STAGES.has(stage);
   /* **A stop for a person claims too**, when this run never claimed the item: a parked leftover or an unanswered question is staged straight from
      `pending`. The hold every later run, tick and execute reads is derived from the claim comment, so a stop that leaves none holds nothing, and the next
-     run stops on the same decision again. `claim` absent is the whole condition — a claimed item's stop is already on its comment — and an item whose
-     claim was refused at `preflight` and is then parked gets its one retry here. */
+     run stops on the same decision again. Holding no claim is the whole condition — a claimed item's stop is already on its comment, and a handed-over
+     claim can take no more writes — and an item whose claim was refused at `preflight` and is then parked gets its one retry here. */
   const stopping = stage === 'parked' || stage === 'needs-answers';
-  if (tracker && ((stage === 'preflight' && seenItem.stage !== stage) || leavingParked || (stopping && seenItem.claim === undefined))) {
+  if (tracker && ((stage === 'preflight' && seenItem.stage !== stage) || leavingParked || leavingUnclaimedStop || (stopping && unclaimed))) {
     let claimed = null;
     try {
       claimed = trackerClaim(seen, seenItem);
@@ -4468,7 +4542,12 @@ function cmdStage(argv, out = console.log) {
          the stage is written as asked and the line says what is missing. Any other stage lets this through to exit `9`, because it is about to spend work on
          an item it does not know it holds. */
       if (!stopping || !(e instanceof OrchestrateError)) throw e;
-      console.error(`${itemId} is staged '${stage}' without a claim, so nothing on the issue holds it for later runs: ${e.message}`);
+      // An item that was parked before has a released claim, and the hold that one left is still there; it only says the older thing.
+      const consequence =
+        unclaimed
+          ? 'without a claim, so this stop puts no hold on the issue for later runs'
+          : 'without a new claim, so the issue still shows the stop before this one';
+      console.error(`${itemId} is staged '${stage}' ${consequence}: ${e.message}`);
     }
     if (claimed !== null && !claimed.won) {
       /* Another run holds it. The item is SKIPPED and the loop moves on, exit
@@ -4479,7 +4558,7 @@ function cmdStage(argv, out = console.log) {
          branch, which this leaves in place and names, so whoever reads the
          skip knows what is still on disk. */
       const kept = [seenItem.worktree ?? worktree, seenItem.branch ?? branch].filter((v) => typeof v === 'string' && v !== '');
-      const note = (leavingParked || stopping) && kept.length > 0 ? `${claimed.note}; left in place: ${kept.join(', ')}` : claimed.note;
+      const note = (leavingParked || leavingUnclaimedStop || stopping) && kept.length > 0 ? `${claimed.note}; left in place: ${kept.join(', ')}` : claimed.note;
       const skipped = mutateRun(dir, (current) => {
         applyQueueItemFields(findQueueItem(current, itemId), { stage: 'skipped', note });
         current.updatedAt = nowISO();
@@ -4495,8 +4574,9 @@ function cmdStage(argv, out = console.log) {
        `parked` are the ones the park's release wrote — this item's `usage` as it stood then — so the release that ends this claim must bill only what
        comes after. Recorded on every claim this command takes, so a second park and re-claim moves it forward rather than keeping the first. Only
        here and never in `cmdClaim`: a resumed driver's re-claim takes over a claim that was never released, whose seed has billed none of it. Nor for a
-       claim that was not taken, or for the first claim a stop takes: that seed is another run's bill, so this item's spend is still unbilled in it. */
-    if (claimed !== null && !(stopping && seenItem.claim === undefined) && seenItem.usage !== undefined && seenItem.usage.length > 0) newClaimBilled = usageTotals(seenItem.usage);
+       claim that was not taken, or for one taken by an item with no claim before it, or one that was handed over: that seed is another session's bill, so this
+       item's spend is still unbilled in it. */
+    if (claimed !== null && !unclaimed && seenItem.usage !== undefined && seenItem.usage.length > 0) newClaimBilled = usageTotals(seenItem.usage);
   }
 
   /* **`merged` closes the issue, and it happens BEFORE the stage is written.**
@@ -5728,7 +5808,7 @@ function cmdFinish(argv) {
     if (status !== 'paused') {
       const reason = status === 'aborted' ? 'aborted' : 'finished';
       for (const item of run.queue) {
-        if (item.claim === undefined || CLAIM_RELEASE_STAGES.has(item.stage)) continue;
+        if (!holdsClaim(item)) continue;
         // The last chance to say why the item stopped: the hold is read off this claim's stage, and every heartbeat since the stop may have failed.
         if (item.stage === 'needs-answers') trackerHeartbeat(run, item);
         trackerRelease(run, item, reason);
@@ -5766,8 +5846,11 @@ function lastTouchedClaimedItem(run) {
  * Stamp `finished: { at, status }` on the run's last-touched claim (task-48,
  * spec §7.3) through the heartbeat route, which accepts that one field on a
  * RELEASED claim too — by now that item's terminal stage has normally
- * released it. `at` is the run file's own `updatedAt`, so the stamp and the
- * journal name the same instant.
+ * released it. `at` is read here, AFTER the sweep, and is not the run file's
+ * `updatedAt`: the sweep publishes a `needs-answers` stage first, a heartbeat
+ * on another claim, and `statusOf` (`remote-runs.util.ts`) reads any heartbeat
+ * later than `at` as a run that was resumed. A stamp older than its own
+ * sweep would show every such finished run as running, then as crashed.
  *
  * A run with no claimed item stamps nothing and says nothing: there is no
  * comment another machine could have found it by, which the Runs page states.
@@ -5789,7 +5872,7 @@ function trackerFinish(run, status) {
       commentId: item.claim.commentId,
       session: sessionIdentity() ?? run.runId,
       runId: run.runId,
-      finished: { at: run.updatedAt, status }
+      finished: { at: nowISO(), status }
     });
     if (!res.ok) console.error(`finished stamp on ${item.id} was refused: ${apiErrorText(res, 'the API refused it')}`);
   } catch (e) {

@@ -757,7 +757,8 @@ column already renders nothing when `GET /api/items/uncommitted` answers `known:
 ## Invariants
 
 The rules this surface is held to — one implementation per derivation, board-versus-archive being derived and never stored, the eight per-item dispatch blocks
-(the hold, `a run stopped this item for a person — clear the hold first`, the newest, one above the unvetted rung) and which one lets a
+(the two newest are the hold, `a run stopped this item for a person — clear the hold first`, and right under it, above the unvetted rung, the claims the server
+cannot tell yet, `the comments on this issue have not been read yet — try again in a moment`) and which one lets a
 click through, the dialog escape stack and its ten dialogs, a crashed run rendering as crashed, "queue wait is not work",
 [Settings being two pages whose card IS the scope](invariants.md#settings-is-two-pages-the-card-is-the-scope),
 [the Jira section's tree and its configured-only

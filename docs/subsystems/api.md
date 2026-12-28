@@ -69,7 +69,7 @@ Twelve POST routes under `/api/items/`, in `items-write.controller.ts`, each a t
 | `review`    | `project, id, inReview`                                   | adds (`true`) or removes (`false`) `in-review` (execute `pr` mode, decision 9); `queue`'s twin — a literal boolean or a 400, a removal's 404 is SUCCESS | 201 `{ id, inReview }` |
 | `plan-review` | `project, id, planReview, ifBodyHash?`                  | adds (`true`) or removes (`false`) `plan-review` (backlog-tick); `review`'s twin — a literal boolean or a 400, a removal's 404 is SUCCESS. `create` and `body` carry the same mark as an optional `planReview`, so it lands in the same write as the plan. `ifBodyHash` (#884) is the hash of the body the caller read (`GET /api/items/body`'s `x-bm-body-hash`): the issue is read fresh first, and another body is a 409 with no label touched; absent checks nothing (the CLI's request; the board always sends it), blank or a non-string is a 400 | 201 `{ id, planReview }` / 409 `{ updatedAt }` |
 | `points`    | `project, id, points`                                     | sets (`1, 2, 3, 5, 8, 13`) or clears (`null`) the item's story points: reads the issue fresh, adds the `points:<n>` label, then removes any other one, in that order, so a call that half lands leaves two scores (read as the higher, and reported) and never none. Any other value, an absent key included, is a 400; setting one on an item that is not a bug or a task is a 409. `create` takes an optional `points` in the same vocabulary | 201 `{ id, points }` |
-| `unhold`    | `project, id, commentId, session`                         | ends the hold a run's stop put on the item, by stamping `cleared` on the claim comment `commentId` names; no label moves. Decided over a fresh read: a repeat writes nothing and succeeds, an item somebody holds, one stopped again since (`#<n> was stopped again since — reload and read the new reason`) and one that is not on hold are 409s. `commentId` is a positive integer or a 400 | 201 `{ id }` / 409 |
+| `unhold`    | `project, id, commentId, session?`                        | ends the hold a run's stop put on the item, by stamping `cleared` on the claim comment `commentId` names; no label moves. Decided over a fresh read: a repeat writes nothing and succeeds, an item a run is on again, one stopped again since (`#<n> was stopped again since — reload and read the new reason`) and one that is not on hold are 409s. `commentId` is a positive integer or a 400 | 201 `{ id }` / 409 |
 
 Every one carries `@UseGuards(SameOriginPostGuard)`, imported from `server/src/origin.guard.ts` — these create and close issues with a credential
 the browser never sees, which is
@@ -120,7 +120,10 @@ off only), and a person approves with either: `off` is the approval.
 
 `hold` reads between those two as well, and it is no label either: `mapIssue` derives `BacklogItem.hold` (`deriveHold`, `tracker/hold.ts`) for an open item
 whose newest run claim ended at `parked` or `needs-answers` and was not cleared, from the comments the poller keeps. `holdBlock` refuses a groomed one with `a
-run stopped this item for a person — clear the hold first`, after `inReviewBlock` and the execute-held rung and before `unvettedBlock`. The `unhold` route has
+run stopped this item for a person — clear the hold first`, after `inReviewBlock` and the execute-held rung. Right after it, and before
+`unvettedBlock`, `commentsUnreadBlock` refuses a groomed item carrying `commentsUnread` with `the comments on this issue have not been read yet — try again in a
+moment`: `GithubSource` sets that flag while it has not read the repo's comments, or does not know whether a claimant on the issue may write.
+The `unhold` route has
 two callers, the item modal's `Clear hold` (`HoldClear.tsx`) and `backlog.mjs unhold <id>`, both a person's act; no run, tick or skill calls it
 ([invariants.md](invariants.md#an-item-a-run-stopped-for-a-person-is-held-until-the-user-clears-it)).
 

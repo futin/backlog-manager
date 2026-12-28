@@ -16,6 +16,7 @@ import {
   finishClause,
   EXECUTE_HELD_REASON,
   HOLD_REASON,
+  COMMENTS_UNREAD_REASON,
   holdBlock,
   IN_REVIEW_NO_PR_REASON,
   IN_REVIEW_REASON,
@@ -1399,6 +1400,17 @@ describe('holdBlock', () => {
   });
 });
 
+describe('COMMENTS_UNREAD_REASON', () => {
+  const skill = (...parts: string[]): string => readFileSync(join(__dirname, '..', '..', 'skills', ...parts), 'utf8');
+
+  it('is the same sentence in the orchestrator gate, the unhold command and backlog-execute, each a copy kept by hand', () => {
+    expect(COMMENTS_UNREAD_REASON).toBe('the comments on this issue have not been read yet — try again in a moment');
+    expect(skill('backlog-orchestrate', 'tools', 'orchestrate.mjs')).toContain(`const COMMENTS_UNREAD_REASON = '${COMMENTS_UNREAD_REASON}';`);
+    expect(skill('backlog', 'tools', 'backlog.mjs')).toContain(`new BacklogError('${COMMENTS_UNREAD_REASON}', 1)`);
+    expect(skill('backlog-execute', 'SKILL.md').replace(/\s+/g, ' ')).toContain(COMMENTS_UNREAD_REASON);
+  });
+});
+
 /*
  * The per-item ladder (#468): the one home of the order of in-review, execute-held, hold, unvetted and plan-review. A PR first, then the branch that is its
  * files half, then the stop a person must clear, then the vetting, then the review — approving a plan does not vet it, so an item holding both must say the
@@ -1413,6 +1425,10 @@ describe('itemLadderBlock', () => {
     ['hold alone', hold, null, HOLD_REASON],
     ['in-review over hold', { ...hold, inReview: true }, null, IN_REVIEW_REASON],
     ['execute-held over hold', hold, held, EXECUTE_HELD_REASON],
+    ['comments unread alone', { commentsUnread: true, groomed: true }, null, COMMENTS_UNREAD_REASON],
+    ['comments unread on an ungroomed item', { commentsUnread: true, groomed: false }, null, null],
+    ['hold over comments unread', { ...hold, commentsUnread: true }, null, HOLD_REASON],
+    ['comments unread over unvetted and plan-review', { commentsUnread: true, groomed: true, unvetted: true, planReview: true }, null, COMMENTS_UNREAD_REASON],
     ['hold over unvetted', { ...hold, unvetted: true }, null, HOLD_REASON],
     ['hold over plan-review', { ...hold, planReview: true }, null, HOLD_REASON],
     ['plan-review alone', { planReview: true }, null, PLAN_REVIEW_REASON],
@@ -1433,7 +1449,7 @@ describe('itemLadderBlock', () => {
     const service = read('server', 'src', 'agents', 'agents.service.ts');
     const button = read('client', 'src', 'components', 'board', 'DispatchButton.tsx');
 
-    it.each(['inReviewBlock(', 'holdBlock(', 'unvettedBlock(', 'planReviewBlock('])('neither calls %s directly', (call) => {
+    it.each(['inReviewBlock(', 'holdBlock(', 'commentsUnreadBlock(', 'unvettedBlock(', 'planReviewBlock('])('neither calls %s directly', (call) => {
       expect(count(service, call)).toBe(0);
       expect(count(button, call)).toBe(0);
     });

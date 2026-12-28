@@ -1,6 +1,6 @@
 import type { ClaimRecord, ItemHold, RunAttention } from '../../../shared/types';
 import type { AttentionEntry } from './attention';
-import { LOST_REASON, heldClaim, type ParsedClaim } from './claim';
+import { LOST_REASON, pinOf, type ParsedClaim } from './claim';
 import { isObject, isString, ms, readClaimState, stageAtOf, stageOf } from './claim-state';
 
 /**
@@ -41,10 +41,21 @@ export function isCleared(record: ClaimRecord): boolean {
   return isObject(cleared) && ms(cleared.at) !== null && isString(cleared.by) && cleared.by !== '';
 }
 
-/** A groom that finished after the stop. The plan was rewritten, so it now holds the answers a `needs-answers` stop asked for. */
+/**
+ * A groom that rewrote the plan after the stop, so the plan now holds the answers a `needs-answers` stop asked for.
+ *
+ * The release reason alone does not say so: a groom that ends without a verdict runs the same `stop` as one that wrote a plan, and both read `stopped`. What
+ * tells them apart is the pin, which the server writes into a claim only when that claim's own session wrote the issue body. A pin that failed to land leaves
+ * the item held, and the cost is one Clear.
+ */
 function groomedSince(claims: readonly ParsedClaim[], commentId: number): boolean {
   return claims.some(
-    ({ commentId: id, record }) => id > commentId && record.phase === 'groom' && record.released !== undefined && !GROOM_DID_NOT_FINISH.has(record.released.reason)
+    ({ commentId: id, record }) =>
+      id > commentId &&
+      record.phase === 'groom' &&
+      record.released !== undefined &&
+      !GROOM_DID_NOT_FINISH.has(record.released.reason) &&
+      pinOf(record) !== null
   );
 }
 
@@ -61,11 +72,14 @@ function reasonFor(kind: ItemHold['kind'], runId: string, attention: readonly At
 /**
  * One OPEN issue's claims and attention comments → its hold, or `null`. The caller answers "is the issue open".
  *
- * An unreleased claim of any age means no hold: such an item already reads as in progress, and retiring a stale claim is the protocol's business. A stage that
- * cannot be read falls to `preflight` in `stageOf`, which is no hold either. A `parked` hold outlives a groom, because the parked worktree is still there.
+ * A run that is on the item again leaves no hold, because its own unreleased claim is then the deciding one. A session started by hand decides nothing, so the
+ * hold stands beside its claim: every gate asks "is somebody on this" first and refuses while that claim is live, and once it goes stale the hold is the only
+ * thing left to refuse. Dropping the hold for it would free the item for the next run the moment a hand session died.
+ *
+ * A stage that cannot be read falls to `preflight` in `stageOf`, which is no hold. A `parked` hold outlives a groom, because the parked worktree is still
+ * there.
  */
 export function deriveHold(claims: readonly ParsedClaim[], attention: readonly AttentionEntry[]): ItemHold | null {
-  if (heldClaim(claims) !== null) return null;
   const deciding = decidingClaim(claims);
   const record = deciding?.record;
   if (deciding === null || record?.run === undefined || record.released === undefined) return null;
@@ -102,15 +116,14 @@ export type ClearVerdict =
  * May the stop on comment `commentId` be cleared? Decided over a FRESH read of the issue's claims, first match wins, and by `deriveHold` itself: a second
  * reading of "is it held" here would sooner or later clear something the board does not show, or refuse what it does.
  *
- * An unreleased claim comes before the repeat check: while somebody holds the item there is nothing to clear, and their stop, if it comes, is a new one. No
- * attention comments are passed, because they only word a hold and never decide one.
+ * A run on the item comes before the repeat check: while it works there is nothing to clear, and its stop, if it comes, is a new one. A session started by hand
+ * refuses nothing here, live or stale: the stop is still the run's, and clearing it writes to the run's comment and not to theirs. No attention comments are
+ * passed, because they only word a hold and never decide one.
  */
 export function clearVerdict(claims: readonly ParsedClaim[], commentId: number, open: boolean): ClearVerdict {
   if (!open) return { kind: 'none' };
-  const holder = heldClaim(claims);
-  if (holder !== null) return { kind: 'held', holder };
-
   const deciding = decidingClaim(claims);
+  if (deciding !== null && deciding.record.released === undefined) return { kind: 'held', holder: deciding };
   if (deciding !== null && deciding.commentId === commentId && isCleared(deciding.record)) return { kind: 'already' };
   if (deciding === null || deriveHold(claims, []) === null) return { kind: 'none' };
   return deciding.commentId === commentId ? { kind: 'clear', claim: deciding } : { kind: 'newer' };
