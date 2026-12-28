@@ -11,7 +11,7 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   request (`archiveMemo`, #761), and `GET /api/orchestrator/archive/run` reads its one file fresh. Only DIRECTORIES under `orchHome()` are project dirs
   (`projectDirNames`), since the `usage-hold*.json` files live there too. A command that can run beside another one of the same run writes through `mutateRun`
   (`run.json.lock` across a fresh read and the write, no subprocess or network call under it): `watch`, `verify`, `abort`, `finish`, `stage`, `attention`,
-  `assume`, `heartbeat` and `keepalive`. `keepalive <id>`, started detached by SKILL.md §7 beside `stage <id> reviewing`, stamps `updatedAt` every 60 s for a
+  `assume`, `heartbeat`, `reopen-merged` and `keepalive`. `keepalive <id>`, started detached by SKILL.md §7 beside `stage <id> reviewing`, stamps `updatedAt` every 60 s for a
   driver whose process it finds in Claude Code's session registry (`sessionProcessEvidence`, a twin of `backlog.mjs`'s `holdingSessionEvidence` pinned by
   `test/guards/session-registry-twin.test.ts`); no such process at the start is exit `1`, and it ends itself, exit `0`, on the first of: that process gone, the
   run not `running`, a stop, the item not `reviewing`, an hour. Why:
@@ -159,10 +159,13 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `prUrl` are REQUIRED on `OrchestratorRun`, `null` under `merge`/`branch`, resolved once by `sanitizeMergeFields`, which also nulls a `prUrl` that fails
   `^https://github\.com/[\w.-]+/[\w.-]+/pull/\d+$` — the one pattern the tool, the server and the client hold. The loop is `merge` mode's (the issue closes at
   `stage <n> merged --outcome`, at the merge into the run branch) except that SKILL.md §4's per-item pull is skipped, keyed on the REQUESTED `mergeMode`. At a
-  `done`/`failed` finish with something `merged` — keyed on the REQUESTED `mergeMode` too, so a degraded `pr` run still opens its PR — the driver runs
+  `done`/`failed` finish, and after an `abort` in the session whose `abort` ended the run, with something `merged` — keyed on the REQUESTED `mergeMode` too, so a degraded `pr` run still opens its PR — the driver runs
   `pr-draft` (writes `<dir>/pr/body.md`, prints `{ title, bodyFile, head, target }`; exit `1` for a run that is not `pr`, has nothing `merged` or already has a
   `prUrl`), `gh pr list --head <head> --state open` (OPEN PRs only — a reused run branch name must not find an earlier run's merged PR) then `gh pr create`, and
-  `pr --url` (the pattern above, `pr` runs only); a failed or denied `gh` is not a park and moves no status, and no PR opens on `paused` or `aborted`. The tool
+  `pr --url` (the pattern above, `pr` runs only); a failed or denied `gh` is not a park and moves no status, and no PR opens on `paused`. An ended run left
+  with no PR gives its issues back (#1022): `reopen-merged` (exit `1`, no request, unless the run is `pr`, `done`/`failed`/`aborted`, has something `merged` and
+  no `prUrl`) posts `status: 'open'` to `/api/items/state` per merged item and stamps `reopenedAt`, the stage staying `merged`; a stamped item is passed over, a
+  failure is an `attention` entry and exit `9`, and `pr-draft` writes a `Closes #<n>` line per stamp. The tool
   makes no GitHub call. `finish`, on every status but `paused` — so `abort` too — deletes a `pr` run's run branch when nothing is `merged`, `rev-list --count
   <prTarget>..<base>` is `0` and `treeHoldingBranch` finds nobody, by `update-ref -d refs/heads/<base> <sha it read>`, never `branch -d`; anything else keeps it
   with one stderr line, and the exit code never changes. Why:

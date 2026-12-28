@@ -274,8 +274,12 @@ And it ends the run through `finish --status aborted`, the same command
 SKILL.md §10 runs, so everything `finish` does on an abort happens here too. **In a run whose `mergeMode` is `pr` and that merged nothing, that includes deleting
 the empty run branch**: one `git update-ref -d` on `refs/heads/<run branch>`, run by the tool, only when the branch has no commit beyond `prTarget` and no
 worktree has it checked out, and otherwise kept with one stderr line (`references/tracker.md` §10, _The pull request_). There is no step for this session in it,
-and abort touches no other ref but the item branches above. A `pr` run that merged something keeps its run branch: abort opens no PR, so the summary names that
-pushed branch and gives the `gh pr create` line for it, built from `pr-draft` (SKILL.md §10).
+and abort touches no other ref but the item branches above.
+
+**A `pr` run that merged something keeps its run branch, and its pull request is still owed.** The summary line then ends `<n> merged item(s) have no PR yet:
+open it now (SKILL.md §10)`. Do that after `abort` has returned and before the summary: §10's _Finishing_ has the steps, `reopen-merged` for a PR that cannot
+be opened included. The order is deliberate — ending the run must not wait for the network. **Only the session whose `abort` ended the run opens it.** One whose
+`abort` exited `7` or printed `already aborted` stops as above, so that two sessions never open two PRs.
 
 **That marker is the signal, and clearing markers _before_ `abort` destroys it.** Run `backlog.mjs stop` on a mid-flight item first and abort now sees no
 marker, classifies the item as safe, and `worktree remove --force`s a directory whose session was still working: `--force` deletes the working directory

@@ -2941,6 +2941,13 @@ export interface RunQueueItem {
    */
   assumptions: { question: string; answer: string }[];
   /**
+   * When `orchestrate.mjs reopen-merged` opened this merged item's issue again, because the run ended with no pull request (#1022). The stage stays `merged`:
+   * that is what happened in the run. `pr-draft` reads it to add a `Closes #<n>` line, so a pull request opened later by hand closes the issue.
+   *
+   * Absent for every item whose issue was left closed, which is nearly all of them, and in every run file older than the field.
+   */
+  reopenedAt?: string;
+  /**
    * What every session dispatched for this item cost (task-27), one entry
    * per transcript, oldest first. Written by `orchestrate.mjs usage` at
    * inspect time — see `RunSessionUsage` for the shape and for why identity
@@ -4512,12 +4519,14 @@ export interface ItemCreateRequest extends ItemWriteRequest {
   from?: string;
 }
 
-/** `POST /api/items/state` — the tracker spelling of `move <id> done|out-of-scope`. */
+/** `POST /api/items/state` — the tracker spelling of `move <id> done|out-of-scope`, plus `open` (#1022): a finished issue given back because the run that closed
+ *  it at its merge into the run branch opened no pull request. `orchestrate.mjs reopen-merged` is the one caller of `open`; no skill offers it as a move. */
 export interface ItemStateRequest extends ItemWriteRequest {
   id: string;
-  status: 'done' | 'out-of-scope';
-  /** Posted as a comment BEFORE the close, so the issue's timeline reads in
-   *  the order the work happened. Empty means no comment at all. */
+  status: 'done' | 'out-of-scope' | 'open';
+  /** Posted as a comment BEFORE the close, or before the reopen, so the
+   *  issue's timeline reads in the order the work happened. Empty means no
+   *  comment at all, and so does an `open` on an issue that is already open. */
   outcome?: string;
 }
 

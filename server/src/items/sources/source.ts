@@ -218,7 +218,9 @@ export interface ItemWriter {
    *  clears `in-progress`. Safe to replay (#348): an issue closed
    *  `not_planned` is refused as `moveItem` refuses it, `done` over a done
    *  issue (GitHub's close on a `Fixes #<n>` push) succeeds without re-closing,
-   *  and an outcome some comment already carries is not posted again. */
+   *  and an outcome some comment already carries is not posted again. `open`
+   *  (#1022) reopens a finished issue by the same steps, and writes nothing to
+   *  one that is already open. */
   state(project: RegistryProject, marker: SourceMarker, req: ItemStateRequest): Promise<WriteOutcome<{ id: string; status: string; url: string }>>;
 
   /** Take the issue, by the protocol in `server/src/tracker/claim.ts`. */

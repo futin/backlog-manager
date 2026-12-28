@@ -24,6 +24,7 @@ import {
   basedFixture,
   claimRoutes,
   commitEverything,
+  effectiveStop,
   gateRoutes,
   git,
   gitOk,
@@ -882,8 +883,8 @@ test('pr 4.8: pr --url on a run degraded to branch mode still records the URL', 
   assert.equal(readRunJson(fx).prUrl, 'https://github.com/o/r/pull/7');
 });
 
-// The driver lease over the two PR commands: `pr --url` writes the run file so it is leased; `pr-draft` writes only `<dir>/pr/body.md`, and an aborted
-// run's summary runs it from whichever session did the abort.
+// The driver lease over the two PR commands: `pr --url` writes the run file so it is leased; `pr-draft` writes only `<dir>/pr/body.md`, and an ended
+// run's `gh pr create` line may be drafted from whichever session writes the summary.
 test('pr 4.8: pr --url refuses a session that is not the driver with exit 7, and writes nothing', (t) => {
   const fx = handPrRun(t);
   const before = fs.readFileSync(fx.file);
@@ -903,6 +904,44 @@ test('pr 4.8: pr-draft drafts for a session that is not the driver', (t) => {
 
   assert.equal(out.status, 0, out.stderr);
   assert.ok(fs.existsSync(path.join(prDir(fx), 'body.md')));
+});
+
+// #1022: the PR an abort owes.
+test('#1022: pr-draft on an aborted run says so in the Run line, and pr --url records the PR from the session that aborted', (t) => {
+  const fx = handPrRun(t);
+  setQueue(fx, { 'task-1': 'merged' });
+  const live = run(fx.project, fx.home, 'pr-draft');
+  assert.equal(live.status, 0, live.stderr);
+  assert.doesNotMatch(fs.readFileSync(path.join(prDir(fx), 'body.md'), 'utf8'), /aborted/, 'a run that was not aborted never says it was');
+
+  // Another session than the one that drove the run, as a board Stop's `--abort` session is; the stop on file is what lets it take a fresh run.
+  effectiveStop(fx.home, fx.project);
+  const aborted = runAs('sess-abort', fx.project, fx.home, 'abort');
+  assert.equal(aborted.status, 0, aborted.stderr);
+
+  const out = runAs('sess-abort', fx.project, fx.home, 'pr-draft');
+  assert.equal(out.status, 0, out.stderr);
+  const body = fs.readFileSync(JSON.parse(out.stdout).bodyFile, 'utf8');
+  const runLine = body.split('\n').find((line) => line.includes('drained onto'));
+  assert.match(runLine, /1 merged\. The run was aborted, so its queue is incomplete\.$/);
+
+  const recorded = runAs('sess-abort', fx.project, fx.home, 'pr', '--url', 'https://github.com/o/r/pull/7');
+  assert.equal(recorded.status, 0, recorded.stderr);
+  const after = readRunJson(fx);
+  assert.equal(after.prUrl, 'https://github.com/o/r/pull/7');
+  assert.equal(after.status, 'aborted');
+});
+
+test('#1022: pr-draft adds one Closes line for the one merged item whose issue was opened again', (t) => {
+  const fx = handPrRun(t, { items: [{ id: 'task-1', title: 'Reopened one' }, { id: 'task-2', title: 'Still closed one' }] });
+  setQueue(fx, { 'task-1': 'merged', 'task-2': 'merged' }, { 'task-1': { reopenedAt: '2026-12-28T10:00:00.000Z' } });
+
+  const out = run(fx.project, fx.home, 'pr-draft');
+
+  assert.equal(out.status, 0, out.stderr);
+  const lines = fs.readFileSync(JSON.parse(out.stdout).bodyFile, 'utf8').split('\n').filter((line) => line !== '');
+  assert.deepEqual(lines.filter((line) => line.startsWith('Closes ')), ['Closes #task-1']);
+  assert.ok(lines.at(-1).startsWith('<!-- backlog-manager:origin '), 'the origin stamp stays the last line');
 });
 
 // 4.9

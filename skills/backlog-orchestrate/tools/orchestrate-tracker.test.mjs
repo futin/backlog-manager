@@ -2439,3 +2439,108 @@ test('pre-flight writes no record for an item that is unvetted, or that the inde
     assert.equal(stageOf(home, project), 'preflight', label);
   }
 });
+
+// --- #1022: reopen-merged — the issues of an ended PR run that opened no pull request -------------------------------------------------------------------
+//
+// A PR-mode run closes each issue at the merge into its run branch, and only the run's PR carries that work to the target. `run-20261224-232300` was aborted
+// with seven merged items and no PR: seven issues read completed for four days while none of the fixes was on `main`.
+
+const RUN_BRANCH = 'backlog/run-2026-12-25-1';
+const NOT_ON_TARGET = `The work on this item is finished on \`${RUN_BRANCH}\`, but it is not on \`main\`, and no pull request was opened.`;
+
+/** A PR run whose queue is `items`, with `over` laid on top of the run file. */
+async function endedPrRun(t, items, over = {}) {
+  const fixture = await seededTrackerRun(t, items);
+  const file = runFile(fixture.home, fixture.project);
+  const written = JSON.parse(fs.readFileSync(file, 'utf8'));
+  Object.assign(written, { mergeMode: 'pr', mergeModeEffective: 'pr', base: RUN_BRANCH, prTarget: 'main', prUrl: null, status: 'aborted' }, over);
+  fs.writeFileSync(file, `${JSON.stringify(written, null, 2)}\n`);
+  return { ...fixture, file };
+}
+
+const runOf = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+const itemOf = (file, id) => runOf(file).queue.find((q) => q.id === id);
+const REOPENED = (body) => ({ status: 201, body: { id: body?.id, status: 'open', url: 'https://example.invalid/i' } });
+
+test('#1022: reopen-merged posts one open per merged item and none for a parked one, and records when', async (t) => {
+  for (const status of ['aborted', 'done', 'failed']) {
+    const { home, project, file } = await endedPrRun(t, [{ id: '3', stage: 'merged' }, { id: '5', stage: 'parked' }, { id: '7', stage: 'merged' }], { status });
+
+    const { out, requests } = await withApi({ '/api/items/state': REOPENED }, (port) => runApi(project, home, port, 'reopen-merged'));
+
+    assert.equal(out.status, 0, `${status}: ${out.stderr}`);
+    assert.deepEqual(JSON.parse(out.stdout), { reopened: ['3', '7'], failed: [] });
+    assert.equal(requests.length, 2, `${status}: nothing but the two reopens`);
+    const sent = posts(requests, 'state').map((r) => r.body);
+    assert.deepEqual(sent.map((b) => [b.id, b.status]), [['#3', 'open'], ['#7', 'open']]);
+    for (const body of sent) assert.ok(body.outcome.startsWith(NOT_ON_TARGET), body.outcome);
+
+    assert.ok(Number.isFinite(Date.parse(itemOf(file, '3').reopenedAt)));
+    assert.ok(Number.isFinite(Date.parse(itemOf(file, '7').reopenedAt)));
+    assert.equal(itemOf(file, '5').reopenedAt, undefined);
+    // The stage is what happened in the run, and it did happen.
+    assert.equal(itemOf(file, '3').stage, 'merged');
+    assert.equal(runOf(file).status, status);
+    assert.deepEqual(runOf(file).attention, []);
+  }
+});
+
+test('#1022: reopen-merged after a partial failure exits 9 with one attention entry, and a second call posts only the item left', async (t) => {
+  const { home, project, file } = await endedPrRun(t, [{ id: '3', stage: 'merged' }, { id: '5', stage: 'merged' }]);
+  const refuseFive = (body) => (body?.id === '#5' ? { status: 502, body: { error: 'github said no' } } : REOPENED(body));
+
+  const first = await withApi({ '/api/items/state': refuseFive }, (port) => runApi(project, home, port, 'reopen-merged'));
+
+  assert.equal(first.out.status, 9, first.out.stderr);
+  assert.match(first.out.stderr, /#5.*github said no/);
+  assert.equal(posts(first.requests, 'state').length, 2);
+  assert.ok(itemOf(file, '3').reopenedAt);
+  assert.equal(itemOf(file, '5').reopenedAt, undefined);
+  const { attention } = runOf(file);
+  assert.equal(attention.length, 1);
+  assert.equal(attention[0].id, '5');
+  assert.equal(attention[0].kind, 'parked');
+  assert.match(attention[0].detail, /github said no/);
+
+  const second = await withApi({ '/api/items/state': REOPENED }, (port) => runApi(project, home, port, 'reopen-merged'));
+
+  assert.equal(second.out.status, 0, second.out.stderr);
+  assert.deepEqual(posts(second.requests, 'state').map((r) => r.body.id), ['#5']);
+  assert.ok(itemOf(file, '5').reopenedAt);
+
+  // Nothing left: no request, exit 0.
+  const third = await withApi({ '/api/items/state': REOPENED }, (port) => runApi(project, home, port, 'reopen-merged'));
+  assert.equal(third.out.status, 0, third.out.stderr);
+  assert.deepEqual(third.requests, []);
+});
+
+test('#1022: reopen-merged with the API down asks once, records every item it could not reopen, and exits 9', async (t) => {
+  const { home, project, file } = await endedPrRun(t, [{ id: '3', stage: 'merged' }, { id: '5', stage: 'merged' }]);
+
+  const out = await runApi(project, home, await closedPort(), 'reopen-merged');
+
+  assert.equal(out.status, 9, out.stderr);
+  assert.deepEqual(runOf(file).attention.map((a) => a.id), ['3', '5']);
+  assert.equal(itemOf(file, '3').reopenedAt, undefined);
+});
+
+test('#1022: reopen-merged refuses a run that has a PR, has not ended, is not pr, or merged nothing — exit 1, no request, nothing written', async (t) => {
+  const merged = [{ id: '3', stage: 'merged' }];
+  const cases = [
+    ['a prUrl', merged, { prUrl: 'https://github.com/futin/x/pull/7' }, /this run's PR exists/],
+    ['a running run', merged, { status: 'running' }, /this run has not ended/],
+    ['a paused run', merged, { status: 'paused' }, /this run has not ended/],
+    ['a merge run', merged, { mergeMode: 'merge', mergeModeEffective: 'merge', base: 'main', prTarget: null }, /reopen-merged is for a pr-mode run/],
+    ['nothing merged', [{ id: '3', stage: 'parked' }], {}, /no item in this run is merged/],
+  ];
+  for (const [name, items, over, reason] of cases) {
+    const { home, project, file } = await endedPrRun(t, items, over);
+    const before = fs.readFileSync(file, 'utf8');
+
+    const { out, requests } = await withApi({ '/api/items/state': REOPENED }, (port) => runApi(project, home, port, 'reopen-merged'));
+
+    assertRefused(out, 1, reason, name);
+    assert.deepEqual(requests, [], name);
+    assert.equal(fs.readFileSync(file, 'utf8'), before, name);
+  }
+});

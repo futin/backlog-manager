@@ -8233,7 +8233,7 @@ function cmdAbort() {
   // read: the file's value is the newer fact. `mutateRun`'s `assertDriver` can refuse here, where the old bare write could not: a stale unlocked `heartbeat`, `usage`
   // or `stage` from a live driver that puts its lease back during the teardown makes this exit `7` with the run still `running` and these entries dropped. That
   // driver's next `watch` exits `10` and aborts again, re-deriving them; if it died in that window, a person runs `abort`.
-  mutateRun(dir, (fresh) => {
+  const ended = mutateRun(dir, (fresh) => {
     for (const entry of attention) fresh.attention.push(entry);
     for (const item of fresh.queue) {
       if (pids.has(item.id)) item.pid = pids.get(item.id);
@@ -8241,6 +8241,10 @@ function cmdAbort() {
     }
     fresh.updatedAt = nowISO();
   });
+
+  // #1022: the merged items of a PR run whose issues are closed and whose work no PR carries yet. The PR itself is the session's to open, after this command
+  // has returned: ending a run must not wait for the network. The late `already aborted` abort returned above, so only one session is ever told.
+  const owed = prOwedItems(ended).length;
 
   // A one-line human-readable summary, printed BEFORE cmdFinish's own
   // `{"status":"aborted"}` JSON line, so a human watching this run does not
@@ -8259,7 +8263,8 @@ function cmdAbort() {
       `kept ${keptItemIds.length} parked/failed item(s)${keptItemIds.length ? ` (${keptItemIds.join(', ')} — see attention)` : ''}; ` +
       `left ${preservedIds.length} in place with an in-progress marker${preservedIds.length ? ` (${preservedIds.join(', ')} — see attention)` : ''}` +
       // Only when there is one: a git that hung or a session `ps` would not name is rare enough that a "0" here on every abort would be noise.
-      (unfinishedIds.length ? `; could not finish ${unfinishedIds.length} item(s) (${unfinishedIds.join(', ')} — see attention)` : '')
+      (unfinishedIds.length ? `; could not finish ${unfinishedIds.length} item(s) (${unfinishedIds.join(', ')} — see attention)` : '') +
+      (owed > 0 ? `; ${owed} merged item(s) have no PR yet: open it now (SKILL.md §10)` : '')
   );
 
   return cmdFinish(['--status', 'aborted']);
@@ -8389,7 +8394,9 @@ export function prBody(run, env = process.env) {
     .map(([stage, n]) => `${n} ${stage}`);
 
   const lines = ["## What's new", '', ...merged.map((item) => `- ${oneLine(item.title)} (#${item.id})`), '', '## Run', ''];
-  lines.push(`\`${run.runId}\` drained onto \`${run.base}\` from \`${run.prTarget}\`: ${counts.join(', ')}.`);
+  // #1022: an aborted run's PR carries what had merged by then, and the reviewer has to know that the rest of the queue is not in it.
+  const cutShort = run.status === 'aborted' ? ' The run was aborted, so its queue is incomplete.' : '';
+  lines.push(`\`${run.runId}\` drained onto \`${run.base}\` from \`${run.prTarget}\`: ${counts.join(', ')}.${cutShort}`);
 
   // A degraded run (merge-mode branch after a denial) leaves the rest of its items as branches cut from the run branch, so
   // each one carries this PR's commits too: merging one into the target before this PR lands would ship part of it twice.
@@ -8398,6 +8405,10 @@ export function prBody(run, env = process.env) {
     const names = branched.map((item) => `\`${typeof item.branch === 'string' && item.branch !== '' ? item.branch : `backlog/${item.id}`}\``);
     lines.push('', `Left as branches, not in this PR: ${names.join(', ')} — merge them into \`${run.prTarget}\` only after this PR lands.`);
   }
+
+  // #1022: an issue `reopen-merged` opened again waits for this PR, so its merge has to close it. Only those: every other merged item's issue is closed already.
+  const reopened = merged.filter((item) => typeof item.reopenedAt === 'string');
+  if (reopened.length > 0) lines.push('', ...reopened.map((item) => `Closes #${item.id}`));
 
   // The origin stamp is the body's last line (spec §1), so the board can link this run's PR back to the driver and to each merged item's session. The
   // driver's id wins over the env's: `pr-draft` takes no lease and may run from the session that aborted the run, whose own id is then the env's, but
@@ -8453,8 +8464,8 @@ function mergedSubjects(projectRoot, run, merged) {
 // `mergeMode`, not `mergeModeEffective`: a run degraded to `branch` part-way still merged its earlier items onto the run
 // branch, and those still need their PR. `prUrl` set means the PR exists, and a resumed session must not draft a second.
 //
-// Writes only `<dir>/pr/body.md`, never run.json, so it takes no driver lease (assertDriver's comment): an aborted run's
-// summary runs it for the `gh pr create` line a person types by hand, from whichever session did the abort. The body is
+// Writes only `<dir>/pr/body.md`, never run.json, so it takes no driver lease (assertDriver's comment). An ended run
+// drafts here too (#1022): the session that aborted it, to open its PR, and any session that has to give a person the `gh pr create` line. The body is
 // written temp + rename in the same directory, as `writeRunAtomic` does, so `gh` never reads half a body.
 function cmdPrDraft(argv) {
   if (argv.length > 0) throw new OrchestrateError(PR_DRAFT_USAGE, 1);
@@ -8487,6 +8498,99 @@ function cmdPrDraft(argv) {
 
   console.log(JSON.stringify({ title, bodyFile, head: run.base, target: run.prTarget }));
   return 0;
+}
+
+/**
+ * The items a pull request is owed for: everything `merged` in a run that asked for `pr` and has recorded no PR. Their issues closed at the merge into the run
+ * branch, and only the run's PR carries that work to `prTarget`. Keyed on `mergeMode`, never `mergeModeEffective`, for the reason `pr-draft` is.
+ */
+function prOwedItems(run) {
+  if (run.mergeMode !== 'pr' || typeof run.prUrl === 'string') return [];
+  return run.queue.filter((item) => item.stage === 'merged');
+}
+
+const REOPEN_MERGED_USAGE = 'usage: orchestrate.mjs reopen-merged';
+
+/**
+ * `reopen-merged` (#1022) — open the issues of an ended PR run again, because no pull request was opened for what it merged.
+ *
+ * An issue closes at the item's merge into the run branch, and only the run's PR carries that work to `prTarget`. A run that ends without one therefore leaves
+ * issues that read completed on every machine while the work is on no branch anybody merges: `run-20261224-232300` lost seven fixes that way for four days.
+ *
+ * Refused with exit `1`, and no request made, unless the run is a `pr` run that has ended, has something `merged` and has no `prUrl`. A `paused` run has not
+ * ended: it resumes onto the same run branch and opens its PR then. The driver lease is asserted before the first request, not only at the first write, because
+ * the requests are the part another session must not repeat.
+ *
+ * Each item is its own request and its own `reopenedAt`, written as soon as the API has answered, so a call that dies half way is finished by the next one. An
+ * item already stamped is passed over. One the API would not reopen gets an `attention` entry — this session's stdout may go unread — and the loop goes on;
+ * the exit is then `9`. An API that is down or does not answer is asked once: the items after it get the same entry without another wait.
+ * The server is safe to ask twice: it posts the comment once and writes nothing to an issue that is open.
+ *
+ * The stage stays `merged`. That is what happened in the run, and `pr-draft` still has to find the item.
+ */
+function cmdReopenMerged(argv) {
+  if (argv.length > 0) throw new OrchestrateError(REOPEN_MERGED_USAGE, 1);
+
+  const dir = projectDir(orchHome(), resolveProjectRoot());
+  const run = readRun(dir);
+  assertDriver(run);
+  if (run.mergeMode !== 'pr' || typeof run.prTarget !== 'string') {
+    throw new OrchestrateError(`reopen-merged is for a pr-mode run — this one's merge mode is '${run.mergeMode}'. Nothing was written.`, 1);
+  }
+  if (typeof run.prUrl === 'string') {
+    throw new OrchestrateError(`this run's PR exists (${run.prUrl}) and carries its merged items — there is nothing to reopen. Nothing was written.`, 1);
+  }
+  if (!FINISH_STATUSES.includes(run.status) || run.status === 'paused') {
+    throw new OrchestrateError(`this run has not ended (it is '${run.status}'), so its PR can still be opened. Nothing was written.`, 1);
+  }
+  const merged = prOwedItems(run);
+  if (merged.length === 0) {
+    throw new OrchestrateError('no item in this run is merged, so there is no issue to reopen. Nothing was written.', 1);
+  }
+
+  const outcome =
+    `The work on this item is finished on \`${run.base}\`, but it is not on \`${run.prTarget}\`, and no pull request was opened. ` +
+    `Run \`${run.runId}\` closed this issue when it merged the item into that branch, so the issue is open again until the work reaches \`${run.prTarget}\`. ` +
+    `Open a pull request from \`${run.base}\` before anyone does this work a second time.`;
+  const reopened = [];
+  const failed = [];
+  let unreachable = null;
+  for (const item of merged) {
+    if (typeof item.reopenedAt === 'string') continue;
+    let why = unreachable;
+    if (why === null) {
+      try {
+        const res = apiCall('POST', '/api/items/state', { project: claimProjectOf(run), id: claimItemId(item.id), status: 'open', outcome });
+        if (!res.ok) why = apiErrorText(res, 'the API refused it');
+      } catch (e) {
+        if (!(e instanceof OrchestrateError)) throw e;
+        why = e.message;
+        if (e.code === EXIT_API_DOWN || e.timedOut === true) unreachable = why;
+      }
+    }
+    mutateRun(dir, (current) => {
+      if (why === null) {
+        findQueueItem(current, item.id).reopenedAt = nowISO();
+      } else {
+        current.attention.push({
+          id: item.id,
+          kind: 'parked',
+          detail:
+            `${claimItemId(item.id)} is closed, but its work is only on ${run.base} and no PR was opened — reopening the issue failed: ${why}. ` +
+            'Run `orchestrate.mjs reopen-merged` again, or reopen it by hand.'
+        });
+      }
+      current.updatedAt = nowISO();
+    });
+    if (why === null) {
+      reopened.push(item.id);
+    } else {
+      failed.push(item.id);
+      console.error(`${claimItemId(item.id)} was not reopened: ${why}`);
+    }
+  }
+  console.log(JSON.stringify({ reopened, failed }));
+  return failed.length > 0 ? EXIT_API_REFUSED : 0;
 }
 
 // --- headless-settings: the plugin allowlist for a per-item session ----------------------------------------------------------------------------------
@@ -8734,6 +8838,7 @@ commands:
   reconcile    read-only crash-recovery report
   pr-draft     compose a pr-mode run's pull request title and body (writes only <dir>/pr/body.md)
   pr           record the pull request's url on a pr-mode run (pr --url <url>)
+  reopen-merged  open the issues of an ended pr-mode run again when it opened no pull request
   headless-settings  write the settings file a per-item session is launched with (prints its path, or nothing)
   abort        tear down worktrees/branches and end the run`;
 
@@ -8762,10 +8867,12 @@ commands:
 //      three on the call's args alone. Listed here so this contract doc
 //      doesn't quietly go stale on the cases where it isn't quite true. The
 //      "nothing written" half of the guarantee still holds for all three.
-//      pr mode adds two more of the same shape: `pr-draft` refuses a run that
+//      pr mode adds three more of the same shape: `pr-draft` refuses a run that
 //      is not `pr`, has nothing `merged` or already has a `prUrl`, and `pr
 //      --url` refuses a run that is not `pr` (see cmdPrDraft and cmdPr) —
-//      nothing written by either, `<dir>/pr/` included. `keepalive` (#951)
+//      nothing written by either, `<dir>/pr/` included. `reopen-merged` (#1022)
+//      is the third: it refuses a run that is not `pr`, has not ended, has
+//      nothing `merged` or already has a `prUrl`. `keepalive` (#951)
 //      is `1` too when it cannot find the process of the session that started
 //      it: no CLAUDE_CODE_SESSION_ID, or no running entry in Claude Code's
 //      registry. Its other ends are all exit `0`, named in `ended`.
@@ -8809,6 +8916,9 @@ commands:
 //      it, so the reaction is a park rather than a fix. Refusals a command CAN
 //      absorb never reach it — a `claim` 409 naming another run is exit `0`
 //      and a `skipped` item, because a refusal is information.
+//      `reopen-merged` (#1022) is the one exception to "nothing is written": it
+//      asks per item, keeps what was reopened, records the rest in `attention`,
+//      and exits `9` for them — for an API that is down too, never `8`.
 //  10  a stop was requested for this run (bug-39) — `stage` refuses EVERY
 //      transition with it, and `watch` returns it after signalling the child
 //      it was given the pid of. Nothing is written by the `stage` refusal.
@@ -8848,6 +8958,7 @@ export function main(argv) {
     if (cmd === 'reconcile') return cmdReconcile(rest);
     if (cmd === 'pr-draft') return cmdPrDraft(rest);
     if (cmd === 'pr') return cmdPr(rest);
+    if (cmd === 'reopen-merged') return cmdReopenMerged(rest);
     if (cmd === 'headless-settings') return cmdHeadlessSettings(rest);
     if (cmd === 'abort') return cmdAbort();
     console.error(`unknown command: ${cmd ?? '(none)'}\n\n${USAGE}`);

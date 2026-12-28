@@ -256,8 +256,8 @@ this machine, so the driver calls `stage merged` only once the push has succeede
 **In PR mode the push is the same command, byte for byte** — `git -C "<base tree>" push origin <base>` — and `<base>` is the run branch, so the first merge's
 push creates the remote branch and every later one moves it. Its three outcomes are unchanged, and so is the close: the issue closes at `stage <n> merged
 --outcome`, at the item's merge into the run branch, not when the PR merges. Closing at PR merge would leave the item open after its claim was released, and
-the next run would queue it again. The price is that a PR closed without merging leaves closed issues whose work never reached the target; that is a person's
-decision, and reopening those issues by hand is its fix.
+the next run would queue it again. The price is that closed issues depend on the run's PR: a run that ends without one opens them again (§10, _The pull
+request_), and a PR a person closes without merging leaves them closed — that is a person's decision, and reopening those issues by hand is its fix.
 
 ## §10 Finishing, resuming, aborting — what the tool publishes
 
@@ -289,13 +289,18 @@ The commands stay in the body, under _Finishing_. What they rest on:
 - **The PR gate keys on the requested `mergeMode`, never `mergeModeEffective`** — the same key §4's pull skip, `pr-draft` and `finish` use. A PR run degraded
   to branch mode still merged its first items onto the run branch and closed their issues, and only the PR carries them to `prTarget`.
 - **A failed or classifier-denied `gh pr create` is not a park and does not change the finish status.** Every merged item is merged, pushed and closed; only the
-  PR is outstanding. `prUrl` stays `null`, and the summary names the pushed run branch and gives the exact `gh pr create --base <target> --head <head> --title
+  PR is outstanding. `prUrl` stays `null`, `reopen-merged` opens the issues again (below), and the summary names the pushed run branch and gives the exact `gh pr create --base <target> --head <head> --title
   "<title>" --body-file "<bodyFile>"` line, filled in, for a person to run. `gh`'s failure output and the classifier's `Reason:` are read and never put into
   any tool argument, the rule §2's `--note` follows; the one piece of `gh` output that travels is a PR URL, and only through `pr --url`, which refuses anything
   but `https://github.com/<owner>/<repo>/pull/<n>` and refuses a run that is not `pr` mode.
-- **No PR on `paused` or `aborted`.** A paused run is resumed onto the same run branch later, so a PR then would be premature. An aborted run was torn down by
-  a person's Stop or a `--abort`, neither of which should grow a publish step; its summary names the pushed run branch and gives the `gh pr create` line, built
-  from `pr-draft`, which writes only under `<dir>` and so is not a publish.
+- **No PR on `paused`, and one on `aborted`.** A paused run is resumed onto the same run branch later, so a PR then would be premature. An aborted run is never
+  resumed, and its merged items' issues are closed already, so the session whose `abort` ended it opens the PR for what had merged by then. The body's `## Run`
+  line says the run was aborted, so a reviewer knows the queue is incomplete.
+- **`reopen-merged`: no PR means the issues are open again.** It is refused, exit `1` and no request, unless the run is `pr`, has ended (`done`, `failed` or
+  `aborted`), has something `merged` and has no `prUrl`. For each merged item it posts `status: 'open'` to `/api/items/state` with a comment that names the run
+  branch and the target, and stamps `reopenedAt` on the queue item; the stage stays `merged`. A second call asks only for the items without a stamp. An item
+  that could not be reopened gets an `attention` entry and the exit is `9`, an API that is down included. `pr-draft` then writes one `Closes #<n>` line for each
+  stamped item, so a PR opened later by hand closes them; GitHub acts on that line only when `prTarget` is the repository's default branch.
 - **Nothing merged: `finish` deletes the empty run branch.** On every finish but `paused`, a run whose `mergeMode` is `pr` with no item `merged` has its local
   run branch deleted by `finish` itself — but only when `git rev-list --count <prTarget>..<base>` is `0` and no worktree has the branch checked out. The delete
   is `git update-ref -d refs/heads/<base> <sha it just read>`, a compare-and-delete that depends on no tree's HEAD. Otherwise the branch is kept with one stderr

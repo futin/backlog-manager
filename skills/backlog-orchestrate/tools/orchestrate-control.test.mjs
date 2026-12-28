@@ -863,6 +863,45 @@ test('bug-54: the session whose abort holds the mark can re-run its own abort to
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).status, 'aborted');
 });
 
+// #1022: a PR-mode run closes each issue at the merge into its run branch, so an abort that opens no pull request leaves closed issues whose work is on no
+// branch anybody merges. The summary line is what tells the session that ran the abort to open it now.
+test('#1022: abort says how many merged items have no PR yet, and only when a PR is owed', (t) => {
+  const CLAUSE = /merged item\(s\) have no PR yet: open it now \(SKILL\.md §10\)/;
+  const PR_RUN = { mergeMode: 'pr', mergeModeEffective: 'pr', base: 'backlog/run-2026-12-25-1', prTarget: 'main', prUrl: null };
+  const cases = [
+    ['a pr run with a merged item and no prUrl', PR_RUN, 'merged', true],
+    // The requested mode decides, as it does for pr-draft: what merged before the denial is on the run branch all the same.
+    ['a pr run degraded to branch mode', { ...PR_RUN, mergeModeEffective: 'branch' }, 'merged', true],
+    ['a pr run whose PR exists', { ...PR_RUN, prUrl: 'https://github.com/futin/x/pull/7' }, 'merged', false],
+    ['a pr run with nothing merged', PR_RUN, 'parked', false],
+    ['a merge run', { mergeMode: 'merge', mergeModeEffective: 'merge' }, 'merged', false]
+  ];
+  for (const [name, fields, stage, owed] of cases) {
+    const { home, project } = orchFixture(t);
+    seedReadyTask(project, 'task-5', 'Some task');
+    assert.equal(run(project, home, 'init', '--project', project).status, 0);
+    const file = runFile(home, project);
+    const written = JSON.parse(fs.readFileSync(file, 'utf8'));
+    Object.assign(written, fields);
+    written.queue[0].stage = stage;
+    fs.writeFileSync(file, `${JSON.stringify(written, null, 2)}\n`);
+
+    const out = run(project, home, 'abort');
+
+    assert.equal(out.status, 0, `${name}: ${out.stderr}`);
+    const summary = out.stdout.split('\n').find((line) => line.startsWith('abort: signalled'));
+    assert.ok(summary, `${name}: ${out.stdout}`);
+    assert.equal(CLAUSE.test(summary), owed, `${name}: ${summary}`);
+    if (owed) assert.match(summary, /; 1 merged item\(s\) have no PR yet/, name);
+
+    // A late second abort opens nothing: another session is, or was, on it.
+    const late = run(project, home, 'abort');
+    assert.equal(late.status, 0, `${name}: ${late.stderr}`);
+    assert.match(late.stdout, /already aborted/, name);
+    assert.doesNotMatch(late.stdout, CLAUSE, name);
+  }
+});
+
 test('bug-54: abort on an already-aborted run is a no-op — one line, exit 0, nothing written, no git', (t) => {
   const { home, project, file } = abortFixture(t, 'sess-a');
   assert.equal(runAs('sess-a', project, home, 'abort').status, 0);
