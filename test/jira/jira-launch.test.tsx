@@ -1453,6 +1453,34 @@ describe('JiraLaunchSheet — prefill from the last session', () => {
       await settle();
     });
 
+    // The edited text is sent verbatim and names the branch it was composed for, so a moved branch would dispatch fields for one and a prompt for another.
+    it('does not move the branch under an edited prompt, and applies once Reset drops the edit', async () => {
+      const view = await mount({ links: null });
+      await waitFor(() => expect(startButton()).toBeEnabled());
+      fireEvent.change(promptBox(), { target: { value: 'work on pay-131-a' } });
+      view.withSessions(LATE);
+      expect(field('Branch').value).toBe('pay-131-a');
+      expect(hint()).not.toBeInTheDocument();
+      await settle();
+      expect(promptReads().at(-1)?.searchParams.get('branch')).toBe('pay-131-a');
+
+      await userEvent.click(within(dialog()).getByRole('button', { name: 'Reset' }));
+      expect(field('Branch').value).toBe('pay-131-b');
+      expect(hint()).toBeInTheDocument();
+      await waitFor(() => expect(promptReads().at(-1)?.searchParams.get('branch')).toBe('pay-131-b'));
+    });
+
+    it('sends the branch the edited prompt was written for', async () => {
+      const view = await mount({ links: null });
+      await waitFor(() => expect(startButton()).toBeEnabled());
+      fireEvent.change(promptBox(), { target: { value: 'work on pay-131-a' } });
+      view.withSessions(LATE);
+      await userEvent.click(startButton());
+      await waitFor(() => expect(calls.some((c) => c.url === '/api/agents/dispatch-jira')).toBe(true));
+      expect(dispatchBody()).toMatchObject({ branch: 'pay-131-a', prompt: 'work on pay-131-a' });
+      await settle();
+    });
+
     it('does not move the branch while a Start is out', async () => {
       let land: () => void = () => undefined;
       server.dispatchGate = new Promise((resolve) => (land = resolve));
@@ -1529,6 +1557,82 @@ describe('JiraLaunchSheet — the settings store goes down while the sheet is op
     view.withStatus(DOWN);
     expect(repoPick('pay-web')).toHaveAttribute('aria-pressed', 'true');
     expect(repoPick('pay')).toBeDisabled();
+  });
+});
+
+// A `ready` answer whose mapping lost the repository is not an outage: nothing is unread, and only the mapping itself says the server would refuse.
+describe('JiraLaunchSheet — the repository is unmapped while the sheet is open (#1025)', () => {
+  const PAY = '/Users/ada/pay';
+  const WEB = '/Users/ada/pay-web';
+  const TWO = { repos: { PAY: [PAY, WEB] } };
+  const LINE = '~/pay-web is not mapped to PAY';
+  const nameField = (): HTMLInputElement => within(dialog()).getByLabelText('Name') as HTMLInputElement;
+  const pickedWeb = async (opts: Parameters<typeof mount>[0] = {}): Promise<Awaited<ReturnType<typeof mount>>> => {
+    const view = await mount({ status: TWO, ...opts });
+    await userEvent.click(repoPick('pay-web'));
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    return view;
+  };
+
+  it('holds Start on a picked repository when the mapping comes back empty, keeps what was typed, and starts once it is mapped again', async () => {
+    const view = await pickedWeb();
+    await userEvent.clear(nameField());
+    await userEvent.type(nameField(), 'pay-131-mine');
+    await waitFor(() => expect(startButton()).toBeEnabled());
+
+    view.withStatus({ repos: {} });
+    expect(startButton()).toBeDisabled();
+    expect(startButton()).toHaveAttribute('title', LINE);
+    expect(within(dialog()).getByText(LINE)).toBeInTheDocument();
+    expect(nameField().value).toBe('pay-131-mine');
+
+    view.withStatus(TWO);
+    expect(within(dialog()).queryByText(LINE)).not.toBeInTheDocument();
+    expect(nameField().value).toBe('pay-131-mine');
+    await waitFor(() => expect(startButton()).toBeEnabled());
+  });
+
+  it('holds Start under an edited prompt too', async () => {
+    const view = await pickedWeb();
+    fireEvent.change(promptBox(), { target: { value: 'my own words' } });
+    view.withStatus({ repos: {} });
+    expect(startButton()).toBeDisabled();
+    expect(startButton()).toHaveAttribute('title', LINE);
+    expect(promptBox().value).toBe('my own words');
+  });
+
+  it('never moves to the one path still mapped by itself: the pick stays drawn, and the other is one click away', async () => {
+    const view = await pickedWeb();
+    view.withStatus({ repos: { PAY: [PAY] } });
+    expect(repoPick('pay-web')).toHaveAttribute('aria-pressed', 'true');
+    expect(startButton()).toBeDisabled();
+    await userEvent.click(repoPick('pay'));
+    expect(within(dialog()).queryByText(LINE)).not.toBeInTheDocument();
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    expect(promptReads().at(-1)?.searchParams.get('repo')).toBe(PAY);
+  });
+
+  it('asks for no preview meanwhile, so no refusal of it is left standing afterwards', async () => {
+    const view = await pickedWeb();
+    const asked = promptReads().length;
+    view.withStatus({ repos: {} });
+    await userEvent.click(tile('Ticket loaded'));
+    await settle();
+    expect(promptReads()).toHaveLength(asked);
+    expect(within(dialog()).getByText('map the repository to see the prompt')).toBeInTheDocument();
+    view.withStatus(TWO);
+    await waitFor(() => expect(promptBox().value).toBe(`prompt for context in ${WEB}`));
+  });
+
+  // A review's repositories are the merge request's candidates, handed in once when the sheet opened: they go on listing a path the project no longer maps.
+  it('holds a review\'s Start the same way', async () => {
+    const view = await pickedWeb({
+      initialAction: 'review',
+      review: { half: 'fix', mr: { project: 'dev/pay', iid: 7, sourceBranch: 'PAY-131-x' }, repos: [PAY, WEB] }
+    });
+    view.withStatus({ repos: {} });
+    expect(startButton()).toBeDisabled();
+    expect(startButton()).toHaveAttribute('title', LINE);
   });
 });
 

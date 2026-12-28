@@ -63,8 +63,10 @@ export interface BranchState {
  * another repository is not a ref of this one. It is read at each re-seed, never applied to a draft the person has already edited, so it is one more input
  * to the defaults and not a second writer of the draft. The sessions it comes from are a read of their own and may land after the refs: `preferred` then
  * goes from `null` to a branch under a seeded draft, which is seeded once more, so a late answer gives the sheet an early one gives (#1025). Only while the
- * person has not edited the draft, and never while `starting` — a Start that is out carries the choice on screen. `preferredApplied` is recorded at the seed
- * and not asked again later, because "it would apply now" and "it was applied" differ in exactly that case.
+ * person has not edited the draft, and never while the sheet says `held`, which is while the choice on screen is already spoken for: a Start that is out
+ * carries it, and an edited prompt names its branch in text nothing here can rewrite, so moving the draft would send a prompt for one branch beside fields
+ * for another. The seed waits rather than being dropped: it applies when the hold ends. `preferredApplied` is recorded at the seed and not asked again
+ * later, because "it would apply now" and "it was applied" differ in exactly that case.
  *
  * `noCheckout` is a trigger-only review's lock (spec §5): the choice is `none`, whatever the draft holds, because the server refuses a trigger with any other
  * mode. It outranks `locked`, so a sheet that opened on the request half (branch locked) and was switched to trigger by a 409 re-derives its choice here.
@@ -78,7 +80,7 @@ export function useBranchState(
   locked: string | null = null,
   preferred: string | null = null,
   noCheckout = false,
-  starting = false
+  held = false
 ): BranchState {
   const actionKey = jiraActionParam(action);
   const refs = useFetched(repo === '' ? null : (signal) => fetchJiraRefs(repo, key, signal), [repo, key]);
@@ -91,7 +93,7 @@ export function useBranchState(
   const [seed, setSeed] = useState<{ action: string; visit: number | null; preferred: boolean }>({ action: actionKey, visit: null, preferred: false });
   const [touched, setTouched] = useState(false);
   const applies = preferredBranchApplies(action, known, preferred);
-  const late = applies && !seed.preferred && !touched && !starting;
+  const late = applies && !seed.preferred && !touched && !held;
   if (seed.action !== actionKey || (settled && seed.visit !== visit.n) || late) {
     setDraft(branchDraft(action, known, key, summary, defaults, preferred));
     setSeed({ action: actionKey, visit: settled ? visit.n : seed.visit, preferred: applies });

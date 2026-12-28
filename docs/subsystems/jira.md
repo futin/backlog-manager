@@ -751,7 +751,8 @@ section (ten dialogs). The browser still never talks to Jira or the dashboard: e
   through to `launchSurfaceDefault`), the repository (only a path the project still maps) and the branch (Continue on it, only in that session's own
   repository and only while its refs list it and it is not the mapped checkout's — `preferredBranchApplies`), each resolved on its own, and one
   `.sheet-note` reads `Prefilled from the last session · <age>` when any of them was taken. A sessions answer that lands after the branches seeds the
-  branch then too, unless the branch fields were already edited or a Start is out (#1025). Model, effort, permissions and the execute finish still never
+  branch then too, unless the branch fields were already edited, and waits while a Start is out or an edited prompt stands: that text names its branch
+  (#1025). Model, effort, permissions and the execute finish still never
   come from it, and a review sheet takes nothing from it. Start stays HOME-ONLY under multi-dashboard: the sheet draws no machine picker and `dispatch-jira` takes no
   `machine`, because the mapped repository is a path in this machine's Jira settings and means nothing on another. A landed Start calls `onStarted`, which reloads
   the shell's status (the strip) and the sessions payload and nudges the board. The server

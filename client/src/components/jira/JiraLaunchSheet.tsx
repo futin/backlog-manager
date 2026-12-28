@@ -176,6 +176,14 @@ export function JiraLaunchSheet({
   // for the same reason, ahead of the single path; a pick always wins over both.
   const [pickedRepo, setRepo] = useState('');
   const repo = pickedRepo !== '' ? pickedRepo : (linkRepo ?? (paths.length === 1 ? paths[0] : ''));
+  // Why the repository on screen can no longer be launched in, or `null`: a newer read of the settings maps the project without it (#1025). Asked of the
+  // mapping and not of `paths`, since a review's are the merge request's candidates, handed in once at open. The pick is kept and Start held, rather than
+  // the pick dropped: dropping it would re-seed the branch fields, and with one path left would move an edited prompt to a repository nobody chose.
+  const mapped = config.state === 'ready' ? (config.repos[issue.project.key] ?? []) : null;
+  const unmapped =
+    mapped !== null && repo !== '' && !mapped.includes(repo) ? `${displayPath(repo, data?.home ?? null)} is not mapped to ${issue.project.key}` : null;
+  // What the Repository control lists: a kept pick the project no longer maps still has to be its value, or none would look chosen.
+  const listedRepos = repo === '' || paths.includes(repo) ? paths : [...paths, repo];
   const [pickedMode, setPickedMode] = useState<PermissionMode | null>(null);
   // Picks only (`null` = untouched, `''` = the explicit `default` option); what the selects show is derived below, after `action` is known.
   const [pickedModel, setModel] = useState<string | null>(null);
@@ -208,7 +216,14 @@ export function JiraLaunchSheet({
   // The last session's branch is a preference only in that session's own repository: switching away re-seeds from the new repository's refs without it.
   const preferred = link !== null && link.repo === repo ? link.branch : null;
   const defaults = config.state === 'ready' ? config.repoDefaults?.[repo] : undefined;
-  const branch = useBranchState(action, repo, issue.key, issue.summary, defaults, review?.mr.sourceBranch ?? null, preferred, trigger, busy);
+  // The reader's own prompt, once they typed in the box: `text` is what Start sends and Copy copies, `base` the generated text the edit started from. `null`
+  // is "not edited" — the server composes the prompt itself, as before the box was editable. A later preview (another repository, branch or
+  // action) never overwrites an edit: it lands in `promptText`, and the box says the generated text moved on, with Reset one click away. Typing the edit back
+  // to the generated text exactly drops it, so an untouched-looking box is never sent as a custom prompt.
+  const [edited, setEdited] = useState<{ text: string; base: string } | null>(null);
+  // Held while a Start is out or an edit stands: both already name the branch on screen, so a late sessions answer must not move it under them (#1025).
+  const held = busy || edited !== null;
+  const branch = useBranchState(action, repo, issue.key, issue.summary, defaults, review?.mr.sourceBranch ?? null, preferred, trigger, held);
   const branchSent = branch.ready && branch.refusal === null;
   // The hint is drawn only when a field was actually taken from the link: a repository among several (a single mapped path is the same either way), an Open
   // in that is drawn, or a branch the refs still list. `now` ticks a minute at a time only while there is a link to age.
@@ -237,8 +252,8 @@ export function JiraLaunchSheet({
   // Asked only while the settled choice IS the live one: during the wait the load is `null` — `idle`, no request, and `promptText` null so Start and
   // Copy prompt are disabled — and the moment it settles the key changes once, so `useFetched` starts exactly one request for it. Start can therefore
   // never send a choice other than the one the preview was composed for: any edit after the answer makes the key differ again and the answer reads stale.
-  // Not while the settings are `stale` either: the server cannot compose a prompt without them, and its refusal would stay on screen after the store is back.
-  const previewable = branchSent && settled !== null && settled.choice === choiceKey && stale === null;
+  // Not while the settings are `stale` or the repository `unmapped` either: the server would refuse, and its refusal would stay on screen once either is over.
+  const previewable = branchSent && settled !== null && settled.choice === choiceKey && stale === null && unmapped === null;
   const preview = useFetched(previewable ? (signal) => fetchJiraPrompt(issue.key, action, repo, branch.choice, previewReview, signal) : null, [
     issue.key,
     actionKey,
@@ -254,11 +269,6 @@ export function JiraLaunchSheet({
 
   const promptText = preview.status === 'ok' ? preview.value : null;
   const promptRefusal = preview.status === 'failed' ? (preview.error instanceof Error ? preview.error.message : String(preview.error)) : null;
-  // The reader's own prompt, once they typed in the box: `text` is what Start sends and Copy copies, `base` the generated text the edit started from. `null`
-  // is "not edited" — the server composes the prompt itself, as before the box was editable. A later preview (another repository, branch or
-  // action) never overwrites an edit: it lands in `promptText`, and the box says the generated text moved on, with Reset one click away. Typing the edit back
-  // to the generated text exactly drops it, so an untouched-looking box is never sent as a custom prompt.
-  const [edited, setEdited] = useState<{ text: string; base: string } | null>(null);
   const editPrompt = (text: string): void => {
     // A trigger-only prompt is read-only (spec §5, "No edited prompt"): the server refuses an edited one, and the box is `readOnly`, so this is the second
     // lock.
@@ -291,24 +301,26 @@ export function JiraLaunchSheet({
   // unreachable) holds whatever has been picked, and Start is never drawn and then withdrawn the moment a repository is chosen.
   const gate = agents === null ? null : projectDispatchGate(agents, repo);
   const startDrawn = gate !== null && gate.control !== 'hidden';
-  // The first reason that applies, in the order the reader can act on them: the settings that were not read, the repository, the dashboard's view of it, the
-  // branch, the prompt itself.
+  // The first reason that applies, in the order the reader can act on them: the settings that were not read, the repository, its mapping, the dashboard's view
+  // of it, the branch, the prompt itself.
   const startBlock =
     unread !== null
       ? unread
       : repo === ''
         ? 'choose a repository'
-        : gate?.control === 'disabled'
-          ? gate.reason
-          : !branch.ready
-            ? 'the branches have not loaded'
-            : branch.refusal !== null
-              ? branch.refusal.text
-              : edited !== null
-                ? editedPromptProblem(edited.text)
-                : promptText === null
-                  ? (promptRefusal ?? 'the prompt has not loaded')
-                  : null;
+        : unmapped !== null
+          ? unmapped
+          : gate?.control === 'disabled'
+            ? gate.reason
+            : !branch.ready
+              ? 'the branches have not loaded'
+              : branch.refusal !== null
+                ? branch.refusal.text
+                : edited !== null
+                  ? editedPromptProblem(edited.text)
+                  : promptText === null
+                    ? (promptRefusal ?? 'the prompt has not loaded')
+                    : null;
   // What the Switch DISPLAYS is what Start sends: a ticket that turns out to be the reader's already (the detail lands after a toggle) reads Off.
   const assignNow = assign && assignBlock === null;
 
@@ -426,7 +438,7 @@ export function JiraLaunchSheet({
 
   // Two to four paths with distinct basenames read as a segmented control of those basenames (the full path is each button's title); anything else — five or
   // more, or two `api` checkouts a basename cannot tell apart — stays a select, whose options are the display paths.
-  const segmentRepos = paths.length >= 2 && paths.length <= 4 && new Set(paths.map(projectLabel)).size === paths.length;
+  const segmentRepos = listedRepos.length >= 2 && listedRepos.length <= 4 && new Set(listedRepos.map(projectLabel)).size === listedRepos.length;
   const footLine = launchFootLine(repo === '' ? null : repo, branch.ready ? branch.choice : null);
 
   const footer = started !== null ? null : (
@@ -542,9 +554,9 @@ export function JiraLaunchSheet({
             <span className="set-name">Repository</span>
             {!known && paths.length === 0 ? (
               <div className={config.state === 'loading' ? 'sheet-note' : 'sheet-blocked'}>{config.state === 'loading' ? 'loading…' : unread}</div>
-            ) : paths.length === 1 ? (
-              <span className="sheet-static" title={paths[0]}>
-                {displayPath(paths[0], data?.home ?? null)}
+            ) : listedRepos.length === 1 ? (
+              <span className="sheet-static" title={listedRepos[0]}>
+                {displayPath(listedRepos[0], data?.home ?? null)}
               </span>
             ) : segmentRepos ? (
               // `repo` is `''` until a button is pressed, which matches no option: none starts pressed, as the select's `choose…` did, and the gate waits on it.
@@ -553,7 +565,7 @@ export function JiraLaunchSheet({
                 value={repo}
                 onChange={setRepo}
                 disabled={stale !== null}
-                options={paths.map((p) => ({ value: p, label: projectLabel(p), title: p }))}
+                options={listedRepos.map((p) => ({ value: p, label: projectLabel(p), title: p }))}
               />
             ) : (
               <Select
@@ -561,9 +573,10 @@ export function JiraLaunchSheet({
                 value={repo}
                 onChange={setRepo}
                 disabled={stale !== null}
-                options={[{ value: '', label: 'choose…' }, ...paths.map((p) => ({ value: p, label: displayPath(p, data?.home ?? null) }))]}
+                options={[{ value: '', label: 'choose…' }, ...listedRepos.map((p) => ({ value: p, label: displayPath(p, data?.home ?? null) }))]}
               />
             )}
+            {unmapped !== null && <div className="sheet-blocked">{unmapped}</div>}
           </div>
 
           {/* Not under unread settings: its `choose a repository first` would ask for a pick Repository does not offer then. */}
@@ -598,9 +611,11 @@ export function JiraLaunchSheet({
                   ? 'the prompt waits on the Jira settings'
                   : repo === ''
                     ? 'choose a repository to see the prompt'
-                    : branch.refusal !== null
-                      ? 'fix the branch above to see the prompt'
-                      : 'loading…'}
+                    : unmapped !== null
+                      ? 'map the repository to see the prompt'
+                      : branch.refusal !== null
+                        ? 'fix the branch above to see the prompt'
+                        : 'loading…'}
               </div>
             )}
             {edited !== null && (
