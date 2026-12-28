@@ -6982,6 +6982,23 @@ test('import leaves out a groomed-at that is no commit hash, and says so once', 
   assert.deepEqual(out.stderr.split('\n').filter((line) => line.includes('not carried over')), ['bug-1: not carried over: groomed-at'])
 })
 
+test('import drops a quoted bm:groomed-at line from a bug or a task that has no anchor of its own', async () => {
+  // The quote would be the only such line in the issue, so `drift` would measure from a commit nobody groomed at instead of from `created`.
+  const quoting = `## Plan\n\n\`\`\`\n${ANCHOR_LINE}\n\`\`\`\n\nq`
+  const { out, creates } = await importedCreates([
+    { relPath: 'tasks/open/task-1-absent.md', text: itemText('id: task-1\ntitle: absent\ncreated: 2026-01-01', quoting) },
+    { relPath: 'bugs/open/bug-2-bad.md', text: itemText('id: bug-2\ntitle: bad\ncreated: 2026-01-01\ngroomed-at: nonsense', quoting) },
+    { relPath: 'ideas/open/idea-3-idea.md', text: itemText('id: idea-3\ntitle: idea\ncreated: 2026-01-01', quoting) },
+  ])
+
+  assert.equal(out.status, 0, out.stderr)
+  for (const title of ['absent', 'bad']) {
+    assert.equal(creates[title].body.includes('bm:groomed-at'), false, title)
+    assert.ok(creates[title].body.trimStart().startsWith('## Plan\n\n```\n\n```\n\nq\n\n<!-- bm:imported '), `${title}: only that line goes`)
+  }
+  assert.ok(creates.idea.body.includes(ANCHOR_LINE), 'an idea has no plan to drift, so its text is left alone')
+})
+
 test('import keeps both the groomed-at line and the footer on an over-cap body', async () => {
   // Sized so that the last section fits beside the footer alone and not beside the footer and the anchor: a cap that forgot the anchor would overshoot here.
   const footer = '<!-- bm:imported from=task-1 created=2026-01-01 -->\n_Imported from backlog/tasks/open/task-1-big.md_'

@@ -151,7 +151,8 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   counters is refused before the marker. A resume bills them only for an open issue whose four tracker counters are all zero (#806); while the stopped run's
   claim is still live it leaves that issue open, finishes the rest and deletes no file, so the next re-run can. The plan-review mark rides the `create`
   (`planReview: true`, by `isMarked`), never a later request, and a bug's or task's `groomed-at:` becomes the `bm:groomed-at` line right above the footer,
-  both inside the body cap (#1023); a resume adds neither to an issue that already exists. `IMPORT_KEYS` (`import-lib.mjs`) names every frontmatter key as
+  both inside the body cap (#1023); a `bm:groomed-at` line a bug's or task's own text quotes is dropped, with or without an anchor to replace it; a resume adds
+  neither to an issue that already exists. `IMPORT_KEYS` (`import-lib.mjs`) names every frontmatter key as
   carried or dropped, a guard holds it to the keys the readers read, and a key outside it is one stderr line per item, `<id>: not carried over: <keys>`,
   never a refusal. An over-cap body is cut at a
   `## ` boundary and links the file at HEAD, which is why HEAD must be on an `origin/*` ref and `backlog/` must be clean — except that a resume ignores its own uncommitted marker

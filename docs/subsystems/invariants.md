@@ -6044,7 +6044,8 @@ copies keys one by one lost each of them without a word. The mark is the costly 
 had groomed and nobody had read arrived as an issue every execute gate let through, and the file that held the mark was then deleted. It rides the `create`
 itself, so no moment exists where the issue is there and the label is not. The anchor is the quiet one: without a `bm:groomed-at` line `planDrift` falls back to
 `created`, which for an imported issue is the time of the import, so a plan that had gone stale before it read `none`. The line goes above the footer, which has
-to stay last, and its length comes out of the cap with the footer's.
+to stay last, and its length comes out of the cap with the footer's. A `bm:groomed-at` line the text of a bug or task quotes is dropped whether or not the item
+has an anchor of its own: readers take the first such line, so without one the quote would become the anchor.
 
 What stops the next key from going the same way is `IMPORT_KEYS` in `import-lib.mjs`: every key the store knows, as carried or as dropped with the reason. A
 guard in `import-lib.test.mjs` reads the keys out of `backlog.mjs`, `parseItemForGate`, `tick.mjs` and `scan.util.ts` and fails on one the table is missing. A

@@ -4038,9 +4038,11 @@ async function runCommand(argv) {
         const footer = renderImportFooter({ id: item.id, created: item.data.created, tags: item.data.tags, relPath: item.relPath })
         // A tracker item keeps its plan's anchor (#322) in the body, so `groomed-at:` moves there (#1023). Without it `drift` would measure from `created`,
         // which for an imported issue is the import, and call a stale plan current. A line the item's own text quotes is dropped first, as every stamp of ours
-        // does: readers take the first one they meet. Above the footer, which has to stay last.
-        const anchor = ANCHORED_SECTIONS.has(item.section) ? groomedAtSha(item.data) : null
-        const text = anchor === null ? item.body.trimEnd() : stripGroomedAtFooter(item.body)
+        // does: readers take the first one they meet. An item with no usable anchor needs that just as much, because there the quote would BE the anchor. Ours
+        // goes above the footer, which has to stay last.
+        const anchored = ANCHORED_SECTIONS.has(item.section)
+        const anchor = anchored ? groomedAtSha(item.data) : null
+        const text = anchored ? stripGroomedAtFooter(item.body) : item.body.trimEnd()
         const tail = anchor === null ? footer : `${stampGroomedAt('', anchor)}\n${footer}`
         // The cap is spent on the body, so the length of what follows it is taken out first: the footer is the idempotency key a resume reads, and a body that
         // lost it to truncation would be re-imported as a second issue.
