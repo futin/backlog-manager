@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type { OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 
+import { ATTENTION_PREFIX } from './attention';
 import { claimsByIssue } from './claim';
 import { GithubClient, isRepo, type GithubComment, type GithubIssue, type GithubRef, type GithubResponse } from './github.client';
 import { IN_REVIEW_LABEL, TRACKER_LABELS, TRACKER_LABEL_NAMES } from './labels';
@@ -15,7 +16,6 @@ import { TRACKER_SOURCE_KINDS, resolveSource } from '../items/sources/resolve.ut
 import { RegistryService } from '../registry/registry.service';
 import type { SourceSummary } from '../items/sources/source';
 import { CLAIM_MARKER, GITHUB_SWEEP_WAIT_MS, TICK_OUTCOME_MARKER, SYNC_INTERVALS, TRACKER_POLL_MS, type SyncInterval } from '../../../shared/types';
-import { ATTENTION_PREFIX } from '../orchestrator/remote-runs.util';
 import { boundedWait } from '../outbound.util';
 import { PollChain } from '../poll-chain.util';
 
@@ -396,6 +396,12 @@ interface RepoState {
    * this one moves only from what the comments responses themselves return.
    */
   commentsHwm: string | null;
+  /**
+   * This process has read the repo's comments to the end at least once. `polledAt` cannot say it: the issues read stamps that before the comments request goes
+   * out, so after a restart whose comments read fails, a repo looks polled while no claim, and so no hold, has been seen. Never set back: a later failure
+   * leaves the cache as old as `polledAt` says, which is a stale answer and not a missing one.
+   */
+  commentsRead: boolean;
   issuesEtag: string | null;
   commentsEtag: string | null;
   /**
@@ -778,7 +784,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * merge into a feature branch, and a base not learned yet.
    *
    * Read by `mapIssue` through `GithubSource`, which is the whole point: the label is lifted by DERIVATION, never by a write — the server writes tracker items
-   * only through the twelve guarded routes, and a merge seen by the poller is not one of them. Every gate that reads `inReview` inherits the answer.
+   * only through the thirteen guarded routes, and a merge seen by the poller is not one of them. Every gate that reads `inReview` inherits the answer.
    */
   reviewLifted(repo: string, number: number): boolean {
     const state = this.repos.get(repo);
@@ -831,6 +837,14 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
   syncedAt(repo: string): number | null {
     const at = this.repos.get(repo)?.polledAt ?? null;
     return at === null ? null : Date.parse(at);
+  }
+
+  /**
+   * Whether this process has read the repo's comments to the end at least once (`RepoState.commentsRead`). `false` for a repo it has not synced. Until it is
+   * `true`, an item with no claim and no hold on it is one nobody has looked at, which the mapper's callers have to say.
+   */
+  commentsRead(repo: string): boolean {
+    return this.repos.get(repo)?.commentsRead === true;
   }
 
   /**
@@ -1198,6 +1212,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         comments: new Map(),
         hwm: null,
         commentsHwm: null,
+        commentsRead: false,
         issuesEtag: null,
         commentsEtag: null,
         issueChecks: new Map(),
@@ -1311,7 +1326,10 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       let page = comments;
       for (;;) {
         this.absorbComments(state, page.data ?? []);
-        if (page.next === null) break;
+        if (page.next === null) {
+          state.commentsRead = true;
+          break;
+        }
         const nextPage = await this.client.page<GithubComment[]>(page.next, { token });
         if (this.handleFailure(state, nextPage)) return;
         if (nextPage.status !== 200) break;

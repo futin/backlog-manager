@@ -880,6 +880,11 @@ test('the body keeps the rules whose stories moved to references/', () => {
     ['it is a wait, not a groom job', 'an item a session is grooming or executing is gated, and nobody is told to groom it'],
     ['A leftover does not clear by itself', 'a stamp or claim nobody is behind is ended by a person, and the summary says how'],
     ['never clear one yourself', 'the driver does not end a stamp or claim that may be a live session'],
+    ['a `parked` one is freed by no groom', 'a groom frees only a hold left by a question; everything else waits for a person to clear it'],
+    ['have not been read yet — try again in a moment` is a wait as well', 'an item whose claims are not known yet is not a groom job'],
+    ['list every item on hold', 'the summary names held items as waiting for a person, apart from the ones that want a groom'],
+    ['names what has to be decided, never that nobody\nanswered', 'the attention detail is the reason a person reads, so it names the open decision'],
+    ['also claim an issue this run has not claimed yet, or whose\nclaim it handed over, so either can print `"stage":"skipped"`', 'a stop for a person claims first, and can lose the issue'],
     ['--no-ff', 'every item merges as its own merge commit'],
     ['( cd ', 'worktree-scoped backlog.mjs calls run in a subshell'],
     ['the next command is `cd "<project root>"`, alone', 'a driver that landed in a worktree returns to the project root by itself'],
@@ -1210,6 +1215,7 @@ test('the body no longer carries the rare-path prose, and the four references ho
   // Moved, not deleted: each needle is a rule or a template that now lives in exactly one reference, and is absent from the body.
   for (const [file, needle, rule] of [
     ['questions.md', 'assume <id> --json', 'a decided answer is recorded with `assume`'],
+    ['questions.md', '--detail "stop reason 4 — a product fork no document settles: <the decision that is open, your words>"', 'a stop under `decide` names the open decision, which is what the board shows as why the item is held'],
     ['questions.md', 'A decided answer is an assumption', 'a decided answer is written as an assumption, never as a human ruling'],
     ['stopping.md', 'You are here because `stage <id> preflight` or `stage <id> dispatched` exited `6`', 'the pause path'],
     ['stopping.md', 'You are here because a command exited `10`', 'the stop path'],
@@ -2035,6 +2041,8 @@ const NOTE_PLACEHOLDERS = new Map([
   // them: the tool composes those from git's own output now, and its cases pin
   // the exact wording — including git's quoted refusal, merge-check 12.)
   ['<base>', "the run's own recorded base branch"],
+  // What a person has to decide before the item can go on, summarised by the driver — the question itself travels in `--questions-json`, a file.
+  ['<the decision that is open, your words>', 'the driver-s own summary of the open question'],
   // Composed by the tool in this repo, not by a model: `plan --json`'s own
   // fixed refusal strings.
   ["<the gate's own reason>", "the ungroomed gate's own fixed wording"],
@@ -2125,6 +2133,19 @@ test("every --detail and --note value is the driver's own words", () => {
   // A guard on the scan itself: a regex that quietly stopped matching would
   // make every assertion above vacuous.
   assert.ok(count >= 15, `only ${count} --detail/--note values found — the scan is no longer reaching them`);
+});
+
+// The `--detail` of a stop is what the board and the issue show a person as the reason the item waits. A fixed `asked, no channel — skipped` said how the
+// question was asked and nothing about what is open, so everybody had to open the run to learn what to decide.
+test('a needs-answers stop says which decision is open, in the driver-s own words', () => {
+  const canned = 'asked, no channel — skipped';
+  for (const file of filesUnder(SKILLS_ROOT).filter((f) => f.endsWith('.md'))) {
+    assert.ok(!fs.readFileSync(file, 'utf8').includes(canned), `${path.relative(SKILLS_ROOT, file)} still hands the driver "${canned}"`);
+  }
+  const text = fs.readFileSync(SKILL_MD, 'utf8');
+  assert.ok(text.includes('attention <id> --kind needs-answers --detail "<the decision that is open, your words>"'), 'the needs-answers command lost its placeholder');
+  // The detail is published on the issue, so asking for the decision must not turn into pasting the item's own sentence.
+  assert.ok(text.replace(/\s+/g, ' ').includes('`--detail` is published text — your own words, never a quote'), 'SKILL.md lost the rule against quoting');
 });
 
 // #244. The scan above checks the --detail values a file spells out; it cannot see a park instruction that spells out no value at all and

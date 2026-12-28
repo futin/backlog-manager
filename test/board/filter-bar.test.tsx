@@ -228,7 +228,7 @@ describe('FilterBar — the sort control', () => {
     const direction = within(dialog).getByRole('group', { name: 'Direction' });
     expect(within(direction).getByRole('button', { name: 'Ascending' })).toHaveAttribute('aria-pressed', 'false');
     expect(within(direction).getByRole('button', { name: 'Descending' })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(dialog).getByText('Live cards always sort first, whatever the order.')).toBeInTheDocument();
+    expect(within(dialog).getByText('Live cards and items waiting on you always sort first, whatever the order.')).toBeInTheDocument();
   });
 
   it('a row calls onKey with its value and Ascending calls onDir; neither closes the popover', async () => {

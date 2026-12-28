@@ -362,6 +362,51 @@ describe('an item whose plan awaits review', () => {
 });
 
 /**
+ * An item a run stopped for a person, driven through a real claim comment. `plan` and `dispatch` both look the item up through `find`, so these cases also
+ * prove that lookup carries the hold: were it dropped there, the board would show a held item and a dispatch would still start it.
+ */
+describe('an item a run stopped for a person', () => {
+  const SENTENCE = 'a run stopped this item for a person — clear the hold first';
+
+  beforeEach(async () => {
+    gh.claim(
+      record({
+        phase: 'execute',
+        run: { runId: 'run-20261220-090000', startedAt: '2026-12-20T09:00:00.000Z', mergeMode: 'merge', questionMode: 'park', maxItems: null, base: 'main' },
+        released: { at: '2026-12-20T09:05:00.000Z', reason: 'parked', by: 'A' }
+      }),
+      31,
+      100
+    );
+    await app.get(TrackerPollerService).tick();
+  });
+
+  it('is blocked in the plan with the sentence', async () => {
+    const res = await request(app.getHttpServer()).post('/api/agents/plan').send({ itemPath: `gh:${FAKE_REPO}#31` }).expect(201);
+    expect(res.body).toMatchObject({ action: 'execute', blocked: SENTENCE });
+  });
+
+  it('409s dispatch with the sentence, and spawns nothing', async () => {
+    const res = await request(app.getHttpServer())
+      .post('/api/agents/dispatch')
+      .send({ itemPath: `gh:${FAKE_REPO}#31`, action: 'execute', prompt: 'x', permissionMode: 'acceptEdits' })
+      .expect(409);
+    expect(res.body).toEqual({ error: SENTENCE });
+    expect(spawned.some((u) => u.endsWith('/api/spawn'))).toBe(false);
+  });
+
+  it('still dispatches a groom while the item is ungroomed', async () => {
+    gh.issues.get(31)!.body = '## Symptom\n\nx\n';
+    await app.get(TrackerPollerService).tick();
+    await request(app.getHttpServer())
+      .post('/api/agents/dispatch')
+      .send({ itemPath: `gh:${FAKE_REPO}#31`, action: 'groom', prompt: 'x', permissionMode: 'acceptEdits' })
+      .expect(201);
+    expect(spawned.some((u) => u.endsWith('/api/spawn'))).toBe(true);
+  });
+});
+
+/**
  * The unvetted guard (#341): an issue filed by an outsider whose body no trusted groom has pinned, driven through the real association and mapper. The plan
  * answers `blocked` with the one shared sentence and `dispatch` refuses with the same uncoded 409. Read after in-review and before plan-review, so an issue
  * holding both of the latter two says the unvetted reason.

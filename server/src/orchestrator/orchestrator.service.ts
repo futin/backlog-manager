@@ -7,8 +7,8 @@ import { Injectable } from '@nestjs/common';
 import { isFixLoopLimit, isMergeMode, isPrUrl, parseReviewConfig } from '../../../shared/agent';
 import { FIX_LOOP_LIMIT_DEFAULT, RUN_STALE_MS } from '../../../shared/types';
 import type { OrchestratorArchivePayload, OrchestratorArchiveRun, OrchestratorRun, OrchestratorRunsPayload, WatchdogConfig } from '../../../shared/types';
+import { isFixLoops, isObject, isRunAssumption, isRunSessionUsage, isRunVerification, isString, readStageAt } from '../tracker/claim-state';
 import { pauseRequestEffective, readPauseRequest, stopRequestEffective } from './pause-control.util';
-import { isFixLoops, isObject, isRunAssumption, isRunSessionUsage, isRunVerification, isString, readStageAt } from './remote-runs.util';
 import { StartingRunsService } from './starting-runs.service';
 import { WatchdogStateService } from './watchdog-state.service';
 

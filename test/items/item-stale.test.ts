@@ -1,6 +1,6 @@
 import { isStale, leavesBoard } from '../../client/src/lib/item-stale';
 import rawFixture from '../fixtures/orchestrator-run.json';
-import type { BacklogItem, OrchestratorRun, OrchestratorRunsPayload, RunQueueItem, RunStage } from '../../shared/types';
+import type { BacklogItem, ItemHold, OrchestratorRun, OrchestratorRunsPayload, RunQueueItem, RunStage } from '../../shared/types';
 
 /**
  * Local builder, same reasoning item-progress.test.ts gives for having its
@@ -228,6 +228,21 @@ describe('isStale against the run payload', () => {
   // touching at all.
   it('is still stale when the run holding the id belongs to another project', () => {
     expect(isStale(fakeItem(QUIET), WINDOW, NOW, [runWith('dispatched', { project: '/abs/other' })])).toBe(true);
+  });
+});
+
+/* A run's stop is waiting for a person, and only that person ends it. Without this rule the one card asking for a decision is the first to leave the page. */
+describe('a held item', () => {
+  const HOLD: ItemHold = { kind: 'parked', at: stampAgo(90 * DAY), commentId: 7, run: 'run-1' };
+
+  it('is never stale and never leaves the Board, however long it has waited', () => {
+    expect(isStale(fakeItem({ ...QUIET, hold: HOLD }), WINDOW, NOW, [])).toBe(false);
+    expect(leavesBoard(fakeItem({ ...QUIET, hold: HOLD }), WINDOW, NOW, [])).toBe(false);
+  });
+
+  it('is stale and leaves again once the hold is gone', () => {
+    expect(isStale(fakeItem(QUIET), WINDOW, NOW, [])).toBe(true);
+    expect(leavesBoard(fakeItem(QUIET), WINDOW, NOW, [])).toBe(true);
   });
 });
 

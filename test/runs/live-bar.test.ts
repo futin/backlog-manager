@@ -1,8 +1,9 @@
 import { liveRank } from '../../client/src/lib/board-sort';
 import { isLiveWork } from '../../client/src/lib/item-progress';
-import { liveBarFor, liveKind } from '../../client/src/lib/live-bar';
+import { NO_REASON, heldStripFor, liveBarFor, liveKind, queuedStripFor } from '../../client/src/lib/live-bar';
+import type { LiveBar } from '../../client/src/lib/live-bar';
 import { CLAIM_STALE_MS } from '../../shared/types';
-import type { BacklogItem, RunStage } from '../../shared/types';
+import type { BacklogItem, ItemHold, RunStage } from '../../shared/types';
 
 /*
  * #376: `liveKind` is the one classification the card's live bar and the column rank both read. Before it, `liveBarFor` (then in ItemCard.tsx) and
@@ -51,6 +52,14 @@ const staleClaim = (): BacklogItem =>
 const liveClaim = (): BacklogItem =>
   fakeItem({ source: 'github', started: '2026-10-16T11:00:00Z', holder: { session: 's1', heartbeat: new Date(NOW - 1000).toISOString() } });
 
+const hold = (over: Partial<ItemHold> = {}): ItemHold => ({
+  kind: 'parked',
+  at: new Date(NOW - 2 * 60 * 60 * 1000).toISOString(),
+  commentId: 7,
+  run: 'run-1',
+  ...over
+});
+
 describe('liveKind', () => {
   it('reads attention for a blocked run, even over a hand stamp', () => {
     expect(liveKind(fakeItem({ started: '2026-10-15T09:00:00Z' }), 'parked', NOW)).toBe('attention');
@@ -76,6 +85,58 @@ describe('liveKind', () => {
 
   it('reads null for a started item that is already done', () => {
     expect(liveKind(fakeItem({ started: '2026-10-15T09:00:00Z', status: 'done' }), undefined, NOW)).toBeNull();
+  });
+
+  /* Nobody is on a held item, so the classification the clock, the In progress filter and the modal read must not learn about holds. */
+  it.each([
+    ['nothing', fakeItem(), undefined, null],
+    ['a parked run stage', fakeItem(), 'parked', 'attention'],
+    ['a stale claim', staleClaim(), undefined, 'stale'],
+    ['a live claim', liveClaim(), undefined, 'hand']
+  ] as [string, BacklogItem, RunStage | undefined, string | null][])('answers the same with a hold as without one: %s', (_label, item, stage, want) => {
+    expect(liveKind(item, stage, NOW)).toBe(want);
+    expect(liveKind({ ...item, hold: hold() }, stage, NOW)).toBe(want);
+  });
+});
+
+describe('heldStripFor', () => {
+  const bar: LiveBar = { label: 'parked', tone: 'human', anchor: null, title: 'parked' };
+  const word = (over: Partial<ItemHold>, machine: string | null): string | undefined => heldStripFor(hold(over), machine, null, NOW)?.word;
+  const JUST_NOW = new Date(NOW - 5000).toISOString();
+
+  it.each([
+    ['parked, with a machine', {}, 'linux_secondary', 'needs you · parked 2h ago · linux_secondary'],
+    ['parked, no machine', {}, null, 'needs you · parked 2h ago'],
+    ['questions, with a machine', { kind: 'needs-answers' }, 'linux_secondary', 'needs you · has questions · 2h ago · linux_secondary'],
+    ['questions, no machine', { kind: 'needs-answers' }, null, 'needs you · has questions · 2h ago'],
+    ['parked this minute', { at: JUST_NOW }, null, 'needs you · parked just now'],
+    ['questions this minute', { kind: 'needs-answers', at: JUST_NOW }, null, 'needs you · has questions · just now'],
+    // `at` is another machine's text, so it may not parse: the words still carry the fact, and no age is invented.
+    ['parked, unreadable stamp', { at: 'yesterday-ish' }, 'linux_secondary', 'needs you · parked · linux_secondary'],
+    ['questions, unreadable stamp', { kind: 'needs-answers', at: '' }, null, 'needs you · has questions'],
+    // A bare date ages in whole days, and `today ago` is not English.
+    ['parked, a bare date of today', { at: '2026-10-16' }, null, 'needs you · parked today'],
+    ['parked, a bare date', { at: '2026-10-13' }, null, 'needs you · parked 3d ago']
+  ] as [string, Partial<ItemHold>, string | null, string][])('words %s', (_label, over, machine, want) => {
+    expect(word(over, machine)).toBe(want);
+  });
+
+  it('is titled with the run’s reason, or says none was recorded', () => {
+    expect(heldStripFor(hold({ reason: 'the merge conflicts with main' }), null, null, NOW)?.title).toBe('the merge conflicts with main');
+    expect(heldStripFor(hold(), null, null, NOW)?.title).toBe(NO_REASON);
+    expect(NO_REASON).toBe('the run recorded no reason');
+  });
+
+  it('draws nothing without a hold, and nothing under any live bar', () => {
+    expect(heldStripFor(undefined, 'linux_secondary', null, NOW)).toBeNull();
+    expect(heldStripFor(hold(), null, bar, NOW)).toBeNull();
+  });
+
+  it('takes the band from the queued strip', () => {
+    const held = heldStripFor(hold(), null, null, NOW);
+    expect(queuedStripFor('live', null, held)).toBeNull();
+    expect(queuedStripFor('stale', null, held)).toBeNull();
+    expect(queuedStripFor('live', null, null)).toEqual({ word: 'queued', state: 'live' });
   });
 });
 

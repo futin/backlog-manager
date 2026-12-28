@@ -93,7 +93,9 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   in a Bash call of its own, never by the tool. Why:
   [invariants.md](docs/subsystems/invariants.md#backlog-orchestrate-is-the-only-skill-that-merges-into-a-base-execute-and-groom-commit-and-push-only-in-pr-mode-and-may-arm-github-auto-merge)
 - **On a tracker project the DRIVER owns each item's claim, and the execute session never touches the issue** (task-47). The run claims at
-  `stage <n> preflight` — before the worktree exists — and again on a `stage` out of `parked` to a non-release stage (#250), with `phase: 'execute'` and a
+  `stage <n> preflight` — before the worktree exists — and again on a `stage` out of `parked` to a non-release stage (#250), and at a `parked` or
+  `needs-answers` stop of an item it never claimed or whose claim was handed over, since the hold is read off that claim (lost to another holder → `skipped`;
+  any other refusal → the stop is written, one stderr line), and at a `stage` out of a `needs-answers` whose claim was handed over to a non-release stage — with `phase: 'execute'` and a
   `ClaimRun` naming the run; it publishes the queue item as `ClaimState`
   through `heartbeat` from every command that changes one (`stage`, `usage`, `verify`, `assume`, `watch`'s tick); and it releases at a terminal stage
   (`merged`, `branched`, `failed`, `skipped`, `parked`, `ungroomed` — never `needs-answers`), billing `executeElapsed`/`executeTokens` on top of the counters
@@ -104,6 +106,10 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   released it), the reason is deliberately NOT a `RunStage`, and the release runs before `finish` stamps `finished` on one of the same claims. **A failed heartbeat or release is one stderr line and never fails the command** — `run.json` is the journal of record and the claim is a
   published copy — while a failed CLOSE is exit `9` with nothing written, because it is the only record anywhere that the item is done. A 409 naming ANOTHER
   run skips the item (exit `0`, `claimed elsewhere`); a resumed driver re-claims its own run's items and the SERVER makes that a takeover, by `run.runId`.
+  The exception is a `needs-answers` item whose claim ended since the stop (`stopHandedOver`): it is not claimed, and its `claim` stays marked `handedOver`, so
+  nothing beats or releases it while `finished` can still be stamped on it.
+  The takeover's new claim has no stage, so `claim` heartbeats every item it took, and `finish` heartbeats a `needs-answers` one right before its release: the
+  hold is read off that stage.
   The dispatched `backlog-execute` session runs none of `start`/`stop`/`heartbeat`/`move`/`comment`: it writes its `## Outcome` to the path the
   `[orchestrator-run … outcome <path>]` marker names, and `orchestrate.mjs snapshot <n>` turns that plus the issue body into the one file the reviewer and
   `verify` read. Inside a run a tracker item's id is its **bare issue number**. Task-48 added three publishes, all best-effort: `finish` stamps
@@ -262,6 +268,10 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `progressBlock` in `orchestrate.mjs`, is a hand copy of `client/src/lib/item-progress.ts`'s; `test/guards/progress-block-twin.test.ts` runs both. For a
   committed files item it takes `started` and `phase`, and nothing else, from the working copy, because a stamp is normally never committed. An item not on
   `<base>` keeps its one reason.
+- **A held item is gated `ungroomed` by `holdGate`, over `unvettedGate` and under `inReviewGate`.** Silent only on an
+  ungroomed one the inner gates refuse already. `commentsUnreadGate` sits right under it with the same silence, after one re-read a poll later; when every
+  item is still unread, no queue is built (exit `1`). Both sentences are hand copies of `shared/agent.ts`'s, pinned by `test/agents/agents-shared.test.ts`.
+  No run clears a hold.
 - **A files item an execute branch or tree holds is gated `ungroomed`, never dropped.** `executeHeld` matches `execute/<id>` and `.worktrees/execute-<id>` exactly, and
   `executeHeldGate` sits over `planReviewGate` in both content branches of `buildGatedQueue`, so its reason reads before that one's. `trackerCandidates` never calls it. The
   sentence is a hand copy of `EXECUTE_HELD_REASON`, pinned by `test/agents/agents-shared.test.ts`; `executeTaken` and `executeHeldBlock` are its twins (#427),

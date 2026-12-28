@@ -439,7 +439,9 @@ committing. Every gate that could execute the item reads the one flag and refuse
 button, the server's `plan` and `dispatch` ladder (an uncoded 409), the orchestrator's queue — which turns the item `ungroomed` with that reason, the way
 `in-review` does, so no new verdict reaches the run's stages — and `backlog-execute`'s own refusal. The rung is `planReviewBlock`, always AFTER `inReviewBlock`
 (`itemLadderBlock` is the one home of the order):
-an item carrying both says the PR, the stronger fact, since a PR means the plan was already approved and executed. Between the two sits `unvettedBlock` (#341), on a tracker item an outsider filed whose body no groom has pinned. The mark is read as the tool reads
+an item carrying both says the PR, the stronger fact, since a PR means the plan was already approved and executed. Between the two sit `holdBlock`, on a tracker
+item a run stopped for a person, `commentsUnreadBlock`, on one whose claims the server cannot tell yet, and `unvettedBlock` (#341), on one an outsider filed
+whose body no groom has pinned. The mark is read as the tool reads
 `runner-fix:`, by PRESENCE: a `plan-review: yes` that silently did not gate would be the failure the mark exists to prevent. Where it is read matters on a files
 project — the board reads the working tree, so a line deleted but not yet committed still disables Run (the conservative direction), while the tick and the
 orchestrator read `<base>`, the tree an execute worktree is cut from, so approval there is delete-and-commit.
@@ -878,8 +880,8 @@ stops execute rather than falling back to either mode, for the reason an
 `unsupported` source never falls back to `files`. A permission-layer
 denial of a git or `gh` step stops those steps and hands over the remaining commands; it is never retried another way. In a tracker project the pushed item then
 carries the `in-review` label, which every per-item gate reads as `a PR is open for this item` (the board and server as `in review, but no open PR references
-this item` once no open PR references it, plus where the work was last seen) — see [the twelve item-write
-routes](#the-twelve-item-write-routes-are-guarded-refused-for-files-and-serialised-per-item).
+this item` once no open PR references it, plus where the work was last seen) — see [the thirteen item-write
+routes](#the-thirteen-item-write-routes-are-guarded-refused-for-files-and-serialised-per-item).
 
 **Groom's `pr` mode is the same argument applied to a third tree** (the groom-PR spec). A groom used to land on disk only — uncommitted, in the checkout it ran
 in — so a spec and plan reached a base only when a person committed them, and a tracker project's plan sat on the issue with nothing to review. Started with
@@ -2127,11 +2129,11 @@ promise in the spec and `.env.example` — with `BM_AGENTS` off the Board "rende
 not "improve" it into a disabled button on forty cards. "On the Board" is deliberate: the Jira card's `Run ▾` is the one stated exception, drawn with agents
 off for the reason [the next section](#run--on-a-jira-card-is-never-hidden-for-the-dashboards-sake) gives.
 
-The per-item blocks are the opposite case and keep their button. There are **seven** of them, not one, and only the first is anything `dispatchGate` itself can
+The per-item blocks are the opposite case and keep their button. There are **nine** of them, not one, and only the first is anything `dispatchGate` itself can
 answer:
 
 - **The dashboard cannot see this item's project** — `dispatchGate`'s own fifth line, the section above.
-- **A local skill session already holds this item** — `progressBlock` (`client/src/lib/item-progress.ts`), and the only one of the seven derived from the item
+- **A local skill session already holds this item** — `progressBlock` (`client/src/lib/item-progress.ts`), and the only one of the nine derived from the item
   file itself, the plan-review mark aside. It is the exact mirror of the block below it: `started:` has one writer (`backlog.mjs start`) and one clearer (`stop`), so a session grooming or
   executing an item states that in the frontmatter the board is already reading — `isInProgress` had been deriving it for the card's amber bar since before
   dispatch existed, and nothing ever wired that predicate into the dispatch path. For a files item it blocks on ANY stamp, fresh or stale, matching `start`'s
@@ -2163,7 +2165,8 @@ answer:
   open, until a person noticed. The mapper now drops `inReview` while `TrackerPollerService.reviewLifted` holds — a PR whose body references the issue after a
   keyword (`pullRefs`: GitHub's closing words plus `ref`/`refs`; a bare `#n` mention never counts) merged into the repo's default branch, no referencing PR
   is open, and that merge is the most recently closed referencing PR (`decidingPull`). The latest, never any: groom's `pr`-mode plan PR says `Refs #<n>` and
-  merges into main before execute runs, so "any merged PR" would lift the guard over an execute PR later closed unmerged and run the item twice. Derived, never written: the server's tracker writes are the twelve guarded routes and a merge the poller sees is not one, so the label stays on the
+  merges into main before execute runs, so "any merged PR" would lift the guard over an execute PR later closed unmerged and run the item twice. Derived, never
+  written: the server's tracker writes are the thirteen guarded routes and a merge the poller sees is not one, so the label stays on the
   issue and `review <n> off` stays the person's tidy-up. The issues read already carries every PR with `merged_at`; only the BASE needs `GET /pulls/<n>`, made
   once per merged PR that could lift a still-labelled OPEN issue and cached for the process (a closed issue is never asked about: no gate reads the flag on a closed item, and its label is never removed, so asking cost every restart ~400 calls, 2026-12-10), a failure leaving the guard on. A latest merge into a feature branch, a
   latest PR closed unmerged and a base not yet learned all keep it — the first two because the work has not reached the default branch.
@@ -2173,11 +2176,20 @@ answer:
   so without this a click, or an orchestrator run through `executeHeldGate`, executes it twice. Execute only, a files item only, per request; a failed read is not held.
   A session that reused a clean linked worktree on its own branch made neither name, and nothing on disk ties that branch to the item, so its item stays unguarded
   until the PR merges, and its final message says so.
+- **A run stopped this item for a person** — `holdBlock` (`shared/agent.ts`): a groomed tracker item carrying `hold` refuses with `HOLD_REASON`, on the board,
+  in the server's `plan` and `dispatch()` and in the orchestrator's gate. It sits after the two rungs that say the work is done already, and before the two
+  about the plan, because vetting or approving a plan would not settle what the run stopped on. An ungroomed item is let through, so that it can be groomed;
+  the orchestrator's gate, which never grooms, is silent only where its other gates refuse that item already. The reasoning is in
+  [its own section](#an-item-a-run-stopped-for-a-person-is-held-until-the-user-clears-it).
+- **The server has not read this issue's comments yet** — `commentsUnreadBlock` (`shared/agent.ts`): the seconds after a restart, as long as GitHub refuses
+  the comments, or as long as it is not known whether one of the issue's claimants may write to the repo. Then a groomed tracker item carrying `commentsUnread`
+  refuses with `COMMENTS_UNREAD_REASON`. It sits right after the hold because it stands
+  in for it: the hold is derived from those comments. An ungroomed item is let through, as with the hold.
 - **An outsider filed this item and no groom has pinned its body** — `unvettedBlock` (`shared/agent.ts`, #341): a tracker bug or task whose author is not OWNER,
   nor a MEMBER or COLLABORATOR with write access (#595), mapped to `unvetted: true` until a live claim of ours carries `pin` equal to the body's hash. It reads
   `UNVETTED_REASON`, and the server's `plan` and `dispatch()` refuse with the same sentence, for the same reason the open PR does: the mark is derived from the
   tracker, which any machine's spawn can see. It sits after the open PR, which is the stronger fact, and before plan-review, because a groom has to vet the body
-  first; `itemLadderBlock` holds that order.
+  first (the hold reads between it and the open PR); `itemLadderBlock` holds that order.
 - **Its plan awaits a person's review** — `planReviewBlock` (`shared/agent.ts`), the last rung of `itemLadderBlock`: a plan a tick groomed carries
   `plan-review` until a person approves it, and the board, `plan` and `dispatch()` refuse with `PLAN_REVIEW_REASON`. The reasoning is the tick's, in
   [a tick does one unit](#a-tick-does-one-unit-only-when-idle-and-never-executes-a-plan-that-awaits-review). The board's one addition (#368) is that while
@@ -2188,13 +2200,15 @@ answer:
   truth about `main`. Claimed means a stage in `RUN_CLAIMED_STAGES` (`shared/types.ts`) on a run that is _fresh_: the eight non-terminal stages, `pending` and
   `preflight` included, because a pending item is already the run's and a manual session that grooms or archives it first leaves the run dispatching into an
   item that moved under it. The seven exits (`merged`, `branched`, `failed`, `skipped`, `needs-answers`, `ungroomed`, `parked`) are out — the run is finished
-  with the item, and a human picking it up by hand is the intended next move, `parked` most of all. That list is deliberately NOT `ACTIVE_RUN_STAGES` (client
+  with the item, and a human picking it up by hand is the intended next move, `parked` most of all (on a tracker project once they have cleared its hold). That
+  list is deliberately NOT `ACTIVE_RUN_STAGES` (client
   `lib/run-stage.ts`), which answers "does this card show a live stage badge" and correctly excludes `pending`/`preflight`; the two overlap by six members and must
   not be unified — both are built from `PIPELINE_STAGES` (`shared/types.ts`, #376), the one hand-written spelling of those six, so they share a source, not a list. This block is checked on the board and again in `dispatch()`, the second being the one that holds: the launch sheet fetches its plan once on
   mount, so a sheet left open while a run starts still shows an enabled launch button, and only the server sees the run as it is at click time.
 
-`DispatchButton` reads all seven in one order — environment-hidden, then project visibility, then the in-progress stamp, then the open PR, then the unvetted mark,
-then the plan awaiting review, then the run claim (the execute-held rung is the server's alone, so the button passes `null` for it) —
+`DispatchButton` reads all eight in one order — environment-hidden, then project visibility, then the in-progress stamp, then the open PR, then the hold, then
+the unread comments, then the unvetted mark, then the plan awaiting review, then the run claim (the execute-held rung is the server's alone,
+so the button passes `null` for it) —
 most fundamental first, so the reason on screen names the thing to fix rather than a symptom of it. With dispatch off or the project invisible there is nothing
 worth saying about either kind of session that might hold the item. The open PR sits after the stamp and before the run claim because it, too, is on the item
 this board renders, while a run claim is the volatile fact about another worktree. The stamp and the run claim are in that order for the same reason: the
@@ -3409,10 +3423,12 @@ Board-versus-Archive is derived from `updated ?? lastCommit ?? created` and the 
 `lastTouched` (`client/src/lib/item-touched.ts`) is the one implementation of the three-rung precedence, read by `isStale` and by Archive's month grouping so a
 column can never be ordered by a date nobody used to decide its contents.
 
-Five rules the predicate encodes and no caller may re-decide: an item **in progress** is never stale (`started` outranks the arithmetic); an item a **fresh
+Six rules the predicate encodes and no caller may re-decide: an item **in progress** is never stale (`started` outranks the arithmetic); an item a **fresh
 orchestrator run holds** is never stale either, which is why both functions take `runs` — required, no `[]` default, because a default is what lets the next
 caller reintroduce bug-11 silently (`runHoldsItem`, `shared/agent.ts`, is every stage but the five true exits, so `pending` and `parked` both count, and it is a
-separate function from `runClaimBlock` because a parked item must stay on the Board _and_ stay hand-dispatchable); a **done or rejected** item is never stale
+separate function from `runClaimBlock` because a parked item must stay on the Board _and_ stay hand-dispatchable, on a tracker project once a person has cleared
+its hold); an item **on hold** (`BacklogItem.hold`) is
+never stale, which is the same rule once the run file is gone, since its date says how long a person has been asked; a **done or rejected** item is never stale
 (staleness is about neglected work, and a done item is only reachable through the Board's own Done filter); an **unparseable or absent** pair of stamps reads as
 fresh, because a malformed file has to stay where someone will see it; and a **task never leaves the Board**, it gains a `stale` marker instead.
 
@@ -4293,7 +4309,8 @@ So `off` refuses them all, with one sentence naming the repo and the fix — `sy
 composed in exactly one server place (`TrackerPollerService.syncOffBlocks`, which `syncOffBlock` asks about one project) and pinned byte for byte against the
 client's copy (`syncOffReason`), since the client cannot import the server's composer.
 
-The eleven `/api/items/*` writes of `items-write.controller.ts` refuse inside the per-item serialisation and before any request to GitHub; `dispatch`, `orchestrate` and `resume` refuse
+The twelve `/api/items/*` writes of `items-write.controller.ts` refuse inside the per-item serialisation and before any request to GitHub; `dispatch`,
+`orchestrate` and `resume` refuse
 before any spawn; `abort` refuses before its dashboard stop, since a stop followed by a refused release would kill a session and leave its claim live; `plan()` names the same sentence as its block, so the launch sheet never offers what dispatch would refuse; and the board disables — never
 hides — the dispatch control and the Orchestrate chip, because it is a per-project block rather than an environment one. Resume is on the list as belt and
 braces for the route's own 409: a hand-edited file can still turn a repo off under a paused run.
@@ -4888,7 +4905,7 @@ A closed issue's section can change while its labels never do: `completed` (or n
 intact, and any other reason is `terminal` in `out-of-scope`. The `type:*` label stays on the issue, so the original type is recoverable — which the file store
 cannot do, since a rejected item moves into a flat directory that forgets it.
 
-## The twelve item-write routes are guarded, refused for `files`, and serialised per item
+## The thirteen item-write routes are guarded, refused for `files`, and serialised per item
 
 Task-46, spec §6.2. Until this branch every route in this server either read something or spawned a session; these seven CREATE AND CLOSE ISSUES in somebody's
 repository, with a credential the browser never sees. That is a strictly larger consequence than the dispatch route the origin guard was written for, which is
@@ -4904,7 +4921,7 @@ registry's own `path` (deliberately not realpath — the `uncommitted` rule, and
 be a filesystem touch on a path this server was never given), then `resolveSource` per request, then the adapter's `writer`. It answers `unregistered` → 404,
 `files` → 400 `this project's items are files — the skills write them directly`, `unsupported` → 400 carrying `resolveSource`'s own path-prefixed reason, and
 otherwise the writer. `FilesSource` has NO `writer` field at all, and that absence is the rule rather than a gap: item files are written by the skills and by
-nothing else, and the one check that reads the field is what makes that true for all twelve routes at once instead of twelve routes each remembering to ask.
+nothing else, and the one check that reads the field is what makes that true for all thirteen routes at once instead of thirteen routes each remembering to ask.
 
 **Every refusal is a value.** `ItemWriter` answers `WriteOutcome`, never throws, and `GithubClient` beneath it answers a `GithubResponse` for every status —
 the same posture, one layer down. `answer` (`write-answer.util.ts` since #270, when the claim READ route
@@ -5005,7 +5022,12 @@ hash the server named, and says why. Every per-item gate reads the mapped `planR
 (`PLAN_REVIEW_REASON`, `shared/agent.ts`, with a hand-kept copy in `orchestrate.mjs`), always after `inReview`'s. A files project carries the mark as a
 `plan-review: true` frontmatter line instead, so this route, like `review`, is tracker-only.
 
-**Beside the twelve there are two routes that are reads.** `GET /api/items/held` reports a local `execute/<n>` branch and `.worktrees/execute-<n>` for the
+**The thirteenth write route is `unhold`, and it is the one that moves no label.** `POST /api/items/unhold`, body `{ project, id, commentId, session? }`, ends
+[the hold](#an-item-a-run-stopped-for-a-person-is-held-until-the-user-clears-it) by editing one claim comment. `commentId` must be a positive integer, and it is
+the caller's evidence of which stop it saw. The edit is its only write: a repeat answers as the first did and sends nothing, and an item a run is on again, one
+that was stopped again since and one that is not on hold are each a 409 in their own words.
+
+**Beside the thirteen there are two routes that are reads.** `GET /api/items/held` reports a local `execute/<n>` branch and `.worktrees/execute-<n>` for the
 item modal's Lift review confirmation and decides nothing: a branch git could not be asked about is `null`, never `false`, because `false` would read as
 "nothing here" to a person deciding whether work may be lost. `GET /api/items/claim` answers who holds one item, out of the cache, with no network call — unguarded, like
 every other GET in this app, because it starts nothing and discloses strictly less than `/api/items` already does. It exists because `backlog.mjs start` and
@@ -5502,6 +5524,73 @@ reader off until a trusted groom pins it again — which is also what closes "ex
 derived from. Ideas, refactors and out-of-scope never carry the flag (nothing executes them, and a refactor's promotion files a new, trusted issue), and a
 files item never does — a file reaches `backlog/` only through a commit, which is already the repository's own vetting.
 
+## An item a run stopped for a person is held until the user clears it
+
+futin/claude-agents-dashboard issue 955. An orchestrator run stops an item for a person in two ways: it parks one (`parked` — a conflict, a dirty worktree, fix
+loops used up) or leaves one with a question nobody answered (`needs-answers`). Both used to end with the run. Its file was archived, the claim was released,
+and the issue read as groomed and free, so the next run or tick took it again and stopped on the same worktree or the same question, at the price of another
+session, while the person it waited for had no sign of it on the board. The item is now **on hold**: `BacklogItem.hold` says which kind, since when, on which
+machine and why, the board marks the card, and every run, tick and single execute refuses it with one sentence, `a run stopped this item for a person — clear
+the hold first` (`HOLD_REASON`), until somebody clears it.
+
+**Derived from the claim, not a label.** The run's claim comment already carries the stage it stopped at, the machine, the branch and the worktree. A label
+beside it would be a second copy of that fact, written by a separate request that can fail on its own: a missed add is an item that runs again, a missed remove
+one that never does. So `deriveHold` (`server/src/tracker/hold.ts`) works it out from the comments the poller already keeps, at no request, and a clear is
+written where the stop was, as `cleared: { at, by }` on that claim comment. For the same reason a comment somebody edited by hand into half a `cleared` reads as
+not cleared: the wrong answer is then one more click, not an unattended run.
+
+**The highest comment id decides, never a timestamp.** Only the newest `execute` claim a run made counts, so a later run that finished the item leaves no hold
+behind from an earlier one, and newest means the highest comment id, as in [the claim protocol](#the-claim-protocol-lowest-live-comment-id-wins): a stamp is
+another machine's clock. A claim its protocol lost decides nothing, and neither does a hand execute, which names no run: one that stops half way has settled
+nothing. While the deciding claim is unreleased there is no hold, because the run is on the item again. Anybody else's claim leaves the hold where it is: the
+item reads as in progress while that session lives, and if it dies the hold is the only thing left to refuse the next run. An earlier version dropped the hold
+for any unreleased claim, so a session somebody opened to look at the item, and then lost, freed it. A clear names the comment id it was read from, and the
+server decides again over a fresh read with the same function, so a person cannot clear a newer stop they have not seen. It is refused only while a run is on
+the item, since the person clearing it is often the one working it by hand.
+
+**A groom lifts `needs-answers`, and only that.** The question was about the plan, and a groom that finished after the stop rewrote the plan, so the answer is
+in it. "Rewrote" is read off the claim's `pin`, which the server writes only when that session wrote the body: a groom that ended without a verdict is released
+with the same reason as one that wrote a plan. A `parked` item waits on something no plan holds, usually a worktree with work in it,
+so it stays held until a person says they have dealt with it. A
+groom that was abandoned, aborted, lost or went stale rewrote nothing and lifts nothing. The button and the server refuse only a groomed item, for the other
+half of that:
+an ungroomed one must be groomable while it is held. The orchestrator's gate refuses every held item its other gates would let through, because a run grooms
+nothing and the two sides do not agree on "groomed" for a bug with a Fix and no Cause.
+
+**A trigger carrying `--fix-rounds` passes.** `backlog-execute` started with that flag was sent to finish exactly such an item, so refusing it would refuse the
+cure. It leaves the hold as it is; only a person's clear, or the run's next claim, ends it.
+
+**A stop claims first.** An item can be stopped before the run ever claimed it, straight from `pending`, and with no claim there is no comment to read a hold
+off. So `stage <n> parked` and `stage <n> needs-answers` claim it by `preflight`'s own path. Losing that claim skips the item, since it is another holder's and
+not this run's to stop. Any other refusal still writes the stop, with one stderr line, because the person has to be told whether or not GitHub answers.
+
+**One accepted gap.** `needs-answers` does not release the claim, so the stage reaches the issue only through a heartbeat, and a heartbeat that failed is one
+stderr line. `finish` therefore publishes it once more right before it releases, and a resumed run does so for every item it takes again, because the takeover's
+new claim starts with no stage. It stamps `finished` after those publishes and never with an earlier time, because a heartbeat later than the stamp reads as a
+resumed run on every other machine. If all of those fail, the claim is released without the stop on it, and the item is not held.
+The attention comment and the run
+file still carry the question, and the cost is what every stop cost before: one more run that stops on it.
+
+**A resume does not repeat a stop somebody has answered.** A run that was down long enough loses its `needs-answers` claim to the next `start`, and the person
+behind it may have groomed the item or cleared the hold. Claiming it again would publish the old stage on a newer claim, which is a stop nobody made. So the
+resume first asks who has the item, and leaves it alone when the answer is another claim or its own one released; the stop, if nobody settled it, is still on
+that released claim. The run file keeps the comment id, marked `handedOver`: the claim is not held, so nothing beats or releases it, but the comment is this
+run's and `finished` is stamped on it. When the id was dropped instead, a run whose last claimed item this was looked open on every other machine. When the run
+goes on with the item after all, `stage` claims it as it does on the way out of `parked`.
+
+**No comments read is not "no hold".** The poller's cache is lost on a restart, and the first sync reads issues before comments, so for a few seconds, or for as
+long as GitHub refuses the comments, a held item looks free. The server says so on the item (`commentsUnread`) until it has read the repo's comments to the
+end once, and every execute gate refuses such an item: the button, `dispatch` and `backlog.mjs unhold` with `the comments on this issue have not been read
+yet — try again in a moment`, a tick by passing over it, and a run's queue by one re-read a poll later and then a refusal of the whole queue.
+
+Reading the comments is not enough, because a claim counts only when its author may write to the repo, and those permission reads come after the comments and
+can fail alone. Until one is answered the claim is ignored, and the hold with it. So an open issue with a claim by such an author says `commentsUnread` as well.
+That is per issue on purpose: a token that may not read permissions never gets the answer, and one row like that must not stop the queue. A run's queue
+therefore refuses as a whole only when every item is unread, and otherwise gates the single ones. The tick's groom pick passes over an unread row too: a hold
+would not stop a groom, but the row may also be missing the session at work on it.
+
+A files project keeps no claim, so it has no hold, no `Clear hold` and no `backlog.mjs unhold`.
+
 ## `orchestrator:queued` is a plan, never a claim
 
 Task-52, [the orchestrator:queued spec](../superpowers/specs/2026-09-23-orchestrator-queued-label-design.md). A run on a tracker project claims one issue at a
@@ -5566,7 +5655,9 @@ commands, so anything that weakens or routes around the normalisation needs prov
 Task-47, spec §7.1. On a tracker project the orchestrator's driver claims an item's issue at `stage <n> preflight` — **before the worktree exists** — and
 releases it at the item's terminal stage, or at `abort` for anything that never reached one (bug-40, below). Parking is one of those terminal stages, and a
 parked item is regularly carried forward by hand once its cause is fixed, so the first `stage` out of `parked` to a non-release stage claims again (#250) —
-without it the item ran review and verification on a released claim, every heartbeat refused, and the issue free to any other machine. The dispatched `backlog-execute` session never
+without it the item ran review and verification on a released claim, every heartbeat refused, and the issue free to any other machine. An item the run stops for
+a person before it ever claimed it is claimed at the stop, because [the hold](#an-item-a-run-stopped-for-a-person-is-held-until-the-user-clears-it) is read off
+that claim. The dispatched `backlog-execute` session never
 runs `start`, `stop`, `heartbeat`, `move` or `comment` on the item at all, which is the exact opposite of the files arrangement, where execute stamps the item
 file itself.
 
@@ -5594,11 +5685,14 @@ carries no run id, so two runs' labels add up and a crashed run's stay behind.
 `ClaimRecord.state` is a `ClaimState` — the `RunQueueItem` fields §7.1 names, written through `heartbeat` by every command that changes one (`stage`, `usage`,
 `verify`, `assume`, and `watch`'s tick). It is declared in `shared/types.ts` and typed nowhere else: the fields are restated rather than `Pick`ed off
 `RunQueueItem`, because this shape crosses a boundary with mixed-version readers by construction and what crosses it has to be a decision rather than a
-consequence of whatever the queue item grew this week. Its one reader is task-48's remote-run assembly, `readClaimState`, which keeps each field only when it
-has the right shape and drops the rest — a claim from a newer build, or a hand-edited one, makes a drawn remote run say less rather than making the read throw.
+consequence of whatever the queue item grew this week. It is read through `readClaimState`, which keeps each field only when it has the right shape and drops
+the rest — a claim from a newer build, or a hand-edited one, makes a drawn remote run say less rather than making the read throw. Task-48's remote-run assembly
+draws from it, and [the hold](#an-item-a-run-stopped-for-a-person-is-held-until-the-user-clears-it) decides from it.
 
-`run` is TYPED where `state` stays `unknown`, and the asymmetry is the rule rather than an inconsistency: the server BRANCHES on `run.runId`, and a field a
-decision depends on cannot stay an opaque blob. `state` is round-tripped verbatim and no predicate in this build touches it.
+`run` is TYPED where `state` stays `unknown`, and the asymmetry is the rule rather than an inconsistency: the server BRANCHES on `run.runId` in the claim
+protocol, where an unreadable value must refuse the record. `state` is round-tripped verbatim, and one decision depends on one field of it: `hold.ts` reads
+`stage`, because a claim given back at `finish` says `finished` and only the stage says the run left a question. Unreadable there means no hold, so whoever
+changes a stage's name or stops publishing it frees every held item.
 
 ### The three failure postures, which are deliberately not the same
 

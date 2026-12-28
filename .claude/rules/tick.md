@@ -37,3 +37,6 @@ paths: ["server/src/tick/**", "skills/backlog-tick/tools/tick.mjs", "skills/back
   absolute string. The server only READS `$BM_TICK_HOME` (per call, cached nowhere), skips a directory name that does not decode, is relative, or does not
   re-encode to itself, and `tick/` is not an outbound-calling module. Both POSTs sit behind `SameOriginPostGuard`. Why:
   [invariants.md](docs/subsystems/invariants.md#tickjson-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-read-is-never-replaced)
+- **A tick's execute pick passes over an issue carrying `planReview`, `inReview`, `unvetted`, `hold` or `commentsUnread`.** `trackerExecuteCandidate`
+  (`tick.mjs`) reads the five API marks before any points count, so none is reported as held back by the limit. The groom pick reads only
+  `commentsUnread`, since a row that carries it may be missing its `holder`. A tick never clears a hold.

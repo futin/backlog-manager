@@ -8,7 +8,7 @@ import { useOrchestrateDraft } from '../../client/src/hooks/useOrchestrateDraft'
 import { SettingsProvider } from '../../client/src/hooks/useSettings';
 import { daysAgoDate, daysAgoStamp } from '../helpers/dates';
 import { homeOnly } from '../helpers/offers';
-import type { BacklogItem, PermissionMode, Points } from '../../shared/types';
+import type { BacklogItem, ItemHold, PermissionMode, Points } from '../../shared/types';
 
 /**
  * #306 step 6 — the permission mode follows the host ceiling. Before it the hook seeded `mode` once, from the ceiling at mount, and never looked again: a
@@ -102,31 +102,31 @@ function scored(n: number, points?: Points): BacklogItem {
 }
 const SIX = [scored(1, 3), scored(2, 5), scored(3, 2), scored(4, 8), scored(5, 13), scored(6)];
 
+async function open(items: BacklogItem[] = SIX) {
+  const onClose = jest.fn();
+  const view = renderHook(
+    (props: { items: BacklogItem[] }) =>
+      useOrchestrateDraft({ project: '/abs/alpha', source: 'github', items: props.items, spawnMaxPermission: 'acceptEdits', now: Date.now(), refresh: () => {}, onClose }),
+    { wrapper, initialProps: { items } }
+  );
+  await waitFor(() => expect(view.result.current.runOn.loading).toBe(false));
+  const draft = () => view.result.current;
+  /** The ticked ids of the WHOLE queue, hidden rows included. */
+  const ticked = () => draft().queueIds.filter((id) => draft().isSelected(id));
+  const limit = (max: Points | null) => act(() => draft().setMaxPoints(max));
+  const launch = async () => {
+    act(() => draft().start());
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    return launches[launches.length - 1];
+  };
+  return { ...view, draft, ticked, limit, launch };
+}
+
 /**
  * The points limit narrows what the sheet SHOWS and what the run gets, never what the person ticked: `selected` keeps speaking about the whole queue, so
  * going back to "any" gives every tick back.
  */
 describe('useOrchestrateDraft — the points limit', () => {
-  async function open(items: BacklogItem[] = SIX) {
-    const onClose = jest.fn();
-    const view = renderHook(
-      (props: { items: BacklogItem[] }) =>
-        useOrchestrateDraft({ project: '/abs/alpha', source: 'github', items: props.items, spawnMaxPermission: 'acceptEdits', now: Date.now(), refresh: () => {}, onClose }),
-      { wrapper, initialProps: { items } }
-    );
-    await waitFor(() => expect(view.result.current.runOn.loading).toBe(false));
-    const draft = () => view.result.current;
-    /** The ticked ids of the WHOLE queue, hidden rows included. */
-    const ticked = () => draft().queueIds.filter((id) => draft().isSelected(id));
-    const limit = (max: Points | null) => act(() => draft().setMaxPoints(max));
-    const launch = async () => {
-      act(() => draft().start());
-      await waitFor(() => expect(onClose).toHaveBeenCalled());
-      return launches[launches.length - 1];
-    };
-    return { ...view, draft, ticked, limit, launch };
-  }
-
   it('opens on "any", and a new mount after a limit opens on "any" again', async () => {
     const first = await open();
     expect(first.draft().maxPoints).toBeNull();
@@ -232,5 +232,102 @@ describe('useOrchestrateDraft — the points limit', () => {
     act(() => draft().toggle('#1'));
     rerender({ items: SIX });
     expect(draft().selectedIds).toEqual(['#1']);
+  });
+});
+
+/** An item a run stopped for a person is listed and can never be part of the run, whatever the ticks, the limit or the order say. */
+describe('useOrchestrateDraft — items on hold', () => {
+  const HOLD: ItemHold = { kind: 'parked', at: daysAgoStamp(1), commentId: 9001, run: 'run-1' };
+  const FREE = [scored(1, 2), scored(2, 3), scored(3, 8), { ...scored(4, 1), groomed: false }];
+  /** `#4` is held too, but ungroomed: the run only reports such an item, so it stays a row like any other. */
+  const FOUR = FREE.map((i) => (i.id === '#2' || i.id === '#4' ? { ...i, hold: HOLD } : i));
+  const rowIds = (rows: { item: BacklogItem }[]): string[] => rows.map((r) => r.item.id);
+
+  it('lists the held item in its place and counts it nowhere', async () => {
+    const { draft } = await open(FOUR);
+    expect(rowIds(draft().listed)).toEqual(['#1', '#2', '#3', '#4']);
+    expect(rowIds(draft().queue)).toEqual(['#1', '#3', '#4']);
+    expect(rowIds(draft().visible)).toEqual(['#1', '#3', '#4']);
+    expect(draft().selectedIds).toEqual(['#1', '#3', '#4']);
+    expect(draft().narrowed).toBe(false);
+  });
+
+  it('is still the whole-queue request when nothing was touched', async () => {
+    const { launch } = await open(FOUR);
+    expect('ids' in (await launch())).toBe(false);
+  });
+
+  it('sends the ticked rows without it', async () => {
+    const { draft, launch } = await open(FOUR);
+    act(() => draft().toggle('#3'));
+    expect((await launch()).ids).toEqual(['#1', '#4']);
+  });
+
+  it('is the whole-queue request again after select none and select all', async () => {
+    const { draft, launch } = await open(FOUR);
+    act(() => draft().selectNone());
+    act(() => draft().selectAll());
+    expect('ids' in (await launch())).toBe(false);
+  });
+
+  it('never puts it in a hand order', async () => {
+    const { draft, launch } = await open(FOUR);
+    act(() => draft().move(1, -1));
+    expect((await launch()).ids).toEqual(['#3', '#1', '#4']);
+  });
+
+  it('stays listed under every limit, and out of the ids', async () => {
+    const { draft, limit, launch } = await open(FOUR);
+    limit(1);
+    expect(rowIds(draft().listed)).toEqual(['#2', '#4']);
+    limit(5);
+    expect(rowIds(draft().listed)).toEqual(['#1', '#2', '#4']);
+    expect((await launch()).ids).toEqual(['#1', '#4']);
+  });
+
+  it.each([null, 5] as (Points | null)[])('refuses a queue where every item is on hold, under a limit of %s', async (max) => {
+    const { draft, limit } = await open([FOUR[1]]);
+    limit(max);
+    expect(draft().refusal).toBe('every item in this queue is on hold. Clear a hold first.');
+    expect(draft().emptySelection).toBe(true);
+    act(() => draft().start());
+    expect(launches).toEqual([]);
+  });
+
+  it('drops a ticked item that is stopped while the sheet is open, and has it back ticked once the hold is cleared', async () => {
+    const { draft, rerender } = await open(FREE);
+    act(() => draft().toggle('#3'));
+    expect(draft().selectedIds).toEqual(['#1', '#2', '#4']);
+    rerender({ items: FOUR });
+    expect(draft().selectedIds).toEqual(['#1', '#4']);
+    rerender({ items: FREE });
+    expect(draft().selectedIds).toEqual(['#1', '#2', '#4']);
+  });
+
+  // Select none unticks what the reader can see. The held item was hidden by the limit, so nobody unticked it.
+  it('keeps a held item ticked through a select none made while the limit hid it', async () => {
+    const { draft, limit, rerender } = await open(FOUR);
+    limit(1);
+    act(() => draft().selectNone());
+    rerender({ items: FREE });
+    limit(null);
+    expect(draft().isSelected('#2')).toBe(true);
+    expect(draft().isSelected('#4')).toBe(false);
+  });
+
+  // Otherwise the request would become the whole queue, and take the unticked item if its hold were cleared before its turn.
+  it('still sends a list when the one unticked item is the one on hold', async () => {
+    const { draft, rerender, launch } = await open(FREE);
+    act(() => draft().toggle('#2'));
+    rerender({ items: FOUR });
+    expect(draft().narrowed).toBe(true);
+    expect((await launch()).ids).toEqual(['#1', '#3', '#4']);
+  });
+
+  it('keeps a row in progress hidden and counted beside it', async () => {
+    const { draft } = await open([FOUR[1], { ...scored(5, 1), started: daysAgoStamp(0) }]);
+    expect(rowIds(draft().listed)).toEqual(['#2']);
+    expect(draft().inProgress).toBe(1);
+    expect(draft().refusal).toBe('every item in this queue is on hold. Clear a hold first.');
   });
 });

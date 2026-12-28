@@ -726,7 +726,7 @@ export class AgentsService {
     // un-pins it, and a tick may have written a plan and marked the item. `itemLadderBlock` holds the order.
     //
     // Uncoded 409, the run-claim refusal's status — a fact about this item a person can go and resolve, with no upstream to blame: in-review by merging or
-    // closing the PR, or `backlog.mjs review <id> off`; execute-held by merging the PR or deleting the branch and worktree; unvetted by grooming the item,
+    // closing the PR, or `backlog.mjs review <id> off`; execute-held by merging the PR or deleting the branch and worktree; a hold by clearing it; unvetted by grooming the item,
     // whose `body` write pins it; plan-review by removing the label (or the `plan-review:` line) once they have read the plan.
     //
     // The git read runs ahead of the in-review test, and that costs nothing: `executeHeldBlock` returns at once unless the item is a files item, and only a

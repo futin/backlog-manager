@@ -15,6 +15,8 @@ import type {
   ItemPlanReviewResult,
   ItemPointsRequest,
   ItemPointsResult,
+  ItemUnholdRequest,
+  ItemUnholdResult,
   ItemReviewRequest,
   ItemReviewResult,
   ItemStateRequest,
@@ -138,7 +140,7 @@ export interface ItemSource {
    * than a gap: item files are written by the skills and by nothing else
    * (CLAUDE.md, "Item files are read-only to the server and client"). A files
    * project reaching a write route is a 400 saying so, produced by the ONE
-   * check that reads this field — never by eleven routes each remembering to
+   * check that reads this field — never by twelve routes each remembering to
    * ask.
    */
   readonly writer?: ItemWriter;
@@ -277,6 +279,12 @@ export interface ItemWriter {
    * never none.
    */
   points(project: RegistryProject, marker: SourceMarker, req: ItemPointsRequest): Promise<WriteOutcome<ItemPointsResult>>;
+
+  /**
+   * End the hold a run's stop put on the item (the thirteenth write route), by stamping `cleared` on the claim comment that caused it — the one write it
+   * makes. `req.commentId` names that comment, and a fresh read decides whether it still is the item's hold (`clearVerdict`); a repeat succeeds unwritten.
+   */
+  unhold(project: RegistryProject, marker: SourceMarker, req: ItemUnholdRequest): Promise<WriteOutcome<ItemUnholdResult>>;
 
   /**
    * The claim that holds one item — the lowest live id, the holder `claim`

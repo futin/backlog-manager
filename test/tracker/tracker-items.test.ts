@@ -10,10 +10,12 @@ import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 
 import { ItemsModule } from '../../server/src/items/items.module';
+import { ItemsService } from '../../server/src/items/items.service';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { uncommittedItemPaths } from '../../server/src/items/uncommitted.util';
 import { GithubClient } from '../../server/src/tracker/github.client';
 import { TrackerPollerService } from '../../server/src/tracker/poller.service';
+import { renderClaim } from '../../server/src/tracker/claim';
 import { TRACKER_LABELS } from '../../server/src/tracker/labels';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { listenLoopback } from '../helpers/app';
@@ -431,6 +433,67 @@ describe('a published tick outcome reaches the row', () => {
       const row = (res.body as ItemsIndex).items.find((i) => i.id === '#31');
       expect(row?.tickOutcome).toEqual({ outcome: 'failed', kind: 'execute', hash: 'c'.repeat(64), at: record.at, host: 'a@mac' });
       expect('tickOutcome' in ((res.body as ItemsIndex).items.find((i) => i.id === '#32') ?? {})).toBe(false);
+    } finally {
+      app.get(TrackerPollerService).disarm();
+      await app.close();
+    }
+  });
+});
+
+// The hold is derived from comments the poller already keeps. `list` and `find` map an issue through two separate calls, and a dispatch looks its item up
+// through `find`: were that one to miss the claim or the attention comment, the board would draw a held item and a dispatch would still start it.
+describe('an item a run stopped for a person', () => {
+  it('carries the same hold through list and find, and costs no request', async () => {
+    const tracker = project('tracker-hold', GITHUB_MARKER);
+    gitInit(tracker);
+    const runId = 'run-20261220-090000';
+    const row = (id: number, body: string) => ({
+      id,
+      issue_url: 'https://api.github.com/repos/futin/x/issues/31',
+      body,
+      html_url: `https://github.com/futin/x/issues/31#issuecomment-${id}`,
+      user: { login: 'futin' },
+      created_at: '2026-12-20T09:05:00Z',
+      updated_at: '2026-12-20T09:05:00Z'
+    });
+    const parked = renderClaim({
+      v: 1,
+      session: 's-1',
+      host: 'me@box',
+      phase: 'execute',
+      at: '2026-12-20T08:00:00.000Z',
+      heartbeat: '2026-12-20T09:00:00.000Z',
+      counters: { groomElapsed: 0, executeElapsed: 0, groomTokens: 0, executeTokens: 0 },
+      run: { runId, startedAt: '2026-12-20T08:00:00.000Z', mergeMode: 'merge', questionMode: 'park', maxItems: null, base: 'main' },
+      state: { stage: 'fixing', branch: 'orchestrate/31' },
+      released: { at: '2026-12-20T09:05:00.000Z', reason: 'parked', by: 's-1' }
+    });
+    const comments = [row(900, parked), row(901, `<!-- bm:attention kind=parked run=${runId} -->\n\n@futin the worktree is dirty`)];
+    let requests = 0;
+    const inner = fakeFetch(ISSUES, comments);
+    const counting = ((...args: Parameters<typeof fetch>) => {
+      requests += 1;
+      return inner(...args);
+    }) as typeof fetch;
+    const app = await build(makeRegistry([{ name: 'tracker-hold', path: tracker }]), counting);
+    try {
+      // The pending timer stays: the board read below arms the poller, which starts a sweep of its own when nothing is pending, and that sweep's requests
+      // would be counted here.
+      await app.get(TrackerPollerService).tick();
+      const before = requests;
+      const res = await request(app.getHttpServer()).get('/api/items').expect(200);
+      const listed = (res.body as ItemsIndex).items.find((i) => i.id === '#31');
+      expect(listed?.hold).toEqual({
+        kind: 'parked',
+        at: '2026-12-20T09:05:00.000Z',
+        commentId: 900,
+        run: runId,
+        host: 'me@box',
+        branch: 'orchestrate/31',
+        reason: 'the worktree is dirty'
+      });
+      expect((await app.get(ItemsService).find('gh:futin/x#31'))?.hold).toEqual(listed?.hold);
+      expect(requests).toBe(before);
     } finally {
       app.get(TrackerPollerService).disarm();
       await app.close();

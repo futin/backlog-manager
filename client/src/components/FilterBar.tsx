@@ -190,9 +190,10 @@ export function FilterBar<K extends string = string>({
             ]}
             onChange={sort.onDir}
           />
-          {/* This board's own line. The dashboard's sort popover has none because its sessions have no live-first rank; here a running card always leads its
+          {/* This board's own line. The dashboard's sort popover has none because its sessions have no live-first rank; here a running card,
+              or one waiting on a person, always leads its
               column whatever the key, and a reader who flips the direction and watches the live card stay put should be told that is deliberate. */}
-          <p className="filter-bar-foot">Live cards always sort first, whatever the order.</p>
+          <p className="filter-bar-foot">Live cards and items waiting on you always sort first, whatever the order.</p>
         </Popover>
       )}
     </div>

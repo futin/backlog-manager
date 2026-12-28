@@ -31,6 +31,7 @@ import {
   claimRoutes,
   closedPort,
   commitEverything,
+  effectiveStop,
   gateBodyHash,
   gateRoutes,
   git,
@@ -679,6 +680,166 @@ test('in-review, unvetted and plan-review together read in that order', async (t
   assert.deepEqual(rows.find((r) => r.id === '4').reasons, [UNVETTED_REASON, PLAN_REVIEW_REASON]);
 });
 
+// --- the hold: an item a run stopped for a person ----------------------------
+//
+// The server derives `hold` from the item's own claim comment and leaves it on the row until a person clears it. The plan is still groomed, so to `gateItem`
+// the item reads ready, and a second run would spend itself on the same open decision. `unvettedGate`'s twin, with one difference: it speaks only for a
+// GROOMED item. An ungroomed one is refused already, and grooming it is one of the ways to answer what it stopped on, so the sentence would send a person to
+// the wrong place.
+
+const HOLD_REASON = 'a run stopped this item for a person — clear the hold first';
+const HELD = { groomed: true, hold: { kind: 'parked', at: '2026-12-20T09:05:00.000Z', commentId: 100, run: 'run-20261220-090000' } };
+
+test('plan on a tracker project gates a held issue, and leaves its free sibling ready', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const items = [apiItem(project, 3, HELD), apiItem(project, 4, { groomed: true })];
+  const bodies = { 3: GROOMED_TASK_BODY, 4: GROOMED_TASK_BODY };
+
+  const { out } = await withApi(gateRoutes(items, bodies), (port) => runApi(project, home, port, 'plan', '--project', project, '--json'));
+
+  assert.equal(out.status, 0, out.stderr);
+  const rows = JSON.parse(out.stdout);
+  assert.deepEqual(
+    rows.filter((r) => r.gate === 'ready').map((r) => r.id),
+    ['4'],
+  );
+  const gated = rows.find((r) => r.id === '3');
+  assert.equal(gated.gate, 'ungroomed');
+  assert.deepEqual(gated.reasons, [HOLD_REASON]);
+  assert.deepEqual(gated.questions, []);
+});
+
+test('--ids naming a held issue gates it rather than dropping it', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const items = [apiItem(project, 3, HELD), apiItem(project, 4, { groomed: true })];
+  const bodies = { 3: GROOMED_TASK_BODY, 4: GROOMED_TASK_BODY };
+
+  const { out } = await withApi(gateRoutes(items, bodies), (port) => runApi(project, home, port, 'plan', '--project', project, '--ids', '3', '--json'));
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(
+    JSON.parse(out.stdout).map((r) => [r.id, r.gate, r.reasons[0]]),
+    [['3', 'ungroomed', HOLD_REASON]],
+  );
+});
+
+test('a hold reads after in-review and before unvetted and plan-review', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const items = [apiItem(project, 3, { ...HELD, inReview: true }), apiItem(project, 4, { ...HELD, unvetted: true, planReview: true })];
+  const bodies = { 3: GROOMED_TASK_BODY, 4: GROOMED_TASK_BODY };
+
+  const { out } = await withApi(gateRoutes(items, bodies), (port) => runApi(project, home, port, 'plan', '--project', project, '--json'));
+
+  assert.equal(out.status, 0, out.stderr);
+  const rows = JSON.parse(out.stdout);
+  assert.deepEqual(rows.find((r) => r.id === '3').reasons, [IN_REVIEW_REASON, HOLD_REASON]);
+  assert.deepEqual(rows.find((r) => r.id === '4').reasons, [HOLD_REASON, UNVETTED_REASON, PLAN_REVIEW_REASON]);
+});
+
+test('a held issue that is not groomed keeps the ordinary reasons and never the hold', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const items = [apiItem(project, 3, { ...HELD, groomed: false }), apiItem(project, 4, { groomed: false })];
+  const bodies = { 3: UNGROOMED_TASK_BODY, 4: UNGROOMED_TASK_BODY };
+
+  const { out } = await withApi(gateRoutes(items, bodies), (port) => runApi(project, home, port, 'plan', '--project', project, '--json'));
+
+  assert.equal(out.status, 0, out.stderr);
+  const [held, free] = JSON.parse(out.stdout);
+  assert.equal(held.gate, 'ungroomed');
+  assert.ok(held.reasons.length > 0);
+  assert.deepEqual(held.reasons, free.reasons);
+});
+
+// The two groomed rules differ by one heading: `gateBug` asks a bug for its Fix, the server for its Cause as well. A held bug between them is ungroomed on the
+// board and ready here, so a hold that spoke only for the server's groomed items let the run take it.
+test('a held bug with a Fix and no Cause is gated by the hold, because nothing else gates it', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const items = [apiItem(project, 3, { section: 'bugs', ...HELD, groomed: false }), apiItem(project, 4, { section: 'bugs', groomed: false })];
+  const noCause = '## Symptom\n\nx\n\n## Cause\n\n## Fix\n\nthe real fix\n';
+
+  const { out } = await withApi(gateRoutes(items, { 3: noCause, 4: noCause }), (port) => runApi(project, home, port, 'plan', '--project', project, '--json'));
+
+  assert.equal(out.status, 0, out.stderr);
+  const rows = JSON.parse(out.stdout);
+  assert.deepEqual(rows.map((r) => [r.id, r.gate]).sort(), [['3', 'ungroomed'], ['4', 'ready']]);
+  assert.deepEqual(rows.find((r) => r.id === '3').reasons, [HOLD_REASON]);
+});
+
+// For the first seconds after a server start its cache has issues and no comments, so no item can carry a hold. A queue built then would take every held one.
+test('a cache whose comments are unread buys one re-read, then the queue is built with the holds in it', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const bodies = { 3: GROOMED_TASK_BODY, 4: GROOMED_TASK_BODY };
+  const unread = [3, 4].map((n) => apiItem(project, n, { groomed: true, commentsUnread: true }));
+  const read = [apiItem(project, 3, HELD), apiItem(project, 4, { groomed: true })];
+  let reads = 0;
+  const routes = { ...gateRoutes(read, bodies), '/api/items': () => ({ body: { items: (reads += 1) === 1 ? unread : read, errors: [] } }) };
+
+  const { out } = await withApi(routes, (port) => runApi(project, home, port, 'plan', '--project', project, '--json'));
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(reads, 2);
+  assert.deepEqual(JSON.parse(out.stdout).map((r) => [r.id, r.gate]).sort(), [['3', 'ungroomed'], ['4', 'ready']]);
+});
+
+test('comments still unread on the second read refuse the whole queue, for plan and init alike, and write no run', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const items = [3, 4].map((n) => apiItem(project, n, { groomed: true, commentsUnread: true }));
+  const routes = gateRoutes(items, { 3: GROOMED_TASK_BODY, 4: GROOMED_TASK_BODY });
+  for (const args of [['plan', '--project', project, '--json'], ['init', '--project', project]]) {
+    const { out, requests } = await withApi(routes, (port) => runApi(project, home, port, ...args));
+    assertRefused(out, 1, /has not read this repo's issue comments since the server started/);
+    assert.equal(requests.filter((r) => r.path === '/api/items').length, 2, args[0]);
+  }
+  assert.equal(fs.existsSync(runFile(home, project)), false);
+});
+
+// One issue can stay unread long after the comments are in: its claimant's write access is not known, and a token that may not read permissions never learns it.
+// Refusing the queue for that would stop every run on the project over one row.
+test('an issue still unread beside read ones is gated alone, and the rest of the queue is built', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const items = [
+    apiItem(project, 3, { groomed: true, commentsUnread: true }),
+    apiItem(project, 4, { groomed: true }),
+    apiItem(project, 5, { ...HELD, commentsUnread: true, unvetted: true }),
+    // Not groomed, and its body says so too: the gate leaves it to say what a groom has to fill in.
+    apiItem(project, 6, { groomed: false, commentsUnread: true }),
+  ];
+  const bodies = { 3: GROOMED_TASK_BODY, 4: GROOMED_TASK_BODY, 5: GROOMED_TASK_BODY, 6: '' };
+  const { out, requests } = await withApi(gateRoutes(items, bodies), (port) => runApi(project, home, port, 'plan', '--project', project, '--json'));
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(requests.filter((r) => r.path === '/api/items').length, 2);
+  const rows = Object.fromEntries(JSON.parse(out.stdout).map((r) => [r.id, r]));
+  const unread = 'the comments on this issue have not been read yet — try again in a moment';
+  assert.deepEqual([rows[3].gate, rows[3].reasons], ['ungroomed', [unread]]);
+  assert.equal(rows[4].gate, 'ready');
+  assert.deepEqual(rows[5].reasons.slice(0, 2), [HOLD_REASON, unread]);
+  assert.equal(rows[6].gate, 'ungroomed');
+  assert.equal(rows[6].reasons.includes(unread), false);
+});
+
+// `init` writes membership, not verdicts: a gated item enters the run `pending` and the driver stages it `ungroomed` at its own pre-flight, off the same
+// `plan --json` verdict the cases above pin. What must hold is that a held item is treated exactly as an in-review one, and that a groomed item gated by the
+// hold can be staged `ungroomed` with the gate's reason.
+test('init queues a held issue as it queues an in-review one, and the driver stages it ungroomed with the reason', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const items = [apiItem(project, 3, HELD), apiItem(project, 4, { groomed: true, inReview: true })];
+  const bodies = { 3: GROOMED_TASK_BODY, 4: GROOMED_TASK_BODY };
+
+  const { out } = await withApi(gateRoutes(items, bodies), async (port) => {
+    const started = await runApi(project, home, port, 'init', '--project', project);
+    assert.equal(started.status, 0, started.stderr);
+    const [held, inReview] = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue;
+    assert.deepEqual([held.id, held.stage], ['3', 'pending']);
+    assert.equal(inReview.stage, held.stage);
+    return runApi(project, home, port, 'stage', '3', 'ungroomed', '--note', HOLD_REASON);
+  });
+
+  assert.equal(out.status, 0, out.stderr);
+  const [held] = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue;
+  assert.deepEqual([held.stage, held.note], ['ungroomed', HOLD_REASON]);
+});
+
 // --- G-2a … G-2e: the cache a tracker queue is built from (bug-41) ----------
 //
 // `GET /api/items` is served from the poller's cache for a tracker project,
@@ -1022,7 +1183,8 @@ test('C-1: finish stamps finished on the last-touched claimed item, and only tha
      a resumed driver, or the abort session a force stop spawns. `runId` is what makes it the same RUN, exactly as it is on `release`. */
   assert.equal(beats[0].body.session, 'sess-test');
   assert.equal(beats[0].body.runId, run.runId);
-  assert.equal(beats[0].body.finished.at, run.updatedAt, 'the stamp and the journal name one instant');
+  // Read after the sweep, so never before the journal was written: see the next test but one for what an older stamp would do.
+  assert.ok(Date.parse(beats[0].body.finished.at) >= Date.parse(run.updatedAt));
 });
 
 // C-1's last-touched item is also its last in the queue. Here it is the middle one — the shape a resumed earlier item leaves — so neither queue end passes.
@@ -1182,7 +1344,7 @@ test('bug-40: abort releases every claim the run still holds, reason aborted, be
     'abort released the wrong set of claims — "still holds" is claim set and the stage not one that already released it',
   );
   for (const r of released) {
-    // NOT a `RunStage`: `remote-runs.util.ts` reads a release reason as the
+    // NOT a `RunStage`: `claim-state.ts` reads a release reason as the
     // item's stage when it happens to be one, and otherwise leaves the last
     // reported stage alone. `aborted` is deliberately not a stage name.
     assert.equal(r.body.reason, 'aborted');
@@ -1199,7 +1361,12 @@ test('bug-40: abort releases every claim the run still holds, reason aborted, be
   }
 
   const order = requests.filter((r) => r.method === 'POST' && ['/api/items/release', '/api/items/heartbeat'].includes(r.path)).map((r) => r.path);
-  assert.deepEqual(order, ['/api/items/release', '/api/items/release', '/api/items/heartbeat'], 'the finished stamp must land after every release');
+  // The first beat publishes the `needs-answers` stop on the claim about to be released.
+  assert.deepEqual(
+    order,
+    ['/api/items/release', '/api/items/heartbeat', '/api/items/release', '/api/items/heartbeat'],
+    'the finished stamp must land after every release',
+  );
 });
 
 test('bug-40: a refused release is one stderr line and abort still exits 0 with the run aborted', async (t) => {
@@ -1252,7 +1419,156 @@ test('#240: finish --status done releases a needs-answers claim, reason finished
   assert.equal(released[0].body.reason, 'finished');
   assert.equal(released[0].body.runId, runId);
   const order = requests.filter((r) => r.method === 'POST' && ['/api/items/release', '/api/items/heartbeat'].includes(r.path)).map((r) => r.path);
-  assert.deepEqual(order, ['/api/items/release', '/api/items/heartbeat'], 'the finished stamp must land after the release');
+  assert.deepEqual(
+    order,
+    ['/api/items/heartbeat', '/api/items/release', '/api/items/heartbeat'],
+    'the stop is published, the claim released, and the finished stamp must land after the release',
+  );
+});
+
+// The hold on an item a run stopped for a person is read off the stage its claim carries. A resume takes the item again on a NEW comment, which starts with
+// no stage, so without these two publishes the stop left with the old comment and the next run took the item again.
+test('a resumed run publishes the stage of each item it re-claims, on the new claim', async (t) => {
+  const { home, project, runId } = await seededTrackerRun(t, [
+    { id: '5', stage: 'needs-answers', claim: 505 },
+    { id: '7', stage: 'parked', claim: 507 },
+  ]);
+  // The first is this run's own claim, still unreleased; the other two are a read that says nothing, which must not cost the run an item it holds.
+  for (const read of [{ body: { commentId: 505, record: { v: 1, run: { runId } } } }, { body: null }, { status: 502, body: { error: 'GitHub said no' } }]) {
+    const { out, requests } = await withApi(reclaimRoutes(read), (port) => runApi(project, home, port, 'claim'));
+    assert.equal(out.status, 0, out.stderr);
+    assert.deepEqual(posts(requests, 'heartbeat').map((r) => [r.body.id, r.body.commentId, r.body.state?.stage]), [['#5', 605, 'needs-answers']]);
+  }
+});
+
+const reclaimRoutes = (read) => ({
+  ...FINISH_ROUTES,
+  '/api/items/queue': (body) => ({ body: { id: body?.id } }),
+  '/api/items/claim': (_body, _url, method) => (method === 'GET' ? read : { status: 201, body: { commentId: 605, record: { v: 1 } } }),
+});
+
+// A run that was down long enough lost its claim to somebody, and that person may have answered the stop: a groom, or a cleared hold. Taking the issue again
+// would publish the old stop on a newer claim and put the item back on hold, with nobody having stopped anything.
+test('a resume leaves a needs-answers item alone when its claim was ended meanwhile, and takes its other items', async (t) => {
+  const released = { at: '2026-09-19T11:00:00.000Z', reason: 'stale', by: 'someone' };
+  const ended = [
+    ['a newer groom', (runId) => ({ commentId: 600, record: { v: 1, session: 'someone', phase: 'groom', released: { ...released, reason: 'stopped' } } })],
+    ['a session on it now', (runId) => ({ commentId: 600, record: { v: 1, session: 'someone', phase: 'groom' } })],
+    ['its own claim, released', (runId) => ({ commentId: 505, record: { v: 1, run: { runId }, released } })],
+    ['its own claim, cleared', (runId) => ({ commentId: 505, record: { v: 1, run: { runId }, released, cleared: { at: released.at, by: 'board' } } })],
+  ];
+  for (const [what, claimOf] of ended) {
+    const { home, project, runId } = await seededTrackerRun(t, [
+      { id: '5', stage: 'needs-answers', claim: 505 },
+      { id: '7', stage: 'reviewing', claim: 507 },
+    ]);
+    const { out, requests } = await withApi(reclaimRoutes({ body: claimOf(runId) }), (port) => runApi(project, home, port, 'claim'));
+    assert.equal(out.status, 0, `${what}: ${out.stderr}`);
+    assert.deepEqual(posts(requests, 'claim').map((r) => r.body.id), ['#7'], what);
+    assert.deepEqual(posts(requests, 'heartbeat').filter((r) => r.body.id === '#5'), [], what);
+    assert.match(out.stderr, /5 is not claimed again/, what);
+    const [stopped, other] = readQueue(home, project);
+    assert.deepEqual([stopped.stage, stopped.claim], ['needs-answers', { commentId: 505, handedOver: true }], what);
+    assert.deepEqual(other.claim, { commentId: 605 }, what);
+
+    // Nothing of this run's is left on the issue, so its finish has nothing to give back there either.
+    const done = await withApi(reclaimRoutes({ body: null }), (port) => runApi(project, home, port, 'finish', '--status', 'done'));
+    assert.equal(done.out.status, 0, done.out.stderr);
+    assert.deepEqual(posts(done.requests, 'release').map((r) => r.body.id), ['#7'], what);
+  }
+});
+
+// The comment is still this run's, and `finished` on it is the only thing that tells another machine the run is over. With the id dropped, a run that had
+// claimed nothing else could never say so.
+test('a handed-over claim is neither beaten, released nor asked about again, and still gets the finished stamp', async (t) => {
+  const { home, project, runId } = await seededTrackerRun(t, [{ id: '5', stage: 'needs-answers', claim: 505 }]);
+  const released = { at: '2026-09-19T11:00:00.000Z', reason: 'stale', by: 'someone' };
+  const routes = reclaimRoutes({ body: { commentId: 505, record: { v: 1, run: { runId }, released } } });
+  const call = async (...args) => {
+    const { out, requests } = await withApi(routes, (port) => runApi(project, home, port, ...args));
+    assert.equal(out.status, 0, out.stderr);
+    return requests;
+  };
+  await call('claim');
+  assert.deepEqual(readQueue(home, project)[0].claim, { commentId: 505, handedOver: true });
+
+  assert.deepEqual((await call('claim')).filter((r) => r.path === '/api/items/claim'), [], 'a second resume has nothing to ask');
+  assert.deepEqual(posts(await call('heartbeat'), 'heartbeat'), []);
+
+  const finish = await call('finish', '--status', 'done');
+  assert.deepEqual(posts(finish, 'release'), []);
+  assert.deepEqual(posts(finish, 'queue'), [], 'it was claimed once, so its label is off already');
+  const stamps = posts(finish, 'heartbeat');
+  assert.deepEqual(stamps.map((r) => [r.body.id, r.body.commentId]), [['#5', 505]]);
+  assert.notEqual(stamps[0].body.finished, undefined);
+});
+
+test('work on a handed-over item claims it anew, and its earlier usage is still to be billed', async (t) => {
+  for (const stage of ['inspecting', 'parked']) {
+    const { home, project } = await seededTrackerRun(t, [{ id: '5', stage: 'needs-answers', claim: 505 }]);
+    const file = runFile(home, project);
+    const run = JSON.parse(fs.readFileSync(file, 'utf8'));
+    run.queue[0].claim.handedOver = true;
+    run.queue[0].usage = [{ role: 'execute', durationMs: 60_000, inputTokens: 10, outputTokens: 5, cacheCreationTokens: 0, cacheReadTokens: 0 }];
+    fs.writeFileSync(file, `${JSON.stringify(run, null, 2)}\n`);
+    const { out, requests } = await withApi(reclaimRoutes({ body: null }), (port) => runApi(project, home, port, 'stage', '5', stage));
+    assert.equal(out.status, 0, out.stderr);
+    assert.deepEqual(posts(requests, 'claim').map((r) => r.body.id), ['#5'], stage);
+    const [item] = readQueue(home, project);
+    assert.deepEqual([item.stage, item.claim, item.claimBilled], [stage, { commentId: 605 }, undefined], stage);
+  }
+});
+
+test('an answered item the resume did not re-claim is claimed when the run goes on with it', async (t) => {
+  const { home, project } = await seededTrackerRun(t, [{ id: '5', stage: 'needs-answers' }]);
+  const { out, requests } = await withApi(reclaimRoutes({ body: null }), (port) => runApi(project, home, port, 'stage', '5', 'inspecting'));
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(posts(requests, 'claim').map((r) => r.body.id), ['#5']);
+  const [item] = readQueue(home, project);
+  assert.deepEqual([item.stage, item.claim], ['inspecting', { commentId: 605 }]);
+
+  // One that kept its claim holds the issue already, so it takes no second one.
+  const kept = await seededTrackerRun(t, [{ id: '5', stage: 'needs-answers', claim: 505 }]);
+  const again = await withApi(reclaimRoutes({ body: null }), (port) => runApi(kept.project, kept.home, port, 'stage', '5', 'inspecting'));
+  assert.equal(again.out.status, 0, again.out.stderr);
+  assert.deepEqual(posts(again.requests, 'claim'), []);
+});
+
+test('finish publishes a needs-answers stage before it gives the claim back, and only that one', async (t) => {
+  const { home, project } = await seededTrackerRun(t, [
+    { id: '5', stage: 'needs-answers', claim: 505 },
+    { id: '7', stage: 'reviewing', claim: 507 },
+  ]);
+  const { out, requests } = await withApi(FINISH_ROUTES, (port) => runApi(project, home, port, 'finish', '--status', 'done'));
+  assert.equal(out.status, 0, out.stderr);
+  const sent = requests
+    .filter((r) => r.method === 'POST' && r.body?.commentId === 505 && r.body.finished === undefined)
+    .map((r) => [r.path, r.body.state?.stage ?? r.body.reason]);
+  assert.deepEqual(sent, [['/api/items/heartbeat', 'needs-answers'], ['/api/items/release', 'finished']]);
+  assert.deepEqual(posts(requests, 'heartbeat').filter((r) => r.body.state !== undefined).map((r) => r.body.id), ['#5']);
+});
+
+// `statusOf` (server/src/orchestrator/remote-runs.util.ts) reads a heartbeat later than `finished.at` on any OTHER claim as a run that was resumed. The stop
+// published in the sweep is such a heartbeat, so a stamp taken before it showed every finished run with an open question as running, then as crashed.
+test('the finished stamp is taken after the last stage the sweep publishes', async (t) => {
+  const { home, project } = await seededTrackerRun(t, [
+    { id: '5', stage: 'needs-answers', at: '2026-09-19T10:00:00.000Z', claim: 505 },
+    { id: '7', stage: 'merged', at: '2026-09-19T10:05:00.000Z', claim: 507 },
+  ]);
+  const beatAt = [];
+  const routes = {
+    ...FINISH_ROUTES,
+    '/api/items/heartbeat': (body) => {
+      if (body?.finished === undefined) beatAt.push(Date.now());
+      return { status: 201, body: { commentId: 0, record: { v: 1 } } };
+    },
+  };
+  const { out, requests } = await withApi(routes, (port) => runApi(project, home, port, 'finish', '--status', 'done'));
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(beatAt.length, 1);
+  const stamp = posts(requests, 'heartbeat').find((r) => r.body.finished !== undefined);
+  assert.equal(stamp.body.commentId, 507, 'the stamp is on another claim than the stop, the shape that read as resumed');
+  assert.ok(Date.parse(stamp.body.finished.at) >= beatAt[0], `${stamp.body.finished.at} is before the stop published at ${new Date(beatAt[0]).toISOString()}`);
 });
 
 test('#240: finish --status failed releases too', async (t) => {
@@ -1506,6 +1822,173 @@ test('Q-4b: an item staged skipped before it was ever claimed takes its label of
 
   assert.equal(out.status, 0, out.stderr);
   assert.deepEqual(queueBodies(requests), [{ id: '#33', queued: false }]);
+});
+
+// --- a stop for a person claims first ----------------------------------------
+//
+// The hold the board, the tick and every later run read is derived from the claim comment a run leaves behind. An item stopped before `preflight` — a parked
+// leftover, an unanswered question — was never claimed, so its stop left nothing on the issue and the next run took it again. Both stops now claim on the way
+// in, by `preflight`'s own path. Each run holds a second, untouched item, so a claim on the wrong one shows.
+
+const stopRoutes = (project, over = {}) => ({ ...claimRoutes(project), '/api/items/queue': (body) => ({ body: { id: body?.id } }), ...over });
+const readQueue = (home, project) => JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue;
+const writesOf = (requests) =>
+  requests.filter((r) => r.method === 'POST' && ['claim', 'heartbeat', 'release'].includes(r.path.split('/').at(-1))).map((r) => [r.path.split('/').at(-1), r.body.id]);
+const NEVER_CLAIMED = [
+  { id: '3', stage: 'pending' },
+  { id: '5', stage: 'pending' }
+];
+
+test('stage parked on an item the run never claimed claims it, then releases it as parked', async (t) => {
+  const { home, project, runId } = await seededTrackerRun(t, NEVER_CLAIMED);
+
+  const { out, requests } = await withApi(stopRoutes(project), (port) => runApi(project, home, port, 'stage', '5', 'parked'));
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(out.stderr, '');
+  assert.deepEqual(writesOf(requests), [
+    ['claim', '#5'],
+    ['release', '#5']
+  ]);
+  const [claim] = posts(requests, 'claim');
+  assert.equal(claim.body.phase, 'execute');
+  assert.equal(claim.body.run.runId, runId);
+  const [release] = posts(requests, 'release');
+  assert.equal(release.body.commentId, 501);
+  assert.equal(release.body.reason, 'parked');
+  const [other, parked] = readQueue(home, project);
+  assert.deepEqual([parked.stage, parked.claim], ['parked', { commentId: 501 }]);
+  assert.deepEqual([other.stage, other.claim], ['pending', undefined]);
+  // The claim swap takes the queued label off, as it does at `preflight`.
+  assert.deepEqual(queueBodies(requests), []);
+});
+
+test('stage needs-answers on an item the run never claimed claims it and keeps the claim until finish', async (t) => {
+  const { home, project } = await seededTrackerRun(t, NEVER_CLAIMED);
+
+  const { out, requests } = await withApi(stopRoutes(project), (port) => runApi(project, home, port, 'stage', '5', 'needs-answers'));
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(writesOf(requests), [
+    ['claim', '#5'],
+    ['heartbeat', '#5']
+  ]);
+  const [beat] = posts(requests, 'heartbeat');
+  assert.equal(beat.body.commentId, 501);
+  assert.equal(beat.body.state.stage, 'needs-answers');
+  assert.deepEqual(readQueue(home, project)[1].claim, { commentId: 501 });
+
+  const done = await withApi({ ...stopRoutes(project), ...FINISH_ROUTES }, (port) => runApi(project, home, port, 'finish', '--status', 'done'));
+  assert.equal(done.out.status, 0, done.out.stderr);
+  assert.deepEqual(posts(done.requests, 'release').map((r) => [r.body.id, r.body.commentId, r.body.reason]), [['#5', 501, 'finished']]);
+});
+
+test('a stop whose claim another session holds skips the item and names the holder, exit 0', async (t) => {
+  const holders = [
+    { session: 'other-driver', host: 'mbp-2', run: { runId: 'run-9' }, heartbeat: '…', ageMs: 42_000, commentId: 7 },
+    { session: 'by-hand', heartbeat: '…', ageMs: 42_000, commentId: 7 }
+  ];
+  for (const holder of holders) {
+    for (const stage of ['parked', 'needs-answers']) {
+      const { home, project } = await seededTrackerRun(t, NEVER_CLAIMED);
+      const refused = { '/api/items/claim': (_body, _url, method) => (method === 'GET' ? { body: null } : { status: 409, body: { error: '#5 is already in progress', holder } }) };
+
+      const { out, requests } = await withApi(stopRoutes(project, refused), (port) => runApi(project, home, port, 'stage', '5', stage));
+
+      assert.equal(out.status, 0, out.stderr);
+      const skipped = readQueue(home, project)[1];
+      assert.equal(skipped.stage, 'skipped');
+      assert.match(skipped.note, new RegExp(`claimed elsewhere \\(session ${holder.session}`));
+      assert.equal(skipped.claim, undefined);
+      assert.deepEqual(JSON.parse(out.stdout), { id: '5', stage: 'skipped', note: skipped.note });
+      assert.deepEqual(writesOf(requests), [['claim', '#5']]);
+      assert.deepEqual(queueBodies(requests), [{ id: '#5', queued: false }]);
+    }
+  }
+});
+
+// The stop is the news and the claim is what makes it last, so a claim that cannot be taken must never cost the stop: an item left `pending` because GitHub
+// was down would be dispatched next, on the very question the driver just stopped for.
+test('a stop whose claim cannot be taken is still written, with one line about the claim', async (t) => {
+  const failures = [429, 502, 503, 'closed'];
+  await Promise.all(
+    failures.flatMap((failure) =>
+      ['parked', 'needs-answers'].map(async (stage) => {
+        const { home, project } = await seededTrackerRun(t, NEVER_CLAIMED);
+        const stageIt = (port) => runApi(project, home, port, 'stage', '5', stage);
+        let out;
+        if (failure === 'closed') out = await stageIt(await closedPort());
+        else {
+          const refused = { '/api/items/claim': (_body, _url, method) => (method === 'GET' ? { body: null } : { status: failure, body: { error: 'GitHub said no' } }) };
+          ({ out } = await withApi(stopRoutes(project, refused), stageIt));
+        }
+
+        const label = `${stage} against ${failure}`;
+        assert.equal(out.status, 0, `${label}: ${out.stderr}`);
+        const item = readQueue(home, project)[1];
+        assert.equal(item.stage, stage, label);
+        assert.equal(item.claim, undefined, label);
+        assert.equal(out.stderr.split('\n').filter((line) => /claim/.test(line)).length, 1, `${label}: ${out.stderr}`);
+      })
+    )
+  );
+});
+
+// The seed the server puts on a new claim is the last bill on the issue. For an item this run claimed before, that bill is this run's own; for one it never
+// claimed it is somebody else's, and what this run already spent is in no bill yet.
+test('a stop that takes the first claim bills what the run spent before it, on top of the seed', async (t) => {
+  const { home, project } = await seededTrackerRun(t, NEVER_CLAIMED);
+  const { requests } = await withApi(stopRoutes(project), async (port) => {
+    assert.equal((await runApi(project, home, port, 'usage', '5', '--jsonl', transcriptAs(t, STREAM_USAGE, '5.jsonl'))).status, 0);
+    const out = await runApi(project, home, port, 'stage', '5', 'parked');
+    assert.equal(out.status, 0, out.stderr);
+  });
+  // `claimRoutes` seeds 1/2/3/4; the transcript is 812 s and 257,463 tokens.
+  assert.deepEqual(posts(requests, 'release').map((r) => r.body.counters), [{ groomElapsed: 1, executeElapsed: 2 + 812, groomTokens: 3, executeTokens: 4 + 257_463 }]);
+});
+
+test('an item parked twice whose second claim is refused is not said to be without a hold', async (t) => {
+  const { home, project } = await seededTrackerRun(t, [{ id: '3', stage: 'pending' }, { id: '5', stage: 'parked', claim: 505 }]);
+  const refused = { '/api/items/claim': (_body, _url, method) => (method === 'GET' ? { body: null } : { status: 502, body: { error: 'GitHub said no' } }) };
+  const { out } = await withApi(stopRoutes(project, refused), (port) => runApi(project, home, port, 'stage', '5', 'needs-answers'));
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stderr, /5 is staged 'needs-answers' without a new claim, so the issue still shows the stop before this one: /);
+  assert.equal(readQueue(home, project)[1].stage, 'needs-answers');
+});
+
+test('a stop of an item the run already claimed sends no second claim', async (t) => {
+  for (const [stage, then] of [['parked', 'release'], ['needs-answers', 'heartbeat']]) {
+    const { home, project } = await seededTrackerRun(t, [{ id: '3', stage: 'pending' }, { id: '5', stage: 'inspecting', claim: 505 }]);
+    const { out, requests } = await withApi(stopRoutes(project), (port) => runApi(project, home, port, 'stage', '5', stage));
+    assert.equal(out.status, 0, out.stderr);
+    assert.deepEqual(writesOf(requests), [[then, '#5']]);
+    assert.deepEqual(readQueue(home, project)[1].claim, { commentId: 505 });
+  }
+});
+
+test('under a stop request, a park of a never-claimed item exits 10 and sends no claim', async (t) => {
+  const { home, project } = await seededTrackerRun(t, NEVER_CLAIMED);
+  effectiveStop(home, project);
+
+  const { out, requests } = await withApi(stopRoutes(project), (port) => runApi(project, home, port, 'stage', '5', 'parked'));
+
+  assert.equal(out.status, 10, out.stderr);
+  assert.deepEqual(writesOf(requests), []);
+  assert.equal(readQueue(home, project)[1].stage, 'pending');
+});
+
+test('a files run stops an item for a person with no API request, port closed', async (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-5', 'Some task');
+  seedReadyTask(project, 'task-6', 'Another task');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  const port = await closedPort();
+  for (const [id, stage] of [['task-5', 'parked'], ['task-6', 'needs-answers']]) {
+    const out = await runApi(project, home, port, 'stage', id, stage);
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(out.stderr, '');
+  }
+  assert.deepEqual(readQueue(home, project).map((q) => [q.stage, q.claim]), [['parked', undefined], ['needs-answers', undefined]]);
 });
 
 test('Q-5: finish sweeps the label off every item the run never claimed, and paused sweeps nothing', async (t) => {

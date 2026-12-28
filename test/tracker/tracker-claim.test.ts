@@ -10,6 +10,7 @@ import {
   claimsFor,
   currentClaim,
   isLive,
+  issuesWithUnresolvedClaimant,
   newestClaim,
   newestExecuteClaim,
   parseClaim,
@@ -522,6 +523,25 @@ describe('claimantLogins / unresolvedClaimants', () => {
   it('names each member once, and never the OWNER or an outsider', () => {
     const claimBy = (author_association: string): GithubComment => comment({ body: renderClaim(record()), author_association });
     expect(unresolvedClaimants([starts, starts, claimBy('OWNER'), claimBy('NONE')], NO_WRITERS)).toEqual(['claimant']);
+  });
+
+  // The per-issue reading of the same question: which rows may be missing a claim, and a hold with it.
+  it('names the issue of every such claim, a released one too, and no other issue', () => {
+    const on = (number: number, over: Partial<GithubComment>): GithubComment =>
+      comment({ author_association: 'MEMBER', user: { login: 'claimant' }, issue_url: `https://api.github.com/repos/futin/x/issues/${number}`, ...over });
+    const released = record({ released: { at: '2026-09-18T11:00:00.000Z', reason: 'parked', by: 'A' } });
+    const all = [
+      on(5, { body: renderClaim(released) }),
+      on(6, { body: 'only talking' }),
+      on(7, { body: `what does ${CLAIM_MARKER} mean?` }),
+      on(8, { body: renderClaim(record()), author_association: 'NONE' }),
+      on(9, { body: renderClaim(record()) }),
+      on(9, { body: renderClaim(record()) })
+    ];
+    expect([...issuesWithUnresolvedClaimant(all, NO_WRITERS)]).toEqual([5, 9]);
+    expect(issuesWithUnresolvedClaimant(all, writers(true)).size).toBe(0);
+    // "May not write" is an answer: the claim is known to be nobody's, so nothing is missing.
+    expect(issuesWithUnresolvedClaimant(all, writers(false)).size).toBe(0);
   });
 });
 

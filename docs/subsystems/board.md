@@ -184,7 +184,9 @@ view under `board/orchestrate/` over the one `OrchestrateDraft` the hook returns
    An item a session is grooming or executing is left out as well, limit or not, by the rule that disables its card's Run button (`splitInProgress` over
    `progressBlock`), and the hidden line counts it first: `3 hidden: 1 in progress, 2 above 5`. An untouched sheet still posts no `ids` for it, because the
    runner gates the same item itself. It keeps its tick, or its untick, for when it is released, and an unticked one makes the sheet post `ids`, so it cannot
-   come back through a whole-queue run. When every open bug and task is in progress the sheet says so in place of the list and refuses to go on.
+   come back through a whole-queue run. An item on hold is listed, because it waits for the reader, but cannot be ticked, and its row says why; it is in no
+   count and no request, and keeps its tick the same way (`splitHeld`). When every open bug and task is in progress the sheet says so in place of the list and
+   refuses to go on, and when all that is left is on hold it refuses with a sentence of its own.
 2. **Order.** Hand-orders that selection with ↑/↓ and a reset (`order: string[] | null`, `null` meaning queue order, reconciled against the live queue every
    render, never stored resolved). Under a points limit it lists only the items in the run, and says that a
    reset does not lift the limit. The screen says a `runner-fix:` item may still hoist above the chosen order, and that it cannot tell which.
@@ -582,7 +584,15 @@ own gate, `hasLive`, reads the rank UNAGED: a claim that is live now has to keep
 over a stale hand claim — the spawned session's `start` retires it — and the Launch sheet says so (`staleTakeover`); a stale claim a run holds, or the board's
 own session holds, still blocks.
 
-**A fourth card reading, `queued` (task-52, [spec](../superpowers/specs/2026-09-23-orchestrator-queued-label-design.md) §4.2).** An issue carrying the
+**An item a run stopped for a person (`hold`).** The card draws a pale amber band, `.board-card-held` (`heldStripFor`, `lib/live-bar.ts`): `needs you · parked
+2d ago · <machine>` or `needs you · has questions · 2d ago`, titled with the run's own reason, the machine named only when it is a configured one that is not
+this. One band a card: a live strip wins, then the stale claim, then this, then `queued`. It sorts level with an item a live run is blocked on (`sortRank`,
+`lib/board-sort.ts`) while `liveRank` still says nobody is on it, so it is not In progress and starts no clock, and it never ages into the Archive. The modal
+prints the hold in full, with the machine, worktree and branch the claim recorded, and draws `Clear hold` (`HoldClear.tsx`), whose confirm says what clearing
+means for this kind of stop. Clearing deletes nothing. Why:
+[invariants.md](invariants.md#an-item-a-run-stopped-for-a-person-is-held-until-the-user-clears-it).
+
+**A fifth card reading, `queued` (task-52, [spec](../superpowers/specs/2026-09-23-orchestrator-queued-label-design.md) §4.2).** An issue carrying the
 `orchestrator:queued` label maps to `BacklogItem.queued`, and `queuedReading` (`lib/tracker.ts`) turns it into `'live'` while the project has a local run that
 is `paused`, or `running` and not crashed, or a live remote run for the same repo, and `'stale'` when the label is there and no live run holds the project — a
 crash, a run that died on another machine without its Stop, a label added by hand. The card draws a neutral band across its top edge, `.board-card-queued`
@@ -621,7 +631,10 @@ follows:
   `BacklogItem.planReview`, which both sources carry: a tracker issue's `plan-review` label, a files item's `plan-review:` frontmatter line. The tick's groom
   adds the mark in the write that wrote the plan, and a person removes it to approve — the label through `backlog.mjs plan-review <id> off`, the files line by
   deleting it.
-- **`filed from outside the repo — groom it to vet the plan`** (#341; `unvettedBlock`, between the two above) because approving the plan does not vet it, so an
+- **`a run stopped this item for a person — clear the hold first`** (`holdBlock`, after `in-review` and the execute-held rung and before the next one) reads
+  `BacklogItem.hold` on a groomed tracker item. An ungroomed one keeps its groom button, because grooming is how a question gets its answer.
+- **`filed from outside the repo — groom it to vet the plan`** (#341; `unvettedBlock`, between the hold and plan-review) because approving the plan does not vet
+  it, so an
   item carrying both must say the reason the approval would not clear. `BacklogItem.unvetted` is carried only by a tracker bug or task: `mapIssue` sets it when
   the author is neither `OWNER` nor a `MEMBER`/`COLLABORATOR` with write access (#595) and the body does not hash to the pin a trusted groom's `body` write left
   in its claim. While it speaks `Review plan` is NOT drawn — reviewing is not the way out, grooming is
@@ -642,7 +655,8 @@ Board's filter all call. Since #387 a click flips the Board's `Awaiting review` 
 pill), which composes with project, status and search and counts in the Filters badge. It is deliberately NOT persisted: the pile is transient, and a remembered
 toggle would reload into a board narrowed to plans someone has since approved. `leavesBoard` still applies on top, so a plan-review bug aged into Archive is
 missing from the filtered board and the chip can read one more than it shows. It is approved from Archive (#848): `ArchiveView` hands its `ItemModal`
-`onApproved` and `onLifted` as `BoardView` does, so `PlanApprove` and `ReviewLift` draw there too, and only the claim control stays the Board's alone. Runs ›
+`onApproved`, `onLifted` and `onCleared` as `BoardView` does, so `PlanApprove`, `ReviewLift` and `HoldClear` draw there too, and only the claim control stays
+the Board's alone. Runs ›
 Ticks prints the same caps per project row.
 
 **The toolbar's Orchestrate control is drawn for a tracker project too, since task-47 (phase 4a).** Task-46 kept it off with a fifth condition,
@@ -744,8 +758,9 @@ column already renders nothing when `GET /api/items/uncommitted` answers `known:
 
 ## Invariants
 
-The rules this surface is held to — one implementation per derivation, board-versus-archive being derived and never stored, the six per-item dispatch blocks
-(the unvetted rung, `filed from outside the repo — groom it to vet the plan`, the newest, one above `this plan awaits review`) and which one lets a
+The rules this surface is held to — one implementation per derivation, board-versus-archive being derived and never stored, the eight per-item dispatch blocks
+(the two newest are the hold, `a run stopped this item for a person — clear the hold first`, and right under it, above the unvetted rung, the claims the server
+cannot tell yet, `the comments on this issue have not been read yet — try again in a moment`) and which one lets a
 click through, the dialog escape stack and its ten dialogs, a crashed run rendering as crashed, "queue wait is not work",
 [Settings being two pages whose card IS the scope](invariants.md#settings-is-two-pages-the-card-is-the-scope),
 [the Jira section's tree and its configured-only

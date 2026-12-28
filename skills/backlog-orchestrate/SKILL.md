@@ -168,6 +168,13 @@ not spent on an item execute would refuse in its first minute:
   `backlog.mjs stop <id> --abandon` in a files project, the two commands in `references/tracker.md` §3 in a tracker project, Stop & release on the board for
   the board's own session. You cannot tell a leftover from a live session, so never clear one yourself.
 
+  **An item on hold is gated too, and it waits for a person**: `a run stopped this item for a person — clear the hold first` (tracker projects only). A person
+  clears it, with `Clear hold` in the item on the board or `backlog.mjs unhold <n>`; name both in the summary. One left on `needs-answers` is also freed by a
+  groom that rewrites its plan; a `parked` one is freed by no groom.
+
+  **`the comments on this issue have not been read yet — try again in a moment` is a wait as well**, never a groom job: the server cannot tell yet whether the
+  item is held or taken. Say so in the summary; the next run picks it up.
+
 - **`needs-answers`** — the gate passed, but the item still carries an open question (a `TBD`, a question line in the plan, a `## Done when` naming a command
   this project cannot resolve). Still a candidate; see pre-flight.
 
@@ -441,7 +448,7 @@ and then record it. The Write tool rather than a shell line for §4's reason: a 
 a question is prose.
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" attention <id> --kind needs-answers --detail "asked, no channel — skipped" --questions-json "<dir>/questions/<id>.json"
+node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" attention <id> --kind needs-answers --detail "<the decision that is open, your words>" --questions-json "<dir>/questions/<id>.json"
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" stage <id> needs-answers
 ```
 
@@ -449,8 +456,12 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" st
 flag and validate it, then ignore its content. Both lines: the `attention` entry is what the run drawer surfaces to the user, the `stage` is what stops this
 item being treated as still in flight. Then continue with the next item; a `needs-answers` item is not a failed run.
 
+`--detail` is the reason a person reads, on the board and on the issue, while the item waits for them — so it names what has to be decided, never that nobody
+answered.
+
 Tracker: every `attention` call also comments on the issue, so `--detail` is published text — your own words, never a quote (`references/tracker.md` §3,
-_`attention` becomes a comment_).
+_`attention` becomes a comment_). `stage <id> needs-answers` and `stage <id> parked` also claim an issue this run has not claimed yet, or whose
+claim it handed over, so either can print `"stage":"skipped"` like `preflight` does (_A stop claims too_, same section).
 
 **Not answered, `questionMode: decide`** → decide everything a follow-up commit can undo, park only for the five stop reasons in `references/questions.md`,
 and record what you decided. When a question goes unanswered under `decide`, read
@@ -1261,7 +1272,9 @@ is no PR, and `finish` itself deletes the empty run branch or keeps it with one 
 keeps `orchestrator:queued` by itself — best-effort, nothing to run (`references/tracker.md` §10). Then summarise for the user from `status --json`: what merged or branched,
 what parked and why, what was skipped as `ungroomed` or `needs-answers` and therefore wants a groom pass before the next run — a plan-stale item among them,
 with its marker line — and, apart from those, what was skipped because a session was already working it: give the reason with its `since` time, and say it is
-ready again once that session stops, or once a person clears a leftover (the gate reasons above name the command). A clean item — no fix loops, no retries,
+ready again once that session stops, or once a person clears a leftover (the gate reasons above name the command). Tracker: list every item on hold, the ones
+this run just stopped included, as waiting for a person: a `parked` one to be cleared, never as a groom job, and a `needs-answers` one to be cleared or
+groomed again with its question answered. A clean item — no fix loops, no retries,
 green first try — should have produced no ping at all along the way; the summary is where it finally gets mentioned.
 
 **Any item that finished `branched` owes the user a merge list.** Name those branches in queue order — each was verified against the base its predecessor
@@ -1366,5 +1379,6 @@ Two rules stay here, because a reader who stops at this line still has to know t
 `backlog/<id>` and lands only when that branch is merged. **Merge those branches before the next run**: until you do, those items stay open and the next run
 queues them again (it recognises the shape and passes them through untouched, §3 — but that is a re-report, not progress). Items left as `ungroomed` or
 `needs-answers` are a `/backlog-groom` pass away from being ready for the next run, save one a session was already working, which is ready again once that
-session stops or a person clears its leftover stamp or claim; parked items are a human decision, and their branches are still there.
+session stops or a person clears its leftover stamp or claim; parked items are a human decision, and their branches are still there. In a tracker project a
+parked item, and a `needs-answers` one no groom has rewritten, stays out of every later run until a person clears its hold.
 Anything the work surfaced along the way — a new bug, a follow-on idea — is a `/backlog-capture`, not an edit to an item this run already merged.

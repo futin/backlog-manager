@@ -619,6 +619,39 @@ test('tracker: an unvetted groomed bug is never the execute pick, and a trusted 
   assert.equal(beside.id, '#13');
 });
 
+// An item a run stopped for a person stays out of every tick until that person clears the hold, whatever its plan says. The hold refuses an execute only: an
+// ungroomed item that carries one is still a groom candidate, because a new plan is one way to answer what the run stopped on.
+test('tracker: a held groomed bug is never the execute pick, and a held ungroomed one is still groomed', async (t) => {
+  const fx = project(t, { tracker: true });
+  const hold = { kind: 'needs-answers', at: '2026-12-20T09:05:00.000Z', commentId: 100, run: 'run-20261220-090000' };
+  const pick = (list) => withApi(trackerRoutes(fx, list), (port) => decide(fx, ['--dry-run'], { port }));
+
+  const beside = await pick([apiItem(fx, 12, { hold }), apiItem(fx, 13)]);
+  assert.equal(beside.verdict, 'execute');
+  assert.equal(beside.id, '#13');
+
+  const alone = await pick([apiItem(fx, 12, { hold })]);
+  assert.equal(alone.verdict, 'idle');
+  assert.equal(alone.reason, 'nothing to do: no ready bug or task; no ungroomed bug or refactor');
+
+  // A server that has not read the comments since it started cannot say which items are held, so none of them is a pick either.
+  const unread = await pick([apiItem(fx, 12, { commentsUnread: true })]);
+  assert.equal(unread.verdict, 'idle');
+  assert.equal(unread.reason, 'nothing to do: no ready bug or task; no ungroomed bug or refactor');
+
+  const raw = await pick([apiItem(fx, 12, { hold, groomed: false })]);
+  assert.equal(raw.verdict, 'groom');
+  assert.equal(raw.id, '#12');
+
+  // Nor which items somebody is working on right now, so a groom waits as well, for that one item and for no other.
+  const blind = apiItem(fx, 12, { groomed: false, commentsUnread: true });
+  const unreadRaw = await pick([blind]);
+  assert.equal(unreadRaw.verdict, 'idle');
+  assert.equal(unreadRaw.reason, 'nothing to do: no ready bug or task; no ungroomed bug or refactor');
+  const nextRaw = await pick([blind, apiItem(fx, 13, { groomed: false })]);
+  assert.deepEqual([nextRaw.verdict, nextRaw.id], ['groom', '#13']);
+});
+
 test('tracker: a groom/<n> branch or .worktrees/groom-<n> tree skips the issue for groom', async (t) => {
   const fx = project(t, { tracker: true });
   const items = [apiItem(fx, 12, { groomed: false }), apiItem(fx, 13, { section: 'refactors', groomed: null })];
@@ -2154,7 +2187,9 @@ test('max points: an item something else already holds is not counted as held ba
   git(fx.root, 'branch', 'execute/bug-2');
   assert.equal((await decide(fx, ['--dry-run', '--max-points', '3'])).reason, `nothing to do: no ready bug or task; ${NO_GROOM}`);
   const tr = project(t, { tracker: true });
-  const rows = [apiItem(tr, 1, { points: 8, inReview: true }), apiItem(tr, 2, { points: 8, unvetted: true })];
+  const hold = { kind: 'parked', at: '2026-12-20T09:05:00.000Z', commentId: 100, run: 'run-20261220-090000' };
+  const rows = [apiItem(tr, 1, { points: 8, inReview: true }), apiItem(tr, 2, { points: 8, unvetted: true }), apiItem(tr, 3, { points: 8, hold })];
+  rows.push(apiItem(tr, 4, { points: 8, commentsUnread: true }));
   assert.equal((await decideTracker(tr, rows, ['--dry-run', '--max-points', '3'])).reason, `nothing to do: no ready bug or task; ${NO_GROOM}`);
 });
 

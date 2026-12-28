@@ -363,6 +363,7 @@ export default function ArchiveView({ source }: { source: SourceSection }) {
           // `onReleased` is left out on purpose: an open item with an abandoned claim never leaves the Board (`leavesBoard`) and is released there.
           onApproved={refetch}
           onLifted={refetch}
+          onCleared={refetch}
         />
       )}
       {dispatching !== null && (

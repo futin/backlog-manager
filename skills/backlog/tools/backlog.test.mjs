@@ -3641,6 +3641,22 @@ test('backlog-execute reads the tracker refusal the same two ways backlog-groom 
   }
 })
 
+test('backlog-execute refuses a held item, names both ways to clear it, and lets a --fix-rounds trigger through', () => {
+  // The mark is the only thing that says a run stopped here for a person: the plan reads groomed and the issue is unclaimed.
+  const section = executeSection('## The refusal gate')
+  const RULES = [
+    ['"hold":', 'the field in `show --json` the refusal reads'],
+    ['a run stopped this item for a person — clear the hold first', 'the shared sentence'],
+    ['`Clear hold`', "the board's way out"],
+    ['`backlog.mjs unhold <id>`', "the terminal's way out"],
+    ['`--fix-rounds`', 'the one trigger that may work on a held item'],
+    ['"commentsUnread":true', 'an item whose comments are unread may be on hold, so it is refused too'],
+  ]
+  for (const [needle, rule] of RULES) {
+    assert.ok(section.includes(needle), `backlog-execute/SKILL.md lost the rule: ${rule} (${needle})`)
+  }
+})
+
 // --- execute's `pr` finish mode: which tree it commits in, and what it removes --
 //
 // `pr` mode is the first time `backlog-execute` runs `git add -A` and pushes, and both are safe only because of the tree they run in: one that holds this
@@ -7783,6 +7799,89 @@ test('API mode: points and points-refs with the stack down are exit 5', async ()
   for (const args of [['points', '31', '5'], ['points-refs'], ['points-refs', '--unscored']]) {
     assert.equal((await runNode(dir, apiEnv(1), ...args)).status, 5, args.join(' '))
   }
+})
+
+/* `unhold <id>` — a person's Clear, from a terminal. The comment id it sends is the row's own, so what is cleared is the stop the index showed; the server
+   checks on a fresh read that it is still the stop there is. */
+const HOLD = { kind: 'parked', at: '2026-12-20T09:00:00.000Z', commentId: 4711, run: 'run-1' }
+const unholdRoutes = (dir, over = { hold: HOLD }, answer = (body) => ({ status: 201, body: { id: body.id } })) => ({
+  '/api/items': () => ({
+    status: 200,
+    body: {
+      projects: [],
+      items: [
+        // The same number in another project, held by another stop: a lookup by id alone would send this row's comment id.
+        apiItem({ projectPath: '/elsewhere', hold: { ...HOLD, commentId: 1 } }),
+        apiItem({ projectPath: dir, ...over }),
+      ],
+      errors: [],
+    },
+  }),
+  '/api/items/unhold': answer,
+})
+const unholdPosts = (requests) => requests.filter((r) => r.method === 'POST')
+
+test('API mode: unhold posts the row’s comment id and this session, for every spelling of the id', async () => {
+  const { dir } = trackerFixture()
+  for (const id of ['31', '#31', 'gh:futin/x#31']) {
+    const { out, requests } = await withApi(unholdRoutes(dir), async (port) =>
+      runNode(dir, apiEnv(port, { CLAUDE_CODE_SESSION_ID: 's-7' }), 'unhold', id),
+    )
+    assert.equal(out.status, 0, out.stderr)
+    assert.equal(out.stdout, 'hold cleared: #31\n')
+    assert.deepEqual(
+      unholdPosts(requests).map((r) => [r.path, r.body]),
+      [['/api/items/unhold', { project: dir, id: '#31', commentId: 4711, session: 's-7' }]],
+      id,
+    )
+  }
+})
+
+test('API mode: unhold on an item with no hold, or on none at all, says so and posts nothing', async () => {
+  const { dir } = trackerFixture()
+  const free = await withApi(unholdRoutes(dir, {}), async (port) => runNode(dir, apiEnv(port), 'unhold', '31'))
+  assert.equal(free.out.status, 1)
+  assert.equal(free.out.stderr, '#31 is not on hold\n')
+  assert.deepEqual(unholdPosts(free.requests), [])
+
+  // While the server cannot tell the claims yet, "not on hold" would be a guess, and somebody would take it for an answer.
+  const unread = await withApi(unholdRoutes(dir, { commentsUnread: true }), async (port) => runNode(dir, apiEnv(port), 'unhold', '31'))
+  assert.equal(unread.out.status, 1)
+  assert.equal(unread.out.stderr, 'the comments on this issue have not been read yet — try again in a moment\n')
+  assert.deepEqual(unholdPosts(unread.requests), [])
+
+  const gone = await withApi(unholdRoutes(dir), async (port) => runNode(dir, apiEnv(port), 'unhold', '32'))
+  assert.equal(gone.out.status, 1)
+  assert.equal(gone.out.stderr, `no item #32 in ${dir}\n`)
+  assert.deepEqual(unholdPosts(gone.requests), [])
+})
+
+test('API mode: unhold prints the server refusal and exits 1, and with the stack down exits 5', async () => {
+  const { dir } = trackerFixture()
+  const error = '#31 was stopped again since — reload and read the new reason'
+  const refused = await withApi(unholdRoutes(dir, undefined, () => ({ status: 409, body: { error } })), async (port) => runNode(dir, apiEnv(port), 'unhold', '31'))
+  assert.equal(refused.out.status, 1)
+  assert.equal(refused.out.stderr, `${error}\n`)
+  assert.equal(refused.out.stdout, '')
+
+  assert.equal((await runNode(dir, apiEnv(1), 'unhold', '31')).status, 5)
+})
+
+test('unhold is refused in a files project, prints usage without exactly one id, and is in the help', async () => {
+  const { dir } = backlogFixture()
+  run(dir, 'init')
+  const files = run(dir, 'unhold', 'task-1')
+  assert.equal(files.status, 1)
+  assert.match(files.stderr, /^unhold is for tracker projects/)
+
+  const tracker = trackerFixture()
+  for (const args of [[], ['31', '32']]) {
+    const { out, requests } = await withApi({}, async (port) => runNode(tracker.dir, apiEnv(port), 'unhold', ...args))
+    assert.equal(out.status, 1)
+    assert.match(out.stderr, /usage: backlog\.mjs unhold <id>/)
+    assert.deepEqual(requests, [])
+  }
+  assert.match(run(dir, 'help').stderr + run(dir, 'help').stdout, /^ {2}unhold {6}\S/m)
 })
 
 const finishedItem = (n, points, executeTokens, created = '2026-01-01') => ({ id: `#${n}`, title: `t${n}`, points, executeTokens, created })

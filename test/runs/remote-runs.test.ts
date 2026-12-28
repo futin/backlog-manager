@@ -2,8 +2,10 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { runUsageTotals } from '../../client/src/lib/run-stats';
-import { ATTENTION_LINE, deriveRemoteRuns, parseAttention, readClaimState } from '../../server/src/orchestrator/remote-runs.util';
+import { deriveRemoteRuns } from '../../server/src/orchestrator/remote-runs.util';
+import { ATTENTION_LINE, parseAttention } from '../../server/src/tracker/attention';
 import { renderClaim } from '../../server/src/tracker/claim';
+import { readClaimState } from '../../server/src/tracker/claim-state';
 import type { WriterLookup } from '../../server/src/tracker/trust.util';
 import type { GithubComment } from '../../server/src/tracker/github.client';
 import { CLAIM_MARKER } from '../../shared/types';
@@ -122,6 +124,15 @@ describe('deriveRemoteRuns', () => {
     const T = ago(2);
     const runs = derive([claimComment(3, { heartbeat: ago(1.99), state: { stage: 'needs-answers' }, finished: { at: T, status: 'paused' } })]);
     expect(runs[0].status).toBe('paused');
+  });
+
+  it('R-3: a stop published on another claim just before the stamp leaves the run finished', () => {
+    // What `finish` does to a run with an open question: beat the `needs-answers` claim, release it, then stamp the claim touched last.
+    const stopped = { released: { at: ago(2.05), reason: 'finished', by: 'd' }, state: { stage: 'needs-answers' } };
+    const last = { heartbeat: ago(9), released: { at: ago(9), reason: 'merged', by: 'd' }, finished: { at: ago(2), status: 'done' } } as const;
+    expect(derive([claimComment(3, { heartbeat: ago(2.1), ...stopped }), claimComment(5, last)])[0].status).toBe('done');
+    // The reading that makes the order matter: the same stop a moment after the stamp is a run somebody resumed.
+    expect(derive([claimComment(3, { heartbeat: ago(1.9), ...stopped }), claimComment(5, last)])[0].status).toBe('running');
   });
 
   it('R-4: a paused stamp followed by a later heartbeat reads as running again', () => {

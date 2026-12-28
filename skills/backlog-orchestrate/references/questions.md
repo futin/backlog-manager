@@ -80,22 +80,23 @@ run has everything.
 
 **A question parked under `decide` is self-contained, in plain words.** Write `<dir>/questions/<id>.json` with the **Write tool**, as `SKILL.md` §3's `park`
 path does, but each stopping entry is not the item's raw question: it is a rewrite a person can answer cold, from a phone — the scenario in one sentence, what
-the user sees under each option, the recommendation first, and which of the five reasons stopped the run. Then park with the `--detail` that names the reason,
-one of these five fixed strings and nothing else:
+the user sees under each option, the recommendation first, and which of the five reasons stopped the run. Then park with a `--detail` that names the
+reason in the fixed words below and then the decision that is open, in yours — it is what the board shows as why the item is on hold:
 
-- reason 1 — `--detail "stop reason 1 — irreversible or outside the repo"`
-- reason 2 — `--detail "stop reason 2 — contradicts the item, a recorded decision or the rules"`
-- reason 3 — `--detail "stop reason 3 — wrong premise"`
-- reason 4 — `--detail "stop reason 4 — a product fork no document settles"`
-- reason 5 — `--detail "stop reason 5 — a step only the owner can take"`
+- reason 1 — `--detail "stop reason 1 — irreversible or outside the repo: <the decision that is open, your words>"`
+- reason 2 — `--detail "stop reason 2 — contradicts the item, a recorded decision or the rules: <the decision that is open, your words>"`
+- reason 3 — `--detail "stop reason 3 — wrong premise: <the decision that is open, your words>"`
+- reason 4 — `--detail "stop reason 4 — a product fork no document settles: <the decision that is open, your words>"`
+- reason 5 — `--detail "stop reason 5 — a step only the owner can take: <the decision that is open, your words>"`
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" attention <id> --kind needs-answers --detail "stop reason 4 — a product fork no document settles" --questions-json "<dir>/questions/<id>.json"
+node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" attention <id> --kind needs-answers --detail "stop reason 4 — a product fork no document settles: <the decision that is open, your words>" --questions-json "<dir>/questions/<id>.json"
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" stage <id> needs-answers
 ```
 
-The strings are fixed so that nothing the run composed reaches published text: on a tracker project every `attention` call comments on the issue, so
-`--detail` is published (`references/tracker.md` §3), and the rewritten questions travel in the questions file, never on the command line. When more than one
-question stops the item, the detail names the lowest-numbered reason among them; the questions file names each one's own.
+On a tracker project every `attention` call comments on the issue, so `--detail` is published (`references/tracker.md` §3): one short sentence in your own
+words, never a quote from the item, its questions or a session. The rewritten questions, with their options, travel in the questions file and never on the command
+line. When more than one question stops the item, the detail names the lowest-numbered reason among them and that question's decision; the questions file names
+each one's own.
 
 (The rule against restating an unanswered question in prose applies to every outcome, `park` included, and so stays in `SKILL.md` §3.)

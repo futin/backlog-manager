@@ -10,7 +10,7 @@ import { IDENTITY_RETRY_MS, SECONDARY_BACKOFF_MS, TrackerPollerService, keepsBod
 import { POINTS_LABELS, TRACKER_LABELS } from '../../server/src/tracker/labels';
 import { claimsFor, renderClaim } from '../../server/src/tracker/claim';
 import { CLAIM_MARKER, TICK_OUTCOME_MARKER } from '../../shared/types';
-import { ATTENTION_LINE, ATTENTION_PREFIX } from '../../server/src/orchestrator/remote-runs.util';
+import { ATTENTION_LINE, ATTENTION_PREFIX } from '../../server/src/tracker/attention';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { makeProject } from '../helpers/store';
 import type { RegistryService } from '../../server/src/registry/registry.service';

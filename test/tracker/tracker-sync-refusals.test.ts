@@ -147,7 +147,8 @@ describe('the item write routes', () => {
     ['queue', () => ({ project: trackerPath, id: '#31', queued: true })],
     ['review', () => ({ project: trackerPath, id: '#31', inReview: true })],
     ['plan-review', () => ({ project: trackerPath, id: '#31', planReview: true })],
-    ['points', () => ({ project: trackerPath, id: '#31', points: 5 })]
+    ['points', () => ({ project: trackerPath, id: '#31', points: 5 })],
+    ['unhold', () => ({ project: trackerPath, id: '#31', commentId: 100 })]
   ];
 
   it.each(ROUTES)('%s answers 409 with the sentence and makes no request to GitHub', async (route, body) => {

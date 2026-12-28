@@ -896,6 +896,17 @@ button.rail-count { cursor: pointer }
   font-size: 11px; font-weight: 500;
 }
 .board-card-queued[data-state="stale"] { background: var(--hairline2); color: var(--ink2) }
+/* The held band (DESIGN.md §8.3): a run stopped this item for a person. The queued band's box and `.ui-pill-warn`'s pair, both declared again here rather
+   than shared, because a band is not a pill and the two are pinned equal by test/board/queued-strip-style.test.ts. The tint and not `--fill-live`: solid
+   amber under the hatch means somebody is on the item now, and this is the item nobody may take. */
+.board-card-held {
+  display: flex; align-items: center; gap: 8px;
+  height: 24px; padding: 0 var(--card-pad-x);
+  background: color-mix(in srgb, var(--amber-solid) 14%, var(--strip)); color: var(--amber-ink);
+  font-size: 11px; font-weight: 500;
+}
+/* One line however long the machine's name is; the title and the item modal carry the rest. */
+.board-card-held > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 
 /* ---------------------------------------------- Settings section
    The page is a band over two hand-balanced columns of cards (DESIGN.md §8.6).
@@ -1329,6 +1340,8 @@ button.rail-count { cursor: pointer }
 .item-facts-dispatch { display: flex }
 /* #225's claim control, under the dispatch one: the chip, or the inline confirm that replaces it, with a refusal on the line below. */
 .item-facts-claim { display: flex; flex-direction: column; align-items: flex-start; gap: 6px }
+/* Why a run stopped this item, in the run's own words: its line breaks kept, and a path or a command longer than the column broken rather than widening it. */
+.hold-reason { white-space: pre-wrap; overflow-wrap: anywhere }
 .item-claim-note { margin: 0; font-size: 12px; color: var(--ink3) }
 .item-plan-prompt { font-size: 12px; color: var(--ink2); user-select: all; overflow-wrap: anywhere }
 
@@ -2737,6 +2750,10 @@ button.rail-count { cursor: pointer }
    of which a styled span would have to reimplement for a control that
    appears once per row in a dialog people tab through. */
 .orchestrate-select { flex: none; align-self: center; accent-color: var(--accent); cursor: pointer; margin: 0 }
+.orchestrate-select:disabled { cursor: not-allowed }
+/* Why the row above it cannot be ticked, under the title: a sentence, so it gets a line of its own rather than a pill that would push the score out of its
+   column. */
+.orchestrate-held-note { display: block; font-size: 12px; color: var(--ink2) }
 
 /* The `max points` picker and the count it changes, on one line above the list's own controls: the limit at the left, what it leaves at the right. It wraps
    on a phone, where the two do not fit side by side. */

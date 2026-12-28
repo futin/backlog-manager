@@ -11,7 +11,7 @@ import { ItemModal } from '../../client/src/components/board/ItemModal';
 import { buildProjectHues } from '../../client/src/lib/project-hue';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import { daysAgoDate, daysAgoStamp } from '../helpers/dates';
-import type { AgentsStatus, BacklogItem, ItemsIndex, OrchestratorRun, OrchestratorRunsPayload, ProjectSummary, RunStage } from '../../shared/types';
+import type { AgentsStatus, BacklogItem, ItemHold, ItemsIndex, OrchestratorRun, OrchestratorRunsPayload, ProjectSummary, RunStage } from '../../shared/types';
 import { OrchestratorRunsProvider } from '../../client/src/hooks/OrchestratorRunsContext';
 
 /* Plain JSON, so TS widens its string fields to `string` rather than the
@@ -324,6 +324,38 @@ describe('DispatchButton', () => {
     unmount();
     render(<DispatchButton item={fakeItem({ source: 'github', inReview: true, unvetted: true })} status={READY} onDispatch={() => {}} />);
     expect(screen.getByRole('button', { name: 'execute' })).toHaveAttribute('title', expect.stringContaining('a PR is open for this item'));
+  });
+
+  /* The hold rung: a run stopped the item for a person, and only a clear lets the next one start. An ungroomed held item keeps its groom — that is one way
+     to answer the questions the run stopped on. */
+  describe('an item on hold', () => {
+    const hold: ItemHold = { kind: 'parked', at: daysAgoStamp(1), commentId: 100, run: 'run-20261220-090000' };
+    const SENTENCE = 'a run stopped this item for a person — clear the hold first';
+
+    it('is disabled with the sentence, and a click dispatches nothing', async () => {
+      const onDispatch = jest.fn();
+      render(<DispatchButton item={fakeItem({ source: 'github', hold })} status={READY} onDispatch={onDispatch} />);
+      const btn = screen.getByRole('button', { name: 'execute' });
+      expect(btn).toHaveAttribute('aria-disabled', 'true');
+      expect(document.getElementById(String(btn.getAttribute('aria-describedby')))).toHaveTextContent(SENTENCE);
+      await userEvent.click(btn);
+      expect(onDispatch).not.toHaveBeenCalled();
+    });
+
+    it('offers no Review plan: approving the plan would not clear the hold', () => {
+      render(<DispatchButton item={fakeItem({ source: 'github', hold, planReview: true })} status={READY} onDispatch={() => {}} onReview={() => {}} />);
+      expect(screen.queryByTestId('review-plan')).toBeNull();
+      expect(screen.getByRole('button', { name: 'execute' })).toHaveAttribute('title', expect.stringContaining(SENTENCE));
+    });
+
+    it('still offers groom on an ungroomed bug', async () => {
+      const onDispatch = jest.fn();
+      render(<DispatchButton item={fakeItem({ source: 'github', section: 'bugs', groomed: false, hold })} status={READY} onDispatch={onDispatch} />);
+      const btn = screen.getByRole('button', { name: 'groom' });
+      expect(btn).not.toHaveAttribute('aria-disabled', 'true');
+      await userEvent.click(btn);
+      expect(onDispatch).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("prefers the plan-review reason over a run's when an item carries both", () => {

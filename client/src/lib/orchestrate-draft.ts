@@ -1,4 +1,4 @@
-import { deriveAction, type AgentAction } from '../../../shared/agent';
+import { deriveAction, holdBlock, type AgentAction } from '../../../shared/agent';
 import type {
   BacklogItem,
   MergeMode,
@@ -87,6 +87,25 @@ export function splitInProgress(rows: QueueRow[], now: number): ProgressSplit {
   return { free: rows.filter((row) => !held(row)), inProgress: rows.filter(held) };
 }
 
+export interface HoldSplit {
+  /** The rows a run can take. */
+  queue: QueueRow[];
+  /** The rows a run stopped for a person, and refuses until somebody clears the hold. */
+  held: QueueRow[];
+}
+
+/**
+ * The rows nobody is working on, split by whether an earlier run stopped the item for a person.
+ *
+ * The rule is the card's own (`holdBlock`), as `splitInProgress`'s is. Unlike a row in progress, a held one stays on screen, because it waits for the reader
+ * and leaving it out would say nothing about why. It is only not part of `queue`, so no count, total or limit has to know about it. An ungroomed held item
+ * is an ordinary row: the run reports it as ungroomed and does nothing else with it.
+ */
+export function splitHeld(rows: QueueRow[]): HoldSplit {
+  const held = (row: QueueRow): boolean => holdBlock(row.item) !== null;
+  return { queue: rows.filter((row) => !held(row)), held: rows.filter(held) };
+}
+
 /** One item's points in words: the row's accessible name and the summary's total. `undefined` is an item nobody scored, which is never 0. */
 export function pointsText(points: number | undefined): string {
   return points === undefined ? 'not scored' : points === 1 ? '1 point' : `${points} points`;
@@ -149,6 +168,9 @@ export function hiddenText(inProgress: number, above: number, unscored: number, 
 /** The refusal when the queue is empty only because sessions hold everything in it. One constant because the Items step draws it as its empty state. */
 export const ALL_IN_PROGRESS = 'every open bug and task here is already being worked on.';
 
+/** The refusal when every item a run could take is on hold. The Items step draws it under the held rows, which each say the same of themselves. */
+export const ALL_ON_HOLD = 'every item in this queue is on hold. Clear a hold first.';
+
 /**
  * Why this selection cannot start, or `null` when it can.
  *
@@ -159,8 +181,18 @@ export const ALL_IN_PROGRESS = 'every open bug and task here is already being wo
  * empty list, and leaving the list out instead would drain everything, above the limit included.
  *
  * A queue that is empty because every item is in progress is a refusal either way, and speaks before the limit does: raising the limit would show nothing.
+ * So is one where the only items left are on hold, and it speaks first of all: a hold is the one of these the reader can lift. "Left" counts the ungroomed
+ * rows, which stay in the queue held or not: a queue of those alone may be started, with or without a held item beside it, and the run then reports each one.
  */
-export function selectionRefusal(queueLength: number, visibleLength: number, tickedLength: number, max: Points | null, inProgress: number): string | null {
+export function selectionRefusal(
+  queueLength: number,
+  visibleLength: number,
+  tickedLength: number,
+  max: Points | null,
+  inProgress: number,
+  held: number
+): string | null {
+  if (queueLength === 0 && held > 0) return ALL_ON_HOLD;
   if (queueLength === 0 && inProgress > 0) return ALL_IN_PROGRESS;
   if (max !== null) {
     if (visibleLength === 0) return `nothing in this queue is scored ${max} or below. Raise the limit, or pick any.`;
@@ -203,14 +235,14 @@ export interface Selection {
  * deliberately and step 2 states it on screen rather than leaving it to be
  * discovered afterwards. The reset control is what gives it back.
  *
- * `inProgressIds` are the rows left out because a session holds them. They are never selected, but an unticked one still narrows: once it leaves the queue
- * every row that remains may be ticked, and without this the request would drop its `ids`, become the whole queue, and run the unticked item if it were
- * released before its turn.
+ * `leftOutIds` are the rows no run can take now: in progress, or on hold. They are never selected, but an unticked one still narrows: once it leaves the
+ * queue every row that remains may be ticked, and without this the request would drop its `ids`, become the whole queue, and run the unticked item if it
+ * were released, or its hold cleared, before its turn.
  */
-export function resolveSelection(queueIds: string[], selected: Set<string> | null, inProgressIds: string[]): Selection {
+export function resolveSelection(queueIds: string[], selected: Set<string> | null, leftOutIds: string[]): Selection {
   const isSelected = (id: string): boolean => selected === null || selected.has(id);
   const selectedIds = queueIds.filter(isSelected);
-  const narrowed = selectedIds.length < queueIds.length || !inProgressIds.every(isSelected);
+  const narrowed = selectedIds.length < queueIds.length || !leftOutIds.every(isSelected);
   return { selectedIds, narrowed, isSelected };
 }
 

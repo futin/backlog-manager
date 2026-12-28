@@ -79,7 +79,8 @@ caches in this server render their age: tracker issues, Jira boards, PRs (60 s T
 
 - **`items/`** resolves which source owns each project's items (its committed `backlog/source.json`, read per request; absent means the files on disk) and serves
   item bodies through a registry-built allowlist, so a file outside every registered `backlog/` cannot be read. Since task-46 it holds the app's ONLY writes to
-  anybody's items — twelve guarded POST routes (`abort` is served from `agents/` because it calls the dashboard), refused outright for a `files` project, because
+  anybody's items — thirteen guarded POST routes (`abort` is served from `agents/` because it calls the dashboard), refused outright for a `files` project,
+  because
   the credential never leaves the server. Every git spawn the server makes is async with a 10 s timeout (`git-run.util.ts`, #277), so a slow repository slows
   only the routes that read it.
 - **`orchestrator/`** is a read-only view of the run-state directory plus two pieces of in-memory bookkeeping that are lost on restart on purpose: what the

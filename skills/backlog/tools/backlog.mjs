@@ -2503,12 +2503,15 @@ tracker projects only (backlog/source.json names github):
   comment     append a comment to an item
   body        replace an item's body (groom's only write)
   review      mark an item as having an open PR (on), or clear it (off)
-  plan-review mark an item's plan as written unattended and awaiting a person (on), or approve it (off)`
+  plan-review mark an item's plan as written unattended and awaiting a person (on), or approve it (off)
+  unhold      clear the hold a run left on an item it stopped for a person`
 
 const REVIEW_USAGE = `usage: backlog.mjs review <id> on|off`
 // `review`'s sibling for the other label a tracker item can carry about a human step: `in-review` says a PR waits on a reviewer, `plan-review` says a plan
 // written unattended waits on a person. There is deliberately no `--no-plan-review` flag anywhere — approval is this verb's `off`, said once, in one place.
 const PLAN_REVIEW_USAGE = `usage: backlog.mjs plan-review <id> on|off`
+
+const UNHOLD_USAGE = `usage: backlog.mjs unhold <id>`
 
 const POINTS_USAGE = `usage: backlog.mjs points <id> <1|2|3|5|8|13|none>`
 const POINTS_REFS_USAGE = `usage: backlog.mjs points-refs [--unscored]`
@@ -4162,6 +4165,45 @@ async function runCommand(argv) {
       const planReview = state === 'on'
       await apiPost('plan-review', { project, id: wanted, planReview })
       console.log(`gh:${r.mode.repo}${wanted} ${planReview ? 'awaiting plan review' : 'plan approved'}`)
+      return 0
+    } catch (e) {
+      if (!(e instanceof BacklogError)) throw e
+      console.error(e.message)
+      return e.code
+    }
+  }
+
+  // `unhold <id>` — a person's Clear: an orchestrator run stopped the item for them, and runs, ticks and executes leave it alone until this. The hold is read off
+  // the index and its comment id sent back, so what is cleared is the stop that was showing; the server checks on a fresh read that it still is. Tracker-only,
+  // because the hold lives on a claim comment, and a files project has none.
+  if (cmd === 'unhold') {
+    const [, id] = argv
+    if (!id || argv.length !== 2) {
+      console.error(UNHOLD_USAGE)
+      return 1
+    }
+
+    const r = requireStore()
+    if (!r.ok) return r.code
+    if (r.mode.kind !== 'api') {
+      console.error('unhold is for tracker projects: a files project keeps no claim, so a run leaves no hold there')
+      return 1
+    }
+
+    try {
+      const project = registryRoot(r.resolved.root)
+      const wanted = trackerId(id, r.mode.repo)
+      const index = await apiGet('/api/items')
+      const item = (index.items ?? []).find((it) => it.projectPath === project && it.id === wanted)
+      if (item === undefined) throw new BacklogError(`no item ${wanted} in ${project}`, 1)
+      // "Not on hold" would be a guess while the server cannot tell the issue's claims yet. The sentence is `COMMENTS_UNREAD_REASON` in `shared/agent.ts`,
+      // copied because this file cannot import it and pinned to it by a jest twin test.
+      if (item.hold === undefined && item.commentsUnread === true) {
+        throw new BacklogError('the comments on this issue have not been read yet — try again in a moment', 1)
+      }
+      if (item.hold === undefined) throw new BacklogError(`${wanted} is not on hold`, 1)
+      await apiPost('unhold', { project, id: wanted, commentId: item.hold.commentId, session: sessionIdentity() })
+      console.log(`hold cleared: ${wanted}`)
       return 0
     } catch (e) {
       if (!(e instanceof BacklogError)) throw e
