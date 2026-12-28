@@ -24,8 +24,9 @@
  * `reload` is someone asking right now and always runs, and clears the park. `hidden` is injected so this module stays pure of the DOM.
  *
  * Why `focus()` is not `reload()` (#1026) — `coalesced-poll.ts`'s rule, for its reason: one return to a tab fires `visibilitychange` and window `focus`, so
- * after a parked tick `wake()` and a `reload()` both asked, and the first answer was thrown away. `focus()` joins the read `wake()` started while that is
- * still the newest one, and is `reload()` in every other state.
+ * after a parked tick `wake()` and a `reload()` both asked, and the first answer was thrown away. ONE `focus()` joins the read `wake()` started, while that
+ * is still the newest one, and it is `reload()` in every other state. The focus that joins spends the join and the next `wake()` forgets it, so a later
+ * return asks afresh instead of waiting out a read that hung on a link since restored.
  *
  * `start`/`stop` bound the poll's life — mount and unmount, or `useJiraMentions`' `enabled` edge. While stopped `reload` is a no-op, the timer is cleared,
  * and `stop` retires every read in flight: a late answer neither writes nor re-arms. `supersede(delay)` is for an answer that arrived some other way — a
@@ -47,10 +48,11 @@ export interface NewestReadPoll {
   start: () => void;
   /** Unmounted (or disabled): clears the timer and the park, and retires every read in flight. */
   stop: () => void;
-  /** The page is visible again: if a timer fired while it was hidden, ask now. Anything else is a no-op, so calling it on every `visibilitychange` is free. */
+  /** The page is visible again: if a timer fired while it was hidden, ask now. Anything else asks nothing, so calling it on every `visibilitychange` is
+   *  free. Call it on every one: it also ends the last return's join. */
   wake: () => void;
-  /** The window got focus: `reload()`, except that while the read `wake()` started is the newest and still out it starts nothing and returns that read's
-   *  promise — the same return to the tab asked for both (see the header). */
+  /** The window got focus: `reload()`, except that the first focus after a `wake()` that started a read, while that read is the newest and still out, starts
+   *  nothing and returns that read's promise — the same return to the tab asked for both (see the header). */
   focus: () => Promise<void>;
   /** An answer that did not come from a read (a write's response) has replaced the data: retire every read in flight and arm `delayMs` (`null`: none). */
   supersede: (delayMs: number | null) => void;
@@ -78,7 +80,7 @@ export function createNewestReadPoll<T>(task: (signal: AbortSignal) => Promise<T
   let latest = 0;
   // Every `reload` caller still waiting for an outcome. All of them go at once: only the newest read ever writes, so whatever writes answers every caller.
   let waiting: (() => void)[] = [];
-  // The promise of the read `wake` started, while that read is the newest and still out, for `focus` to join.
+  // The promise of the read the latest `wake` started, while that read is the newest and still out, for one `focus` to take. The next `wake` drops it.
   let woken: Promise<void> | null = null;
 
   const settled = (): void => {
@@ -162,11 +164,16 @@ export function createNewestReadPoll<T>(task: (signal: AbortSignal) => Promise<T
       settled();
     },
     wake() {
+      woken = null;
       if (!parked) return;
       parked = false;
       woken = reload();
     },
-    focus: () => woken ?? reload(),
+    focus() {
+      const joined = woken;
+      woken = null;
+      return joined ?? reload();
+    },
     supersede(delayMs) {
       latest += 1;
       parked = false;

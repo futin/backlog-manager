@@ -297,6 +297,23 @@ describe('createNewestReadPoll', () => {
         expect(h.task.calls).toBe(4);
       });
 
+      // A later return is not the return that read was asked for: the read may hang on a link that has come back since.
+      it.each([
+        ['a second focus()', (h: Harness) => void h.poll.focus(), () => {}],
+        ['a return after one that fired no focus', () => {}, (h: Harness) => h.poll.wake()]
+      ])('%s with wake()’s read still out asks again, and that answer lands', async (_label, first, second) => {
+        const h = await parked();
+        h.poll.wake();
+        first(h);
+        second(h);
+        expect(h.task.calls).toBe(2);
+        void h.poll.focus();
+        expect(h.task.calls).toBe(3);
+        h.task.resolve(2, 'c');
+        await flush();
+        expect(h.answers).toEqual(['a', 'c']);
+      });
+
       it('focus() behind a timer’s read asks: that read went out before the return', async () => {
         const h = harness({ answerDelay: 1_000 });
         void h.poll.reload();

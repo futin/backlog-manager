@@ -368,6 +368,24 @@ describe('createCoalescedPoll', () => {
         expect(t.calls).toBe(3);
       });
 
+      // A later return is not the return that read was asked for: the read may hang on a link that has come back since.
+      it.each([
+        ['a second focus()', (poll: { focus: () => unknown }) => void poll.focus(), () => {}],
+        ['a return after one that fired no focus', () => {}, (poll: { wake: () => void }) => poll.wake()]
+      ])('%s with wake()’s read still out gets a follow-up', async (_label, first, second) => {
+        const { t, poll } = await parkedPoll();
+        poll.wake();
+        first(poll);
+        second(poll);
+        const asked = poll.focus();
+        expect(t.calls).toBe(2);
+        t.resolve(1, 'b');
+        await settle();
+        expect(t.calls).toBe(3);
+        t.resolve(2, 'c');
+        await expect(asked).resolves.toBe('c');
+      });
+
       it('focus() behind the follow-up of wake()’s read asks again: that read is not the return’s', async () => {
         const { t, poll } = await parkedPoll();
         poll.wake();

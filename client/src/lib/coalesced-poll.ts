@@ -28,9 +28,10 @@
  *
  * Why `focus()` is not `trigger()` (#1026). One return to a tab fires two events, `visibilitychange` and window `focus`. When a tick was parked, the first
  * starts the owed read through `wake()`, and a `trigger()` for the second would queue a whole follow-up behind it, though that read was already asked for
- * after the person came back. So `focus()` joins a read `wake()` started and is `trigger()` in every other state: a timer's read in the air went out before
- * the return and may answer the old state. An explicit trigger never joins — the Resume click's spawn happened after the wake. The opposite order needs no
- * rule, because the request a focus starts clears the park and leaves `wake()` nothing to do.
+ * after the person came back. So ONE `focus()` joins a read `wake()` started, and it is `trigger()` in every other state: a timer's read in the air went out
+ * before the return and may answer the old state. The join is spent by the focus that takes it and forgotten by the next `wake()`, because a later return is
+ * not the one that read was asked for: the read may be hung on a link that has come back since. An explicit trigger never joins — the Resume click's spawn
+ * happened after the wake. The opposite order needs no rule, because the request a focus starts clears the park and leaves `wake()` nothing to do.
  *
  * Why every flight has a deadline (#758). Because the chain re-arms only when a request settles, a request that NEVER settles — a dropped Tailnet link, a
  * half-open socket, a proxy holding the response — would stop the poll for good, and every trigger after it would queue behind the hung flight forever. So
@@ -59,12 +60,13 @@ export interface CoalescedPoll<T> {
   stop: () => void;
   /**
    * The page is visible again: if a timer tick was skipped while it was hidden (see the header), run it now. Anything else — nothing skipped, a request
-   * already started since, the poll disarmed or unmounted — is a no-op, so calling it on every `visibilitychange` costs nothing.
+   * already started since, the poll disarmed or unmounted — asks nothing, so calling it on every `visibilitychange` costs nothing. Call it on every one: it
+   * also ends the last return's join.
    */
   wake: () => void;
   /**
-   * The window got focus: `trigger()`, except that while the read `wake()` started is in flight it starts and queues nothing and returns that read's promise —
-   * the same return to the tab asked for both (see the header).
+   * The window got focus: `trigger()`, except that the first focus after a `wake()` that started a read, while that read is in flight, starts and queues
+   * nothing and returns that read's promise — the same return to the tab asked for both (see the header).
    */
   focus: () => Promise<T>;
 }
@@ -89,7 +91,8 @@ export function createCoalescedPoll<T>(task: (signal: AbortSignal) => Promise<T>
   // follow-up starting, so a trigger landing in that gap joins the follow-up instead of starting a third request.
   let flight: Promise<T> | null = null;
   let pending: Promise<T> | null = null;
-  // The flight's own promise while that flight is one `wake` started, for `focus` to join. Cleared when it settles or another one starts.
+  // The promise of the flight the latest `wake` started, for one `focus` to take. Cleared by that focus, by the next `wake`, and when the flight settles or
+  // another one starts.
   let woken: Promise<T> | null = null;
 
   const clearTimer = (): void => {
@@ -191,12 +194,17 @@ export function createCoalescedPoll<T>(task: (signal: AbortSignal) => Promise<T>
       parked = false;
     },
     wake() {
+      woken = null;
       if (!parked) return;
       parked = false;
       if (!active || !armed || !idle()) return;
       woken = begin();
       woken.catch(() => {});
     },
-    focus: () => woken ?? trigger()
+    focus() {
+      const joined = woken;
+      woken = null;
+      return joined ?? trigger();
+    }
   };
 }

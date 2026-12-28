@@ -6201,8 +6201,8 @@ answered stayed pending for every later ask to join. `sendGet` (`lib/http.ts`) i
   or an unmount, and says nothing about how long to wait. Without it, every row clicked past in the runs list held a connection until its answer came.
 - The outcome is raced against the abort. Most readers turn a body that does not parse into `null`, so an aborted body would read as `malformed response`.
 
-`sendJson` makes the same three (#1026), through the one function both call, and the guard also fails on a function in `http.ts` that returns a `Response`, the
-shape that lets a body be read outside the deadline.
+`sendJson` makes the same three (#1026), through the one function both call, and the guard also fails on an export of `http.ts` that hands back a `Response`,
+the shape that lets a body be read outside the deadline. It asks the type checker, not the text, so an alias or a default export cannot slip past it.
 
 **A dropped answer is not a cancelled request (#1026).** The Jira board's drag, the machine offers, the Lift review check and the board sheet's cached list each
 ignored an answer nobody wanted any more and left its request running. Six quick lifts on a slow Jira were enough to fill the browser's ~6 connections, and the
@@ -6224,8 +6224,10 @@ event.
 **One return to the tab is one read (#1026).** The browser fires `visibilitychange` and window `focus` for the same return. After a parked tick the first
 started the owed read and the second queued a full follow-up behind it — or, in `newest-read-poll.ts`, a second read that threw the first one's answer away —
 though the first had already been asked for after the person came back. During a live run that doubled `GET /api/orchestrator/runs`, the board's heaviest read.
-So both schedulers have a `focus()` beside `wake()`: it joins the read `wake()` started for as long as that read is out, and in every other state it is the
-ordinary trigger. A timer's read is not joined, because it went out before the return, and an explicit refresh never joins, because it is about something that
+So both schedulers have a `focus()` beside `wake()`: the first focus after a `wake()` joins the read that `wake()` started, and in every other state it is the
+ordinary trigger. The join is for that one return: the focus that takes it spends it, and the next `wake()` forgets it. Joining for as long as the read was out
+swallowed a later return too: a phone whose woken read hung on a link not yet up came back ten seconds later with the link restored and asked nothing until
+the 60 s deadline. A timer's read is not joined, because it went out before the return, and an explicit refresh never joins, because it is about something that
 happened after the wake.
 
 **A trigger mid-flight folds into one follow-up, not a drop and not a second request.** A mount, a window focus or an explicit refresh that lands while a

@@ -262,9 +262,9 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   A timer that fires while `document.visibilityState` is `hidden` starts
   nothing and re-arms nothing — the poller parks — and `useCoalescedFetch`'s `visibilitychange` listener calls `wake()`, which runs the owed tick at once on
   the way back to visible; a mount, focus or explicit trigger is never parked, and any request that starts clears the park. Window focus calls the poller's
-  `focus()`, not `trigger()` or `reload()`: it joins the read `wake()` started while that is in flight, since one return to a tab fires both events, and is
-  the plain trigger in every other state (#1026, both schedulers; `useRefreshing` gets it from `useCoalescedPoll`, `useCoalescedFetch` returns `trigger`
-  alone). `armed`
+  `focus()`, not `trigger()` or `reload()`: the first focus after a `wake()` joins the read it started, since one return to a tab fires both events. That
+  focus spends the join and the next `wake()` forgets it, so a later return asks again; in every other state it is the plain trigger (#1026, both
+  schedulers; `useRefreshing` gets it from `useCoalescedPoll`, `useCoalescedFetch` returns `trigger` alone). `armed`
   stays each hook's OWN condition for asking again — `useOrchestratorRuns`'s live/remote/starting/grace test, `useBoard`'s `hasSyncingTracker`, the
   watchdog's `live` (its sweeper's phase picks only the period, 5 s armed and 15 s otherwise, #270) — and `useAgents`'s "the last
   read failed" (#864: a retry every 15 s, `AGENTS_RETRY_MS`; none while the last read succeeded — mount, focus and the explicit `reload`, coalesced). A failed
@@ -298,7 +298,7 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   its `load` a signal it aborts on a key change and on unmount, and the caller passes it on — except a read shared between surfaces (`askParent`,
   `lib/jira-parent.ts`) and a POST (`LaunchSheet`'s plan). The other one-off reads that a newer
   one or a close retires — the board drag's transitions, `useOffers`, `ReviewLift`'s check, the board sheet's cached list — are aborted there too (#1026).
-  `test/guards/one-home.test.ts` fails on `fetch(` anywhere else, and on a function in `http.ts` that returns a `Response`. Why:
+  `test/guards/one-home.test.ts` fails on `fetch(` anywhere else, and on an export of `http.ts` that hands back a `Response`. Why:
   [invariants.md](docs/subsystems/invariants.md#a-client-poller-built-on-usecoalescedfetch-never-has-two-of-its-own-requests-in-flight)
 - **`linkBase` becomes an href**, so `clampSettings` routes it through `clampOrigin` — URL-parsed, `http(s)` only. The one settings key a hand-edited
   localStorage value could turn into script execution.

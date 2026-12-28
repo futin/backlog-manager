@@ -329,39 +329,103 @@ describe('one home per copied behaviour (#658)', () => {
   );
 
   /*
-    #1026: `sendJson` used to return the `Response`, and each of its 24 callers read the body after the deadline had been cleared. A function that hands back a
-    `Response` is that hole whatever it is called, so `http.ts` declares none. Every top-level function there also names its return type, because an
-    inferred `Promise<Response>` would not be text this rule can read.
+    #1026: `sendJson` used to return the `Response`, and each of its 24 callers read the body after the deadline had been cleared. An export that hands back a
+    `Response` is that hole however it is spelled, so the type checker is asked what each export gives its caller: a default export, an alias, an inferred
+    type and a `Response` inside an object all read the same to it, where matching the source text saw only the spellings somebody had thought of. `any` is
+    refused as well, because it can hide a `Response` — and it is what `Response` itself would turn into if the DOM types ever failed to load.
+    A reader a caller passes in may still return the `Response` it is given; that is the caller's file, which this rule does not read.
   */
-  function responseReturners(src: string): string[] {
-    const sf = ts.createSourceFile(FETCH_HOME, src, ts.ScriptTarget.Latest, true);
-    const functions = sf.statements.flatMap((st): [string, ts.SignatureDeclaration][] => {
-      if (ts.isFunctionDeclaration(st)) return [[st.name?.text ?? 'default', st]];
-      if (!ts.isVariableStatement(st)) return [];
-      return st.declarationList.declarations.flatMap((d): [string, ts.SignatureDeclaration][] =>
-        d.initializer !== undefined && (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer)) ? [[d.name.getText(), d.initializer]] : []
-      );
-    });
-    return functions.flatMap(([name, fn]) => {
-      if (fn.type === undefined) return [`${name} names no return type`];
-      return /\bResponse\b/.test(fn.type.getText()) ? [`${name} returns a Response, whose body is then read outside the deadline; take the reader instead`] : [];
-    });
+  const libFiles = new Map<string, ts.SourceFile | undefined>();
+
+  /** What `src`, standing in for `http.ts`, exports as values, and which of those hand back a `Response`. */
+  function responseExports(src: string): { exported: string[]; offenders: string[] } {
+    const options: ts.CompilerOptions = {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.CommonJS,
+      lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'],
+      types: [],
+      strict: true,
+      noEmit: true
+    };
+    const host = ts.createCompilerHost(options);
+    const read = host.getSourceFile.bind(host);
+    const home = join(ROOT, FETCH_HOME);
+    // The DOM and ES libraries are parsed once for every case.
+    host.getSourceFile = (file, target) => {
+      if (file === home) return ts.createSourceFile(file, src, target, true);
+      if (!libFiles.has(file)) libFiles.set(file, read(file, target));
+      return libFiles.get(file);
+    };
+    const program = ts.createProgram([home], options, host);
+    const sf = program.getSourceFile(home) as ts.SourceFile;
+    const checker = program.getTypeChecker();
+    const module = checker.getSymbolAtLocation(sf);
+    if (module === undefined) throw new Error(`${FETCH_HOME} is not a module`);
+
+    /** The word for what `type` gives away: a `Response`, an `any`, or nothing. Walks unions, type arguments, base types, and a type of ours' results and
+     *  properties. */
+    const leak = (type: ts.Type, seen: Set<ts.Type>): 'a Response' | 'any' | null => {
+      if (seen.has(type)) return null;
+      seen.add(type);
+      if (type.flags & ts.TypeFlags.Any) return 'any';
+      if (type.symbol?.name === 'Response') return 'a Response';
+      const inside: ts.Type[] = type.isUnionOrIntersection() ? [...type.types] : [];
+      if (type.flags & ts.TypeFlags.Object && (type as ts.ObjectType).objectFlags & ts.ObjectFlags.Reference) {
+        inside.push(...checker.getTypeArguments(type as ts.TypeReference));
+      }
+      if (type.isClassOrInterface()) inside.push(...checker.getBaseTypes(type));
+      // Only a type written in this file is opened up: a DOM or ES type's own members (`Error`, `Promise.then`) are not what an export hands back.
+      if (type.symbol?.declarations?.some((d) => d.getSourceFile() === sf)) {
+        inside.push(...[...type.getCallSignatures(), ...type.getConstructSignatures()].map((s) => s.getReturnType()));
+        inside.push(...type.getProperties().map((p) => checker.getTypeOfSymbolAtLocation(p, sf)));
+      }
+      for (const t of inside) {
+        const found = leak(t, seen);
+        if (found !== null) return found;
+      }
+      return null;
+    };
+
+    const exported: string[] = [];
+    const offenders: string[] = [];
+    for (const symbol of checker.getExportsOfModule(module)) {
+      const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+      // An exported interface or type alias gives a caller nothing at run time.
+      if (!(target.flags & ts.SymbolFlags.Value)) continue;
+      exported.push(symbol.name);
+      const found = leak(checker.getTypeOfSymbolAtLocation(target, sf), new Set());
+      if (found !== null) offenders.push(`${symbol.name} hands back ${found}, whose body is then read outside the deadline; take the reader instead`);
+    }
+    return { exported, offenders };
   }
 
   it('http.ts hands no caller a Response (#1026)', () => {
-    const src = readFileSync(join(ROOT, FETCH_HOME), 'utf8');
-    expect(src).toContain('export async function sendJson<');
-    expect(responseReturners(src)).toEqual([]);
+    const { exported, offenders } = responseExports(readFileSync(join(ROOT, FETCH_HOME), 'utf8'));
+    // No offenders is also what a scan that read nothing reports, so the senders have to be among what it read.
+    expect(exported).toEqual(expect.arrayContaining(['sendGet', 'sendJson', 'postJson']));
+    expect(offenders).toEqual([]);
   });
 
   it.each([
-    ['export async function raw(url: string): Promise<Response> {\n  return fetch(url);\n}', 'raw returns a Response'],
-    ['export const raw = (url: string): Promise<Response | null> => fetch(url);', 'raw returns a Response'],
-    ['async function raw(url: string): Promise<Response> {\n  return fetch(url);\n}\nexport { raw };', 'raw returns a Response'],
-    ['export const raw = (url: string) => fetch(url);', 'raw names no return type']
+    ['export async function raw(url: string): Promise<Response> {\n  return fetch(url);\n}', 'raw hands back a Response'],
+    ['export const raw = (url: string): Promise<Response | null> => fetch(url);', 'raw hands back a Response'],
+    ['async function raw(url: string): Promise<Response> {\n  return fetch(url);\n}\nexport { raw };', 'raw hands back a Response'],
+    ['export const raw = (url: string) => fetch(url);', 'raw hands back a Response'],
+    ['export default async (url: string): Promise<Response> => fetch(url);', 'default hands back a Response'],
+    ['type Reply = Response;\nexport async function raw(url: string): Promise<Reply> {\n  return fetch(url);\n}', 'raw hands back a Response'],
+    ['interface Reply extends Response {}\nexport const raw = (url: string): Promise<Reply> => fetch(url);', 'raw hands back a Response'],
+    ['export const raw = async (url: string) => ({ res: await fetch(url) });', 'raw hands back a Response'],
+    ['export const api = { raw: (url: string) => fetch(url) };', 'api hands back a Response'],
+    ['export class Api {\n  raw(url: string) {\n    return fetch(url);\n  }\n}', 'Api hands back a Response'],
+    ['export const raw = async (url: string): Promise<any> => fetch(url);', 'raw hands back any']
   ])('the Response rule names %j', (planted, message) => {
     const src = readFileSync(join(ROOT, FETCH_HOME), 'utf8');
-    expect(responseReturners(`${src}\n${planted}\n`)).toEqual([expect.stringContaining(message)]);
+    expect(responseExports(`${src}\n${planted}\n`).offenders).toEqual([expect.stringContaining(message)]);
+  });
+
+  it('the Response rule passes a reader that takes one, and a type that names one', () => {
+    const src = 'export type Reader<T> = (res: Response) => T;\nexport const ok = <T>(read: Reader<T>): Promise<T> => fetch("/api/x").then(read);\n';
+    expect(responseExports(src)).toEqual({ exported: ['ok'], offenders: [] });
   });
 
   it.each(['refetch()', 'fetchJiraDetail(key)', 'state.refetch()', 'prefetch(url)', '// await fetch(url)', '/* window.fetch(url) */'])(
