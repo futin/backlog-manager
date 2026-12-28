@@ -62,6 +62,7 @@ type Answer = { status: number; body: unknown } | 'hang';
 let held: Answer;
 let post: { status: number; body: unknown };
 let gets: string[];
+let heldSignals: (AbortSignal | null | undefined)[];
 let posts: { url: string; body: unknown }[];
 
 function respond(a: { status: number; body: unknown }): Promise<Response> {
@@ -70,6 +71,7 @@ function respond(a: { status: number; body: unknown }): Promise<Response> {
 
 beforeEach(() => {
   gets = [];
+  heldSignals = [];
   posts = [];
   held = { status: 200, body: { branch: false, tree: false } };
   post = { status: 201, body: { id: '#214', inReview: false } };
@@ -80,6 +82,7 @@ beforeEach(() => {
     }
     if (url.startsWith('/api/items/held')) {
       gets.push(url);
+      heldSignals.push(init?.signal);
       return held === 'hang' ? new Promise<Response>(() => {}) : respond(held);
     }
     return Promise.resolve({ ok: true, text: () => Promise.resolve('body') } as Response);
@@ -191,6 +194,42 @@ describe('ReviewLift, the confirm asks this machine first', () => {
     await userEvent.click(screen.getByTestId('review-lift-confirm-dismiss'));
     await openConfirm();
     await waitFor(() => expect(gets).toHaveLength(2));
+  });
+});
+
+// #1026: the read runs git on the server for up to 10 s, and a closed confirm has nobody left to read it to.
+describe('ReviewLift cancels a check nobody waits for', () => {
+  const aborted = (): (boolean | undefined)[] => heldSignals.map((s) => s?.aborted);
+
+  it.each([
+    ['the confirm is dismissed', () => userEvent.click(screen.getByTestId('review-lift-confirm-dismiss'))],
+    ['Lift review is accepted', () => userEvent.click(screen.getByTestId('review-lift-confirm-accept'))]
+  ])('when %s', async (_how, close) => {
+    held = 'hang';
+    render(<ReviewLift item={TRACKER} onLifted={() => {}} />);
+    await openConfirm();
+    expect(aborted()).toEqual([false]);
+    await close();
+    expect(aborted()).toEqual([true]);
+  });
+
+  it('when the modal closes', async () => {
+    held = 'hang';
+    const { unmount } = render(<ReviewLift item={TRACKER} onLifted={() => {}} />);
+    await openConfirm();
+    unmount();
+    expect(aborted()).toEqual([true]);
+  });
+
+  it('and a second opening asks again, reading its own answer', async () => {
+    held = 'hang';
+    render(<ReviewLift item={TRACKER} onLifted={() => {}} />);
+    await openConfirm();
+    await userEvent.click(screen.getByTestId('review-lift-confirm-dismiss'));
+    held = { status: 200, body: { branch: true, tree: false } };
+    await openConfirm();
+    await waitFor(() => expect(screen.getByTestId('review-lift-confirm').textContent).toContain(HELD));
+    expect(aborted()).toEqual([true, false]);
   });
 });
 

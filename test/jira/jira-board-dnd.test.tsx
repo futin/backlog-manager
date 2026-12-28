@@ -195,6 +195,7 @@ const posts = () => requested.filter((r) => r.url === '/api/jira/issue/transitio
 const detailReads = (key: string) => requested.filter((r) => r.url === `/api/jira/issue/${key}/transitions`);
 const boardReads = () => requested.filter((r) => r.url.startsWith('/api/jira/boards/'));
 
+let unmountBoard: () => void;
 let onOpenIssue: jest.Mock;
 let onOpenPage: jest.Mock;
 
@@ -213,7 +214,8 @@ async function renderBoard(under: ReactNode = null): Promise<(nudge: number) => 
       </JiraProvider>
     </>
   );
-  const { rerender } = render(page(0), { wrapper: NoGitlab });
+  const { rerender, unmount } = render(page(0), { wrapper: NoGitlab });
+  unmountBoard = unmount;
   await screen.findByText('Verify PROD data and possibly fix');
   return (nudge) => rerender(page(nudge));
 }
@@ -498,6 +500,51 @@ describe('the drop', () => {
     moveTo(500, 500);
     release();
     await waitFor(() => expect(document.querySelector('.jira-lane-dimmed')).toBeNull());
+  });
+});
+
+// #1026: a dropped answer is not a cancelled request. Each read left behind kept one of the browser's ~6 connections until Jira answered.
+describe('a transitions read nobody waits for is cancelled', () => {
+  const aborted = (key: string): (boolean | undefined)[] => detailReads(key).map((r) => r.init?.signal?.aborted);
+
+  beforeEach(() => {
+    detailAnswer = () => new Promise<Response>(() => {});
+  });
+
+  it('at the end of its drag, with no failure drawn', async () => {
+    await renderBoard();
+    lift('A-1');
+    expect(aborted('A-1')).toEqual([false]);
+    moveTo(500, 500);
+    release();
+    await waitFor(() => expect(document.querySelector('.jira-lane-dimmed')).toBeNull());
+    expect(aborted('A-1')).toEqual([true]);
+    expect(screen.queryByText('transitions unavailable')).toBeNull();
+  });
+
+  it('and lifting another card leaves only that card’s read out, its tiles still loading…', async () => {
+    await renderBoard();
+    const lane = laneOf('A-1');
+    lift('A-1');
+    moveTo(500, 500);
+    release();
+    await waitFor(() => expect(document.querySelector('.jira-lane-dimmed')).toBeNull());
+    lift('A-2');
+    await act(async () => {});
+    expect([aborted('A-1'), aborted('A-2')]).toEqual([[true], [false]]);
+    expect(within(lane).getAllByText('loading…')).toHaveLength(3);
+    moveTo(500, 500);
+    release();
+    await waitFor(() => expect(document.querySelector('.jira-lane-dimmed')).toBeNull());
+  });
+
+  it('when the board unmounts mid-lift', async () => {
+    await renderBoard();
+    lift('A-1');
+    unmountBoard();
+    await act(async () => {});
+    expect(aborted('A-1')).toEqual([true]);
+    expect(screen.queryByText('transitions unavailable')).toBeNull();
   });
 });
 

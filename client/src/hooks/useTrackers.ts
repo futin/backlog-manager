@@ -175,26 +175,28 @@ export function useTrackers(): TrackersState {
       const refuse = (error: string): void => {
         if (mounted.current) setRefused((prev) => ({ ...prev, [repo]: { error, interval: from } }));
       };
-      let res: Response;
+      // The refusal's sentence, or `null` for a write the server took. Read inside the write's deadline, so a refusal cut off halfway is no answer either.
+      let refusal: string | null;
       try {
-        res = await sendJson('/api/trackers/sync', { repo, interval } satisfies TrackerSyncRequest);
+        refusal = await sendJson('/api/trackers/sync', { repo, interval } satisfies TrackerSyncRequest, async (res) =>
+          res.ok ? null : errorOf(await res.json().catch(() => null), `refused (${res.status})`)
+        );
       } catch {
         refuse('the server did not answer — the change may or may not be saved');
         await reload();
         return;
       }
-      if (res.ok) {
-        if (mounted.current) {
-          setState((prev) => ({
-            ...prev,
-            data: prev.data && { ...prev.data, projects: prev.data.projects.map((p) => (p.repo === repo ? { ...p, interval } : p)) }
-          }));
-        }
-        await reload();
+      if (refusal !== null) {
+        refuse(refusal);
         return;
       }
-      const body: unknown = await res.json().catch(() => null);
-      refuse(errorOf(body, `refused (${res.status})`));
+      if (mounted.current) {
+        setState((prev) => ({
+          ...prev,
+          data: prev.data && { ...prev.data, projects: prev.data.projects.map((p) => (p.repo === repo ? { ...p, interval } : p)) }
+        }));
+      }
+      await reload();
     },
     [reload, state.data]
   );

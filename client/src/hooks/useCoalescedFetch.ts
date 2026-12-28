@@ -33,6 +33,17 @@ function pageHidden(): boolean {
  * looked at again. The listener lives in the same effect as `start`/`stop`, so it is subscribed exactly while the poller is active.
  */
 export function useCoalescedFetch<T>(task: (signal: AbortSignal) => Promise<T>, opts: { armed?: boolean; intervalMs?: number } = {}): () => Promise<T> {
+  return useCoalescedPoll(task, opts).trigger;
+}
+
+/**
+ * `useCoalescedFetch` for the one caller that needs the poller's `focus` as well as its `trigger`: `useRefreshing`, whose focus refetch joins the read the same
+ * return to the tab has already started (#1026). Everything else takes `useCoalescedFetch`, so no explicit refresh can reach for `focus` by mistake.
+ */
+export function useCoalescedPoll<T>(
+  task: (signal: AbortSignal) => Promise<T>,
+  opts: { armed?: boolean; intervalMs?: number } = {}
+): Pick<CoalescedPoll<T>, 'trigger' | 'focus'> {
   const { armed = false, intervalMs = 0 } = opts;
 
   const taskRef = useRef(task);
@@ -58,5 +69,5 @@ export function useCoalescedFetch<T>(task: (signal: AbortSignal) => Promise<T>, 
     poll.schedule(armed, intervalMs);
   }, [poll, armed, intervalMs]);
 
-  return poll.trigger;
+  return poll;
 }

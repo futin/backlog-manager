@@ -165,16 +165,12 @@ export async function fetchAgentsStatus(signal?: AbortSignal): Promise<AgentsSta
 /** POST, not GET: the argument is an absolute path on someone's disk, and a
  *  query string puts it in history and in logs. */
 export async function fetchAgentPlan(itemPath: string): Promise<AgentPlan> {
-  return unwrap<AgentPlan>(
-    await sendJson('/api/agents/plan', { itemPath } satisfies AgentPlanRequest)
-  );
+  return sendJson('/api/agents/plan', { itemPath } satisfies AgentPlanRequest, unwrap<AgentPlan>);
 }
 
 /** A headless launch's `{ sessionId }`, or `{ surface: 'desktop' }` — which carries no id, so a caller narrows on `surface` before reading one. */
 export async function dispatchAgent(req: AgentDispatchRequest): Promise<ItemDispatchResult> {
-  return unwrap<ItemDispatchResult>(
-    await sendJson('/api/agents/dispatch', req)
-  );
+  return sendJson('/api/agents/dispatch', req, unwrap<ItemDispatchResult>);
 }
 
 /**
@@ -328,9 +324,7 @@ export async function fetchArchivedRun(project: string, runId: string, signal?: 
  * a query string puts it in history and in logs.
  */
 export async function startOrchestrate(req: StartOrchestrateRequest): Promise<AgentDispatchResult> {
-  return unwrap<AgentDispatchResult>(
-    await sendJson('/api/agents/orchestrate', req)
-  );
+  return sendJson('/api/agents/orchestrate', req, unwrap<AgentDispatchResult>);
 }
 
 /**
@@ -348,18 +342,14 @@ export async function startOrchestrate(req: StartOrchestrateRequest): Promise<Ag
  * directions throws away something a person asked for.
  */
 export async function pauseOrchestrate(project: string): Promise<PauseResult> {
-  return unwrap<PauseResult>(
-    await sendJson('/api/agents/pause', { project } satisfies RunPauseRequest)
-  );
+  return sendJson('/api/agents/pause', { project } satisfies RunPauseRequest, unwrap<PauseResult>);
 }
 
 /** The withdrawal half of `pauseOrchestrate` above — `cancel: true` is the
  *  only form the server honours (a string `'true'` is read as a pause), so
  *  it is a literal here rather than anything derived from a caller. */
 export async function cancelPauseOrchestrate(project: string): Promise<PauseResult> {
-  return unwrap<PauseResult>(
-    await sendJson('/api/agents/pause', { project, cancel: true } satisfies RunPauseRequest)
-  );
+  return sendJson('/api/agents/pause', { project, cancel: true } satisfies RunPauseRequest, unwrap<PauseResult>);
 }
 
 /**
@@ -379,9 +369,7 @@ export async function cancelPauseOrchestrate(project: string): Promise<PauseResu
  * `cancel` could undo, and the route refuses one with a 409.
  */
 export async function stopOrchestrate(project: string): Promise<StopResult> {
-  return unwrap<StopResult>(
-    await sendJson('/api/agents/stop', { project } satisfies RunStopRequest)
-  );
+  return sendJson('/api/agents/stop', { project } satisfies RunStopRequest, unwrap<StopResult>);
 }
 
 /**
@@ -390,9 +378,7 @@ export async function stopOrchestrate(project: string): Promise<StopResult> {
  * the board's same-origin POST layer, and `unwrap` turns a refusal into an `ApiError` carrying the server's own sentence.
  */
 export async function abortClaim(project: string, id: string): Promise<ItemAbortResult> {
-  return unwrap<ItemAbortResult>(
-    await sendJson('/api/items/abort', { project, id } satisfies ItemAbortRequest)
-  );
+  return sendJson('/api/items/abort', { project, id } satisfies ItemAbortRequest, unwrap<ItemAbortResult>);
 }
 
 /**
@@ -406,9 +392,7 @@ export async function abortClaim(project: string, id: string): Promise<ItemAbort
  * only ever approves the text it is showing. With no hash there is no such text, and `PlanApprove` holds its chip.
  */
 export async function approvePlan(project: string, id: string, ifBodyHash: string): Promise<ItemPlanReviewResult> {
-  return unwrap<ItemPlanReviewResult>(
-    await sendJson('/api/items/plan-review', { project, id, planReview: false, ifBodyHash } satisfies ItemPlanReviewRequest)
-  );
+  return sendJson('/api/items/plan-review', { project, id, planReview: false, ifBodyHash } satisfies ItemPlanReviewRequest, unwrap<ItemPlanReviewResult>);
 }
 
 /**
@@ -427,9 +411,7 @@ export async function readHeld(project: string, id: string, signal?: AbortSignal
  * refusal — a sync-off repo, a missing token — into an `ApiError` carrying the server's own sentence. Only a person's click past the confirm reaches it.
  */
 export async function liftReview(project: string, id: string): Promise<ItemReviewResult> {
-  return unwrap<ItemReviewResult>(
-    await sendJson('/api/items/review', { project, id, inReview: false } satisfies ItemReviewRequest)
-  );
+  return sendJson('/api/items/review', { project, id, inReview: false } satisfies ItemReviewRequest, unwrap<ItemReviewResult>);
 }
 
 /**
@@ -438,8 +420,10 @@ export async function liftReview(project: string, id: string): Promise<ItemRevie
  * so a click never clears a reason nobody has read. No `session`, which only the command line has to give.
  */
 export async function clearHold(item: BacklogItem & { hold: ItemHold }): Promise<ItemUnholdResult> {
-  return unwrap<ItemUnholdResult>(
-    await sendJson('/api/items/unhold', { project: item.projectPath, id: item.id, commentId: item.hold.commentId } satisfies ItemUnholdRequest)
+  return sendJson(
+    '/api/items/unhold',
+    { project: item.projectPath, id: item.id, commentId: item.hold.commentId } satisfies ItemUnholdRequest,
+    unwrap<ItemUnholdResult>
   );
 }
 
@@ -452,9 +436,7 @@ export async function clearHold(item: BacklogItem & { hold: ItemHold }): Promise
  * nothing to widen the way `StartOrchestrateRequest` (shared/types.ts) does.
  */
 export async function resumeOrchestrate(project: string): Promise<AgentDispatchResult> {
-  return unwrap<AgentDispatchResult>(
-    await sendJson('/api/agents/resume', { project } satisfies RunResumeRequest)
-  );
+  return sendJson('/api/agents/resume', { project } satisfies RunResumeRequest, unwrap<AgentDispatchResult>);
 }
 
 /**
@@ -735,9 +717,7 @@ export async function fetchWatchdog(signal?: AbortSignal): Promise<WatchdogStatu
  * typed controls, which cannot produce a field this type doesn't have.
  */
 export async function updateWatchdogConfig(patch: Partial<WatchdogConfig>): Promise<WatchdogStatus> {
-  const data = await unwrap<WatchdogStatus>(
-    await sendJson('/api/agents/watchdog/config', patch)
-  );
+  const data = await sendJson('/api/agents/watchdog/config', patch, unwrap<WatchdogStatus>);
   if (!isWatchdogStatus(data)) {
     throw new Error('malformed /api/agents/watchdog/config response');
   }

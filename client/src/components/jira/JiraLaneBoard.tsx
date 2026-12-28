@@ -12,7 +12,17 @@ import {
   type DropAnimationKeyframeResolver
 } from '@dnd-kit/core';
 import { createPortal } from 'react-dom';
-import { useEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type PointerEvent as ReactPointerEvent, type SyntheticEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  type SyntheticEvent
+} from 'react';
 
 import type { LaneFoldState } from '../../hooks/useLaneFolds';
 import type { OffBoardRead } from '../../hooks/useOffBoardParent';
@@ -212,6 +222,9 @@ export function JiraLaneBoard({
   const [lifted, setLifted] = useState<Lifted | null>(null);
   const liftedRef = useRef<Lifted | null>(null);
   const seq = useRef(0);
+  // The transitions read of the lift in the air. Moving `seq` on drops its answer; aborting this drops the request too (#1026), which would otherwise hold one
+  // of the browser's ~6 connections until Jira answers — a few quick lifts on a slow Jira were enough to queue the drop's own POST behind them.
+  const reading = useRef<AbortController | null>(null);
   // The drop re-checks the card against the views of the render the release happens in, not the ones the drag began under (§4.5).
   const viewsRef = useRef(views);
   viewsRef.current = views;
@@ -231,13 +244,16 @@ export function JiraLaneBoard({
     useSensor(CardTouchSensor, { activationConstraint: { delay: TOUCH_HOLD_MS, tolerance: TOUCH_TOLERANCE_PX } }),
     useSensor(CardKeyboardSensor, { keyboardCodes: CARD_KEYBOARD_CODES, coordinateGetter: keys.coordinateGetter })
   );
-  // A transitions read that answers after unmount must not set state: moving the sequence on makes every pending answer a stale one.
-  useEffect(
-    () => () => {
-      seq.current += 1;
-    },
-    []
-  );
+  /** Retires the read of the last lift, answer and request both, and returns the sequence number the next one takes. */
+  const retireRead = useCallback((): number => {
+    seq.current += 1;
+    // After the sequence moved on, so the rejection this causes is a stale answer like any other and draws no failure line.
+    reading.current?.abort();
+    reading.current = null;
+    return seq.current;
+  }, []);
+  // A transitions read that answers after unmount must not set state.
+  useEffect(() => () => void retireRead(), [retireRead]);
 
   const commitLifted = (next: Lifted | null): void => {
     liftedRef.current = next;
@@ -249,21 +265,23 @@ export function JiraLaneBoard({
     keys.reset();
     escape.hold();
     onLift(data.issue.key);
-    const mine = ++seq.current;
+    const mine = retireRead();
+    const request = new AbortController();
+    reading.current = request;
     commitLifted({ ...data, seq: mine, read: { state: 'loading' } });
     const answer = (read: ZoneRead): void => {
       const live = liftedRef.current;
       if (seq.current !== mine || live === null || live.seq !== mine) return;
       commitLifted({ ...live, read });
     };
-    fetchJiraTransitions(data.issue.key).then(
+    fetchJiraTransitions(data.issue.key, request.signal).then(
       (read) => answer({ state: 'ready', zones: transitionZones(read.status, read.transitions) }),
       (err: unknown) => answer({ state: 'failed', reason: err instanceof Error ? err.message : String(err) })
     );
   };
   const endDrag = (): Lifted | null => {
     const was = liftedRef.current;
-    seq.current += 1;
+    retireRead();
     keys.reset();
     escape.release();
     commitLifted(null);

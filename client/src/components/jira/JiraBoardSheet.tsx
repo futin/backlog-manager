@@ -120,20 +120,22 @@ export function JiraBoardSheet({
   const boardId = board?.id ?? null;
   useEffect(() => {
     if (boardId === null) return;
+    const request = new AbortController();
     void (async () => {
       try {
-        const parsed = await fetchJiraBoardIssuesFor(boardId);
-        if (!mounted.current || parsed === null) return;
+        const parsed = await fetchJiraBoardIssuesFor(boardId, request.signal);
+        if (request.signal.aborted || parsed === null) return;
         setSummaries((prev) => {
           const next = new Map(prev);
           for (const i of parsed.issues) if (!next.has(i.key)) next.set(i.key, i.summary);
           return next;
         });
       } catch {
-        // Silent: the rows read their keys, as they did before this answered.
+        // Silent: the rows read their keys, as they did before this answered. A sheet closed first lands here too, through the abort.
       }
     })();
-  }, [boardId, mounted]);
+    return () => request.abort();
+  }, [boardId]);
 
   const addRoot = (picked: JiraIssue): void => {
     setRoots((rs) => (rs.includes(picked.key) ? rs : [...rs, picked.key]));

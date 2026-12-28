@@ -158,9 +158,7 @@ export async function fetchOffers(project: string, signal?: AbortSignal): Promis
  * the server's value.
  */
 async function post(path: string, body: unknown): Promise<DashboardsView> {
-  const data = await unwrap<DashboardsView>(
-    await sendJson(`/api/dashboards/${path}`, body)
-  );
+  const data = await sendJson(`/api/dashboards/${path}`, body, unwrap<DashboardsView>);
   if (!isDashboardsView(data)) throw new Error(`unexpected /api/dashboards/${path} response`);
   return data;
 }

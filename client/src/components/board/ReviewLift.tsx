@@ -23,32 +23,31 @@ import type { BacklogItem } from '../../../../shared/types';
  * The label never comes off by itself, because the work it guarded may still exist only on this machine. Opening the confirm asks
  * (`GET /api/items/held`) whether a local `execute/<n>` branch or `.worktrees/execute-<n>` is left, and words the sentence by the answer — but Lift is
  * enabled in every state, checking included: the read cannot see an uncommitted checkout or another machine, so it informs the person and never decides.
- * One read per opening, never per render. Accept posts `POST /api/items/review` with `inReview: false`, the tenth guarded write route; success draws a
- * `review lifted` note and asks the board to re-read (`onLifted`), and a refusal prints the server's sentence verbatim with the chip back.
+ * One read per opening, never per render, aborted when the confirm closes before it answers (#1026). Accept posts `POST /api/items/review` with
+ * `inReview: false`, the tenth guarded write route; success draws a `review lifted` note and asks the board to re-read (`onLifted`), and a refusal prints the
+ * server's sentence verbatim with the chip back.
  *
  * `onLifted`'s presence is what draws the control at all, as `PlanApprove`'s `onApproved` is, so a render site with nothing to re-read offers no write.
  */
 export function ReviewLift({ item, onLifted }: { item: BacklogItem; onLifted?: () => void }) {
   const [stage, setStage] = useState<'idle' | 'confirm' | 'done'>('idle');
-  // Bumped on each opening: the read is keyed to an opening, so a re-render (the board's poll hands the modal a new item object) never re-asks git.
-  const [opening, setOpening] = useState(0);
   const [held, setHeld] = useState<HeldReading>('pending');
   const { busy, error, run } = useAction();
 
+  // Keyed to the confirm being open, so a re-render (the board's poll hands the modal a new item object) never re-asks git, and closing it cancels the read.
+  const asking = stage === 'confirm';
   useEffect(() => {
-    if (opening === 0) return;
-    let current = true;
+    if (!asking) return;
+    const request = new AbortController();
     setHeld('pending');
-    readHeld(item.projectPath, item.id).then(
-      (answer) => current && setHeld(answer),
-      () => current && setHeld('failed')
+    readHeld(item.projectPath, item.id, request.signal).then(
+      (answer) => !request.signal.aborted && setHeld(answer),
+      () => !request.signal.aborted && setHeld('failed')
     );
-    return () => {
-      current = false;
-    };
+    return () => request.abort();
     // `item` deliberately absent: the opening is the trigger, and the project and id of one modal's item do not change under it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [opening]);
+  }, [asking]);
 
   // The note is checked FIRST, for `PlanApprove`'s reason: the board hands the modal the re-read item, which no longer carries the flag, and gating on the
   // flag first would drop the note the moment the lift it reports took effect.
@@ -61,10 +60,7 @@ export function ReviewLift({ item, onLifted }: { item: BacklogItem; onLifted?: (
   }
   if (!onLifted || item.status !== 'open' || item.source !== 'github' || item.inReviewNoPr !== true) return null;
 
-  const open = (): void => {
-    setStage('confirm');
-    setOpening((k) => k + 1);
-  };
+  const open = (): void => setStage('confirm');
   // The confirm closes at once, so a second click on Accept lands on nothing; `useAction`'s guard covers the rest.
   const accept = (): void => {
     setStage('idle');

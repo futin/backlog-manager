@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
+import * as ts from 'typescript';
+
 /**
  * #658: client behaviour that had been copied by hand into several files — and then fixed in some copies and missed in others (the 2026-11-29 audit, #656) —
  * now has one home each. This guard keeps it that way by reading source, because a behavioural test only sees the components it renders, and a sixth copy
@@ -325,6 +327,42 @@ describe('one home per copied behaviour (#658)', () => {
       expect(fetchCallers([{ name: 'client/src/planted.ts', src }])).toEqual([`client/src/planted.ts calls fetch; use sendGet or sendJson in ${FETCH_HOME}`]);
     }
   );
+
+  /*
+    #1026: `sendJson` used to return the `Response`, and each of its 24 callers read the body after the deadline had been cleared. A function that hands back a
+    `Response` is that hole whatever it is called, so `http.ts` declares none. Every top-level function there also names its return type, because an
+    inferred `Promise<Response>` would not be text this rule can read.
+  */
+  function responseReturners(src: string): string[] {
+    const sf = ts.createSourceFile(FETCH_HOME, src, ts.ScriptTarget.Latest, true);
+    const functions = sf.statements.flatMap((st): [string, ts.SignatureDeclaration][] => {
+      if (ts.isFunctionDeclaration(st)) return [[st.name?.text ?? 'default', st]];
+      if (!ts.isVariableStatement(st)) return [];
+      return st.declarationList.declarations.flatMap((d): [string, ts.SignatureDeclaration][] =>
+        d.initializer !== undefined && (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer)) ? [[d.name.getText(), d.initializer]] : []
+      );
+    });
+    return functions.flatMap(([name, fn]) => {
+      if (fn.type === undefined) return [`${name} names no return type`];
+      return /\bResponse\b/.test(fn.type.getText()) ? [`${name} returns a Response, whose body is then read outside the deadline; take the reader instead`] : [];
+    });
+  }
+
+  it('http.ts hands no caller a Response (#1026)', () => {
+    const src = readFileSync(join(ROOT, FETCH_HOME), 'utf8');
+    expect(src).toContain('export async function sendJson<');
+    expect(responseReturners(src)).toEqual([]);
+  });
+
+  it.each([
+    ['export async function raw(url: string): Promise<Response> {\n  return fetch(url);\n}', 'raw returns a Response'],
+    ['export const raw = (url: string): Promise<Response | null> => fetch(url);', 'raw returns a Response'],
+    ['async function raw(url: string): Promise<Response> {\n  return fetch(url);\n}\nexport { raw };', 'raw returns a Response'],
+    ['export const raw = (url: string) => fetch(url);', 'raw names no return type']
+  ])('the Response rule names %j', (planted, message) => {
+    const src = readFileSync(join(ROOT, FETCH_HOME), 'utf8');
+    expect(responseReturners(`${src}\n${planted}\n`)).toEqual([expect.stringContaining(message)]);
+  });
 
   it.each(['refetch()', 'fetchJiraDetail(key)', 'state.refetch()', 'prefetch(url)', '// await fetch(url)', '/* window.fetch(url) */'])(
     'the fetch rule passes %s',

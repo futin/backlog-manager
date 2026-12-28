@@ -24,8 +24,8 @@ export interface NewestReadPollHandlers<T> {
  *
  * What this owns: the instance, its life (`start` and one read on mount or on the `enabled` false → true edge, `stop` on unmount or true → false), the
  * `visibilitychange` → `wake` listener (subscribed exactly while the poll is active, the shape `useCoalescedFetch` uses), and the window-focus refetch
- * through `useWindowFocus`. `task` and both handlers are read through refs, so a caller may pass fresh closures each render; the returned `reload` and
- * `supersede` are stable.
+ * through `useWindowFocus`, which joins the read a `wake` for the same return to the tab started (`focus`, #1026). `task` and both handlers are read through
+ * refs, so a caller may pass fresh closures each render; the returned `reload` and `supersede` are stable.
  */
 export function useNewestReadPoll<T>(
   task: (signal: AbortSignal) => Promise<T>,
@@ -61,7 +61,7 @@ export function useNewestReadPoll<T>(
     };
   }, [poll, enabled]);
 
-  useWindowFocus(poll.reload);
+  useWindowFocus(poll.focus);
 
   return poll;
 }

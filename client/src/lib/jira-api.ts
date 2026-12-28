@@ -226,8 +226,9 @@ export interface JiraIssueWriteBodies {
  * types the controller reads too, so `transitionID` or a transition id on an assign fails typecheck instead of reaching the route's 400.
  */
 export async function postJiraWrite<P extends keyof JiraIssueWriteBodies>(path: P, body: JiraIssueWriteBodies[P]): Promise<void> {
-  const res = await sendJson(`/api/jira/issue/${path}`, body);
-  if (!res.ok) throw new Error(await failureOf(res));
+  return sendJson(`/api/jira/issue/${path}`, body, async (res) => {
+    if (!res.ok) throw new Error(await failureOf(res));
+  });
 }
 
 /**
@@ -365,9 +366,10 @@ export async function saveRepoDefaults(
   base: string | null,
   namePattern: string | null
 ): Promise<JiraRepoDefaultsWriteResult> {
-  const res = await sendJson('/api/jira/repo-defaults', { path, base, namePattern } satisfies JiraRepoDefaultsWrite);
-  if (!res.ok) throw new Error(await failureOf(res));
-  return (await res.json()) as JiraRepoDefaultsWriteResult;
+  return sendJson('/api/jira/repo-defaults', { path, base, namePattern } satisfies JiraRepoDefaultsWrite, async (res) => {
+    if (!res.ok) throw new Error(await failureOf(res));
+    return (await res.json()) as JiraRepoDefaultsWriteResult;
+  });
 }
 
 /**
@@ -387,13 +389,14 @@ export class AgentsRefusal extends Error {
 
 /** POSTs `body` as JSON to an agents route and resolves to its parsed 200; a refusal rejects with the server's sentence (`failureOf`) as an `AgentsRefusal`. */
 async function postAgents<T>(path: string, body: unknown): Promise<T> {
-  const res = await sendJson(path, body);
-  if (!res.ok) {
-    const refusal: unknown = await res.json().catch(() => null);
-    const half = typeof refusal === 'object' && refusal !== null && (refusal as { half?: unknown }).half === 'trigger' ? 'trigger' : undefined;
-    throw new AgentsRefusal(errorOf(refusal, `HTTP ${res.status}`), half);
-  }
-  return (await res.json()) as T;
+  return sendJson(path, body, async (res) => {
+    if (!res.ok) {
+      const refusal: unknown = await res.json().catch(() => null);
+      const half = typeof refusal === 'object' && refusal !== null && (refusal as { half?: unknown }).half === 'trigger' ? 'trigger' : undefined;
+      throw new AgentsRefusal(errorOf(refusal, `HTTP ${res.status}`), half);
+    }
+    return (await res.json()) as T;
+  });
 }
 
 /** `POST /api/agents/dispatch-jira` — the launch sheet's Start. Rejects with the server's sentence (a 409 for a key that already has a live session, say). */

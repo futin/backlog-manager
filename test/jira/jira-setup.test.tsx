@@ -678,6 +678,17 @@ describe('the board sheet — edit, save, delete', () => {
     expect(urls('/api/jira/search')).toEqual([]);
   });
 
+  // #1026: its answer was dropped after a close, but the request kept its connection.
+  it('closing the sheet before the cached list answers aborts that read', async () => {
+    boardIssuesAnswer = () => new Promise<Response>(() => {});
+    await renderSetup();
+    const dialog = await openEdit('Alpha board');
+    const read = (): Sent | undefined => sent.find((s) => s.url === `/api/jira/boards/${ALPHA.id}/issues`);
+    await waitFor(() => expect(read()?.init?.signal?.aborted).toBe(false));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(read()?.init?.signal?.aborted).toBe(true);
+  });
+
   it('a 200 with no issues array leaves the roots reading their keys, and says nothing', async () => {
     boardIssuesAnswer = () => answer({ issues: 'x' });
     await renderSetup();
