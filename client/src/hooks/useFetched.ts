@@ -28,8 +28,8 @@ function sameDeps(a: DependencyList, b: DependencyList): boolean {
  * - An answer for a superseded key, or one landing after unmount, sets nothing — the guard every site used to own, owned once here.
  * - `load` is handed an `AbortSignal` that fires at that same moment (#915), so the browser drops a read nobody waits for instead of holding a connection
  *   for it: a person clicking down the runs list used to leave one request open per row. The rejection an abort causes is a superseded answer like any
- *   other, so no caller sees an error. A caller hands the signal to its fetcher, except where the read is shared with another surface or is a POST:
- *   `sendJson` takes a signal IN PLACE of its deadline (`LaunchSheet`'s plan).
+ *   other, so no caller sees an error. A caller hands the signal to its fetcher, except where the read is shared with another surface or its fetcher takes
+ *   none (`LaunchSheet`'s plan, a POST).
  *
  * `load` is read at effect time through a ref, so a caller may pass a fresh closure every render; only `deps` decide when it runs — the same idiom as
  * `useCoalescedFetch`'s task ref.

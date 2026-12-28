@@ -26,6 +26,13 @@
  * someone asking right now and always runs, and any request that starts clears the park, its own settle re-arming the chain. `hidden` is injected rather
  * than read from `document` so this module stays pure of the DOM and its suite runs without one; the default is "never hidden".
  *
+ * Why `focus()` is not `trigger()` (#1026). One return to a tab fires two events, `visibilitychange` and window `focus`. When a tick was parked, the first
+ * starts the owed read through `wake()`, and a `trigger()` for the second would queue a whole follow-up behind it, though that read was already asked for
+ * after the person came back. So ONE `focus()` joins a read `wake()` started, and it is `trigger()` in every other state: a timer's read in the air went out
+ * before the return and may answer the old state. The join is spent by the focus that takes it and forgotten by the next `wake()`, because a later return is
+ * not the one that read was asked for: the read may be hung on a link that has come back since. An explicit trigger never joins — the Resume click's spawn
+ * happened after the wake. The opposite order needs no rule, because the request a focus starts clears the park and leaves `wake()` nothing to do.
+ *
  * Why every flight has a deadline (#758). Because the chain re-arms only when a request settles, a request that NEVER settles — a dropped Tailnet link, a
  * half-open socket, a proxy holding the response — would stop the poll for good, and every trigger after it would queue behind the hung flight forever. So
  * each flight gets `deadline(timeoutMs)` from `lib/http.ts` (default `POLL_FETCH_TIMEOUT_MS`): the task is handed its `signal`, and the flight is a race
@@ -53,9 +60,15 @@ export interface CoalescedPoll<T> {
   stop: () => void;
   /**
    * The page is visible again: if a timer tick was skipped while it was hidden (see the header), run it now. Anything else — nothing skipped, a request
-   * already started since, the poll disarmed or unmounted — is a no-op, so calling it on every `visibilitychange` costs nothing.
+   * already started since, the poll disarmed or unmounted — asks nothing, so calling it on every `visibilitychange` costs nothing. Call it on every one: it
+   * also ends the last return's join.
    */
   wake: () => void;
+  /**
+   * The window got focus: `trigger()`, except that the first focus after a `wake()` that started a read, while that read is in flight, starts and queues
+   * nothing and returns that read's promise — the same return to the tab asked for both (see the header).
+   */
+  focus: () => Promise<T>;
 }
 
 export interface CoalescedPollOptions {
@@ -78,6 +91,9 @@ export function createCoalescedPoll<T>(task: (signal: AbortSignal) => Promise<T>
   // follow-up starting, so a trigger landing in that gap joins the follow-up instead of starting a third request.
   let flight: Promise<T> | null = null;
   let pending: Promise<T> | null = null;
+  // The promise of the flight the latest `wake` started, for one `focus` to take. Cleared by that focus, by the next `wake`, and when the flight settles or
+  // another one starts.
+  let woken: Promise<T> | null = null;
 
   const clearTimer = (): void => {
     if (timer !== null) clearTimeout(timer);
@@ -106,6 +122,7 @@ export function createCoalescedPoll<T>(task: (signal: AbortSignal) => Promise<T>
   const begin = (): Promise<T> => {
     clearTimer();
     parked = false;
+    woken = null;
     // `timeoutMs` 0 is no deadline: the task still gets a signal, one that never aborts.
     const limit = timeoutMs > 0 ? deadline(timeoutMs) : null;
     const signal = limit?.signal ?? new AbortController().signal;
@@ -122,6 +139,7 @@ export function createCoalescedPoll<T>(task: (signal: AbortSignal) => Promise<T>
       over = true;
       limit?.clear();
       flight = null;
+      woken = null;
       if (pending === null) arm();
     };
     // Registered before anything else can chain on `p`, so it runs first when `p` settles: the flight is over before a follow-up (or a caller) sees it.
@@ -176,9 +194,17 @@ export function createCoalescedPoll<T>(task: (signal: AbortSignal) => Promise<T>
       parked = false;
     },
     wake() {
+      woken = null;
       if (!parked) return;
       parked = false;
-      if (active && armed && idle()) trigger().catch(() => {});
+      if (!active || !armed || !idle()) return;
+      woken = begin();
+      woken.catch(() => {});
+    },
+    focus() {
+      const joined = woken;
+      woken = null;
+      return joined ?? trigger();
     }
   };
 }

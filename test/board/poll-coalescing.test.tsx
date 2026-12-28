@@ -360,6 +360,23 @@ describe.each(POLLERS)('$name — a hidden tab parks the clock', (subject) => {
     expect(f.fn).toHaveBeenCalledTimes(3 * subject.perRequest);
   });
 
+  // #1026: one return to the tab fires both events, in an order the browser picks.
+  it.each([
+    ['visibilitychange, then focus', [() => setVisibility('visible'), () => focus()]],
+    ['focus, then visibilitychange', [() => focus(), () => setVisibility('visible')]]
+  ])('asks once for one return: %s', async (_order, events) => {
+    const f = controlledFetch(subject);
+    subject.mount();
+    await f.answer('live');
+    setVisibility('hidden');
+    await advance(period);
+
+    for (const fire of events) fire();
+    await flush();
+    await f.answer('live');
+    expect(f.fn).toHaveBeenCalledTimes(2 * subject.perRequest);
+  });
+
   it('a visibility flip with no tick skipped asks nothing extra', async () => {
     const f = controlledFetch(subject);
     subject.mount();

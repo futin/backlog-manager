@@ -325,6 +325,104 @@ describe('createCoalescedPoll', () => {
       expect(t.calls).toBe(2);
     });
 
+    // #1026: coming back to a tab fires `visibilitychange` and window `focus` for one return, and both used to ask.
+    describe('focus() and wake() are one return to the tab', () => {
+      async function parkedPoll(): ReturnType<typeof armedPoll> {
+        const h = await armedPoll();
+        h.page.hidden = true;
+        await jest.advanceTimersByTimeAsync(1_000);
+        h.page.hidden = false;
+        return h;
+      }
+
+      it('wake() then focus() is one read, and focus() resolves with its answer', async () => {
+        const { t, poll } = await parkedPoll();
+        poll.wake();
+        const joined = poll.focus();
+        expect(t.calls).toBe(2);
+        t.resolve(1, 'b');
+        await expect(joined).resolves.toBe('b');
+        await settle();
+        expect(t.calls).toBe(2);
+        await jest.advanceTimersByTimeAsync(1_000);
+        expect(t.calls).toBe(3);
+      });
+
+      it('focus() then wake() is one read', async () => {
+        const { t, poll } = await parkedPoll();
+        void poll.focus();
+        poll.wake();
+        expect(t.calls).toBe(2);
+        t.resolve(1, 'b');
+        await settle();
+        expect(t.calls).toBe(2);
+      });
+
+      it('an explicit trigger() behind wake()’s read still gets its follow-up', async () => {
+        const { t, poll } = await parkedPoll();
+        poll.wake();
+        void poll.trigger();
+        expect(t.calls).toBe(2);
+        t.resolve(1, 'b');
+        await settle();
+        expect(t.calls).toBe(3);
+      });
+
+      // A later return is not the return that read was asked for: the read may hang on a link that has come back since.
+      it.each([
+        ['a second focus()', (poll: { focus: () => unknown }) => void poll.focus(), () => {}],
+        ['a return after one that fired no focus', () => {}, (poll: { wake: () => void }) => poll.wake()]
+      ])('%s with wake()’s read still out gets a follow-up', async (_label, first, second) => {
+        const { t, poll } = await parkedPoll();
+        poll.wake();
+        first(poll);
+        second(poll);
+        const asked = poll.focus();
+        expect(t.calls).toBe(2);
+        t.resolve(1, 'b');
+        await settle();
+        expect(t.calls).toBe(3);
+        t.resolve(2, 'c');
+        await expect(asked).resolves.toBe('c');
+      });
+
+      it('focus() behind the follow-up of wake()’s read asks again: that read is not the return’s', async () => {
+        const { t, poll } = await parkedPoll();
+        poll.wake();
+        void poll.trigger();
+        t.resolve(1, 'b');
+        await settle();
+        expect(t.calls).toBe(3);
+        void poll.focus();
+        t.resolve(2, 'c');
+        await settle();
+        expect(t.calls).toBe(4);
+      });
+
+      it('focus() behind a timer’s read gets a follow-up: that read went out before the return', async () => {
+        const { t, poll } = await armedPoll();
+        await jest.advanceTimersByTimeAsync(1_000);
+        expect(t.calls).toBe(2);
+        void poll.focus();
+        expect(t.calls).toBe(2);
+        t.resolve(1, 'b');
+        await settle();
+        expect(t.calls).toBe(3);
+      });
+
+      it.each([
+        ['answered', (t: Task) => t.resolve(1, 'b')],
+        ['failed', (t: Task) => t.reject(1)]
+      ])('focus() after wake()’s read has %s starts a new one', async (_label, end) => {
+        const { t, poll } = await parkedPoll();
+        poll.wake();
+        end(t);
+        await settle();
+        void poll.focus();
+        expect(t.calls).toBe(3);
+      });
+    });
+
     it('disarming or stopping drops the owed tick', async () => {
       const { t, poll, page } = await armedPoll();
       page.hidden = true;

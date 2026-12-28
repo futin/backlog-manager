@@ -89,6 +89,18 @@ async function flush(): Promise<void> {
   });
 }
 
+/**
+ * A Reset's answer that the case lets go itself, right before a `flush()`, so what it draws lands inside `act()`. One that is ready at once races the click:
+ * under fake timers user-event waits only a few microtasks before it returns, and an answer that takes two or three more is drawn between the two (#1026).
+ */
+function heldAnswer(): { answer: Promise<Response>; release: (r: Response) => void } {
+  let release!: (r: Response) => void;
+  const answer = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  return { answer, release };
+}
+
 async function renderMonitor(get: Reply, post?: (body: { project: string }) => Promise<Response>): Promise<jest.Mock> {
   const fetchMock = stubFetch(get, post);
   render(<TickMonitor />);
@@ -282,9 +294,11 @@ describe('TickMonitor', () => {
 
   it('posts that row\'s root on Reset and redraws from the answer, so the row loses halted', async () => {
     const after = payload([project({ ...HALTED, streak: 0, halted: false, haltedSince: undefined }), QUIET]);
-    const fetchMock = await renderMonitor(payload([HALTED, QUIET]), () => ok(after));
+    const { answer, release } = heldAnswer();
+    const fetchMock = await renderMonitor(payload([HALTED, QUIET]), () => answer);
 
     await userEvent.setup({ advanceTimers: jest.advanceTimersByTime }).click(within(rowsOf()[0]).getByRole('button', { name: 'Reset' }));
+    release(await ok(after));
     await flush();
 
     const post = fetchMock.mock.calls.find(([u]) => String(u).endsWith('/api/ticks/reset')) as [string, RequestInit];
@@ -295,11 +309,8 @@ describe('TickMonitor', () => {
   });
 
   it('disables Reset while its POST is pending, and a second click sends nothing', async () => {
-    let release: (r: Response) => void = () => undefined;
-    const held = new Promise<Response>((resolve) => {
-      release = resolve;
-    });
-    const fetchMock = await renderMonitor(payload([HALTED]), () => held);
+    const { answer, release } = heldAnswer();
+    const fetchMock = await renderMonitor(payload([HALTED]), () => answer);
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     const button = within(rowsOf()[0]).getByRole('button', { name: 'Reset' });
 
@@ -317,14 +328,14 @@ describe('TickMonitor', () => {
 
   it('shows a failed Reset\'s error under that row only, and keeps the row halted and Reset usable', async () => {
     const other = project({ root: '/abs/eta', name: 'eta', streak: 4, halted: true, haltedSince: ago(5 * HOUR), recent: [entry({ at: ago(30 * MIN), outcome: 'failed' })] });
-    await renderMonitor(payload([HALTED, other]), () =>
-      Promise.resolve({ ok: false, status: 409, json: () => Promise.resolve({ error: 'tick.json unreadable — fix it by hand' }) } as unknown as Response)
-    );
+    const { answer, release } = heldAnswer();
+    await renderMonitor(payload([HALTED, other]), () => answer);
     const rows = rowsOf();
     const names = rows.map((r) => within(r).getByTestId('tick-row-name').textContent);
     const target = rows[names.indexOf('zeta')];
 
     await userEvent.setup({ advanceTimers: jest.advanceTimersByTime }).click(within(target).getByRole('button', { name: 'Reset' }));
+    release({ ok: false, status: 409, json: () => Promise.resolve({ error: 'tick.json unreadable — fix it by hand' }) } as unknown as Response);
     await flush();
 
     expect(within(target).getByRole('alert')).toHaveTextContent('tick.json unreadable — fix it by hand');

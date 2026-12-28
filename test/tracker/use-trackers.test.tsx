@@ -99,6 +99,27 @@ describe('useTrackers', () => {
     expect(error).toBe(false);
   });
 
+  // #1026: the shell half of the poll's `focus()` — window focus is wired to it, not to `reload`, which read twice and dropped the first answer.
+  it('reads once when a parked tab is returned to, though visibilitychange and focus both fire', async () => {
+    const show = (state: 'hidden' | 'visible'): void => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+      act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    };
+    try {
+      render(<Probe />);
+      await flush();
+      show('hidden');
+      await advance(2 * TRACKER_CYCLE_MS);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      show('visible');
+      act(() => void window.dispatchEvent(new Event('focus')));
+      await flush();
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      delete (document as { visibilityState?: unknown }).visibilityState;
+    }
+  });
+
   it('fetches once on mount', async () => {
     render(<Probe />);
     await flush();
@@ -480,9 +501,9 @@ describe('saveInterval refusals', () => {
     let landed: boolean;
     const reads = (): number => fetchMock.mock.calls.filter(([url]) => url === '/api/trackers').length;
 
-    async function abortTheWrite(): Promise<unknown> {
+    async function abortTheWrite(write: typeof hungUntilAborted = hungUntilAborted): Promise<unknown> {
       fetchMock.mockImplementation((url: string, init?: RequestInit) =>
-        url === '/api/trackers/sync' ? hungUntilAborted(url, init) : answer(rowAt(landed && reads() > 1 ? '5m' : 'off'))
+        url === '/api/trackers/sync' ? write(url, init) : answer(rowAt(landed && reads() > 1 ? '5m' : 'off'))
       );
       await refusalAfterSave();
       expect(reads()).toBe(1);
@@ -494,6 +515,14 @@ describe('saveInterval refusals', () => {
     it('says the change may or may not be saved, and refetches once', async () => {
       landed = false;
       expect(await abortTheWrite()).toEqual({ 'futin/x': 'the server did not answer — the change may or may not be saved' });
+      expect(reads()).toBe(2);
+    });
+
+    // #1026: a refusal's status arrived but its sentence never did, so nothing on screen may claim to know what the server said.
+    it('says the same when a refusal stalls in its body', async () => {
+      landed = false;
+      const stalled = () => Promise.resolve({ ok: false, status: 409, json: () => new Promise(() => {}) } as Response);
+      expect(await abortTheWrite(stalled)).toEqual({ 'futin/x': 'the server did not answer — the change may or may not be saved' });
       expect(reads()).toBe(2);
     });
 

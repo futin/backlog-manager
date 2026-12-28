@@ -10,9 +10,9 @@ import { useEffect } from 'react';
  * SCHEDULED, not about when one is asked for, so the subscription itself is the same for both and lives here once rather than as hand-rolled effects
  * that could drift — one forgetting its cleanup, say, and leaking a listener per remount.
  *
- * The callback is called with no arguments, never handed the `FocusEvent`: every caller passes a trigger or a `reload` whose own parameters (if a later
+ * The callback is called with no arguments, never handed the `FocusEvent`: every caller passes its poller's `focus`, whose own parameters (if a later
  * one grows some) must not silently receive an event object. A caller that wants a stable subscription passes a stable callback — both already do,
- * `useCoalescedFetch`'s stable trigger and `lib/newest-read-poll.ts`'s stable `reload`.
+ * the stable `focus` of `lib/coalesced-poll.ts` and of `lib/newest-read-poll.ts`.
  */
 export function useWindowFocus(callback: () => void): void {
   useEffect(() => {

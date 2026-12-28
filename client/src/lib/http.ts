@@ -1,6 +1,7 @@
 /**
  * The board's smallest fetch helpers, in one leaf module: how a refusal's `{ error }` sentence is read, how a GET and a JSON write go out, and the deadlines
- * a GET (#758, #915) and a write (#804) carry. No other client file calls `fetch` (`test/guards/one-home.test.ts`), so no request can go out without one.
+ * a GET (#758, #915) and a write (#804, #1026) carry to the end of their bodies. No other client file calls `fetch` (`test/guards/one-home.test.ts`), so no
+ * request can go out without one.
  *
  * Both used to live where they were first needed — `errorOf` and `postJson` were exported from `components/jira/JiraBoardSheet.tsx` and imported by three
  * sibling components, while `failureOf` (lib/jira-api.ts) and `unwrap` (lib/agents.ts) each read the same `{ error }` field by hand, three readers with two
@@ -22,22 +23,21 @@ export function errorOf(body: unknown, fallback: string): string {
 }
 
 /**
- * A GET, read to the end: the one place the board sends one (#915). Resolves to what `read` returns for the `Response`, and rejects with whatever `read`
- * throws — so each fetcher keeps its own reader (`unwrap`, `failureOf`, a status branch), its error sentences and its thrown types.
+ * One request, read to the end: what `sendGet` and `sendJson` share, and the only `fetch` in the client. Resolves to what `read` returns for the `Response`,
+ * and rejects with whatever `read` throws — so each caller keeps its own reader (`unwrap`, `failureOf`, a status branch), its error sentences and its thrown
+ * types — or with `no answer in <n> s` once `limitMs` has passed.
  *
- * Every read ends, with an answer or with an error `POLL_FETCH_TIMEOUT_MS` after it went out. 24 of the 41 GETs used to have no deadline, so on a dropped
- * link each left its surface loading until a reload, holding one of the browser's ~6 connections to the origin.
- *
- * - **The deadline covers the body too**, unlike `sendJson`'s: the clock stops when `read` settles. A link that drops halfway through an answer is the same
- *   hang. That is why this takes the reader instead of handing back a `Response`.
- * - **A caller's `signal` is added to the deadline and never replaces it**, also unlike `sendJson`. The signals callers bring mostly mean "nobody needs this
- *   any more" (`useFetched`), which says nothing about how long to wait; and a poll's own deadline is this same number, so the two never disagree.
+ * - **The deadline covers the body too**: the clock stops when `read` settles. A link that drops halfway through an answer is the same hang as one that drops
+ *   before it. That is why this takes the reader instead of handing back a `Response`, and why no function here returns one (`test/guards/one-home.test.ts`):
+ *   the writes used to, and a body that never finished kept its control locked until a reload (#1026).
+ * - **A caller's `signal` is added to the deadline and never replaces it.** The signals callers bring mostly mean "nobody needs this any more"
+ *   (`useFetched`), which says nothing about how long to wait; and a poll's own deadline is never longer than the one here, so the two never disagree.
  * - **The outcome is raced against the abort**, not only passed to `fetch`. Most readers turn a body that does not parse into `null`, and an aborted body is
  *   one: without the race a dropped link would read as `malformed response`.
  *
  * An abort frees the browser's connection. It does not tell the server to stop, whose own work on the request runs to its end.
  */
-export async function sendGet<T>(url: string, read: (res: Response) => T | Promise<T>, signal?: AbortSignal): Promise<T> {
+async function send<T>(url: string, init: RequestInit, limitMs: number, read: (res: Response) => T | Promise<T>, signal?: AbortSignal): Promise<T> {
   if (signal?.aborted) throw signal.reason;
   const controller = new AbortController();
   let giveUp!: (reason: unknown) => void;
@@ -48,11 +48,11 @@ export async function sendGet<T>(url: string, read: (res: Response) => T | Promi
       controller.abort(reason);
     };
   });
-  const timer = setTimeout(() => giveUp(timeoutError(POLL_FETCH_TIMEOUT_MS)), POLL_FETCH_TIMEOUT_MS);
+  const timer = setTimeout(() => giveUp(timeoutError(limitMs)), limitMs);
   const onAbort = (): void => giveUp(signal?.reason);
   signal?.addEventListener('abort', onAbort);
   try {
-    const answer = async (): Promise<T> => read(await fetch(url, { signal: controller.signal }));
+    const answer = async (): Promise<T> => read(await fetch(url, { ...init, signal: controller.signal }));
     return await Promise.race([ended, answer()]);
   } finally {
     clearTimeout(timer);
@@ -61,40 +61,36 @@ export async function sendGet<T>(url: string, read: (res: Response) => T | Promi
 }
 
 /**
- * A JSON POST, as the raw `Response`: the one place the board builds a POST's init (#658). The server's `SameOriginPostGuard` refuses any other content
+ * A GET: the one place the board sends one (#915). `send` above is its contract.
+ *
+ * Every read ends, with an answer or with an error `POLL_FETCH_TIMEOUT_MS` after it went out. 24 of the 41 GETs used to have no deadline, so on a dropped
+ * link each left its surface loading until a reload, holding one of the browser's ~6 connections to the origin.
+ */
+export async function sendGet<T>(url: string, read: (res: Response) => T | Promise<T>, signal?: AbortSignal): Promise<T> {
+  return send(url, {}, POLL_FETCH_TIMEOUT_MS, read, signal);
+}
+
+/**
+ * A JSON POST: the one place the board builds a POST's init (#658). `send` above is its contract. The server's `SameOriginPostGuard` refuses any other content
  * type with a 403, so every write the board makes goes out through here — 21 sites once built this init by hand, one typo from a 403.
  *
- * It reads nothing: the caller's own reader takes the `Response` (`unwrap`, `failureOf`, `ticksFrom`, a status branch), so its error sentences, status
- * handling and thrown types stay its own. Rejects only when `fetch` itself rejects (the network or the deadline below, not the server).
- *
- * Every write carries a deadline, `WRITE_FETCH_TIMEOUT_MS` (#804), set here so no caller can forget it: the in-flight guards the board's controls hold
- * (`useAction`, `useSweep`, `useJiraBoardSweeps`) are cleared only when the request settles, so a POST that never answers would lock its control until a
- * reload. It covers the request up to the response headers and is cleared the moment `fetch` settles; the caller's later body read is not bounded by it.
- * A caller already under a deadline — the PR press, which rides a poll's flight — passes its `signal`, which is then the only one: no second timer.
+ * Every write ends within `WRITE_FETCH_TIMEOUT_MS` (#804), its answer's body included (#1026), and it is set here so no caller can forget it: the in-flight
+ * guards the board's controls hold (`useAction`, `useSweep`, `useJiraBoardSweeps`) are cleared only when the request settles, so a POST that never answers
+ * would lock its control until a reload.
  */
-export async function sendJson(url: string, body: unknown, opts: { signal?: AbortSignal } = {}): Promise<Response> {
-  const limit = opts.signal === undefined ? deadline(WRITE_FETCH_TIMEOUT_MS) : null;
-  try {
-    return await fetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: opts.signal ?? limit?.signal
-    });
-  } finally {
-    limit?.clear();
-  }
+export async function sendJson<T>(url: string, body: unknown, read: (res: Response) => T | Promise<T>, signal?: AbortSignal): Promise<T> {
+  const init = { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
+  return send(url, init, WRITE_FETCH_TIMEOUT_MS, read, signal);
 }
 
 /**
  * `sendJson` with the body read for you, for a caller with no reader of its own.
  *
  * Resolves `{ ok, status, body }` whatever the status — `body` is `null` when the answer is not JSON — so the caller decides what a refusal means; it
- * rejects only when `fetch` itself rejects (the network or `sendJson`'s deadline, not the server).
+ * rejects only when no whole answer came (the network or `sendJson`'s deadline, not the server).
  */
 export async function postJson(url: string, body: unknown): Promise<{ ok: boolean; status: number; body: unknown }> {
-  const res = await sendJson(url, body);
-  return { ok: res.ok, status: res.status, body: await res.json().catch(() => null) };
+  return sendJson(url, body, async (res) => ({ ok: res.ok, status: res.status, body: await res.json().catch(() => null) }));
 }
 
 /**
@@ -112,7 +108,8 @@ export async function postJson(url: string, body: unknown): Promise<{ ok: boolea
 export const POLL_FETCH_TIMEOUT_MS = 60_000;
 
 /**
- * How long a write may go unanswered before the board gives up on it (#804): the deadline `sendJson` puts on every POST that brings no signal of its own.
+ * How long a write may go unanswered before the board gives up on it (#804): the deadline `sendJson` puts on every POST, up to the end of
+ * its answer's body.
  *
  * Why longer than a poll's. One write may do several bounded server steps in a single request — a spawn (10 s), a Jira or GitHub sweep making several
  * outbound calls of 10 s each — and a deadline that fires on a live write turns a slow success into a false failure. A stuck control freed two minutes

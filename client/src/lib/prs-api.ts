@@ -50,14 +50,20 @@ export async function fetchPullRequests(signal?: AbortSignal): Promise<PullReque
 /**
  * `POST /api/prs/refresh` (spec §4.7): the forcing read. `repo` named forces that one repo, omitted forces every repo; the answer is the same payload
  * `GET /api/prs` returns, so the caller stores it exactly as a poll's. An unknown repo is a 404 whose sentence rides in the `Error`, as every refusal here.
- * It rides the PR poll's own flight, so that flight's `signal` is its deadline, in place of the one `sendJson` would set (#804).
+ * It rides the PR poll's own flight, so it takes that flight's `signal` beside `sendJson`'s write deadline: the poll's 60 s are the shorter and end it first.
  */
 export async function refreshPullRequests(repo?: string, signal?: AbortSignal): Promise<PullRequestsPayload> {
-  const res = await sendJson('/api/prs/refresh', repo === undefined ? {} : ({ repo } satisfies PrRefreshRequest), { signal });
-  if (!res.ok) throw await readError(res, `could not refresh pull requests (${res.status})`);
-  const data: unknown = await res.json().catch(() => null);
-  if (!isPayload(data)) throw new Error('unexpected /api/prs/refresh response');
-  return data;
+  return sendJson(
+    '/api/prs/refresh',
+    repo === undefined ? {} : ({ repo } satisfies PrRefreshRequest),
+    async (res) => {
+      if (!res.ok) throw await readError(res, `could not refresh pull requests (${res.status})`);
+      const data: unknown = await res.json().catch(() => null);
+      if (!isPayload(data)) throw new Error('unexpected /api/prs/refresh response');
+      return data;
+    },
+    signal
+  );
 }
 
 /** Every outcome the server answers. A `Record` over the union, so a new outcome in `shared/types.ts` fails the typecheck here until it is listed. */

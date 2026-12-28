@@ -30,9 +30,7 @@ export async function fetchTimeZone(signal?: AbortSignal): Promise<TimeZoneSetti
  * `updateWatchdogConfig` does, and the answer is the CANONICAL id the server wrote, which the caller shows instead of what it sent.
  */
 export async function updateTimeZone(timeZone: string | null): Promise<TimeZoneSetting> {
-  const data = await unwrap<TimeZoneSetting>(
-    await sendJson('/api/settings/timezone', { timeZone } satisfies TimeZoneSetting)
-  );
+  const data = await sendJson('/api/settings/timezone', { timeZone } satisfies TimeZoneSetting, unwrap<TimeZoneSetting>);
   if (!isTimeZoneSetting(data)) throw new Error('malformed /api/settings/timezone response');
   return data;
 }
@@ -46,7 +44,7 @@ export async function fetchTableColumns(signal?: AbortSignal): Promise<TableColu
 
 /** `POST /api/settings/table-columns` — one table's widths, or `null` to reset it. The answer (the whole value) is discarded: local state already holds it. */
 export async function updateTableColumns(tableId: TableId, widths: ColumnWidths | null): Promise<void> {
-  await unwrap<unknown>(await sendJson('/api/settings/table-columns', { tableId, widths } satisfies TableColumnsWrite));
+  await sendJson('/api/settings/table-columns', { tableId, widths } satisfies TableColumnsWrite, unwrap<unknown>);
 }
 
 /**
@@ -70,9 +68,7 @@ export async function fetchReviewSetting(signal?: AbortSignal): Promise<ReviewSe
  * contract.
  */
 export async function updateReviewSetting(config: ReviewConfig): Promise<ReviewConfig> {
-  const data = await unwrap<unknown>(
-    await sendJson('/api/settings/review', config)
-  );
+  const data = await sendJson('/api/settings/review', config, unwrap<unknown>);
   const parsed = parseReviewConfig(data);
   if (!parsed.ok) throw new Error('malformed /api/settings/review response');
   return parsed.config;
@@ -99,9 +95,7 @@ export async function fetchHeadlessSetting(signal?: AbortSignal): Promise<Headle
  * or the 409's `… fix or remove it by hand`), and the answer is the config the server wrote — `updateReviewSetting`'s contract.
  */
 export async function updateHeadlessSetting(config: HeadlessConfig): Promise<HeadlessConfig> {
-  const data = await unwrap<unknown>(
-    await sendJson('/api/settings/headless', config)
-  );
+  const data = await sendJson('/api/settings/headless', config, unwrap<unknown>);
   const parsed = parseHeadlessConfig(data);
   if (!parsed.ok) throw new Error('malformed /api/settings/headless response');
   return parsed.config;

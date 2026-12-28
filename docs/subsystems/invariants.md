@@ -6189,6 +6189,7 @@ had the other half of the hole: nothing bounded them, and the in-flight guard ea
 a dropped link left its control dead until a reload. `sendJson`, the one place a POST is built, now aborts one with no answer in `WRITE_FETCH_TIMEOUT_MS`.
 That is 120 s, twice the poll's, because a write may chain several server steps bounded at 10 s each and a deadline firing on a live one reports a slow success
 as a failure. The abort does not undo the write, and nothing retries it: the server may have applied it, and the next poll shows which.
+Until #1026 it handed back the `Response` and its clock stopped at the headers, so a link that dropped between them and the body locked the control as before.
 
 **Every GET goes through one helper, so none can go out without a deadline (#915).** #758 and #804 fixed the reads they knew about, each fetcher by hand, and
 24 of the client's 41 GETs were still sent bare: on a dropped link a modal, a sheet or a page read "loading" until a reload, and a parent read that never
@@ -6196,9 +6197,18 @@ answered stayed pending for every later ask to join. `sendGet` (`lib/http.ts`) i
 `fetch(` in any other client file, because a rule each new fetcher has to remember is one that gets missed. Three choices in it:
 
 - It takes the reader instead of returning the `Response`, so the deadline covers the body. A link that drops halfway through an answer is the same hang.
-- A caller's signal is added to the deadline and never replaces it, unlike `sendJson`'s. `useFetched`'s signal says "nobody needs this any more", on a key change
+- A caller's signal is added to the deadline and never replaces it. `useFetched`'s signal says "nobody needs this any more", on a key change
   or an unmount, and says nothing about how long to wait. Without it, every row clicked past in the runs list held a connection until its answer came.
 - The outcome is raced against the abort. Most readers turn a body that does not parse into `null`, so an aborted body would read as `malformed response`.
+
+`sendJson` makes the same three (#1026), through the one function both call, and the guard also fails on an export of `http.ts` that hands back a `Response`,
+the shape that lets a body be read outside the deadline. It asks the type checker, not the text, so an alias, a default export or
+`export const raw = fetch` is caught like a plain function. A `Response` cast to another type, or passed on through a callback, is not; the guard's own comment
+lists what it leaves out.
+
+**A dropped answer is not a cancelled request (#1026).** The Jira board's drag, the machine offers, the Lift review check and the board sheet's cached list each
+ignored an answer nobody wanted any more and left its request running. Six quick lifts on a slow Jira were enough to fill the browser's ~6 connections, and the
+drop's own POST then queued behind reads nobody was waiting for. So a one-off read that a newer one or a close retires is aborted too. The pollers stay as they are: a superseded read of theirs is still never aborted.
 
 A read shared by several surfaces (`askParent`, `lib/jira-parent.ts`) takes no signal: one surface closing would take the answer from the others. The abort
 frees the browser's connection only; the server is not told to stop.
@@ -6213,8 +6223,17 @@ the DOM. The three exceptions below (`useTrackers`, `useJira`, `useJiraMentions`
 scheduling is `lib/newest-read-poll.ts`, which takes the same injected `hidden`, and its shell `hooks/useNewestReadPoll.ts` calls `wake()` on the same
 event.
 
+**One return to the tab is one read (#1026).** The browser fires `visibilitychange` and window `focus` for the same return. After a parked tick the first
+started the owed read and the second queued a full follow-up behind it — or, in `newest-read-poll.ts`, a second read that threw the first one's answer away —
+though the first had already been asked for after the person came back. During a live run that doubled `GET /api/orchestrator/runs`, the board's heaviest read.
+So both schedulers have a `focus()` beside `wake()`: the first focus after a `wake()` joins the read that `wake()` started, and in every other state it is the
+ordinary trigger. The join is for that one return: the focus that takes it spends it, and the next `wake()` forgets it. Joining for as long as the read was out
+swallowed a later return too: a phone whose woken read hung on a link not yet up came back ten seconds later with the link restored and asked nothing until
+the 60 s deadline. A timer's read is not joined, because it went out before the return, and an explicit refresh never joins, because it is about something that
+happened after the wake.
+
 **A trigger mid-flight folds into one follow-up, not a drop and not a second request.** A mount, a window focus or an explicit refresh that lands while a
-request is in the air must not start another one, but it must not be swallowed either: the request already in flight was issued before whatever the trigger is
+request is in the air must not start another one, but (the one focus above aside) it must not be swallowed either: the request already in flight was issued before whatever the trigger is
 about (the Resume click's spawn, the tab just returned to) and may answer the old state. So the trigger marks the poller dirty, and when the flight settles
 exactly one follow-up runs at once, however many triggers arrived. Every caller that asked during the flight is handed that same follow-up promise, so the
 answer it receives was requested after it asked. The timer re-arms from the last request of a chain, never from the one it queued behind, so a focus storm
