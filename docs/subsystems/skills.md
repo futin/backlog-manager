@@ -553,6 +553,10 @@ starts from, kept out of the main session's context.
 scope, dispatch every group in one message, merge, one coverage retry, a check of each new finding and `[risk]` clean claim, and the `--previous` re-review a
 fix loop uses. `/backlog-review`, orchestrate's §7 and execute's `pr`-mode §7 each follow it with their own parameters, so the three reviews cannot drift apart.
 
+What follows a review is each caller's own. `/backlog-review` offers to fix, then to re-review, at most two rounds. In a session that was auto-compacted twice or
+more, both offers add a fresh session as an extra choice: the fix is handed over by the merged report's path, the re-review by nothing but the same command in the
+same checkout, since the review state is stored per branch. The two rounds are counted across the sessions.
+
 ### `agents/`
 
 The plugin's own agents, one file each, discovered from this root-level directory by Claude Code's own convention — no `.claude-plugin/plugin.json` declaration

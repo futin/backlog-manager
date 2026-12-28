@@ -126,13 +126,17 @@ PR); whether the Minors sit in files this branch changed (they are this change's
 there are. When nothing argues otherwise, recommend option 2 if it is shown, else option 1, else option 3. A Minor is not a reason to skip a fix:
 `bug`, `test` and `docs` are each something a person or an agent will act on.
 
+When this session was auto-compacted twice or more, this offer and the re-review offer below also say so and offer a fresh session: read "A fresh session"
+at the end of this section before asking either.
+
 Only a session that can ask makes the offer. A headless `claude -p` session gets no offer and makes no fix: it shows the result and stops. When the
 AskUserQuestion call is denied by an autopilot gate, take the Recommended option and log it with `autopilot decide "<what>" "<why>" "<cost if wrong>"`.
 
 On a fix choice, **this session** fixes — never the reviewer, which is read-only — exactly the findings named: the Critical and Important lines (earlier
 still-open ones included), each read at its resolved `path:line`; for option 2, also the merged report's `## Minor` entries tagged `[bug]`, `[test]` or
 `[docs]`, and for option 3 every `## Minor` entry — carried `(earlier)` entries included either way. That section is the one part of a report read into
-context, and only then. Then run the verification the repo's `CLAUDE.md` names (its tests, its typecheck) and show their real output.
+context, and only then (a fresh session opened to fix reads three more, below). Then run the verification the repo's `CLAUDE.md` names (its tests, its
+typecheck) and show their real output.
 
 The fix **commits nothing**: no `git add`, no commit, no stash — the same as an `in-place` execute. Staging is the person's call.
 
@@ -145,11 +149,44 @@ the procedure's §5 (`scope --previous`), which re-reads every touched group's w
 incremental, and `--previous` would put every file of the branch outside that increment into group 1. A detached HEAD has no state, so its re-review is
 simply full.
 
-A fix is offered at most two times per invocation — two fix rounds. After the second, show what is still open and stop offering.
+A fix is offered at most two times per invocation — two fix rounds. After the second, show what is still open and stop offering. A fresh session does not
+start the count again: the rounds its opening message names count towards the same two.
+
+### A fresh session, after two auto-compactions
+
+Every turn of a fix pays for the session's whole context again, and each compaction loses part of what it knew. Before each of the two offers, count this
+session's auto-compactions:
+
+```bash
+grep -c '"subtype":"compact_boundary".*"trigger":"auto"' ~/.claude/projects/*/"$CLAUDE_CODE_SESSION_ID".jsonl
+```
+
+It prints one count per copy of the transcript: take the highest. When it finds no file, go by the compaction summaries in your context. Below two, offer
+nothing extra and say nothing about it. At two or more, put the number in the question's text and add the choice below. It is an extra choice, never a
+refusal: when the person picks to go on here, go on here. An autopilot run always goes on here, since nobody is there to open another session.
+
+- **The fix offer** can already hold the four options AskUserQuestion allows, so the choice is a second question in the same call: `Fix here` /
+  `Fix in a fresh session`, ignored on `Don't fix`. On the second, fix nothing: print this message, filled in, for the person to paste, and stop.
+
+  ```text
+  Use the backlog-review skill's §5, starting at the fix: fix round <1 or 2> of 2, in <tree>.
+  Report: <the merged report's path>
+  Fix: <the picked option's label>
+  Review arguments: <the item id, --base and review flags this review was given, or none>
+  ```
+
+- **The re-review offer** gets a third option, `Re-review in a fresh session`. On it, print `/backlog-review <review arguments, without full>` and under it
+  `Fix rounds used: <1 or 2> of 2. Last report: <the merged report's path>`, and stop. Nothing else has to be handed over: it is an ordinary incremental
+  `/backlog-review` in the same checkout, because the review state is stored per branch, not per session.
+
+Tell the person to open the new session in `<tree>` itself, not in a new worktree: the fix is uncommitted, and the change under review may be too. A session
+opened with the first message skips §1–§4 and has no `merge` stdout, so the report is its input: it reads `## Critical`, `## Important`, the entries of
+`## Earlier findings` marked `open`, and `## Minor` for the kinds picked, and nothing else in the file. Then it fixes, verifies and offers the re-review as
+above.
 
 ## Hard limits
 
 - Never commit, stage, stash, push or switch branch, in the review or in a fix.
 - Never write a report, a manifest or a snapshot inside the repo.
 - Never read a group report or the merged report into context, save the `## Minor` entries of the kinds a person chose to fix
-  (`Fix Critical/Important + Minor bug, test, docs` or `Fix all, including trivial Minor`).
+  (`Fix Critical/Important + Minor bug, test, docs` or `Fix all, including trivial Minor`), and, in a fresh session opened to fix, the sections §5 names for it.

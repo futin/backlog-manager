@@ -4111,6 +4111,29 @@ test('backlog-review offers to fix and commits nothing', () => {
   assert.ok(/headless[^.]*no offer/.test(text), 'backlog-review/SKILL.md no longer says a headless session gets no offer')
 })
 
+// A review that went through several compactions fixed on with a context that was mostly summary. The offer of a fresh session is only useful when that session
+// has its input (the report) and its rules (skip to the fix, same checkout, same two rounds), so each of those is pinned beside the offer itself.
+test('backlog-review offers a fresh session after two auto-compactions, with what that session needs', () => {
+  const text = flat(REVIEW_SKILL_MD)
+  const RULES = [
+    ['When this session was auto-compacted twice or more, this offer and the re-review offer below also say so and offer a fresh session', 'both offers name the compactions and the fresh session'],
+    ["grep -c '\"subtype\":\"compact_boundary\".*\"trigger\":\"auto\"'", 'the compactions are counted, not guessed'],
+    ['`Fix here` / `Fix in a fresh session`', 'the fix offer asks where as a second question, since its four options are taken'],
+    ['`Re-review in a fresh session`', 'the re-review offer has the third option'],
+    ['It is an extra choice, never a refusal', 'going on in this session stays allowed'],
+    ['An autopilot run always goes on here', 'an unattended run never stops to wait for a new session'],
+    ["Report: <the merged report's path>", 'the fix hand-over names the merged report'],
+    ["Last report: <the merged report's path>", 'the re-review hand-over names the merged report'],
+    ['skips §1–§4 and has no `merge` stdout, so the report is its input', 'the fresh fix session starts from the report'],
+    ['an ordinary incremental `/backlog-review` in the same checkout, because the review state is stored per branch', 'the fresh re-review needs no hand-over of state'],
+    ['A fresh session does not start the count again', 'the two fix rounds hold across sessions'],
+    ['in a fresh session opened to fix, the sections §5 names for it', 'the hard limit on reading reports allows the fresh session its input'],
+  ]
+  for (const [needle, rule] of RULES) {
+    assert.ok(text.includes(needle), `backlog-review/SKILL.md lost the rule: ${rule} (${needle})`)
+  }
+})
+
 test('backlog-review says when there is nothing to review', () => {
   assert.ok(
     flat(REVIEW_SKILL_MD).includes('nothing to review — no changes against <base>'),
