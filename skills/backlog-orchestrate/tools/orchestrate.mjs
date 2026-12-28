@@ -3076,7 +3076,8 @@ function trackerClaim(run, item) {
  * something already true locally, while this one is the only record anywhere
  * that the item is done. An item staged `merged` whose issue is still open
  * would be an issue nobody ever closes, because the run has moved on and no
- * later command looks back.
+ * later command looks back. Under `pr` the item's `landedAt` is on file by then
+ * (the caller's comment), and it is not a stage.
  */
 function trackerClose(run, item, outcome) {
   const res = apiCall('POST', '/api/items/state', {
@@ -4596,6 +4597,14 @@ function cmdStage(argv, out = console.log) {
     // Read before the close, so this path's three requests go out as
     // `GET claim`, `state`, `release` — see `trackerRelease` for why.
     mergedCounters = claimCountersFor(seen, seenItem);
+    // #1022: under `pr` the landing is recorded before the close is asked for. This call comes after the push, so the work is on the run branch now whatever
+    // the request answers, while the stage is written only after it: a close that landed without its answer, or an abort that took the lease meanwhile, would
+    // leave a closed issue on an item nothing counts as owed to the PR. `updatedAt` stays, since this is not the write the command is for.
+    if (seen.mergeMode === 'pr') {
+      mutateRun(dir, (current) => {
+        findQueueItem(current, itemId).landedAt = nowISO();
+      });
+    }
     trackerClose(seen, seenItem, outcome);
   }
 
@@ -8388,7 +8397,7 @@ export function prTitle(items) {
  */
 export function prBody(run, env = process.env) {
   const oneLine = (text) => String(text).replace(/\s*[\r\n]+\s*/g, ' ').trim();
-  const merged = run.queue.filter((item) => item.stage === 'merged');
+  const merged = run.queue.filter(landedOnRunBranch);
   const counts = PR_RUN_COUNT_STAGES.map((stage) => [stage, run.queue.filter((item) => item.stage === stage).length])
     .filter(([, n]) => n > 0)
     .map(([stage, n]) => `${n} ${stage}`);
@@ -8406,8 +8415,9 @@ export function prBody(run, env = process.env) {
     lines.push('', `Left as branches, not in this PR: ${names.join(', ')} — merge them into \`${run.prTarget}\` only after this PR lands.`);
   }
 
-  // #1022: an issue `reopen-merged` opened again waits for this PR, so its merge has to close it. Only those: every other merged item's issue is closed already.
-  const reopened = merged.filter((item) => typeof item.reopenedAt === 'string');
+  // #1022: an issue `reopen-merged` opened again waits for this PR, so its merge has to close it, and so does one whose close was never confirmed (landed, not
+  // `merged`). Only those: every other merged item's issue is closed already.
+  const reopened = merged.filter((item) => typeof item.reopenedAt === 'string' || item.stage !== 'merged');
   if (reopened.length > 0) lines.push('', ...reopened.map((item) => `Closes #${item.id}`));
 
   // The origin stamp is the body's last line (spec §1), so the board can link this run's PR back to the driver and to each merged item's session. The
@@ -8480,7 +8490,7 @@ function cmdPrDraft(argv) {
   if (typeof run.prUrl === 'string') {
     throw new OrchestrateError(`this run's PR already exists (${run.prUrl}) — there is nothing to draft. Nothing was written.`, 1);
   }
-  const merged = run.queue.filter((item) => item.stage === 'merged');
+  const merged = run.queue.filter(landedOnRunBranch);
   if (merged.length === 0) {
     throw new OrchestrateError('no item in this run is merged, so there is no PR to open. Nothing was written.', 1);
   }
@@ -8501,12 +8511,20 @@ function cmdPrDraft(argv) {
 }
 
 /**
- * The items a pull request is owed for: everything `merged` in a run that asked for `pr` and has recorded no PR. Their issues closed at the merge into the run
- * branch, and only the run's PR carries that work to `prTarget`. Keyed on `mergeMode`, never `mergeModeEffective`, for the reason `pr-draft` is.
+ * True for an item whose work is on a `pr` run's run branch: `merged`, or `landedAt` on file without that stage. The second is an item whose merge was pushed
+ * and whose close was sent, and whose stage was never written because the answer or the lease was lost; the driver then parks it, with its issue perhaps closed.
+ */
+function landedOnRunBranch(item) {
+  return item.stage === 'merged' || typeof item.landedAt === 'string';
+}
+
+/**
+ * The items a pull request is owed for: everything that landed in a run that asked for `pr` and has recorded no PR. Their issues closed at the merge into the
+ * run branch, and only the run's PR carries that work to `prTarget`. Keyed on `mergeMode`, never `mergeModeEffective`, for the reason `pr-draft` is.
  */
 function prOwedItems(run) {
   if (run.mergeMode !== 'pr' || typeof run.prUrl === 'string') return [];
-  return run.queue.filter((item) => item.stage === 'merged');
+  return run.queue.filter(landedOnRunBranch);
 }
 
 const REOPEN_MERGED_USAGE = 'usage: orchestrate.mjs reopen-merged';
@@ -8526,7 +8544,8 @@ const REOPEN_MERGED_USAGE = 'usage: orchestrate.mjs reopen-merged';
  * the exit is then `9`. An API that is down or does not answer is asked once: the items after it get the same entry without another wait.
  * The server is safe to ask twice: it posts the comment once and writes nothing to an issue that is open.
  *
- * The stage stays `merged`. That is what happened in the run, and `pr-draft` still has to find the item.
+ * The stage stays `merged`. That is what happened in the run, and `pr-draft` still has to find the item. `updatedAt` stays too: the board reads it as the time
+ * an ended run finished, and this command can run hours after that.
  */
 function cmdReopenMerged(argv) {
   if (argv.length > 0) throw new OrchestrateError(REOPEN_MERGED_USAGE, 1);
@@ -8580,7 +8599,6 @@ function cmdReopenMerged(argv) {
             'Run `orchestrate.mjs reopen-merged` again, or reopen it by hand.'
         });
       }
-      current.updatedAt = nowISO();
     });
     if (why === null) {
       reopened.push(item.id);
@@ -8803,7 +8821,8 @@ function cmdPr(argv) {
   }
 
   run.prUrl = url;
-  run.updatedAt = nowISO();
+  // Only while the run is live: the board reads `updatedAt` as the time an ended run finished, and the PR of an aborted one is recorded after that (#1022).
+  if (run.status === 'running') run.updatedAt = nowISO();
   writeRunAtomic(dir, run);
   console.log(JSON.stringify({ prUrl: run.prUrl }));
   return 0;

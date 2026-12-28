@@ -95,6 +95,7 @@ describe('the orchestrator-run fixture', () => {
     usage: 'optional',
     claim: 'optional',
     claimBilled: 'optional',
+    landedAt: 'optional',
     reopenedAt: 'optional'
   };
 

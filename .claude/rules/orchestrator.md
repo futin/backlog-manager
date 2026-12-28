@@ -104,7 +104,7 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   every machine until a person intervenes. Since #240 that loop lives in `finish`, which `abort` ends with: every status but `paused` releases what the
   run still holds — a `needs-answers` item's claim on an ordinary `done`/`failed` finish — with the reason `finished`, or `aborted` on an abort. The released set is the one `heartbeat` already uses ("still holds": `claim` set and the stage not one that
   released it), the reason is deliberately NOT a `RunStage`, and the release runs before `finish` stamps `finished` on one of the same claims. **A failed heartbeat or release is one stderr line and never fails the command** — `run.json` is the journal of record and the claim is a
-  published copy — while a failed CLOSE is exit `9` with nothing written, because it is the only record anywhere that the item is done. A 409 naming ANOTHER
+  published copy — while a failed CLOSE is exit `9` with nothing written (a `pr` run's `landedAt` aside), because it is the only record anywhere that the item is done. A 409 naming ANOTHER
   run skips the item (exit `0`, `claimed elsewhere`); a resumed driver re-claims its own run's items and the SERVER makes that a takeover, by `run.runId`.
   The exception is a `needs-answers` item whose claim ended since the stop (`stopHandedOver`): it is not claimed, and its `claim` stays marked `handedOver`, so
   nothing beats or releases it while `finished` can still be stamped on it.
@@ -165,7 +165,9 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `pr --url` (the pattern above, `pr` runs only); a failed or denied `gh` is not a park and moves no status, and no PR opens on `paused`. An ended run left
   with no PR gives its issues back (#1022): `reopen-merged` (exit `1`, no request, unless the run is `pr`, `done`/`failed`/`aborted`, has something `merged` and
   no `prUrl`) posts `status: 'open'` to `/api/items/state` per merged item and stamps `reopenedAt`, the stage staying `merged`; a stamped item is passed over, a
-  failure is an `attention` entry and exit `9`, and `pr-draft` writes a `Closes #<n>` line per stamp. The tool
+  failure is an `attention` entry and exit `9`, and `pr-draft` writes a `Closes #<n>` line per stamp. `stage <n> merged` of a `pr` run stamps `landedAt` before
+  it asks for the close, and `abort`'s clause, `pr-draft` and `reopen-merged` count such an item with the `merged` ones, whatever its stage. Neither `reopen-merged` nor a `pr --url` on an ended run moves
+  `updatedAt`, which the board reads as the end. The tool
   makes no GitHub call. `finish`, on every status but `paused` — so `abort` too — deletes a `pr` run's run branch when nothing is `merged`, `rev-list --count
   <prTarget>..<base>` is `0` and `treeHoldingBranch` finds nobody, by `update-ref -d refs/heads/<base> <sha it read>`, never `branch -d`; anything else keeps it
   with one stderr line, and the exit code never changes. Why:

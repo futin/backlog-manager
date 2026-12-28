@@ -2446,6 +2446,7 @@ test('pre-flight writes no record for an item that is unvetted, or that the inde
 // with seven merged items and no PR: seven issues read completed for four days while none of the fixes was on `main`.
 
 const RUN_BRANCH = 'backlog/run-2026-12-25-1';
+const ENDED_AT = '2026-09-19T10:30:00.000Z';
 const NOT_ON_TARGET = `The work on this item is finished on \`${RUN_BRANCH}\`, but it is not on \`main\`, and no pull request was opened.`;
 
 /** A PR run whose queue is `items`, with `over` laid on top of the run file. */
@@ -2453,7 +2454,7 @@ async function endedPrRun(t, items, over = {}) {
   const fixture = await seededTrackerRun(t, items);
   const file = runFile(fixture.home, fixture.project);
   const written = JSON.parse(fs.readFileSync(file, 'utf8'));
-  Object.assign(written, { mergeMode: 'pr', mergeModeEffective: 'pr', base: RUN_BRANCH, prTarget: 'main', prUrl: null, status: 'aborted' }, over);
+  Object.assign(written, { mergeMode: 'pr', mergeModeEffective: 'pr', base: RUN_BRANCH, prTarget: 'main', prUrl: null, status: 'aborted', updatedAt: ENDED_AT }, over);
   fs.writeFileSync(file, `${JSON.stringify(written, null, 2)}\n`);
   return { ...fixture, file };
 }
@@ -2480,6 +2481,8 @@ test('#1022: reopen-merged posts one open per merged item and none for a parked 
     assert.equal(itemOf(file, '5').reopenedAt, undefined);
     // The stage is what happened in the run, and it did happen.
     assert.equal(itemOf(file, '3').stage, 'merged');
+    // The board reads `updatedAt` as the time an ended run finished, and this command can run hours later.
+    assert.equal(runOf(file).updatedAt, ENDED_AT, status);
     assert.equal(runOf(file).status, status);
     assert.deepEqual(runOf(file).attention, []);
   }
@@ -2522,6 +2525,58 @@ test('#1022: reopen-merged with the API down asks once, records every item it co
   assert.equal(out.status, 9, out.stderr);
   assert.deepEqual(runOf(file).attention.map((a) => a.id), ['3', '5']);
   assert.equal(itemOf(file, '3').reopenedAt, undefined);
+  assert.equal(runOf(file).updatedAt, ENDED_AT, 'a failed attempt does not move the end of the run either');
+});
+
+// The push comes before `stage <n> merged`, and the close before the stage write, so a close that lands without its answer leaves a closed issue on an item
+// that never reads `merged`: the driver parks it. `landedAt`, written before the request, is what still finds it.
+test('#1022: stage merged on a pr run records landedAt before the close, and a close with no good answer keeps it', async (t) => {
+  const stageMerged = async (over, state) => {
+    const { home, project, file } = await endedPrRun(t, [{ id: '3', stage: 'verifying', claim: 503 }], { status: 'running', updatedAt: new Date().toISOString(), ...over });
+    const outcome = path.join(home, 'outcome-3.md');
+    fs.writeFileSync(outcome, 'Done.');
+    const before = fs.readFileSync(file, 'utf8');
+    const { out } = await withApi({ '/api/items/state': (body) => state(body, file) }, (port) => runApi(project, home, port, 'stage', '3', 'merged', '--outcome', outcome));
+    return { out, before, file, home, project };
+  };
+  const badGateway = () => ({ status: 502, body: { error: 'github timed out' } });
+
+  const refused = await stageMerged({}, badGateway);
+  assert.equal(refused.out.status, 9, refused.out.stderr);
+  assert.equal(itemOf(refused.file, '3').stage, 'verifying');
+  assert.ok(Number.isFinite(Date.parse(itemOf(refused.file, '3').landedAt)));
+
+  // Another session's abort takes the lease while the close is in flight: exit 7 at the stage write, and the landing is on file for that abort to read.
+  const evicted = await stageMerged({}, (body, file) => {
+    const written = runOf(file);
+    assert.ok(written.queue[0].landedAt, 'recorded before the request');
+    written.driver = { sessionId: 'sess-abort', at: new Date().toISOString() };
+    fs.writeFileSync(file, `${JSON.stringify(written, null, 2)}\n`);
+    return { status: 201, body: { id: body.id, status: 'done', url: 'https://example.invalid/i' } };
+  });
+  assert.equal(evicted.out.status, 7, evicted.out.stderr);
+  assert.equal(itemOf(evicted.file, '3').stage, 'verifying');
+  assert.ok(itemOf(evicted.file, '3').landedAt);
+
+  // Under `merge` the work is on its target already, so no pull request is owed and exit 9 still writes nothing.
+  const merge = await stageMerged({ mergeMode: 'merge', mergeModeEffective: 'merge', base: 'main', prTarget: null }, badGateway);
+  assert.equal(merge.out.status, 9, merge.out.stderr);
+  assert.equal(fs.readFileSync(merge.file, 'utf8'), merge.before);
+});
+
+test('#1022: reopen-merged asks for a parked item that had landed on the run branch, with nothing merged beside it', async (t) => {
+  const { home, project, file } = await endedPrRun(t, [{ id: '3', stage: 'parked' }, { id: '5', stage: 'parked' }]);
+  const written = runOf(file);
+  written.queue.find((q) => q.id === '5').landedAt = '2026-09-19T10:00:00.000Z';
+  fs.writeFileSync(file, `${JSON.stringify(written, null, 2)}\n`);
+
+  const { out, requests } = await withApi({ '/api/items/state': REOPENED }, (port) => runApi(project, home, port, 'reopen-merged'));
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(JSON.parse(out.stdout), { reopened: ['5'], failed: [] });
+  assert.deepEqual(posts(requests, 'state').map((r) => r.body.id), ['#5']);
+  assert.ok(itemOf(file, '5').reopenedAt);
+  assert.equal(itemOf(file, '5').stage, 'parked');
 });
 
 test('#1022: reopen-merged refuses a run that has a PR, has not ended, is not pr, or merged nothing — exit 1, no request, nothing written', async (t) => {

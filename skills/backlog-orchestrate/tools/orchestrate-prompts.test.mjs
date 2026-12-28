@@ -935,6 +935,7 @@ test('the body keeps the rules whose stories moved to references/', () => {
     ['gh pr create --base <target> --head <head> --title "<title>" --body-file "<bodyFile>"', "the PR is opened by the driver, from pr-draft's head and target"],
     ['pr --url "<url>"', "the PR's url is recorded on the run"],
     ['is not a park and changes no finish status', 'a failed or denied gh pr create is not a park'],
+    ['some item is `merged` or carries `landedAt`', 'an item that landed on the run branch without reading merged is owed the PR too'],
     ['in the session whose `abort` ended the run it comes after `abort` has returned', 'an aborted pr run still gets its PR, from the one session that ended it'],
     ["**Once such a run has ended — `finish` or `abort` has run — open its merged items' issues again:**", 'a run that ends with no PR gives its closed issues back'],
     ['the local run branch is kept and nothing deletes it', 'an opened PR leaves the local run branch in place'],

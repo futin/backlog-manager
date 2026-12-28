@@ -874,9 +874,11 @@ test('#1022: abort says how many merged items have no PR yet, and only when a PR
     ['a pr run degraded to branch mode', { ...PR_RUN, mergeModeEffective: 'branch' }, 'merged', true],
     ['a pr run whose PR exists', { ...PR_RUN, prUrl: 'https://github.com/futin/x/pull/7' }, 'merged', false],
     ['a pr run with nothing merged', PR_RUN, 'parked', false],
+    // Its merge was pushed and its close sent, and only the stage write is missing.
+    ['a pr run whose parked item had landed', PR_RUN, 'parked', true, '2026-12-25T10:00:00.000Z'],
     ['a merge run', { mergeMode: 'merge', mergeModeEffective: 'merge' }, 'merged', false]
   ];
-  for (const [name, fields, stage, owed] of cases) {
+  for (const [name, fields, stage, owed, landedAt] of cases) {
     const { home, project } = orchFixture(t);
     seedReadyTask(project, 'task-5', 'Some task');
     assert.equal(run(project, home, 'init', '--project', project).status, 0);
@@ -884,6 +886,7 @@ test('#1022: abort says how many merged items have no PR yet, and only when a PR
     const written = JSON.parse(fs.readFileSync(file, 'utf8'));
     Object.assign(written, fields);
     written.queue[0].stage = stage;
+    if (landedAt !== undefined) written.queue[0].landedAt = landedAt;
     fs.writeFileSync(file, `${JSON.stringify(written, null, 2)}\n`);
 
     const out = run(project, home, 'abort');

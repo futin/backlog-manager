@@ -596,6 +596,7 @@ describe('a run file short of a field a reader dereferences (#885)', () => {
     ],
     claim: { commentId: 1 },
     claimBilled: { ms: 1, tokens: 1 },
+    landedAt: '2026-08-31T09:20:00Z',
     reopenedAt: '2026-08-31T09:30:00Z'
   };
   const COMPLETE_RUN: Required<OrchestratorRun> = {
@@ -633,6 +634,7 @@ describe('a run file short of a field a reader dereferences (#885)', () => {
     usage: { absent: 'absent is a value: the run predates cost recording, and a default would draw it as measured' },
     claim: { absent: 'optional: a files run has none' },
     claimBilled: { absent: 'optional: only a re-claimed item has one' },
+    landedAt: { absent: 'no client reader; the tool reads the file itself and takes absent for an item that never landed under `pr`' },
     reopenedAt: { absent: 'no client reader; `pr-draft` reads the file itself and takes absent for an issue left closed' }
   };
 

@@ -1238,6 +1238,11 @@ stage stays `merged`, because that is what happened in the run, and `pr-draft` t
 reopened issue is an ordinary open one, so a gate may offer it again: work done twice is visible and a person can stop it, and work that is lost behind a closed
 issue is neither. The server refuses `open` for an issue closed as not planned, since a rejection is final, and `backlog.mjs move` does not offer it.
 
+**`landedAt` covers the item that landed and never read `merged`.** `stage <n> merged` closes the issue before it writes the stage, so a close whose answer was
+lost, or an abort that took the lease while the close was in flight, leaves a parked item with a closed issue, which is the same loss under another stage.
+The command therefore stamps `landedAt` in a `pr` run before it asks for the close, and everything that asks what the PR owes reads both. The stamp is never
+taken back: the push came first, so the work is on the run branch whatever the request answered, and reopening an issue that is still open writes nothing.
+
 **The driver opens the PR; the tool composes it and records it.** `pr-draft` reads the run file and git, writes `<dir>/pr/body.md` and prints
 `{ title, bodyFile, head, target }`; it refuses a run that is not `pr`, one with nothing `merged`, and one whose `prUrl` is already set. The driver asks
 `gh pr list --head <head> --state open` first — a session that died between `gh pr create` and recording the URL left a PR the run file does not know, and

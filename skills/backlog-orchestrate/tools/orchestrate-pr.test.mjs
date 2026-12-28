@@ -925,9 +925,11 @@ test('#1022: pr-draft on an aborted run says so in the Run line, and pr --url re
   const runLine = body.split('\n').find((line) => line.includes('drained onto'));
   assert.match(runLine, /1 merged\. The run was aborted, so its queue is incomplete\.$/);
 
+  const endedAt = readRunJson(fx).updatedAt;
   const recorded = runAs('sess-abort', fx.project, fx.home, 'pr', '--url', 'https://github.com/o/r/pull/7');
   assert.equal(recorded.status, 0, recorded.stderr);
   const after = readRunJson(fx);
+  assert.equal(after.updatedAt, endedAt, 'the board reads updatedAt as the time an ended run finished');
   assert.equal(after.prUrl, 'https://github.com/o/r/pull/7');
   assert.equal(after.status, 'aborted');
 });
@@ -942,6 +944,19 @@ test('#1022: pr-draft adds one Closes line for the one merged item whose issue w
   const lines = fs.readFileSync(JSON.parse(out.stdout).bodyFile, 'utf8').split('\n').filter((line) => line !== '');
   assert.deepEqual(lines.filter((line) => line.startsWith('Closes ')), ['Closes #task-1']);
   assert.ok(lines.at(-1).startsWith('<!-- backlog-manager:origin '), 'the origin stamp stays the last line');
+});
+
+test('#1022: pr-draft carries a parked item that had landed on the run branch, and closes its issue', (t) => {
+  const fx = handPrRun(t, { items: [{ id: 'task-1', title: 'Landed one' }, { id: 'task-2', title: 'Parked one' }] });
+  setQueue(fx, { 'task-1': 'parked', 'task-2': 'parked' }, { 'task-1': { landedAt: '2026-12-28T10:00:00.000Z' } });
+
+  const out = run(fx.project, fx.home, 'pr-draft');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(JSON.parse(out.stdout).title, /: 1 item$/);
+  const lines = fs.readFileSync(JSON.parse(out.stdout).bodyFile, 'utf8').split('\n');
+  assert.deepEqual(lines.filter((line) => line.startsWith('- ')), ['- Landed one (#task-1)']);
+  assert.deepEqual(lines.filter((line) => line.startsWith('Closes ')), ['Closes #task-1']);
 });
 
 // 4.9

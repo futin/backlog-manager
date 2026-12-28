@@ -2941,6 +2941,14 @@ export interface RunQueueItem {
    */
   assumptions: { question: string; answer: string }[];
   /**
+   * When `stage <n> merged` found this item's work pushed to a `pr` run's run branch, written before it asks for the issue to be closed (#1022). The stage
+   * follows the close, so an item with this and another stage is one whose close was never confirmed: its issue may be closed, and the run's pull request
+   * carries its work all the same. `orchestrate.mjs` alone reads it.
+   *
+   * Absent under every other merge mode, for an item that never landed, and in every run file older than the field.
+   */
+  landedAt?: string;
+  /**
    * When `orchestrate.mjs reopen-merged` opened this merged item's issue again, because the run ended with no pull request (#1022). The stage stays `merged`:
    * that is what happened in the run. `pr-draft` reads it to add a `Closes #<n>` line, so a pull request opened later by hand closes the issue.
    *

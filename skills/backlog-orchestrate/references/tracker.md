@@ -296,6 +296,10 @@ The commands stay in the body, under _Finishing_. What they rest on:
 - **No PR on `paused`, and one on `aborted`.** A paused run is resumed onto the same run branch later, so a PR then would be premature. An aborted run is never
   resumed, and its merged items' issues are closed already, so the session whose `abort` ended it opens the PR for what had merged by then. The body's `## Run`
   line says the run was aborted, so a reviewer knows the queue is incomplete.
+- **`landedAt`: an item can be on the run branch without reading `merged`.** `stage <n> merged` comes after the push and closes the issue before it writes the
+  stage. A close whose answer is lost (exit `9`), or an abort that takes the lease meanwhile (exit `7`), therefore leaves an issue that may be closed on an item
+  the driver parks. So in a `pr` run the command stamps `landedAt` on the queue item before it asks for the close, and `pr-draft`, `abort`'s clause and
+  `reopen-merged` count such an item with the `merged` ones. `pr-draft` writes a `Closes #<n>` line for it, because its close was never confirmed.
 - **`reopen-merged`: no PR means the issues are open again.** It is refused, exit `1` and no request, unless the run is `pr`, has ended (`done`, `failed` or
   `aborted`), has something `merged` and has no `prUrl`. For each merged item it posts `status: 'open'` to `/api/items/state` with a comment that names the run
   branch and the target, and stamps `reopenedAt` on the queue item; the stage stays `merged`. A second call asks only for the items without a stamp. An item
