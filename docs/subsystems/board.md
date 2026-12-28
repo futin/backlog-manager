@@ -437,7 +437,8 @@ Jira › Setup carries the GitLab twin (#527): a `GitLab` card (`GitlabSyncGroup
 the GitLab poller reads every mapped project in one sweep, so the cadence is the machine's, in the `gitlab-sync` setting. It draws nothing until there is a true
 value to show — no answer yet, GitLab unconfigured, or a status with no `interval` (an older API). A pick posts `POST /api/gitlab/sync`, holds the pill disabled
 until the post and the context's `refresh()` both settle, and shows the server's value, never the click; a refusal's sentence or `could not save — <message>`
-replaces the hint until the next pick.
+replaces the hint until the next pick. A saved interval goes into the held payload at once (`confirmInterval`), as `saveInterval` does for a repo, so a
+failed re-read cannot leave the old one drawn; and while an error stands, picking the drawn interval again posts it again (#1025).
 
 The `Backlog tick` card (`TickGroup`, Runs › Settings) holds machine-wide controls (`this machine`; `Orchestrator` alone is `this browser`): three ladder
 steppers over 1–10 (`NumberField` ladder mode) — failed ticks in a row that halt a project (`haltAfter`, default 3) and the two caps a tick job applies when its

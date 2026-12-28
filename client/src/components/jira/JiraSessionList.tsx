@@ -20,6 +20,7 @@ import {
   forLabel,
   rowOpens,
   sessionsEmptyTitle,
+  sessionsUnreadLine,
   startedLabel,
   type ListChip,
   type ListRow,
@@ -71,6 +72,9 @@ const CHIP_LABEL: Record<ListChip, string> = { all: 'All', 'needs-you': 'Needs y
  * in the alert line under the table. An ended row's is `Reopen` — and `Run ▾`, but ONLY while `runChipState` is not `live` (no Starting reservation and no
  * live `run` link on the ticket that is not quiet — the quiet-only Run gate): a Start there is exactly what the server would refuse. A Starting row has no
  * buttons, because every one needs a session id.
+ *
+ * **Sessions nobody has read are not no sessions** (#1025): while no answer is held, `sessionsUnreadLine` stands where the empty title would and the foot counts
+ * nothing. A Starting row is still drawn under it, since the status knows that one.
  */
 export function JiraSessionList({
   issues,
@@ -105,7 +109,7 @@ export function JiraSessionList({
   onOpenJiraPage: (p: JiraPage) => void;
 }) {
   const { data, config } = useJiraContext();
-  const { data: payload } = useJiraSessionsContext();
+  const { data: payload, error: sessionsError } = useJiraSessionsContext();
   const { zone } = useTimeZone();
   const [want, setFilters] = useJiraListFilters();
   const handover = useAction();
@@ -121,6 +125,8 @@ export function JiraSessionList({
   const { filters } = view;
 
   const total = view.live.length + view.ended.length;
+  const scoped = unavailable === null || filters.allTickets;
+  const unread = sessionsUnreadLine(payload, sessionsError);
   const saveError = payload?.saveError ?? null;
   // What FilterBar's badge counts: the popover's own four, never the chip (it has its own control) and never the search.
   const nonDefaults = [filters.repo !== null, filters.run !== null, filters.window !== DEFAULT_LIST_WINDOW, filters.allTickets].filter(Boolean).length;
@@ -191,9 +197,10 @@ export function JiraSessionList({
         </p>
       )}
 
-      {unavailable !== null && !filters.allTickets ? (
+      {scoped && unread !== null && <div className="board-empty">{unread}</div>}
+      {!scoped ? (
         <div className="board-empty">{unavailable}</div>
-      ) : total === 0 && !plain ? (
+      ) : unread !== null && total === 0 ? null : total === 0 && !plain ? (
         <div className="board-empty">No sessions match</div>
       ) : total === 0 ? (
         <div className="jira-list-empty">
@@ -298,7 +305,7 @@ export function JiraSessionList({
           {handover.error}
         </p>
       )}
-      {(unavailable === null || filters.allTickets) && (
+      {scoped && unread === null && (
         <p className="jira-list-foot">
           {total} {total === 1 ? 'session' : 'sessions'}
           {filters.window !== 'all' && ` · ended sessions older than ${LIST_WINDOWS.find((w) => w.value === filters.window)?.label ?? ''} are hidden`}

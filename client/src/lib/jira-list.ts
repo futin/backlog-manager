@@ -381,6 +381,15 @@ export function sessionsEmptyTitle(board: string, window: ListWindow, allTickets
   return lead + span;
 }
 
+/**
+ * What the Sessions page says while no sessions answer is held (#1025): `loading…`, or the reason once a read has failed. Never the empty title, which claims
+ * that nothing is linked. `null` once an answer is held, whatever a later read did.
+ */
+export function sessionsUnreadLine(payload: JiraSessionsPayload | null, error: string | null): string | null {
+  if (payload !== null) return null;
+  return error === null ? 'loading…' : `Jira sessions cannot be read — ${error}`;
+}
+
 /** Every element inside a row that owns its own click: the Open chips are links, `Run ▾` a button, and its `Popover` panel a `role="dialog"` in the cell. */
 const ROW_OWN_CONTROLS = 'a, button, input, select, textarea, label, [role="dialog"]';
 

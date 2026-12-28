@@ -271,7 +271,7 @@ async function renderSetup(sessions: JiraSessionsPayload | null = null): Promise
       <SettingsProvider>
         <JiraProvider>
           <NoGitlab>
-            <JiraSessionsContext.Provider value={{ data: sessions, reload: () => Promise.resolve() }}>
+            <JiraSessionsContext.Provider value={{ data: sessions, error: null, reload: () => Promise.resolve() }}>
               <JiraView onOpenJiraPage={onOpenJiraPage} />
             </JiraSessionsContext.Provider>
           </NoGitlab>
@@ -2507,6 +2507,122 @@ describe('the Skills card, Run and Review apart', () => {
       expect(labelIn('Plan the ticket')).toBeDefined();
       expect(skillPosts()).toHaveLength(0);
     });
+  });
+});
+
+/* ── the settings store going down under an open form (#1025) ─────────────────────────────────────────────────────────────────────────────────────────────
+
+   With the store down `GET /api/jira` answers 200 with every stored field empty and `configUnreadable` set. A card that dropped its body for that one poll
+   took the typed text with it, because an editor's draft is its own state. */
+
+describe('a store that goes down after the settings were read (#1025)', () => {
+  const LINE = 'Jira settings cannot be read — database unavailable';
+  const NAMES = [
+    { key: 'OPS', name: 'Platform' },
+    { key: 'PAY', name: 'Payments' }
+  ];
+  const TWO_SKILLS: JiraSkill[] = [
+    { id: 's_00000001', name: 'Plan the ticket', prompt: '/plan {key}', group: 'run' },
+    { id: 's_00000002', name: 'Groom ticket', prompt: '/jira-groom {key}', group: 'run' }
+  ];
+  const cardOf = (title: string): HTMLElement => screen.getByRole('heading', { name: title }).closest('section') as HTMLElement;
+  const inCard = (title: string) => within(cardOf(title));
+
+  /** One answered status read, as the background poll would make it. */
+  async function poll(next: JiraStatusPayload): Promise<void> {
+    statusAnswer = next;
+    const before = urls('/api/jira').filter((u) => u === '/api/jira').length;
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await waitFor(() => expect(urls('/api/jira').filter((u) => u === '/api/jira').length).toBeGreaterThan(before));
+  }
+  const down = (): JiraStatusPayload => status({ boards: [], repos: {}, repoDefaults: {}, projects: [], skills: [], configUnreadable: 'database unavailable' });
+
+  it('Skills: an open editor and a half-typed new skill survive it, and nothing can be written meanwhile', async () => {
+    const good = status({ skills: TWO_SKILLS });
+    statusAnswer = good;
+    await renderSetup();
+    const name = (): HTMLInputElement => inCard('Skills').getByRole('textbox', { name: 'Edited skill name' }) as HTMLInputElement;
+    const newName = (): HTMLInputElement => inCard('Skills').getByRole('textbox', { name: 'Skill name' }) as HTMLInputElement;
+    await userEvent.click(inCard('Skills').getByRole('button', { name: 'Edit Plan the ticket' }));
+    await userEvent.type(name(), ' again');
+    await userEvent.type(newName(), 'Third');
+    await userEvent.type(inCard('Skills').getByRole('textbox', { name: 'Skill prompt template' }), '/third');
+
+    await poll(down());
+    expect(await inCard('Skills').findByText(LINE)).toBeInTheDocument();
+    expect(name().value).toBe('Plan the ticket again');
+    for (const label of ['Save', 'Add', 'Remove Groom ticket', 'Move Groom ticket up']) expect(inCard('Skills').getByRole('button', { name: label })).toBeDisabled();
+    // The text stays editable: only what writes waits.
+    await userEvent.type(name(), '!');
+
+    await poll(good);
+    await waitFor(() => expect(inCard('Skills').queryByText(LINE)).toBeNull());
+    expect(name().value).toBe('Plan the ticket again!');
+    expect(newName().value).toBe('Third');
+    for (const label of ['Save', 'Add', 'Remove Groom ticket']) expect(inCard('Skills').getByRole('button', { name: label })).toBeEnabled();
+    expect(posts('/api/jira/skills')).toHaveLength(0);
+  });
+
+  it('Skills: a question already open cannot be accepted, and a built-in’s pair cannot be saved', async () => {
+    statusAnswer = status({ skills: TWO_SKILLS });
+    await renderSetup();
+    await userEvent.click(inCard('Skills').getByRole('button', { name: 'Remove Groom ticket' }));
+    await poll(down());
+    await inCard('Skills').findByText(LINE);
+    expect(inCard('Skills').getByRole('button', { name: 'Remove' })).toBeDisabled();
+    expect(inCard('Skills').getByRole('button', { name: 'Keep' })).toBeEnabled();
+    await userEvent.click(inCard('Skills').getByRole('button', { name: 'Edit Work it end to end' }));
+    expect(inCard('Skills').getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it('Repositories: typed defaults and a typed path survive it, and nothing can be written meanwhile', async () => {
+    const good = status({ projects: NAMES, repos: { PAY: ['/home/ada/pay'] }, repoDefaults: { '/home/ada/pay': { base: 'main' } } });
+    statusAnswer = good;
+    await renderSetup();
+    const pattern = (): HTMLInputElement => inCard('Repositories').getByRole('textbox', { name: 'Branch name pattern for ~/pay' }) as HTMLInputElement;
+    const path = (): HTMLInputElement => inCard('Repositories').getByRole('textbox', { name: 'Repository path' }) as HTMLInputElement;
+    await userEvent.type(pattern(), 'feature/{{key}');
+    await userEvent.selectOptions(inCard('Repositories').getByRole('combobox', { name: 'Jira project' }), 'OPS');
+    await userEvent.type(path(), '~/ops');
+
+    await poll(down());
+    expect(await inCard('Repositories').findByText(LINE)).toBeInTheDocument();
+    expect(pattern().value).toBe('feature/{key}');
+    for (const label of ['Save defaults for ~/pay', 'Add', 'Remove ~/pay']) expect(inCard('Repositories').getByRole('button', { name: label })).toBeDisabled();
+    await userEvent.type(path(), '2{Enter}');
+    expect(posts('/api/jira/repos')).toHaveLength(0);
+
+    await poll(good);
+    await waitFor(() => expect(inCard('Repositories').queryByText(LINE)).toBeNull());
+    expect(pattern().value).toBe('feature/{key}');
+    expect(path().value).toBe('~/ops2');
+    for (const label of ['Save defaults for ~/pay', 'Add', 'Remove ~/pay']) expect(inCard('Repositories').getByRole('button', { name: label })).toBeEnabled();
+  });
+
+  it('Repositories: defaults saved just before it keep showing what was saved, not the values from before', async () => {
+    const good = status({ projects: NAMES, repos: { PAY: ['/home/ada/pay'] }, repoDefaults: { '/home/ada/pay': { base: 'main' } } });
+    statusAnswer = good;
+    await renderSetup();
+    const base = (): HTMLInputElement => inCard('Repositories').getByLabelText('Default base for ~/pay') as HTMLInputElement;
+    await userEvent.clear(base());
+    await userEvent.type(base(), 'develop');
+    // The reload the save triggers is the read that finds the store down.
+    nextStatusRead = () => answer(down());
+    await userEvent.click(inCard('Repositories').getByRole('button', { name: 'Save defaults for ~/pay' }));
+    expect(await inCard('Repositories').findByText(LINE)).toBeInTheDocument();
+    expect(base().value).toBe('develop');
+  });
+
+  it('a first read that is unreadable draws the row alone', async () => {
+    statusAnswer = down();
+    await renderSetup();
+    for (const title of ['Skills', 'Repositories']) {
+      expect(inCard(title).getByText(LINE)).toBeInTheDocument();
+      expect(inCard(title).queryAllByRole('button')).toHaveLength(0);
+      expect(inCard(title).queryAllByRole('textbox')).toHaveLength(0);
+    }
   });
 });
 

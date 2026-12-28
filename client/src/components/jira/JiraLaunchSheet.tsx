@@ -6,6 +6,7 @@ import { errorMessage, useAction } from '../../hooks/useAction';
 import { useAgents } from '../../hooks/useAgents';
 import { useCopy } from '../../hooks/useCopy';
 import { useFetched } from '../../hooks/useFetched';
+import { useLastReadConfig } from '../../hooks/useLastReadConfig';
 import { useNow } from '../../hooks/useNow';
 import { useSettings } from '../../hooks/useSettings';
 import { EFFORT_OPTIONS, LAUNCH_SURFACE_OPTIONS, MODEL_OPTIONS, modelEffortFlags, sessionUrl } from '../../lib/agents';
@@ -17,7 +18,6 @@ import {
   editedPromptProblem,
   lastJiraLink,
   launchFootLine,
-  preferredBranchApplies,
   prefilledLine
 } from '../../lib/jira-branch-choice';
 import { defaultModeFor, jiraWritesStand } from '../../lib/jira-actions';
@@ -98,12 +98,16 @@ export const PREVIEW_SETTLE_MS = 350;
  *
  * **A ticket that already had a session opens from that session's setup** (#503): Open in, the repository and the branch (Continue on its branch), each
  * resolved on its own against live state — the repository only when the project still maps it, Open in only while the control is drawn, the branch only
- * when the chosen repository is that session's and its refs still list the branch (`preferredBranchApplies`). The link is the server's Jira link store, read
+ * when the chosen repository is that session's and its refs still list the branch (`useBranchState`'s `preferredApplied`). The link is the server's Jira link store, read
  * through the shell's `useJiraSessionsContext()` — no storage of this sheet's own, so a phone opens the same sheet a laptop does — and it is frozen the first
  * render that payload is known, so a later sessions poll can never move a field under the reader. Model, effort, permissions and the execute finish are NOT
  * taken from it: those stay "never the last launch" (`docs/subsystems/invariants.md` says why per-ticket reuse is not that hazard). A review sheet takes
  * nothing from it — the MR fixes its repository and branch and its own rule seeds Desktop. One `.sheet-note` says the sheet was prefilled, only when a field
  * was actually taken.
+ *
+ * **The settings store going down under an open sheet takes nothing the reader typed** (#1025): the sheet goes on drawing the settings it last read
+ * (`useLastReadConfig`), with the sentence at the top. Start waits, and so do the two reads the server would refuse meanwhile: no preview is asked for, and
+ * another repository, whose branches could not be listed, cannot be picked.
  */
 export function JiraLaunchSheet({
   issue,
@@ -127,13 +131,17 @@ export function JiraLaunchSheet({
   onWrote: () => void;
 }) {
   const { settings } = useSettings();
-  const { data, config } = useJiraContext();
+  const { data } = useJiraContext();
+  const { config, stale } = useLastReadConfig();
   const { status: agents } = useAgents();
   const { busy, error, run } = useAction();
 
   // Why the repositories and the skills are not known, or `null` once they were read (#916). It is drawn where they would be, and it holds Start — a review's
   // too, whose repository the MR names: the skill, the branch defaults and the model pair behind it are still unread, and the server refuses the launch.
-  const unread = config.state === 'ready' ? null : config.state === 'unreadable' ? jiraUnreadLine(config.reason) : 'Jira settings have not loaded';
+  // `live` is the state as of now, `config` the one drawn: with the store down under an open sheet they differ, and only what is `known` was ever read.
+  const live = stale ?? config;
+  const unread = live.state === 'ready' ? null : live.state === 'unreadable' ? jiraUnreadLine(live.reason) : 'Jira settings have not loaded';
+  const known = config.state === 'ready';
   const skills = config.state === 'ready' ? config.skills : [];
   const me = data?.me ?? null;
   const paths = review !== undefined ? review.repos : config.state === 'ready' ? (config.repos[issue.project.key] ?? []) : [];
@@ -200,13 +208,13 @@ export function JiraLaunchSheet({
   // The last session's branch is a preference only in that session's own repository: switching away re-seeds from the new repository's refs without it.
   const preferred = link !== null && link.repo === repo ? link.branch : null;
   const defaults = config.state === 'ready' ? config.repoDefaults?.[repo] : undefined;
-  const branch = useBranchState(action, repo, issue.key, issue.summary, defaults, review?.mr.sourceBranch ?? null, preferred, trigger);
+  const branch = useBranchState(action, repo, issue.key, issue.summary, defaults, review?.mr.sourceBranch ?? null, preferred, trigger, busy);
   const branchSent = branch.ready && branch.refusal === null;
   // The hint is drawn only when a field was actually taken from the link: a repository among several (a single mapped path is the same either way), an Open
   // in that is drawn, or a branch the refs still list. `now` ticks a minute at a time only while there is a link to age.
   const prefilled =
     link !== null &&
-    ((linkRepo !== null && paths.length > 1) || (surfaceFromLink && offersDesktop) || (branch.ready && preferredBranchApplies(action, branch.known, preferred)));
+    ((linkRepo !== null && paths.length > 1) || (surfaceFromLink && offersDesktop) || (branch.ready && branch.preferredApplied));
   const now = useNow(link !== null);
   const choiceKey = JSON.stringify(branch.choice);
   // The choice the preview may be asked about — the live one once it has stood still (I1). Typing (a field or a switch inside the same mode) waits
@@ -229,7 +237,8 @@ export function JiraLaunchSheet({
   // Asked only while the settled choice IS the live one: during the wait the load is `null` — `idle`, no request, and `promptText` null so Start and
   // Copy prompt are disabled — and the moment it settles the key changes once, so `useFetched` starts exactly one request for it. Start can therefore
   // never send a choice other than the one the preview was composed for: any edit after the answer makes the key differ again and the answer reads stale.
-  const previewable = branchSent && settled !== null && settled.choice === choiceKey;
+  // Not while the settings are `stale` either: the server cannot compose a prompt without them, and its refusal would stay on screen after the store is back.
+  const previewable = branchSent && settled !== null && settled.choice === choiceKey && stale === null;
   const preview = useFetched(previewable ? (signal) => fetchJiraPrompt(issue.key, action, repo, branch.choice, previewReview, signal) : null, [
     issue.key,
     actionKey,
@@ -362,7 +371,7 @@ export function JiraLaunchSheet({
   // is every `{ skill }` action. Pressing it with none picked takes the first skill, so the preview and Start are never asked about a half-chosen action.
   const skillAction = typeof action === 'string' ? null : action.skill;
   // A skill in no list reads by its id when the list was read, and `a skill` when it was not (#916, `runLabel`'s rule).
-  const skillName = (id: string): string => skills.find((k) => k.id === id)?.name ?? (unread === null ? `skill ${id}` : 'a skill');
+  const skillName = (id: string): string => skills.find((k) => k.id === id)?.name ?? (known ? `skill ${id}` : 'a skill');
   const pickAction = (next: JiraAction): void => {
     setAction(next);
     setPickedMode(null);
@@ -373,9 +382,9 @@ export function JiraLaunchSheet({
   // A skill the menu no longer lists (deleted since the action was chosen) still has to be the select's value, or React would show the first option
   // while the preview — and Start — carry another action. It is listed by its id, and the preview's refusal says what happened.
   if (skillAction !== null && !runSkills.some((k) => k.id === skillAction)) {
-    skillOptions.push({ value: actionKey, label: unread === null ? `skill ${skillAction}` : 'a skill' });
+    skillOptions.push({ value: actionKey, label: known ? `skill ${skillAction}` : 'a skill' });
   }
-  const skillSub = skillAction !== null ? skillName(skillAction) : unread === null ? `${runSkills.length} on this machine` : 'not known';
+  const skillSub = skillAction !== null ? skillName(skillAction) : known ? `${runSkills.length} on this machine` : 'not known';
   const tiles: { key: string; title: string; sub: string; glyph: 'play' | 'document' | 'sparkle'; on: boolean; disabled?: boolean; hint?: string; pick: () => void }[] = [
     { key: 'execute', title: JIRA_BUILTIN_TILE_LABELS.execute, sub: 'plan, change, test, PR', glyph: 'play', on: action === 'execute', pick: () => pickAction('execute') },
     { key: 'context', title: JIRA_BUILTIN_TILE_LABELS.context, sub: 'you drive', glyph: 'document', on: action === 'context', pick: () => pickAction('context') },
@@ -387,7 +396,7 @@ export function JiraLaunchSheet({
       on: skillAction !== null,
       // Nothing to pick from: the tile stays drawn, so the machine's lack is visible, and says why it cannot be pressed.
       disabled: runSkills.length === 0 && skillAction === null,
-      hint: runSkills.length === 0 && skillAction === null ? (unread ?? 'no skills on this machine') : undefined,
+      hint: runSkills.length === 0 && skillAction === null ? (known ? 'no skills on this machine' : (unread ?? undefined)) : undefined,
       pick: () => {
         if (skillAction === null && runSkills.length > 0) pickAction({ skill: runSkills[0].id });
       }
@@ -475,6 +484,7 @@ export function JiraLaunchSheet({
         )
       ) : (
         <>
+          {stale !== null && <div className="sheet-blocked">{unread}</div>}
           {prefilled && link !== null && <div className="sheet-note">{prefilledLine(link.startedAt, now)}</div>}
           {/* A group of buttons, not a select: three picture tiles, so what Claude will do is seen before it is chosen. `aria-pressed` rather than a radiogroup,
               for Segmented's reason — each press applies at once. The name is the title; the sub-line is the description. */}
@@ -530,7 +540,7 @@ export function JiraLaunchSheet({
 
           <div className="sheet-field">
             <span className="set-name">Repository</span>
-            {unread !== null && paths.length === 0 ? (
+            {!known && paths.length === 0 ? (
               <div className={config.state === 'loading' ? 'sheet-note' : 'sheet-blocked'}>{config.state === 'loading' ? 'loading…' : unread}</div>
             ) : paths.length === 1 ? (
               <span className="sheet-static" title={paths[0]}>
@@ -542,6 +552,7 @@ export function JiraLaunchSheet({
                 label="Repository"
                 value={repo}
                 onChange={setRepo}
+                disabled={stale !== null}
                 options={paths.map((p) => ({ value: p, label: projectLabel(p), title: p }))}
               />
             ) : (
@@ -549,13 +560,14 @@ export function JiraLaunchSheet({
                 label="Repository"
                 value={repo}
                 onChange={setRepo}
+                disabled={stale !== null}
                 options={[{ value: '', label: 'choose…' }, ...paths.map((p) => ({ value: p, label: displayPath(p, data?.home ?? null) }))]}
               />
             )}
           </div>
 
           {/* Not under unread settings: its `choose a repository first` would ask for a pick Repository does not offer then. */}
-          {(unread === null || repo !== '') && <JiraBranchSection branch={branch} action={action} repo={repo} home={data?.home ?? null} />}
+          {(known || repo !== '') && <JiraBranchSection branch={branch} action={action} repo={repo} home={data?.home ?? null} />}
 
           {/* A div, not a label: the Copy chip is a second control inside it, and a label would hand its click to the first one. The textarea names itself. */}
           <div className="sheet-field">

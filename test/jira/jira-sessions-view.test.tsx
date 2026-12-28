@@ -53,7 +53,7 @@ describe('JiraSessionList resizable columns', () => {
     const payload = { links: [link], reachable: true, rowsAt: null } as unknown as JiraSessionsPayload;
     render(
       <TableColumnsProvider>
-        <JiraSessionsContext.Provider value={{ data: payload, reload: jest.fn(() => Promise.resolve()) }}>
+        <JiraSessionsContext.Provider value={{ data: payload, error: null, reload: jest.fn(() => Promise.resolve()) }}>
           <JiraSessionList
             issues={[{ key: 'PAY-1', type: { name: 'Story', level: 0, subtask: false }, parent: null }]} search="" now={Date.now()} childrenOf={new Map()} onOpenIssue={jest.fn()} onRun={jest.fn()} unavailable={null} boardName="Board"
             onOpenJiraPage={jest.fn()}

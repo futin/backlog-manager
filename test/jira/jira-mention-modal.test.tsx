@@ -281,7 +281,7 @@ const tree = () => {
     <div className="shell">
       <TimeZoneContext.Provider value={zone}>
         <JiraContext.Provider value={status}>
-          <JiraSessionsContext.Provider value={{ data: sessions, reload: () => Promise.resolve() }}>
+          <JiraSessionsContext.Provider value={{ data: sessions, error: null, reload: () => Promise.resolve() }}>
             <JiraMentionsProvider enabled>
               <JiraMentionsView onOpenJiraPage={() => {}} onOpenPage={onOpenPage} />
             </JiraMentionsProvider>

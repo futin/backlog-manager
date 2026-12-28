@@ -156,7 +156,7 @@ function mount(
   return render(
     <SettingsProvider>
       <JiraContext.Provider value={{ data: status(opts.status), loading: false, error: false, reload }}>
-        <JiraSessionsContext.Provider value={{ data: opts.sessions ?? null, reload: reloadSessions }}>
+        <JiraSessionsContext.Provider value={{ data: opts.sessions ?? null, error: null, reload: reloadSessions }}>
           <JiraDetail
             issue={opts.issue ?? CARD}
             childrenOf={opts.childrenOf ?? null}
@@ -1853,7 +1853,7 @@ describe('JiraDetail — a sub-task\'s parent: the link, its read and the parent
     view.rerender(
       <SettingsProvider>
         <JiraContext.Provider value={{ data: status(), loading: false, error: false, reload }}>
-          <JiraSessionsContext.Provider value={{ data: null, reload: reloadSessions }}>
+          <JiraSessionsContext.Provider value={{ data: null, error: null, reload: reloadSessions }}>
             <JiraDetail issue={other} childrenOf={null} onOpenIssue={onOpenIssue} back={null} onBack={onBack} onWrote={onWrote} onRun={onRun} onClose={() => {}} />
           </JiraSessionsContext.Provider>
         </JiraContext.Provider>
@@ -2003,7 +2003,7 @@ describe('JiraDetail — the ticket body, through the modal', () => {
     <SettingsProvider>
       <GitlabContext.Provider value={{ data: f.gitlab, error: null, refresh: () => Promise.resolve(f.gitlab) }}>
         <JiraContext.Provider value={{ data: f.status, loading: false, error: false, reload: jest.fn() }}>
-          <JiraSessionsContext.Provider value={{ data: f.sessions, reload: jest.fn(() => Promise.resolve()) }}>
+          <JiraSessionsContext.Provider value={{ data: f.sessions, error: null, reload: jest.fn(() => Promise.resolve()) }}>
             <JiraDetail
               issue={f.issue}
               childrenOf={null}

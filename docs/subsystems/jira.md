@@ -401,7 +401,8 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   load (`usePickedJiraBoard`), its own `Search sessions` text, no FilterBar and no view switch. The table's bar is drawn in every state and `All tickets` on is scoped
   to every linked ticket whatever the board is doing, so the rail badge's click (page `sessions`, filters `{ chip: 'needs-you', allTickets: true }`) never waits on a
   board read. With All tickets off, a live session that needs you is drawn even off the board (`buildListRows`), so the page always holds what the rail's
-  Needs-you badge counts. The five list filters stay `useJiraListFilters`' module store.
+  Needs-you badge counts. The five list filters stay `useJiraListFilters`' module store. Until a sessions read has succeeded the table's body says so
+  (`sessionsUnreadLine`: `loading…`, or `Jira sessions cannot be read — <reason>`), never `No sessions on <board>` (#1025).
 - **The Detail dialog** (`components/jira/JiraDetail.tsx`) keeps the modal's slot on the Escape stack and reads `GET /api/jira/issue/:key` fresh on open for the
   description (through `renderMarkdown`, the sanitising `marked` config `ItemModal` also uses), the children and the boards holding it. The held answer is
   stamped with its key, so a late answer for an issue the modal has left is dropped. The children draw as a tree (the detail's direct children with their
@@ -416,7 +417,7 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   controls do not blink to disabled. A `reread: false` answer is a success like any other: the modal does not read the body.
   **The agent column (Jira sessions, spec §7.3, §7.5)** is `JiraDetail`'s left side, from `useJiraSessionsContext()` — ONE `useJiraSessions({ open, enabled })` instance
   (`hooks/JiraSessionsContext.tsx`, mounted by `App`'s shell around the rail AND the section — `enabled` is `configured: true`, `open` is "Jira is the current section"; 15 s through
-  `useRefreshing`, a failed read keeps the last answer) that the dialog, `Run ▾`, the card's chip and the rail's Needs-you badge all share. Live cards
+  `useRefreshing`, a failed read keeps the last answer and sets `error` beside it) that the dialog, `Run ▾`, the card's chip and the rail's Needs-you badge all share. Live cards
   (`JiraSessionCard`) come newest first: a state strip with its age (`pollAge`, never a
   clock of the component's own), the linked-how tag, the short id; `Unlink` only on a `branch` link and `Stop` only when the row carries a `stopState`, both
   through the dialog's `sessionWrite`, which reloads the sessions, the status and the board. The waiting question's text is never drawn, only its state
@@ -442,7 +443,9 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   back (#880).
   The base has a never-blocking hint too, `defaultBaseProblem`'s `base is a branch name, without origin/`, which the route also refuses with: the tool adds
   `origin/` itself, so a stored prefix would make every Start exit 4.
-  Settings that are loading or unread draw one row in Boards, Repositories and Skills alike (`JiraConfigRow`), with no list and no form.
+  Settings that are loading or unread draw one row in Boards, Repositories and Skills alike (`JiraConfigRow`), with no list and no form. Once Repositories
+  and Skills have read theirs, a store that goes down draws that row above the list they last read and disables every write there, so an open editor keeps its
+  text ([invariants.md](invariants.md#a-jira-surface-reads-the-stored-settings-as-one-of-three-states-never-as-empty), #1025).
   `JiraConnectionGroup` is a read-only report. Every landed write reloads the shell's status, even if
   the page has gone.
 - **`POST /api/jira/sweep` is site-wide only** — it takes no `{ boardId }` (a deviation from spec §5/§8): the per-board `now` already exists as `boards/sweep`, which
@@ -747,7 +750,8 @@ section (ten dialogs). The browser still never talks to Jira or the dashboard: e
   `useJiraSessionsContext()` and frozen the first render that payload is known, seeds Open in (its `surface`, while the control is drawn; a `null` one falls
   through to `launchSurfaceDefault`), the repository (only a path the project still maps) and the branch (Continue on it, only in that session's own
   repository and only while its refs list it and it is not the mapped checkout's — `preferredBranchApplies`), each resolved on its own, and one
-  `.sheet-note` reads `Prefilled from the last session · <age>` when any of them was taken. Model, effort, permissions and the execute finish still never
+  `.sheet-note` reads `Prefilled from the last session · <age>` when any of them was taken. A sessions answer that lands after the branches seeds the
+  branch then too, unless the branch fields were already edited or a Start is out (#1025). Model, effort, permissions and the execute finish still never
   come from it, and a review sheet takes nothing from it. Start stays HOME-ONLY under multi-dashboard: the sheet draws no machine picker and `dispatch-jira` takes no
   `machine`, because the mapped repository is a path in this machine's Jira settings and means nothing on another. A landed Start calls `onStarted`, which reloads
   the shell's status (the strip) and the sessions payload and nudges the board. The server

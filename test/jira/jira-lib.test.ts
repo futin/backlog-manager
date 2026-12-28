@@ -1692,6 +1692,17 @@ describe('the branch choice wire', () => {
     await expect(fetchJiraRefs('/x', null)).rejects.toThrow('malformed response');
   });
 
+  it('fetchJiraRefs refuses an answer without the field its `available` promises (#1025)', async () => {
+    // Both are read during render, so a guard that let them through would throw inside the launch sheet and Setup.
+    for (const body of [{ repo: '/r', available: true }, { repo: '/r', available: true, branches: null }, { repo: '/r', available: false }]) {
+      answer(200, body);
+      await expect(fetchJiraRefs('/r', null)).rejects.toThrow(/^malformed response$/);
+    }
+    const empty = { repo: '/r', available: true, branches: [] };
+    answer(200, empty);
+    await expect(fetchJiraRefs('/r', null)).resolves.toEqual(empty);
+  });
+
   it('fetchJiraWorktrees reads the payload and rejects on a refusal or a malformed body', async () => {
     const payload = { worktrees: [], unavailable: [] };
     const f = answer(200, payload);

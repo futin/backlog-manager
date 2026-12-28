@@ -551,7 +551,7 @@ describe('the Jira row’s Needs-you badge', () => {
     <SettingsProvider>
       <ProjectsContext.Provider value={{ data: null, drawn: BOTH, reload: () => {} }}>
         <JiraContext.Provider value={configured}>
-          <JiraSessionsContext.Provider value={{ data, reload: () => Promise.resolve() }}>
+          <JiraSessionsContext.Provider value={{ data, error: null, reload: () => Promise.resolve() }}>
             <SideRail section={section} onChange={onChange} provisional={false} />
           </JiraSessionsContext.Provider>
         </JiraContext.Provider>
@@ -751,7 +751,7 @@ describe('the Jira row’s Needs-you badge', () => {
         <SettingsProvider>
           <ProjectsContext.Provider value={{ data: null, drawn: BOTH, reload: () => {} }}>
             <JiraContext.Provider value={{ ...configured, data: data as unknown as JiraStatusPayload }}>
-              <JiraSessionsContext.Provider value={{ data: payload([]), reload: () => Promise.resolve() }}>
+              <JiraSessionsContext.Provider value={{ data: payload([]), error: null, reload: () => Promise.resolve() }}>
                 <SideRail section="jira" onChange={onChange} provisional={false} />
               </JiraSessionsContext.Provider>
             </JiraContext.Provider>

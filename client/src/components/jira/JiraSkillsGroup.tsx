@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { useJiraContext } from '../../hooks/JiraContext';
 import { useAction } from '../../hooks/useAction';
 import { useDialogEscape } from '../../hooks/useDialogEscape';
+import { useLastReadConfig } from '../../hooks/useLastReadConfig';
 import { useMountedRef } from '../../hooks/useMountedRef';
 import { EFFORT_OPTIONS, MODEL_OPTIONS } from '../../lib/agents';
 import { skillCommand } from '../../lib/jira-actions';
@@ -151,9 +152,13 @@ const SCOPE = "this machine · the prompts a card's Run menu and an MR's Review 
  * `JiraReposGroup` follows. A refusal (400 with the field's sentence, 404 for a skill another tab removed, 503 while the Jira settings cannot be read) is
  * shown under the add row in the server's words and changes nothing locally: the typed name and template stay in their fields, and a refused `×` removes
  * no row. A landed write reloads even if this page has gone (`reload` is the shell's, which outlives it), for the reason `JiraBoardSheet`'s save does.
+ *
+ * **While the settings store is down** the card keeps the list it last read under `JiraConfigRow`'s sentence (`useLastReadConfig`, #1025), so an open editor
+ * and a half-typed skill stay. Everything that writes is held: `Save`, `Add`, `×` and its question's `Remove`, ↑ and ↓. The text fields are not.
  */
 export function JiraSkillsGroup() {
-  const { data, config, error: unreadable, reload } = useJiraContext();
+  const { data, error: unreadable, reload } = useJiraContext();
+  const { config, stale: storeDown } = useLastReadConfig();
   const mounted = useMountedRef();
   const [name, setName] = useState('');
   const [prompt, setPrompt] = useState('');
@@ -174,7 +179,7 @@ export function JiraSkillsGroup() {
   const latest = useRef({ data, readable: !unreadable });
   latest.current = { data, readable: !unreadable };
 
-  // Unread skills are not no skills (#916): the row alone, with no built-in pair, no count and no add row to save over a list nobody can see.
+  // Skills never read are not no skills (#916): the row alone, with no built-in pair, no count and no add row to save over a list nobody can see.
   if (config.state !== 'ready') {
     return (
       <SettingsGroup title="Skills" scope={SCOPE}>
@@ -183,6 +188,8 @@ export function JiraSkillsGroup() {
     );
   }
   const { skills, builtinModels } = config;
+  // What a control that writes waits on; a text field waits on `busy` alone.
+  const held = busy || storeDown !== null;
   const limit = skillLimitWhy(name, prompt);
   const ready = name.trim() !== '' && prompt.trim() !== '' && limit === null;
   const order = [...new Set(skills.map((k) => k.id))];
@@ -209,7 +216,7 @@ export function JiraSkillsGroup() {
   }
 
   function add(): void {
-    if (!ready) return;
+    if (held || !ready) return;
     // `group` is the segment on screen: the add row sits under one group and adds to it (spec §2).
     const body = { name: name.trim(), prompt: prompt.trim(), group: shown } satisfies JiraSkillWrite;
     write('skills', body, 'the skill was not saved', () => {
@@ -269,7 +276,7 @@ export function JiraSkillsGroup() {
   /** The ↑/↓ pair for one skill row; a repeated id gets its first row's pair, since both act on the same place in the group's slice. */
   function arrows(skill: JiraSkill): ReactNode {
     const at = slice.indexOf(skill.id);
-    const locked = busy || stale || asking === skill.id;
+    const locked = held || stale || asking === skill.id;
     return (
       <span className="jira-setup-move">
         <Chip variant="flat" size={28} aria-label={`Move ${skill.name} up`} disabled={locked || at <= 0} onClick={() => move(skill.id, -1)}>
@@ -335,6 +342,7 @@ export function JiraSkillsGroup() {
           title={label}
           initial={pair}
           busy={busy}
+          held={held}
           onSave={(draft) => saveBuiltin(id, draft)}
           onCancel={() => {
             setEditing(null);
@@ -371,6 +379,7 @@ export function JiraSkillsGroup() {
           key={key}
           skill={skill}
           busy={busy}
+          held={held}
           onSave={(draft) => save(skill, draft)}
           onCancel={() => {
             // The alert row may hold this editor's refusal; with the editor gone it would speak about nothing on screen.
@@ -389,6 +398,7 @@ export function JiraSkillsGroup() {
           testId={`jira-skill-delete-${skill.id}`}
           onAccept={() => remove(skill)}
           onDismiss={() => setAsking(null)}
+          acceptDisabled={held}
         >
           Remove {skill.name}? {copy.stops}
         </Confirm>
@@ -397,7 +407,7 @@ export function JiraSkillsGroup() {
           type="button"
           className="jira-setup-x"
           aria-label={`Remove ${skill.name}`}
-          disabled={busy}
+          disabled={held}
           onClick={() => {
             // One open thing per card: the question replaces any editor, as opening an editor replaces the question.
             setEditing(null);
@@ -438,6 +448,7 @@ export function JiraSkillsGroup() {
 
   return (
     <SettingsGroup title="Skills" scope={SCOPE}>
+      {storeDown !== null && <JiraConfigRow config={storeDown} />}
       <div className="set-row">
         <Segmented
           skin="pill"
@@ -491,7 +502,7 @@ export function JiraSkillsGroup() {
           onChange={(e) => setPrompt(e.target.value)}
         />
         {limit !== null && <span className="set-error">{limit}</span>}
-        <Chip size={28} disabled={busy || !ready} onClick={add}>
+        <Chip size={28} disabled={held || !ready} onClick={add}>
           Add
         </Chip>
       </div>
@@ -555,16 +566,18 @@ function skillLimitWhy(name: string, prompt: string): string | null {
  * Review's sub-line while Review is pressed, the `Model` and `Effort` selects, then `Save` / `Cancel`. Its own component so its draft lives and dies with it — a cancelled edit leaves nothing
  * behind for the next one — and so `useDialogEscape` is called exactly while it is open: Escape has one owner (bug-23), and this editor joins the stack as
  * `ui/Confirm` does, a non-dialog entry with no listener of its own, cancelling itself and nothing under it. While `busy` its close does nothing, so the press
- * is absorbed and the draft is still there for a refusal (#880).
+ * is absorbed and the draft is still there for a refusal (#880). `held` is `busy` or the settings store being down (#1025), and holds `Save` alone.
  */
 function SkillEditor({
   skill,
   busy,
+  held,
   onSave,
   onCancel
 }: {
   skill: JiraSkill;
   busy: boolean;
+  held: boolean;
   onSave: (draft: { name: string; prompt: string; group: JiraSkillGroup; model: string; effort: string }) => void;
   onCancel: () => void;
 }) {
@@ -615,7 +628,7 @@ function SkillEditor({
       </div>
       <ModelEffortFields pair={pair} busy={busy} onChange={setPair} />
       <div className="jira-skill-edit-actions">
-        <Chip variant="ink" size={28} disabled={busy || !ready} onClick={() => onSave({ name, prompt, group, ...pair })}>
+        <Chip variant="ink" size={28} disabled={held || !ready} onClick={() => onSave({ name, prompt, group, ...pair })}>
           Save
         </Chip>
         <Chip size={28} disabled={busy} onClick={onCancel}>
@@ -653,18 +666,20 @@ function ModelEffortFields({
 /**
  * A built-in's editor: the skill editor's head (`Editing <label>`, `Esc cancels`), then the two selects and `Save` / `Cancel` — no name, template or group, since
  * a built-in's wording and place are code. The editor's one Escape owner is the `useDialogEscape` call here, as in `SkillEditor`, held while
- * `busy` in the same way: only one editor is ever open.
+ * `busy` in the same way, and `held` holds its `Save` as there: only one editor is ever open.
  */
 function ModelEffortEditor({
   title,
   initial,
   busy,
+  held,
   onSave,
   onCancel
 }: {
   title: string;
   initial: { model?: string; effort?: string };
   busy: boolean;
+  held: boolean;
   onSave: (draft: { model: string; effort: string }) => void;
   onCancel: () => void;
 }) {
@@ -678,7 +693,7 @@ function ModelEffortEditor({
       </div>
       <ModelEffortFields pair={pair} busy={busy} onChange={setPair} />
       <div className="jira-skill-edit-actions">
-        <Chip variant="ink" size={28} disabled={busy} onClick={() => onSave(pair)}>
+        <Chip variant="ink" size={28} disabled={held} onClick={() => onSave(pair)}>
           Save
         </Chip>
         <Chip size={28} disabled={busy} onClick={onCancel}>

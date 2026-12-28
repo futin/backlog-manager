@@ -254,7 +254,7 @@ function drawRow(mrs: GitlabMr[], opts: { links?: JiraSessionsPayload['links']; 
   const wrap = (children: ReactNode) => (
     <JiraContext.Provider value={{ data: jira, loading: false, error: false, reload: jest.fn() }}>
       <JiraSessionsContext.Provider
-        value={{ data: { links: opts.links ?? [], reachable: true, rowsAt: new Date().toISOString() }, reload: jest.fn(() => Promise.resolve()) }}
+        value={{ data: { links: opts.links ?? [], reachable: true, rowsAt: new Date().toISOString() }, error: null, reload: jest.fn(() => Promise.resolve()) }}
       >
         <GitlabContext.Provider value={{ data, error: null, refresh: () => Promise.resolve(data) }}>{children}</GitlabContext.Provider>
       </JiraSessionsContext.Provider>
@@ -278,7 +278,7 @@ function drawNext(
   return render(
     <JiraContext.Provider value={{ data: jira, loading: false, error: false, reload: jest.fn() }}>
       <JiraSessionsContext.Provider
-        value={{ data: { links: opts.links ?? [], reachable: true, rowsAt: new Date().toISOString() }, reload: jest.fn(() => Promise.resolve()) }}
+        value={{ data: { links: opts.links ?? [], reachable: true, rowsAt: new Date().toISOString() }, error: null, reload: jest.fn(() => Promise.resolve()) }}
       >
         <GitlabContext.Provider value={{ data, error: null, refresh: () => Promise.resolve(data) }}>
           <JiraDeliveryTab

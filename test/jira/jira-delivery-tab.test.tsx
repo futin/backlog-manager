@@ -269,7 +269,7 @@ function tree(opts: Opts = {}) {
     <SettingsProvider>
       <GitlabContext.Provider value={{ data: gl, error: null, refresh: () => Promise.resolve(gl) }}>
         <JiraContext.Provider value={{ data: status(opts.skills), loading: false, error: false, reload: jest.fn() }}>
-          <JiraSessionsContext.Provider value={{ data: live, reload: jest.fn(() => Promise.resolve()) }}>
+          <JiraSessionsContext.Provider value={{ data: live, error: null, reload: jest.fn(() => Promise.resolve()) }}>
             <JiraTicketBody
               issue={issue}
               detail={detail(issue)}
@@ -745,7 +745,7 @@ describe('JiraDeliveryTab — no rows', () => {
       <SettingsProvider>
         <GitlabContext.Provider value={{ data, error: null, refresh: () => Promise.resolve(data) }}>
           <JiraContext.Provider value={{ data: status(), loading: false, error: false, reload: jest.fn() }}>
-            <JiraSessionsContext.Provider value={{ data: noSessions(), reload: jest.fn(() => Promise.resolve()) }}>
+            <JiraSessionsContext.Provider value={{ data: noSessions(), error: null, reload: jest.fn(() => Promise.resolve()) }}>
               <JiraDeliveryTab
                 issue={ISSUE}
                 now={Date.now()}

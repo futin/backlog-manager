@@ -20,15 +20,16 @@ const INTERVAL_OPTIONS = (Object.keys(SYNC_INTERVALS) as SyncInterval[]).map((va
  * pace), or an answer with no `interval` — an API one release older than this client, the `withOlderApiDefaults` situation in `useGitlab.ts` — each draws no
  * card, rather than a pill holding a value the server never said. A wrong selected value would be worse than an absent card: it would read as the setting.
  *
- * The pill shows the server's answer after a refetch, never the value clicked — `GithubSyncGroup`'s rule, for its reason: a save the server refused (a
- * `database unavailable` 503 that writes nothing) must leave the old value selected, and only the server knows which happened. A refusal's
+ * The pill shows the server's answer, never the value clicked — `GithubSyncGroup`'s rule, for its reason: a save the server refused (a
+ * `database unavailable` 503 that writes nothing) must leave the old value selected, and only the server knows which happened. A save it TOOK is such an
+ * answer, so the interval goes into the held status at once (`confirmInterval`, #1025) and a refetch that then fails cannot leave the old one drawn. A refusal's
  * sentence replaces the row's hint until the next pick, and a request that never reached the server reads `could not save — <message>`. The pill is
  * disabled while a save and its refetch are out, so a second click cannot race the first one's answer.
  *
  * It owns no fetch of its own: the shell's `GitlabProvider` does, so this card, the Sources row and the ticket MR rows read one answer on one clock.
  */
 export function GitlabSyncGroup() {
-  const { data, refresh } = useGitlabContext();
+  const { data, refresh, confirmInterval } = useGitlabContext();
   // `useAction` (#822): its guard keeps two picks in one tick from posting twice, and `busy` holds the control until the status re-read lands too.
   const { busy, error, run } = useAction();
 
@@ -41,6 +42,7 @@ export function GitlabSyncGroup() {
     run(async () => {
       try {
         await updateGitlabSync(interval);
+        confirmInterval?.(interval);
       } finally {
         await refresh().catch(() => undefined);
       }
@@ -54,7 +56,9 @@ export function GitlabSyncGroup() {
           value={current}
           options={INTERVAL_OPTIONS}
           onChange={(interval) => {
-            if (interval !== current) save(interval);
+            // With an error standing, the value drawn may not be the server's: a write that never answered may have landed. So picking the drawn value is then
+            // a real request, not "no change" (`GithubSyncGroup`'s #884 rule).
+            if (interval !== current || error !== null) save(interval);
           }}
           disabled={busy}
           label="Sync interval"
