@@ -35,6 +35,7 @@ import {
   orchFixture,
   plan,
   planGitFixture,
+  posts,
   projStateDir,
   queueItem,
   readRunJson,
@@ -993,7 +994,7 @@ test('pr 5.3: a _base- worktree still holding the run branch keeps it, with one 
 });
 
 // The other three ways git can answer badly. Each is housekeeping after the status write, so each says so once and `finish` still exits 0.
-for (const [what, arrange, line, branchKept] of [
+const RUN_BRANCH_FAILURES = [
   [
     'a run branch that cannot be read',
     (fx) => gitOk(fx.project, 'update-ref', '-d', `refs/heads/${fx.runBranch}`),
@@ -1017,7 +1018,9 @@ for (const [what, arrange, line, branchKept] of [
     /was kept: git refused to delete it/,
     true
   ]
-]) {
+];
+
+for (const [what, arrange, line, branchKept] of RUN_BRANCH_FAILURES) {
   test(`pr 5.3: ${what} is reported once, naming the branch, and finish still exits 0`, (t) => {
     const fx = handPrRun(t);
     arrange(fx);
@@ -1031,6 +1034,37 @@ for (const [what, arrange, line, branchKept] of [
     const said = stderrLines(out).filter((l) => l.startsWith(`run branch ${fx.runBranch} `));
     assert.equal(said.length, 1, out.stderr);
     assert.match(said[0], line);
+  });
+}
+
+// The claims come after the run branch in `cmdFinish`, so an arm that left early would exit 0 with the line above printed and still hold them (#240).
+for (const [what, arrange, line] of RUN_BRANCH_FAILURES) {
+  test(`pr 5.3: ${what} does not stop a tracker run's finish from releasing its claims`, async (t) => {
+    const fx = prFixture(t);
+    const gate = gateRoutes([apiItem(fx.project, 5)], { 5: GROOMED_TASK_BODY });
+    const init = await withApi(gate, (port) =>
+      runApi(fx.project, fx.home, port, 'init', '--project', fx.project, '--merge-mode', 'pr')
+    );
+    assert.equal(init.out.status, 0, init.out.stderr);
+    const file = runFile(fx.home, fx.project);
+    const written = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.deepEqual(written.queue.map((q) => q.id), ['5']);
+    // `needs-answers` is the stage whose claim outlives its item, so it is what an ordinary finish still has to give back.
+    Object.assign(written.queue[0], { stage: 'needs-answers', claim: { commentId: 505 } });
+    fs.writeFileSync(file, `${JSON.stringify(written, null, 2)}\n`);
+    arrange({ ...fx, file, runBranch: written.base });
+
+    const { out, requests } = await withApi(claimRoutes(fx.project), (port) =>
+      runApi(fx.project, fx.home, port, 'finish', '--status', 'done')
+    );
+
+    assert.equal(out.status, 0, out.stderr);
+    assert.match(out.stderr, line);
+    assert.deepEqual(
+      posts(requests, 'release').map((r) => [r.body.id, r.body.commentId, r.body.reason]),
+      [['#5', 505, 'finished']]
+    );
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).status, 'done');
   });
 }
 
