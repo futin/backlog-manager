@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 
 import type { JiraChildrenIndex, modalTree } from '../../lib/jira-lanes';
+import { childrenCount } from '../../lib/jira-copy';
 import type { DeckEntry } from '../../lib/jira-deck';
 import type { JiraIssue, JiraIssueDetail } from '../../../../shared/types';
 import { Chevron } from '../ui/Chevron';
@@ -17,8 +18,11 @@ import { ChildrenTree } from './ChildrenTree';
  * `could not read the ticket — …` and a second copy here would be the same failure twice; `No child tickets.` when the read has none (and the summary then
  * carries no count, as the tab carries none). Children come from the detail read, so a card's copy cannot draw them before it lands.
  *
- * **Comments** holds today's note, `Comments stay in Jira — v1 neither reads nor writes them.` with the issue's own link — the mock's comment list is a
- * mock (spec §6). Closed, because it is a pointer elsewhere and not a reading.
+ * A list the server cut (`childrenTruncated`) says so in three places (#881): the count reads `200+`, a line under the tree says `only the first 200 are
+ * listed` with the ticket's link, and the bar's caption names the children it counts.
+ *
+ * **Comments** says where comments are — `Comments are not shown here. Mentions of you, and your replies, are on Jira › Mentions.` — with the issue's own
+ * link; the mock's comment list is a mock (spec §6). Closed, because it is a pointer elsewhere and not a reading.
  *
  * Both folds' open state is this mount's; the body keys the tab by the ticket, so a walk step lands on the next ticket's Children open again.
  */
@@ -50,12 +54,32 @@ export function JiraChildrenTab({
   const [childrenOpen, setChildrenOpen] = useState(true);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const direct = detail === null ? 0 : detail.children.length;
+  const cut = detail?.childrenTruncated === true;
+  const inJira = (
+    <a href={src.url} target="_blank" rel="noreferrer">
+      {`${src.key} in Jira ↗`}
+    </a>
+  );
 
   let childrenBody: ReactNode = null;
   if (detail !== null && tree !== null) {
     childrenBody = (
       <div className="jira-detail-pane">
-        <ChildrenTree direct={direct} tree={tree} underway={underway} childrenOf={childrenOf} onOpenIssue={onOpenIssue} onOpenPage={onOpenPage} head={false} />
+        <ChildrenTree
+          direct={direct}
+          tree={tree}
+          underway={underway}
+          childrenOf={childrenOf}
+          onOpenIssue={onOpenIssue}
+          onOpenPage={onOpenPage}
+          head={false}
+          cut={cut}
+        />
+        {cut && (
+          <p className="jira-modal-comments">
+            {`only the first ${direct} are listed`} · {inJira}
+          </p>
+        )}
       </div>
     );
   } else if (detail !== null) {
@@ -74,8 +98,8 @@ export function JiraChildrenTab({
           <>
             <Chevron dir={childrenOpen ? 'down' : 'right'} />
             <span className="jira-fold-label">Children</span>
-            {direct > 0 && <span className="jira-tab-count">{direct}</span>}
-            {tree !== null && tree.rows.length > direct && <span className="jira-fold-meta">{`${tree.rows.length} in all`}</span>}
+            {detail !== null && direct > 0 && <span className="jira-tab-count">{childrenCount(detail)}</span>}
+            {tree !== null && tree.rows.length > direct && <span className="jira-fold-meta">{`${tree.rows.length}${cut ? '+' : ''} in all`}</span>}
           </>
         }
       >
@@ -93,10 +117,7 @@ export function JiraChildrenTab({
         }
       >
         <p className="jira-modal-comments jira-fold-body">
-          Comments stay in Jira — v1 neither reads nor writes them.{' '}
-          <a href={src.url} target="_blank" rel="noreferrer">
-            {`${src.key} in Jira ↗`}
-          </a>
+          Comments are not shown here. Mentions of you, and your replies, are on Jira › Mentions. {inJira}
         </p>
       </Fold>
     </div>

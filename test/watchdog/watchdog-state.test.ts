@@ -103,7 +103,7 @@ describe('WatchdogStateService', () => {
       consecutiveFailures: 0,
       lastSessionId: null,
       lastError: null,
-      recovered: false,
+      awaitingRecovery: false,
       exhaustedLogged: false,
       disabledLogged: false,
       // bug-39: the `stopped` line's once-per-condition guard, unset like

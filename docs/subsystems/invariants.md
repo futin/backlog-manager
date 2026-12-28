@@ -421,7 +421,9 @@ tick skip the item. It is bounded to one release in a row because an execute can
 board-started run that has no run file yet (server memory, so readable only while the stack is up — with it down there is no board to have started one, and the
 check is skipped); a `started:` marker on any open item in the main checkout or a linked worktree, since an in-place groom or execute in a linked worktree
 writes its marker there; a live claim; and, on a tracker project, a fresh remote run, because between items such a run holds no claim and the claim race alone
-would let a tick slip an item in under it. The orchestrator's own `.worktrees/<id>` trees, execute's `.worktrees/execute-<id>` trees and a PR-mode groom's
+would let a tick slip an item in under it. A remote run that is `paused` counts too, while its last stamp is younger than fifteen minutes: the server calls no
+finished status fresh (#878), so the tick reads its `updatedAt`, and the bound is there because nothing on this machine can end another machine's run.
+The orchestrator's own `.worktrees/<id>` trees, execute's `.worktrees/execute-<id>` trees and a PR-mode groom's
 `.worktrees/groom-<id>` trees are skipped, because the run file speaks for the first and the lock and the candidate exclusions for the others, and a killed
 execute or groom there would otherwise block the project for good. A tracker project with the stack down is `idle: stack down`, taken before the lock. A tracker
 project whose repo the server's poller has not read yet, cannot read, or read into no rows for it is
@@ -2744,7 +2746,8 @@ The third entry that is not a dialog is the Skills card's inline editor (`SkillE
 `Edit` swaps a row, in place, for its fields pre-filled with a Group toggle and `Save` / `Cancel`, and the editor calls `useDialogEscape(onCancel)` for exactly
 as long as it is mounted — so Escape cancels the edit and nothing under it (the issue modal), and the editor binds no listener of its own. `Cancel` and Escape
 are the same function: both close the editor and clear the card's alert row, because a refusal shown there belonged to the edit that is gone and would otherwise
-speak about nothing on screen. It is a component of its own so that its draft, like its place on the stack, lives and dies with it.
+speak about nothing on screen. While a write is out neither works: the editor's close does nothing, though its entry still absorbs the press, and the group
+switch is disabled, for the reason below. It is a component of its own so that its draft, like its place on the stack, lives and dies with it.
 
 The fourth entry that is not a dialog is the Jira Board's drag (`JiraDragEscape`, `components/jira/JiraDragEscape.tsx`, Jira board drag-and-drop spec §4.6). dnd-kit
 ends a drag on Escape through its own listeners — the keyboard sensor's cancel code, the pointer and touch sensors' `keydown` — and has no imperative cancel, so the
@@ -2752,6 +2755,13 @@ stack cannot end a drag itself; what it can do is make sure the same press close
 and its close does nothing: dnd-kit cancels the drag and the press stops there, instead of also closing a dialog, a sheet or a popover under the board. It comes off
 one macrotask AFTER the drag ends, never in the dispatch that ended it — dnd-kit's listener and the stack's `window` listener see the one Escape in an order neither
 controls, and unmounting on the drag's end would let the stack find the entry beneath on top and close it too. Still ten dialogs counted.
+
+**A form is not closed over its own write (#880).** The Skills editors, the board sheet and the Dashboards sheet used to close on Escape with the save still out.
+A save that was then refused had no form left to say so on: the typed draft was gone, and a closed form reads as a stored one. So `FormSheet` takes `busy`, and
+while it is true Escape, the scrim and ✕ do nothing; the two inline editors do the same. The entry stays on the stack with an empty close rather than leaving
+it, or the press would reach whatever sits underneath. Nobody is locked in: every write ends at `WRITE_FETCH_TIMEOUT_MS`. The three launch sheets do not pass
+it, on purpose: a start can take many seconds, and the session it starts shows on the board without the sheet. `test/guards/one-home.test.ts` holds that list,
+so a new sheet has to choose.
 
 Ranking is by **mount order**, a contract and not an accident: the entry's position is fixed for the dialog's mounted lifetime (registration effect keyed on
 `[]`, `onClose` read through a ref rewritten every render), because every call site passes an inline arrow and an effect keyed on `[onClose]` would re-push the
@@ -3030,9 +3040,16 @@ otherwise explain it are exactly what the next fifty events push out.
 
 The counter is zeroed by anything that proves the run of refusals is over — a spawn that returned a session id, the run heartbeating again, a person's own
 resume from the board — so a transient outage leaves no ceiling behind for the next crash. The `fresh` case clears it on the BRANCH rather than inside the
-`recovered` guard: that guard needs `attempts > 0`, and a run of pure refusals has spent none, so the one state this field exists for would have been precisely
-the state that never cleared it. `noteBoardResume` clears it for a reason worth stating separately — the stand-down exists to ask a person to act, and a person
-who acts must not be asked again for the same reason the moment their resumed session takes its usual ninety seconds to heartbeat.
+`recovered` guard: that guard needs a spawn that started a session, and a run of pure refusals has none, so the one state this field exists for would have been
+precisely the state that never cleared it. `noteBoardResume` clears it for a reason worth stating separately — the stand-down exists to ask a person to act, and a
+person who acts must not be asked again for the same reason the moment their resumed session takes its usual ninety seconds to heartbeat.
+
+**#878 applies the same reading to every flag on the entry.** An entry lives as long as its run, so a flag reset at only one rung of `visit()`'s ladder survives
+any event that leaves the ladder earlier. A usage hold ended by a hand-typed `--resume` left `heldResumePending` set, and the next, unrelated crash got a resume
+free of the cap; `recovered` was set once and never cleared, so a second resume that worked left the feed ending on `spawned`; and a second switch-off logged
+nothing. The `fresh` branch now ends everything that belongs to the crash, and a test compares the whole entry after it, so a flag added later has to be decided
+there. `RUN_IN_PROGRESS_CODE` joined `RESUME_LOCKED_CODE` as a refusal that is not a failure: it says that the run is alive again, and counting it logged a
+`failed` line for a healthy run.
 
 ### The Resume coupling: the board offers a hand resume exactly when the sweeper will not
 
@@ -4411,9 +4428,9 @@ followed `Link` and the comments read did not, so a claim past the first page wa
 clocks, but not the fact that each stream's listing is eventually consistent. On 2026-09-29 another machine's groom promoted brickwright#22 into #28 and
 closed #22 eighteen seconds later; one poll here got #22's close and #27 but not #28 yet, the mark moved to #22's stamp, and every later `since` excluded #28 —
 the board lacked it for hours while #27 and #29 on either side of it showed, and only a restart's full read would have brought it back. The overlap
-re-reads a few minutes per tick at no cost the cache notices (it upserts by number and by id), and because the request is a function of the mark
-alone, never of the clock, a quiet repo re-sends the same URL and its ETag still earns a `304`. The mark itself stays the newest stamp the list returned; only
-the request moves back.
+re-reads a few minutes per tick at no cost the cache notices (it upserts by number and by id), and because the request stays the same while the mark
+does, a quiet repo re-sends the same URL and its ETag still earns a `304` — as long as those minutes fit one page; the longer case is under #876 below. The
+mark itself stays the newest stamp the list returned; only the request moves back.
 
 **A `200` whose body cannot be read is a failed read, and its ETag is never kept (#865).** Both streams used to store the ETag before a row was read and to take
 an unreadable page as an empty one. The mark had not moved, so the next tick sent the same URL with that ETag, got a `304`, and a cold board stayed empty with
@@ -4432,6 +4449,26 @@ alone: a GitHub GET, and any Jira or GitLab read, answered 2xx whose body broke 
 
 `test/server/unreadable-body.test.ts` lists every method of the three clients as a read or an exception. The ETag is also stored only after a read's last page
 is absorbed.
+
+**An ETag is kept only for a list that fits one page with room left on it (#876).** GitHub's ETag covers the page it came with. Page 1's was stored for the
+whole list, so while page 1 stood still a `304` hid every change on page 2; a page of exactly 100 rows has the same hole, because row 101 lands on a page the
+ETag never covered. All three list reads take it through `wholeListEtag`, which answers `null` for a longer list, and that list is then read in full. PR rows
+move the issues mark for the same reason a full page matters: they come back in the issues list, and a hundred of them newer than the newest issue made every
+tick read the same full page again.
+
+Moving the mark is not enough when a hundred rows or more changed within the overlap of each other, as a bulk relabel or an import does: the overlap brings
+them all back, a list that long has no ETag, and with nothing else changing the mark never moves, so every tick paid for the whole list, about 480 requests an
+hour per stream at 15 s. So the overlap is dropped once it has done its work (`heldMark`): when such a list is read in full five minutes or more after its mark
+was first held, a lagging row would have appeared, and later reads ask from one second past the mark, the first stamp not yet read. Not from the mark itself,
+because `since` is inclusive and a bulk edit can put every row under one stamp. The five minutes run on this machine's clock from when it first held the mark,
+not from GitHub's stamp, so clock skew cannot shorten them. A burst therefore costs full reads for about five minutes, then `304`s; the next change moves the
+mark and brings the overlap back.
+
+**An answer sent for before a write never undoes that write (#876).** Reads and this server's own writes share the maps, and an answer already on its way
+when a claim, a move or a delete landed used to be put in over it: a held item drew as free, or a deleted claim came back, until something else changed.
+`upsertNewer` compares GitHub's `updated_at` first, and on a tie, which is common because the stamp is whole seconds, keeps a copy written here after the
+request was sent. The order comes from a counter rather than the clock, since two events in one millisecond, or a clock stepped back, have no order there.
+Only the PR index compares the stamp alone: nothing here writes a PR row.
 
 **A write's own response moves neither mark (#852).** `absorbIssue` used to move the issues mark, past anything the poll had not caught up with. On a repo the
 cold sweep had not reached yet that was far worse than a lag: the first sync then asked only from five minutes before the write, so nearly the whole backlog was
@@ -5929,13 +5966,26 @@ one change on the repository and have to be staged together by a person who can 
 readable `_Imported from backlog/<path>_` line. A re-run rebuilds `old id → #n` by reading each indexed issue's body and parsing that comment, prints
 `resuming: <k> of <total> item(s) already imported`, and skips those items in pass 1. Two properties make this the right place for the record. It survives a crash
 that killed the importing process between two requests, which a local file would not; and it cannot disagree with the tracker, because it IS on the tracker. **The
-comment and the readable line are two different things** and only the comment is ever parsed — the line is for a human reading the issue, and rewording it is a
-prose change, while rewording the comment would break every resume. An issue with no footer is skipped when the map is built: it is somebody's own issue, filed by
+comment and the readable line are two different things**: the id is only ever read from the comment, and the line is for a human reading the issue. The parser
+does require both, as the last two lines of the body (#870), so rewording either one breaks the resume of an import already part way through. An issue with no
+footer is skipped when the map is built: it is somebody's own issue, filed by
 hand, and taking a number off it would map an item onto a stranger's work.
 
-Three rules keep that key intact across resumes, each learned from migrating this repo's own backlog. The LAST marker in a body is the one parsed, never the
-first: the footer is always appended at the very end, while an item's own text can quote the marker format — and read from the top, such an item resolved to
-`<id>` and was re-created on every resume. Pass 2's cross-link rewrite never touches the marker (`=` is an excluded left neighbour in `OLD_ID`): rewritten to
+**A footer is believed only on an issue we filed, and one that cannot be believed stops the import** (#870). On a public repository anyone can file an issue
+ending in a valid footer for an item id they read off `backlog/`. Planted before a resume, it made the resume skip that item, never create it, and then delete
+its file. So a footer naming an item of this import needs `filedByUs: true` on the issue's row, and two issues of ours naming one item are refused as well, where
+the later one used to win silently. It is a stop and not a skip because the key is also absent when the server is older or has not yet confirmed a colleague's
+permission: skipping would then create every one of those items a second time. The whole scan runs before the first write, so there is nothing to undo.
+
+The same stop covers an issue of ours that carries an item's marker line without ending in the footer, when no other issue of ours claims that item. Text added
+below the footer in the browser produces exactly that, and so does an issue quoting a footer; reading it as a quote would create the item a second time without
+a word. On an issue without `filedByUs: true` a marker outside the footer is ignored, since otherwise any stranger's quote could block an import. One gap
+remains: an issue of a colleague the server has not confirmed yet, whose footer was also moved, is not noticed and its item is created again.
+
+Three rules keep that key intact across resumes, each learned from migrating this repo's own backlog. Only a footer that ENDS the body is parsed, after dropping
+a `bm:groomed-at` line and blank lines below it: the footer is always appended at the very end, while an item's own text can quote the marker format — and read
+from the top, such an item resolved to `<id>` and was re-created on every resume. Pass 2's cross-link rewrite never touches the marker (`=` is an excluded left
+neighbour in `OLD_ID`): rewritten to
 `from=#4`, the key matched nothing, and the next resume re-created every issue pass 2 had already patched — 72 duplicates here. And pass 2 prepends the
 `_From #n._` line only to a body that does not already open with one, because a resume re-patches every issue a previous pass 2 reached.
 
@@ -6143,7 +6193,7 @@ server's clock (the soonest syncing board's `polledAt` plus its interval plus `u
 `JIRA_STATUS_FLOOR_MS`, and no timer at all while unconfigured or with no syncing board), not re-armed a fixed interval after an answer; a focus read, that
 timer's read and a Setup save's `reload` can overlap, and it keeps the newest-read-wins sequence counter instead. Unlike `/api/trackers` the route reads no
 git — it answers from memory, the env and the Jira settings — so the overlap costs a cheap read, not a spawn. `useJiraBoard`, the Board page's issue list, has no
-server clock to chase and IS built on `useCoalescedFetch`. Both exceptions cover the fetch SCHEDULING, not the focus subscription: `useRefreshing` and
+server clock to chase and IS built on `useCoalescedFetch`; it is armed while its board syncs, and for an `off` board only until its first successful read (#880). Both exceptions cover the fetch SCHEDULING, not the focus subscription: `useRefreshing` and
 `useNewestReadPoll` both subscribe through one hook, `useWindowFocus` (#376), so what differs between them is what a focus asks for, never how it is heard.
 
 **The exceptions share one scheduler, not one hand copy each (#822).** `useTrackers`, `useJira` and `useJiraMentions` each carried the same timer ref,

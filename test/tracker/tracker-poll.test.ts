@@ -6,13 +6,15 @@ import { join } from 'node:path';
 import { fakeSyncStore } from '../helpers/tracker-sync';
 import type { FakeSyncStore } from '../helpers/tracker-sync';
 import { GITHUB_TIMEOUT_MS, GithubClient } from '../../server/src/tracker/github.client';
-import { IDENTITY_RETRY_MS, SECONDARY_BACKOFF_MS, TrackerPollerService, keepsBody } from '../../server/src/tracker/poller.service';
+import { IDENTITY_RETRY_MS, LABELS_RETRY_MS, SECONDARY_BACKOFF_MS, SINCE_OVERLAP_MS, TrackerPollerService, keepsBody } from '../../server/src/tracker/poller.service';
 import { POINTS_LABELS, TRACKER_LABELS } from '../../server/src/tracker/labels';
 import { claimsFor, renderClaim } from '../../server/src/tracker/claim';
 import { CLAIM_MARKER, TICK_OUTCOME_MARKER } from '../../shared/types';
 import { ATTENTION_LINE, ATTENTION_PREFIX } from '../../server/src/tracker/attention';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { makeProject } from '../helpers/store';
+import { ISSUES_READ, REPO_COMMENTS_READ, listServer } from '../helpers/github-lists';
+import type { ListServer } from '../helpers/github-lists';
 import type { RegistryService } from '../../server/src/registry/registry.service';
 
 /**
@@ -715,25 +717,169 @@ describe('the label bootstrap', () => {
     p.disarm();
   });
 
-  it('retries on the next tick when a create fails, and stops once it succeeds', async () => {
-    const { poller: p, calls } = poller(registryOf(githubProject()), [
-      ['/issues?', { status: 200, body: [] }],
-      // Every create fails on the first tick and succeeds on the second: seventeen
-      // creates a tick, so the eighteenth call onwards is the second tick's.
-      ['POST /labels', (n): Canned => (n <= TRACKER_LABELS.length ? { status: 500, body: { message: 'boom' } } : { status: 201 })],
-      ['GET /labels', { status: 200, body: [] }]
-    ]);
-    await p.tick();
-    const first = calls.filter((c) => c.method === 'POST').length;
-    expect(first).toBe(TRACKER_LABELS.length);
+  /**
+   * #867: a readable repo whose token may not write refused every create on every 15 s sync — one list and up to eleven creates each time, a large share of the
+   * hourly budget. A refusal now ends the attempt and holds the next one off for `LABELS_RETRY_MS`.
+   */
+  describe('a refusal is held off (#867)', () => {
+    const FORBIDDEN: Canned = { status: 403, body: { message: 'Resource not accessible by personal access token' }, headers: { 'x-ratelimit-remaining': '4000' } };
+    const T0 = Date.parse('2026-12-01T00:00:00Z');
+    let now: jest.SpyInstance<number, []>;
 
-    // A failed create leaves the flag down, so the next tick tries again —
-    // and once they all succeed, a third tick creates nothing.
-    await p.tick();
-    expect(calls.filter((c) => c.method === 'POST').length).toBe(first * 2);
-    await p.tick();
-    expect(calls.filter((c) => c.method === 'POST').length).toBe(first * 2);
-    p.disarm();
+    beforeEach(() => {
+      now = jest.spyOn(Date, 'now').mockReturnValue(T0);
+    });
+
+    afterEach(() => {
+      now.mockRestore();
+    });
+
+    const lists = (calls: Call[]): number => calls.filter((c) => c.method === 'GET' && c.url.includes('/labels')).length;
+    const creates = (calls: Call[]): number => calls.filter((c) => c.method === 'POST' && c.url.endsWith('/labels')).length;
+
+    it('stops at the first refused create, does not repeat it on the next sync, and asks once more after LABELS_RETRY_MS', async () => {
+      const { poller: p, calls } = poller(registryOf(githubProject()), [
+        ['/issues?', { status: 200, body: [issue(1, '2026-09-01T00:00:00Z')] }],
+        ['POST /labels', FORBIDDEN],
+        ['GET /labels', { status: 200, body: [] }]
+      ]);
+      await p.tick();
+      expect([lists(calls), creates(calls)]).toEqual([1, 1]);
+      // The repo is readable, and the board shows its items rather than an error about a label.
+      const summary = await p.summary('futin/x');
+      expect([summary.access, summary.detail]).toEqual(['ok', null]);
+      expect(p.issues('futin/x').map((i) => i.number)).toEqual([1]);
+
+      for (let at = 15_000; at < LABELS_RETRY_MS; at += 15_000) {
+        now.mockReturnValue(T0 + at);
+        await p.tick();
+      }
+      expect([lists(calls), creates(calls)]).toEqual([1, 1]);
+
+      now.mockReturnValue(T0 + LABELS_RETRY_MS);
+      await p.tick();
+      expect([lists(calls), creates(calls)]).toEqual([2, 2]);
+      p.disarm();
+    });
+
+    it('holds off a refused label list too, and creates nothing', async () => {
+      const { poller: p, calls } = poller(registryOf(githubProject()), [
+        ['/issues?', { status: 200, body: [] }],
+        ['/labels', FORBIDDEN]
+      ]);
+      await p.tick();
+      now.mockReturnValue(T0 + LABELS_RETRY_MS - 1);
+      await p.tick();
+      expect([lists(calls), creates(calls)]).toEqual([1, 0]);
+      expect((await p.summary('futin/x')).access).toBe('ok');
+      now.mockReturnValue(T0 + LABELS_RETRY_MS);
+      await p.tick();
+      expect([lists(calls), creates(calls)]).toEqual([2, 0]);
+      p.disarm();
+    });
+
+    it.each([
+      ['a create', 'POST /labels', 1],
+      ['the list', 'GET /labels', 0]
+    ])('puts the repo to sleep when %s meets the hourly limit, and sends no further create', async (_what, rule, sent) => {
+      const reset = T0 / 1000 + 600;
+      const { poller: p, calls } = poller(registryOf(githubProject()), [
+        ['/issues?', { status: 200, body: [] }],
+        [rule, { status: 403, body: { message: 'API rate limit exceeded' }, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) } }],
+        ['GET /labels', { status: 200, body: [] }]
+      ]);
+      await p.tick();
+      expect(creates(calls)).toBe(sent);
+      const summary = await p.summary('futin/x');
+      expect(summary.access).toBe('rate-limited');
+      expect(summary.detail).toContain(new Date(reset * 1000).toISOString());
+
+      const reads = (): number => calls.filter((c) => c.url.includes('/repos/')).length;
+      const before = reads();
+      now.mockReturnValue(T0 + 599_000);
+      await p.tick();
+      expect(reads()).toBe(before);
+
+      // The sleep is the only wait a limit asks for: the first sync after the reset reaches the labels again.
+      now.mockReturnValue(T0 + 600_000);
+      await p.tick();
+      expect(lists(calls)).toBe(2);
+      p.disarm();
+    });
+
+    it('goes on past a 422, which means the label is there, and does not ask again', async () => {
+      const { poller: p, calls } = poller(registryOf(githubProject()), [
+        ['/issues?', { status: 200, body: [] }],
+        ['POST /labels', (n): Canned => (n === 1 ? { status: 422, body: { message: 'Validation Failed' } } : { status: 201 })],
+        ['GET /labels', { status: 200, body: [] }]
+      ]);
+      await p.tick();
+      expect(creates(calls)).toBe(TRACKER_LABELS.length);
+      now.mockReturnValue(T0 + LABELS_RETRY_MS);
+      await p.tick();
+      expect([lists(calls), creates(calls)]).toEqual([1, TRACKER_LABELS.length]);
+      p.disarm();
+    });
+
+    it('stops asking for good once the creates succeed after a hold-off', async () => {
+      const { poller: p, calls } = poller(registryOf(githubProject()), [
+        ['/issues?', { status: 200, body: [] }],
+        ['POST /labels', (n): Canned => (n === 1 ? { status: 500, body: { message: 'boom' } } : { status: 201 })],
+        ['GET /labels', { status: 200, body: [] }]
+      ]);
+      await p.tick();
+      expect(creates(calls)).toBe(1);
+      for (const at of [1, 2, 3]) {
+        now.mockReturnValue(T0 + at * LABELS_RETRY_MS);
+        await p.tick();
+      }
+      expect([lists(calls), creates(calls)]).toEqual([2, 1 + TRACKER_LABELS.length]);
+      p.disarm();
+    });
+
+    /**
+     * The guard for the next extra request, whatever its name: everything but the two list reads is refused for an hour of 15 s syncs. The fixture makes every
+     * extra request the poller has: a MEMBER to resolve, a merged PR whose base an `in-review` issue waits on, that issue's `execute/` branch, missing labels,
+     * and the viewer. The cap is 60 viewer reads (`IDENTITY_RETRY_MS`) plus 12 each (one per five minutes) of the permission read, the PR read, the branch
+     * read, the label list and the label create.
+     * One request asked on every sync is 240 by itself, so it cannot fit.
+     */
+    const HOURLY_CAP = 60 + 5 * 12;
+
+    it.each<[string, [string, Canned][]]>([
+      ['the two list reads', []],
+      ['the two list reads and the label list, so the creates are reached', [['GET /labels', { status: 200, body: [] }]]]
+    ])('spends at most the capped number of extra requests in one hour on a repo that refuses everything but %s', async (_what, allowed) => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        const merged = '2026-10-25T09:00:00Z';
+        const rows = [
+          issue(1, '2026-09-01T00:00:00Z', { labels: [{ name: 'type:bug' }, { name: 'in-review' }], author_association: 'MEMBER', user: { login: 'alice' } }),
+          issue(2, '2026-09-01T00:00:00Z', { body: 'Refs #1', state: 'closed', closed_at: merged, pull_request: { merged_at: merged } })
+        ];
+        const { poller: p, calls } = poller(registryOf(githubProject()), [
+          ['/issues?', { status: 200, body: rows }],
+          ['/issues/comments?', { status: 200, body: [] }],
+          ...allowed,
+          ['', FORBIDDEN]
+        ]);
+        for (let at = 0; at < 60 * 60_000; at += 15_000) {
+          now.mockReturnValue(T0 + at);
+          await p.tick();
+        }
+        p.disarm();
+        const isListRead = (c: Call): boolean => c.url.includes('/issues?') || c.url.includes('/issues/comments?');
+        // Every sync ran to its extra requests, and the fixture reaches each of them; without this a quiet hour would prove nothing.
+        expect(calls.filter(isListRead)).toHaveLength(480);
+        const extra = calls.filter((c) => !isListRead(c));
+        for (const part of ['/permission', '/pulls/2', '/git/matching-refs/', '/labels', '/user']) expect(extra.some((c) => c.url.includes(part))).toBe(true);
+        expect(creates(calls) > 0).toBe(allowed.length > 0);
+        expect(extra.length).toBeLessThanOrEqual(HOURLY_CAP);
+        expect((await p.summary('futin/x')).access).toBe('ok');
+      } finally {
+        warn.mockRestore();
+      }
+    });
   });
 });
 
@@ -1065,7 +1211,7 @@ describe('a 200 whose body cannot be read', () => {
   it.each([
     ['issues', '/issues?', issueReads, [issue(1, '2026-09-01T00:00:00Z')]],
     ['comments', '/issues/comments?', commentReads, []]
-  ] as const)('%s: both pages land, and the stored ETag is page 1’s, the URL the next tick asks for', async (_name, rule, reads, rows) => {
+  ] as const)('%s: both pages land, and no ETag is kept, because page 1’s says nothing about page 2 (#876)', async (_name, rule, reads, rows) => {
     const page2 = 'https://api.github.com/repositories/1/rows?page=2';
     const { poller: p, calls } = poller(registryOf(githubProject()), [
       ['page=2', { status: 200, body: [], headers: { etag: 'W/"page-2"' } }],
@@ -1075,7 +1221,7 @@ describe('a 200 whose body cannot be read', () => {
     await p.tick();
     await p.tick();
     expect(calls.some((c) => c.url === page2)).toBe(true);
-    expect(reads(calls)[1].headers['if-none-match']).toBe('W/"page-1"');
+    expect(reads(calls)[1].headers['if-none-match']).toBeUndefined();
     p.disarm();
   });
 
@@ -1090,6 +1236,210 @@ describe('a 200 whose body cannot be read', () => {
     expect(summary.polledAt).not.toBeNull();
     await p.tick();
     expect(issueReads(calls)[1].headers['if-none-match']).toBe('W/"empty"');
+    p.disarm();
+  });
+});
+
+/**
+ * #876. A page's ETag speaks for that page alone, so it may stand for the list only when the list IS that one page and has room left on it. And a read is a
+ * picture of GitHub from when it was sent: a write of this server that landed after that moment is newer than the read's answer, however late it arrives.
+ */
+describe('long lists and late answers (#876)', () => {
+  const stamp = (minute: number): string => new Date(Date.UTC(2026, 8, 1, 0, minute)).toISOString().replace('.000Z', 'Z');
+  const pull = (number: number, updated: string, over: Record<string, unknown> = {}): Record<string, unknown> =>
+    issue(number, updated, { pull_request: { url: 'u', merged_at: null }, ...over });
+  const comment = (id: number, updated: string, body: string): Record<string, unknown> => ({
+    id,
+    issue_url: 'https://api.github.com/repos/futin/x/issues/1',
+    html_url: `https://github.com/futin/x/issues/1#issuecomment-${id}`,
+    created_at: '2026-09-01T00:00:00Z',
+    updated_at: updated,
+    user: { login: 'futin' },
+    author_association: 'OWNER',
+    body
+  });
+  const reads = (gh: ListServer, match: RegExp): ListServer['calls'] => gh.calls.filter((c) => match.test(c.url));
+  function over(gh: ListServer): TrackerPollerService {
+    return new TrackerPollerService(registryOf(githubProject()), new GithubClient(gh.fetch), fakeSyncStore().repo);
+  }
+  const states = (p: TrackerPollerService): [number, string][] => p.issues('futin/x').map((i) => [i.number, i.state]);
+
+  it('100 pull request rows on page 1 and a new issue on page 2: the next sync shows the issue, although page 1 would answer 304', async () => {
+    const gh = listServer();
+    gh.issues = Array.from({ length: 100 }, (_, i) => pull(i + 1, stamp(i))) as never;
+    const p = over(gh);
+    await p.tick();
+    expect(p.issues('futin/x')).toEqual([]);
+
+    gh.issues.push(issue(500, stamp(200)) as never);
+    await p.tick();
+    expect(states(p)).toEqual([[500, 'open']]);
+    p.disarm();
+  });
+
+  it('exactly 100 rows and no next page: no ETag is sent at the next sync', async () => {
+    const gh = listServer();
+    // One stamp for all, so the mark's overlap keeps the whole list in the second read as well.
+    gh.issues = Array.from({ length: 100 }, (_, i) => issue(i + 1, stamp(0))) as never;
+    const p = over(gh);
+    await p.tick();
+    await p.tick();
+    expect(reads(gh, ISSUES_READ).map((c) => c.ifNoneMatch)).toEqual([undefined, undefined]);
+    p.disarm();
+  });
+
+  it('one short page sends its ETag at the next sync, and the 304 moves polledAt', async () => {
+    const gh = listServer();
+    gh.issues = Array.from({ length: 99 }, (_, i) => issue(i + 1, stamp(0))) as never;
+    const p = over(gh);
+    await p.tick();
+    // The mark moved, so the second URL differs from the first; the ETag still matches because the rows do.
+    const before = (await p.summary('futin/x')).polledAt as string;
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    await p.tick();
+    expect(reads(gh, ISSUES_READ)[1].ifNoneMatch).toEqual(expect.any(String));
+    expect(Date.parse((await p.summary('futin/x')).polledAt as string)).toBeGreaterThan(Date.parse(before));
+    p.disarm();
+  });
+
+  it('pull request rows move the mark, so a repo with many of them returns to one short page', async () => {
+    const gh = listServer();
+    gh.issues = [issue(1, stamp(0)), ...Array.from({ length: 120 }, (_, i) => pull(i + 2, stamp(i + 1)))] as never;
+    const p = over(gh);
+    await p.tick();
+    await p.tick();
+    const [, , second] = reads(gh, ISSUES_READ);
+    expect(second.url).toContain(`since=${encodeURIComponent('2026-09-01T01:55:00.000Z')}`);
+    expect(reads(gh, ISSUES_READ)).toHaveLength(3);
+    p.disarm();
+  });
+
+  it.each([
+    ['issues, all under one stamp', ISSUES_READ, 'issues', (i: number) => issue(i + 1, stamp(0))],
+    ['pull requests, seconds apart', ISSUES_READ, 'issues', (i: number) => pull(i + 1, `2026-08-31T23:5${7 + Math.floor(i / 60)}:${String(i % 60).padStart(2, '0')}Z`)],
+    ['comments, all under one stamp', REPO_COMMENTS_READ, 'repoComments', (i: number) => comment(i + 1, stamp(0), 'hi')]
+  ] as const)('150 %s, then nothing: read in full for SINCE_OVERLAP_MS, then one empty page and free 304s', async (_name, match, list, row) => {
+    const gh = listServer();
+    gh[list] = Array.from({ length: 150 }, (_, i) => row(i)) as never;
+    const p = over(gh);
+    const t0 = Date.now();
+    const clock = jest.spyOn(Date, 'now');
+    const tickAt = async (ms: number): Promise<ListServer['calls']> => {
+      clock.mockReturnValue(t0 + ms);
+      const from = gh.calls.length;
+      await p.tick();
+      return gh.calls.slice(from).filter((c) => match.test(c.url));
+    };
+    const since = (call: { url: string }): string => new URL(call.url).searchParams.get('since') as string;
+    const mark = Math.max(...gh[list].map((r) => Date.parse(r.updated_at)));
+    try {
+      expect(await tickAt(0)).toHaveLength(2);
+      // Lag may still hide a row, so the overlap stays, and the read that proves it has passed is itself a full one.
+      for (const ms of [15_000, SINCE_OVERLAP_MS - 1, SINCE_OVERLAP_MS]) {
+        const full = await tickAt(ms);
+        expect(full).toHaveLength(2);
+        expect(Date.parse(since(full[0]))).toBe(mark - SINCE_OVERLAP_MS);
+      }
+      const short = await tickAt(SINCE_OVERLAP_MS + 15_000);
+      expect(short.map((c) => [Date.parse(since(c)), c.ifNoneMatch])).toEqual([[mark + 1000, undefined]]);
+      const quiet = await tickAt(SINCE_OVERLAP_MS + 30_000);
+      expect(quiet.map((c) => [Date.parse(since(c)), typeof c.ifNoneMatch])).toEqual([[mark + 1000, 'string']]);
+
+      // The next change is seen, and its own mark is asked from with the overlap again.
+      const next = mark + SINCE_OVERLAP_MS + 60_000;
+      gh[list].push({ ...row(500), updated_at: new Date(next).toISOString().replace('.000Z', 'Z') } as never);
+      await tickAt(SINCE_OVERLAP_MS + 45_000);
+      const after = await tickAt(SINCE_OVERLAP_MS + 60_000);
+      expect(after.map((c) => Date.parse(since(c)))).toEqual([next - SINCE_OVERLAP_MS]);
+    } finally {
+      clock.mockRestore();
+      p.disarm();
+    }
+  });
+
+  it('a row that lags behind the mark of a long list is still found while the overlap is kept', async () => {
+    const gh = listServer();
+    gh.issues = Array.from({ length: 150 }, (_, i) => issue(i + 1, stamp(10))) as never;
+    const p = over(gh);
+    const t0 = Date.now();
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(t0);
+    try {
+      await p.tick();
+      gh.issues.push(issue(500, stamp(9)) as never);
+      clock.mockReturnValue(t0 + SINCE_OVERLAP_MS);
+      await p.tick();
+      expect(states(p)).toContainEqual([500, 'open']);
+    } finally {
+      clock.mockRestore();
+      p.disarm();
+    }
+  });
+
+  it.each([
+    ['a newer stamp', stamp(9)],
+    ['the same stamp', stamp(5)]
+  ])('an issues response sent before a move and landing after it leaves the issue closed: %s', async (_name, written) => {
+    const gh = listServer();
+    gh.issues = [issue(31, stamp(5))] as never;
+    const p = over(gh);
+    const { reached, release } = gh.hold(ISSUES_READ);
+    const tick = p.tick();
+    await reached;
+    p.absorbIssue('futin/x', issue(31, written, { state: 'closed' }) as never);
+    release();
+    await tick;
+    expect(states(p)).toEqual([[31, 'closed']]);
+    p.disarm();
+  });
+
+  it('a response newer than the write replaces it, and so does one sent after the write under the same stamp', async () => {
+    const gh = listServer();
+    gh.issues = [issue(31, stamp(9), { state: 'closed' })] as never;
+    const p = over(gh);
+    const { reached, release } = gh.hold(ISSUES_READ);
+    const tick = p.tick();
+    await reached;
+    p.absorbIssue('futin/x', issue(31, stamp(5)) as never);
+    release();
+    await tick;
+    expect(states(p)).toEqual([[31, 'closed']]);
+
+    p.absorbIssue('futin/x', issue(31, stamp(9), { title: 'written' }) as never);
+    await p.tick();
+    // The list is unchanged, so its ETag would answer 304; a changed row under the write's own stamp is what is asked about here.
+    gh.issues = [issue(31, stamp(9), { title: 'read later' })] as never;
+    await p.tick();
+    expect(p.issues('futin/x').map((i) => i.title)).toEqual(['read later']);
+    p.disarm();
+  });
+
+  it('an older copy of a pull request does not reopen one the index holds as merged', async () => {
+    const gh = listServer();
+    gh.issues = [issue(1, stamp(0)), pull(2, stamp(5), { body: 'Closes #1' })] as never;
+    const p = over(gh);
+    const { reached, release } = gh.hold(ISSUES_READ);
+    const tick = p.tick();
+    await reached;
+    p.absorbIssue('futin/x', pull(2, stamp(9), { body: 'Closes #1', state: 'closed', closed_at: stamp(9), pull_request: { url: 'u', merged_at: stamp(9) } }) as never);
+    release();
+    await tick;
+    expect(p.reviewPullOpen('futin/x', 1)).toBe(false);
+    p.disarm();
+  });
+
+  it('a comment edited or deleted while the repo-wide read was out keeps the edit and stays deleted', async () => {
+    const gh = listServer();
+    gh.repoComments = [comment(900, stamp(5), `${CLAIM_MARKER} old`), comment(901, stamp(5), `${CLAIM_MARKER} doomed`)] as never;
+    const p = over(gh);
+    const { reached, release } = gh.hold(REPO_COMMENTS_READ);
+    const tick = p.tick();
+    await reached;
+    p.absorbComment('futin/x', comment(900, stamp(5), `${CLAIM_MARKER} edited`) as never);
+    p.absorbComment('futin/x', comment(901, stamp(5), `${CLAIM_MARKER} doomed`) as never);
+    p.forgetComment('futin/x', 901);
+    release();
+    await tick;
+    expect([...p.comments('futin/x')].map((c) => [c.id, c.body])).toEqual([[900, `${CLAIM_MARKER} edited`]]);
     p.disarm();
   });
 });

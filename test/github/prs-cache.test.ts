@@ -2,9 +2,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { GithubClient } from '../../server/src/tracker/github.client';
+import { GITHUB_TIMEOUT_MS, GithubClient } from '../../server/src/tracker/github.client';
 import { TrackerPollerService } from '../../server/src/tracker/poller.service';
-import { ACTIONS_CONCURRENCY, PR_TTL_MS, PullRequestsService } from '../../server/src/tracker/pulls.service';
+import { ACTIONS_CONCURRENCY, ACTIONS_RETRY_MS, PR_TTL_MS, PullRequestsService } from '../../server/src/tracker/pulls.service';
 import { DatabaseUnavailableError } from '../../server/src/database/database-unavailable.error';
 import { fakeSyncStore, type FakeSyncStore } from '../helpers/tracker-sync';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
@@ -478,6 +478,31 @@ describe('PullRequestsService freshness around writes', () => {
     expect(due.polledAt).toBe(new Date(clock).toISOString());
   });
 
+  it('two update-branch writes on one repo keep both due times, so a GET at each mark reads GitHub (#876)', async () => {
+    const { gh, prs } = rig();
+    await prs.list(NOW);
+    const seven = fakePr(gh, FAKE_REPO, 7);
+    const nine = fakePr(gh, FAKE_REPO, 9);
+    expect(await prs.updateBranch({ repo: FAKE_REPO, number: 7, headSha: seven.headRefOid })).toMatchObject({ ok: true, status: 202 });
+    clock = NOW + 20_000;
+    expect(await prs.updateBranch({ repo: FAKE_REPO, number: 9, headSha: nine.headRefOid })).toMatchObject({ ok: true, status: 202 });
+
+    clock = NOW + 30_000;
+    await prs.list(clock);
+    expect(lists(gh, FAKE_REPO)).toBe(2);
+    // GitHub finishes #9's update after that read; only a read at #9's own mark can see it.
+    nine.headRefOid = C;
+    clock = NOW + 50_000;
+    const out = view((await prs.list(clock)).repos, FAKE_REPO);
+    expect(lists(gh, FAKE_REPO)).toBe(3);
+    expect(out.prs.find((p) => p.number === 9)?.headSha).toBe(C);
+
+    // Both marks are answered: nothing is due until the TTL.
+    clock = NOW + 51_000;
+    await prs.list(clock);
+    expect(lists(gh, FAKE_REPO)).toBe(3);
+  });
+
   it("a due read that is discarded for a splice leaves the repo due, so the update's head still reaches the page on the next GET", async () => {
     const { gh, prs } = rig();
     await prs.list(NOW);
@@ -828,6 +853,101 @@ describe('PullRequestsService — checks from Actions when the rollup is refused
     expect(armed).toMatchObject({ ok: true, result: { pr: { checks: 'success' } } });
     const one = await prs.readOne(FAKE_REPO, 7);
     expect(one).toMatchObject({ ok: true, pr: { row: { checks: 'success', checkCounts: { total: 1, failing: 0, running: 0 } } } });
+  });
+
+  it('a disarm of a PR with nothing armed keeps the check counts, in the answer and in the cache (#876)', async () => {
+    const { gh, prs } = refusedRig();
+    gh.addWorkflowRun(FAKE_REPO, fakePr(gh, FAKE_REPO, 7).headRefOid, { jobs: [{ name: 'test' }] });
+    const counts = { checks: 'success', checkCounts: { total: 1, failing: 0, running: 0 } };
+    expect(seven(await prs.list(NOW))).toMatchObject(counts);
+    expect(await prs.autoMerge({ repo: FAKE_REPO, number: 7, enable: false })).toMatchObject({ ok: true, result: { outcome: 'noop', pr: counts } });
+    expect(seven(await prs.list(NOW))).toMatchObject(counts);
+    expect(lists(gh, FAKE_REPO)).toBe(1);
+  });
+
+  // #876: a refusal for a missing permission is the same for every row, and a stalled REST must not hold the list back past the client's 60 s.
+  describe('what stops the fallback', () => {
+    /** `refusedRig` with 25 open PRs on futin/x: #7, #9 and #20 to #42. */
+    function manyRig(): Rig {
+      const r = refusedRig();
+      for (let n = 20; n < 43; n++) r.gh.addPr(FAKE_REPO, { number: n });
+      return r;
+    }
+    const restCalls = (calls: { url: string }[]): number => calls.filter((c) => /\/repos\/futin\/x\/(actions|commits)\//.test(c.url)).length;
+
+    it('25 refused rows and a 403 on the first: 2 requests, then none until ACTIONS_RETRY_MS has passed, and the refusal stays on the view', async () => {
+      const { gh, prs } = manyRig();
+      gh.grantActions = false;
+      expect(ACTIONS_RETRY_MS).toBe(5 * 60_000);
+      expect(view((await prs.list(NOW)).repos, FAKE_REPO).prs).toHaveLength(25);
+      expect(restCalls(gh.calls)).toBe(2);
+
+      clock = NOW + ACTIONS_RETRY_MS - 1;
+      const held = view((await prs.list(clock)).repos, FAKE_REPO);
+      expect(lists(gh, FAKE_REPO)).toBe(2);
+      expect(restCalls(gh.calls)).toBe(2);
+      expect(held).toMatchObject({ access: 'ok', checksDetail: CHECKS_REFUSED });
+      expect(held.prs.every((p) => p.checks === 'unknown')).toBe(true);
+
+      clock = NOW + ACTIONS_RETRY_MS + PR_TTL_MS;
+      await prs.list(clock);
+      expect(restCalls(gh.calls)).toBe(4);
+    });
+
+    it('a forced refresh ends the hold-off, so a permission granted meanwhile shows at once', async () => {
+      const { gh, prs } = manyRig();
+      gh.grantActions = false;
+      gh.addWorkflowRun(FAKE_REPO, fakePr(gh, FAKE_REPO, 7).headRefOid, { jobs: [{ name: 'test' }] });
+      await prs.list(NOW);
+      gh.grantActions = true;
+      clock = NOW + 1_000;
+      const out = await prs.forceRefresh(FAKE_REPO, clock);
+      expect(seven(out)).toMatchObject({ checks: 'success' });
+      expect(view(out.repos, FAKE_REPO).checksDetail).toBeNull();
+    });
+
+    /** `manyRig` over a clock and timers the case advances, with futin/x's Actions and status reads answered by `rest`; ms until the list answered. */
+    async function timed(rest: () => Promise<Response>): Promise<{ took: number; sent: number; out: PrRepoView }> {
+      jest.useFakeTimers({ now: NOW });
+      try {
+        const { gh, poller, paths } = manyRig();
+        let sent = 0;
+        const stalling = ((url: string, init?: RequestInit) => {
+          if (!/\/(actions|commits)\//.test(url)) return gh.fetch(url, init);
+          sent += 1;
+          return rest();
+        }) as unknown as typeof fetch;
+        const prs = new PullRequestsService(registryOf(paths.x1), new GithubClient(stalling), poller);
+        let out: PrRepoView | null = null;
+        void prs.list().then((o) => (out = view(o.repos, FAKE_REPO)));
+        let took = 0;
+        for (; out === null && took < 200_000; took += 1_000) await jest.advanceTimersByTimeAsync(1_000);
+        if (out === null) throw new Error('the list never answered');
+        return { took, sent, out };
+      } finally {
+        jest.useRealTimers();
+      }
+    }
+
+    it('25 refused rows and requests that never answer: one timed-out row stops the fallback, and the list is stored', async () => {
+      const { took, sent, out } = await timed(() => new Promise<Response>(() => undefined));
+      expect(took).toBeLessThanOrEqual(GITHUB_TIMEOUT_MS + 1_000);
+      expect(sent).toBe(2);
+      expect(out.prs).toHaveLength(25);
+      expect(out.polledAt).not.toBeNull();
+      expect(out.checksDetail).toBe(CHECKS_REFUSED);
+    });
+
+    it('25 refused rows and slow answers that never time out: no row starts after 20 s, and the list answers inside the client’s 60 s', async () => {
+      const body = JSON.stringify({ state: 'success', total_count: 0, workflow_runs: [], statuses: [] });
+      const { took, sent, out } = await timed(() => new Promise((resolve) => setTimeout(() => resolve(new Response(body, { status: 200 })), 9_000)));
+      // The probe row at 0 s, four rows at 9 s, four at 18 s; the next ones would start at 27 s.
+      expect(sent).toBe(9 * 2);
+      expect(took).toBeLessThan(60_000);
+      expect(out.prs).toHaveLength(25);
+      // Rows were left unread, so the refusal stays named.
+      expect(out.checksDetail).toBe(CHECKS_REFUSED);
+    });
   });
 
   // #709: the fallback remembers each refused head's last answer. The runs and status reads go out with that answer's ETags, a `304` reuses it, and a

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { asMentionsFailure, type JiraMentionsFailure } from '../lib/jira-mentions';
 import { fetchJiraMentions, postJiraMentions, postJiraReply, type JiraMentionsWriteBodies } from '../lib/jira-api';
 import {
+  JIRA_MENTIONS_DISMISS_MAX,
   JIRA_MENTIONS_POLL_MS,
   type JiraMentionsDismissRequest,
   type JiraMentionsKeyRequest,
@@ -182,7 +183,20 @@ export function useJiraMentions({ enabled = true }: { enabled?: boolean } = {}):
     },
     []
   );
-  const dismiss = useCallback((key: string, ids: string[]) => once(key, () => write('dismiss', { key, commentIds: ids } satisfies JiraMentionsDismissRequest)), [once, write]);
+  // In groups of what the server takes in one body, one after another inside the key's one write (#881): a ticket can hold up to 100 open mentions, and a
+  // body past the cap is a 400 for all of them. The first refusal ends it and is the answer; the groups before it stay dismissed, and the last one that
+  // landed is what the page shows.
+  const dismiss = useCallback(
+    (key: string, ids: string[]) =>
+      once(key, async () => {
+        let outcome = await write('dismiss', { key, commentIds: ids.slice(0, JIRA_MENTIONS_DISMISS_MAX) } satisfies JiraMentionsDismissRequest);
+        for (let at = JIRA_MENTIONS_DISMISS_MAX; outcome.ok && at < ids.length; at += JIRA_MENTIONS_DISMISS_MAX) {
+          outcome = await write('dismiss', { key, commentIds: ids.slice(at, at + JIRA_MENTIONS_DISMISS_MAX) } satisfies JiraMentionsDismissRequest);
+        }
+        return outcome;
+      }),
+    [once, write]
+  );
   const restore = useCallback((key: string) => once(key, () => write('restore', { key } satisfies JiraMentionsKeyRequest)), [once, write]);
 
   const discardDraft = useCallback((key: string) => once(key, () => write('draft/discard', { key } satisfies JiraMentionsKeyRequest)), [once, write]);

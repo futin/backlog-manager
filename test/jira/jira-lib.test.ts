@@ -1736,6 +1736,7 @@ describe('the branch choice wire', () => {
       }),
       description: 'words',
       children: [],
+      childrenTruncated: false,
       transitions: [{ id: '2', name: 'Go', to: { name: 'Doing', category: 'indeterminate' } }],
       boards: [],
       session: null,
@@ -1761,6 +1762,7 @@ describe('the branch choice wire', () => {
       resolved: 'malformed',
       description: 'malformed',
       children: 'malformed',
+      childrenTruncated: { reads: 'an older server sends none, and absent reads as a complete list (#881)' },
       transitions: 'malformed',
       boards: 'malformed',
       session: { reads: 'the live session is read from the sessions payload, never off the detail' }

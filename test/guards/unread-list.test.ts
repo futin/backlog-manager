@@ -26,12 +26,12 @@ const DIRS = ['tracker', 'items'];
 const ALLOWED: { file: string; text: string; reason: string }[] = [
   {
     file: 'tracker/poller.service.ts',
-    text: 'this.absorbIssues(state, page.data ?? []);',
+    text: 'this.absorbIssues(state, page.data ?? [], sentAt);',
     reason: 'the repo-wide issues read only ever adds and updates, so a page it could not read removes nothing from the cache'
   },
   {
     file: 'tracker/poller.service.ts',
-    text: 'this.absorbComments(state, page.data ?? []);',
+    text: 'this.absorbComments(state, page.data ?? [], sentAt);',
     reason: 'the repo-wide comments read only ever adds and updates; what is missing is the per-issue reconcile’s question'
   }
 ];

@@ -6,7 +6,18 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { IMPORT_BODY_CAP, splitOutcome, renderImportFooter, parseImportFooter, blobLink, fitBody, rewriteOldIds, importOrder, countersOf } from './import-lib.mjs'
+import {
+  IMPORT_BODY_CAP,
+  splitOutcome,
+  renderImportFooter,
+  parseImportFooter,
+  strayImportMarkers,
+  blobLink,
+  fitBody,
+  rewriteOldIds,
+  importOrder,
+  countersOf,
+} from './import-lib.mjs'
 
 // --- splitOutcome ------------------------------------------------------------
 // The Outcome leaves the body because on a tracker the outcome is the CLOSING COMMENT (spec §8.3 step 1), so an imported done item reads like a natively
@@ -61,7 +72,7 @@ test('renderImportFooter omits the tags key entirely when there are no tags', ()
   assert.equal(footer, '<!-- bm:imported from=bug-2 created=2026-01-01 -->\n_Imported from backlog/bugs/open/bug-2-two.md_')
 })
 
-test('parseImportFooter reads the marker and never the readable line', () => {
+test('parseImportFooter needs the marker, and the readable line alone is no footer', () => {
   const footer = renderImportFooter({ id: 'task-1', created: '2026-08-30', tags: ['a', 'b'], relPath: 'tasks/open/task-1-foo.md' })
   assert.equal(parseImportFooter(footer), 'task-1')
   assert.equal(parseImportFooter('_Imported from backlog/tasks/open/task-1-foo.md_'), null)
@@ -75,10 +86,46 @@ test('parseImportFooter answers the marker id, not the first old id the body men
 
 // This repo's own task-50 is the plan for `import`, and its body quotes the marker it specifies — `<!-- bm:imported from=<id> … -->` — well above its real
 // footer. Read from the top, that quote won: every resume mapped `<id>` instead of `task-50`, missed the issue it had already made, and created task-50 again.
-test('parseImportFooter answers the LAST marker, so a body quoting the footer format is not mistaken for it', () => {
+test('parseImportFooter answers the footer at the end, so a body quoting the footer format is not mistaken for it', () => {
   const footer = renderImportFooter({ id: 'task-50', created: '2026-09-20', tags: [], relPath: 'tasks/done/task-50-import.md' })
   const body = `## Plan\n\n6. **Resume**: rebuild the map from \`<!-- bm:imported from=<id> … -->\` footers.\n\n${footer}`
   assert.equal(parseImportFooter(body), 'task-50')
+})
+
+// #870: anyone can write a marker into an issue on a public repository, so one counts only where `renderImportFooter` puts it — the body's last two lines.
+const FOOTER = renderImportFooter({ id: 'task-7', created: '2026-08-30', tags: ['a b', 'c'], relPath: 'tasks/open/task-7-foo.md' })
+
+test('parseImportFooter answers null for a quoted footer with text after it', () => {
+  assert.equal(parseImportFooter(`Look:\n\n${FOOTER}\n\nis what the import writes.`), null)
+})
+
+test('parseImportFooter answers null for a marker without its readable line, or not on a line of its own', () => {
+  const [marker, readable] = FOOTER.split('\n')
+  assert.equal(parseImportFooter(`x\n\n${marker}`), null)
+  assert.equal(parseImportFooter(`x\n\n${marker}\n\n${readable}`), null)
+  assert.equal(parseImportFooter(`x\n\n${readable}\n${marker}`), null)
+  assert.equal(parseImportFooter(`x\n\n> ${marker}\n${readable}`), null)
+  assert.equal(parseImportFooter(`x\n\n${marker}\n${readable} and more`), null)
+})
+
+test('parseImportFooter reads a groomed footer: a bm:groomed-at line and blank lines after it are dropped first', () => {
+  assert.equal(parseImportFooter(`x\n\n${FOOTER}\n\n<!-- bm:groomed-at 73311ec1ffee934e4942bc8fbf51dc3acedbda46 -->\n`), 'task-7')
+  assert.equal(parseImportFooter(`x\n\n${FOOTER}\n \n\n`), 'task-7')
+})
+
+test('parseImportFooter reads a footer with CRLF line endings, groomed or not', () => {
+  const crlf = (text) => text.replaceAll('\n', '\r\n')
+  assert.equal(parseImportFooter(crlf(`x\n\n${FOOTER}\n`)), 'task-7')
+  assert.equal(parseImportFooter(crlf(`x\n\n${FOOTER}\n\n<!-- bm:groomed-at 73311ec1ffee -->\n`)), 'task-7')
+})
+
+test('strayImportMarkers names every marker line once, wherever it sits, and no marker inside a sentence', () => {
+  const [marker, readable] = FOOTER.split('\n')
+  assert.deepEqual(strayImportMarkers(`x\n\n${FOOTER}\n\na note`), ['task-7'])
+  assert.deepEqual(strayImportMarkers(`x\r\n${marker}\r\na note\r\n${marker}`), ['task-7'])
+  assert.deepEqual(strayImportMarkers(`${marker}\n${marker.replace('task-7', 'bug-2')}`), ['task-7', 'bug-2'])
+  assert.deepEqual(strayImportMarkers(`see \`${marker}\`\n${readable}`), [])
+  assert.deepEqual(strayImportMarkers(undefined), [])
 })
 
 // --- blobLink / fitBody ------------------------------------------------------

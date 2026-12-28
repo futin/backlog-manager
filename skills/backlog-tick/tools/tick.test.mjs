@@ -457,7 +457,7 @@ test('tracker: a fresh remote run on this repo is busy, a stale one is not', asy
   assert.equal(v.id, '#12');
   assert.equal(v.args, '#12 --finish pr [backlog-tick]');
   // a paused run still holds its items, and another repo's live run is no business of this project's
-  const paused = { ...remote(true), status: 'paused' };
+  const paused = { ...remote(false), status: 'paused', updatedAt: ago(MIN) };
   v = await withApi(trackerRoutes(fx, items, { runs: { ...NO_RUNS, remote: [paused] } }), (port) => decide(fx, ['--dry-run'], { port }));
   assert.equal(v.verdict, 'busy');
   assert.equal(v.reason, 'remote run');
@@ -465,6 +465,29 @@ test('tracker: a fresh remote run on this repo is busy, a stale one is not', asy
   v = await withApi(trackerRoutes(fx, items, { runs: { ...NO_RUNS, remote: elsewhere } }), (port) => decide(fx, ['--dry-run'], { port }));
   assert.equal(v.verdict, 'execute');
   assert.equal(v.id, '#12');
+});
+
+// #878: the server reports every finished status, `paused` included, as `fresh: false`, so the shape here is the one it sends.
+test('tracker: a remote run paused inside the staleness window is busy, an older one or a finished one is not', async (t) => {
+  const fx = project(t, { tracker: true });
+  const items = [apiItem(fx, 12)];
+  const remote = (over) => ({ status: 'paused', fresh: false, updatedAt: ago(MIN), remote: true, repo: 'futin/x', project: fx.root, queue: [], ...over });
+  const run = (over, args = ['--dry-run']) =>
+    withApi(trackerRoutes(fx, items, { runs: { ...NO_RUNS, remote: [remote(over)] } }), (port) => decide(fx, args, { port }));
+  const v = await run({}, []);
+  assert.equal(v.verdict, 'busy');
+  assert.equal(v.reason, 'remote run');
+  assert.equal((await run({ updatedAt: ago(14 * MIN) })).verdict, 'busy');
+  const free = [
+    { updatedAt: ago(16 * MIN) },
+    { updatedAt: undefined },
+    { repo: 'futin/other' },
+    { status: 'done' },
+    { status: 'aborted' },
+    // a `running` run is still the server's verdict, however recent its last stamp
+    { status: 'running' },
+  ];
+  for (const over of free) assert.equal((await run(over)).verdict, 'execute', JSON.stringify(over));
 });
 
 test('files: a started marker in the main checkout is busy', async (t) => {

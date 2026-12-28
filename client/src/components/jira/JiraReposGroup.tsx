@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react';
 
 import { useJiraContext } from '../../hooks/JiraContext';
+import { useJiraSessionsContext } from '../../hooks/JiraSessionsContext';
 import { useAction } from '../../hooks/useAction';
 import { useFetched } from '../../hooks/useFetched';
 import { useMountedRef } from '../../hooks/useMountedRef';
@@ -8,6 +9,7 @@ import { displayPath, repoWorktrees, treeLiveKey } from '../../lib/jira-branch-c
 import { fetchJiraRefs, fetchJiraWorktrees, saveJiraRepos, saveRepoDefaults } from '../../lib/jira-api';
 import { unmappedProjects } from '../../lib/jira-boards';
 import type { JiraFacts } from '../../lib/jira-config';
+import { liveTicketKeys } from '../../lib/jira-sessions';
 import { defaultBaseProblem, patternProblem } from '../../../../shared/jira-branch';
 import type { JiraRepoDefaults, JiraStatusPayload, JiraWorktree, JiraWorktreesPayload } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
@@ -50,7 +52,8 @@ const SCOPE = "this machine · which local checkouts a Jira project's tickets ar
  * and still removable. `GET /api/jira/worktrees` is read once on mount and again only when the set of mapped paths or of live keys changes (the moments a
  * tree can appear), never on a status reload; the last answer is kept while a re-read is out, so a mapping write does not blank every list for a frame. A
  * failed read draws no list anywhere, as on the card: the defaults row above already says when a path cannot be read. A row is disabled while a live key's
- * session is on it (`treeLiveKey`), which only a key-carrying branch can show — a key-less tree's `Remove` keeps the title that says so.
+ * session is on it (`treeLiveKey`), which only a key-carrying branch can show — a key-less tree's `Remove` keeps the title that says so. The live keys are
+ * `liveTicketKeys`': the shell's sessions, so one found on a branch or linked by hand holds its tree here as it does on the ticket page (#881).
  *
  * **A write replaces one project's whole list** (`POST /api/jira/repos` `{ project, paths }`, spec §5), so `×` sends the list minus that path and `Add` the
  * list plus the typed one. An emptied list removes the key, which is how a project becomes unmapped again. The typed path goes out TRIMMED but otherwise as
@@ -72,6 +75,7 @@ const SCOPE = "this machine · which local checkouts a Jira project's tickets ar
  */
 export function JiraReposGroup({ projects }: { projects: JiraProjectList }) {
   const { data, config, error: unreadable, reload } = useJiraContext();
+  const { data: sessions } = useJiraSessionsContext();
   const mounted = useMountedRef();
   const [project, setProject] = useState('');
   const [path, setPath] = useState('');
@@ -100,7 +104,7 @@ export function JiraReposGroup({ projects }: { projects: JiraProjectList }) {
   const shownDefaults = new Set<string>();
 
   const distinctPaths = [...new Set(mapped.flatMap((m) => m.paths))].sort().join('\n');
-  const liveKeys = Object.keys(data?.live ?? {}).sort();
+  const liveKeys = liveTicketKeys(sessions, data?.live ?? {});
   const trees = useFetched(stored === null ? null : (signal) => fetchJiraWorktrees(signal), [distinctPaths, liveKeys.join(',')]);
   const keptTrees = useRef<JiraWorktreesPayload | null>(null);
   if (trees.status === 'ok' && trees.value !== null) keptTrees.current = trees.value;
@@ -303,10 +307,12 @@ function RepoRow({
 
 /**
  * One path's two fields (see the group's header), each under its name — `Base branch` and `Branch name` — with the default said in the placeholder after
- * the value an empty field means: the refs read's `defaultBase` when it lists one, else just `(default)`, and `{key}-{slug} (default)` for the pattern. The
- * drafts are this row's state, seeded from the stored values at mount and set to what was SENT after a landed save (so a trimmed ` develop ` reads `develop`
- * again); the row is keyed on project + path, and only a path's first row draws the fields, so another path's never inherit them. `Save` is off until a draft differs from what is stored, trimmed, and a
- * refused save leaves the drafts as typed.
+ * the value an empty field means: the refs read's `defaultBase` when it lists one, else just `(default)`, and `{key}-{slug} (default)` for the pattern. A
+ * field is a draft only once it is touched: `null` is untouched and shows what is stored NOW, so a value another browser saved while this page is open is
+ * followed, and `Save` — which always sends both — sends that one rather than a copy taken at mount (#880). A landed save makes both untouched again; what it
+ * sent is shown until the status answers anew, or the old values would flash back under a `Save` that is live again. The row is keyed
+ * on project + path, and only a path's first row draws the fields, so another path's never inherit them. `Save` is off until a draft differs from what is
+ * stored, trimmed, and a refused save leaves the drafts as typed.
  */
 function RepoDefaults({
   path,
@@ -324,8 +330,19 @@ function RepoDefaults({
   const mounted = useMountedRef();
   const listId = useId();
   const shown = displayPath(path, home);
-  const [base, setBase] = useState(stored?.base ?? '');
-  const [pattern, setPattern] = useState(stored?.namePattern ?? '');
+  const { data } = useJiraContext();
+  const latestData = useRef(data);
+  latestData.current = data;
+  const [baseDraft, setBaseDraft] = useState<string | null>(null);
+  const [patternDraft, setPatternDraft] = useState<string | null>(null);
+  // What the last landed save sent, standing in for `stored` while the context still holds the `data` object that was on screen when it landed (the group's
+  // #587 test: a new object is a new answer).
+  const [sent, setSent] = useState<{ against: JiraFacts | null; base: string | null; namePattern: string | null } | null>(null);
+  const current = sent !== null && sent.against === data ? sent : { base: stored?.base ?? null, namePattern: stored?.namePattern ?? null };
+  const base = baseDraft ?? current.base ?? '';
+  const pattern = patternDraft ?? current.namePattern ?? '';
+  // Typed back to what is stored is untouched again, so the field goes on following it.
+  const touch = (typed: string, storedValue: string | null): string | null => (typed === (storedValue ?? '') ? null : typed);
   // The refs are read ONCE per mount of this row (deps: the path), so a status reload — a save, a focus, the poll — never costs the host a git call.
   const refs = useFetched((signal) => fetchJiraRefs(path, null, signal), [path]);
   const listed = refs.status === 'ok' && refs.value !== null && refs.value.available ? refs.value : null;
@@ -338,7 +355,7 @@ function RepoDefaults({
 
   const sentBase = base.trim() === '' ? null : base.trim();
   const sentPattern = pattern.trim() === '' ? null : pattern.trim();
-  const changed = sentBase !== (stored?.base ?? null) || sentPattern !== (stored?.namePattern ?? null);
+  const changed = sentBase !== current.base || sentPattern !== current.namePattern;
   const problem = sentPattern === null ? null : patternProblem(sentPattern);
   // Prefixed with the field's name, as the server's 400 is, because the base's own rule reads as nothing on its own (`is a branch name, without origin/`).
   const baseProblem = sentBase === null ? null : defaultBaseProblem(sentBase);
@@ -346,8 +363,9 @@ function RepoDefaults({
   function save(): void {
     onSave(path, sentBase, sentPattern, () => {
       if (!mounted.current) return;
-      setBase(sentBase ?? '');
-      setPattern(sentPattern ?? '');
+      setSent({ against: latestData.current, base: sentBase, namePattern: sentPattern });
+      setBaseDraft(null);
+      setPatternDraft(null);
     });
   }
 
@@ -363,7 +381,7 @@ function RepoDefaults({
           list={listed === null ? undefined : listId}
           value={base}
           disabled={busy}
-          onChange={(e) => setBase(e.target.value)}
+          onChange={(e) => setBaseDraft(touch(e.target.value, current.base))}
         />
       </div>
       {listed !== null && (
@@ -382,7 +400,7 @@ function RepoDefaults({
           placeholder="{key}-{slug} (default)"
           value={pattern}
           disabled={busy}
-          onChange={(e) => setPattern(e.target.value)}
+          onChange={(e) => setPatternDraft(touch(e.target.value, current.namePattern))}
         />
       </div>
       <Chip size={28} disabled={busy || !changed} aria-label={`Save defaults for ${shown}`} onClick={save}>

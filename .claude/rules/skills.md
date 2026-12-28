@@ -55,7 +55,8 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   ONE verdict — `execute`, `groom`, `recover`, `busy` or `idle` — and writes the lock only for the first two; the skill carries that verdict out in its own
   session and ends with `record`, which releases it. Busy is any of: a `running` or `paused` orchestrator run, a board-started run with no run file yet (read
   through the API, so skipped with the stack down), a `started:` marker on any open item in the main checkout or a linked worktree (the orchestrator's
-  `.worktrees/<id>`, execute's `.worktrees/execute-<id>` and a PR-mode groom's `.worktrees/groom-<id>` trees skipped), a live claim, or a fresh remote run.
+  `.worktrees/<id>`, execute's `.worktrees/execute-<id>` and a PR-mode groom's `.worktrees/groom-<id>` trees skipped), a live claim, or a remote run
+  that is `running` and `fresh`, or `paused` with an `updatedAt` younger than 15 minutes (the server calls no finished status fresh, #878).
   Execute is capped by the open PRs whose head starts `execute/` (`gh pr list --state open --limit 500`; no `gh`, a failure,
   a `gh` still running after 15 s, unparseable output or 500 results is `cannot count open PRs`) and groom by the items carrying `plan-review`, each cap the
   flag, else `tick.json`'s `maxPrs`/`maxPlans`, else 2/3. With a largest item set (`--max-points S`, else `tick.json`'s `maxPoints`, else off) an execute picks
@@ -141,7 +142,10 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
 - **`import` writes the marker first and deletes the files last, and the `bm:imported` footer is its idempotency key.** The thirteen write routes refuse a
   `files` project, so no request `backlog.mjs import github [owner/repo] [--no-forms]` makes could precede the marker; the deletion is the transaction's commit and runs
   only after pass 2 has rewritten every cross-link. A re-run rebuilds `old id → #n` from the `<!-- bm:imported from=<id> … -->` footer on each indexed issue and
-  skips those items — the footer is on the tracker, where a crash cannot lose it, and the readable `_Imported from …_` line beside it is never parsed. Counters
+  skips those items — the footer is on the tracker, where a crash cannot lose it, and the id is never read from the readable `_Imported from …_` line. A footer
+  counts only as the body's last two lines (below them only a `bm:groomed-at` line), and one naming an item of this import on an issue without
+  `filedByUs: true`, or on two issues, is exit `1` before any write, never a skip (#870); one naming any other id is ignored. A marker line
+  anywhere else in a `filedByUs: true` issue (`strayImportMarkers`) is the same exit `1` unless another issue of ours claims that item. Counters
   ride ONE synthetic `claim` + `release` (`reason: 'imported'`) BEFORE the close, because `claim` refuses a closed issue — so both `done/` and a rejected
   `bug`/`task`/`idea`/`ref` item are created open and closed by a later `state` request, only a born-rejected `oos-N` is created closed, and an `oos-N` carrying
   counters is refused before the marker. A resume bills them only for an open issue whose four tracker counters are all zero (#806); while the stopped run's

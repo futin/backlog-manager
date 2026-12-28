@@ -26,7 +26,7 @@
 import type { JiraIssue, JiraIssueDetail, JiraStatusCategory } from '../../../shared/types';
 import { ADF_PLACEHOLDER_RE } from './adf';
 
-/** Subtasks listed before `+N more`. One home: `jira.mjs show` reads the block, it does not count children itself. */
+/** Subtasks listed before `+N more` (`+N+ more` for a list the server cut). One home: `jira.mjs show` reads the block, it does not count children itself. */
 export const JIRA_BLOCK_CHILDREN_CAP = 30;
 
 const SEP = ' · ';
@@ -78,9 +78,11 @@ export function renderTicketBlock(detail: JiraIssueDetail): string {
   lines.push('', ...descriptionLines(detail));
 
   if (detail.children.length > 0) {
-    lines.push('', `Subtasks (${detail.children.length}):`);
+    // A list the server cut (`childrenTruncated`, #881) has more children than it holds, so neither number may read as exact: `200+`, and `+170+ more`.
+    const plus = detail.childrenTruncated === true ? '+' : '';
+    lines.push('', `Subtasks (${detail.children.length}${plus}):`);
     for (const child of detail.children.slice(0, JIRA_BLOCK_CHILDREN_CAP)) lines.push(childLine(child));
-    if (detail.children.length > JIRA_BLOCK_CHILDREN_CAP) lines.push(`+${detail.children.length - JIRA_BLOCK_CHILDREN_CAP} more`);
+    if (detail.children.length > JIRA_BLOCK_CHILDREN_CAP) lines.push(`+${detail.children.length - JIRA_BLOCK_CHILDREN_CAP}${plus} more`);
   }
 
   return `${lines.join('\n')}\n`;

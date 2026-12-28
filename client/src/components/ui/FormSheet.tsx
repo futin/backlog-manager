@@ -38,6 +38,12 @@ import { useNarrow } from '../../hooks/useNarrow';
  * Escape and the 700 px shape are this component's, exactly as they are
  * `Modal`'s — see that file's header for why the hook lives in the shell and
  * not in its composers. Neither sheet binds `useDialogEscape` any more.
+ *
+ * **`busy` holds the sheet open while its write is out** (#880). A sheet closed mid-save took the typed draft with it, and the refusal that followed had
+ * nowhere to be drawn: the person read a closed sheet as saved. So while `busy`, Escape, the scrim and ✕ do nothing and ✕ is disabled. The Escape entry stays
+ * on the stack with a close that does nothing, so the press is absorbed here and cannot reach a dialog underneath. It cannot trap anybody for good: a write
+ * ends at `WRITE_FETCH_TIMEOUT_MS` whatever the server does. Optional because the three launch sheets leave it out on purpose: a start may take many seconds,
+ * and the session it starts shows on the board without the sheet. `test/guards/one-home.test.ts` lists those three and fails any other composer without it.
  */
 export function FormSheet({
   label,
@@ -45,6 +51,7 @@ export function FormSheet({
   steps,
   footer,
   children,
+  busy = false,
   onClose
 }: {
   label: string;
@@ -52,10 +59,13 @@ export function FormSheet({
   steps?: ReactNode;
   footer: ReactNode;
   children: ReactNode;
+  /** This sheet's own write is in flight: every exit is held until it settles (see the header). */
+  busy?: boolean;
   onClose: () => void;
 }) {
   const narrow = useNarrow();
-  useDialogEscape(onClose);
+  const close = busy ? () => undefined : onClose;
+  useDialogEscape(close);
 
   return (
     <>
@@ -63,11 +73,11 @@ export function FormSheet({
           Escape case mounts them together — a shared id would match twice and
           fail as an ambiguity rather than as the thing it was asserting. The
           class is the handle, and it is the shell's own. */}
-      <div className="ui-form-sheet-scrim" onClick={onClose} />
+      <div className="ui-form-sheet-scrim" onClick={close} />
       <div className={narrow ? 'ui-form-sheet ui-form-sheet-narrow' : 'ui-form-sheet'} role="dialog" aria-modal="true" aria-label={label}>
         <div className="ui-form-sheet-head">
           <div className="ui-form-sheet-title">{title}</div>
-          <button type="button" className="ui-form-sheet-close" aria-label="close" onClick={onClose}>
+          <button type="button" className="ui-form-sheet-close" aria-label="close" disabled={busy} onClick={close}>
             ✕
           </button>
         </div>

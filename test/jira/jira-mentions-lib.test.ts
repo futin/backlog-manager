@@ -20,6 +20,7 @@ import {
 } from '../../client/src/lib/jira-mentions';
 import { postJiraReply } from '../../client/src/lib/jira-api';
 import { renderMarkdown } from '../../client/src/lib/markdown';
+import { adfToMarkdown, replyDoc } from '../../server/src/jira/adf';
 import { JIRA_MENTIONS_ISSUE_CAP, type JiraMentionDraft, type JiraMentionReplySession, type JiraMention, type JiraMentionIssue, type JiraMentionsConfigured } from '../../shared/types';
 
 /*
@@ -248,6 +249,10 @@ describe('the reply draft shape and derivations', () => {
     expect(replyTo(issue('SUP-1', [mention('9', MIN), mention('8', HOUR)]))).toEqual({ accountId: 'acc-9', name: 'Author 9' });
     expect(replyTo(issue('SUP-1', []))).toBeNull();
   });
+
+  it('replyTo is null for an author without an id, whom the server posts no mention of (#881)', () => {
+    expect(replyTo(issue('SUP-1', [{ ...mention('9', MIN), author: { accountId: '', name: 'Someone' } }]))).toBeNull();
+  });
 });
 
 describe('postJiraReply', () => {
@@ -297,6 +302,29 @@ describe('replyMarkdown', () => {
 
   it('is the text alone when the reply mentions nobody', () => {
     expect(replyMarkdown(null, '# H')).toBe('# H');
+  });
+
+  /*
+    One table through both sides (#881): the board's own Markdown, and what `replyDoc` posts read back as a thread comment is (`adfToMarkdown`). The two
+    must render to one HTML — the mention in the same place, before the same text — or the preview is not what posts.
+  */
+  const MARA = { accountId: 'acc-m', name: 'Mara' };
+  it.each<[string, { accountId: string; name: string }, string, string]>([
+    ['a paragraph', MARA, 'Hello there', '@Mara Hello there'],
+    ['blank first lines', MARA, '\n \t\n\nHello there', '@Mara Hello there'],
+    ['CRLF', MARA, '\r\n\r\nHello\r\nthere\r\n\r\nBye', '@Mara Hello\nthere\n\nBye'],
+    ['spaces and lines at the end', MARA, 'Hello there  \n\n', '@Mara Hello there'],
+    ['a heading first', MARA, '\n# Plan\n\nHello', '@Mara\n\n# Plan\n\nHello'],
+    ['fenced code first', MARA, '\n```\nlet a;\n```', '@Mara\n\n```\nlet a;\n```'],
+    ['indented code first, its four spaces kept', MARA, '\n    let a;', '@Mara\n\n    let a;'],
+    ['a name that starts with @', { accountId: 'acc-m', name: '@Mara' }, 'Hello', '@Mara Hello'],
+    ['an author without an id', { accountId: '', name: 'Someone' }, '\nHello', 'Hello']
+  ])('mentions and prepares the text as replyDoc posts it: %s', (_name, author, text, expected) => {
+    const to = replyTo(issue('SUP-1', [{ ...mention('9', MIN), author }]));
+    const shown = replyMarkdown(to?.name ?? null, text);
+    expect(shown).toBe(expected);
+    const posted = adfToMarkdown(replyDoc(author, text)).markdown;
+    expect(renderMarkdown(shown, { breaks: true })).toBe(renderMarkdown(posted, { breaks: true }));
   });
 });
 

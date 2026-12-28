@@ -73,7 +73,8 @@ paths: ["server/src/tracker/**"]
   absent or `OWNER` on their say-so; `MEMBER`/`COLLABORATOR` only when `writers(login)` answers `true` (#595), failing closed on `false`, `undefined` or no
   login — and `readMarked` (the marker reader, below), `isUnvetted` and `mapIssue`'s `filedByUs` call it. `BacklogItem.filedByUs: true` (spread-absent
   otherwise, one writer) is the bare authorship fact, set in EVERY section when the issue's author is trusted, changed by no pin, and read by `tick.mjs decide`
-  alone — a groom of an item carrying it skips the `plan-review` mark. `writers` is `TrackerPollerService.writerLookup(repo)`, a synchronous read of the
+  — a groom of an item carrying it skips the `plan-review` mark — and by a resumed `backlog.mjs import`, which refuses a `bm:imported` footer without it
+  (#870). `writers` is `TrackerPollerService.writerLookup(repo)`, a synchronous read of the
   per-repo cache `resolveWriters` fills from `GET /repos/{repo}/collaborators/{login}/permission` (`admin`/`maintain`/`write` true, other or `404` false, a
   failure nothing and a retry held off `WRITER_RETRY_MS`, repo-wide on a non-limit `403`), one request per `writerLogins` login per `WRITER_TTL_MS`;
   `syncRepo` resolves before `reconcileClaimedIssues` and stops on a limit, and
@@ -131,11 +132,20 @@ paths: ["server/src/tracker/**"]
   `tickOutcome`), are the only readers of a cached comment's BODY, so a comment carrying none of `CLAIM_MARKER`, `ATTENTION_PREFIX` and `TICK_OUTCOME_MARKER`
   is cached with `body: ''` and every other field kept (`keepsBody`, #712). **Issues and comments have SEPARATE high-water marks and each paginates to the end** — sharing one mark asked for comments `since` the newest
   ISSUE's stamp, which hid every claim older than that from a fresh process, and `readClaim` therefore falls back to one fresh read on a cache miss
-  rather than reporting "unclaimed". Each read asks from its mark minus `SINCE_OVERLAP_MS` (`sinceFor`), never from the mark itself: GitHub's listing is
+  rather than reporting "unclaimed". Each read asks from its mark minus `SINCE_OVERLAP_MS` (`sinceFor`), never from the mark itself (one exception, below): GitHub's listing is
   eventually consistent, and a mark moved past a row a lagging response missed excludes that row until restart (brickwright#28, 2026-09-29).
   A GET answered 2xx whose body breaks off, does not parse or (a list read, `GithubClient.list`) is not an array is `status: 0` with no ETag, while a write keeps
   its status (a deadline that runs out mid-body is still `0`), and so does GraphQL (a POST, queries included), whose callers must check
   `error`; `syncRepo` stores each stream's ETag only after its last page is absorbed (#865).
+  **An ETag is kept only for a list that was one page with room left on it** (`wholeListEtag`, #876) — the issues read, the comments read and each claimed
+  issue's re-read alike; a longer or exactly full list keeps `null` and is read whole next time, because page 1's `304` says nothing about page 2.
+  **The exception to the overlap (`heldMark`, #876):** a repo-wide list too long for an ETag, read in full again `SINCE_OVERLAP_MS` or more after its mark
+  was first held, settles that mark, and the next reads ask from one second past it — else a bulk edit of 100+ rows is re-read and billed every tick for good.
+  Both times are this machine's clock, never GitHub's stamp against it; a mark that moves gets the overlap back.
+  **Rows reach `issues`, `comments` and `pulls` only through `upsertNewer`**, called with the moment the request was sent: the cached copy stays when its
+  `updated_at` is newer, or equal and written by this server after that moment, and a comment `forgetComment` dropped after it is not put back (`moment()` is
+  a counter, never a clock; the remembered writes go once a sync's reads all succeed). `test/guards/poller-cache-writes.test.ts` pins both helpers as the only
+  homes. PR rows in the issues list move its mark too.
   Only the repo-wide list read moves a mark; a write's own response never moves either one, cold or warm (#852).
   **Every issue holding an unreleased cached claim is re-read per tick, and that list is the truth for its comments**
   (bug-55) — conditional on a per-issue ETag whose remembered ids a `304` is reconciled against, a comment younger than `RECONCILE_GRACE_MS` kept even when
@@ -146,7 +156,8 @@ paths: ["server/src/tracker/**"]
   **The PRs the issues read returns are indexed, never cached as rows** (#411): `RepoState.pulls` keeps
   `open`, `merged_at`, `closed_at` and `pullRefs(body)` per PR, `pullBases` one `GET /pulls/<n>` answer per merged PR for the process (asked only for a
   still-labelled OPEN `in-review` issue's `decidingPull` — the LATEST closed referencing PR, none open — a `404` skipped without touching `access`, and so is
-  every other failed read that is not a limit (#421), while a limit is recorded and stops the rest of the sync), and
+  every other failed read that is not a limit (#421), that PR alone then held off `PULL_BASE_RETRY_MS` (#867), while a limit is recorded and stops the rest
+  of the sync), and
   `reviewLifted` is what `mapIssue` drops `inReview` on. `openPull` (the newest open one referencing an issue) and `syncedAt` read the same cache for Resolve
   parked.
   **`RepoState.executeRefs` is the `execute/<n>` branches on origin** (#995): one conditional `GET /git/matching-refs/heads/execute/` per sync
@@ -154,9 +165,12 @@ paths: ["server/src/tracker/**"]
   set is dropped. A closed issue never asks, a rejected one included, because `inReviewBlock` is null on anything not open. Paged to the end, its ETag kept
   only for a one-page answer. Any failure, a page that is not a list included, drops the set, and so does a sync that ends before this read (`sweep`), so
   `executeOnOrigin` answers `null` (unknown), never `false`; `false` is said only of an issue in `asked`, the ones the read was made for, renewed on a `304`.
-  A limit is also recorded and stops the rest of the sync, any other failure leaves `access` alone.
+  A limit is also recorded and stops the rest of the sync, any other failure leaves `access` alone and holds the next read off `EXECUTE_REFS_RETRY_MS`
+  (#867).
   Rate limits are values, never exceptions: a sleeping repo gets no request at all, and `detail` names the reset TIME. The seventeen labels
-  live in `server/src/tracker/labels.ts`, are created idempotently on a repo's first successful sync — phase 2's one write to GitHub — and agree with
+  live in `server/src/tracker/labels.ts`, are created idempotently on a repo's first successful sync — phase 2's one write to GitHub; the first
+  refused label request (list or create) ends the attempt and holds the next off `LABELS_RETRY_MS` without touching `access`, while a limit sleeps the repo
+  (#867), and a new request beside the poll's own reads needs such a hold-off (`heldOff`) — and agree with
   `connect`'s issue forms by a source-reading guard (`test/tracker/tracker-labels.test.ts`), never an import. Six of them are `points:<n>`, one per value of
   `POINTS`: `mapIssue` reads the exact names only, so `points:4` stays a plain tag, and two on one issue read as the HIGHER with an `ItemsIndex.errors` entry
   naming both. **The Jira board caches are the second**
@@ -171,17 +185,19 @@ paths: ["server/src/tracker/**"]
   write's verdict reaches too, creating an empty entry; the list read, a re-read and auto-merge check `graphql`, merge and update-branch `rest` plus the
   poller's own REST sleep (`poller.restSleep`), and only a `graphql` sleep is the list's `access`/`detail`. A row whose `statusCheckRollup` was refused
   (no fine-grained PAT can be granted `Checks`) is filled by `checksFromActions` over `rest` — workflow runs, newest runs' jobs, combined status — sent
-  only while `rest` is awake, a limit sleeping `rest` and stopping that read's fallback; a per-head memo (`PullRequestsService.actions`, #709) makes the runs and
+  only while `rest` is awake, a limit sleeping `rest` and stopping that read's fallback, as do (#876) a non-limit `401`/`403`, which also holds the repo's
+  fallback off `ACTIONS_RETRY_MS` (5 min, ended by a `forceRefresh` of the repo), a timed-out request (`GithubResponse.timedOut`) and
+  `ACTIONS_START_WINDOW_MS` (20 s) since it began — unreached rows stay `unknown` and the list is stored; a per-head memo (`PullRequestsService.actions`, #709) makes the runs and
   status reads ETag-conditional and reuses jobs only for a run `completed` on the same `run_attempt`, a failed read keeping it, and each successful list
   read prunes it to the list's heads. A secondary one also calls
   `poller.noteSecondary`, and the poller's `secondaryUntil` sleeps both pools in turn — `noteSecondary` also sets the poller's repo `access: 'rate-limited'`
   and the secondary detail, as its own verdict does. A typed GraphQL `RATE_LIMITED` is a limit whatever `remaining` says (`GithubResponse.rateLimited`).
   `splice` puts a write's re-read row in place without moving `polledAt`, counts down `total` on a removal and up only on a complete list, and bumps the
   entry's `splices`: a list read that lands with a different count drops its rows (the attempt still counts), and a successful read clears the `graphql` sleep only
-  when it has run out. An `update-requested` sets `dueAt = now + PR_UPDATING_MS` (`shared/types.ts`, also the client's `UPDATING_MS`), and a
-  `POST /api/prs/refresh` (`forceRefresh`) sets it to the press's time for every repo it forces that has no read out, and a
-  `POST /api/github/sweep` naming its repo sets `dueAt` to the press's time unless a read has started since (`refreshNow`'s `pressedAt`, #505; an
-  unnamed press keeps the TTL): `refresh` reads an entry past its `dueAt` inside the TTL too, still joining a read in flight.
+  when it has run out. `dueAt` is a LIST of due times (#876), so two updates in one repo each get their read. An `update-requested` adds `now + PR_UPDATING_MS` (`shared/types.ts`, also the client's `UPDATING_MS`), and a
+  `POST /api/prs/refresh` (`forceRefresh`) adds the press's time for every repo it forces that has no read out, and a
+  `POST /api/github/sweep` naming its repo adds the press's time unless a read has started since (`refreshNow`'s `pressedAt`, #505; an
+  unnamed press keeps the TTL): `refresh` reads an entry past any of them inside the TTL too, still joining a read in flight, and a read clears those at or before its own start.
   Each write reads its clock when its serialised turn comes. **The Jira mentions cache
   is the fifth** (`JiraPollerService`, `server/src/jira/poller.service.ts`, one result for the whole site, not per board): in memory, lost on restart, replaced
   whole by a check or not at all, and its `polledAt` moves on a successful check only — a failure keeps the last rows and `polledAt` and sets its own `detail`.

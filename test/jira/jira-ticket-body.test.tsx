@@ -545,13 +545,34 @@ describe('JiraTicketBody — Children & comments tab', () => {
     expect(summaryOf('Children').textContent).toBe('Children');
   });
 
-  it('Comments is a closed fold; opened, today’s sentence and the issue’s link', () => {
+  it('a cut child list says so: `200+` on the tab and the fold, the line with the ticket’s link, and the bar’s own words (#881)', () => {
+    const children = Array.from({ length: 200 }, (_, i): JiraIssue => ({ ...CHILD_A, key: `PAY-${i + 1000}`, id: String(i + 1000) }));
+    mount({ detail: detail({ children, childrenTruncated: true }) });
+    expect(screen.getByRole('tab', { name: /^Children & comments/ })).toHaveTextContent('200+');
+    openTab(/^Children & comments/);
+    expect(summaryOf('Children').querySelector('.jira-tab-count')).toHaveTextContent('200+');
+    const line = within(foldOf('Children')).getByText(/only the first 200 are listed/);
+    expect(within(line).getByRole('link', { name: 'PAY-12 in Jira ↗' })).toHaveAttribute('href', ISSUE.url);
+    expect(within(foldOf('Children')).getByRole('img', { name: '200 to do · first 200 children only' })).toBeInTheDocument();
+  });
+
+  it.each([false, undefined])('a complete child list (childrenTruncated %s; an older server sends none) shows the plain count and no line', (childrenTruncated) => {
+    const children = Array.from({ length: 200 }, (_, i): JiraIssue => ({ ...CHILD_A, key: `PAY-${i + 1000}`, id: String(i + 1000) }));
+    mount({ detail: detail({ children, childrenTruncated }) });
+    expect(screen.getByRole('tab', { name: /^Children & comments/ })).not.toHaveTextContent('200+');
+    openTab(/^Children & comments/);
+    expect(summaryOf('Children').querySelector('.jira-tab-count')?.textContent).toBe('200');
+    expect(within(foldOf('Children')).queryByText(/only the first/)).toBeNull();
+    expect(within(foldOf('Children')).getByRole('img', { name: '200 to do' })).toBeInTheDocument();
+  });
+
+  it('Comments is a closed fold; opened, where comments are and the issue’s link', () => {
     mount();
     openTab(/^Children & comments/);
     expect(foldOf('Comments')).not.toHaveAttribute('open');
-    expect(within(panel()).queryByText(/Comments stay in Jira/)).toBeNull();
+    expect(within(panel()).queryByText(/Comments are not shown here/)).toBeNull();
     fireEvent.click(summaryOf('Comments'));
-    expect(within(foldOf('Comments')).getByText(/Comments stay in Jira — v1 neither reads nor writes them\./)).toBeInTheDocument();
+    expect(within(foldOf('Comments')).getByText(/Comments are not shown here\. Mentions of you, and your replies, are on Jira › Mentions\./)).toBeInTheDocument();
     expect(within(foldOf('Comments')).getByRole('link', { name: 'PAY-12 in Jira ↗' })).toHaveAttribute('href', ISSUE.url);
   });
 });

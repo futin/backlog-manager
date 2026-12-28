@@ -9,15 +9,17 @@ import JiraView from '../../client/src/components/jira/JiraView';
 import { JiraSetupView } from '../../client/src/components/jira/JiraSetupView';
 import { JiraConnectionGroup } from '../../client/src/components/jira/JiraConnectionGroup';
 import { JiraContext, JiraProvider } from '../../client/src/hooks/JiraContext';
+import { JiraSessionsContext } from '../../client/src/hooks/JiraSessionsContext';
 import { SettingsProvider } from '../../client/src/hooks/useSettings';
 import { setJiraPage } from '../../client/src/hooks/useJiraPage';
 import { JIRA_BOARD_KEY, accessPhrase } from '../../client/src/lib/jira-boards';
 import { JIRA_QUERY_PRESETS } from '../../client/src/lib/jira';
 import { boardRowLine } from '../../client/src/lib/jira-copy';
+import type { SessionLink } from '../../client/src/lib/jira-sessions';
 import { JIRA_PAGE_KEY } from '../../client/src/lib/jira-page';
 import { SETTINGS_STORAGE_KEY } from '../../client/src/lib/settings';
 import { GitlabContext, type GitlabContextValue } from '../../client/src/hooks/GitlabContext';
-import type { GitlabPayload, GitlabStatus, JiraBoardStatus, JiraIssue, JiraSkill, JiraSkillGroup, JiraStatusPayload } from '../../shared/types';
+import type { GitlabPayload, GitlabStatus, JiraBoardStatus, JiraIssue, JiraSessionsPayload, JiraSkill, JiraSkillGroup, JiraStatusPayload } from '../../shared/types';
 import { NoGitlab } from '../helpers/no-gitlab';
 import { readStyles, ruleBlocks } from '../helpers/css-rule';
 
@@ -262,14 +264,16 @@ let onOpenJiraPage: jest.Mock;
 
 /* Mounted through the real `JiraView`, with `onOpenJiraPage` doing what `App`'s does for the page half — writing the store — so a case can assert that the
    page store moved and the page under it switched. */
-async function renderSetup(): Promise<void> {
+async function renderSetup(sessions: JiraSessionsPayload | null = null): Promise<void> {
   onOpenJiraPage = jest.fn((p) => setJiraPage(p));
   render(
     <main>
       <SettingsProvider>
         <JiraProvider>
           <NoGitlab>
-            <JiraView onOpenJiraPage={onOpenJiraPage} />
+            <JiraSessionsContext.Provider value={{ data: sessions, reload: () => Promise.resolve() }}>
+              <JiraView onOpenJiraPage={onOpenJiraPage} />
+            </JiraSessionsContext.Provider>
           </NoGitlab>
         </JiraProvider>
       </SettingsProvider>
@@ -704,7 +708,7 @@ describe('the board sheet — edit, save, delete', () => {
     expect(picked).toHaveTextContent('Chargebacks');
   });
 
-  it('a save that lands after the sheet was closed still reloads the status', async () => {
+  it('a save that lands after the page was left still reloads the status', async () => {
     let land: (r: Response) => void = () => undefined;
     saveAnswer = () => new Promise<Response>((resolve) => (land = resolve));
     await renderSetup();
@@ -712,7 +716,8 @@ describe('the board sheet — edit, save, delete', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(within(dialog).getByRole('button', { name: 'saving…' })).toBeDisabled();
 
-    await userEvent.keyboard('{Escape}');
+    // The sheet itself cannot be closed while a save is out (#880); leaving the page is what still takes it away.
+    act(() => setJiraPage('sessions'));
     expect(screen.queryByRole('dialog', { name: /^Edit board/ })).toBeNull();
     const statusReads = urls('/api/jira').filter((u) => u === '/api/jira').length;
 
@@ -720,6 +725,29 @@ describe('the board sheet — edit, save, delete', () => {
       land({ ok: true, status: 200, json: () => Promise.resolve({ ...ALPHA }) } as Response);
     });
     await waitFor(() => expect(urls('/api/jira').filter((u) => u === '/api/jira').length).toBeGreaterThan(statusReads));
+  });
+
+  it('#880: Escape, the scrim, ✕ and Cancel do nothing while a save is out, and its refusal shows over the typed name', async () => {
+    let land: (r: Response | Promise<Response>) => void = () => undefined;
+    saveAnswer = () => new Promise<Response>((resolve) => (land = resolve));
+    await renderSetup();
+    const dialog = await openEdit('Alpha board');
+    const name = within(dialog).getByRole('textbox', { name: 'Board name' });
+    await userEvent.clear(name);
+    await userEvent.type(name, 'Kept edit');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(document.querySelector('.ui-form-sheet-scrim') as HTMLElement);
+    expect(within(dialog).getByRole('button', { name: 'close' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    expect(sheet()).toBe(dialog);
+
+    await act(async () => land(answer({ error: 'settings are not available' }, 503)));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('settings are not available');
+    expect(name).toHaveValue('Kept edit');
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: /^Edit board/ })).toBeNull();
   });
 
   it('Review Focus 2: a 409 keeps the sheet open, every edit intact, the server’s sentence under the footer', async () => {
@@ -1171,7 +1199,7 @@ describe('the Repositories card — a path\'s defaults', () => {
     statusAnswer = status({ projects: PROJECTS, repos: { PAY: ['/home/ada/pay'] }, ...extra });
   };
 
-  it('draws a base and a pattern field with their placeholders, seeded from the stored defaults, and Save stays off until one changes', async () => {
+  it('draws a base and a pattern field with their placeholders, showing the stored defaults, and Save stays off until one changes', async () => {
     mapPay({ repoDefaults: { '/home/ada/pay': { base: 'develop' } } });
     await renderSetup();
     expect(baseField().value).toBe('develop');
@@ -1211,6 +1239,41 @@ describe('the Repositories card — a path\'s defaults', () => {
     fireEvent.change(baseField(), { target: { value: '' } });
     await userEvent.click(saveButton());
     await waitFor(() => expect(defaultsPosts()[1]).toEqual({ path: '/home/ada/pay', base: null, namePattern: '{key}-{slug}' }));
+  });
+
+  // #880: each field was seeded once at mount and Save sends both, so saving one wrote the old copy of the other back.
+  it('follows a base another browser stored while the row is open, and saving only the pattern sends that base', async () => {
+    mapPay({ repoDefaults: { '/home/ada/pay': { base: 'main' } } });
+    await renderSetup();
+    expect(baseField().value).toBe('main');
+    fireEvent.change(patternField(), { target: { value: '{key}/{slug}' } });
+
+    statusAnswer = { ...statusAnswer, repoDefaults: { '/home/ada/pay': { base: 'develop', namePattern: '{slug}' } } };
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await waitFor(() => expect(baseField().value).toBe('develop'));
+    // The touched field keeps what was typed.
+    expect(patternField().value).toBe('{key}/{slug}');
+
+    await userEvent.click(saveButton());
+    await waitFor(() => expect(defaultsPosts()).toEqual([{ path: '/home/ada/pay', base: 'develop', namePattern: '{key}/{slug}' }]));
+  });
+
+  it('reads the saved values, not the old ones, until the status answers anew — and follows the status after that', async () => {
+    mapPay({ repoDefaults: { '/home/ada/pay': { base: 'main' } } });
+    await renderSetup();
+    let release: (r: Promise<Response>) => void = () => undefined;
+    nextStatusRead = () => new Promise<Response>((r) => (release = r));
+    fireEvent.change(baseField(), { target: { value: 'develop' } });
+    await userEvent.click(saveButton());
+    await waitFor(() => expect(baseField()).toBeEnabled());
+    expect(baseField().value).toBe('develop');
+    expect(saveButton()).toBeDisabled();
+
+    statusAnswer = { ...statusAnswer, repoDefaults: { '/home/ada/pay': { base: 'release' } } };
+    await act(async () => release(answer(statusAnswer)));
+    await waitFor(() => expect(baseField().value).toBe('release'));
   });
 
   it('hints at a pattern that cannot name a branch while it is typed, and still lets Save go — the server\'s sentence wins and is shown in the group\'s slot', async () => {
@@ -1378,6 +1441,62 @@ describe('the Repositories card — a path\'s worktrees', () => {
     expect(within(liveRow).getByText('PAY-1')).toBeInTheDocument();
     expect(within(freeRow).getByText('idle')).toBeInTheDocument();
     expect(freeRow.querySelectorAll('.ui-pill')).toHaveLength(1);
+  });
+
+  /* The status's `live` holds `run` links only; a session found on a branch or linked by hand reaches the client through `/api/jira/sessions` alone (#881). */
+  describe('which tickets are live', () => {
+    const run = { sessionId: 's1', name: 'pay-1', startedAt: new Date(Date.now() - 60_000).toISOString(), repo: '/home/ada/pay', starting: false };
+    const link = (over: Partial<SessionLink>): SessionLink => ({
+      key: 'PAY-1',
+      sessionId: 's1',
+      how: 'branch',
+      action: null,
+      name: 'pay-1',
+      repo: '/home/ada/pay',
+      branch: 'pay-1-x',
+      surface: null,
+      model: null,
+      effort: null,
+      snapshot: { summary: 'Refunds', type: 'Story', parentKey: null },
+      startedAt: run.startedAt,
+      endedAt: null,
+      endReason: null,
+      quietSince: null,
+      reattachedAt: null,
+      skillAtSpawn: null,
+      state: 'working',
+      row: null,
+      stateSince: run.startedAt,
+      ...over
+    });
+    const loaded = (...links: JiraSessionsPayload['links']): JiraSessionsPayload => ({ links, reachable: true, rowsAt: run.startedAt });
+    const ended = link({ how: 'run', endedAt: run.startedAt, endReason: 'stopped', state: 'ended' });
+
+    it.each<[string, JiraStatusPayload['live'], JiraSessionsPayload | null, boolean]>([
+      ['a `branch` session', {}, loaded(link({ how: 'branch' })), true],
+      ['a `manual` session', {}, loaded(link({ how: 'manual' })), true],
+      ['a `starting` reservation, which has no link yet', { 'PAY-1': { ...run, sessionId: null, starting: true } }, loaded(), true],
+      ['a confirmed Run the sessions payload does not hold yet', { 'PAY-1': run }, loaded(), true],
+      ['a confirmed Run beside an older ended session of the ticket', { 'PAY-1': { ...run, sessionId: 's2' } }, loaded(ended), true],
+      ['an ended session, even while the status still names it', { 'PAY-1': run }, loaded(ended), false],
+      ['the `live` map alone, before the sessions load', { 'PAY-1': run }, null, true],
+      ['neither, before the sessions load', {}, null, false]
+    ])('%s decides', async (_name, live, sessions, isLive) => {
+      statusAnswer = status({ projects: PROJECTS, repos: { PAY: ['/home/ada/pay'] }, live });
+      worktreesAnswer = () => answer({ worktrees: [tree('/home/ada/pay', '/home/ada/pay/.worktrees/pay-1-x', 'pay-1-x')], unavailable: [] });
+      await renderSetup(sessions);
+      await userEvent.click(await within(reposCard()).findByRole('button', { name: '1 worktree' }));
+      const remove = await within(reposCard()).findByRole('button', { name: 'Remove worktree pay-1-x' });
+      const row = remove.closest('.jira-wt-row') as HTMLElement;
+      if (isLive) {
+        expect(remove).toBeDisabled();
+        expect(within(row).getByText('session live')).toBeInTheDocument();
+        expect(within(row).queryByText('idle')).toBeNull();
+      } else {
+        expect(remove).toBeEnabled();
+        expect(within(row).getByText('idle')).toBeInTheDocument();
+      }
+    });
   });
 
   it('reads the trees once per set of mapped paths — a defaults save does not re-read — and a failed read draws no list', async () => {
@@ -1631,6 +1750,23 @@ describe('the Skills card — model and effort', () => {
     expect(JSON.parse(String(posts('/api/jira/builtin-models')[0].init?.body))).toEqual({ builtin: key, model: 'haiku', effort: null });
     await waitFor(() => expect(sub(label).textContent).toContain('haiku · default'));
     expect(within(skillsCard()).queryByText(`Editing ${label}`)).toBeNull();
+  });
+
+  it('#880: Escape and the group switch leave a built-in’s editor open while its save is out, and a refusal shows over the picked model', async () => {
+    let land: (r: Promise<Response>) => void = () => undefined;
+    builtinModelsAnswer = () => new Promise<Response>((r) => (land = r));
+    await renderSetup();
+    await edit('Work it end to end');
+    await userEvent.selectOptions(modelSelect(), 'haiku');
+    await userEvent.click(within(skillsCard()).getByRole('button', { name: 'Save' }));
+
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(within(within(skillsCard()).getByRole('group', { name: 'Skill group' })).getByRole('button', { name: /^Review/ }));
+    expect(within(skillsCard()).getByText('Editing Work it end to end')).toBeInTheDocument();
+
+    await act(async () => land(answer({ error: 'settings are not available' }, 503)));
+    expect(await within(skillsCard()).findByRole('alert')).toHaveTextContent('settings are not available');
+    expect(modelSelect().value).toBe('haiku');
   });
 
   it('the Review bot has an Edit chip posting the `review` key, and Escape cancels without a write', async () => {
@@ -2312,6 +2448,28 @@ describe('the Skills card, Run and Review apart', () => {
       const alert = await within(skillsCard()).findByRole('alert');
       expect(alert).toHaveTextContent('name must be at most 60 characters');
       expect(editName().value).toBe('Plan the ticket again');
+    });
+
+    it('#880: Escape and the group switch leave the editor open while its save is out, and a refusal shows over the typed name', async () => {
+      statusAnswer = status({ skills: MIXED });
+      let land: (r: Promise<Response>) => void = () => undefined;
+      skillsAnswer = () => new Promise<Response>((r) => (land = r));
+      await renderSetup();
+      await userEvent.click(within(labelIn('Plan the ticket')).getByRole('button', { name: 'Edit Plan the ticket' }));
+      await userEvent.type(editName(), ' again');
+      await userEvent.click(within(skillsCard()).getByRole('button', { name: 'Save' }));
+
+      await userEvent.keyboard('{Escape}');
+      expect(editName().value).toBe('Plan the ticket again');
+      await showReview();
+      expect(segment(/^Run/)).toHaveAttribute('aria-pressed', 'true');
+      expect(editName().value).toBe('Plan the ticket again');
+
+      await act(async () => land(answer({ error: 'settings are not available' }, 503)));
+      expect(await within(skillsCard()).findByRole('alert')).toHaveTextContent('settings are not available');
+      expect(editName().value).toBe('Plan the ticket again');
+      await userEvent.keyboard('{Escape}');
+      expect(within(skillsCard()).queryByRole('textbox', { name: 'Edited skill name' })).toBeNull();
     });
 
     it('Cancel puts the row back and posts nothing', async () => {

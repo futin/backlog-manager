@@ -680,6 +680,56 @@ describe('JiraLaunchSheet — Start', () => {
     expect(startButton()).toBeInTheDocument();
   });
 
+  // #880: the detail was read once per open, so the retry offered the transitions of the status the ticket had already left.
+  it('a Start whose writes landed reads the ticket again: Move to waits on leave as is, then offers only the new transitions, and a landed assign clears the tick', async () => {
+    server.dispatch = { status: 502, body: { error: 'dashboard unreachable — the Jira writes stand' } };
+    await ready();
+    const detailReads = (): number => calls.filter((c) => c.url.startsWith('/api/jira/issue/')).length;
+    const moveTo = within(dialog()).getByRole('combobox', { name: 'Move to' }) as HTMLSelectElement;
+    const offered = (): string[] => Array.from(moveTo.options).map((o) => o.value);
+    const assign = (): HTMLElement => within(dialog()).getByRole('switch', { name: 'Assign to me' });
+    await waitFor(() => expect(moveTo).toBeEnabled());
+    await userEvent.selectOptions(moveTo, '31');
+    await userEvent.click(assign());
+    expect(detailReads()).toBe(1);
+
+    let land: () => void = () => undefined;
+    server.detailGate = new Promise<void>((r) => (land = r));
+    server.detail = detail({
+      assignee: ADA,
+      status: { name: 'In Progress', category: 'indeterminate' },
+      transitions: [{ id: '51', name: 'Review', to: { name: 'Code Review', category: 'indeterminate' } }]
+    });
+    await userEvent.click(startButton());
+    await within(dialog()).findByRole('alert');
+    expect(detailReads()).toBe(2);
+    expect(offered()).toEqual(['']);
+
+    await act(async () => land());
+    await waitFor(() => expect(offered()).toEqual(['', '51']));
+    expect(moveTo).toBeEnabled();
+    expect(assign()).toHaveAttribute('aria-checked', 'false');
+    expect(assign()).toHaveAttribute('title', 'already assigned to you');
+
+    // The tick is gone, not hidden: a later read that finds the ticket free again must not bring it back by itself.
+    server.detail = detail({ assignee: null });
+    await userEvent.click(startButton());
+    await waitFor(() => expect(assign()).toBeEnabled());
+    expect(assign()).toHaveAttribute('aria-checked', 'false');
+  });
+
+  it('keeps the last read assignee on screen while the ticket is read again, not the card’s', async () => {
+    server.detail = detail({ assignee: ADA });
+    server.dispatch = { status: 502, body: { error: 'dashboard unreachable — the Jira writes stand' } };
+    await ready();
+    const assign = (): HTMLElement => within(dialog()).getByRole('switch', { name: 'Assign to me' });
+    await waitFor(() => expect(assign()).toHaveAttribute('title', 'already assigned to you'));
+    server.detailGate = new Promise<void>(() => undefined);
+    await userEvent.click(startButton());
+    await within(dialog()).findByRole('alert');
+    expect(assign()).toHaveAttribute('title', 'already assigned to you');
+  });
+
   it('a failed transition after a landed assign ("the assign stands") counts the same', async () => {
     server.dispatch = { status: 502, body: { error: 'transition: Jira refused — the assign stands' } };
     await ready();

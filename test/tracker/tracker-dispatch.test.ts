@@ -8,7 +8,7 @@ import { AppModule } from '../../server/src/app.module';
 import { GithubSource } from '../../server/src/items/sources/github.source';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { GithubClient } from '../../server/src/tracker/github.client';
-import { TrackerPollerService } from '../../server/src/tracker/poller.service';
+import { EXECUTE_REFS_RETRY_MS, TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { FakeGithub, FAKE_REPO, type FakeIssue } from '../helpers/github';
 import { listenLoopback } from '../helpers/app';
@@ -292,7 +292,10 @@ describe('an item whose PR is in review', () => {
     const now = new Date().toISOString();
     gh.executeRefs = [];
     gh.claim(record({ phase: 'execute', host: 'linux', released: { at: now, reason: 'stopped', by: 'A' } }));
+    // The setup's sync was refused this read, which holds the next one off (#867), so this sync runs once that is over.
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + EXECUTE_REFS_RETRY_MS);
     await app.get(TrackerPollerService).tick();
+    clock.mockRestore();
 
     const plan = await request(app.getHttpServer()).post('/api/agents/plan').send({ itemPath: `gh:${FAKE_REPO}#31` }).expect(201);
     expect(plan.body.blocked).toBe(reason);

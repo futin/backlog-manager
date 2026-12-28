@@ -60,7 +60,8 @@ import { useEffect, useRef } from 'react';
  *
  * The third non-dialog entry is the Skills card's inline editor (`SkillEditor` in `components/jira/JiraSkillsGroup.tsx`, 2026-11-20 review-skills spec §2):
  * drawn in place of the skill row it edits, mounted only while open, one call to this hook, and Escape cancels the edit and nothing under it — the same
- * shape as `Confirm`, and like it not one of the ten.
+ * shape as `Confirm`, and like it not one of the ten. While its write is out its close does nothing, as `FormSheet`'s does under `busy`: the press is absorbed
+ * and the draft stays for the refusal to land on (#880).
  *
  * The fourth non-dialog entry is the Jira board's drag (`JiraDragEscape` in `components/jira/JiraDragEscape.tsx`, 2026-12-02 board drag-and-drop spec §4.6): mounted
  * while a card is lifted, with a close that does nothing — dnd-kit's own sensors cancel the drag on Escape, so the entry only absorbs the press, and it comes off

@@ -56,13 +56,18 @@ import type {
  * One crashed run's watchdog bookkeeping — everything the sweeper needs to
  * remember between ticks that the run file itself neither has nor should
  * have (design's own non-goal: no durable "auto-resumed" trail on the run).
- * `recovered`, `exhaustedLogged` and `disabledLogged` are per-entry flags
+ * The `…Logged` guards and `awaitingRecovery` are per-entry flags
  * rather than the sweeper re-deriving "have I already said this" from the
  * event log on
  * every tick: the log is a ring buffer that drops its oldest entries
  * (`WATCHDOG_EVENT_CAP`), so it cannot answer "did I already log this" once
  * enough OTHER events have pushed the relevant line out — only a flag that
- * lives as long as the entry itself can answer that reliably.
+ * lives as long as the entry itself can answer that reliably. An entry
+ * outlives a crash, though, so each flag has to be reset where its own
+ * condition ends (#878): `awaitingRecovery`, `heldLogged` and
+ * `heldResumePending` when the run is fresh again, `disabledLogged` when
+ * spawning reads enabled, `exhaustedLogged` and `stalledLogged` once the
+ * run is no longer standing down, and `stoppedLogged` never.
  *
  * **There is deliberately no `exhausted` field here, and `exhaustedLogged`
  * is not a rename of one — it is a strictly smaller thing.** "Is this run
@@ -136,7 +141,11 @@ export interface WatchdogEntry {
   consecutiveFailures: number;
   lastSessionId: string | null;
   lastError: string | null;
-  recovered: boolean;
+  /**
+   * Set by a spawn of the sweeper's that started a session, counted or not, and cleared by the first sweep that finds the run fresh, which logs `recovered`:
+   * one line per resume that worked, never one per run (#878). A board resume does not set it — that line answers for the sweeper's own spawns.
+   */
+  awaitingRecovery: boolean;
   exhaustedLogged: boolean;
   /**
    * bug-35's once-per-condition guard, the same shape `exhaustedLogged` has
@@ -145,6 +154,7 @@ export interface WatchdogEntry {
    * fact the strip has to be able to say.
    */
   stalledLogged: boolean;
+  /** The once-per-condition guard for the `disabled` line, cleared by any sweep that reads spawning as enabled, whether the run is crashed, fresh or paused (#878). */
   disabledLogged: boolean;
   /**
    * bug-39 — the once-per-condition guard for the `stopped` line, exactly
@@ -159,13 +169,14 @@ export interface WatchdogEntry {
    */
   stoppedLogged: boolean;
   /**
-   * #628 — the once-per-condition guard for the `held` line, cleared on the first visit that finds no hold, so a second outage on the same run says so
-   * again. A guard, not a record: whether the machine is held is `UsageHoldService.current`'s answer, read once per sweep.
+   * #628 — the once-per-condition guard for the `held` line, cleared on the first visit that finds no hold or finds the run fresh, so a second
+   * outage on the same run says so again. A guard, not a record: whether the machine is held is `UsageHoldService.current`'s answer, read once per sweep.
    */
   heldLogged: boolean;
   /**
    * #628 — set while the run is held and cleared by the next spawn that starts a session: that spawn is the resume the limit made necessary, and it moves
-   * neither `attempts` nor the cap. A refused spawn leaves it set, so the first one that succeeds is still the uncounted one.
+   * neither `attempts` nor the cap. Cleared as well by a board resume and by the run being fresh again (#878): the resume the hold waited
+   * for has then happened. A refused spawn leaves it set, so the first one that succeeds is still the uncounted one.
    */
   heldResumePending: boolean;
 }
@@ -255,7 +266,7 @@ export class WatchdogStateService {
         consecutiveFailures: 0,
         lastSessionId: null,
         lastError: null,
-        recovered: false,
+        awaitingRecovery: false,
         exhaustedLogged: false,
         disabledLogged: false,
         stoppedLogged: false,

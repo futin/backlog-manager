@@ -52,7 +52,11 @@ import { SettingsRow } from '../ui/SettingsRow';
  *
  * **A save waits for its sweep.** The route answers after the poller has swept the saved board, bounded at `JIRA_SAVE_SWEEP_WAIT_MS` (20 s), so the
  * action reads `saving…` for that long at most and the reload that follows shows the board already polled. The cap is the server's; the sheet adds no
- * timer of its own, and a server that never answered would leave `saving…` up with Cancel still live.
+ * timer of its own.
+ *
+ * **While a save or a delete is out the sheet cannot be closed** (#880): `busy` goes to the shell, which holds Escape, the scrim and ✕, and Cancel is
+ * disabled. Closing it used to drop every edit, and the refusal arrived with no sheet to draw it. A server that never answers ends at the write's own
+ * deadline (`WRITE_FETCH_TIMEOUT_MS`), which is a refusal like any other.
  *
  * Escape: the shell (`FormSheet`) is on `useDialogEscape`'s stack, and the two things this sheet opens over itself — the roots `Popover` and the delete
  * `Confirm` — each join the stack while drawn, so a press closes the topmost of them and nothing under it (CLAUDE.md "Escape has one owner…").
@@ -158,13 +162,13 @@ export function JiraBoardSheet({
           roots,
           queries: rows.map((r) => ({ id: r.id, label: r.label, jql: r.jql }))
         });
-        // A landed save reloads the status even when the sheet was closed (Escape, Cancel) while it was in flight: the write happened, and the card under the
+        // A landed save reloads the status even when the page under the sheet was left while it was in flight: the write happened, and the card under the
         // sheet would otherwise read the pre-save board until the next status poll — which, for a page of `off` boards, is never (the reason the route waits for the sweep at all).
         // Called inside the thunk, so the reload stays tied to the write rather than to whether the sheet is still mounted.
         reload();
         return saved;
       },
-      // `useAction` calls its handlers after unmount too, and a sheet closed mid-save must not hand its caller a board to close it again.
+      // `useAction` calls its handlers after unmount too, and a sheet unmounted mid-save must not hand its caller a board to close it again.
       {
         onSuccess: (saved) => {
           if (mounted.current) onSaved(saved);
@@ -202,6 +206,7 @@ export function JiraBoardSheet({
           <span className="sheet-title">{board === null ? 'New board' : board.name}</span>
         </>
       }
+      busy={busy}
       onClose={onClose}
       footer={
         <div className="jira-sheet-foot">
@@ -224,7 +229,7 @@ export function JiraBoardSheet({
                 </Chip>
               ))}
             <span className="jira-sheet-note">{board === null ? 'polled right after you create it' : 'polled again right after you save'}</span>
-            <Chip size={28} variant="flat" onClick={onClose}>
+            <Chip size={28} variant="flat" disabled={busy} onClick={onClose}>
               Cancel
             </Chip>
             <Chip

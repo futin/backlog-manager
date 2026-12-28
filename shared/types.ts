@@ -395,8 +395,9 @@ export interface BacklogItem {
    * issue with no `author_association` at all (the shared "absent is trusted" rule). The bare authorship fact, distinct from `unvetted`: no pin changes it,
    * and it is set on ideas and refactors too, because a refactor's promote is judged by the REFACTOR's author (the promoted task is a new issue we author).
    *
-   * Its one reader is `tick.mjs decide`, which prints `planReview: false` on a groom verdict — and so lets the groom skip the `plan-review` mark — only
-   * when the picked item carries this key. **Optional, `true` or absent, and never `false`,** by `planReview`'s rule, with ONE writer:
+   * Two readers. `tick.mjs decide` prints `planReview: false` on a groom verdict — and so lets the groom skip the `plan-review` mark — only when the picked
+   * item carries this key. `backlog.mjs import`, resuming, believes a `bm:imported` footer only on an issue that carries it (#870). **Optional, `true` or
+   * absent, and never `false`,** by `planReview`'s rule, with ONE writer:
    * `server/src/tracker/map-issue.ts`. Positive on purpose: an older server, a fixture or a missed mapping leaves the key absent, which reads "not ours" and
    * writes the mark — an `outsider: true` flag would have failed open. A files item never carries it; a files groom always marks.
    */
@@ -1626,7 +1627,10 @@ export interface JiraIssueTransitions {
 export interface JiraIssueDetail extends JiraIssue {
   /** Markdown, converted from Jira's ADF (§8). */
   description: string;
+  /** The direct children, at most the server's cap (`JIRA_ROOT_CAP`, 200). */
   children: JiraIssue[];
+  /** Jira had more children than `children` lists (#881). Optional in the type because an older server sends none; absent reads as `false`. */
+  childrenTruncated?: boolean;
   transitions: JiraTransition[];
   /** The ids of the boards whose cache holds this issue. */
   boards: string[];
@@ -3348,8 +3352,8 @@ export interface UsageHold {
  * (task-48), for a run whose `run.json` is on some OTHER machine.
  *
  * An `OrchestratorRun` so every reader that draws a run can draw this one, plus
- * three facts the claims answer: `fresh` (the newest heartbeat in the group
- * against `RUN_STALE_MS`, as `runs` computes it from a file's `updatedAt`),
+ * three facts the claims answer: `fresh` (`running`, and the newest heartbeat in
+ * the group inside `RUN_STALE_MS`, as `runs` computes it from a file's `updatedAt`),
  * `remote: true` (the discriminator — a literal, so a narrowing reads it) and
  * `repo` (`owner/name`, the one thing a claim names that this machine's
  * `project` path does not).
