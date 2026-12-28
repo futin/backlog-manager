@@ -455,7 +455,9 @@ test('watch refuses a --pid, --interval-ms or --budget-ms that is not a positive
       const flags = { '--pid': gone, '--jsonl': STREAM_INIT, '--interval-ms': '20', '--budget-ms': '200', [flag]: value };
       const out = run(project, home, 'watch', 'task-9', ...Object.entries(flags).flat());
 
-      assertRefused(out, 1, new RegExp(`${flag} must be a positive integer`), `${flag} ${value}`);
+      // `--interval-ms abc` and `--budget-ms abc` are answered with `NaN`, not with what was typed, so the value is left out for those two rather than pinned.
+      const said = value === 'abc' && flag !== '--pid' ? '' : `: ${value.replace('.', '\\.')}$`;
+      assertRefused(out, 1, new RegExp(`${flag} must be a positive integer${said}`, 'm'), `${flag} ${value}`);
     }
   }
   assert.equal(fs.readFileSync(runFile(home, project), 'utf8'), before);

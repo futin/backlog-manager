@@ -206,12 +206,14 @@ test('a run.json that does not parse is refused and left byte for byte: init exi
 
   for (const [status, ...args] of [
     [1, 'init', '--project', project],
+    [3, 'status'],
     [3, 'heartbeat'],
     [3, 'stage', 'task-1', 'preflight']
   ]) {
     const out = run(project, home, ...args);
     assert.equal(out.status, status, `${args[0]}: ${out.stderr}`);
     assert.match(out.stderr, /exists but does not parse as JSON/);
+    assert.ok(out.stderr.includes(file), `${args[0]} must name the file to repair: ${out.stderr}`);
     assert.equal(fs.readFileSync(file, 'utf8'), damaged, `${args[0]} must not touch the file`);
   }
   assert.equal(fs.existsSync(runsDir(home, project)), false, 'nothing is archived either');
