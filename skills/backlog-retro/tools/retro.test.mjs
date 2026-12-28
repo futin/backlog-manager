@@ -792,10 +792,59 @@ test('totals fold dispatched items by points: count, median cost and the share t
   const fx = retroFixture(t);
   seedPoints(fx);
   assert.deepEqual(sweepJson(fx).totals.byPoints, [
-    { points: 2, items: 3, medianCostUsd: 2.5, fixLoopShare: 1 / 3 },
-    { points: 5, items: 2, medianCostUsd: 4, fixLoopShare: 0.5 },
-    { points: null, items: 2, medianCostUsd: 6, fixLoopShare: 1 }
+    { points: 2, items: 3, costed: 3, medianCostUsd: 2.5, fixLoopShare: 1 / 3 },
+    { points: 5, items: 2, costed: 1, medianCostUsd: 4, fixLoopShare: 0.5 },
+    { points: null, items: 2, costed: 2, medianCostUsd: 6, fixLoopShare: 1 }
   ]);
+});
+
+// #1007. One 8-point item per entry of `items`, each `{ usage, logs }`: `logs` maps a sidecar name's suffix (`''` is the execute session) to its result event,
+// `undefined` for a session killed before it wrote one. Returns the one row they share.
+function eightPointRow(fx, items) {
+  const queue = items.map(({ usage }, i) => queueItem(`${i + 1}`, { points: 8, fixLoops: 0, ...(usage ? { usage } : {}) }));
+  seedRun(fx, PROJECT_A, { runId: 'R1', startedAt: '2026-09-01T09:59:00Z', queue });
+  items.forEach(({ logs }, i) => {
+    for (const [suffix, result] of Object.entries(logs)) seedLog(fx, PROJECT_A, `${i + 1}${suffix}.jsonl`, { contexts: [1000], result });
+  });
+  const rows = sweepJson(fx).totals.byPoints;
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  return rows[0];
+}
+
+// The item the bug was reported on: $3.57 is what its other three sessions cost, not what the item cost.
+const KILLED_EXECUTE = { logs: { '': undefined, '-retry-1': okResult(1.46), '-fix-1': okResult(0.86), '-fix-2': okResult(1.25) } };
+
+test('a killed execute session keeps its item out of the median, and the row says so', (t) => {
+  assert.deepEqual(eightPointRow(retroFixture(t), [KILLED_EXECUTE]), { points: 8, items: 1, costed: 0, medianCostUsd: null, fixLoopShare: 0 });
+});
+
+test('a fully recorded item keeps its row a median beside a partly measured one', (t) => {
+  assert.deepEqual(eightPointRow(retroFixture(t), [KILLED_EXECUTE, { logs: { '': okResult(7) } }]), {
+    points: 8,
+    items: 2,
+    costed: 1,
+    medianCostUsd: 7,
+    fixLoopShare: 0
+  });
+});
+
+test('a result event with no total_cost_usd leaves its item not costed', (t) => {
+  const row = eightPointRow(retroFixture(t), [{ logs: { '': okResult(undefined), '-retry-1': okResult(2) } }]);
+  assert.deepEqual([row.costed, row.medianCostUsd], [0, null]);
+});
+
+test('a usage entry with no transcript leaves its item not costed, and both transcripts make it costed', (t) => {
+  // The `null` entry is a damaged run file's: `attachSessions` skips it, and so must this.
+  const usage = [{ sessionId: 's', kind: 'execute', costUsd: 4, turns: 10 }, null, { sessionId: 's', kind: 'fix', loop: 1, costUsd: 2, turns: 10 }];
+  const short = eightPointRow(retroFixture(t), [{ usage, logs: { '': okResult(4) } }]);
+  assert.deepEqual([short.costed, short.medianCostUsd], [0, null]);
+  const whole = eightPointRow(retroFixture(t), [{ usage, logs: { '': okResult(4), '-fix-1': okResult(2) } }]);
+  assert.deepEqual([whole.costed, whole.medianCostUsd], [1, 6]);
+});
+
+test('a recorded cost of exactly 0 is a measurement', (t) => {
+  const row = eightPointRow(retroFixture(t), [{ logs: { '': okResult(0) } }]);
+  assert.deepEqual([row.costed, row.medianCostUsd], [1, 0]);
 });
 
 test('--text prints the points table, "not scored" last and a dash for a value with no recorded cost', (t) => {
@@ -807,12 +856,13 @@ test('--text prints the points table, "not scored" last and a dash for a value w
   const head = lines.findIndex((l) => l.startsWith('WHAT EACH SCORE COST'));
   assert.notEqual(head, -1, lines.join('\n'));
   assert.deepEqual(
-    lines.slice(head + 2, head + 6).map((l) => l.trim().split(/\s{2,}/)),
+    lines.slice(head + 1, head + 6).map((l) => l.trim().split(/\s{2,}/)),
     [
-      ['2', '3', '$2.50', '33%'],
-      ['5', '2', '$4.00', '50%'],
-      ['13', '1', '—', '0%'],
-      ['not scored', '2', '$6.00', '100%']
+      ['points', 'items', 'costed', 'median cost', 'fix loops'],
+      ['2', '3', '3', '$2.50', '33%'],
+      ['5', '2', '1', '$4.00', '50%'],
+      ['13', '1', '0', '—', '0%'],
+      ['not scored', '2', '2', '$6.00', '100%']
     ]
   );
   assert.equal(lines[head + 6], '');

@@ -67,8 +67,10 @@ Markdown, in this fixed section order so two reports diff cleanly:
 
 1. **Headline** — spend, cost per merged item, rework share, context re-read, median item wall.
 2. **Where the money went** — by actor (execute / fix / retry / driver), by token type, by project, bugs versus tasks. Then the table by
-   story points (`totals.byPoints`: dispatched items, median cost and the share that needed a fix loop, "not scored" last); a 5 that does not cost more than
-   a 2 is a finding about the scores, not about the items.
+   story points (`totals.byPoints`: dispatched items, `costed` — how many of them have their whole cost recorded, which is what the median is taken over —
+   median cost and the share that needed a fix loop, "not scored" last); a 5 that does not cost more than a 2 is a finding about the scores, not about the
+   items. A row whose `costed` is below its `items` has a measurement gap (a killed session, a missing transcript): report a comparison that rests on such a
+   row with both numbers, and not as a finding about the scores alone.
 3. **Where the time went** — by stage, queue wait reported separately and never summed into pipeline time, then outcomes.
 4. **The fix loop** — verdict counts, your labels from §2, what a loop costs, the resume tax, and resumed versus fresh loops (`totals.fixLoops.byMode`: each
    mode's loops, cost, median peak and the next review pass's verdicts — the evidence the 150k fresh-session threshold is tuned from, #226). Beside the

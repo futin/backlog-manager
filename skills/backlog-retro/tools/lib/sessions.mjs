@@ -201,7 +201,10 @@ function dispatchIndex(items) {
 // note on RunSessionUsage.sessionId), so a sessionId match would attach a
 // fix loop's log to the execute session's entry. The session id is used to
 // CORROBORATE the match, never to make it.
-function matchUsage(item, session) {
+//
+// Exported for totals.mjs, which asks the same question the other way round:
+// whether an item has an entry none of its sessions matched.
+export function matchUsage(item, session) {
   if (!Array.isArray(item.usage)) return null;
   return item.usage.find((u) => u && u.kind === session.kind && (u.loop ?? null) === (session.loop ?? null)) ?? null;
 }

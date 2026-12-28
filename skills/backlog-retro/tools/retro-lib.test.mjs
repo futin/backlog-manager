@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { claudeProjectKey, claudeProjectsRoot, decodeProjectDir, orchHome, projectDir, readRegistryNames, registryFile, retroHome } from './lib/paths.mjs';
 
@@ -1068,4 +1069,73 @@ test('computePrevious reads a record with no mode split as not comparable, never
   const previous = computePrevious({ totals: now }, newestRecord(dir));
   assert.deepEqual(previous.deltas.fixLoopsResumed, { then: null, now: 2, delta: null });
   assert.deepEqual(previous.deltas.fixLoopsFresh, { then: null, now: 1, delta: null });
+});
+
+// --- #1007: a cost is summed in one place --------------------------------
+
+test('sumCosts adds the finite costs and says whether every cost was recorded', async () => {
+  const { sumCosts } = await import('./lib/totals.mjs');
+  assert.deepEqual(sumCosts([1.5, 2]), { sum: 3.5, complete: true });
+  assert.deepEqual(sumCosts([0]), { sum: 0, complete: true });
+  assert.deepEqual(sumCosts([1.5, undefined, 2]), { sum: 3.5, complete: false });
+  assert.deepEqual(sumCosts([null, NaN, '3']), { sum: 0, complete: false });
+  assert.deepEqual(sumCosts([]), { sum: 0, complete: false });
+});
+
+// Every place that dropped an unrecorded cost and added up the rest was its own copy of the same filter-and-reduce, and one of them forgot that a partial sum
+// is not an item's cost. `sumCosts` answers "was that all of it?" beside the sum, so a new sum has to go through it to be asked.
+const COST_SUM_HOME = 'lib/totals.mjs';
+
+// The file with the body of one top-level function blanked, line numbers kept. By NAME, so the helper can move and a second sum beside it is still seen.
+function withoutFunction(source, name) {
+  const lines = source.split('\n');
+  const start = lines.findIndex((l) => new RegExp(`^(export )?function ${name}\\(`).test(l));
+  assert.notEqual(start, -1, `no function ${name}`);
+  const end = lines.indexOf('}', start);
+  assert.notEqual(end, -1, `no end of function ${name}`);
+  return lines.map((l, i) => (i >= start && i <= end ? '' : l)).join('\n');
+}
+
+// The numbers of the lines that sum a cost: a `.reduce(` whose own line, or the chain of `.`-led lines it ends together with the line that starts that chain,
+// says "cost"; or a `+=` onto a name that does.
+function costSums(source) {
+  const lines = source.split('\n');
+  const found = [];
+  lines.forEach((line, i) => {
+    if (/[\w$.[\]]*cost[\w$.[\]]*\s*\+=/i.test(line)) found.push(i + 1);
+    if (!line.includes('.reduce(')) return;
+    let first = i;
+    while (first > 0 && lines[first].trim().startsWith('.')) first -= 1;
+    if (/cost/i.test(lines.slice(first, i + 1).join('\n'))) found.push(i + 1);
+  });
+  return found;
+}
+
+test('a cost is summed only in the sumCosts helper', () => {
+  // The check itself first: a scan that matches nothing would pass every tree.
+  assert.deepEqual(costSums('const x = rows.reduce((a, r) => a + r.costUsd, 0);'), [1]);
+  assert.deepEqual(costSums('const x = rows\n  .map((r) => r.costUsd)\n  .filter(Number.isFinite)\n  .reduce((a, b) => a + b, 0);'), [4]);
+  assert.deepEqual(costSums('const costs = rows\n  .map(value)\n  .reduce((a, b) => a + b, 0);'), [3]);
+  assert.deepEqual(costSums('let cost = 0;\nfor (const r of rows) cost += r.value;'), [2]);
+  assert.deepEqual(costSums('row.costUsd += 1;\nbyKind.cost[kind] += 1;'), [1, 2]);
+  assert.deepEqual(costSums('const cost = 1;\nconst n = rows.reduce((a, r) => a + r.minutes, 0);\nturns += 1;'), []);
+  const helper = 'export function sumCosts(costs) {\n  return costs.reduce((a, b) => a + b, 0);\n}\nconst y = costs.reduce((a, b) => a + b, 0);';
+  assert.deepEqual(costSums(withoutFunction(helper, 'sumCosts')), [4]);
+
+  const tools = path.dirname(fileURLToPath(import.meta.url));
+  const files = fs
+    .readdirSync(tools, { recursive: true })
+    .map((f) => f.split(path.sep).join('/'))
+    .filter((f) => f.endsWith('.mjs') && !f.endsWith('.test.mjs'));
+  assert.ok(files.includes(COST_SUM_HOME) && files.includes('retro.mjs'), files.join(', '));
+
+  // `<file>` -> why it may sum a cost itself. Empty on purpose: an entry needs its reason beside it.
+  const exceptions = {};
+  const sums = files
+    .filter((f) => !(f in exceptions))
+    .flatMap((f) => {
+      const source = fs.readFileSync(path.join(tools, f), 'utf8');
+      return costSums(f === COST_SUM_HOME ? withoutFunction(source, 'sumCosts') : source).map((n) => `${f}:${n}`);
+    });
+  assert.deepEqual(sums, [], 'sum recorded costs with sumCosts (lib/totals.mjs), which says whether the list was complete');
 });
