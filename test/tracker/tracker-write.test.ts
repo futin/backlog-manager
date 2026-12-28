@@ -452,6 +452,75 @@ describe('state', () => {
     expect(gh.issues.get(31)?.state_reason).toBe('not_planned');
   });
 
+  /* #1022 — `open`, the one way back out of `done`. A PR-mode run closes each issue at the merge into its run branch, so a run that ends with no pull request
+     leaves issues closed whose work is on no branch anybody merges; `orchestrate.mjs reopen-merged` is the caller. */
+  describe('open: reopening a finished issue', () => {
+    it('reopens a closed issue: one comment, then one PATCH, and /api/items lists it as open with no poll tick', async () => {
+      gh.issue({ state: 'closed', state_reason: 'completed' });
+      await sync();
+      const res = await post('state', { project: trackerPath, id: '#31', status: 'open', outcome: 'no PR was opened' }).expect(201);
+      expect(res.body).toMatchObject({ id: '#31', status: 'open' });
+
+      const order = gh.calls.filter((c) => c.method === 'POST' || c.method === 'PATCH');
+      expect(order.map((c) => c.method)).toEqual(['POST', 'PATCH']);
+      expect(order[0].body).toEqual({ body: 'no PR was opened' });
+      expect(order[1].body).toEqual({ state: 'open' });
+
+      // Token removed for the reason `create`'s own absorption case gives.
+      delete process.env[GITHUB_TOKEN_ENV];
+      const index = await request(app.getHttpServer()).get('/api/items').expect(200);
+      expect((index.body as ItemsIndex).items.find((i) => i.id === '#31')?.status).toBe('open');
+    });
+
+    it('reopening twice posts no second comment and sends no second PATCH', async () => {
+      gh.issue({ state: 'closed', state_reason: 'completed' });
+      await sync();
+      const body = { project: trackerPath, id: '#31', status: 'open', outcome: 'no PR was opened' };
+      await post('state', body).expect(201);
+      await post('state', body).expect(201);
+      expect(gh.matching('/comments', 'POST')).toHaveLength(1);
+      expect(gh.matching('/issues/31', 'PATCH')).toHaveLength(1);
+    });
+
+    it('writes nothing at all to an issue that is already open', async () => {
+      gh.issue();
+      await sync();
+      await post('state', { project: trackerPath, id: '#31', status: 'open', outcome: 'no PR was opened' }).expect(201);
+      expect(gh.matching('/comments', 'POST')).toEqual([]);
+      expect(gh.matching('/issues/31', 'PATCH')).toEqual([]);
+    });
+
+    /* The comment landed and the PATCH did not: the issue is still closed, so the retry reaches the comment step again. */
+    it('posts the reopen comment once across a retry after the PATCH failed', async () => {
+      gh.issue({ state: 'closed', state_reason: 'completed' });
+      await sync();
+      const body = { project: trackerPath, id: '#31', status: 'open', outcome: 'no PR was opened' };
+      gh.failNext = { fragment: '/issues/31', status: 403, method: 'PATCH', headers: { 'x-ratelimit-remaining': '0' } };
+      await post('state', body).expect(429);
+      expect(gh.issues.get(31)?.state).toBe('closed');
+      await post('state', body).expect(201);
+      expect(gh.issues.get(31)?.state).toBe('open');
+      expect(gh.matching('/comments', 'POST')).toHaveLength(1);
+    });
+
+    it('refuses to reopen an issue closed as not planned with a 409, and writes nothing', async () => {
+      gh.issue({ state: 'closed', state_reason: 'not_planned' });
+      await sync();
+      const res = await post('state', { project: trackerPath, id: '#31', status: 'open', outcome: 'no PR was opened' }).expect(409);
+      expect(res.body.error).toBe('#31 is already out-of-scope — rejection is terminal');
+      expect(gh.matching('/comments', 'POST')).toEqual([]);
+      expect(gh.matching('/issues/31', 'PATCH')).toEqual([]);
+    });
+
+    it('answers 400 for an unknown status, naming the three it takes, and reaches GitHub not at all', async () => {
+      gh.issue();
+      await sync();
+      const res = await post('state', { project: trackerPath, id: '#31', status: 'reopened' }).expect(400);
+      expect(res.body.error).toBe('status must be done, out-of-scope or open');
+      expect(gh.calls).toEqual([]);
+    });
+  });
+
   it('shows the item as closed on the next read with no poll tick', async () => {
     gh.issue();
     await sync();

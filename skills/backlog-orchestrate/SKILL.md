@@ -94,7 +94,7 @@ The tool's exit codes, which the rest of this file quotes constantly:
 | `6`  | `stage <id> preflight` and `stage <id> dispatched` only: a pause was requested for this run — **nothing is written**; read `references/stopping.md`                                                                                                                                |
 | `7`  | another session holds this run's driver lease — **nothing is written**; stop immediately, write nothing more, and exit. `unpause` and `abort` take the lease instead of checking it, so neither can be refused this way except on a run another session is _actively heartbeating_ — or, for `abort`, one another session is **already aborting**, which a stop does not override: inspect no worktree, end the turn |
 | `8`  | **tracker projects only** — the API is not running. **Nothing is written.** Start the stack and retry the same command (`references/tracker.md`)                                                                                                                      |
-| `9`  | **tracker projects only** — an API refusal this command could not absorb. **Nothing is written** — unless the sentence says `a write may have landed`, then re-read before acting. Not a call to retry: park the item, `--detail "the API refused this step — <what the API refused, your words>"`; the server's sentence is read, never pasted (`references/tracker.md`) |
+| `9`  | **tracker projects only** — an API refusal this command could not absorb. **Nothing is written** — unless the sentence says `a write may have landed`, then re-read before acting; `reopen-merged` alone keeps what it did (§10), and `stage <id> merged` of a `pr` run its `landedAt`. Not a call to retry: park the item, `--detail "the API refused this step — <what the API refused, your words>"`; the server's sentence is read, never pasted (`references/tracker.md`) |
 | `10` | a **stop** was requested for this run: `stage` refuses **every** transition with it, and `watch` returns it after signalling the child. **Nothing is written** by the `stage` refusal, and `unpause` refuses a paused run with it; read `references/stopping.md` |
 | `11` | `verify` only, **tracker projects only**: the snapshot's `## Done when` names a command neither the allowlist approves nor the issue carried at pre-flight. **Nothing is run and nothing is written**; read `references/check-failures.md` |
 | `12` | `watch` only: the child ended on the **Claude usage limit**. The hold and the item's stamp are written and one stdout line `{"limit":{"until":…,"resetKnown":…}}` names the reset; read `references/usage-limit.md` |
@@ -1235,8 +1235,8 @@ the run** — the items merged, the base holds their work, and a leftover direct
 loud in the summary so whoever tidies it knows which one it is. A base worktree the run did **not** create is never touched here, however convenient it looks:
 it is someone's working tree, and this run's authority stops at worktrees it created itself.
 
-**When `status --json` shows `mergeMode` `pr`, some item is `merged` and the finish is `done` or `failed`, open the run's one pull request next, before
-`finish`.** `mergeMode` is the requested mode, so a PR run degraded to branch mode opens its PR too — the items it merged before the denial are on the run
+**When `status --json` shows `mergeMode` `pr`, some item is `merged` or carries `landedAt`, and `prUrl` is `null`, open the run's one pull request.** On a `done` or `failed` finish
+that is the next step, before `finish`; in the session whose `abort` ended the run it comes after `abort` has returned; a `paused` run opens none. `mergeMode` is the requested mode, so a PR run degraded to branch mode opens its PR too — the items it merged before the denial are on the run
 branch with their issues closed, and the PR is the only thing that carries them to the target. Draft it:
 
 ```bash
@@ -1263,9 +1263,16 @@ Then record the URL `gh` printed:
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" pr --url "<url>"
 ```
 
-**A `gh pr create` that fails or is denied by the classifier is not a park and changes no finish status**: say in the summary that the run branch is pushed,
-and give the exact `gh pr create` line to run by hand (Tracker: `references/tracker.md` §10, _The pull request_). An `aborted` or `paused` run opens no PR; an
-aborted one's summary still gives that line, from `pr-draft`. After a PR opens, the local run branch is kept and nothing deletes it. With nothing `merged` there
+**A `gh pr create` that fails or is denied by the classifier is not a park and changes no finish status**, and neither is any other step above that leaves the
+run without a PR. **Once such a run has ended — `finish` or `abort` has run — open its merged items' issues again:**
+
+```bash
+node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" reopen-merged
+```
+
+Exit `9` here means some issue is still closed and `attention` names it: run the command once more, then name what is left in the summary. Then run `pr-draft`
+again, because its body now closes the reopened issues, say in the summary that the run branch is pushed, and give the exact `gh pr create` line to run by hand
+(Tracker: `references/tracker.md` §10, _The pull request_). After a PR opens, the local run branch is kept and nothing deletes it. With nothing `merged` there
 is no PR, and `finish` itself deletes the empty run branch or keeps it with one stderr line — name a kept one in the summary (`references/tracker.md` §10).
 
 `--status` takes `done`, `aborted`, `failed` or `paused`; anything else exits `1`. Tracker: `finish` also stamps that status on the last-touched claim and the tool

@@ -29,7 +29,8 @@ own and stages it in a fresh worktree without writing to the parked one. This is
 Told `--merge-mode pr` — tracker projects only; `init` refuses any other with exit `1` and nothing written — it merges onto a run branch of its own,
 `backlog/run-<date>-<n>`, which `init` creates at the tip of the branch `--base` named. The run file's `base` is then the run branch and the new `prTarget` is
 what `--base` named, so every command that reads `base` needs no change. The tool makes no GitHub call: at the finish the driver runs `orchestrate.mjs pr-draft`
-(writes the body, prints the title and the two branch names), opens the pull request with `gh pr create`, and records the URL with `orchestrate.mjs pr --url`. A
+(writes the body, prints the title and the two branch names), opens the pull request with `gh pr create`, and records the URL with `orchestrate.mjs pr --url`. An
+aborted run gets its pull request too, opened after `abort` returns; when none can be opened, `orchestrate.mjs reopen-merged` opens the merged items' issues again. A
 run that merged nothing has its empty run branch deleted by `finish`. The mechanism and its reasoning are in
 [invariants.md](invariants.md#pr-mode-drains-onto-a-run-branch-and-opens-one-pr-per-run).
 

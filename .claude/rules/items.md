@@ -22,7 +22,9 @@ paths: ["server/src/items/**", "server/src/git-run.util.ts", "server/src/release
   no live claim held by it pins nothing, and a failed claim read or edit after a landed PATCH is a 201 carrying `pinWarning` (`ItemBodyResult`), never a
   refusal. `GithubSource` keeps a `Map<urn,
   Promise>` so two local sessions never race on one item, and every response is absorbed into the poller's cache — but a write never moves `polledAt`, because
-  nothing was polled. The token stays in the process; no response carries it. The eighth, `queue` (task-52), takes `{ project, id, queued }` with `queued` a
+  nothing was polled. The token stays in the process; no response carries it. `state` takes `done`, `out-of-scope` or `open` (#1022, anything else a 400): `open`
+  reopens a finished issue on the same chain, comment first and then the PATCH, writes nothing to one already open, and is the 409 every status is over
+  `not_planned`; `orchestrate.mjs reopen-merged` is its one sender. The eighth, `queue` (task-52), takes `{ project, id, queued }` with `queued` a
   literal boolean or a 400, adds or removes `orchestrator:queued` through `ItemWriter.queue` on the same per-URN chain, and answers a REMOVAL's GitHub 404 as
   success, because every `queued: false` caller is a sweep. The ninth, `abort` (#225), is the one outside this directory — `agents/items-abort.controller.ts`,
   because it calls the dashboard — yet gates and maps through the same exported `writable`/`answer`, and releases with `authority: 'board'`, a field the

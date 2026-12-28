@@ -94,7 +94,9 @@ describe('the orchestrator-run fixture', () => {
     assumptions: 'required',
     usage: 'optional',
     claim: 'optional',
-    claimBilled: 'optional'
+    claimBilled: 'optional',
+    landedAt: 'optional',
+    reopenedAt: 'optional'
   };
 
   /** The required fields `value` lacks, and the fields it carries that the type does not have. */

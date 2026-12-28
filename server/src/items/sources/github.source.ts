@@ -360,7 +360,7 @@ export class GithubSource implements ItemSource, ItemWriter {
   }
 
   /**
-   * Close an issue as done or as rejected.
+   * Close an issue as done or as rejected, or open a finished one again.
    *
    * The `outcome` comment goes FIRST, before the close, so the issue's timeline
    * reads in the order the work happened — a reader scrolling it sees the
@@ -383,6 +383,11 @@ export class GithubSource implements ItemSource, ItemWriter {
    * alone (no PATCH). And the outcome is posted only when no comment on the issue already carries it: a close that failed AFTER its comment landed
    * leaves the issue open with the comment on it, which no closed-guard can see, and the retry — or `import`'s resume repair — would otherwise post it
    * twice.
+   *
+   * `open` (#1022) goes through the same chain in the same order. A PR-mode run closes each issue at the merge into its run branch, so a run that ends with no
+   * pull request leaves closed issues whose work no branch will bring to the target; `orchestrate.mjs reopen-merged` sends this for each of them. An issue
+   * that is already open gets no comment and no PATCH — a person may have reopened it first, and the comment would then explain a write that never happened —
+   * and a rejected one is refused above, for the reason every other status is.
    */
   async state(project: RegistryProject, marker: SourceMarker, req: ItemStateRequest): Promise<WriteOutcome<{ id: string; status: string; url: string }>> {
     const ready = this.ready(marker);
@@ -405,6 +410,8 @@ export class GithubSource implements ItemSource, ItemWriter {
         return { ok: false as const, refusal: { refused: 'conflict' as const, error: `#${number} is already out-of-scope — rejection is terminal` } };
       }
 
+      if (req.status === 'open' && found.state !== 'closed') return { ok: true as const, value: { id: `#${number}`, status: req.status, url: found.html_url } };
+
       if (typeof req.outcome === 'string' && req.outcome.trim() !== '') {
         const comments = await this.allComments(repo, number, token);
         if (!comments.ok) return comments;
@@ -419,11 +426,12 @@ export class GithubSource implements ItemSource, ItemWriter {
       // Already closed the way it was asked to be — GitHub's close-on-push, or a replay of this call. Nothing left to PATCH.
       if (closedDone && req.status === 'done') return { ok: true as const, value: { id: `#${number}`, status: req.status, url: found.html_url } };
 
-      const reason = req.status === 'done' ? 'completed' : 'not_planned';
-      const closed = await this.client.updateIssue(repo, number, { state: 'closed', state_reason: reason }, { token });
-      if (closed.status !== 200 || closed.data === null) return { ok: false as const, refusal: refusalFor(closed) };
-      this.poller.absorbIssue(repo, closed.data);
-      return { ok: true as const, value: { id: `#${number}`, status: req.status, url: closed.data.html_url } };
+      // No `state_reason` on a reopen: GitHub sets its own (`reopened`), and nothing here reads one off an open issue.
+      const patch = req.status === 'open' ? { state: 'open' } : { state: 'closed', state_reason: req.status === 'done' ? 'completed' : 'not_planned' };
+      const patched = await this.client.updateIssue(repo, number, patch, { token });
+      if (patched.status !== 200 || patched.data === null) return { ok: false as const, refusal: refusalFor(patched) };
+      this.poller.absorbIssue(repo, patched.data);
+      return { ok: true as const, value: { id: `#${number}`, status: req.status, url: patched.data.html_url } };
     });
   }
 

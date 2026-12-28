@@ -1223,8 +1223,25 @@ item parks, and the recovery is `--abort` and a fresh `init`, never `--resume` �
 
 **The issue closes at the item's merge into the run branch, not at the PR's merge.** `stage <n> merged --outcome` closes it after the push, exactly as in
 `merge` mode, so the run branch is pushed after every merge rather than once at the end. Closing at PR merge would leave the item open after its claim was
-released, and the next run would queue it again. The price: a PR closed without merging leaves closed issues whose work never reached the target. That is a
+released, and the next run would queue it again. The price: a closed issue is only as true as the PR that carries its work, so **a run that ends either has a PR
+or gives its issues back**. A PR that a person closes without merging also leaves closed issues whose work never reached the target. That one is a
 person's decision, and reopening the issues by hand is its fix — cheaper than a "merged but not landed" state every board reader would have to learn.
+
+**An abort opens the PR for what had merged, and `reopen-merged` opens the issues again when no PR can be opened (#1022).** Until 2026-12-28 an aborted run
+opened no PR, on the argument that a person tore it down and an abort should not grow a publish step. `run-20261224-232300` showed the cost: it was aborted with
+seven merged items, the only trace of the owed PR was a `gh pr create` line in the summary of a session nobody read, the next run cut a new branch from `main`,
+and seven issues read completed for four days while none of the fixes was on `main`. A failed or denied `gh pr create` at an ordinary finish has the same
+result. So the session whose `abort` ended the run opens the PR, after the command has returned, because ending a run must not wait for the network; one that was
+refused with `7` or told `already aborted` opens nothing, so two sessions cannot open two. When there is still no PR, `orchestrate.mjs reopen-merged` posts
+`status: 'open'` to `/api/items/state` for each merged item, with a comment naming the branch that holds the work, and stamps `reopenedAt` on the queue item. The
+stage stays `merged`, because that is what happened in the run, and `pr-draft` turns each stamp into a `Closes #<n>` line for a PR opened later by hand. A
+reopened issue is an ordinary open one, so a gate may offer it again: work done twice is visible and a person can stop it, and work that is lost behind a closed
+issue is neither. The server refuses `open` for an issue closed as not planned, since a rejection is final, and `backlog.mjs move` does not offer it.
+
+**`landedAt` covers the item that landed and never read `merged`.** `stage <n> merged` closes the issue before it writes the stage, so a close whose answer was
+lost, or an abort that took the lease while the close was in flight, leaves a parked item with a closed issue, which is the same loss under another stage.
+The command therefore stamps `landedAt` in a `pr` run before it asks for the close, and everything that asks what the PR owes reads both. The stamp is never
+taken back: the push came first, so the work is on the run branch whatever the request answered, and reopening an issue that is still open writes nothing.
 
 **The driver opens the PR; the tool composes it and records it.** `pr-draft` reads the run file and git, writes `<dir>/pr/body.md` and prints
 `{ title, bodyFile, head, target }`; it refuses a run that is not `pr`, one with nothing `merged`, and one whose `prUrl` is already set. The driver asks
@@ -1233,8 +1250,8 @@ person's decision, and reopening the issues by hand is its fix — cheaper than 
 `pr --url` records `prUrl` through `^https://github\.com/[\w.-]+/[\w.-]+/pull/\d+$`, refusing anything else and any run that is not `pr`. The tool makes no
 GitHub call: the one network write stays in the driver's own Bash call, where a classifier denial or a refused `gh` is seen, and everything that decides what
 the PR says stays in code a test runs. **A failed or denied `gh pr create` is not a park and does not change the finish status** — every item is merged, pushed
-and closed, and only the PR is outstanding, so the summary names the branch and the exact command. No PR opens on `paused` (the run resumes onto the same
-branch) or on `aborted` (a person tore it down, and an abort should not grow a publish step).
+and closed, and only the PR is outstanding, so the issues are opened again (above) and the summary names the branch and the exact command. No PR opens on
+`paused`, because the run resumes onto the same branch.
 
 **Nothing merged: `finish` deletes the empty run branch, by compare-and-delete.** On every finish but `paused`, and so on every `abort`, which ends through
 `finish`, a `pr` run with no item `merged` loses its local run branch — but only when `rev-list --count <prTarget>..<base>` is `0` and no worktree has the

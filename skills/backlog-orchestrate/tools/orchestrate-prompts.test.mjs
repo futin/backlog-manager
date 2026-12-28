@@ -935,6 +935,9 @@ test('the body keeps the rules whose stories moved to references/', () => {
     ['gh pr create --base <target> --head <head> --title "<title>" --body-file "<bodyFile>"', "the PR is opened by the driver, from pr-draft's head and target"],
     ['pr --url "<url>"', "the PR's url is recorded on the run"],
     ['is not a park and changes no finish status', 'a failed or denied gh pr create is not a park'],
+    ['some item is `merged` or carries `landedAt`', 'an item that landed on the run branch without reading merged is owed the PR too'],
+    ['in the session whose `abort` ended the run it comes after `abort` has returned', 'an aborted pr run still gets its PR, from the one session that ended it'],
+    ["**Once such a run has ended — `finish` or `abort` has run — open its merged items' issues again:**", 'a run that ends with no PR gives its closed issues back'],
     ['the local run branch is kept and nothing deletes it', 'an opened PR leaves the local run branch in place'],
     ['**In a `pr` run that branch is `prTarget`, never the run branch**', "a pr run's merge list names prTarget, never the run branch"],
     ['PR mode adds no fourth git command', "the push hard limit names gh pr create as PR mode's one extra remote write"],
@@ -971,6 +974,28 @@ test('the body keeps the rules whose stories moved to references/', () => {
   for (const [needle, rule] of RULES) {
     assert.ok(text.includes(needle), `SKILL.md lost the rule: ${rule} (${needle})`);
   }
+});
+
+// #1022: four documents said that an aborted run opens no pull request, while its merged items' issues were closed already. The rule is reversed; this fails
+// when a later edit puts the old sentence back in any of them, and pins that the reopen follows the failed `gh pr create` in the body.
+test('#1022: no document says an aborted run opens no PR, and SKILL.md runs reopen-merged after a gh pr create that gave none', () => {
+  const fold = (file) => fs.readFileSync(file, 'utf8').replace(/\s*\n\s*/g, ' ');
+  const repo = path.join(REFERENCES, '..', '..', '..');
+  const files = [
+    SKILL_MD,
+    path.join(REFERENCES, 'recovery.md'),
+    path.join(REFERENCES, 'tracker.md'),
+    path.join(repo, 'docs', 'subsystems', 'invariants.md'),
+    path.join(repo, '.claude', 'rules', 'orchestrator.md')
+  ];
+  const OLD = [/`aborted` or `paused` run opens no PR/, /abort opens no PR/, /No PR on `paused` or `aborted`/, /no PR opens on `paused` (\([^)]*\) )?or on `aborted`/i, /no PR opens on `paused` or `aborted`/];
+  for (const file of files) for (const old of OLD) assert.doesNotMatch(fold(file), old, file);
+
+  const body = fold(SKILL_MD);
+  const create = body.indexOf('gh pr create --base <target>');
+  const reopen = body.indexOf('orchestrate.mjs" reopen-merged');
+  assert.ok(create !== -1 && reopen > create, 'SKILL.md §10 must name reopen-merged after the gh pr create line');
+  assert.ok(fold(path.join(REFERENCES, 'recovery.md')).includes('Only the session whose `abort` ended the run opens it.'));
 });
 
 // #628: the usage-limit continuation lives in references/ only, so its load-bearing lines are pinned there — the same shape as the body's RULES, read

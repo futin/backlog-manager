@@ -142,15 +142,18 @@ export class ItemsWriteController {
     );
   }
 
-  /** `move <id> done|out-of-scope`, with the Outcome as the closing comment. */
+  /**
+   * `move <id> done|out-of-scope`, with the Outcome as the closing comment — and `open`, which gives a finished issue back when the run that closed it opened
+   * no pull request (#1022). `orchestrate.mjs reopen-merged` is the one caller of `open`; `backlog.mjs move` does not offer it.
+   */
   @Post('state')
   async state(@Body() body: Record<string, unknown> | undefined): Promise<{ id: string; status: string; url: string }> {
     const raw = body ?? {};
     const project = required(raw.project, 'project');
     const id = required(raw.id, 'id');
     const status = text(raw.status);
-    if (status !== 'done' && status !== 'out-of-scope') {
-      throw new HttpException({ error: 'status must be done or out-of-scope' }, 400);
+    if (status !== 'done' && status !== 'out-of-scope' && status !== 'open') {
+      throw new HttpException({ error: 'status must be done, out-of-scope or open' }, 400);
     }
     const outcome = typeof raw.outcome === 'string' ? raw.outcome : '';
     // Posted as it stands, under this server's own (trusted) account: an Outcome that OPENED with a marker would be read back as that record (#914).

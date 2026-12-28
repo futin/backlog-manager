@@ -60,5 +60,7 @@ things are worth knowing before you run it:
   otherwise inspect any worktree — the other abort is emptying it, and what you would see is its teardown, not the child's work. Report that session's id,
   from the refusal, and end the turn. An `abort` that prints `already aborted` and exits `0` is the same fact arriving late: nothing was done, end the turn.
 
+When `abort`'s summary line says merged items have no PR yet, open it now, by `SKILL.md` §10's _Finishing_ (`references/recovery.md`).
+
 Then summarise as `SKILL.md` §10's _Finishing_ does — what merged or branched, what was abandoned mid-flight and where its worktree is — and end the turn. Do not ping and do
 not ask whether to continue: the person who stopped the run is already looking at the surface they stopped it from.

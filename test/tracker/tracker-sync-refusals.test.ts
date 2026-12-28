@@ -157,6 +157,13 @@ describe('the item write routes', () => {
     expect(gh.calls).toEqual([]);
   });
 
+  // `open` (#1022) is the state route's other direction, sent by a run that has already ended — the setting refuses it all the same.
+  it('state refuses a reopen like a close', async () => {
+    const res = await post('/api/items/state', { project: trackerPath, id: '#31', status: 'open', outcome: 'no PR was opened' }).expect(409);
+    expect(res.body).toEqual({ error: SENTENCE });
+    expect(gh.calls).toEqual([]);
+  });
+
   it('reads the value, not the file: the same repo at 1m creates', async () => {
     await app.get(TrackerSyncRepository).write(FAKE_REPO, '1m');
     await post('/api/items/create', { project: trackerPath, section: 'bugs', title: 't', body: 'b' }).expect(201);
