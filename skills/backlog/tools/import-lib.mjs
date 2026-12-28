@@ -233,3 +233,59 @@ export function countersOf(data) {
   }
   return any ? counters : null
 }
+
+/**
+ * Every frontmatter key the store knows, and what `import` does with it: `carried` says where it goes, `dropped` why it is left behind.
+ *
+ * The import copies keys one by one and deletes the file at the end, so a key added to the store later used to vanish without a word — `plan-review` did, and
+ * an unapproved plan became an issue every gate let through (#1023). `notCarriedOver` names a key that is not here, and a guard in `import-lib.test.mjs` reads
+ * the keys out of the tools and the server's scan and fails on one this table is missing. An entry copies nothing by itself: a `carried` key still needs its
+ * line in `backlog.mjs`.
+ */
+export const IMPORT_KEYS = {
+  id: { carried: 'the import footer’s `from=`' },
+  title: { carried: 'the issue title' },
+  created: { carried: 'the import footer' },
+  tags: { carried: 'the import footer' },
+  from: { carried: 'a `_From #<n>._` line at the top of the body, written by pass 2' },
+  kind: { carried: 'a label' },
+  'runner-fix': { carried: 'a label' },
+  'plan-review': { carried: 'a label' },
+  points: { carried: 'a label, on a bug or a task; a value that is no score is left out' },
+  'groomed-at': { carried: 'the `bm:groomed-at` line of a bug’s or a task’s body' },
+  'groom-elapsed': { carried: 'the synthetic claim' },
+  'execute-elapsed': { carried: 'the synthetic claim' },
+  'groom-tokens': { carried: 'the synthetic claim' },
+  'execute-tokens': { carried: 'the synthetic claim' },
+  updated: { dropped: 'the time of the last start or stop; an issue has its own' },
+  started: { dropped: 'an open item that has one is refused, and on a closed item it is history' },
+  phase: { dropped: 'means nothing without `started`' },
+  'promoted-to': { dropped: 'the task it names carries the link, as its own `from`' },
+  rejected: { dropped: 'the issue is closed as not planned, which says it' },
+}
+
+/**
+ * The presence rule `runner-fix:` and `plan-review:` are read by: any value but `false` marks the item, trimmed and case-insensitive, a bare key included.
+ * Twins: `isMarked` in skills/backlog-tick/tools/tick-lib.mjs, which says why only `false` opts out, and `parseItemForGate` in orchestrate.mjs.
+ */
+export function isMarked(value) {
+  return value !== undefined && value.trim().toLowerCase() !== 'false'
+}
+
+/**
+ * The commit a `groomed-at:` names, or `null` when its value is no commit hash. Lower-cased, because the `bm:groomed-at` line it becomes is only ever matched
+ * in lower case, while git reads either.
+ */
+export function groomedAtSha(data) {
+  const sha = (data['groomed-at'] ?? '').trim().toLowerCase()
+  return /^[0-9a-f]{7,64}$/.test(sha) ? sha : null
+}
+
+/**
+ * The keys of one item that the import loses and nobody decided it should: those `IMPORT_KEYS` does not name, and a `groomed-at` that is no commit hash.
+ *
+ * `anchored` is whether the item is a bug or a task. Nothing else has a plan to drift, so nothing else loses anything with that key.
+ */
+export function notCarriedOver(data, anchored) {
+  return Object.keys(data).filter((key) => !Object.hasOwn(IMPORT_KEYS, key) || (key === 'groomed-at' && anchored && groomedAtSha(data) === null))
+}

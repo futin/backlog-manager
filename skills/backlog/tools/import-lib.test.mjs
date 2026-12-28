@@ -5,6 +5,7 @@
 // state the input and the expected output side by side. The CLI cases in `backlog.test.mjs` prove the requests; these prove the strings inside them.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 
 import {
   IMPORT_BODY_CAP,
@@ -17,6 +18,11 @@ import {
   rewriteOldIds,
   importOrder,
   countersOf,
+  COUNTER_KEYS,
+  IMPORT_KEYS,
+  isMarked,
+  groomedAtSha,
+  notCarriedOver,
 } from './import-lib.mjs'
 
 // --- splitOutcome ------------------------------------------------------------
@@ -276,4 +282,93 @@ test('countersOf fills every key, absent ones as zero', () => {
 
 test('countersOf throws naming the key when a counter is not an integer', () => {
   assert.throws(() => countersOf({ 'groom-elapsed': 'abc' }), /groom-elapsed/)
+})
+
+// --- the frontmatter keys (#1023) --------------------------------------------
+// `import` copies keys one by one and then deletes the file, so a key nobody wired up was lost without a word: `plan-review` was, and with it the gate on an
+// unapproved plan. The table names every key and what happens to it, and the guard below holds it to the keys the readers read.
+
+test('isMarked reads a marker by presence, and only false opts out', () => {
+  for (const value of ['true', 'yes', '', ' True ']) assert.equal(isMarked(value), true, JSON.stringify(value))
+  for (const value of ['false', 'False', ' FALSE ', undefined]) assert.equal(isMarked(value), false, JSON.stringify(value))
+})
+
+test('groomedAtSha answers a commit hash of 7 to 64 characters, lower-cased, and null for anything else', () => {
+  assert.equal(groomedAtSha({ 'groomed-at': 'a'.repeat(40) }), 'a'.repeat(40))
+  assert.equal(groomedAtSha({ 'groomed-at': ' ABCDEF1 ' }), 'abcdef1')
+  assert.equal(groomedAtSha({ 'groomed-at': 'a'.repeat(64) }), 'a'.repeat(64))
+  for (const value of ['nonsense', '', 'abcdef', 'a'.repeat(65), 'abcdef1 -->']) assert.equal(groomedAtSha({ 'groomed-at': value }), null, value)
+  assert.equal(groomedAtSha({}), null)
+})
+
+test('the import key table says for every key either how it is carried or why it is dropped', () => {
+  for (const [key, entry] of Object.entries(IMPORT_KEYS)) {
+    assert.deepEqual(Object.keys(entry).length, 1, `${key} must be carried or dropped, not both`)
+    assert.match(entry.carried ?? entry.dropped ?? '', /\S/, `${key} has no reason`)
+  }
+  for (const key of ['updated', 'started', 'phase', 'promoted-to', 'rejected']) assert.ok(IMPORT_KEYS[key]?.dropped, `${key} is dropped on purpose`)
+  for (const key of ['plan-review', 'groomed-at', ...COUNTER_KEYS.map(([name]) => name)]) assert.ok(IMPORT_KEYS[key]?.carried, `${key} is carried`)
+})
+
+test('notCarriedOver names the keys outside the import key table, and no key inside it', () => {
+  const known = Object.fromEntries(Object.keys(IMPORT_KEYS).map((key) => [key, 'x']))
+  assert.deepEqual(notCarriedOver({ ...known, 'groomed-at': 'abcdef1' }, true), [])
+  assert.deepEqual(notCarriedOver({ id: 'task-1', owner: 'x', tags: [], 'due-by': '' }, true), ['owner', 'due-by'])
+  assert.deepEqual(notCarriedOver({ constructor: 'x' }, true), ['constructor'], 'a name every object has is still not in the table')
+})
+
+test('notCarriedOver names a groomed-at that is no commit hash, but only where a plan has an anchor', () => {
+  assert.deepEqual(notCarriedOver({ 'groomed-at': 'nonsense' }, true), ['groomed-at'])
+  assert.deepEqual(notCarriedOver({ 'groomed-at': 'nonsense' }, false), [], 'an idea has no plan to drift, so nothing is lost')
+})
+
+// Each reader is found by the way it spells a key. `has` is a key that reader is known to read: a reader rewritten so that its pattern matches nothing would
+// otherwise leave this guard passing over an empty list.
+const KEY_READERS = [
+  {
+    file: './backlog.mjs',
+    patterns: [
+      /\bdata\.([a-z]+)\b/g,
+      /\bdata\['([\w-]+)'\]/g,
+      /'([\w-]+)' in (?:\w+\.)?data\b/g,
+      /\bkey === '([\w-]+)'/g,
+      /\.\.\.(?:data|kept), '?([\w-]+)'?:/g,
+    ],
+    has: ['started', 'updated', 'plan-review', 'runner-fix', 'groomed-at', 'execute-tokens', 'tags'],
+  },
+  {
+    file: '../../backlog-orchestrate/tools/orchestrate.mjs',
+    from: 'export function parseItemForGate(',
+    patterns: [/\bkey === '([\w-]+)'/g],
+    has: ['title', 'points', 'plan-review', 'runner-fix', 'groomed-at'],
+  },
+  {
+    file: '../../backlog-tick/tools/tick.mjs',
+    patterns: [/\bfields\.([a-z]+)\b/g, /\bfields\['([\w-]+)'\]/g],
+    has: ['started', 'phase', 'points', 'plan-review', 'runner-fix'],
+  },
+  {
+    file: '../../../server/src/items/scan.util.ts',
+    patterns: [/\bfm\.fields\.([a-z]+)\b/g, /\bfm\.fields\['([\w-]+)'\]/g, /\bfm\.(tags)\b/g],
+    has: ['id', 'kind', 'tags', 'points', 'plan-review', 'groom-elapsed'],
+  },
+]
+
+// Read by a reader and rightly absent from the table, each with its reason.
+const NOT_IMPORTED = { status: 'parseFrontmatter refuses a file that carries it, so no import ever sees one' }
+
+test('guard: every frontmatter key a reader reads is in the import key table', () => {
+  const missing = []
+  for (const { file, from, patterns, has } of KEY_READERS) {
+    const source = fs.readFileSync(new URL(file, import.meta.url), 'utf8')
+    const start = from === undefined ? 0 : source.indexOf(from)
+    assert.notEqual(start, -1, `${file} no longer has ${from}`)
+    const text = from === undefined ? source : source.slice(start, source.indexOf('\n}\n', start))
+    // Whole-line comments out: they cite keys and code that no longer exist.
+    const code = text.replace(/^\s*\/\/.*$/gm, '')
+    const keys = new Set(patterns.flatMap((pattern) => [...code.matchAll(pattern)].map((match) => match[1])))
+    for (const key of has) assert.ok(keys.has(key), `the guard no longer finds ${key} in ${file} — its patterns have to follow the reader`)
+    for (const key of keys) if (!Object.hasOwn(IMPORT_KEYS, key) && !Object.hasOwn(NOT_IMPORTED, key)) missing.push(`${key} (${file})`)
+  }
+  assert.deepEqual(missing, [], 'say in IMPORT_KEYS what import does with each of these, and carry it if a reader acts on it')
 })
