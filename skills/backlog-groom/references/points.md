@@ -11,8 +11,8 @@ absolute path SKILL.md's own commands show.
 For *Promote* and *Plan the fix*, attended or not. The item scored is the one that carries the plan: the bug itself, or the **new task** a promote files — never
 the idea or the refactor it came from.
 
-1. **Draft the plan, then see what finished work of each size looked like here.** The command is read-only and prints up to two finished items per value:
-   points, id, execute tokens and title.
+1. **Draft the plan, then see what finished work of each size looked like here.** The command is read-only and prints up to two of the newest finished
+   items per value: points, id and title.
 
    ```bash
    node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" points-refs
@@ -65,7 +65,8 @@ Run once per project, and only when the user asks for it ("score the backlog"). 
    Score only what it prints. An item that already has points is not in either list, so a second run fills gaps and never changes a score.
 
 2. **Score the finished items first**, by reading each one and what its work came to, against the fixed descriptions above. The execute tokens beside each are
-   evidence, not the answer: a small change can cost a lot to prove.
+   evidence, not the answer: a small change can cost a lot to prove. The count also leaves out a session that was killed, and holds the reviewers only for an
+   item that was not run by the orchestrator, so never compare two items by it.
 
 3. **Show the finished items with their proposed scores to the user, before you write any score**, and take their corrections, because every later score leans
    on these. Without a person to ask, write nothing: say that *Score only* needs somebody to agree the first scores, and stop.

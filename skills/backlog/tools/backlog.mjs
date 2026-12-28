@@ -1351,28 +1351,17 @@ export function deriveGroomed(section, body) {
 
 const itemNumberOf = (item) => Number(/\d+$/.exec(item.id)?.[0] ?? 0)
 
-const medianOf = (sorted) => {
-  const mid = Math.floor(sorted.length / 2)
-  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
-}
-
-// The items a groom compares a new plan with: up to two per value, ascending by value. The two are the ones whose execute tokens are nearest that value's MEDIAN,
-// so one item that cost ten times the others neither becomes the example nor drags the middle towards itself, as a mean would. An item with no recorded tokens
-// (absent and 0 mean the same) says nothing about size, so it only fills a value that has fewer than two that do. Ties go to the newer item: by `created`, then,
-// because a files project's `created` is a bare date, by id number.
+// The items a groom compares a new plan with: for each value that has any, ascending, the two NEWEST finished ones, which are closest to today's code and scoring
+// habits. By `created`, then, because a files project's `created` is a bare date, by id number.
+//
+// Execute tokens never choose here (#1006), because the counter is a bill, not a size, and what it covers differs from item to item: a hand-run or ticked execute
+// counts its own subagents, reviewers included; an orchestrated one does not, since the driver dispatches the reviewers; and a killed session is counted by
+// nobody. Nothing on the item says which of the three it was, so two such numbers do not compare.
 export function pickPointsRefs(finished) {
   const newerFirst = (a, b) => (a.created === b.created ? itemNumberOf(b) - itemNumberOf(a) : a.created < b.created ? 1 : -1)
   return POINTS.flatMap((points) => {
-    const scored = finished.filter((item) => item.points === points)
-    if (scored.length === 0) return []
-    const measured = scored.filter((item) => item.executeTokens > 0)
-    const median = medianOf(measured.map((item) => item.executeTokens).sort((a, b) => a - b))
-    const distance = (item) => Math.abs(item.executeTokens - median)
-    const items = [
-      ...measured.sort((a, b) => distance(a) - distance(b) || newerFirst(a, b)),
-      ...scored.filter((item) => !(item.executeTokens > 0)).sort(newerFirst),
-    ]
-    return [{ points, items: items.slice(0, 2) }]
+    const items = finished.filter((item) => item.points === points).sort(newerFirst)
+    return items.length === 0 ? [] : [{ points, items: items.slice(0, 2) }]
   })
 }
 
@@ -1443,8 +1432,12 @@ async function pointsRowsFromApi(project) {
   return { rows, problems: index.errors ?? [] }
 }
 
-// `—` for a number nobody recorded, in both columns: 0 would read as a measurement.
-const pointsRefLine = (item) => `${item.points ?? '—'}  ${item.id}  ${item.executeTokens > 0 ? item.executeTokens : '—'}  ${item.title}`
+// An example to compare a plan with. It carries no token count, because a number beside it would be read as its size, which it is not (`pickPointsRefs`).
+const pointsRefLine = (item) => `${item.points}  ${item.id}  ${item.title}`
+
+// An item still to be scored. The tokens stay on this one: the finished sample is spread by them, and a person agrees every score that comes out of it. `—` for a
+// number nobody recorded, in both columns: 0 would read as a measurement.
+const unscoredLine = (item) => `${item.points ?? '—'}  ${item.id}  ${item.executeTokens > 0 ? item.executeTokens : '—'}  ${item.title}`
 
 // bugs, ideas, tasks, refactors — the queue sections listOpen/board ever look
 // at. Derived from SECTIONS by exclusion rather than listed, which is why
@@ -4233,7 +4226,7 @@ async function runCommand(argv) {
       const open = read.rows.filter((item) => item.open && item.groomed && item.points === undefined).sort((a, b) => itemNumberOf(a) - itemNumberOf(b))
       for (const [heading, items] of [['finished:', pickUnscored(finished)], ['open:', open]]) {
         console.log(heading)
-        console.log(items.length === 0 ? 'none' : items.map(pointsRefLine).join('\n'))
+        console.log(items.length === 0 ? 'none' : items.map(unscoredLine).join('\n'))
       }
       return 0
     }

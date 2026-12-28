@@ -7788,30 +7788,47 @@ test('API mode: points and points-refs with the stack down are exit 5', async ()
 const finishedItem = (n, points, executeTokens, created = '2026-01-01') => ({ id: `#${n}`, title: `t${n}`, points, executeTokens, created })
 const idsOf = (items) => items.map((item) => item.id)
 
-test('pickPointsRefs takes the two items nearest the median of a value’s tokens', () => {
+test('pickPointsRefs takes the two newest items of a value, whatever they cost', () => {
   const picked = pickPointsRefs([finishedItem(1, 3, 100), finishedItem(2, 3, 200), finishedItem(3, 3, 300), finishedItem(4, 3, 1000)])
-  assert.equal(picked.length, 1)
-  assert.equal(picked[0].points, 3)
-  assert.deepEqual(idsOf(picked[0].items).sort(), ['#2', '#3'])
+  assert.deepEqual(picked.map(({ points, items }) => [points, idsOf(items)]), [[3, ['#4', '#3']]])
 })
 
-test('pickPointsRefs breaks a tie by the newer item, then by the higher id number', () => {
+test('pickPointsRefs breaks a tie: a newer created wins over a higher id, and equal ones go by id number', () => {
   const byDate = pickPointsRefs([finishedItem(9, 5, 100), finishedItem(2, 5, 200), finishedItem(3, 5, 300, '2026-02-01')])
-  assert.deepEqual(idsOf(byDate[0].items), ['#2', '#3'])
-  // `#10` after `#9` as numbers; compared as text it would come first.
-  const byId = pickPointsRefs([finishedItem(10, 5, 300), finishedItem(2, 5, 200), finishedItem(9, 5, 100)])
-  assert.deepEqual(idsOf(byId[0].items), ['#2', '#10'])
+  assert.deepEqual(idsOf(byDate[0].items), ['#3', '#9'])
+  // `#10` before `#9` as numbers; compared as text it would come second.
+  const byId = pickPointsRefs([finishedItem(9, 5, 100), finishedItem(10, 5, 300), finishedItem(2, 5, 200)])
+  assert.deepEqual(idsOf(byId[0].items), ['#10', '#9'])
 })
 
-test('pickPointsRefs fills with an item that has no recorded tokens only when fewer than two have them', () => {
+test('pickPointsRefs treats an item with no recorded tokens like any other, and leaves out one with no score', () => {
   const picked = pickPointsRefs([
-    finishedItem(4, 8, 0, '2026-01-01'),
+    finishedItem(1, 8, 700, '2026-01-01'),
+    finishedItem(4, 8, 900, '2026-01-02'),
     finishedItem(5, 8, 0, '2026-03-01'),
-    finishedItem(1, 8, 700),
     finishedItem(6, 2, 50),
     finishedItem(7, undefined, 60),
   ])
-  assert.deepEqual(picked.map(({ points, items }) => [points, idsOf(items)]), [[2, ['#6']], [8, ['#1', '#5']]])
+  assert.deepEqual(picked.map(({ points, items }) => [points, idsOf(items)]), [[2, ['#6']], [8, ['#5', '#4']]])
+})
+
+// The guard for #1006. What the counter covers depends on who ran the item and on whether a session was killed, so it must never choose an example again. The
+// 8s start with the two numbers that showed it: one item whose first session was killed, and one that counted its own reviewers.
+test('pickPointsRefs picks the same items when only the tokens change', () => {
+  const recorded = [189021, 4005905, 700000, 448785, 1680493, 620617]
+  const pickedWith = (tokens) =>
+    pickPointsRefs([
+      finishedItem(944, 8, tokens[0]),
+      finishedItem(946, 8, tokens[1]),
+      finishedItem(950, 8, tokens[2]),
+      finishedItem(941, 5, tokens[3]),
+      finishedItem(948, 5, tokens[4]),
+      finishedItem(942, 5, tokens[5]),
+    ]).map(({ points, items }) => [points, idsOf(items)])
+  const expected = [[5, ['#948', '#942']], [8, ['#950', '#946']]]
+  assert.deepEqual(pickedWith(recorded), expected, 'as recorded')
+  assert.deepEqual(pickedWith(recorded.map(() => 0)), expected, 'all 0')
+  assert.deepEqual(pickedWith([...recorded].reverse()), expected, 'reversed')
 })
 
 const unscoredRange = (count) => Array.from({ length: count }, (_, i) => finishedItem(i + 1, undefined, (i + 1) * 100))
@@ -7862,7 +7879,7 @@ test('files mode: points-refs prints this project’s finished bugs and tasks, m
   assert.equal(out.status, 0, out.stderr)
   assert.equal(
     out.stdout,
-    '1  bug-2  —  title bug-2\n5  task-1  4200  title task-1\nscored finished items: 2\nfewer than 3: score by the fixed descriptions\n',
+    '1  bug-2  title bug-2\n5  task-1  title task-1\nscored finished items: 2\nfewer than 3: score by the fixed descriptions\n',
   )
   assert.deepEqual(requests, [])
 })
@@ -7874,7 +7891,7 @@ test('files mode: points-refs counts every scored finished item, not only the pr
 
   const three = run(refsFixture([1, 2, 3].map((n) => ['tasks/done', `task-${n}`, { points: 2, 'execute-tokens': n * 100 }, GROOMED_TASK])), 'points-refs')
   assert.equal(three.status, 0, three.stderr)
-  assert.equal(three.stdout, '2  task-2  200  title task-2\n2  task-3  300  title task-3\nscored finished items: 3\n')
+  assert.equal(three.stdout, '2  task-3  title task-3\n2  task-2  title task-2\nscored finished items: 3\n')
 })
 
 test('files mode: points-refs names an unreadable item on stderr and still prints the rest', () => {
@@ -7942,7 +7959,7 @@ test('API mode: points-refs reads this project’s rows only, in both forms', as
   assert.equal(refs.out.status, 0, refs.out.stderr)
   assert.equal(
     refs.out.stdout,
-    '1  #2  —  title 2\n5  #1  4200  title 1\nscored finished items: 2\nfewer than 3: score by the fixed descriptions\n',
+    '1  #2  title 2\n5  #1  title 1\nscored finished items: 2\nfewer than 3: score by the fixed descriptions\n',
   )
   assert.deepEqual(refs.requests.map((r) => [r.method, r.path]), [['GET', '/api/items']])
 
@@ -8047,6 +8064,8 @@ test('points.md: Score only scores what the tool lists, shows the finished items
   const text = raw.slice(at).replace(/\s+/g, ' ')
   const RULES = [
     ['backlog.mjs" points-refs --unscored', 'the tool picks the items'],
+    ['evidence, not the answer', 'the tokens beside a finished item do not score it'],
+    ['never compare two items by it', 'the count leaves out a killed session, and holds the reviewers only outside an orchestrated run'],
     ['Score only what it prints', 'a second run fills gaps and changes no score'],
     ['before you write any score', 'every later score leans on the finished ones'],
     ['Without a person to ask, write nothing', 'an unattended session must not set the scale'],
