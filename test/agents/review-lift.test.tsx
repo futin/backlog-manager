@@ -166,6 +166,20 @@ describe('ReviewLift, the confirm asks this machine first', () => {
     await waitFor(() => expect(screen.getByTestId('review-lift-confirm').textContent).toContain(UNKNOWN));
   });
 
+  // `unwrap` reads a 200 whose body does not parse as `null`, and a `null` reading threw in render, which took the whole section down.
+  it.each([
+    ['is cut off or not JSON', () => Promise.reject(new SyntaxError('Unexpected end of JSON input'))],
+    ['is null', () => Promise.resolve(null)],
+    ['is not the shape the route answers', () => Promise.resolve({ branch: false, tree: 'no' })],
+    ['lacks the worktree half', () => Promise.resolve({ branch: false })]
+  ])('says it could not check, with Lift still enabled, when a 200 body %s', async (_name, json) => {
+    global.fetch = jest.fn(() => Promise.resolve({ ok: true, status: 200, json } as unknown as Response)) as jest.Mock;
+    render(<ReviewLift item={TRACKER} onLifted={() => {}} />);
+    await openConfirm();
+    await waitFor(() => expect(screen.getByTestId('review-lift-confirm').textContent).toContain(UNKNOWN));
+    expect(screen.getByTestId('review-lift-confirm-accept')).toBeEnabled();
+  });
+
   it.each([
     ['nothing was found', { status: 200, body: { branch: false, tree: false } }, NOT_FOUND_LINUX],
     ['it could not check', { status: 500, body: { error: 'boom' } }, UNKNOWN_LINUX],

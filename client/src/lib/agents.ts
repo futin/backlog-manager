@@ -395,14 +395,26 @@ export async function approvePlan(project: string, id: string, ifBodyHash: strin
   return sendJson('/api/items/plan-review', { project, id, planReview: false, ifBodyHash } satisfies ItemPlanReviewRequest, unwrap<ItemPlanReviewResult>);
 }
 
+/** Both halves are checked, for `readHeld`'s reason: a missing `tree` would read as "no worktree here", an answer the server never gave. */
+function isItemHeld(data: unknown): data is ItemHeld {
+  if (typeof data !== 'object' || data === null) return false;
+  const { branch, tree } = data as { branch?: unknown; tree?: unknown };
+  return (branch === null || typeof branch === 'boolean') && typeof tree === 'boolean';
+}
+
 /**
  * The Lift review confirmation's question (the in-review-without-PR spec) — `GET /api/items/held`: does this machine still hold an `execute/<n>` branch or
  * `.worktrees/execute-<n>` for a tracker item. A read the confirm words its sentence from and nothing else; both parameters are encoded because the id
  * carries a `#` and the project is an absolute path.
+ *
+ * A 200 that is not that answer rejects, so the confirm says it could not check: `unwrap` reads a body cut off halfway, or one that is not JSON, as `null`,
+ * and the sentence is worded during render, where a `null` threw and took the whole section down (#1026).
  */
 export async function readHeld(project: string, id: string, signal?: AbortSignal): Promise<ItemHeld> {
   const query = `project=${encodeURIComponent(project)}&id=${encodeURIComponent(id)}`;
-  return sendGet(`/api/items/held?${query}`, unwrap<ItemHeld>, signal);
+  const data = await sendGet(`/api/items/held?${query}`, unwrap<ItemHeld>, signal);
+  if (!isItemHeld(data)) throw new Error('malformed /api/items/held response');
+  return data;
 }
 
 /**
