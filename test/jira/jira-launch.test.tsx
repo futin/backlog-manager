@@ -106,6 +106,31 @@ function agents(over: Partial<AgentsStatus> = {}): AgentsStatus {
   };
 }
 
+const hoursAgo = (h: number): string => new Date(Date.now() - h * 3_600_000).toISOString();
+const linkOf = (over: Partial<SessionLink> = {}): SessionLink => ({
+  key: 'PAY-131',
+  sessionId: 'sess-1',
+  how: 'run',
+  action: 'execute',
+  name: 'jira PAY-131',
+  repo: '/Users/ada/pay',
+  branch: null,
+  surface: null,
+  model: null,
+  effort: null,
+  snapshot: { summary: 'Refund partial captures', type: 'Story', parentKey: null },
+  startedAt: hoursAgo(2),
+  endedAt: hoursAgo(1),
+  endReason: 'idle',
+  quietSince: null,
+  reattachedAt: null,
+  skillAtSpawn: null,
+  state: 'ended',
+  row: null,
+  stateSince: hoursAgo(1),
+  ...over
+});
+
 /** What a request answers. `prompt` is the text/plain preview, or a refusal; `dispatch` the POST. Each can be replaced per case. */
 interface Server {
   agents: AgentsStatus;
@@ -1301,30 +1326,6 @@ describe('JiraLaunchSheet — the branch', () => {
 */
 describe('JiraLaunchSheet — prefill from the last session', () => {
   const TWO = { repos: { PAY: ['/Users/ada/pay', '/Users/ada/pay-web'] } };
-  const hoursAgo = (h: number): string => new Date(Date.now() - h * 3_600_000).toISOString();
-  const linkOf = (over: Partial<SessionLink> = {}): SessionLink => ({
-    key: 'PAY-131',
-    sessionId: 'sess-1',
-    how: 'run',
-    action: 'execute',
-    name: 'jira PAY-131',
-    repo: '/Users/ada/pay',
-    branch: null,
-    surface: null,
-    model: null,
-    effort: null,
-    snapshot: { summary: 'Refund partial captures', type: 'Story', parentKey: null },
-    startedAt: hoursAgo(2),
-    endedAt: hoursAgo(1),
-    endReason: 'idle',
-    quietSince: null,
-    reattachedAt: null,
-    skillAtSpawn: null,
-    state: 'ended',
-    row: null,
-    stateSince: hoursAgo(1),
-    ...over
-  });
   const hint = (): HTMLElement | null => within(dialog()).queryByText(/^Prefilled from the last session/);
   const pressedIn = (group: string): string | null =>
     within(within(dialog()).getByRole('group', { name: group }))
@@ -1610,6 +1611,54 @@ describe('JiraLaunchSheet — the repository is unmapped while the sheet is open
     expect(within(dialog()).queryByText(LINE)).not.toBeInTheDocument();
     await waitFor(() => expect(startButton()).toBeEnabled());
     expect(promptReads().at(-1)?.searchParams.get('repo')).toBe(PAY);
+  });
+
+  // Nobody clicked these two: the sheet chose the repository itself, and it is kept exactly as a pick is.
+  it('keeps the last session\'s repository under an edited prompt instead of falling back to the one path left', async () => {
+    const view = await mount({ status: TWO, links: [linkOf({ repo: WEB, branch: 'gone' })] });
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    expect(repoPick('pay-web')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.change(promptBox(), { target: { value: `--repo ${WEB}` } });
+
+    view.withStatus({ repos: { PAY: [PAY] } });
+    await settle();
+    expect(repoPick('pay-web')).toHaveAttribute('aria-pressed', 'true');
+    expect(within(dialog()).getByText(LINE)).toBeInTheDocument();
+    expect(startButton()).toBeDisabled();
+    expect(startButton()).toHaveAttribute('title', LINE);
+    expect(promptBox().value).toBe(`--repo ${WEB}`);
+
+    view.withStatus(TWO);
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    await userEvent.click(startButton());
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/agents/dispatch-jira')).toBe(true));
+    expect(dispatchBody()).toMatchObject({ repo: WEB, prompt: `--repo ${WEB}` });
+    await settle();
+  });
+
+  it.each([
+    ['empty', {}],
+    ['with another path in its place', { PAY: [WEB] }]
+  ])('keeps the single mapped path, the typed branch name and the edited prompt when the mapping comes back %s', async (_what, repos) => {
+    const line = '~/pay is not mapped to PAY';
+    const view = await mount({ status: { repos: { PAY: [PAY] } } });
+    await userEvent.clear(nameField());
+    await userEvent.type(nameField(), 'pay-131-mine');
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    fireEvent.change(promptBox(), { target: { value: 'my own words' } });
+
+    view.withStatus({ repos });
+    await settle();
+    expect(within(dialog()).getByText(line)).toBeInTheDocument();
+    expect(startButton()).toBeDisabled();
+    expect(startButton()).toHaveAttribute('title', line);
+    expect(nameField().value).toBe('pay-131-mine');
+    expect(promptBox().value).toBe('my own words');
+
+    view.withStatus({ repos: { PAY: [PAY] } });
+    expect(within(dialog()).queryByText(line)).not.toBeInTheDocument();
+    expect(nameField().value).toBe('pay-131-mine');
+    await waitFor(() => expect(startButton()).toBeEnabled());
   });
 
   it('asks for no preview meanwhile, so no refusal of it is left standing afterwards', async () => {

@@ -173,16 +173,19 @@ export function JiraLaunchSheet({
   // '' is "not chosen": several mapped paths wait for a pick, and the preview waits with them rather than guessing a repository. A single path is
   // derived, not seeded — the mapping can arrive after mount (the status is the shell's, and may still be loading when the sheet opens), and a one-shot
   // `useState` seed would leave a statically shown path unselected with no control to fix it. The last session's repository is derived the same way and
-  // for the same reason, ahead of the single path; a pick always wins over both.
+  // for the same reason, ahead of the single path; a pick always wins over both. Once either has given one it is kept as a pick is, in the same render: the
+  // branch fields and an edited prompt are written for it from then on, so a later mapping must not move them to another repository (#1025).
   const [pickedRepo, setRepo] = useState('');
   const repo = pickedRepo !== '' ? pickedRepo : (linkRepo ?? (paths.length === 1 ? paths[0] : ''));
+  if (pickedRepo === '' && repo !== '') setRepo(repo);
   // Why the repository on screen can no longer be launched in, or `null`: a newer read of the settings maps the project without it (#1025). Asked of the
-  // mapping and not of `paths`, since a review's are the merge request's candidates, handed in once at open. The pick is kept and Start held, rather than
-  // the pick dropped: dropping it would re-seed the branch fields, and with one path left would move an edited prompt to a repository nobody chose.
+  // mapping and not of `paths`, since a review's are the merge request's candidates, handed in once at open. The repository, clicked or derived, is
+  // kept and Start held, rather than dropped: dropping it would re-seed the branch fields, and with one path left would move an edited prompt to a
+  // repository nobody chose.
   const mapped = config.state === 'ready' ? (config.repos[issue.project.key] ?? []) : null;
   const unmapped =
     mapped !== null && repo !== '' && !mapped.includes(repo) ? `${displayPath(repo, data?.home ?? null)} is not mapped to ${issue.project.key}` : null;
-  // What the Repository control lists: a kept pick the project no longer maps still has to be its value, or none would look chosen.
+  // What the Repository control lists: a kept repository the project no longer maps still has to be its value, or none would look chosen.
   const listedRepos = repo === '' || paths.includes(repo) ? paths : [...paths, repo];
   const [pickedMode, setPickedMode] = useState<PermissionMode | null>(null);
   // Picks only (`null` = untouched, `''` = the explicit `default` option); what the selects show is derived below, after `action` is known.

@@ -748,7 +748,8 @@ section (ten dialogs). The browser still never talks to Jira or the dashboard: e
   control is disabled (and sent Off) — permissions, model and effort still drive the headless first turn. **A ticket that already had a session opens from
   that session's setup** (#503): the newest link for the key by `startedAt` (`lastJiraLink`, any `how`, live or ended), read through the shell's
   `useJiraSessionsContext()` and frozen the first render that payload is known, seeds Open in (its `surface`, while the control is drawn; a `null` one falls
-  through to `launchSurfaceDefault`), the repository (only a path the project still maps) and the branch (Continue on it, only in that session's own
+  through to `launchSurfaceDefault`), the repository (only a path the project still maps; once the sheet has one it keeps it, and one
+  unmapped later holds Start, #1025) and the branch (Continue on it, only in that session's own
   repository and only while its refs list it and it is not the mapped checkout's — `preferredBranchApplies`), each resolved on its own, and one
   `.sheet-note` reads `Prefilled from the last session · <age>` when any of them was taken. A sessions answer that lands after the branches seeds the
   branch then too, unless the branch fields were already edited, and waits while a Start is out or an edited prompt stands: that text names its branch
