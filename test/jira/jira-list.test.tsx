@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 
 import JiraView from '../../client/src/components/jira/JiraView';
-import { JiraSessionsProvider } from '../../client/src/hooks/JiraSessionsContext';
+import { JiraSessionsContext, JiraSessionsProvider } from '../../client/src/hooks/JiraSessionsContext';
 import { JiraProvider } from '../../client/src/hooks/JiraContext';
 import { SettingsProvider } from '../../client/src/hooks/useSettings';
 import { setJiraPage } from '../../client/src/hooks/useJiraPage';
@@ -16,6 +16,7 @@ import { applyListFilters, DEFAULT_LIST_FILTERS, runKey, sessionsEmptyTitle, stu
 import { runLabel } from '../../client/src/lib/jira-sessions';
 import { NoGitlab } from '../helpers/no-gitlab';
 import { daysAgoStamp } from '../helpers/dates';
+import { settle } from '../helpers/settle';
 import { JIRA_BUILTIN_LABELS } from '../../shared/types';
 import type { JiraBoardStatus, JiraEndReason, JiraIssue, JiraLiveSession, JiraStatusPayload } from '../../shared/types';
 
@@ -490,6 +491,54 @@ describe('the Sessions page', () => {
     expect(screen.queryByRole('button', { name: 'Show 30 days' })).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Go to the board' }));
     expect(go).toHaveBeenCalledWith('board');
+  });
+
+  /* #1025: the server answers 503 here on purpose, because "no sessions" would send a person to start a second Run beside a live one. */
+  describe('sessions nobody has read yet', () => {
+    async function renderUnread(error: string | null): Promise<void> {
+      setJiraPage('sessions');
+      render(
+        <SettingsProvider>
+          <JiraProvider>
+            <JiraSessionsContext.Provider value={{ data: null, error, reload: () => Promise.resolve() }}>
+              <JiraView onOpenJiraPage={jest.fn()} />
+            </JiraSessionsContext.Provider>
+          </JiraProvider>
+        </SettingsProvider>,
+        { wrapper: NoGitlab }
+      );
+      await screen.findByRole('region', { name: 'Sessions' });
+      await settle();
+    }
+    const claimsNothing = (): void => {
+      const page = screen.getByRole('region', { name: 'Sessions' });
+      for (const claim of ['No sessions', 'No linked sessions', '0 sessions']) expect(page).not.toHaveTextContent(claim);
+      expect(screen.queryByRole('button', { name: 'Go to the board' })).toBeNull();
+    };
+
+    it('reads loading… before the first answer, a search or a chip included', async () => {
+      await renderUnread(null);
+      expect(within(screen.getByRole('region', { name: 'Sessions' })).getByText('loading…')).toBeInTheDocument();
+      claimsNothing();
+      act(() => setJiraListFilters({ chip: 'working' }));
+      expect(screen.queryByText('No sessions match')).toBeNull();
+      act(() => setJiraListFilters({ chip: 'all', allTickets: true }));
+      claimsNothing();
+    });
+
+    it('says why once a read has failed', async () => {
+      await renderUnread('the link store is not loaded');
+      expect(screen.getByText('Jira sessions cannot be read — the link store is not loaded')).toBeInTheDocument();
+      claimsNothing();
+    });
+
+    it('still draws a Starting row, which the status knows', async () => {
+      statusAnswer = status({ live: { 'PAY-131': { name: 'jira run', sessionId: null, startedAt: hoursAgo(0), repo: '/home/ada/pay', starting: true } } });
+      await renderUnread('the link store is not loaded');
+      expect(rowTags()).toEqual(['PAY-131:starting']);
+      expect(screen.getByText('Jira sessions cannot be read — the link store is not loaded')).toBeInTheDocument();
+      claimsNothing();
+    });
   });
 
   it('keys no two rows alike: no React key warning across the whole fixture', async () => {

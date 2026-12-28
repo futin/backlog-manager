@@ -1474,6 +1474,7 @@ but `false` (trimmed, case-insensitive) counting, and on a tracker project it is
 
 `groomed-at:` (#322) is the third key the tool writes on its own, and like the other two it is never hand-written. `new` stamps it with `HEAD`'s sha for a bug
 or task (a tracker body carries it as a `<!-- bm:groomed-at <sha> -->` footer line instead, which `body` keeps to exactly one), and a groom `stop` re-stamps it
+(`import` turns the key into that line, with the sha it already had)
 — never an abandon, never an execute stop, never an idea or refactor, none of which changed a plan. It is an anchor, not a state: `drift` derives from it how
 far the base has moved under the paths the plan names, and stores nothing.
 
@@ -1887,7 +1888,8 @@ script rather than a documented one-liner is drift. A `tailscale serve` typed by
 repo, outside git, and surviving reboots. compose reads `BM_WEB_PORT` from `.env`; the moment that variable moves because something else on the machine claimed
 5177, the copy inside tailscaled keeps pointing at the old port and the phone gets a bare 502 from Tailscale, which reads as a Tailscale fault rather than a
 stale mapping. This machine already sits on a non-default `BM_WEB_PORT`, so that is not hypothetical. The script resolves the port the way compose resolves it —
-an exported variable wins over the file, and the fallback is the compose default — so there is no second copy to keep in sync, and `scripts/tailnet.test.mjs`
+an exported variable wins over the file, a repeated key keeps its last line, and an empty value falls back to the compose default like a
+missing one — so there is no second copy to keep in sync, and `scripts/tailnet.test.mjs`
 asserts against the source text that `5177` appears exactly once and no other port literal appears at all.
 
 Three properties are deliberate and each costs something if traded away:
@@ -2349,6 +2351,13 @@ raw value still holds the whole status, because `useJira` and the tests that sup
 
 A failed request over an answer already held stays `ready`: `useJira` keeps the last answer on purpose, and blanking every card on one dropped poll would claim
 more than the failure says. An unreadable card offers no write for the reason the server refuses one: it would be made against data nobody can see.
+
+A surface that holds text a person is typing keeps its body through an outage (#1025). A skill's editor, a repository's defaults and the launch sheet's prompt
+hold their drafts in their own state, so replacing the body with the one sentence for a single poll unmounted them, and the next good poll drew the stored
+text again: a two-second restart of the store took a half-written template. `useLastReadConfig` gives those three the last `ready` settings this mount saw,
+and the live state beside them as `stale`. The sentence is then drawn above the body, every control that writes is disabled and the text fields stay usable.
+With nothing read yet there is nothing to keep, and the surface draws the sentence alone, as above. The rest read `config`, because a list with nothing typed
+in it loses nothing by saying it cannot be read.
 
 ## One run per project, checked twice
 
@@ -6029,13 +6038,29 @@ is one extra comment per item that has counters, which is the cheapest of the op
 would be invisible to every reader that knows where counters live) or dropping them (losing the only record of how long somebody spent).
 
 **An over-cap body is cut at a `## ` boundary and links the full file at HEAD** (spec §14.14). `IMPORT_BODY_CAP` is 65,000, under GitHub's 65,536, and `fitBody`
-keeps whole `##` segments from the top and appends `_Truncated. Full text: <SHA-pinned blob link>_`. Whole sections rather than a character count, because a body
+keeps whole `##` segments from the top (a `## ` line inside a code fence starts none, #1029) and appends `_Truncated. Full text: <SHA-pinned blob link>_`. Whole
+sections rather than a character count, because a body
 stopping mid-sentence reads as corruption while one that ends after its last whole section and says so reads as what it is. The footer's length is subtracted from
-the cap before fitting, so the footer always survives — a body that lost it to truncation would be re-imported as a duplicate issue by the next resume. The link
+the cap before fitting (with the anchor line's, when there is one), so the footer always survives — a body that lost it to truncation would be re-imported as a
+duplicate issue by the next resume. The link
 is what makes two of §8.1's refusals load-bearing: the link pins `backlog/<path>` at HEAD's sha, so HEAD has to be on some `origin/*` ref (otherwise the link
 404s for everyone else) and `backlog/` has to be clean (otherwise the link shows bytes that differ from what was imported). A resume's one exemption is the
 marker the stopped run wrote itself, while no commit carries it (`??` or `A `): the link never points at it, and without the exemption every resume refused on the
 tool's own file (#218). A committed marker edited by hand is still refused.
+
+**The plan-review mark and the groom anchor move with the item** (#1023). Both were frontmatter keys added after the import was written, and an import that
+copies keys one by one lost each of them without a word. The mark is the costly one: on a tracker the `plan-review` label is the whole of it, so an item a tick
+had groomed and nobody had read arrived as an issue every execute gate let through, and the file that held the mark was then deleted. It rides the `create`
+itself, so no moment exists where the issue is there and the label is not. The anchor is the quiet one: without a `bm:groomed-at` line `planDrift` falls back to
+`created`, which for an imported issue is the time of the import, so a plan that had gone stale before it read `none`. The line goes above the footer, which has
+to stay last, and its length comes out of the cap with the footer's. A `bm:groomed-at` line the text of a bug or task quotes is dropped whether or not the item
+has an anchor of its own: readers take the first such line, so without one the quote would become the anchor.
+
+What stops the next key from going the same way is `IMPORT_KEYS` in `import-lib.mjs`: every key the store knows, as carried or as dropped with the reason. A
+guard in `import-lib.test.mjs` reads the keys out of `backlog.mjs`, `parseItemForGate`, `tick.mjs` and `scan.util.ts` and fails on one the table is missing. A
+key a person made up is not refused, because it is no reason to stop a migration; it is named on stderr before the marker is written. An issue that an older
+version created without the label is NOT repaired by a resume: from there a lost mark and a plan somebody has approved since look the same, and adding the label
+back would undo the approval.
 
 **Three things are lost, and saying which is the point.** A body over the cap keeps only its leading sections plus the link. `tags:` survive in the footer alone,
 because the tracker's label set is the closed seventeen of `labels.ts` and inventing a label per tag would break that. And an item's git history stays in the
@@ -6166,6 +6191,7 @@ had the other half of the hole: nothing bounded them, and the in-flight guard ea
 a dropped link left its control dead until a reload. `sendJson`, the one place a POST is built, now aborts one with no answer in `WRITE_FETCH_TIMEOUT_MS`.
 That is 120 s, twice the poll's, because a write may chain several server steps bounded at 10 s each and a deadline firing on a live one reports a slow success
 as a failure. The abort does not undo the write, and nothing retries it: the server may have applied it, and the next poll shows which.
+Until #1026 it handed back the `Response` and its clock stopped at the headers, so a link that dropped between them and the body locked the control as before.
 
 **Every GET goes through one helper, so none can go out without a deadline (#915).** #758 and #804 fixed the reads they knew about, each fetcher by hand, and
 24 of the client's 41 GETs were still sent bare: on a dropped link a modal, a sheet or a page read "loading" until a reload, and a parent read that never
@@ -6173,9 +6199,18 @@ answered stayed pending for every later ask to join. `sendGet` (`lib/http.ts`) i
 `fetch(` in any other client file, because a rule each new fetcher has to remember is one that gets missed. Three choices in it:
 
 - It takes the reader instead of returning the `Response`, so the deadline covers the body. A link that drops halfway through an answer is the same hang.
-- A caller's signal is added to the deadline and never replaces it, unlike `sendJson`'s. `useFetched`'s signal says "nobody needs this any more", on a key change
+- A caller's signal is added to the deadline and never replaces it. `useFetched`'s signal says "nobody needs this any more", on a key change
   or an unmount, and says nothing about how long to wait. Without it, every row clicked past in the runs list held a connection until its answer came.
 - The outcome is raced against the abort. Most readers turn a body that does not parse into `null`, so an aborted body would read as `malformed response`.
+
+`sendJson` makes the same three (#1026), through the one function both call, and the guard also fails on an export of `http.ts` that hands back a `Response`,
+the shape that lets a body be read outside the deadline. It asks the type checker, not the text, so an alias, a default export or
+`export const raw = fetch` is caught like a plain function. A `Response` cast to another type, or passed on through a callback, is not; the guard's own comment
+lists what it leaves out.
+
+**A dropped answer is not a cancelled request (#1026).** The Jira board's drag, the machine offers, the Lift review check and the board sheet's cached list each
+ignored an answer nobody wanted any more and left its request running. Six quick lifts on a slow Jira were enough to fill the browser's ~6 connections, and the
+drop's own POST then queued behind reads nobody was waiting for. So a one-off read that a newer one or a close retires is aborted too. The pollers stay as they are: a superseded read of theirs is still never aborted.
 
 A read shared by several surfaces (`askParent`, `lib/jira-parent.ts`) takes no signal: one surface closing would take the answer from the others. The abort
 frees the browser's connection only; the server is not told to stop.
@@ -6190,8 +6225,17 @@ the DOM. The three exceptions below (`useTrackers`, `useJira`, `useJiraMentions`
 scheduling is `lib/newest-read-poll.ts`, which takes the same injected `hidden`, and its shell `hooks/useNewestReadPoll.ts` calls `wake()` on the same
 event.
 
+**One return to the tab is one read (#1026).** The browser fires `visibilitychange` and window `focus` for the same return. After a parked tick the first
+started the owed read and the second queued a full follow-up behind it — or, in `newest-read-poll.ts`, a second read that threw the first one's answer away —
+though the first had already been asked for after the person came back. During a live run that doubled `GET /api/orchestrator/runs`, the board's heaviest read.
+So both schedulers have a `focus()` beside `wake()`: the first focus after a `wake()` joins the read that `wake()` started, and in every other state it is the
+ordinary trigger. The join is for that one return: the focus that takes it spends it, and the next `wake()` forgets it. Joining for as long as the read was out
+swallowed a later return too: a phone whose woken read hung on a link not yet up came back ten seconds later with the link restored and asked nothing until
+the 60 s deadline. A timer's read is not joined, because it went out before the return, and an explicit refresh never joins, because it is about something that
+happened after the wake.
+
 **A trigger mid-flight folds into one follow-up, not a drop and not a second request.** A mount, a window focus or an explicit refresh that lands while a
-request is in the air must not start another one, but it must not be swallowed either: the request already in flight was issued before whatever the trigger is
+request is in the air must not start another one, but (the one focus above aside) it must not be swallowed either: the request already in flight was issued before whatever the trigger is
 about (the Resume click's spawn, the tab just returned to) and may answer the old state. So the trigger marks the poller dirty, and when the flight settles
 exactly one follow-up runs at once, however many triggers arrived. Every caller that asked during the flight is handed that same follow-up promise, so the
 answer it receives was requested after it asked. The timer re-arms from the last request of a chain, never from the one it queued behind, so a focus storm

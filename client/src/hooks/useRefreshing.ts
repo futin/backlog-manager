@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 
-import { useCoalescedFetch } from './useCoalescedFetch';
+import { useCoalescedPoll } from './useCoalescedFetch';
 import { useWindowFocus } from './useWindowFocus';
 
 /**
@@ -14,20 +14,22 @@ import { useWindowFocus } from './useWindowFocus';
  * mount and focus keep refreshing whether or not one is armed, which is what lets a quiet board notice a brand new run the instant you switch back to the tab.
  *
  * Every trigger goes through the one coalesced poller, so a focus storm or an explicit refresh that lands mid-flight folds into one follow-up rather than
- * stacking requests (#277). The mount and focus triggers discard their promise with `void`: each caller's task already swallows its own failure, and this
- * adds no `.catch` of its own, so an explicit caller of the returned trigger receives exactly what `useCoalescedFetch` hands it.
+ * stacking requests (#277). One focus asks for nothing: the one that arrives with the `visibilitychange` whose owed tick is already in flight, because that
+ * read was asked for after the reader came back (`focus` in `lib/coalesced-poll.ts`, #1026). The mount and focus triggers discard their promise: each caller's
+ * task already swallows its own failure, and this adds no `.catch` of its own, so an explicit caller of the returned trigger receives exactly what
+ * `useCoalescedPoll` hands it.
  *
  * `useCoalescedFetch` stays the lower layer, for a caller that needs no mount/focus trigger — `useJiraBoard`, which triggers on its board id instead — and
  * it is what the tests and the invariant name.
  */
 export function useRefreshing<T>(task: (signal: AbortSignal) => Promise<T>, opts: { armed?: boolean; intervalMs?: number } = {}): () => Promise<T> {
-  const trigger = useCoalescedFetch(task, opts);
+  const { trigger, focus } = useCoalescedPoll(task, opts);
 
   useEffect(() => {
     void trigger();
   }, [trigger]);
 
-  useWindowFocus(trigger);
+  useWindowFocus(focus);
 
   return trigger;
 }

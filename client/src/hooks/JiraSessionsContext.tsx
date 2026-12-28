@@ -12,7 +12,7 @@ import { useJiraSessions, type JiraSessionsState } from './useJiraSessions';
  * The default value is "nothing known" (`data: null`), not a throw: a component rendered without the provider (a test mounting Detail or the Run menu
  * alone) draws the reading it has for no sessions payload, and never fetches — only the provider does.
  */
-const NOTHING: JiraSessionsState = { data: null, reload: () => Promise.resolve() };
+const NOTHING: JiraSessionsState = { data: null, error: null, reload: () => Promise.resolve() };
 
 export const JiraSessionsContext = createContext<JiraSessionsState>(NOTHING);
 

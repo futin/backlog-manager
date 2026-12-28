@@ -254,6 +254,91 @@ describe('createNewestReadPoll', () => {
       expect(h.task.calls).toBe(2);
     });
 
+    // #1026: coming back to a tab fires `visibilitychange` and window `focus` for one return, and the second read used to throw the first one's answer away.
+    describe('focus() and wake() are one return to the tab', () => {
+      async function parked(): Promise<Harness> {
+        const h = harness({ answerDelay: 1_000 });
+        void h.poll.reload();
+        h.task.resolve(0, 'a');
+        await flush();
+        h.hidden.value = true;
+        jest.advanceTimersByTime(1_000);
+        h.hidden.value = false;
+        return h;
+      }
+
+      it('wake() then focus() is one read, whose answer lands and settles the focus', async () => {
+        const h = await parked();
+        h.poll.wake();
+        const joined = jest.fn();
+        void h.poll.focus().then(joined);
+        expect(h.task.calls).toBe(2);
+        await flush();
+        expect(joined).not.toHaveBeenCalled();
+        h.task.resolve(1, 'b');
+        await flush();
+        expect(h.answers).toEqual(['a', 'b']);
+        expect(joined).toHaveBeenCalledTimes(1);
+      });
+
+      it('focus() then wake() is one read', async () => {
+        const h = await parked();
+        void h.poll.focus();
+        h.poll.wake();
+        expect(h.task.calls).toBe(2);
+      });
+
+      it('an explicit reload() behind wake()’s read still asks, and a focus() behind that one does too', async () => {
+        const h = await parked();
+        h.poll.wake();
+        void h.poll.reload();
+        expect(h.task.calls).toBe(3);
+        void h.poll.focus();
+        expect(h.task.calls).toBe(4);
+      });
+
+      // A later return is not the return that read was asked for: the read may hang on a link that has come back since.
+      it.each([
+        ['a second focus()', (h: Harness) => void h.poll.focus(), () => {}],
+        ['a return after one that fired no focus', () => {}, (h: Harness) => h.poll.wake()]
+      ])('%s with wake()’s read still out asks again, and that answer lands', async (_label, first, second) => {
+        const h = await parked();
+        h.poll.wake();
+        first(h);
+        second(h);
+        expect(h.task.calls).toBe(2);
+        void h.poll.focus();
+        expect(h.task.calls).toBe(3);
+        h.task.resolve(2, 'c');
+        await flush();
+        expect(h.answers).toEqual(['a', 'c']);
+      });
+
+      it('focus() behind a timer’s read asks: that read went out before the return', async () => {
+        const h = harness({ answerDelay: 1_000 });
+        void h.poll.reload();
+        h.task.resolve(0, 'a');
+        await flush();
+        jest.advanceTimersByTime(1_000);
+        expect(h.task.calls).toBe(2);
+        void h.poll.focus();
+        expect(h.task.calls).toBe(3);
+      });
+
+      it.each([
+        ['answered', (h: Harness) => h.task.resolve(1, 'b')],
+        ['failed', (h: Harness) => h.task.reject(1)],
+        ['been retired by supersede()', (h: Harness) => h.poll.supersede(null)]
+      ])('focus() after wake()’s read has %s starts a new one', async (_label, end) => {
+        const h = await parked();
+        h.poll.wake();
+        end(h);
+        await flush();
+        void h.poll.focus();
+        expect(h.task.calls).toBe(3);
+      });
+    });
+
     it('owes nothing after stop(): a wake on an unmounted poll asks nothing', async () => {
       const h = harness({ answerDelay: 1_000 });
       h.poll.reload();

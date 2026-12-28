@@ -6,7 +6,8 @@ import { useEffect, useRef, type MutableRefObject } from 'react';
  * A request can be in flight the moment the component goes away, and its response would otherwise land on a hook nobody is reading any more. A plain ref
  * is enough for a poller: it has one request in flight at most, so letting that one finish into this guard costs one connection for a moment. (The
  * `AbortSignal` a poller's task receives is its DEADLINE, #758 — a request that never answers — never an unmount.) The reads that can pile up are aborted
- * instead: `useFetched`'s, one per key a person clicks past (#915), and the Jira board sheet's search and JQL check, one per pause in typing (#882).
+ * instead: `useFetched`'s, one per key a person clicks past (#915), the Jira board sheet's search and JQL check, one per pause in typing (#882),
+ * and the drag's transitions, the machine offers, the Lift review check and that sheet's cached list (#1026).
  *
  * The `true` has to be set in the effect BODY, not only in `useRef(true)`'s initializer — `useRef`'s initial value is computed exactly once for the
  * lifetime of the fiber, never again on a later effect run, whereas the effect body runs every time the effect (re-)fires. That distinction is invisible

@@ -6476,6 +6476,9 @@ export function readSessionUsage(file) {
 // `rate_limit` assistant error is required beside `is_error`, so an ordinary error result is never read as a limit. The same two line disciplines as the
 // readers above: a possibly-partial last line is dropped, an unparseable line skipped. Unlike them, an unreadable file is NOT thrown: "could not tell"
 // must read as "not limited", because every caller already has a failure path for a dead session and a limit is only ever a narrower answer than that.
+//
+// The retro counts the same limits, as `terminated: 'usage-limit'`, by a hand copy of the `limited` rule — `terminationOf` in
+// `skills/backlog-retro/tools/lib/sessions.mjs`, held by `test/guards/usage-limit-twin.test.ts` — so a change to one is a change to both.
 export function detectUsageLimit(file) {
   const none = { limited: false, resetsAt: null, rateLimitType: null, message: null, sessionId: null };
   let text;

@@ -12,7 +12,8 @@ import type { ProjectOffers } from '../../../shared/types';
  * The answer is tagged with the project it was asked for and a mismatched tag reads as no answer, so switching projects never shows one frame of the previous
  * project's cards under the new key — the reasoning `useFetched` documents. `useFetched` itself is not used because this hook needs `refresh` to resolve with
  * the new answer in state (the sheet's "retry" awaits it), and a one-shot keyed read has no such trigger. A request that lands after a newer one was started
- * is dropped by sequence number, never applied over it.
+ * is dropped by sequence number, never applied over it, and its request is aborted (#1026) — as it is when the sheet closes — because the server's fan-out can
+ * keep a connection busy for as long as the slowest remote takes.
  *
  * A failed read keeps the last good offers for the SAME project and says why in `error`; for a new project there is nothing to keep. `refresh` never rejects.
  */
@@ -20,14 +21,18 @@ export function useOffers(project: string | null): { offers: ProjectOffers | nul
   const [held, setHeld] = useState<{ project: string; offers: ProjectOffers | null; error: string | null } | null>(null);
   const mountedRef = useMountedRef();
   const seq = useRef(0);
+  const reading = useRef<AbortController | null>(null);
 
   const load = useCallback(
     async (p: string | null) => {
       // Bumped for null too: closing the sheet must also drop an answer still in flight for the project it had open.
       const mine = ++seq.current;
+      reading.current?.abort();
       if (p === null) return;
+      const request = new AbortController();
+      reading.current = request;
       try {
-        const fresh = await fetchOffers(p);
+        const fresh = await fetchOffers(p, request.signal);
         if (mountedRef.current && mine === seq.current) setHeld({ project: p, offers: fresh, error: null });
       } catch (e) {
         if (!mountedRef.current || mine !== seq.current) return;
@@ -40,6 +45,8 @@ export function useOffers(project: string | null): { offers: ProjectOffers | nul
 
   useEffect(() => {
     void load(project);
+    // Whichever read is out by then: this one, or a `refresh` that replaced it.
+    return () => reading.current?.abort();
   }, [project, load]);
 
   const refresh = useCallback(() => load(project), [load, project]);

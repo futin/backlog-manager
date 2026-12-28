@@ -46,9 +46,9 @@ import { defaultModeFor } from './jira-actions';
 import {
   asMentionsFailure,
   failureOfMentions,
-  isJiraMentionsPayload,
   isJiraThreadPayload,
   isRecord,
+  readJiraMentions,
   type JiraMentionsFailure
 } from './jira-mentions';
 
@@ -226,8 +226,9 @@ export interface JiraIssueWriteBodies {
  * types the controller reads too, so `transitionID` or a transition id on an assign fails typecheck instead of reaching the route's 400.
  */
 export async function postJiraWrite<P extends keyof JiraIssueWriteBodies>(path: P, body: JiraIssueWriteBodies[P]): Promise<void> {
-  const res = await sendJson(`/api/jira/issue/${path}`, body);
-  if (!res.ok) throw new Error(await failureOf(res));
+  return sendJson(`/api/jira/issue/${path}`, body, async (res) => {
+    if (!res.ok) throw new Error(await failureOf(res));
+  });
 }
 
 /**
@@ -282,7 +283,8 @@ export async function fetchJiraPrompt(
 /**
  * `GET /api/jira/refs` — one mapped repo's branches for the launch sheet's picker. `key` marks the ticket's own branches and is left off the query when `null`
  * (the route treats an EMPTY `key` as invalid, so absent and empty are not interchangeable). An unreadable repo is a 200 with `available: false`, not a
- * rejection; this rejects only on a refusal (`<repo> is not mapped`) or a body that is not refs at all.
+ * rejection; this rejects only on a refusal (`<repo> is not mapped`) or a body that is not refs — `available` without the field it promises included (#1025),
+ * because `branches` is mapped over during render.
  */
 export async function fetchJiraRefs(repo: string, key: string | null, signal?: AbortSignal): Promise<JiraRepoRefs> {
   const query = new URLSearchParams({ repo });
@@ -291,9 +293,11 @@ export async function fetchJiraRefs(repo: string, key: string | null, signal?: A
     `/api/jira/refs?${query.toString()}`,
     async (res) => {
       if (!res.ok) throw new Error(await failureOf(res));
-      const body = (await res.json().catch(() => null)) as Partial<JiraRepoRefs> | null;
-      if (typeof body !== 'object' || body === null || typeof body.repo !== 'string' || typeof body.available !== 'boolean') throw new Error('malformed response');
-      return body as JiraRepoRefs;
+      const body = (await res.json().catch(() => null)) as Unchecked<{ repo: string; available: boolean; branches: unknown[]; reason: string }> | null;
+      if (typeof body !== 'object' || body === null || typeof body.repo !== 'string') throw new Error('malformed response');
+      const whole = body.available === true ? Array.isArray(body.branches) : body.available === false && typeof body.reason === 'string';
+      if (!whole) throw new Error('malformed response');
+      return body as unknown as JiraRepoRefs;
     },
     signal
   );
@@ -362,9 +366,10 @@ export async function saveRepoDefaults(
   base: string | null,
   namePattern: string | null
 ): Promise<JiraRepoDefaultsWriteResult> {
-  const res = await sendJson('/api/jira/repo-defaults', { path, base, namePattern } satisfies JiraRepoDefaultsWrite);
-  if (!res.ok) throw new Error(await failureOf(res));
-  return (await res.json()) as JiraRepoDefaultsWriteResult;
+  return sendJson('/api/jira/repo-defaults', { path, base, namePattern } satisfies JiraRepoDefaultsWrite, async (res) => {
+    if (!res.ok) throw new Error(await failureOf(res));
+    return (await res.json()) as JiraRepoDefaultsWriteResult;
+  });
 }
 
 /**
@@ -384,13 +389,14 @@ export class AgentsRefusal extends Error {
 
 /** POSTs `body` as JSON to an agents route and resolves to its parsed 200; a refusal rejects with the server's sentence (`failureOf`) as an `AgentsRefusal`. */
 async function postAgents<T>(path: string, body: unknown): Promise<T> {
-  const res = await sendJson(path, body);
-  if (!res.ok) {
-    const refusal: unknown = await res.json().catch(() => null);
-    const half = typeof refusal === 'object' && refusal !== null && (refusal as { half?: unknown }).half === 'trigger' ? 'trigger' : undefined;
-    throw new AgentsRefusal(errorOf(refusal, `HTTP ${res.status}`), half);
-  }
-  return (await res.json()) as T;
+  return sendJson(path, body, async (res) => {
+    if (!res.ok) {
+      const refusal: unknown = await res.json().catch(() => null);
+      const half = typeof refusal === 'object' && refusal !== null && (refusal as { half?: unknown }).half === 'trigger' ? 'trigger' : undefined;
+      throw new AgentsRefusal(errorOf(refusal, `HTTP ${res.status}`), half);
+    }
+    return (await res.json()) as T;
+  });
 }
 
 /** `POST /api/agents/dispatch-jira` — the launch sheet's Start. Rejects with the server's sentence (a 409 for a key that already has a live session, say). */
@@ -469,9 +475,9 @@ export async function fetchJiraMentions(signal?: AbortSignal): Promise<JiraMenti
     '/api/jira/mentions',
     async (res) => {
       if (!res.ok) throw failureOfMentions(res.status, await res.json().catch(() => null), `Jira answered ${res.status}`);
-      const body: unknown = await res.json().catch(() => null);
-      if (!isJiraMentionsPayload(body)) throw { message: 'malformed /api/jira/mentions response', retryAt: null, status: 0 } satisfies JiraMentionsFailure;
-      return body;
+      const payload = readJiraMentions(await res.json().catch(() => null));
+      if (payload === null) throw { message: 'malformed /api/jira/mentions response', retryAt: null, status: 0 } satisfies JiraMentionsFailure;
+      return payload;
     },
     signal
   );
@@ -492,8 +498,9 @@ export interface JiraMentionsWriteBodies {
 export async function postJiraMentions<P extends keyof JiraMentionsWriteBodies>(path: P, body: JiraMentionsWriteBodies[P]): Promise<JiraMentionsPayload> {
   const res = await postJson(`/api/jira/mentions/${path}`, body);
   if (!res.ok) throw failureOfMentions(res.status, res.body, `Jira answered ${res.status}`);
-  if (!isJiraMentionsPayload(res.body)) throw { message: 'malformed response', retryAt: null, status: 0 } satisfies JiraMentionsFailure;
-  return res.body;
+  const payload = readJiraMentions(res.body);
+  if (payload === null) throw { message: 'malformed response', retryAt: null, status: 0 } satisfies JiraMentionsFailure;
+  return payload;
 }
 
 /**
@@ -508,10 +515,11 @@ export async function postJiraReply(
   if (!res.ok) throw failureOfMentions(res.status, res.body, `Jira answered ${res.status}`);
   const body = res.body;
   const posted = isRecord(body) && isRecord(body.posted) ? body.posted : null;
-  if (!isJiraMentionsPayload(body) || posted === null || typeof posted.id !== 'string' || typeof posted.url !== 'string') {
+  const payload = readJiraMentions(body);
+  if (payload === null || posted === null || typeof posted.id !== 'string' || typeof posted.url !== 'string') {
     throw { message: 'malformed response', retryAt: null, status: 0 } satisfies JiraMentionsFailure;
   }
-  return { payload: body, posted: { id: posted.id, url: posted.url } };
+  return { payload, posted: { id: posted.id, url: posted.url } };
 }
 
 /**

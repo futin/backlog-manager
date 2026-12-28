@@ -938,6 +938,19 @@ test('--text renders the headline, the stage table and a first-record note', (t)
   assert.ok(!r.stdout.includes('est.'), r.stdout);
 });
 
+test('--text prints crash retries on their own line, and only when there were any', (t) => {
+  const fx = totalsFixture(t);
+  const lineOf = (stdout, label) => stdout.split('\n').find((l) => l.trim().startsWith(label));
+
+  assert.equal(lineOf(run(fx, 'sweep', '--text').stdout, 'crash retries'), undefined);
+
+  seedLog(fx, PROJECT_A, 'bug-1-retry-1.jsonl', { sessionId: 's-r', result: { total_cost_usd: 5, num_turns: 1, is_error: false } });
+  const r = run(fx, 'sweep', '--text');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(lineOf(r.stdout, 'crash retries') ?? '', /^ +crash retries +1 session\(s\), \$5\.00$/);
+  assert.match(lineOf(r.stdout, 'fix loops ') ?? '', /1 loop\(s\), \$2\.00/);
+});
+
 test('--text marks the driver figure as estimated once there is a fit', (t) => {
   const fx = totalsFixture(t, { extraMerged: 5 });
   for (let i = 0; i < 5; i += 1) {

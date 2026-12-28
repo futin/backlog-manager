@@ -59,18 +59,12 @@ export async function fetchTicks(signal?: AbortSignal): Promise<TicksPayload> {
  *  file). The server validates (each present key an integer, else 400) and clamps; the answer is the whole payload, so the caller never needs a second GET to
  *  see what stuck. */
 export async function updateTickConfig(patch: TickConfigPatch): Promise<TicksPayload> {
-  return ticksFrom(
-    await sendJson('/api/ticks/config', patch),
-    '/api/ticks/config'
-  );
+  return sendJson('/api/ticks/config', patch, (res) => ticksFrom(res, '/api/ticks/config'));
 }
 
 /** `POST /api/ticks/reset` — a halted project's Reset. `project` is the row's absolute `root`, which is the server's key for it. */
 export async function resetTicks(project: string): Promise<TicksPayload> {
-  return ticksFrom(
-    await sendJson('/api/ticks/reset', { project } satisfies TickResetRequest),
-    '/api/ticks/reset'
-  );
+  return sendJson('/api/ticks/reset', { project } satisfies TickResetRequest, (res) => ticksFrom(res, '/api/ticks/reset'));
 }
 
 /** An entry's time as a number; `-Infinity` when it does not parse, so it sorts below every real time instead of poisoning a comparison with NaN. */

@@ -60,7 +60,7 @@ import type { BacklogItem, ExecuteFinish, ItemDispatchResult, LaunchSurface, Per
  */
 export function LaunchSheet({ item, onClose }: { item: BacklogItem; onClose: () => void }) {
   const { settings } = useSettings();
-  // Takes no signal: the plan is a POST, and `sendJson` would use the signal in place of its own deadline.
+  // Takes no signal: the plan is a POST and `fetchAgentPlan` accepts none, so one asked for by a sheet since closed runs to its answer or the write deadline.
   const fetchedPlan = useFetched(() => fetchAgentPlan(item.path), [item.path]);
   const plan = fetchedPlan.value;
   const planError =

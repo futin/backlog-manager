@@ -25,6 +25,52 @@ export const IMPORT_BODY_CAP = 65000
 
 const OUTCOME_HEADING = /^## Outcome\s*$/
 const ANY_HEADING = /^## /
+// A backtick fence's info string can hold no backtick, which keeps a line starting with inline code (three backticks, text, three more) from opening one.
+const FENCE_OPEN = /^ {0,3}(`{3,}(?!.*`)|~{3,})/
+const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})\s*$/
+
+// A list marker and the spaces after it: the match's length is the column the item's content starts at. Five spaces or more after a marker are one space and
+// an indented code block, which is CommonMark's rule too.
+const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?: {1,4}(?! )| )/
+
+/** A line with each tab widened to the next multiple of four, which is how CommonMark measures an indent. */
+const expandTabs = (line) => line.split('\t').reduce((out, part) => out.padEnd(out.length + 4 - (out.length % 4)) + part)
+
+/**
+ * The index of every `## ` line that is a heading, in order: the ones outside a code fence.
+ *
+ * Item text quotes the item format — a plan holding a template, an outcome holding a diff — so a `## ` line inside a fence is content (#1029). Only a fence at
+ * the TOP LEVEL can hold one: a fence in a list item or a blockquote ends with its container, and a `## ` line at column 0 ends every container. So a fence in
+ * a container is not followed at all. It only has to be kept from reading as a top-level one, or its closing line opens a fence that hides every later heading:
+ *
+ * - A top-level fence is CommonMark's: three or more backticks or tildes, indented three spaces at most, closed only by a bare line of the same character, at
+ *   least as long. One that is never closed runs to the end of the text, as the tracker renders it.
+ * - A list item runs from its marker line to the first non-blank line indented less than its content, and every line in it is skipped, nested items included.
+ *   Its fence ends there too, so the closing line of a list fence whose text was not indented opens a top-level fence, as the tracker renders it.
+ * - A blockquote needs no rule: its lines start with `>`, so none of them reads as a fence.
+ *
+ * Not covered, because this is no Markdown parser: an unindented line that continues an item's paragraph ends the item here and not in CommonMark, and a marker
+ * alone on its line starts no item. After either, an indented fence reads as top-level, which matters only when it is never closed or holds a `## ` line.
+ */
+function headingLines(lines) {
+  const found = []
+  let fence = null
+  // The content column of the outermost open list item, 0 outside one.
+  let item = 0
+  lines.forEach((raw, i) => {
+    const line = expandTabs(raw)
+    if (fence !== null) {
+      const close = FENCE_CLOSE.exec(line)?.[1]
+      if (close !== undefined && close[0] === fence[0] && close.length >= fence.length) fence = null
+      return
+    }
+    if (line.trim() === '' || (item > 0 && line.search(/\S/) >= item)) return
+    item = LIST_ITEM.exec(line)?.[0].length ?? 0
+    fence = FENCE_OPEN.exec(line)?.[1] ?? null
+    if (ANY_HEADING.test(raw)) found.push(i)
+  })
+  return found
+}
 
 /**
  * Lift the `## Outcome` section out of an item body.
@@ -33,20 +79,18 @@ const ANY_HEADING = /^## /
  * from its heading to the next `## ` line or the end of the text, which is the same "level two, exactly" rule `deriveGroomed` reads a `## Cause` with — a
  * `### Outcome` is somebody's sub-heading and is left where it is.
  *
+ * The LAST such heading wins, and one inside a code fence is no heading: execute appends the section at the end, so an earlier one is an older attempt's or a
+ * quote, and `import` posts whatever this answers as the closing comment before it deletes the file.
+ *
  * Only `done/` items are split (the caller decides that): an open item has no outcome, and an `out-of-scope/` one is closed by `create` with no comment at all.
  */
 export function splitOutcome(body) {
   const lines = body.split('\n')
-  const start = lines.findIndex((line) => OUTCOME_HEADING.test(line))
-  if (start === -1) return { rest: body, outcome: '' }
-
-  let end = lines.length
-  for (let i = start + 1; i < lines.length; i++) {
-    if (ANY_HEADING.test(lines[i])) {
-      end = i
-      break
-    }
-  }
+  const headings = headingLines(lines)
+  const last = headings.findLastIndex((i) => OUTCOME_HEADING.test(lines[i]))
+  if (last === -1) return { rest: body, outcome: '' }
+  const start = headings[last]
+  const end = headings[last + 1] ?? lines.length
 
   const outcome = lines.slice(start + 1, end).join('\n').trim()
   const before = lines.slice(0, start)
@@ -125,7 +169,8 @@ export function blobLink(repo, sha, relPath) {
  * Cut a body to `cap`, at a `## ` boundary, and say whether it was cut.
  *
  * Whole sections from the top, never a character count: a body stopping mid-sentence reads as corruption, while a body that ends after its last whole section
- * and says so reads as what it is. The trailer links the full text at HEAD, so nothing is lost — the repository keeps the file in its own history.
+ * and says so reads as what it is. A `## ` line inside a code fence is no boundary (`headingLines`), so a fence is kept whole or dropped
+ * whole. The trailer links the full text at HEAD, so nothing is lost — the repository keeps the file in its own history.
  *
  * The preamble (everything before the first `## `) is segment zero and is kept or dropped like any other. A preamble that alone exceeds `cap` yields the
  * trailer ALONE, without its leading blank lines: there is nothing for them to separate it from.
@@ -134,16 +179,9 @@ export function fitBody(text, cap, link) {
   if (text.length <= cap) return { text, truncated: false }
 
   const trailer = `\n\n_Truncated. Full text: ${link}_`
-  const segments = []
-  let current = ''
-  for (const line of text.split('\n')) {
-    if (ANY_HEADING.test(line) && current !== '') {
-      segments.push(current)
-      current = ''
-    }
-    current += current === '' ? line : `\n${line}`
-  }
-  segments.push(current)
+  const lines = text.split('\n')
+  const starts = [...new Set([0, ...headingLines(lines)])]
+  const segments = starts.map((start, i) => lines.slice(start, starts[i + 1]).join('\n'))
 
   let kept = ''
   for (const segment of segments) {
@@ -232,4 +270,60 @@ export function countersOf(data) {
     if (value !== 0) any = true
   }
   return any ? counters : null
+}
+
+/**
+ * Every frontmatter key the store knows, and what `import` does with it: `carried` says where it goes, `dropped` why it is left behind.
+ *
+ * The import copies keys one by one and deletes the file at the end, so a key added to the store later used to vanish without a word — `plan-review` did, and
+ * an unapproved plan became an issue every gate let through (#1023). `notCarriedOver` names a key that is not here, and a guard in `import-lib.test.mjs` reads
+ * the keys out of the tools and the server's scan and fails on one this table is missing. An entry copies nothing by itself: a `carried` key still needs its
+ * line in `backlog.mjs`.
+ */
+export const IMPORT_KEYS = {
+  id: { carried: 'the import footer’s `from=`' },
+  title: { carried: 'the issue title' },
+  created: { carried: 'the import footer' },
+  tags: { carried: 'the import footer' },
+  from: { carried: 'a `_From #<n>._` line at the top of the body, written by pass 2' },
+  kind: { carried: 'a label' },
+  'runner-fix': { carried: 'a label' },
+  'plan-review': { carried: 'a label' },
+  points: { carried: 'a label, on a bug or a task; a value that is no score is left out' },
+  'groomed-at': { carried: 'the `bm:groomed-at` line of a bug’s or a task’s body' },
+  'groom-elapsed': { carried: 'the synthetic claim' },
+  'execute-elapsed': { carried: 'the synthetic claim' },
+  'groom-tokens': { carried: 'the synthetic claim' },
+  'execute-tokens': { carried: 'the synthetic claim' },
+  updated: { dropped: 'the time of the last start or stop; an issue has its own' },
+  started: { dropped: 'an open item that has one is refused, and on a closed item it is history' },
+  phase: { dropped: 'means nothing without `started`' },
+  'promoted-to': { dropped: 'the task it names carries the link, as its own `from`' },
+  rejected: { dropped: 'the issue is closed as not planned, which says it' },
+}
+
+/**
+ * The presence rule `runner-fix:` and `plan-review:` are read by: any value but `false` marks the item, trimmed and case-insensitive, a bare key included.
+ * Twins: `isMarked` in skills/backlog-tick/tools/tick-lib.mjs, which says why only `false` opts out, and `parseItemForGate` in orchestrate.mjs.
+ */
+export function isMarked(value) {
+  return value !== undefined && value.trim().toLowerCase() !== 'false'
+}
+
+/**
+ * The commit a `groomed-at:` names, or `null` when its value is no commit hash. Lower-cased, because the `bm:groomed-at` line it becomes is only ever matched
+ * in lower case, while git reads either.
+ */
+export function groomedAtSha(data) {
+  const sha = (data['groomed-at'] ?? '').trim().toLowerCase()
+  return /^[0-9a-f]{7,64}$/.test(sha) ? sha : null
+}
+
+/**
+ * The keys of one item that the import loses and nobody decided it should: those `IMPORT_KEYS` does not name, and a `groomed-at` that is no commit hash.
+ *
+ * `anchored` is whether the item is a bug or a task. Nothing else has a plan to drift, so nothing else loses anything with that key.
+ */
+export function notCarriedOver(data, anchored) {
+  return Object.keys(data).filter((key) => !Object.hasOwn(IMPORT_KEYS, key) || (key === 'groomed-at' && anchored && groomedAtSha(data) === null))
 }

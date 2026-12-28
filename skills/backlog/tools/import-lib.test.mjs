@@ -5,6 +5,7 @@
 // state the input and the expected output side by side. The CLI cases in `backlog.test.mjs` prove the requests; these prove the strings inside them.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 
 import {
   IMPORT_BODY_CAP,
@@ -17,6 +18,11 @@ import {
   rewriteOldIds,
   importOrder,
   countersOf,
+  COUNTER_KEYS,
+  IMPORT_KEYS,
+  isMarked,
+  groomedAtSha,
+  notCarriedOver,
 } from './import-lib.mjs'
 
 // --- splitOutcome ------------------------------------------------------------
@@ -53,6 +59,98 @@ test('splitOutcome ignores a level-three ### Outcome', () => {
   const { rest, outcome } = splitOutcome(body)
   assert.equal(rest, body)
   assert.equal(outcome, '')
+})
+
+// #1029: item text quotes the format it is written in, so a plan can hold a fenced `## Outcome` template. Read as the heading, the template was posted as the
+// closing comment and the body kept an unclosed fence plus the real Outcome.
+
+test('splitOutcome skips a fenced ## Outcome and lifts the real one', () => {
+  const fence = '```\n## Outcome\ntemplate\n```'
+  const { rest, outcome } = splitOutcome(`## Plan\n${fence}\n\n## Outcome\nreal\n`)
+  assert.equal(outcome, 'real')
+  assert.equal(rest, `## Plan\n${fence}\n`)
+})
+
+test('splitOutcome takes the last of two unfenced ## Outcome headings', () => {
+  const { rest, outcome } = splitOutcome('## Outcome\nfirst try\n\n## Outcome\nsecond try\n')
+  assert.equal(outcome, 'second try')
+  assert.equal(rest, '## Outcome\nfirst try\n')
+})
+
+test('splitOutcome leaves a body whose only ## Outcome is fenced identical', () => {
+  const body = '## Plan\n```md\n## Outcome\ntemplate\n```\nafter\n'
+  assert.deepEqual(splitOutcome(body), { rest: body, outcome: '' })
+})
+
+test('splitOutcome does not end the Outcome at a ## line inside a fence', () => {
+  const { rest, outcome } = splitOutcome('## Outcome\n```\n## not a heading\n```\ntail\n\n## Notes\ny\n')
+  assert.equal(outcome, '```\n## not a heading\n```\ntail')
+  assert.equal(rest, '## Notes\ny\n')
+})
+
+test('splitOutcome reads a tilde fence, and closes a fence only on its own character at its own length', () => {
+  for (const [open, inner, close] of [
+    ['~~~ md', 'x', '~~~'],
+    ['~~~', '```', '~~~'],
+    ['````', '```', '````'],
+    ['   ```js', '~~~', '  `````'],
+    ['```', '``` not a close', '```'],
+  ]) {
+    // The fenced template comes AFTER the real heading, so the last-heading rule alone would pick it.
+    const notes = `## Notes\n${open}\n${inner}\n## Outcome\ntemplate\n${close}\n`
+    const { rest, outcome } = splitOutcome(`## Outcome\nreal\n\n${notes}`)
+    assert.equal(outcome, 'real', open)
+    assert.equal(rest, notes, open)
+  }
+})
+
+test('splitOutcome does not read inline code or a four-space indent as an opening fence', () => {
+  for (const line of ['```inline``` code', '    ```']) {
+    assert.equal(splitOutcome(`## Plan\n${line}\n\n## Outcome\nreal\n`).outcome, 'real', line)
+  }
+})
+
+// A fence in a list item or a blockquote ends with its container, and a `## ` line at column 0 ends every container, so none of these may hide the Outcome.
+// The rows that went wrong had one cause: a fence line indented one to three spaces, to its item's content, was read as a top-level opening.
+for (const [shape, plan] of [
+  ['a fence on a bullet line', '- ```sh\n  pnpm test\n  ```'],
+  ['a fence on a * line, blank line inside', '* ~~~\n  a\n\n  b\n  ~~~'],
+  ['a fence on a + line', '+ ```\n  a\n  ```'],
+  ['a fence on a 1. line', '1. ```sh\n   pnpm test\n   ```'],
+  ['a fence on a 1) line', '1) ```sh\n   pnpm test\n   ```'],
+  ['a fence on a 10. line, closed at four spaces', '10. ```sh\n    pnpm test\n    ```'],
+  ['a list fence with a shorter fence inside', '- ````md\n  ```\n  ````'],
+  ['tab-indented text in a list fence', '- ```make\n\tcc x.c\n  ```'],
+  ['a tab after the marker', '-\t```sh\n\tpnpm test\n\t```'],
+  ['a fence on its own line in an item', '- run:\n\n  ```sh\n  pnpm test\n  ```'],
+  ['a fence on its own line at four spaces', '10. run:\n\n    ```sh\n    pnpm test\n    ```'],
+  ['a fence in a nested item', '- a\n  - ```sh\n    pnpm test\n    ```\n- b'],
+  ['a fence on its own line in a nested item', '1. a\n   - b\n     ```sh\n     pnpm test\n     ```'],
+  ['a fence in a blockquote', '> ```sh\n> pnpm test\n> ```'],
+  ['a fence in a blockquote in an item', '- > ```sh\n  > pnpm test\n  > ```'],
+  ['a list fence never closed', '- ```sh\n  pnpm test'],
+  ['an own-line list fence never closed', '- run:\n  ```sh\n  pnpm test'],
+  ['a list fence never closed, in an item that starts with indented code', '-     code\n\n  ```sh\n  pnpm test'],
+  ['a blockquote fence never closed', '> ```sh\n> pnpm test'],
+]) {
+  test(`splitOutcome finds the Outcome after ${shape}`, () => {
+    const { rest, outcome } = splitOutcome(`## Plan\n\n${plan}\n\n## Outcome\nreal\n`)
+    assert.equal(outcome, 'real')
+    assert.equal(rest, `## Plan\n\n${plan}\n`)
+  })
+}
+
+test('splitOutcome still skips a top-level fence that follows a list', () => {
+  // The first item's fence is never closed; the paragraph ends the item, so the template's fence is a top-level one, indented or not.
+  for (const fence of ['```', '  ```']) {
+    const notes = `## Notes\n- \`\`\`sh\n  pnpm test\n\ntext\n\n${fence}\n- x\n## Outcome\ntemplate\n${fence}\n`
+    assert.deepEqual(splitOutcome(`## Outcome\nreal\n\n${notes}`), { rest: notes, outcome: 'real' }, fence)
+  }
+})
+
+test('splitOutcome reads a top-level fence that is never closed as running to the end', () => {
+  const body = '## Plan\n```sh\npnpm test\n\n## Outcome\nreal\n'
+  assert.deepEqual(splitOutcome(body), { rest: body, outcome: '' })
 })
 
 // --- renderImportFooter / parseImportFooter ----------------------------------
@@ -170,6 +268,27 @@ test('fitBody answers the trailer alone when the preamble itself is over cap', (
   assert.equal(fitted.text, `_Truncated. Full text: ${LINK}_`)
 })
 
+test('fitBody keeps a fence whole or drops it whole when the cap falls inside a fenced ## line', () => {
+  const a = `## A\n${'a'.repeat(300)}`
+  const b = `## B\n\`\`\`\n${'b'.repeat(200)}\n## fenced\n${'c'.repeat(200)}\n\`\`\``
+  const d = `## D\n${'d'.repeat(600)}`
+  // Room for A and the top of B, up to the fenced line: B goes as one piece.
+  const dropped = fitBody([a, b, d].join('\n'), 700, LINK)
+  assert.equal(dropped.text, `${a}\n\n_Truncated. Full text: ${LINK}_`)
+  // Room for A and all of B, and the fence is still closed.
+  const kept = fitBody([a, b, d].join('\n'), 1000, LINK)
+  assert.equal(kept.text, `${a}\n${b}\n\n_Truncated. Full text: ${LINK}_`)
+})
+
+test('fitBody still cuts at the headings after a fence in a list item', () => {
+  const b = `## B\n${'b'.repeat(300)}`
+  const c = `## C\n${'c'.repeat(900)}`
+  for (const plan of ['- ```sh\n  pnpm test\n  ```', '10. ```sh\n    pnpm test\n    ```', '- run:\n  ```sh\n  pnpm test']) {
+    const a = `## A\n${plan}\n`
+    assert.equal(fitBody([a, b, c].join('\n'), 700, LINK).text, `${a}\n${b}\n\n_Truncated. Full text: ${LINK}_`, plan)
+  }
+})
+
 test('fitBody cuts a 70,000-character body to under IMPORT_BODY_CAP', () => {
   const fitted = fitBody('z'.repeat(70000), IMPORT_BODY_CAP, LINK)
   assert.equal(fitted.truncated, true)
@@ -276,4 +395,93 @@ test('countersOf fills every key, absent ones as zero', () => {
 
 test('countersOf throws naming the key when a counter is not an integer', () => {
   assert.throws(() => countersOf({ 'groom-elapsed': 'abc' }), /groom-elapsed/)
+})
+
+// --- the frontmatter keys (#1023) --------------------------------------------
+// `import` copies keys one by one and then deletes the file, so a key nobody wired up was lost without a word: `plan-review` was, and with it the gate on an
+// unapproved plan. The table names every key and what happens to it, and the guard below holds it to the keys the readers read.
+
+test('isMarked reads a marker by presence, and only false opts out', () => {
+  for (const value of ['true', 'yes', '', ' True ']) assert.equal(isMarked(value), true, JSON.stringify(value))
+  for (const value of ['false', 'False', ' FALSE ', undefined]) assert.equal(isMarked(value), false, JSON.stringify(value))
+})
+
+test('groomedAtSha answers a commit hash of 7 to 64 characters, lower-cased, and null for anything else', () => {
+  assert.equal(groomedAtSha({ 'groomed-at': 'a'.repeat(40) }), 'a'.repeat(40))
+  assert.equal(groomedAtSha({ 'groomed-at': ' ABCDEF1 ' }), 'abcdef1')
+  assert.equal(groomedAtSha({ 'groomed-at': 'a'.repeat(64) }), 'a'.repeat(64))
+  for (const value of ['nonsense', '', 'abcdef', 'a'.repeat(65), 'abcdef1 -->']) assert.equal(groomedAtSha({ 'groomed-at': value }), null, value)
+  assert.equal(groomedAtSha({}), null)
+})
+
+test('the import key table says for every key either how it is carried or why it is dropped', () => {
+  for (const [key, entry] of Object.entries(IMPORT_KEYS)) {
+    assert.deepEqual(Object.keys(entry).length, 1, `${key} must be carried or dropped, not both`)
+    assert.match(entry.carried ?? entry.dropped ?? '', /\S/, `${key} has no reason`)
+  }
+  for (const key of ['updated', 'started', 'phase', 'promoted-to', 'rejected']) assert.ok(IMPORT_KEYS[key]?.dropped, `${key} is dropped on purpose`)
+  for (const key of ['plan-review', 'groomed-at', ...COUNTER_KEYS.map(([name]) => name)]) assert.ok(IMPORT_KEYS[key]?.carried, `${key} is carried`)
+})
+
+test('notCarriedOver names the keys outside the import key table, and no key inside it', () => {
+  const known = Object.fromEntries(Object.keys(IMPORT_KEYS).map((key) => [key, 'x']))
+  assert.deepEqual(notCarriedOver({ ...known, 'groomed-at': 'abcdef1' }, true), [])
+  assert.deepEqual(notCarriedOver({ id: 'task-1', owner: 'x', tags: [], 'due-by': '' }, true), ['owner', 'due-by'])
+  assert.deepEqual(notCarriedOver({ constructor: 'x' }, true), ['constructor'], 'a name every object has is still not in the table')
+})
+
+test('notCarriedOver names a groomed-at that is no commit hash, but only where a plan has an anchor', () => {
+  assert.deepEqual(notCarriedOver({ 'groomed-at': 'nonsense' }, true), ['groomed-at'])
+  assert.deepEqual(notCarriedOver({ 'groomed-at': 'nonsense' }, false), [], 'an idea has no plan to drift, so nothing is lost')
+})
+
+// Each reader is found by the way it spells a key. `has` is a key that reader is known to read: a reader rewritten so that its pattern matches nothing would
+// otherwise leave this guard passing over an empty list.
+const KEY_READERS = [
+  {
+    file: './backlog.mjs',
+    patterns: [
+      /\bdata\.([a-z]+)\b/g,
+      /\bdata\['([\w-]+)'\]/g,
+      /'([\w-]+)' in (?:\w+\.)?data\b/g,
+      /\bkey === '([\w-]+)'/g,
+      /\.\.\.(?:data|kept), '?([\w-]+)'?:/g,
+    ],
+    has: ['started', 'updated', 'plan-review', 'runner-fix', 'groomed-at', 'execute-tokens', 'tags'],
+  },
+  {
+    file: '../../backlog-orchestrate/tools/orchestrate.mjs',
+    from: 'export function parseItemForGate(',
+    patterns: [/\bkey === '([\w-]+)'/g],
+    has: ['title', 'points', 'plan-review', 'runner-fix', 'groomed-at'],
+  },
+  {
+    file: '../../backlog-tick/tools/tick.mjs',
+    patterns: [/\bfields\.([a-z]+)\b/g, /\bfields\['([\w-]+)'\]/g],
+    has: ['started', 'phase', 'points', 'plan-review', 'runner-fix'],
+  },
+  {
+    file: '../../../server/src/items/scan.util.ts',
+    patterns: [/\bfm\.fields\.([a-z]+)\b/g, /\bfm\.fields\['([\w-]+)'\]/g, /\bfm\.(tags)\b/g],
+    has: ['id', 'kind', 'tags', 'points', 'plan-review', 'groom-elapsed'],
+  },
+]
+
+// Read by a reader and rightly absent from the table, each with its reason.
+const NOT_IMPORTED = { status: 'parseFrontmatter refuses a file that carries it, so no import ever sees one' }
+
+test('guard: every frontmatter key a reader reads is in the import key table', () => {
+  const missing = []
+  for (const { file, from, patterns, has } of KEY_READERS) {
+    const source = fs.readFileSync(new URL(file, import.meta.url), 'utf8')
+    const start = from === undefined ? 0 : source.indexOf(from)
+    assert.notEqual(start, -1, `${file} no longer has ${from}`)
+    const text = from === undefined ? source : source.slice(start, source.indexOf('\n}\n', start))
+    // Whole-line comments out: they cite keys and code that no longer exist.
+    const code = text.replace(/^\s*\/\/.*$/gm, '')
+    const keys = new Set(patterns.flatMap((pattern) => [...code.matchAll(pattern)].map((match) => match[1])))
+    for (const key of has) assert.ok(keys.has(key), `the guard no longer finds ${key} in ${file} — its patterns have to follow the reader`)
+    for (const key of keys) if (!Object.hasOwn(IMPORT_KEYS, key) && !Object.hasOwn(NOT_IMPORTED, key)) missing.push(`${key} (${file})`)
+  }
+  assert.deepEqual(missing, [], 'say in IMPORT_KEYS what import does with each of these, and carry it if a reader acts on it')
 })

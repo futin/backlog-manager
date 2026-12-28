@@ -437,7 +437,8 @@ Jira › Setup carries the GitLab twin (#527): a `GitLab` card (`GitlabSyncGroup
 the GitLab poller reads every mapped project in one sweep, so the cadence is the machine's, in the `gitlab-sync` setting. It draws nothing until there is a true
 value to show — no answer yet, GitLab unconfigured, or a status with no `interval` (an older API). A pick posts `POST /api/gitlab/sync`, holds the pill disabled
 until the post and the context's `refresh()` both settle, and shows the server's value, never the click; a refusal's sentence or `could not save — <message>`
-replaces the hint until the next pick.
+replaces the hint until the next pick. A saved interval goes into the held payload at once (`confirmInterval`), as `saveInterval` does for a repo, so a
+failed re-read cannot leave the old one drawn; and while an error stands, picking the drawn interval again posts it again (#1025).
 
 The `Backlog tick` card (`TickGroup`, Runs › Settings) holds machine-wide controls (`this machine`; `Orchestrator` alone is `this browser`): three ladder
 steppers over 1–10 (`NumberField` ladder mode) — failed ticks in a row that halt a project (`haltAfter`, default 3) and the two caps a tick job applies when its
@@ -687,15 +688,16 @@ column already renders nothing when `GET /api/items/uncommitted` answers `known:
   and for `useJiraBoard` directly: one request in flight at a time, every trigger that lands during it folded into one follow-up, and the next timer armed when an answer settles
   rather than by the wall clock. Where a hook below says "poll", read a `setTimeout` chain re-armed `intervalMs` after each answer, never a `setInterval`.
   A tick that comes due while the tab is hidden asks nothing and parks the chain; `visibilitychange` back to visible runs it at once. Mount, focus and an
-  explicit refresh are never parked. Every flight carries a deadline, `POLL_FETCH_TIMEOUT_MS` (60 s, `lib/http.ts`, #758): the task is handed its
+  explicit refresh are never parked. The window focus of that same return joins the read it started instead of queueing a second one (#1026). Every flight carries a deadline, `POLL_FETCH_TIMEOUT_MS` (60 s, `lib/http.ts`, #758): the task is handed its
   `AbortSignal`, which every poller hands on to its fetcher, so the abort frees the connection (#804, #915), and a flight with no answer by then
   is abandoned and re-arms like a failed one, so one request that never answers cannot stop a poll for good. `useTrackers`, `useJira` and
   `useJiraMentions` put the same deadline on their own reads, and park the same way, through `hooks/useNewestReadPoll.ts` (below). A write has a deadline of its own, `WRITE_FETCH_TIMEOUT_MS` (120 s, #804), set in `sendJson`
-  for every POST but the PRs page's Refresh, which rides its poll's signal: one that never answers is aborted and reported as `no answer in 120 s`, so the
-  control waiting on it is usable again. The abort does not undo the write — the next poll shows whether the server applied it.
+  for every POST and covering its answer's body (#1026): one that never answers in full is aborted and reported as `no answer in 120 s`, so the
+  control waiting on it is usable again. The PRs page's Refresh also rides its poll's signal, whose 60 s end it first. The abort does not undo the write — the next poll shows whether the server applied it.
 - `lib/http.ts` — the only client file that calls `fetch`, and the home of both deadlines. `sendGet(url, read, signal?)` (#915) sends every GET, polled or
   not: it resolves to what the caller's reader returns and rejects with `no answer in 60 s` when the answer, body included, is not there in
-  `POLL_FETCH_TIMEOUT_MS`. A caller's `signal` is one more way to end the read and never replaces the deadline. `sendJson` sends every POST.
+  `POLL_FETCH_TIMEOUT_MS`. A caller's `signal` is one more way to end the read and never replaces the deadline. `sendJson(url, body, read, signal?)` sends
+  every POST on the same terms, with the write's deadline.
 - `hooks/useRefreshing.ts` (#285) — `useCoalescedFetch` plus the board's mount + window-focus triggers, the one entry every coalesced poller but
   `useJiraBoard` goes through. `TimeZoneProvider`, `ProjectsProvider` and `useOrchestratorArchive` pass no `armed` and never poll.
 - `hooks/useFetched.ts` (#285) — the keyed one-shot read: a key change reads `pending` on the render that carries it, and a
@@ -743,7 +745,7 @@ column already renders nothing when `GET /api/items/uncommitted` answers `known:
   the save's refetch) are sequenced, not cancelled (#231): only the newest may set state or arm the timer, so an older answer that settles last does nothing.
 - `lib/newest-read-poll.ts` and `hooks/useNewestReadPoll.ts` (#822) — the scheduling `useTrackers`, `useJira` and `useJiraMentions` share: reads that may
   overlap, a sequence number per read so only the newest writes, one timer aimed by the delay each answer's (or failure's) handler returns, `null` for none,
-  the #758 deadline, the hidden-tab park with `wake()` on `visibilitychange`, the window-focus refetch, an `enabled` gate (the mentions provider's) and
+  the #758 deadline, the hidden-tab park with `wake()` on `visibilitychange`, the window-focus refetch (which joins a read that `wake()` started, #1026), an `enabled` gate (the mentions provider's) and
   `supersede(delay)` for a write's answer that replaces the data and retires older reads. `reload()` resolves once the newest read's answer is written (#884). Each hook keeps its read, payload guard, state and `nextDelay`.
 - `hooks/useJira.ts` and `hooks/useJiraBoard.ts` (Jira phase 2) — the shell's one `GET /api/jira` instance, provided by `JiraProvider`
   (`hooks/JiraContext.tsx`) on `useTrackers`' shape, and the Jira Board page's issue list on `useCoalescedFetch`; both are described in

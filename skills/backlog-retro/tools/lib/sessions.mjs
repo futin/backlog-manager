@@ -77,6 +77,7 @@ export function readSession(file, meta) {
   const text = fs.readFileSync(file, 'utf8');
   let result = null;
   let initSessionId = null;
+  let lastAssistantError = null;
   const contexts = [];
   for (const line of text.split('\n')) {
     const trimmed = line.trim();
@@ -93,6 +94,9 @@ export function readSession(file, meta) {
     }
     const context = contextTokensOf(event);
     if (context !== null) contexts.push(context);
+    // Overwritten by every assistant event, so a limit the session recovered
+    // from does not name whatever ended it later.
+    if (event.type === 'assistant') lastAssistantError = typeof event.error === 'string' ? event.error : null;
     // LAST result event wins: a resumed session appends a second one, and
     // the last is the one that describes how the transcript actually ended.
     if (event.type === 'result') result = event;
@@ -107,7 +111,7 @@ export function readSession(file, meta) {
     loop: meta?.loop ?? null,
     file,
     sessionId: (result && typeof result.session_id === 'string' ? result.session_id : null) ?? initSessionId,
-    result: result === null ? null : readResult(result),
+    result: result === null ? null : readResult(result, lastAssistantError),
     context:
       contexts.length === 0
         ? null
@@ -120,7 +124,7 @@ export function readSession(file, meta) {
   };
 }
 
-function readResult(result) {
+function readResult(result, lastAssistantError) {
   const usage = result.usage && typeof result.usage === 'object' ? result.usage : {};
   const models = result.modelUsage && typeof result.modelUsage === 'object' ? Object.keys(result.modelUsage) : [];
   return {
@@ -132,17 +136,25 @@ function readResult(result) {
     cacheRead: finiteOrNull(usage.cache_read_input_tokens),
     cacheCreation: finiteOrNull(usage.cache_creation_input_tokens),
     denials: Array.isArray(result.permission_denials) ? result.permission_denials.length : 0,
-    // Three outcomes, not two: a spend limit is the run hitting a wall it
-    // will hit again tomorrow, and an API error is weather. Folding them
-    // together would hide the only one worth acting on.
-    terminated: terminationOf(result),
+    // Four outcomes, not two: a spend limit is the run hitting a wall it
+    // will hit again tomorrow, a usage limit is a wall that goes away at a
+    // known time, and an API error is weather. Folding them together would
+    // hide the ones worth acting on.
+    terminated: terminationOf(result, lastAssistantError),
     model: models.length === 0 ? null : models.join(',')
   };
 }
 
-function terminationOf(result) {
+// `usage-limit` is a TWIN of `detectUsageLimit` in
+// skills/backlog-orchestrate/tools/orchestrate.mjs (whose comment says what
+// the CLI writes for one), held by test/guards/usage-limit-twin.test.ts: a
+// change to one is a change to both. The spend limit is tested first, so one
+// that also carries a 429 keeps its own name — the one place the two differ.
+function terminationOf(result, lastAssistantError) {
   if (!result.is_error) return 'ok';
-  return /spend limit/i.test(String(result.result ?? '')) ? 'spend-limit' : 'error';
+  if (/spend limit/i.test(String(result.result ?? ''))) return 'spend-limit';
+  if (result.is_error === true && (result.api_error_status === 429 || lastAssistantError === 'rate_limit')) return 'usage-limit';
+  return 'error';
 }
 
 // Every transcript under one project's run state, live and archived alike.

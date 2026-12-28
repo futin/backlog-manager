@@ -47,20 +47,40 @@ describe('postJson', () => {
     answer(502, () => Promise.reject(new SyntaxError('Unexpected token <')));
     await expect(postJson('/api/x', {})).resolves.toEqual({ ok: false, status: 502, body: null });
   });
+
+  // #1026: `body: null` is "the server answered something that is not JSON". A body that never ends is no answer at all, and must not read as one.
+  it('rejects at the write deadline when the headers arrive and the body never does', async () => {
+    jest.useFakeTimers();
+    try {
+      const f = answer(200, () => new Promise(() => {}));
+      const landed = jest.fn();
+      const failed = jest.fn();
+      void postJson('/api/x', {}).then(landed, failed);
+      await jest.advanceTimersByTimeAsync(WRITE_FETCH_TIMEOUT_MS - 1);
+      expect(failed).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(landed).not.toHaveBeenCalled();
+      expect(failed.mock.calls[0]?.[0]).toMatchObject({ name: 'TimeoutError', message: 'no answer in 120 s' });
+      expect(f.mock.calls[0][1].signal.aborted).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
 
-// #658: the one place a JSON POST's init is built. Unlike `postJson` it hands back the raw `Response`, for the callers whose own reader (`unwrap`,
-// `failureOf`, `ticksFrom`, a status branch) consumes it.
+// #658: the one place a JSON POST's init is built. How long it may take, body included, is the shared table below.
 describe('sendJson', () => {
   const realFetch = global.fetch;
   afterEach(() => {
     global.fetch = realFetch;
   });
 
-  it('sends one JSON POST and resolves the Response untouched', async () => {
-    const res = { ok: true, status: 200, json: jest.fn() };
+  it('sends one JSON POST and hands its Response to the reader', async () => {
+    const res = { ok: true, status: 200 };
     const f = (global.fetch = jest.fn().mockResolvedValue(res)) as jest.Mock;
-    await expect(sendJson('/api/x', { a: 1 })).resolves.toBe(res);
+    const read = jest.fn(() => 'read');
+    await expect(sendJson('/api/x', { a: 1 }, read)).resolves.toBe('read');
+    expect(read).toHaveBeenCalledWith(res);
     expect(f).toHaveBeenCalledTimes(1);
     expect(f).toHaveBeenCalledWith('/api/x', {
       method: 'POST',
@@ -68,73 +88,34 @@ describe('sendJson', () => {
       body: '{"a":1}',
       signal: expect.any(AbortSignal)
     });
-    expect(res.json).not.toHaveBeenCalled();
   });
 
-  it('rejects when fetch rejects', async () => {
-    global.fetch = jest.fn().mockRejectedValue(new TypeError('Failed to fetch'));
-    await expect(sendJson('/api/x', {})).rejects.toThrow('Failed to fetch');
-  });
-
-  // #804: a write had no deadline, so one that never answered kept whatever in-flight guard it was sent under locked until a reload.
-  describe('the write deadline (#804)', () => {
-    beforeEach(() => {
-      jest.useFakeTimers();
-    });
-    afterEach(() => {
-      jest.useRealTimers();
-    });
-    /** Never answers; rejects when its signal aborts, as a real fetch does. */
-    const hung = (): jest.Mock =>
-      (global.fetch = jest.fn(
-        (_url: string, init?: RequestInit) =>
-          new Promise<Response>((_, reject) => {
-            init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
-          })
-      ) as jest.Mock) as jest.Mock;
-
-    it('rejects a write with no answer in WRITE_FETCH_TIMEOUT_MS, and not a moment sooner', async () => {
-      expect(WRITE_FETCH_TIMEOUT_MS).toBe(120_000);
-      const f = hung();
-      const failed = jest.fn();
-      void sendJson('/api/x', {}).catch(failed);
-      await jest.advanceTimersByTimeAsync(WRITE_FETCH_TIMEOUT_MS - 1);
-      expect(failed).not.toHaveBeenCalled();
-      expect(f.mock.calls[0][1].signal.aborted).toBe(false);
-      await jest.advanceTimersByTimeAsync(1);
-      expect(f.mock.calls[0][1].signal.aborted).toBe(true);
-      expect(failed).toHaveBeenCalledTimes(1);
-      expect(failed.mock.calls[0][0]).toMatchObject({ name: 'TimeoutError', message: 'no answer in 120 s' });
-    });
-
-    it.each([
-      ['answers', () => Promise.resolve({ ok: true })],
-      ['rejects', () => Promise.reject(new TypeError('Failed to fetch'))]
-    ])('clears its timer when fetch %s', async (_label, settle) => {
-      const f = (global.fetch = jest.fn(settle) as jest.Mock) as jest.Mock;
-      const before = jest.getTimerCount();
-      const sent = sendJson('/api/x', {}).catch(() => undefined);
-      expect(jest.getTimerCount()).toBe(before + 1);
-      await sent;
-      expect(jest.getTimerCount()).toBe(before);
-      expect(f.mock.calls[0][1].signal.aborted).toBe(false);
-    });
-
-    it('uses a caller’s own signal instead, and sets no deadline of its own', async () => {
-      const f = hung();
-      const own = new AbortController();
-      const before = jest.getTimerCount();
-      const sent = sendJson('/api/x', {}, { signal: own.signal });
-      expect(f.mock.calls[0][1].signal).toBe(own.signal);
-      expect(jest.getTimerCount()).toBe(before);
-      own.abort(new Error('the caller gave up'));
-      await expect(sent).rejects.toThrow('the caller gave up');
-    });
+  it('hands a refused status to the reader rather than rejecting', async () => {
+    global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 409, json: () => Promise.resolve({ error: 'x' }) });
+    const read = async (res: Response): Promise<unknown> => [res.status, await res.json()];
+    await expect(sendJson('/api/x', {}, read)).resolves.toEqual([409, { error: 'x' }]);
   });
 });
 
-// #915: 24 GETs had no deadline at all, so on a dropped link each left its surface loading until a reload. The one function every client GET goes through.
-describe('sendGet', () => {
+interface Sender {
+  name: string;
+  /** Sends one request to `/api/x` and reads it with `read`. */
+  send: <T>(read: (res: Response) => T | Promise<T>, signal?: AbortSignal) => Promise<T>;
+  limitMs: number;
+  sentence: string;
+}
+const SENDERS: Sender[] = [
+  { name: 'sendGet', send: (read, signal) => sendGet('/api/x', read, signal), limitMs: POLL_FETCH_TIMEOUT_MS, sentence: 'no answer in 60 s' },
+  { name: 'sendJson', send: (read, signal) => sendJson('/api/x', {}, read, signal), limitMs: WRITE_FETCH_TIMEOUT_MS, sentence: 'no answer in 120 s' }
+];
+
+it('gives a read 60 s and a write 120 s', () => {
+  expect([POLL_FETCH_TIMEOUT_MS, WRITE_FETCH_TIMEOUT_MS]).toEqual([60_000, 120_000]);
+});
+
+// #915: 24 GETs had no deadline at all, so on a dropped link each left its surface loading until a reload. #804 gave the writes one, but it ended with the
+// headers, so a body that never finished still held its control for good (#1026). One table, because the two senders make one promise with two numbers.
+describe.each(SENDERS)('$name ends every request, body included', ({ name, send, limitMs, sentence }) => {
   const realFetch = global.fetch;
   beforeEach(() => {
     jest.useFakeTimers();
@@ -162,9 +143,9 @@ describe('sendGet', () => {
     const res = { ok: true, text: () => Promise.resolve('body') };
     const f = stub(() => Promise.resolve(res));
     const read = jest.fn(text);
-    await expect(sendGet('/api/x', read)).resolves.toBe('body');
+    await expect(send(read)).resolves.toBe('body');
     expect(f).toHaveBeenCalledTimes(1);
-    expect(f).toHaveBeenCalledWith('/api/x', { signal: expect.any(AbortSignal) });
+    if (name === 'sendGet') expect(f).toHaveBeenCalledWith('/api/x', { signal: expect.any(AbortSignal) });
     expect(read).toHaveBeenCalledWith(res);
     expect(sentSignal(f).aborted).toBe(false);
     expect(jest.getTimerCount()).toBe(0);
@@ -182,7 +163,7 @@ describe('sendGet', () => {
     ]
   ])('rejects with that error when %s, and leaves no timer', async (_label, answer, read, message) => {
     stub(answer);
-    await expect(sendGet('/api/x', read)).rejects.toThrow(message);
+    await expect(send(read)).rejects.toThrow(message);
     expect(jest.getTimerCount()).toBe(0);
   });
 
@@ -190,26 +171,35 @@ describe('sendGet', () => {
   it.each([
     ['headers that never arrive', never],
     ['a body that never arrives after its headers', () => Promise.resolve({ ok: true, text: never })]
-  ])('rejects after POLL_FETCH_TIMEOUT_MS, and not a moment sooner, on %s', async (_label, answer) => {
-    expect(POLL_FETCH_TIMEOUT_MS).toBe(60_000);
+  ])('rejects at its deadline, and not a moment sooner, on %s', async (_label, answer) => {
     const f = stub(answer);
-    const seen = watch(sendGet('/api/x', text));
-    await jest.advanceTimersByTimeAsync(POLL_FETCH_TIMEOUT_MS - 1);
+    const seen = watch(send(text));
+    await jest.advanceTimersByTimeAsync(limitMs - 1);
     expect(seen).toEqual({ ok: [], failed: [] });
     expect(sentSignal(f).aborted).toBe(false);
     await jest.advanceTimersByTimeAsync(1);
     expect(seen.failed).toHaveLength(1);
-    expect(seen.failed[0]).toMatchObject({ name: 'TimeoutError', message: 'no answer in 60 s' });
+    expect(seen.failed[0]).toMatchObject({ name: 'TimeoutError', message: sentence });
     expect(sentSignal(f).aborted).toBe(true);
+  });
+
+  it('lets a reader that settles a second before the deadline win, and leaves no timer', async () => {
+    const f = stub(() => Promise.resolve({ ok: true, text: () => new Promise((resolve) => setTimeout(() => resolve('late body'), limitMs - 1_000)) }));
+    const seen = watch(send(text));
+    await jest.advanceTimersByTimeAsync(limitMs - 1_000);
+    expect(seen).toEqual({ ok: ['late body'], failed: [] });
+    expect(jest.getTimerCount()).toBe(0);
+    await jest.advanceTimersByTimeAsync(limitMs);
+    expect(sentSignal(f).aborted).toBe(false);
   });
 
   // Most readers turn a body that does not parse into `null`, which would otherwise word a dropped link as a malformed answer.
   it('reports the deadline even when the reader swallows the aborted body', async () => {
     stub(() => Promise.resolve({ ok: true, json: never }));
     const read = (res: Response): Promise<unknown> =>
-      Promise.race([res.json(), new Promise((_, reject) => setTimeout(() => reject(new Error('aborted')), POLL_FETCH_TIMEOUT_MS))]).catch(() => null);
-    const seen = watch(sendGet('/api/x', read));
-    await jest.advanceTimersByTimeAsync(POLL_FETCH_TIMEOUT_MS);
+      Promise.race([res.json(), new Promise((_, reject) => setTimeout(() => reject(new Error('aborted')), limitMs))]).catch(() => null);
+    const seen = watch(send(read));
+    await jest.advanceTimersByTimeAsync(limitMs);
     expect(seen.ok).toEqual([]);
     expect(seen.failed[0]).toMatchObject({ name: 'TimeoutError' });
   });
@@ -217,7 +207,7 @@ describe('sendGet', () => {
   it('rejects at once with the caller’s reason when the caller aborts first, and leaves no timer', async () => {
     const f = stub(never);
     const own = new AbortController();
-    const seen = watch(sendGet('/api/x', text, own.signal));
+    const seen = watch(send(text, own.signal));
     await jest.advanceTimersByTimeAsync(1_000);
     expect(seen.failed).toEqual([]);
     const reason = new Error('nobody is reading this any more');
@@ -232,9 +222,9 @@ describe('sendGet', () => {
   it('keeps its own deadline beside a caller’s signal that never fires', async () => {
     const f = stub(never);
     const own = new AbortController();
-    const seen = watch(sendGet('/api/x', text, own.signal));
-    await jest.advanceTimersByTimeAsync(POLL_FETCH_TIMEOUT_MS);
-    expect(seen.failed[0]).toMatchObject({ name: 'TimeoutError', message: 'no answer in 60 s' });
+    const seen = watch(send(text, own.signal));
+    await jest.advanceTimersByTimeAsync(limitMs);
+    expect(seen.failed[0]).toMatchObject({ name: 'TimeoutError', message: sentence });
     expect(sentSignal(f).aborted).toBe(true);
     expect(own.signal.aborted).toBe(false);
   });
@@ -244,7 +234,7 @@ describe('sendGet', () => {
     const own = new AbortController();
     const reason = new Error('gone before it was asked');
     own.abort(reason);
-    await expect(sendGet('/api/x', text, own.signal)).rejects.toBe(reason);
+    await expect(send(text, own.signal)).rejects.toBe(reason);
     expect(f).not.toHaveBeenCalled();
     expect(jest.getTimerCount()).toBe(0);
   });
@@ -258,8 +248,8 @@ describe('sendGet', () => {
     const own = new AbortController();
     const added = jest.spyOn(own.signal, 'addEventListener');
     const removed = jest.spyOn(own.signal, 'removeEventListener');
-    const seen = watch(sendGet('/api/x', text, own.signal));
-    await jest.advanceTimersByTimeAsync(POLL_FETCH_TIMEOUT_MS);
+    const seen = watch(send(text, own.signal));
+    await jest.advanceTimersByTimeAsync(limitMs);
     expect(seen.ok.length + seen.failed.length).toBe(1);
     expect(added).toHaveBeenCalledTimes(1);
     expect(removed).toHaveBeenCalledWith('abort', added.mock.calls[0][1]);

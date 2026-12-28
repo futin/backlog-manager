@@ -149,8 +149,14 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   ride ONE synthetic `claim` + `release` (`reason: 'imported'`) BEFORE the close, because `claim` refuses a closed issue — so both `done/` and a rejected
   `bug`/`task`/`idea`/`ref` item are created open and closed by a later `state` request, only a born-rejected `oos-N` is created closed, and an `oos-N` carrying
   counters is refused before the marker. A resume bills them only for an open issue whose four tracker counters are all zero (#806); while the stopped run's
-  claim is still live it leaves that issue open, finishes the rest and deletes no file, so the next re-run can. An over-cap body is cut at a
-  `## ` boundary and links the file at HEAD, which is why HEAD must be on an `origin/*` ref and `backlog/` must be clean — except that a resume ignores its own uncommitted marker
+  claim is still live it leaves that issue open, finishes the rest and deletes no file, so the next re-run can. The plan-review mark rides the `create`
+  (`planReview: true`, by `isMarked`), never a later request, and a bug's or task's `groomed-at:` becomes the `bm:groomed-at` line right above the footer,
+  both inside the body cap (#1023); a `bm:groomed-at` line a bug's or task's own text quotes is dropped, with or without an anchor to replace it; a resume adds
+  neither to an issue that already exists. `IMPORT_KEYS` (`import-lib.mjs`) names every frontmatter key as
+  carried or dropped, a guard holds it to the keys the readers read, and a key outside it is one stderr line per item, `<id>: not carried over: <keys>`,
+  never a refusal. An over-cap body is cut at a
+  `## ` boundary outside a code fence (a done item's Outcome is likewise its last unfenced `## Outcome`, #1029) and links the file at HEAD, which is why
+  HEAD must be on an `origin/*` ref and `backlog/` must be clean — except that a resume ignores its own uncommitted marker
   (`?? backlog/source.json` or `A  backlog/source.json`, via `withoutResumeMarker`), which a stopped run always leaves and the link never points at;
   ` M backlog/source.json` still refuses. Every refusal leaves the project byte-identical, a mid-run
   failure deletes nothing, and `import` never commits. Why:
@@ -165,9 +171,10 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   removes `phase:` and, unless `--keep-started`, `started:` too. Cache reads are excluded from the token count; attribution is whole-session-within-the-window;
   an unattributable count writes no key, never `0`. `updated:` is stamped by every `start` and every `stop`, never by `move`. Written only by `start`/`stop`,
   which round-trip unknown keys and the body byte-for-byte; "in progress" is decided in the client. `groomed-at:` (#322) is an anchor, not a lifecycle key:
-  `new` stamps `HEAD` for a bug or task (a tracker body's one `bm:groomed-at` footer, kept to one by `body`), a groom `stop` re-stamps it, and nothing else
-  writes it — `drift <id>` derives from it and stores nothing. `plan-review: true` (backlog-tick) is the other non-lifecycle key a tool-written item can carry,
-  `runner-fix:`'s family — a GATE, not a lifecycle key, and not a status: a files project's tick groom always writes it
+  `new` stamps `HEAD` for a bug or task (a tracker body's one `bm:groomed-at` footer, kept to one by `body`), a groom `stop` re-stamps it,
+  `import` moves it into the issue's body unchanged, and nothing else writes it — `drift <id>` derives from it and stores nothing.
+  `plan-review: true` (backlog-tick) is the other non-lifecycle key a tool-written item can carry, `runner-fix:`'s family — a GATE, not a lifecycle key, and not
+  a status: a files project's tick groom always writes it
   in the same write as the plan (no own-item skip there), every execute gate refuses an
   item that carries it, and a person approves by deleting the line and committing. It is read by PRESENCE, any value but `false` (trimmed, case-insensitive)
   counting, so a hand-typed `plan-review: yes` still gates. `points:` is the third non-lifecycle key a tool writes, and only a limit a person sets reads it (the

@@ -166,7 +166,9 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   `jiraConfig(status, error)` is `loading`, `unreadable` with a reason, or `ready` with the fields, so the compiler refuses a read that skipped the check — never
   cast past it or read the raw `JiraContext`. `loading` and `unreadable` never draw a "none stored" sentence (`No boards yet`, `no repository mapped`, `deleted
   skill`, …) and `unreadable` offers no write; the sentence is `jiraUnreadLine`, a Setup card's row is `JiraConfigRow`, and `runLabel` takes `null` for skills not
-  known (`knownSkills`). A new surface gets a row in `test/jira/jira-config-states.test.tsx`. Why:
+  known (`knownSkills`). A surface that holds typed text (the Skills and Repositories cards, `JiraLaunchSheet`) reads `useLastReadConfig` instead: while
+  `stale` is set it goes on drawing the last read settings under that sentence, every control that writes is disabled and no text field is (#1025). A new
+  surface gets a row in `test/jira/jira-config-states.test.tsx`. Why:
   [invariants.md](docs/subsystems/invariants.md#a-jira-surface-reads-the-stored-settings-as-one-of-three-states-never-as-empty)
 - **The review button is the MR's, not Run ▾'s: `JiraRunMenu` never offers `review`, and the Delivery tab's next row opens the launch sheet already set.**
   The review split (`ReviewSplit`, `ReviewWhy` and `reviewGate`, `components/jira/ReviewRow.tsx`) draws in `NextRow`'s `request`/`fix` branch on EACH
@@ -256,10 +258,13 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   failed one would, while the trigger's caller still gets the task's own promise; `useTrackers`, `useJira` and `useJiraMentions` put the same deadline on
   their own reads (through `lib/newest-read-poll.ts`), never using it for supersession. Every fetcher a poll task calls takes that signal and hands it to
   `sendGet` — the race ends the flight, only the abort frees the connection (#804). A write carries its own deadline,
-  `WRITE_FETCH_TIMEOUT_MS` (120 s), set once in `sendJson`; a caller already under a poll's signal (the PR press) passes that instead.
+  `WRITE_FETCH_TIMEOUT_MS` (120 s), set once in `sendJson`; a caller already under a poll's signal (the PR press) passes that beside it, and the shorter ends it.
   A timer that fires while `document.visibilityState` is `hidden` starts
   nothing and re-arms nothing — the poller parks — and `useCoalescedFetch`'s `visibilitychange` listener calls `wake()`, which runs the owed tick at once on
-  the way back to visible; a mount, focus or explicit trigger is never parked, and any request that starts clears the park. `armed`
+  the way back to visible; a mount, focus or explicit trigger is never parked, and any request that starts clears the park. Window focus calls the poller's
+  `focus()`, not `trigger()` or `reload()`: the first focus after a `wake()` joins the read it started, since one return to a tab fires both events. That
+  focus spends the join and the next `wake()` forgets it, so a later return asks again; in every other state it is the plain trigger (#1026, both
+  schedulers; `useRefreshing` gets it from `useCoalescedPoll`, `useCoalescedFetch` returns `trigger` alone). `armed`
   stays each hook's OWN condition for asking again — `useOrchestratorRuns`'s live/remote/starting/grace test, `useBoard`'s `hasSyncingTracker`, the
   watchdog's `live` (its sweeper's phase picks only the period, 5 s armed and 15 s otherwise, #270) — and `useAgents`'s "the last
   read failed" (#864: a retry every 15 s, `AGENTS_RETRY_MS`; none while the last read succeeded — mount, focus and the explicit `reload`, coalesced). A failed
@@ -289,15 +294,18 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   [invariants.md](docs/subsystems/invariants.md#a-client-poller-built-on-usecoalescedfetch-never-has-two-of-its-own-requests-in-flight)
 - **Every client GET goes out through `sendGet(url, read, signal?)` (`client/src/lib/http.ts`), the only file that calls `fetch` (#915).** Its deadline,
   `POLL_FETCH_TIMEOUT_MS` (60 s), covers the body, so it takes the caller's reader and never returns a `Response`; a caller's `signal` is added to the
-  deadline, never in place of it (`sendJson`'s replaces the write's). `useFetched` hands its `load` a signal it aborts on a key change and on unmount, and the
-  caller passes it on — except a read shared between surfaces (`askParent`, `lib/jira-parent.ts`) and a POST (`LaunchSheet`'s plan).
-  `test/guards/one-home.test.ts` fails on `fetch(` anywhere else. Why:
+  deadline, never in place of it. `sendJson(url, body, read, signal?)` keeps the same contract for a write under its own deadline (#1026). `useFetched` hands
+  its `load` a signal it aborts on a key change and on unmount, and the caller passes it on — except a read shared between surfaces (`askParent`,
+  `lib/jira-parent.ts`) and a POST (`LaunchSheet`'s plan). The other one-off reads that a newer
+  one or a close retires — the board drag's transitions, `useOffers`, `ReviewLift`'s check, the board sheet's cached list — are aborted there too (#1026).
+  `test/guards/one-home.test.ts` fails on `fetch(` anywhere else, and on an export of `http.ts` that hands back a `Response`. Why:
   [invariants.md](docs/subsystems/invariants.md#a-client-poller-built-on-usecoalescedfetch-never-has-two-of-its-own-requests-in-flight)
 - **`linkBase` becomes an href**, so `clampSettings` routes it through `clampOrigin` — URL-parsed, `http(s)` only. The one settings key a hand-edited
   localStorage value could turn into script execution.
-- **Every derivation has one home in `lib/`, and every look more than one surface draws has one home in `components/ui/`.** Twenty behaviours once copied
+- **Every derivation has one home in `lib/`, and every look more than one surface draws has one home in `components/ui/`.** Twenty-one behaviours once copied
   by hand — the JSON POST init, clipboard write, review-button label, settings error row, issue-type tile and initials disc (#658), four more from #739,
-  five from #822, the `fetch` call itself (#915) and four from #936 — are pinned to theirs by `test/guards/one-home.test.ts`, which names each.
+  five from #822, the `fetch` call itself (#915), four from #936 and the mentions payload check (#1025) — are pinned to theirs by
+  `test/guards/one-home.test.ts`, which names each.
 - **Every write body is named by a request type in `shared/`.** The client's literal ends in `satisfies <Type>`, or its variable is declared as one, and the
   route reads the body as `Unchecked<Type>` of that one type, never an inline type or a plain record. `test/guards/wire-types.test.ts` finds the sends, and the
   reads of a `body` or `raw`: a function that passes its body on goes in `WRAPPERS`, a variable in `TYPED_VARIABLES`, a route no client calls in `EXCEPTIONS`.

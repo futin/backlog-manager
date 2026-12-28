@@ -153,6 +153,26 @@ test('readEnvVar honours an inline comment and a quoted value the way compose do
   assert.throws(() => resolveWebPort({ BM_ENV_FILE: envFile('BM_WEB_PORT=5180#web\n') }), /BM_WEB_PORT is not a usable port/);
 });
 
+// #1029: compose's `${BM_WEB_PORT:-5177}` takes the default for an EMPTY value too, and of a repeated key it keeps the last. Every expected port below is what
+// `docker compose config` publishes for the same input.
+test('resolveWebPort takes the default for an empty value, as compose does', () => {
+  const port = (body, env = {}) => resolveWebPort({ BM_ENV_FILE: envFile(body), ...env });
+
+  assert.equal(port('BM_WEB_PORT=\n'), 5177);
+  assert.equal(port('BM_WEB_PORT=""\n'), 5177);
+  // Exported but empty still beats the file, so the answer is the default and never the file's 5187.
+  assert.equal(port('BM_WEB_PORT=5187\n', { BM_WEB_PORT: '' }), 5177);
+  // Empty is the only value the default replaces: one that is not a port is still refused.
+  assert.throws(() => port('BM_WEB_PORT=abc\n'), /BM_WEB_PORT is not a usable port: "abc"/);
+});
+
+test('a repeated BM_WEB_PORT key resolves to its last line, as compose does', () => {
+  const port = (body) => resolveWebPort({ BM_ENV_FILE: envFile(body) });
+
+  assert.equal(port('BM_WEB_PORT=5177\nBM_WEB_PORT=5187\n'), 5187);
+  assert.equal(port('BM_WEB_PORT=5187\nBM_WEB_PORT=\n'), 5177);
+});
+
 test('resolveWebPort returns a number, and the args builders agree on it', () => {
   const port = resolveWebPort({ BM_WEB_PORT: '5187', BM_ENV_FILE: envFile('') });
 

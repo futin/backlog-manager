@@ -1,9 +1,9 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 import { errorOf, sendGet } from '../lib/http';
 import { useMountedRef } from './useMountedRef';
 import { useRefreshing } from './useRefreshing';
-import type { GitlabPayload } from '../../../shared/types';
+import type { GitlabPayload, SyncInterval } from '../../../shared/types';
 
 /**
  * How long after one `GET /api/gitlab` settles the next is asked (#277: from the answer, not the wall clock). The route reads the server's in-memory MR cache
@@ -61,6 +61,8 @@ function withOlderApiDefaults(data: GitlabPayload): GitlabPayload {
   return { ...data, jiraProjects, mrs: data.mrs.map((mr) => ({ ...mr, review: mr.review ?? null, changes: mr.changes ?? null, headSha: mr.headSha ?? null })) };
 }
 
+const withInterval = (payload: GitlabPayload, interval: SyncInterval): GitlabPayload => ({ ...payload, status: { ...payload.status, interval } });
+
 /**
  * The one read of `GET /api/gitlab`, mounted once by the shell's `GitlabProvider` (`hooks/GitlabContext.tsx`). Shaped like `usePullRequests`, minus its enable
  * gate: the Sources row needs GitLab's status whatever the answer is (not configured, no mapped repos), so the poll is armed constant `true` and never stops.
@@ -68,17 +70,31 @@ function withOlderApiDefaults(data: GitlabPayload): GitlabPayload {
  * A failed read after a success keeps the last `data` and sets `error` beside it; a failed FIRST read leaves `data: null` and sets `error` — the failure
  * lands in this hook's state and nowhere else, so a sibling that reads other contexts renders its own content regardless (spec Review Focus 4). `refresh`
  * resolves the payload it stored, or `null` when the read rejected (after `error` was set) or the shell is gone, and never rejects.
+ *
+ * `confirmInterval` puts an interval the server has just taken (a 2xx of `POST /api/gitlab/sync`) into the held payload, `useTrackers.saveInterval`'s #884
+ * rule (#1025): with the re-read after the save failed, the old interval would stay drawn as current. It is not the clicked value drawn on hope, and the next
+ * answer replaces the payload whole. A read that was already out when the interval was confirmed is not that answer: it may have been taken before the save,
+ * so it keeps the confirmed interval.
  */
-export function useGitlab(): { data: GitlabPayload | null; error: string | null; refresh: () => Promise<GitlabPayload | null> } {
+export function useGitlab(): {
+  data: GitlabPayload | null;
+  error: string | null;
+  refresh: () => Promise<GitlabPayload | null>;
+  confirmInterval: (interval: SyncInterval) => void;
+} {
   const [data, setData] = useState<GitlabPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const mountedRef = useMountedRef();
+  // A new object per confirmed save, so a read can tell by identity whether one landed while it was out.
+  const confirmed = useRef<{ interval: SyncInterval } | null>(null);
 
   // `signal` is the poller's deadline (#758): a read that never answers is aborted and lands in the catch, like any other failed read.
   const load = useCallback(async (signal: AbortSignal): Promise<GitlabPayload | null> => {
+    const before = confirmed.current;
     try {
-      const fresh = await fetchGitlab(signal);
+      const answer = await fetchGitlab(signal);
       if (!mountedRef.current) return null;
+      const fresh = confirmed.current === null || confirmed.current === before ? answer : withInterval(answer, confirmed.current.interval);
       setData(fresh);
       setError(null);
       return fresh;
@@ -91,5 +107,10 @@ export function useGitlab(): { data: GitlabPayload | null; error: string | null;
 
   const refresh = useRefreshing(load, { armed: true, intervalMs: GITLAB_CLIENT_POLL_MS });
 
-  return { data, error, refresh };
+  const confirmInterval = useCallback((interval: SyncInterval): void => {
+    confirmed.current = { interval };
+    if (mountedRef.current) setData((held) => held && withInterval(held, interval));
+  }, [mountedRef]);
+
+  return { data, error, refresh, confirmInterval };
 }

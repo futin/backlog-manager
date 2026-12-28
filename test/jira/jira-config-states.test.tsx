@@ -263,7 +263,7 @@ async function draw(el: ReactElement, data: JiraStatusPayload | null, links: (ty
     <SettingsProvider>
       <NoGitlab>
         <JiraContext.Provider value={{ data, loading: data === null && !error, error, reload: noop }}>
-          <JiraSessionsContext.Provider value={{ data: { links, reachable: true, rowsAt: null }, reload: () => Promise.resolve() }}>
+          <JiraSessionsContext.Provider value={{ data: { links, reachable: true, rowsAt: null }, error: null, reload: () => Promise.resolve() }}>
             <JiraMentionsContext.Provider value={MENTIONS}>
               <div className="shell">{el}</div>
             </JiraMentionsContext.Provider>

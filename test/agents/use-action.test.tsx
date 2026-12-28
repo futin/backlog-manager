@@ -72,16 +72,21 @@ const errorText = () => screen.getByTestId('error').textContent;
 
 describe('useAction', () => {
   // #804: the guard is cleared only when the call settles, so a POST nothing ever answered left its control dead until a reload.
-  it('frees the control when a write never answers, saying so, and the next click sends again', async () => {
+  // #1026: the second stub answers its headers and then nothing, which the deadline used to stop counting at.
+  it.each([
+    [
+      'never answers',
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+        })
+    ],
+    ['stalls in the body', (_url: string, _init?: RequestInit) => Promise.resolve({ ok: true, status: 200, json: () => new Promise(() => {}) } as Response)]
+  ])('frees the control when a write %s, saying so, and the next click sends again', async (_label, answer) => {
     const realFetch = global.fetch;
     jest.useFakeTimers();
     try {
-      const fn = jest.fn(
-        (_url: string, init?: RequestInit) =>
-          new Promise<Response>((_, reject) => {
-            init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
-          })
-      );
+      const fn = jest.fn(answer);
       global.fetch = fn as unknown as typeof fetch;
       const advance = (ms: number) => act(async () => void (await jest.advanceTimersByTimeAsync(ms)));
       render(<Harness call={() => postJson('/api/agents/resume', { project: '/p' })} />);

@@ -65,7 +65,8 @@ The keys of `reviews` are exactly the `file` values the sweep printed. `candidat
 
 Markdown, in this fixed section order so two reports diff cleanly:
 
-1. **Headline** — spend, cost per merged item, rework share, context re-read, median item wall.
+1. **Headline** — spend, cost per merged item, rework share, context re-read, median item wall. The rework share is fix loops plus crash retries over measured
+   spend: `totals.fixLoops.costUsd` + `totals.retries.costUsd`, over `totals.costUsd.measured`. Neither half holds the other.
 2. **Where the money went** — by actor (execute / fix / retry / limit / driver), by token type, by project, bugs versus tasks. Then the table by
    story points (`totals.byPoints`: dispatched items, `costed` — how many of them have their whole cost recorded, which is what the median is taken over —
    median cost and the share that needed a fix loop, "not scored" last); a 5 that does not cost more than a 2 is a finding about the scores, not about the
@@ -121,7 +122,7 @@ Then, if `~/.claude/session-analytics-log.md` exists, append **one** line — on
 inflated by a sweep that spans four — in kaizen's own grammar:
 
 ```
-- <YYYY-MM-DD> [backlog-manager] <session-id>: retro over <n> runs, <m> items, <k> projects (≈$<spend>; <fix-loop share> rework). Lesson: <one takeaway>.
+- <YYYY-MM-DD> [backlog-manager] <session-id>: retro over <n> runs, <m> items, <k> projects (≈$<spend>; <rework share> rework). Lesson: <one takeaway>.
 ```
 
 `<session-id>` is the short prefix of `$CLAUDE_CODE_SESSION_ID`. Append with a shell redirect and `grep` the line back to prove it landed. **If the file does

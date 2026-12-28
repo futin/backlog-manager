@@ -158,11 +158,15 @@ takes: it picks up from the `bm:imported` footers.
 
 The order is the whole design. It writes `backlog/source.json` and the issue forms FIRST, because the server refuses every item write to a project whose marker
 still says `files`. Then one issue per item, open items by `created` then done then out-of-scope, one request a second (`BM_IMPORT_PACE_MS`): each body keeps
-the item's own text and gains a `bm:imported` footer carrying the old id, the `created` date and the `tags:`. An item with any of the four counters is given one
+the item's own text and gains a `bm:imported` footer carrying the old id, the `created` date and the `tags:`. Two things a groom left in the frontmatter move
+with the item: `plan-review:` becomes the `plan-review` label in the same request that creates the issue, so a plan nobody has approved stays blocked, and a
+bug's or task's `groomed-at:` becomes the `bm:groomed-at` line above the footer, so `drift` still measures from the groom. An item with any of the four counters
+is given one
 synthetic claim which is released immediately with those counters billed onto it, before the item is closed — a claim cannot be taken on a closed issue. So a
 done item, and a rejected item that started life as a bug, task, idea or refactor, are both created open (the rejected one under its original section, keeping
-its `type:*` label) and closed by a later request; only a born-rejected `oos-N` is created closed. A done item's `## Outcome` becomes its closing comment rather
-than part of the body. Then a second pass rewrites every cross-link (`bug-2` becomes `#5`, `from:` becomes a `_From #4._` line) now that every number is known.
+its `type:*` label) and closed by a later request; only a born-rejected `oos-N` is created closed. A done item's `## Outcome` — the last one outside
+a code fence — becomes its closing comment rather than part of the body. Then a second pass rewrites every cross-link (`bug-2` becomes `#5`, `from:` becomes a
+`_From #4._` line) now that every number is known.
 Only then are the item files deleted, and the files to commit are printed — the marker and the deletions are one change and have to be committed together. It
 never commits and never pushes.
 
@@ -196,6 +200,11 @@ Removing or moving a footer edits somebody's issue, so show the user the refusal
 Three things do not survive the move. A body over GitHub's 65,536-character cap is cut at a `## ` heading boundary and gains a line linking the full file at
 HEAD. `tags:` live in the footer only, since the tracker's label set is a closed seventeen. And the file's git history stays in the repository — the issue is dated
 by its `created` frontmatter, not by the commit that filed it.
+
+A frontmatter key the import does not know stops nothing: it prints `<id>: not carried over: <keys>` on stderr, one line per item, before it writes anything. A
+`groomed-at:` that is no commit hash is named the same way. Pass those lines on to the user, because the files are deleted at the end. An issue that an older
+version created without its `plan-review` label is not repaired by a resume, which cannot tell a lost mark from a plan approved since:
+`backlog.mjs plan-review <id> on` puts it back.
 
 ## Next
 
