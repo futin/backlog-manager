@@ -135,7 +135,7 @@ function shell(data: GitlabPayload | null, children: ReactNode) {
   return render(
     <SettingsProvider>
       <JiraContext.Provider value={{ data: jiraStatus(), loading: false, error: false, reload: jest.fn() }}>
-        <JiraSessionsContext.Provider value={{ data: null, reload: jest.fn(() => Promise.resolve()) }}>
+        <JiraSessionsContext.Provider value={{ data: null, error: null, reload: jest.fn(() => Promise.resolve()) }}>
           <GitlabContext.Provider value={{ data, error: null, refresh: () => Promise.resolve(data) }}>{children}</GitlabContext.Provider>
         </JiraSessionsContext.Provider>
       </JiraContext.Provider>

@@ -166,7 +166,9 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   `jiraConfig(status, error)` is `loading`, `unreadable` with a reason, or `ready` with the fields, so the compiler refuses a read that skipped the check — never
   cast past it or read the raw `JiraContext`. `loading` and `unreadable` never draw a "none stored" sentence (`No boards yet`, `no repository mapped`, `deleted
   skill`, …) and `unreadable` offers no write; the sentence is `jiraUnreadLine`, a Setup card's row is `JiraConfigRow`, and `runLabel` takes `null` for skills not
-  known (`knownSkills`). A new surface gets a row in `test/jira/jira-config-states.test.tsx`. Why:
+  known (`knownSkills`). A surface that holds typed text (the Skills and Repositories cards, `JiraLaunchSheet`) reads `useLastReadConfig` instead: while
+  `stale` is set it goes on drawing the last read settings under that sentence, every control that writes is disabled and no text field is (#1025). A new
+  surface gets a row in `test/jira/jira-config-states.test.tsx`. Why:
   [invariants.md](docs/subsystems/invariants.md#a-jira-surface-reads-the-stored-settings-as-one-of-three-states-never-as-empty)
 - **The review button is the MR's, not Run ▾'s: `JiraRunMenu` never offers `review`, and the Delivery tab's next row opens the launch sheet already set.**
   The review split (`ReviewSplit`, `ReviewWhy` and `reviewGate`, `components/jira/ReviewRow.tsx`) draws in `NextRow`'s `request`/`fix` branch on EACH
@@ -295,9 +297,10 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   [invariants.md](docs/subsystems/invariants.md#a-client-poller-built-on-usecoalescedfetch-never-has-two-of-its-own-requests-in-flight)
 - **`linkBase` becomes an href**, so `clampSettings` routes it through `clampOrigin` — URL-parsed, `http(s)` only. The one settings key a hand-edited
   localStorage value could turn into script execution.
-- **Every derivation has one home in `lib/`, and every look more than one surface draws has one home in `components/ui/`.** Twenty behaviours once copied
+- **Every derivation has one home in `lib/`, and every look more than one surface draws has one home in `components/ui/`.** Twenty-one behaviours once copied
   by hand — the JSON POST init, clipboard write, review-button label, settings error row, issue-type tile and initials disc (#658), four more from #739,
-  five from #822, the `fetch` call itself (#915) and four from #936 — are pinned to theirs by `test/guards/one-home.test.ts`, which names each.
+  five from #822, the `fetch` call itself (#915), four from #936 and the mentions payload check (#1025) — are pinned to theirs by
+  `test/guards/one-home.test.ts`, which names each.
 - **Every write body is named by a request type in `shared/`.** The client's literal ends in `satisfies <Type>`, or its variable is declared as one, and the
   route reads the body as `Unchecked<Type>` of that one type, never an inline type or a plain record. `test/guards/wire-types.test.ts` finds the sends, and the
   reads of a `body` or `raw`: a function that passes its body on goes in `WRAPPERS`, a variable in `TYPED_VARIABLES`, a route no client calls in `EXCEPTIONS`.

@@ -60,6 +60,18 @@ export function isJiraMentionsPayload(value: unknown): value is JiraMentionsPayl
   );
 }
 
+/**
+ * A mentions body as the client reads it, or `null` for one the guard refuses — the one way a payload enters (#1025). The guard lets a ticket through without
+ * `draft` and `session`, which an API from before them leaves out; every reader compares with `!== null`, so an absent field read as a draft on every ticket
+ * and a live session that kept the poll at 15 s. Filled here with what a current API sends for "none", as `useGitlab`'s `withOlderApiDefaults` does.
+ */
+export function readJiraMentions(value: unknown): JiraMentionsPayload | null {
+  if (!isJiraMentionsPayload(value)) return null;
+  if (!value.configured) return value;
+  const fill = (i: JiraMentionIssue): JiraMentionIssue => ({ ...i, draft: i.draft ?? null, session: i.session ?? null });
+  return { ...value, issues: value.issues.map(fill), dismissed: value.dismissed.map(fill) };
+}
+
 export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** What a List row, a card and the modal's head read of a ticket — see `isJiraMentionsPayload`. */
@@ -74,7 +86,7 @@ function isMentionIssue(v: unknown): boolean {
     Array.isArray(v.boards) &&
     Array.isArray(v.mentions) &&
     v.mentions.every(isMention) &&
-    // `draft` and `session` are absent from an older server's answer (read as none), but a present value must be an object or null: the modal reads
+    // `draft` and `session` are absent from an older server's answer (`readJiraMentions` fills them), but a present value must be an object or null: the modal reads
     // `draft.text` and `session.sessionId` without a null-safe expression.
     optionalRecord(v.draft) &&
     optionalRecord(v.session)

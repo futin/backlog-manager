@@ -1,6 +1,6 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 
-import type { GitlabPayload } from '../../../shared/types';
+import type { GitlabPayload, SyncInterval } from '../../../shared/types';
 import { useAnsweredAt } from './useAnsweredAt';
 import { useGitlab } from './useGitlab';
 
@@ -8,6 +8,8 @@ export interface GitlabContextValue {
   data: GitlabPayload | null;
   error: string | null;
   refresh: () => Promise<GitlabPayload | null>;
+  /** Puts an interval the server has just taken into `data` (`useGitlab`, #1025). Optional: a hand-built value may leave it out. */
+  confirmInterval?: (interval: SyncInterval) => void;
   /** When `data` last landed (`useAnsweredAt`, #588) — Settings › General's `Last read` foot. Optional: a hand-built value may leave it out. */
   answeredAt?: number | null;
 }
@@ -21,9 +23,9 @@ export const GitlabContext = createContext<GitlabContextValue | null>(null);
  * mounted directly and there is no reader component.
  */
 export function GitlabProvider({ children }: { children: ReactNode }) {
-  const { data, error, refresh } = useGitlab();
+  const { data, error, refresh, confirmInterval } = useGitlab();
   const answeredAt = useAnsweredAt(data);
-  const value = useMemo<GitlabContextValue>(() => ({ data, error, refresh, answeredAt }), [data, error, refresh, answeredAt]);
+  const value = useMemo<GitlabContextValue>(() => ({ data, error, refresh, confirmInterval, answeredAt }), [data, error, refresh, confirmInterval, answeredAt]);
   return <GitlabContext.Provider value={value}>{children}</GitlabContext.Provider>;
 }
 

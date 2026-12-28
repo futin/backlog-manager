@@ -271,7 +271,7 @@ function tree(opts: Opts = {}) {
     <SettingsProvider>
       <GitlabContext.Provider value={{ data: gl, error: null, refresh: () => Promise.resolve(gl) }}>
         <JiraContext.Provider value={{ data: status(opts.status), loading: false, error: false, reload }}>
-          <JiraSessionsContext.Provider value={{ data: live, reload: jest.fn(() => Promise.resolve()) }}>
+          <JiraSessionsContext.Provider value={{ data: live, error: null, reload: jest.fn(() => Promise.resolve()) }}>
             <JiraTicketBody
               issue={issue}
               detail={opts.detail === undefined ? detail({ ...issue }) : opts.detail}

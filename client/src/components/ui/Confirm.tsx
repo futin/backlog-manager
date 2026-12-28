@@ -34,6 +34,7 @@ export function Confirm({
   dismissLabel,
   onAccept,
   onDismiss,
+  acceptDisabled = false,
   testId
 }: {
   /** The group's accessible name — what a screen reader announces before the question itself. */
@@ -44,6 +45,8 @@ export function Confirm({
   dismissLabel: string;
   onAccept: () => void;
   onDismiss: () => void;
+  /** Holds the destructive answer alone, for a question already open when its write stopped being possible. Dismissing always works. */
+  acceptDisabled?: boolean;
   /** The group's `data-testid`; the two answers carry `<testId>-accept` and `<testId>-dismiss`. */
   testId: string;
 }) {
@@ -57,7 +60,7 @@ export function Confirm({
   return (
     <span ref={root} className="ui-confirm" role="group" aria-label={label} data-testid={testId}>
       <span className="ui-confirm-text">{children}</span>
-      <Chip size={28} variant="danger" data-testid={`${testId}-accept`} onClick={onAccept}>
+      <Chip size={28} variant="danger" data-testid={`${testId}-accept`} disabled={acceptDisabled} onClick={onAccept}>
         {acceptLabel}
       </Chip>
       <Chip size={28} variant="flat" data-testid={`${testId}-dismiss`} data-confirm-dismiss="" onClick={onDismiss}>

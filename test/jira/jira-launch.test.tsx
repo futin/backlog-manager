@@ -106,6 +106,31 @@ function agents(over: Partial<AgentsStatus> = {}): AgentsStatus {
   };
 }
 
+const hoursAgo = (h: number): string => new Date(Date.now() - h * 3_600_000).toISOString();
+const linkOf = (over: Partial<SessionLink> = {}): SessionLink => ({
+  key: 'PAY-131',
+  sessionId: 'sess-1',
+  how: 'run',
+  action: 'execute',
+  name: 'jira PAY-131',
+  repo: '/Users/ada/pay',
+  branch: null,
+  surface: null,
+  model: null,
+  effort: null,
+  snapshot: { summary: 'Refund partial captures', type: 'Story', parentKey: null },
+  startedAt: hoursAgo(2),
+  endedAt: hoursAgo(1),
+  endReason: 'idle',
+  quietSince: null,
+  reattachedAt: null,
+  skillAtSpawn: null,
+  state: 'ended',
+  row: null,
+  stateSince: hoursAgo(1),
+  ...over
+});
+
 /** What a request answers. `prompt` is the text/plain preview, or a refusal; `dispatch` the POST. Each can be replaced per case. */
 interface Server {
   agents: AgentsStatus;
@@ -116,6 +141,8 @@ interface Server {
   dispatch: { status: number; body: unknown };
   /** When set, the detail read answers only once this settles — a case's way to act before the detail lands. */
   detailGate?: Promise<void>;
+  /** The same for Start's POST: a case's way to act while it is out. */
+  dispatchGate?: Promise<void>;
 }
 
 let server: Server;
@@ -194,7 +221,10 @@ beforeEach(() => {
       const answer = 'error' in d ? res(d.status, { error: d.error }) : res(200, d);
       return server.detailGate ? server.detailGate.then(() => answer) : Promise.resolve(answer);
     }
-    if (url.pathname === '/api/agents/dispatch-jira') return Promise.resolve(res(server.dispatch.status, server.dispatch.body));
+    if (url.pathname === '/api/agents/dispatch-jira') {
+      const answer = res(server.dispatch.status, server.dispatch.body);
+      return server.dispatchGate ? server.dispatchGate.then(() => answer) : Promise.resolve(answer);
+    }
     return Promise.reject(new Error(`unexpected ${raw}`));
   }) as jest.Mock;
   setClipboard(undefined);
@@ -225,7 +255,8 @@ async function mount(
     status?: Partial<JiraStatusPayload>;
     issue?: JiraIssue;
     review?: ReviewProp;
-    links?: SessionLink[];
+    /** `null` is a sessions provider whose first read is still out — what `withSessions` then lands on. */
+    links?: SessionLink[] | null;
     /** `false` for a case that asserts what the sheet draws BEFORE its reads land; it must then await what they render itself. */
     settled?: boolean;
   } = {}
@@ -234,7 +265,7 @@ async function mount(
   onStarted = jest.fn();
   onWrote = jest.fn();
   // Without `links` no sessions provider is mounted: the context's default is "nothing known", which every case before #503 was written against.
-  const tree = (status?: Partial<JiraStatusPayload>, links: SessionLink[] | undefined = opts.links) => {
+  const tree = (status?: Partial<JiraStatusPayload>, links: SessionLink[] | null | undefined = opts.links) => {
     const sheet = (
       <SettingsProvider>
         <JiraContext.Provider value={{ data: jiraStatus(status), loading: false, error: false, reload: jest.fn() }}>
@@ -245,7 +276,11 @@ async function mount(
     return links === undefined ? (
       sheet
     ) : (
-      <JiraSessionsContext.Provider value={{ data: { links, reachable: true, rowsAt: null }, reload: jest.fn(() => Promise.resolve()) }}>{sheet}</JiraSessionsContext.Provider>
+      <JiraSessionsContext.Provider
+        value={{ data: links === null ? null : { links, reachable: true, rowsAt: null }, error: null, reload: jest.fn(() => Promise.resolve()) }}
+      >
+        {sheet}
+      </JiraSessionsContext.Provider>
     );
   };
   let current = opts.status;
@@ -1034,6 +1069,32 @@ describe('JiraLaunchSheet — the branch', () => {
     expect(within(dialog()).getByText('no branch matches')).toBeInTheDocument();
   });
 
+  // #1025: an empty filter lists every branch, so Enter in an empty field used to pick the first of them.
+  it.each([
+    ['empty', '{Enter}'],
+    ['blank', '   {Enter}']
+  ])('Enter in %s search changes neither the Base nor the branch to continue, and sends nothing', async (_what, keys) => {
+    server.refs = (repo) => ({ status: 200, body: refsOf(repo, [refBranch('pay-131-x', { ticket: true }), refBranch('pay-131-y', { ticket: true })]) });
+    await ready();
+    await userEvent.selectOptions(field('Branch'), 'pay-131-y');
+    await userEvent.type(within(dialog()).getByLabelText('Search branches'), keys);
+    expect(field('Branch').value).toBe('pay-131-y');
+
+    await userEvent.click(modeButton('New'));
+    expect(field('Base').value).toBe('develop');
+    await userEvent.type(within(dialog()).getByLabelText('Search base branches'), keys);
+    expect(field('Base').value).toBe('develop');
+    expect(calls.some((c) => c.url === '/api/agents/dispatch-jira')).toBe(false);
+  });
+
+  it('Enter after a typed search takes the first match', async () => {
+    server.refs = (repo) => ({ status: 200, body: refsOf(repo, [refBranch('aaa')], { defaultBase: 'aaa' }) });
+    await ready();
+    expect(field('Base').value).toBe('aaa');
+    await userEvent.type(within(dialog()).getByLabelText('Search base branches'), 'dev{Enter}');
+    expect(field('Base').value).toBe('develop');
+  });
+
   // M7 (final review): the card and the modal find a tree by the key its branch carries, so a Continue on a key-less branch is said, not refused.
   it('says a Continue on a branch without the key makes a tree only Setup lists — never beside a refusal, and Start still goes', async () => {
     const hint = "this tree won't show on the card — it's listed under the repo in Setup";
@@ -1265,30 +1326,6 @@ describe('JiraLaunchSheet — the branch', () => {
 */
 describe('JiraLaunchSheet — prefill from the last session', () => {
   const TWO = { repos: { PAY: ['/Users/ada/pay', '/Users/ada/pay-web'] } };
-  const hoursAgo = (h: number): string => new Date(Date.now() - h * 3_600_000).toISOString();
-  const linkOf = (over: Partial<SessionLink> = {}): SessionLink => ({
-    key: 'PAY-131',
-    sessionId: 'sess-1',
-    how: 'run',
-    action: 'execute',
-    name: 'jira PAY-131',
-    repo: '/Users/ada/pay',
-    branch: null,
-    surface: null,
-    model: null,
-    effort: null,
-    snapshot: { summary: 'Refund partial captures', type: 'Story', parentKey: null },
-    startedAt: hoursAgo(2),
-    endedAt: hoursAgo(1),
-    endReason: 'idle',
-    quietSince: null,
-    reattachedAt: null,
-    skillAtSpawn: null,
-    state: 'ended',
-    row: null,
-    stateSince: hoursAgo(1),
-    ...over
-  });
   const hint = (): HTMLElement | null => within(dialog()).queryByText(/^Prefilled from the last session/);
   const pressedIn = (group: string): string | null =>
     within(within(dialog()).getByRole('group', { name: group }))
@@ -1388,6 +1425,112 @@ describe('JiraLaunchSheet — prefill from the last session', () => {
     expect(pressedIn('Repository')).toBe('pay-web');
   });
 
+  describe('the sessions answer landing after the branches (#1025)', () => {
+    const LATE = [linkOf({ branch: 'pay-131-b' })];
+    beforeEach(() => {
+      server.refs = (repo) => ({
+        status: 200,
+        body: refsOf(repo, [refBranch('pay-131-a', { ticket: true }), refBranch('pay-131-b', { ticket: true })])
+      });
+    });
+
+    it('applies the session\'s branch to an untouched draft and says so, and the preview carries it', async () => {
+      const view = await mount({ links: null });
+      await waitFor(() => expect(field('Branch').value).toBe('pay-131-a'));
+      expect(hint()).not.toBeInTheDocument();
+      view.withSessions(LATE);
+      expect(field('Branch').value).toBe('pay-131-b');
+      expect(hint()).toBeInTheDocument();
+      await waitFor(() => expect(promptReads().at(-1)?.searchParams.get('branch')).toBe('pay-131-b'));
+    });
+
+    it('keeps an edited draft and draws no note', async () => {
+      const view = await mount({ links: null });
+      await waitFor(() => expect(field('Branch').value).toBe('pay-131-a'));
+      await userEvent.selectOptions(field('Branch'), 'develop');
+      view.withSessions(LATE);
+      expect(field('Branch').value).toBe('develop');
+      expect(hint()).not.toBeInTheDocument();
+      await settle();
+    });
+
+    // The edited text is sent verbatim and names the branch it was composed for, so a moved branch would dispatch fields for one and a prompt for another.
+    it('does not move the branch under an edited prompt, and applies once Reset drops the edit', async () => {
+      const view = await mount({ links: null });
+      await waitFor(() => expect(startButton()).toBeEnabled());
+      fireEvent.change(promptBox(), { target: { value: 'work on pay-131-a' } });
+      view.withSessions(LATE);
+      expect(field('Branch').value).toBe('pay-131-a');
+      expect(hint()).not.toBeInTheDocument();
+      await settle();
+      expect(promptReads().at(-1)?.searchParams.get('branch')).toBe('pay-131-a');
+
+      await userEvent.click(within(dialog()).getByRole('button', { name: 'Reset' }));
+      expect(field('Branch').value).toBe('pay-131-b');
+      expect(hint()).toBeInTheDocument();
+      await waitFor(() => expect(promptReads().at(-1)?.searchParams.get('branch')).toBe('pay-131-b'));
+    });
+
+    it('sends the branch the edited prompt was written for', async () => {
+      const view = await mount({ links: null });
+      await waitFor(() => expect(startButton()).toBeEnabled());
+      fireEvent.change(promptBox(), { target: { value: 'work on pay-131-a' } });
+      view.withSessions(LATE);
+      await userEvent.click(startButton());
+      await waitFor(() => expect(calls.some((c) => c.url === '/api/agents/dispatch-jira')).toBe(true));
+      expect(dispatchBody()).toMatchObject({ branch: 'pay-131-a', prompt: 'work on pay-131-a' });
+      await settle();
+    });
+
+    it('does not move the branch while a Start is out', async () => {
+      let land: () => void = () => undefined;
+      server.dispatchGate = new Promise((resolve) => (land = resolve));
+      const view = await mount({ links: null });
+      await waitFor(() => expect(startButton()).toBeEnabled());
+      await userEvent.click(startButton());
+      view.withSessions(LATE);
+      expect(field('Branch').value).toBe('pay-131-a');
+      expect(hint()).not.toBeInTheDocument();
+      expect(dispatchBody()).toMatchObject({ branch: 'pay-131-a' });
+      await act(async () => land());
+      expect(await within(dialog()).findByText(/^started/)).toBeInTheDocument();
+    });
+  });
+
+  // The repository half of the note says what WAS taken, not what the session would give: a repository already on the sheet when the answer lands stays.
+  describe('the sessions answer landing after the repository was chosen (#1025)', () => {
+    const LATE_WEB = [linkOf({ repo: '/Users/ada/pay-web', surface: null })];
+
+    it('draws no note when the reader picked another repository first', async () => {
+      const view = await mount({ status: TWO, links: null });
+      await userEvent.click(repoPick('pay'));
+      await waitFor(() => expect(startButton()).toBeEnabled());
+      view.withSessions(LATE_WEB);
+      expect(pressedIn('Repository')).toBe('pay');
+      expect(hint()).not.toBeInTheDocument();
+      await settle();
+    });
+
+    it('draws no note when the single mapped path was kept and the session\'s repository was mapped after it', async () => {
+      const view = await mount({ links: null });
+      await waitFor(() => expect(startButton()).toBeEnabled());
+      view.withStatus(TWO);
+      view.withSessions(LATE_WEB);
+      expect(pressedIn('Repository')).toBe('pay');
+      expect(hint()).not.toBeInTheDocument();
+      await settle();
+    });
+
+    it('takes the repository and says so when none was chosen yet', async () => {
+      const view = await mount({ status: TWO, links: null });
+      expect(pressedIn('Repository')).toBeNull();
+      view.withSessions(LATE_WEB);
+      expect(pressedIn('Repository')).toBe('pay-web');
+      expect(hint()).toBeInTheDocument();
+      await waitFor(() => expect(startButton()).toBeEnabled());
+    });
+  });
+
   it('a review sheet takes nothing from the session', async () => {
     server.agents = agents({ desktopAvailable: true, launchSurfaceDefault: 'dashboard' });
     await mount({
@@ -1398,6 +1541,181 @@ describe('JiraLaunchSheet — prefill from the last session', () => {
     await waitFor(() => expect(pressedIn('Open in')).toBe('Desktop'));
     expect(pressedIn('Repository')).toBeNull();
     expect(hint()).not.toBeInTheDocument();
+  });
+});
+
+describe('JiraLaunchSheet — the settings store goes down while the sheet is open (#1025)', () => {
+  /** What the server answers with its store down: every stored field empty, and the reason beside them. */
+  const DOWN: Partial<JiraStatusPayload> = { repos: {}, repoDefaults: {}, projects: [], skills: [], configUnreadable: 'database unavailable' };
+  const LINE = 'Jira settings cannot be read — database unavailable';
+  const nameField = (): HTMLInputElement => within(dialog()).getByLabelText('Name') as HTMLInputElement;
+
+  it('keeps the typed branch name and the repository, holds Start meanwhile, and starts with the name once the store is back', async () => {
+    const view = await mount();
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    await userEvent.clear(nameField());
+    await userEvent.type(nameField(), 'pay-131-mine');
+
+    view.withStatus(DOWN);
+    expect(within(dialog()).getByText(LINE)).toBeInTheDocument();
+    expect(within(dialog()).getByText('~/pay')).toBeInTheDocument();
+    expect(nameField().value).toBe('pay-131-mine');
+    expect(startButton()).toBeDisabled();
+    expect(startButton()).toHaveAttribute('title', LINE);
+    await userEvent.type(nameField(), '-2');
+
+    view.withStatus({});
+    expect(within(dialog()).queryByText(LINE)).not.toBeInTheDocument();
+    expect(nameField().value).toBe('pay-131-mine-2');
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    expect(promptReads().at(-1)?.searchParams.get('branch')).toBe('pay-131-mine-2');
+  });
+
+  it('asks for no preview while the store is down, so no refusal of it is left standing afterwards', async () => {
+    const view = await mount();
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    const asked = promptReads().length;
+    view.withStatus(DOWN);
+    server.prompt = () => ({ status: 503, body: 'database unavailable' });
+    await userEvent.click(tile('Ticket loaded'));
+    expect(within(dialog()).getByText('the prompt waits on the Jira settings')).toBeInTheDocument();
+    expect(promptReads()).toHaveLength(asked);
+    server.prompt = okPrompt;
+    view.withStatus({});
+    await waitFor(() => expect(promptBox().value).toBe('prompt for context in /Users/ada/pay'));
+  });
+
+  it('offers no other repository while the store is down, since its branches could not be read', async () => {
+    const view = await mount({ status: { repos: { PAY: ['/Users/ada/pay', '/Users/ada/pay-web'] } } });
+    await userEvent.click(repoPick('pay-web'));
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    view.withStatus(DOWN);
+    expect(repoPick('pay-web')).toHaveAttribute('aria-pressed', 'true');
+    expect(repoPick('pay')).toBeDisabled();
+  });
+});
+
+// A `ready` answer whose mapping lost the repository is not an outage: nothing is unread, and only the mapping itself says the server would refuse.
+describe('JiraLaunchSheet — the repository is unmapped while the sheet is open (#1025)', () => {
+  const PAY = '/Users/ada/pay';
+  const WEB = '/Users/ada/pay-web';
+  const TWO = { repos: { PAY: [PAY, WEB] } };
+  const LINE = '~/pay-web is not mapped to PAY';
+  const nameField = (): HTMLInputElement => within(dialog()).getByLabelText('Name') as HTMLInputElement;
+  const pickedWeb = async (opts: Parameters<typeof mount>[0] = {}): Promise<Awaited<ReturnType<typeof mount>>> => {
+    const view = await mount({ status: TWO, ...opts });
+    await userEvent.click(repoPick('pay-web'));
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    return view;
+  };
+
+  it('holds Start on a picked repository when the mapping comes back empty, keeps what was typed, and starts once it is mapped again', async () => {
+    const view = await pickedWeb();
+    await userEvent.clear(nameField());
+    await userEvent.type(nameField(), 'pay-131-mine');
+    await waitFor(() => expect(startButton()).toBeEnabled());
+
+    view.withStatus({ repos: {} });
+    expect(startButton()).toBeDisabled();
+    expect(startButton()).toHaveAttribute('title', LINE);
+    expect(within(dialog()).getByText(LINE)).toBeInTheDocument();
+    expect(nameField().value).toBe('pay-131-mine');
+
+    view.withStatus(TWO);
+    expect(within(dialog()).queryByText(LINE)).not.toBeInTheDocument();
+    expect(nameField().value).toBe('pay-131-mine');
+    await waitFor(() => expect(startButton()).toBeEnabled());
+  });
+
+  it('holds Start under an edited prompt too', async () => {
+    const view = await pickedWeb();
+    fireEvent.change(promptBox(), { target: { value: 'my own words' } });
+    view.withStatus({ repos: {} });
+    expect(startButton()).toBeDisabled();
+    expect(startButton()).toHaveAttribute('title', LINE);
+    expect(promptBox().value).toBe('my own words');
+  });
+
+  it('never moves to the one path still mapped by itself: the pick stays drawn, and the other is one click away', async () => {
+    const view = await pickedWeb();
+    view.withStatus({ repos: { PAY: [PAY] } });
+    expect(repoPick('pay-web')).toHaveAttribute('aria-pressed', 'true');
+    expect(startButton()).toBeDisabled();
+    await userEvent.click(repoPick('pay'));
+    expect(within(dialog()).queryByText(LINE)).not.toBeInTheDocument();
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    expect(promptReads().at(-1)?.searchParams.get('repo')).toBe(PAY);
+  });
+
+  // Nobody clicked these two: the sheet chose the repository itself, and it is kept exactly as a pick is.
+  it('keeps the last session\'s repository under an edited prompt instead of falling back to the one path left', async () => {
+    const view = await mount({ status: TWO, links: [linkOf({ repo: WEB, branch: 'gone' })] });
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    expect(repoPick('pay-web')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.change(promptBox(), { target: { value: `--repo ${WEB}` } });
+
+    view.withStatus({ repos: { PAY: [PAY] } });
+    await settle();
+    expect(repoPick('pay-web')).toHaveAttribute('aria-pressed', 'true');
+    expect(within(dialog()).getByText(LINE)).toBeInTheDocument();
+    expect(startButton()).toBeDisabled();
+    expect(startButton()).toHaveAttribute('title', LINE);
+    expect(promptBox().value).toBe(`--repo ${WEB}`);
+
+    view.withStatus(TWO);
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    await userEvent.click(startButton());
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/agents/dispatch-jira')).toBe(true));
+    expect(dispatchBody()).toMatchObject({ repo: WEB, prompt: `--repo ${WEB}` });
+    await settle();
+  });
+
+  it.each([
+    ['empty', {}],
+    ['with another path in its place', { PAY: [WEB] }]
+  ])('keeps the single mapped path, the typed branch name and the edited prompt when the mapping comes back %s', async (_what, repos) => {
+    const line = '~/pay is not mapped to PAY';
+    const view = await mount({ status: { repos: { PAY: [PAY] } } });
+    await userEvent.clear(nameField());
+    await userEvent.type(nameField(), 'pay-131-mine');
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    fireEvent.change(promptBox(), { target: { value: 'my own words' } });
+
+    view.withStatus({ repos });
+    await settle();
+    expect(within(dialog()).getByText(line)).toBeInTheDocument();
+    expect(startButton()).toBeDisabled();
+    expect(startButton()).toHaveAttribute('title', line);
+    expect(nameField().value).toBe('pay-131-mine');
+    expect(promptBox().value).toBe('my own words');
+
+    view.withStatus({ repos: { PAY: [PAY] } });
+    expect(within(dialog()).queryByText(line)).not.toBeInTheDocument();
+    expect(nameField().value).toBe('pay-131-mine');
+    await waitFor(() => expect(startButton()).toBeEnabled());
+  });
+
+  it('asks for no preview meanwhile, so no refusal of it is left standing afterwards', async () => {
+    const view = await pickedWeb();
+    const asked = promptReads().length;
+    view.withStatus({ repos: {} });
+    await userEvent.click(tile('Ticket loaded'));
+    await settle();
+    expect(promptReads()).toHaveLength(asked);
+    expect(within(dialog()).getByText('map the repository to see the prompt')).toBeInTheDocument();
+    view.withStatus(TWO);
+    await waitFor(() => expect(promptBox().value).toBe(`prompt for context in ${WEB}`));
+  });
+
+  // A review's repositories are the merge request's candidates, handed in once when the sheet opened: they go on listing a path the project no longer maps.
+  it('holds a review\'s Start the same way', async () => {
+    const view = await pickedWeb({
+      initialAction: 'review',
+      review: { half: 'fix', mr: { project: 'dev/pay', iid: 7, sourceBranch: 'PAY-131-x' }, repos: [PAY, WEB] }
+    });
+    view.withStatus({ repos: {} });
+    expect(startButton()).toBeDisabled();
+    expect(startButton()).toHaveAttribute('title', LINE);
   });
 });
 
@@ -1794,7 +2112,7 @@ describe('JiraView — the review button opens the launch sheet', () => {
     render(
       <SettingsProvider>
         <JiraContext.Provider value={{ data: board, loading: false, error: false, reload: jest.fn() }}>
-          <JiraSessionsContext.Provider value={{ data: { links: [], reachable: true, rowsAt: null }, reload: jest.fn(() => Promise.resolve()) }}>
+          <JiraSessionsContext.Provider value={{ data: { links: [], reachable: true, rowsAt: null }, error: null, reload: jest.fn(() => Promise.resolve()) }}>
             <GitlabContext.Provider value={{ data: GITLAB, error: null, refresh: () => Promise.resolve(GITLAB) }}>
               <JiraView onOpenJiraPage={jest.fn()} />
             </GitlabContext.Provider>
@@ -1835,7 +2153,7 @@ describe('JiraView — the review button opens the launch sheet', () => {
     render(
       <SettingsProvider>
         <JiraContext.Provider value={{ data: board, loading: false, error: false, reload: jest.fn() }}>
-          <JiraSessionsContext.Provider value={{ data: { links: [], reachable: true, rowsAt: null }, reload: jest.fn(() => Promise.resolve()) }}>
+          <JiraSessionsContext.Provider value={{ data: { links: [], reachable: true, rowsAt: null }, error: null, reload: jest.fn(() => Promise.resolve()) }}>
             <GitlabContext.Provider value={{ data: GITLAB, error: null, refresh: () => Promise.resolve(GITLAB) }}>
               <JiraView onOpenJiraPage={jest.fn()} />
             </GitlabContext.Provider>

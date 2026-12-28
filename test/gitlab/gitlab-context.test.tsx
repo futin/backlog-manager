@@ -1,9 +1,11 @@
 /**
  * @jest-environment jsdom
  */
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 
+import { GitlabSyncGroup } from '../../client/src/components/jira/GitlabSyncGroup';
 import { GitlabProvider, useGitlabContext } from '../../client/src/hooks/GitlabContext';
 import { bandDelivery, deliveryIndex, deliveryLook, deliveryNext, deliveryShown, deliveryTargets, mrRepo, ticketDelivery } from '../../client/src/lib/delivery';
 import { ignoreHolds } from '../../client/src/lib/ignored-steps';
@@ -102,6 +104,92 @@ it('normalises an MR without `review` to null and a project view without `repos`
   const got = seen as unknown as GitlabPayload;
   expect(got.mrs[0].review).toBeNull();
   expect(got.jiraProjects.PAY[0].repos).toEqual([]);
+});
+
+/**
+ * The interval card over the real provider (#1025, `useTrackers.saveInterval`'s #884 rule): a status re-read that fails keeps the payload held, so without the
+ * confirmed value in it the pill showed the interval from before the save, and picking that one again was dropped as "no change" while the server ran the new.
+ */
+describe('the GitLab interval when the re-read after a save fails', () => {
+  type Reply = Response | Promise<Response>;
+  const reply = (status: number, body: unknown): Response => ({ ok: status < 400, status, json: () => Promise.resolve(body) }) as Response;
+  const stored = (interval: GitlabStatus['interval']): Response => reply(200, { ...PAYLOAD, status: { ...STATUS, interval } });
+  let reads: (() => Reply)[];
+  let write: () => Reply;
+  let posted: string[];
+
+  beforeEach(() => {
+    reads = [];
+    posted = [];
+    write = () => reply(200, {});
+    // Each status read takes the next answer in line; with none left the server is down.
+    global.fetch = jest.fn((url: string, init?: RequestInit) => {
+      if (url === '/api/gitlab/sync') {
+        posted.push((JSON.parse(String(init?.body)) as { interval: string }).interval);
+        return Promise.resolve().then(write);
+      }
+      return Promise.resolve().then(reads.shift() ?? (() => reply(503, { error: 'down' })));
+    }) as unknown as typeof fetch;
+  });
+
+  const option = (name: string): HTMLElement => within(screen.getByRole('group', { name: 'Sync interval' })).getByRole('button', { name });
+  async function open(): Promise<void> {
+    reads.unshift(() => stored('1m'));
+    render(
+      <GitlabProvider>
+        <GitlabSyncGroup />
+      </GitlabProvider>
+    );
+    await screen.findByRole('group', { name: 'Sync interval' });
+  }
+  async function pick(name: string): Promise<void> {
+    await userEvent.click(option(name));
+    await waitFor(() => expect(option(name)).toBeEnabled());
+  }
+
+  it('draws the interval the server confirmed, and the old one can be picked again', async () => {
+    await open();
+    await pick('5m');
+    expect(option('5m')).toHaveAttribute('aria-pressed', 'true');
+    await pick('1m');
+    expect(posted).toEqual(['5m', '1m']);
+    expect(option('1m')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('is not undone by a read that was asked before the save and lands after it', async () => {
+    await open();
+    let land: (r: Response) => void = () => undefined;
+    reads.push(() => new Promise<Response>((resolve) => (land = resolve)));
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await userEvent.click(option('5m'));
+    await act(async () => land(stored('1m')));
+    await waitFor(() => expect(option('5m')).toBeEnabled());
+    expect(option('5m')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('a later answer still wins over the confirmed value', async () => {
+    await open();
+    reads.push(() => stored('15s'));
+    await pick('5m');
+    expect(option('15s')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('after a write with no answer, a pick of the drawn value is sent: the write may have landed', async () => {
+    write = () => Promise.reject(new Error('Failed to fetch'));
+    await open();
+    await pick('5m');
+    expect(await screen.findByText('could not save — Failed to fetch')).toBeInTheDocument();
+    expect(option('1m')).toHaveAttribute('aria-pressed', 'true');
+    write = () => reply(200, {});
+    await pick('1m');
+    expect(posted).toEqual(['5m', '1m']);
+    expect(screen.queryByText('could not save — Failed to fetch')).toBeNull();
+    // Nothing is wrong any more, so the drawn value is "no change" again.
+    await userEvent.click(option('1m'));
+    expect(posted).toHaveLength(2);
+  });
 });
 
 /**

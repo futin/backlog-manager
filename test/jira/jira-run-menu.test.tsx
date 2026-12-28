@@ -131,7 +131,7 @@ function mount(issues: JiraIssue[], opts: { status?: Partial<JiraStatusPayload>;
   render(
     <SettingsProvider>
       <JiraContext.Provider value={{ data: status(opts.status), loading: false, error: false, reload: jest.fn() }}>
-        <JiraSessionsContext.Provider value={{ data: opts.sessions ?? null, reload: jest.fn(() => Promise.resolve()) }}>
+        <JiraSessionsContext.Provider value={{ data: opts.sessions ?? null, error: null, reload: jest.fn(() => Promise.resolve()) }}>
           {/* `inModal` stands in for the item modal's shell, the box `useFitSkills` fits the panel inside when there is one. */}
           {opts.inModal ? <div className="ui-modal">{menus}</div> : menus}
         </JiraSessionsContext.Provider>

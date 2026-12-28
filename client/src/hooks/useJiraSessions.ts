@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { fetchJiraSessions } from '../lib/jira-api';
+import { errorMessage } from './useAction';
 import { useMountedRef } from './useMountedRef';
 import { useRefreshing } from './useRefreshing';
 import type { JiraSessionsPayload } from '../../../shared/types';
@@ -29,19 +30,24 @@ export const JIRA_SESSIONS_POLL_MS = 15_000;
  * It enters through `useRefreshing` (mount + window focus + the coalesced timer), never a `setInterval` of its own, so a focus storm or a `reload` that
  * lands mid-flight folds into one follow-up (#277) — `useMachines`' shape, and `armed` is constant `true` for the same reason: the mount is the arming.
  *
- * A failed read keeps the previous answer (or `null` before the first) and says nothing: the payload carries its own `reachable` flag for "the dashboard
- * did not answer", and a failed read of THIS route is a blip the next tick fixes — a banner for it would flicker on every one. State is set only while
- * mounted (`useMountedRef`), because a read can land after the page is gone.
+ * A failed read keeps the previous answer (or `null` before the first) and sets `error` until one succeeds. Over a held answer a reader stays silent about it:
+ * the payload carries its own `reachable` flag for "the dashboard did not answer", and a failed read of THIS route is a blip the next tick fixes — a banner for
+ * it would flicker on every one. With no answer held it is the reason nothing is known, which the Sessions page has to say (#1025): the server answers 503
+ * rather than an empty list so that nobody reads "nothing is linked" and starts a second Run. State is set only while mounted (`useMountedRef`), because a
+ * read can land after the page is gone.
  */
 export interface JiraSessionsState {
   /** `null` until the first answer lands (or when none ever has), which readers draw as "no sessions known", not as an empty ticket. */
   data: JiraSessionsPayload | null;
+  /** Why the last read failed, `null` once one succeeds. Drawn only while `data` is `null` — see the hook's comment. */
+  error: string | null;
   /** Re-ask now — a landed Stop or Unlink calls it so the card goes away without waiting for the timer. */
   reload: () => Promise<void>;
 }
 
 export function useJiraSessions({ open, enabled = true }: { open: boolean; enabled?: boolean }): JiraSessionsState {
   const [data, setData] = useState<JiraSessionsPayload | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const mountedRef = useMountedRef();
 
   // `signal` is the poller's deadline (#758): a read that never answers is aborted and lands in the catch below.
@@ -49,9 +55,12 @@ export function useJiraSessions({ open, enabled = true }: { open: boolean; enabl
     if (!enabled) return;
     try {
       const fresh = await fetchJiraSessions(open, signal);
-      if (mountedRef.current) setData(fresh);
-    } catch {
-      // Keep what is on screen; see the hook's comment.
+      if (!mountedRef.current) return;
+      setData(fresh);
+      setError(null);
+    } catch (e) {
+      // `data` stays what is on screen; see the hook's comment.
+      if (mountedRef.current) setError(errorMessage(e));
     }
   }, [open, enabled, mountedRef]);
 
@@ -65,5 +74,5 @@ export function useJiraSessions({ open, enabled = true }: { open: boolean; enabl
     if (enabled) void reload();
   }, [open, enabled, reload]);
 
-  return { data, reload };
+  return { data, error, reload };
 }

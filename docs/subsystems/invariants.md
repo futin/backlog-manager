@@ -2351,6 +2351,13 @@ raw value still holds the whole status, because `useJira` and the tests that sup
 A failed request over an answer already held stays `ready`: `useJira` keeps the last answer on purpose, and blanking every card on one dropped poll would claim
 more than the failure says. An unreadable card offers no write for the reason the server refuses one: it would be made against data nobody can see.
 
+A surface that holds text a person is typing keeps its body through an outage (#1025). A skill's editor, a repository's defaults and the launch sheet's prompt
+hold their drafts in their own state, so replacing the body with the one sentence for a single poll unmounted them, and the next good poll drew the stored
+text again: a two-second restart of the store took a half-written template. `useLastReadConfig` gives those three the last `ready` settings this mount saw,
+and the live state beside them as `stale`. The sentence is then drawn above the body, every control that writes is disabled and the text fields stay usable.
+With nothing read yet there is nothing to keep, and the surface draws the sentence alone, as above. The rest read `config`, because a list with nothing typed
+in it loses nothing by saying it cannot be read.
+
 ## One run per project, checked twice
 
 `orchestrate.mjs init` is the authoritative lock: it refuses outright — exit code 4, nothing written — whenever the project's existing run file still says

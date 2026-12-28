@@ -14,11 +14,12 @@ import {
   mentionRows,
   mentionsBand,
   mentionsCheckGate,
+  readJiraMentions,
   replyMarkdown,
   replyTo,
   type JiraMentionsFailure
 } from '../../client/src/lib/jira-mentions';
-import { postJiraReply } from '../../client/src/lib/jira-api';
+import { fetchJiraMentions, postJiraMentions, postJiraReply } from '../../client/src/lib/jira-api';
 import { renderMarkdown } from '../../client/src/lib/markdown';
 import { adfToMarkdown, replyDoc } from '../../server/src/jira/adf';
 import { JIRA_MENTIONS_ISSUE_CAP, type JiraMentionDraft, type JiraMentionReplySession, type JiraMention, type JiraMentionIssue, type JiraMentionsConfigured } from '../../shared/types';
@@ -233,6 +234,35 @@ describe('the reply draft shape and derivations', () => {
     expect(isJiraMentionsPayload(data({ issues: [withDS(draft(), session())] }))).toBe(true);
     expect(isJiraMentionsPayload(data({ issues: [{ ...issue('SUP-1', []), draft: 'x' as unknown as JiraMentionDraft }] }))).toBe(false);
     expect(isJiraMentionsPayload(data({ issues: [{ ...issue('SUP-1', []), session: 3 as unknown as JiraMentionReplySession }] }))).toBe(false);
+  });
+
+  describe('an older server’s tickets, with no `draft` and no `session` (#1025)', () => {
+    const { draft: _d, session: _s, ...bare } = issue('SUP-1', [mention('1', HOUR)]);
+    const older = bare as JiraMentionIssue;
+    const live = withDS(draft(), session());
+    const body = data({ issues: [older, live], dismissed: [{ ...older, key: 'SUP-2' }] });
+    const filled = data({ issues: [{ ...older, draft: null, session: null }, live], dismissed: [{ ...older, key: 'SUP-2', draft: null, session: null }] });
+    const realFetch = global.fetch;
+    afterEach(() => {
+      global.fetch = realFetch;
+    });
+
+    it('are filled with null in both lists, a present value is kept, and a body the guard refuses reads as null', () => {
+      expect(readJiraMentions(body)).toStrictEqual(filled);
+      expect(readJiraMentions({ configured: false, detail: null })).toEqual({ configured: false, detail: null });
+      expect(readJiraMentions({ configured: true })).toBeNull();
+      expect(readJiraMentions(data({ issues: [{ ...older, draft: 'x' as unknown as JiraMentionDraft }] }))).toBeNull();
+    });
+
+    it('leave every fetcher filled', async () => {
+      const posted = { id: '9', url: 'https://acme.atlassian.net/browse/SUP-1?focusedCommentId=9' };
+      global.fetch = jest.fn(() =>
+        Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ...body, posted }) } as Response)
+      ) as unknown as typeof fetch;
+      await expect(fetchJiraMentions()).resolves.toMatchObject({ issues: filled.issues, dismissed: filled.dismissed });
+      await expect(postJiraMentions('restore', { key: 'SUP-1' })).resolves.toMatchObject({ issues: filled.issues, dismissed: filled.dismissed });
+      await expect(postJiraReply('SUP-1', 'Hi')).resolves.toMatchObject({ payload: { issues: filled.issues, dismissed: filled.dismissed }, posted });
+    });
   });
 
   it('draftState: idle, drafting (also while starting), ready (no session, or the live session wrote it), replacing (an older session wrote it)', () => {

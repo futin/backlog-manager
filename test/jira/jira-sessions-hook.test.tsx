@@ -106,6 +106,28 @@ describe('useJiraSessions', () => {
     expect(result.current.data).toEqual(payload('first'));
   });
 
+  it('says why a read failed until one succeeds, and a failure after a good read keeps the data (#1025)', async () => {
+    const refused = { ok: false, status: 503, json: () => Promise.resolve({ error: 'the link store is not loaded' }) } as Response;
+    const fn = jest
+      .fn()
+      .mockImplementationOnce(() => Promise.resolve(refused))
+      .mockImplementationOnce(() => Promise.resolve(okResponse(payload('first'))))
+      .mockImplementation(() => Promise.resolve(refused));
+    global.fetch = fn as unknown as typeof fetch;
+    const { result } = renderHook(() => useJiraSessions({ open: true }));
+    expect(result.current.error).toBeNull();
+    await flush();
+    expect(result.current).toMatchObject({ data: null, error: 'the link store is not loaded' });
+    const poll = () =>
+      act(async () => {
+        await jest.advanceTimersByTimeAsync(JIRA_SESSIONS_POLL_MS);
+      });
+    await poll();
+    expect(result.current).toMatchObject({ data: payload('first'), error: null });
+    await poll();
+    expect(result.current).toMatchObject({ data: payload('first'), error: 'the link store is not loaded' });
+  });
+
   it('reload() reads at once, and nothing fires after unmount', async () => {
     const fn = jest.fn(() => Promise.resolve(okResponse(payload('a'))));
     global.fetch = fn as unknown as typeof fetch;

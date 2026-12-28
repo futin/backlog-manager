@@ -527,6 +527,18 @@ describe('useJiraMentions', () => {
     expect(calls()).toBe(3);
   });
 
+  it('reads a ticket with no `session` or `draft` field (an older API) as having neither, so the server’s clock stays the clock (#1025)', async () => {
+    const older = { key: 'SUP-1', summary: 's', type: { name: 'Bug', level: 0, subtask: false }, status: { name: 'Open', category: 'new' }, boards: [], mentions: [] };
+    fetchMock.mockImplementation(() => res(payload({ issues: [older as unknown as JiraMentionIssue], dismissed: [older as unknown as JiraMentionIssue] })));
+    render(tree());
+    await flush();
+    expect(last.data).toMatchObject({ issues: [{ session: null, draft: null }], dismissed: [{ session: null, draft: null }] });
+    await advance(170_000 + TRACKER_FETCH_SLACK_MS - 1);
+    expect(calls()).toBe(1);
+    await advance(1);
+    expect(calls()).toBe(2);
+  });
+
   describe('enabled and the status-newer trigger', () => {
     const settle = (ms: number): number => ms + 170_000 + TRACKER_FETCH_SLACK_MS;
 

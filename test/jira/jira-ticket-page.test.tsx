@@ -780,7 +780,7 @@ describe('JiraTicketFrame — the ticket body, through the page', () => {
     <SettingsProvider>
       <GitlabContext.Provider value={{ data: f.gitlab, error: null, refresh: () => Promise.resolve(f.gitlab) }}>
         <JiraContext.Provider value={{ data: f.status, loading: false, error: false, reload: jest.fn() }}>
-          <JiraSessionsContext.Provider value={{ data: f.sessions, reload: jest.fn(() => Promise.resolve()) }}>
+          <JiraSessionsContext.Provider value={{ data: f.sessions, error: null, reload: jest.fn(() => Promise.resolve()) }}>
             <JiraTicketFrame
               ticketKey={f.issue.key}
               origin="board"

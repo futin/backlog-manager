@@ -1,4 +1,4 @@
-import { useState, type Dispatch, type SetStateAction } from 'react';
+import { useState } from 'react';
 
 import { useFetched, type Fetched } from '../../hooks/useFetched';
 import {
@@ -9,6 +9,7 @@ import {
   displayPath,
   draftRefusal,
   fetchAgeLine,
+  preferredBranchApplies,
   type BranchDraft
 } from '../../lib/jira-branch-choice';
 import { fetchJiraRefs } from '../../lib/jira-api';
@@ -27,7 +28,10 @@ export interface BranchState {
   /** The draft was seeded from THIS repository's settled refs: before that the section shows `loading branches…` and nothing goes out. */
   ready: boolean;
   draft: BranchDraft;
-  setDraft: Dispatch<SetStateAction<BranchDraft>>;
+  /** The person's edit of the draft. From then on a late `preferred` leaves the draft alone, until the next seed. */
+  edit: (patch: Partial<BranchDraft>) => void;
+  /** The draft on screen was seeded from the last session's branch — what the sheet's `Prefilled` note may claim. */
+  preferredApplied: boolean;
   choice: JiraBranchChoice;
   refusal: { text: string; offerContinue: boolean } | null;
   /** A ready Continue on a branch without the issue's key (`continueOffTicket`): accepted, but its tree is listed only under the repository in Setup. */
@@ -57,7 +61,14 @@ export interface BranchState {
  *
  * `preferred` is the ticket's last session's branch (#503), which the sheet passes only while the repository picked is that session's own — a branch of
  * another repository is not a ref of this one. It is read at each re-seed, never applied to a draft the person has already edited, so it is one more input
- * to the defaults and not a second writer of the draft.
+ * to the defaults and not a second writer of the draft. The sessions it comes from are a read of their own and may land after the refs: `preferred` then
+ * goes from `null` to a branch under a seeded draft, which is seeded once more, so a late answer gives the sheet an early one gives (#1025). Only while the
+ * person has not edited the draft, and never while the sheet says `held`, which is while the choice on screen is already spoken for: a Start that is out
+ * carries it, and an edited prompt names its branch in text nothing here can rewrite, so moving the draft would send a prompt for one branch beside fields
+ * for another. The seed waits rather than being dropped: it applies when the hold ends. `preferredApplied` is recorded at the seed and not asked again
+ * later, because "it would apply now" and "it was applied" differ in exactly that case. Refs that were not read seed no `preferred`, early or late, and the
+ * draft opens on the stored defaults. That is a choice, not a limit: Continue takes a typed branch there and the server accepts it, but nothing can say the
+ * session's branch still exists (`preferredBranchApplies`), so naming it is left to the person.
  *
  * `noCheckout` is a trigger-only review's lock (spec §5): the choice is `none`, whatever the draft holds, because the server refuses a trigger with any other
  * mode. It outranks `locked`, so a sheet that opened on the request half (branch locked) and was switched to trigger by a 409 re-derives its choice here.
@@ -70,7 +81,8 @@ export function useBranchState(
   defaults: JiraRepoDefaults | undefined,
   locked: string | null = null,
   preferred: string | null = null,
-  noCheckout = false
+  noCheckout = false,
+  held = false
 ): BranchState {
   const actionKey = jiraActionParam(action);
   const refs = useFetched(repo === '' ? null : (signal) => fetchJiraRefs(repo, key, signal), [repo, key]);
@@ -80,11 +92,19 @@ export function useBranchState(
   const [draft, setDraft] = useState<BranchDraft>(() => branchDraft(action, null, key, summary, defaults));
   const [visit, setVisit] = useState({ repo, n: 0 });
   if (visit.repo !== repo) setVisit({ repo, n: visit.n + 1 });
-  const [seed, setSeed] = useState<{ action: string; visit: number | null }>({ action: actionKey, visit: null });
-  if (seed.action !== actionKey || (settled && seed.visit !== visit.n)) {
+  const [seed, setSeed] = useState<{ action: string; visit: number | null; preferred: boolean }>({ action: actionKey, visit: null, preferred: false });
+  const [touched, setTouched] = useState(false);
+  const applies = preferredBranchApplies(action, known, preferred);
+  const late = applies && !seed.preferred && !touched && !held;
+  if (seed.action !== actionKey || (settled && seed.visit !== visit.n) || late) {
     setDraft(branchDraft(action, known, key, summary, defaults, preferred));
-    setSeed({ action: actionKey, visit: settled ? visit.n : seed.visit });
+    setSeed({ action: actionKey, visit: settled ? visit.n : seed.visit, preferred: applies });
+    setTouched(false);
   }
+  const edit = (patch: Partial<BranchDraft>): void => {
+    setDraft((d) => ({ ...d, ...patch }));
+    setTouched(true);
+  };
 
   const ready = repo !== '' && settled && seed.visit === visit.n;
   // A review's branch is the MR's own, never the person's (CodeRabbit spec §5.4): Continue on `locked`, MR switch off. The draft keeps seeding as it always
@@ -100,7 +120,8 @@ export function useBranchState(
     known,
     ready,
     draft: effective,
-    setDraft,
+    edit,
+    preferredApplied: seed.preferred,
     choice,
     refusal: ready ? draftRefusal(effective, action, key, known) : null,
     offTicket: ready && continueOffTicket(choice, key),
@@ -146,8 +167,7 @@ export function JiraBranchSection({
   repo: string;
   home: string | null;
 }) {
-  const { refs, known, ready, draft, setDraft, refusal, offTicket } = branch;
-  const set = (patch: Partial<BranchDraft>): void => setDraft((d) => ({ ...d, ...patch }));
+  const { refs, known, ready, draft, edit: set, refusal, offTicket } = branch;
 
   // The lock is the hook's `locked`, not the action's name: a review SKILL's action is `{ skill }` and its branch is the MR's all the same.
   if (branch.noCheckout) {
@@ -322,7 +342,8 @@ export function JiraBranchSection({
  *
  * Searching never changes the choice on its own: the current value stays the select's first option, outside any group, while it does not match — a
  * person who typed and then looked away must not find a different branch picked. `Enter` in the field takes the first match, because that is what a
- * person typing a name and pressing Enter means; it is swallowed either way, so it never submits the sheet.
+ * person typing a name and pressing Enter means; with nothing typed there is no match to take, only the whole list, so it picks nothing (#1025). It is
+ * swallowed either way, so it never submits the sheet.
  */
 function BranchPicker({
   label,
@@ -354,7 +375,7 @@ function BranchPicker({
         onKeyDown={(e) => {
           if (e.key !== 'Enter') return;
           e.preventDefault();
-          if (options.length > 0) onChange(options[0].value);
+          if (search.trim() !== '' && options.length > 0) onChange(options[0].value);
         }}
       />
       <Select label={label} value={value} onChange={onChange} options={shown} />

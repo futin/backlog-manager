@@ -4,6 +4,7 @@ import { useJiraContext } from '../../hooks/JiraContext';
 import { useJiraSessionsContext } from '../../hooks/JiraSessionsContext';
 import { useAction } from '../../hooks/useAction';
 import { useFetched } from '../../hooks/useFetched';
+import { useLastReadConfig } from '../../hooks/useLastReadConfig';
 import { useMountedRef } from '../../hooks/useMountedRef';
 import { displayPath, repoWorktrees, treeLiveKey } from '../../lib/jira-branch-choice';
 import { fetchJiraRefs, fetchJiraWorktrees, saveJiraRepos, saveRepoDefaults } from '../../lib/jira-api';
@@ -71,10 +72,13 @@ const SCOPE = "this machine · which local checkouts a Jira project's tickets ar
  * error is not the reload's and the hold lasts until a read succeeds (`useJira`'s floor retry or a focus). A path's defaults `Save` is not held: it posts
  * that one path's two values, never a derived list, so it has nothing stale to send.
  *
- * **While the settings are loading or could not be read** the card is `JiraConfigRow` alone (#916): no rows, no warning per project, no add row.
+ * **Before the settings were ever read** the card is `JiraConfigRow` alone (#916): no rows, no warning per project, no add row. Once they were, a store that
+ * goes down leaves the rows as last read under that sentence (`useLastReadConfig`, #1025), so typed defaults and a typed path stay; every `×`, `Add` and
+ * `Save` is held until it is back, and the fields are not.
  */
 export function JiraReposGroup({ projects }: { projects: JiraProjectList }) {
-  const { data, config, error: unreadable, reload } = useJiraContext();
+  const { data, error: unreadable, reload } = useJiraContext();
+  const { config, stale, data: readData } = useLastReadConfig();
   const { data: sessions } = useJiraSessionsContext();
   const mounted = useMountedRef();
   const [project, setProject] = useState('');
@@ -145,7 +149,7 @@ export function JiraReposGroup({ projects }: { projects: JiraProjectList }) {
 
   function add(): void {
     const typed = path.trim();
-    if (held || project === '' || typed === '') return;
+    if (held || stale !== null || project === '' || typed === '') return;
     write(project, [...listOf(repos, project), typed], () => setPath(''));
   }
 
@@ -161,6 +165,7 @@ export function JiraReposGroup({ projects }: { projects: JiraProjectList }) {
 
   return (
     <SettingsGroup title="Repositories" scope={SCOPE}>
+      {stale !== null && <JiraConfigRow config={stale} />}
       {mapped.flatMap(({ key, paths }) =>
         paths.map((p) => {
           // The defaults and the worktrees belong to the PATH: only its first appearance, in project-key order, draws them (and the toggle that opens them).
@@ -173,8 +178,10 @@ export function JiraReposGroup({ projects }: { projects: JiraProjectList }) {
               projectName={names.get(key)}
               path={p}
               home={home}
-              busy={busy || held}
+              busy={busy || held || stale !== null}
               defaultsBusy={busy}
+              storeDown={stale !== null}
+              readData={readData}
               onRemove={() => {
                 if (!held) write(key, paths.filter((q) => q !== p));
               }}
@@ -204,7 +211,7 @@ export function JiraReposGroup({ projects }: { projects: JiraProjectList }) {
             if (e.key === 'Enter') add();
           }}
         />
-        <Chip size={28} disabled={busy || held || project === '' || path.trim() === ''} onClick={add}>
+        <Chip size={28} disabled={busy || held || stale !== null || project === '' || path.trim() === ''} onClick={add}>
           Add
         </Chip>
       </div>
@@ -253,6 +260,8 @@ function RepoRow({
   home,
   busy,
   defaultsBusy,
+  storeDown,
+  readData,
   onRemove,
   own
 }: {
@@ -260,10 +269,14 @@ function RepoRow({
   projectName: string | undefined;
   path: string;
   home: string | null;
-  /** Disables the `×`: a write is in flight, or a landed path write is waiting for the status (#587). */
+  /** Disables the `×`: a write is in flight, a landed path write is waiting for the status (#587), or the settings store is down. */
   busy: boolean;
   /** Disables the defaults fields and `Save`: a write in flight only — a defaults write posts one path's own values, so the path-list hold does not apply. */
   defaultsBusy: boolean;
+  /** The settings store is down (#1025): holds the defaults' `Save` and leaves their fields editable. */
+  storeDown: boolean;
+  /** The status the drawn settings came with — see `RepoDefaults`' `sent`. */
+  readData: JiraFacts | null;
   onRemove: () => void;
   own: {
     trees: readonly JiraWorktree[];
@@ -290,7 +303,7 @@ function RepoRow({
           ×
         </button>
       </div>
-      {own !== null && <RepoDefaults path={path} home={home} stored={own.stored} busy={defaultsBusy} onSave={own.onSave} />}
+      {own !== null && <RepoDefaults path={path} home={home} stored={own.stored} busy={defaultsBusy} storeDown={storeDown} readData={readData} onSave={own.onSave} />}
       {own !== null && open && count > 0 && (
         <div className="jira-setup-trees">
           <div className="jira-setup-trees-head">Open worktrees beside this checkout</div>
@@ -319,26 +332,29 @@ function RepoDefaults({
   home,
   stored,
   busy,
+  storeDown,
+  readData,
   onSave
 }: {
   path: string;
   home: string | null;
   stored: JiraRepoDefaults | undefined;
   busy: boolean;
+  storeDown: boolean;
+  readData: JiraFacts | null;
   onSave: (path: string, base: string | null, namePattern: string | null, onLanded: () => void) => void;
 }) {
   const mounted = useMountedRef();
   const listId = useId();
   const shown = displayPath(path, home);
-  const { data } = useJiraContext();
-  const latestData = useRef(data);
-  latestData.current = data;
+  const latestData = useRef(readData);
+  latestData.current = readData;
   const [baseDraft, setBaseDraft] = useState<string | null>(null);
   const [patternDraft, setPatternDraft] = useState<string | null>(null);
-  // What the last landed save sent, standing in for `stored` while the context still holds the `data` object that was on screen when it landed (the group's
-  // #587 test: a new object is a new answer).
+  // What the last landed save sent, standing in for `stored` while the settings drawn are still the ones that were on screen when it landed (the group's #587
+  // test: a new object is a new answer). By the last READ status, not the context's: an answer with the store down is a new object that says nothing newer.
   const [sent, setSent] = useState<{ against: JiraFacts | null; base: string | null; namePattern: string | null } | null>(null);
-  const current = sent !== null && sent.against === data ? sent : { base: stored?.base ?? null, namePattern: stored?.namePattern ?? null };
+  const current = sent !== null && sent.against === readData ? sent : { base: stored?.base ?? null, namePattern: stored?.namePattern ?? null };
   const base = baseDraft ?? current.base ?? '';
   const pattern = patternDraft ?? current.namePattern ?? '';
   // Typed back to what is stored is untouched again, so the field goes on following it.
@@ -403,7 +419,7 @@ function RepoDefaults({
           onChange={(e) => setPatternDraft(touch(e.target.value, current.namePattern))}
         />
       </div>
-      <Chip size={28} disabled={busy || !changed} aria-label={`Save defaults for ${shown}`} onClick={save}>
+      <Chip size={28} disabled={busy || storeDown || !changed} aria-label={`Save defaults for ${shown}`} onClick={save}>
         Save
       </Chip>
       {baseProblem !== null && <span className="set-hint jira-setup-warn jira-setup-defaults-hint">base {baseProblem}</span>}

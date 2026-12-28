@@ -156,7 +156,10 @@ const RULES: readonly Rule[] = [
     home: null,
     use: 'isNotRun in shared/agent.ts',
     needles: ["['ungroomed', 'skipped']", "['skipped', 'ungroomed']"]
-  }))
+  })),
+  // #1025: the guard lets an older API's ticket through without `draft` and `session`, and three fetchers passed it on unfilled, so readers comparing with
+  // `!== null` saw a draft on every ticket. `readJiraMentions` checks and fills in one step; a file that calls the guard itself skips the filling.
+  { what: 'the check of a mentions payload', home: 'client/src/lib/jira-mentions.ts', scope: 'client/src', needles: ['isJiraMentionsPayload'] }
 ];
 
 /** Every file in `scope` other than `home` whose comment-stripped source carries a needle. */
