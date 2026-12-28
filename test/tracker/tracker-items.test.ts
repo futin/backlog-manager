@@ -477,8 +477,9 @@ describe('an item a run stopped for a person', () => {
     }) as typeof fetch;
     const app = await build(makeRegistry([{ name: 'tracker-hold', path: tracker }]), counting);
     try {
+      // The pending timer stays: the board read below arms the poller, which starts a sweep of its own when nothing is pending, and that sweep's requests
+      // would be counted here.
       await app.get(TrackerPollerService).tick();
-      app.get(TrackerPollerService).disarm();
       const before = requests;
       const res = await request(app.getHttpServer()).get('/api/items').expect(200);
       const listed = (res.body as ItemsIndex).items.find((i) => i.id === '#31');
