@@ -90,12 +90,14 @@ function headline(sweep) {
 function pointsTable(sweep) {
   const rows = sweep.totals.byPoints;
   if (rows.length === 0) return [];
-  const line = (...cells) => `${cells[0].padEnd(14)}${cells[1].padStart(8)}${cells[2].padStart(14)}${cells[3].padStart(12)}`;
+  const line = (...cells) => `${cells[0].padEnd(14)}${cells[1].padStart(8)}${cells[2].padStart(9)}${cells[3].padStart(14)}${cells[4].padStart(12)}`;
   return [
     '',
     'WHAT EACH SCORE COST (story points, dispatched items)',
-    line('points', 'items', 'median cost', 'fix loops'),
-    ...rows.map((r) => line(r.points === null ? 'not scored' : String(r.points), String(r.items), money(r.medianCostUsd), pct(r.fixLoopShare, 1)))
+    line('points', 'items', 'costed', 'median cost', 'fix loops'),
+    ...rows.map((r) =>
+      line(r.points === null ? 'not scored' : String(r.points), String(r.items), String(r.costed), money(r.medianCostUsd), pct(r.fixLoopShare, 1))
+    )
   ];
 }
 

@@ -5460,6 +5460,8 @@ with `points <id> <n>`.
 **The scale is checked, against scores nobody touched afterwards.** `orchestrate.mjs init` copies each item's score into the run file and nothing re-reads it,
 so a score corrected after the work cannot make the retro agree with itself. `backlog-retro` groups every dispatched item by that recorded score and prints the
 median cost and the share that needed a fix loop. If a 5 does not cost more than a 2, the scores are measuring nothing, and the table is where that shows.
+An item enters its row's median only when its whole cost is recorded, and the row's `costed` says how many items that is: a killed session's cost is unknown,
+and a sum without it once put 8 points below 5 (#1007).
 
 **Not scored is a value of its own.** It is an absent key, or `null` in a run file, drawn `—` and never `0`: a zero would pass every limit and drag every median
 down. A value off the scale reads as not scored for the same reason. Two labels on one issue read as the higher, with an error on the board, because letting in
