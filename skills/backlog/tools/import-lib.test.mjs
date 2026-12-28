@@ -110,6 +110,49 @@ test('splitOutcome does not read inline code or a four-space indent as an openin
   }
 })
 
+// A fence in a list item or a blockquote ends with its container, and a `## ` line at column 0 ends every container, so none of these may hide the Outcome.
+// The rows that went wrong had one cause: a fence line indented one to three spaces, to its item's content, was read as a top-level opening.
+for (const [shape, plan] of [
+  ['a fence on a bullet line', '- ```sh\n  pnpm test\n  ```'],
+  ['a fence on a * line, blank line inside', '* ~~~\n  a\n\n  b\n  ~~~'],
+  ['a fence on a + line', '+ ```\n  a\n  ```'],
+  ['a fence on a 1. line', '1. ```sh\n   pnpm test\n   ```'],
+  ['a fence on a 1) line', '1) ```sh\n   pnpm test\n   ```'],
+  ['a fence on a 10. line, closed at four spaces', '10. ```sh\n    pnpm test\n    ```'],
+  ['a list fence with a shorter fence inside', '- ````md\n  ```\n  ````'],
+  ['tab-indented text in a list fence', '- ```make\n\tcc x.c\n  ```'],
+  ['a tab after the marker', '-\t```sh\n\tpnpm test\n\t```'],
+  ['a fence on its own line in an item', '- run:\n\n  ```sh\n  pnpm test\n  ```'],
+  ['a fence on its own line at four spaces', '10. run:\n\n    ```sh\n    pnpm test\n    ```'],
+  ['a fence in a nested item', '- a\n  - ```sh\n    pnpm test\n    ```\n- b'],
+  ['a fence on its own line in a nested item', '1. a\n   - b\n     ```sh\n     pnpm test\n     ```'],
+  ['a fence in a blockquote', '> ```sh\n> pnpm test\n> ```'],
+  ['a fence in a blockquote in an item', '- > ```sh\n  > pnpm test\n  > ```'],
+  ['a list fence never closed', '- ```sh\n  pnpm test'],
+  ['an own-line list fence never closed', '- run:\n  ```sh\n  pnpm test'],
+  ['a list fence never closed, in an item that starts with indented code', '-     code\n\n  ```sh\n  pnpm test'],
+  ['a blockquote fence never closed', '> ```sh\n> pnpm test'],
+]) {
+  test(`splitOutcome finds the Outcome after ${shape}`, () => {
+    const { rest, outcome } = splitOutcome(`## Plan\n\n${plan}\n\n## Outcome\nreal\n`)
+    assert.equal(outcome, 'real')
+    assert.equal(rest, `## Plan\n\n${plan}\n`)
+  })
+}
+
+test('splitOutcome still skips a top-level fence that follows a list', () => {
+  // The first item's fence is never closed; the paragraph ends the item, so the template's fence is a top-level one, indented or not.
+  for (const fence of ['```', '  ```']) {
+    const notes = `## Notes\n- \`\`\`sh\n  pnpm test\n\ntext\n\n${fence}\n- x\n## Outcome\ntemplate\n${fence}\n`
+    assert.deepEqual(splitOutcome(`## Outcome\nreal\n\n${notes}`), { rest: notes, outcome: 'real' }, fence)
+  }
+})
+
+test('splitOutcome reads a top-level fence that is never closed as running to the end', () => {
+  const body = '## Plan\n```sh\npnpm test\n\n## Outcome\nreal\n'
+  assert.deepEqual(splitOutcome(body), { rest: body, outcome: '' })
+})
+
 // --- renderImportFooter / parseImportFooter ----------------------------------
 // Two lines doing two different jobs: the HTML comment is the idempotency key a resume reads (§8.6) and the readable line is for a human scrolling the issue.
 // Keeping them separate is what lets the parser match only the marker, so a body that merely mentions an old id is never mistaken for an imported one.
@@ -235,6 +278,15 @@ test('fitBody keeps a fence whole or drops it whole when the cap falls inside a 
   // Room for A and all of B, and the fence is still closed.
   const kept = fitBody([a, b, d].join('\n'), 1000, LINK)
   assert.equal(kept.text, `${a}\n${b}\n\n_Truncated. Full text: ${LINK}_`)
+})
+
+test('fitBody still cuts at the headings after a fence in a list item', () => {
+  const b = `## B\n${'b'.repeat(300)}`
+  const c = `## C\n${'c'.repeat(900)}`
+  for (const plan of ['- ```sh\n  pnpm test\n  ```', '10. ```sh\n    pnpm test\n    ```', '- run:\n  ```sh\n  pnpm test']) {
+    const a = `## A\n${plan}\n`
+    assert.equal(fitBody([a, b, c].join('\n'), 700, LINK).text, `${a}\n${b}\n\n_Truncated. Full text: ${LINK}_`, plan)
+  }
 })
 
 test('fitBody cuts a 70,000-character body to under IMPORT_BODY_CAP', () => {

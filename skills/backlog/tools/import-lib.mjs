@@ -29,24 +29,45 @@ const ANY_HEADING = /^## /
 const FENCE_OPEN = /^ {0,3}(`{3,}(?!.*`)|~{3,})/
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})\s*$/
 
+// A list marker and the spaces after it: the match's length is the column the item's content starts at. Five spaces or more after a marker are one space and
+// an indented code block, which is CommonMark's rule too.
+const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?: {1,4}(?! )| )/
+
+/** A line with each tab widened to the next multiple of four, which is how CommonMark measures an indent. */
+const expandTabs = (line) => line.split('\t').reduce((out, part) => out.padEnd(out.length + 4 - (out.length % 4)) + part)
+
 /**
  * The index of every `## ` line that is a heading, in order: the ones outside a code fence.
  *
- * Item text quotes the item format — a plan holding a template, an outcome holding a diff — so a `## ` line inside a fence is content (#1029). The rule is
- * CommonMark's, because the tracker renders the same text by it: a fence is three or more backticks or tildes, indented three spaces at most, and only a bare
- * line of the same character, at least as long, closes it. One that is never closed runs to the end of the text.
+ * Item text quotes the item format — a plan holding a template, an outcome holding a diff — so a `## ` line inside a fence is content (#1029). Only a fence at
+ * the TOP LEVEL can hold one: a fence in a list item or a blockquote ends with its container, and a `## ` line at column 0 ends every container. So a fence in
+ * a container is not followed at all. It only has to be kept from reading as a top-level one, or its closing line opens a fence that hides every later heading:
+ *
+ * - A top-level fence is CommonMark's: three or more backticks or tildes, indented three spaces at most, closed only by a bare line of the same character, at
+ *   least as long. One that is never closed runs to the end of the text, as the tracker renders it.
+ * - A list item runs from its marker line to the first non-blank line indented less than its content, and every line in it is skipped, nested items included.
+ *   Its fence ends there too, so the closing line of a list fence whose text was not indented opens a top-level fence, as the tracker renders it.
+ * - A blockquote needs no rule: its lines start with `>`, so none of them reads as a fence.
+ *
+ * Not covered, because this is no Markdown parser: an unindented line that continues an item's paragraph ends the item here and not in CommonMark, and a marker
+ * alone on its line starts no item. After either, an indented fence reads as top-level, which matters only when it is never closed or holds a `## ` line.
  */
 function headingLines(lines) {
   const found = []
   let fence = null
-  lines.forEach((line, i) => {
+  // The content column of the outermost open list item, 0 outside one.
+  let item = 0
+  lines.forEach((raw, i) => {
+    const line = expandTabs(raw)
     if (fence !== null) {
       const close = FENCE_CLOSE.exec(line)?.[1]
       if (close !== undefined && close[0] === fence[0] && close.length >= fence.length) fence = null
       return
     }
+    if (line.trim() === '' || (item > 0 && line.search(/\S/) >= item)) return
+    item = LIST_ITEM.exec(line)?.[0].length ?? 0
     fence = FENCE_OPEN.exec(line)?.[1] ?? null
-    if (ANY_HEADING.test(line)) found.push(i)
+    if (ANY_HEADING.test(raw)) found.push(i)
   })
   return found
 }
@@ -148,7 +169,7 @@ export function blobLink(repo, sha, relPath) {
  * Cut a body to `cap`, at a `## ` boundary, and say whether it was cut.
  *
  * Whole sections from the top, never a character count: a body stopping mid-sentence reads as corruption, while a body that ends after its last whole section
- * and says so reads as what it is. A `## ` line inside a code fence is no boundary, so a fence is kept whole or dropped
+ * and says so reads as what it is. A `## ` line inside a code fence is no boundary (`headingLines`), so a fence is kept whole or dropped
  * whole. The trailer links the full text at HEAD, so nothing is lost — the repository keeps the file in its own history.
  *
  * The preamble (everything before the first `## `) is segment zero and is kept or dropped like any other. A preamble that alone exceeds `cap` yields the
