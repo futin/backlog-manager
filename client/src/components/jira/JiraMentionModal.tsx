@@ -117,6 +117,7 @@ export function JiraMentionModal({
   onDismiss,
   onRestore,
   repos,
+  reposUnknown,
   sessionLink,
   onDraft,
   onStop,
@@ -141,6 +142,8 @@ export function JiraMentionModal({
   onRestore: () => Promise<JiraMentionsWrite>;
   /** The repos a drafting session may read, best first (`replyRepos`); empty disables Draft a reply. */
   repos: readonly string[];
+  /** Why `repos` is empty when that is not "none mapped" — the settings are loading or could not be read — or `null` when it was read (#916). */
+  reposUnknown: string | null;
   /** The sessions context's link for `issue.session`, matched by `(key, sessionId)` — `null` until the sessions poll has seen it. */
   sessionLink: MentionSessionLink | null;
   onDraft: (repo: string) => Promise<JiraMentionsWrite>;
@@ -154,8 +157,8 @@ export function JiraMentionModal({
   onClose: () => void;
 }) {
   const mounted = useMountedRef();
-  const thread = useFetched(() => fetchJiraThread(issue.key), [issue.key]);
-  const detail = useFetched(() => fetchJiraDetail(issue.key), [issue.key]);
+  const thread = useFetched((signal) => fetchJiraThread(issue.key, signal), [issue.key]);
+  const detail = useFetched((signal) => fetchJiraDetail(issue.key, signal), [issue.key]);
   // `dismissedHere` tells the two dismissed footers apart (the Undo line after this dialog's own Dismiss, Restore for a ticket opened dismissed); it belongs
   // to ONE ticket, so a step to another drops it on the render that carries the new key, the shownKey pattern `JiraDetail` uses.
   const [shownKey, setShownKey] = useState(issue.key);
@@ -299,6 +302,7 @@ export function JiraMentionModal({
         if (repo !== null) write(() => onDraft(repo));
       }}
       canRedraft={repo !== null}
+      reposUnknown={reposUnknown}
       refused={refused}
       onDiscard={() => write(settlesReply(onDiscard))}
       onPost={(text) =>
@@ -364,7 +368,7 @@ export function JiraMentionModal({
             </Chip>
             <Chip
               disabled={busy || repo === null}
-              title={repo === null ? 'Map a repository in Jira › Setup first' : undefined}
+              title={repo === null ? (reposUnknown ?? 'Map a repository in Jira › Setup first') : undefined}
               onClick={repo === null ? undefined : () => write(() => onDraft(repo))}
             >
               Draft a reply
@@ -433,7 +437,7 @@ export function JiraMentionModal({
                     disabled={busy}
                   />
                 ) : (
-                  <span>no repository mapped</span>
+                  <span>{reposUnknown ?? 'no repository mapped'}</span>
                 )}
                 <span>· read only</span>
               </span>
@@ -627,6 +631,7 @@ function DraftReply({
   headActs,
   redraftBlocked,
   canRedraft,
+  reposUnknown,
   refused,
   onRedraft,
   onDiscard,
@@ -641,6 +646,8 @@ function DraftReply({
   headActs: ReactNode;
   redraftBlocked: boolean;
   canRedraft: boolean;
+  /** The modal's own `reposUnknown`: why there is no repository to redraft in, when that is not "none mapped". */
+  reposUnknown: string | null;
   refused: string | null;
   onRedraft: () => void;
   onDiscard: () => void;
@@ -705,7 +712,7 @@ function DraftReply({
           <Chip
             size={28}
             disabled={busy || redraftBlocked || !canRedraft}
-            title={redraftBlocked ? 'Stop the drafting session first' : !canRedraft ? 'Map a repository in Jira › Setup first' : undefined}
+            title={redraftBlocked ? 'Stop the drafting session first' : !canRedraft ? (reposUnknown ?? 'Map a repository in Jira › Setup first') : undefined}
             onClick={onRedraft}
           >
             Redraft

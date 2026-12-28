@@ -2,7 +2,8 @@
 name: backlog-groom
 description: >-
   Groom one open backlog item into something executable: promote an idea or refactor into a planned task, fill in a bug's cause and fix, or reject it as out of
-  scope. Use to groom the backlog, plan idea 3, plan ref 2, reject task 5, or make this executable. Not for doing the work — that is /backlog-execute.
+  scope. Use to groom the backlog, plan idea 3, plan ref 2, reject task 5, score the backlog, or make this executable. Not for doing the work — that is
+  /backlog-execute.
 trigger: /backlog-groom
 ---
 
@@ -54,13 +55,21 @@ once, before `show`:
 
 ## Pick an item
 
-If the trigger already named one ("plan idea 3", "reject task 5"), use that id directly. Otherwise show what's open first — run `/backlog`, or:
+If the trigger already named one ("plan idea 3", "reject task 5"), use that id directly. If it named several, or a whole section ("groom all open bugs"), read
+"Several items in one session" below before the first `start`. Otherwise show what's open first — run `/backlog`, or:
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" board
 ```
 
 — and ask the user which item, and which verdict.
+
+**"score the backlog" is not a groom.** It means *Score only*: read `${CLAUDE_PLUGIN_ROOT}/skills/backlog-groom/references/points.md` in full and do what that
+section says — no `start`, no verdict, and nothing below applies. With `--finish pr` beside it, stop and say that *Score only* commits nothing. Never offer it
+or run it unasked.
+
+To shorten these commands, put only the path in a variable and keep `node` outside it: `B="<path to backlog.mjs>"; node "$B" show <id>`. zsh does not split a
+variable into words, so `B="node <path>"; $B show <id>` fails with `no such file or directory`.
 
 This skill never runs `init`. If a command below exits `3`, there's no `backlog/` store in this repo yet — that's `backlog-capture`'s job, not this one; send
 the user there instead of creating it yourself. If a command exits `2`, you're not inside a git repository at all.
@@ -73,6 +82,25 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" show <id>
 
 This prints the item's absolute path on line 1, then its frontmatter block — **never the body**. Read the file at that printed path yourself to see the actual
 headings and content; there's no tool command that prints the body, and none is needed.
+
+## Several items in one session
+
+For a trigger that names several ids or a whole section. Under `[backlog-tick]` it never applies. Under `--finish pr` a groom is one item, one tree and one PR:
+stop, and say that a `pr` groom takes one item per session.
+
+- **Work the items here, in sequence, and never hand them to subagents.** Each subagent pays the whole start-up context again, and it is no faster.
+- **List the ids and their order first**, from one `board`. Leave out an item that is already groomed or that another session holds, and say which. Put items
+  that cite the same files next to each other, so the second uses what the first one read.
+- **One claim at a time.** `start` an item when its turn comes, and finish it — its verdict written and its marker released, as its own section below says —
+  before the next `start`. A marker taken early locks an item nobody is working on, and on a tracker project it goes stale after 15 minutes.
+- **Every item gets the full procedure of its verdict, and a plan as deep as it would get alone**: the same headings, `file:line` references, exact test cases
+  and `## Verify` lines. If the later items would come out thinner, stop after the one in hand and name the ids that are left.
+- **The trigger confirms Promote and Plan the fix for every item it covers, but never a Reject it did not ask for.** Leave an item that you think should be
+  rejected, or whose shape only the user can settle, unclaimed; go on with the others, and ask about all of those in one round at the end.
+- **After a context compaction, trust the store and not the summary.** Run `board` again to see what is done, and before a promote check that no task from that
+  item exists yet.
+
+End with one line per item: its id, its verdict, and the new task's id for a promote.
 
 ## In a tracker project
 
@@ -108,7 +136,11 @@ prepends the matching `_From #<n>._` line to the new issue.
 the body. That is deliberate: the body is what was asked for, the comment is the decision about it, and a rejection that edited the original would destroy the
 record it exists to make.
 
-**Plan the fix** is `body`, above, and nothing else.
+**Plan the fix** is `body`, above, and then the score.
+
+**The score is a label, set by a command of its own** (`references/points.md`): `points <id> <n>`, after `body` or `new` exits `0` and before `stop`. On a
+promote `<id>` is the number `new` printed. It touches the label and never the body, so it cannot make a later `body` refuse. A failed one is reported and never holds
+the groom up.
 
 **The runner-fix marker is a flag on that one `body` call, and on `new` for a promotion.** Where a files groom adds `runner-fix: true` to the item's own
 frontmatter (see both verdicts below for exactly when that judgement applies — it has not changed), a tracker item carries a `runner-fix` label instead, and
@@ -300,6 +332,15 @@ exactly one such place, step 1's headings.
    placeholder — an under-planned promote doesn't fail here, it fails later, in execute, and the user won't know why. That's what keeps this requirement
    non-negotiable even after the shortest brainstorm.
 
+   **Score the plan once the plan is drafted and before you write it.** Read `${CLAUDE_PLUGIN_ROOT}/skills/backlog-groom/references/points.md` ("Score a plan"),
+   then list the finished items to compare with:
+
+   ```bash
+   node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" points-refs
+   ```
+
+   What comes out is one of `1, 2, 3, 5, 8, 13` and one line saying why. The line goes into the body in step 4, and the number is set right after it.
+
 3. Create the new task:
 
    ```bash
@@ -309,9 +350,10 @@ exactly one such place, step 1's headings.
    This prints the new task's path and frontmatter, already carrying `from: idea-N`. The title doesn't have to match the idea's own — use whatever fits the plan
    from step 2, whether or not writing-plans was the one that produced it.
 
-4. Write that file: keep the printed frontmatter block exactly as printed — the only lines added to it are the mark lines, `runner-fix: true` below and, under
-   `[backlog-tick]`, `plan-review: true` — then add the five task headings — `## Goal`, `## Plan`, `## Test cases`, `## Done when`, `## Verify` — filled in
-   for real. `## Plan` is the one heading `backlog-execute` gates on, but a task that's actually executable needs every one of them answered, not just that one.
+4. Write that file: keep the printed frontmatter block exactly as printed — the only lines you add to it are the mark lines, `runner-fix: true` below and, under
+   `[backlog-tick]`, `plan-review: true`; `points:` is added by the command, never by hand — then add the six task headings — `## Goal`, `## Plan`,
+   `## Test cases`, `## Done when`, `## Verify`, `## Points` — filled in for real. `## Plan` is the one heading `backlog-execute` gates on, but a task that's
+   actually executable needs every one of them answered, not just that one.
 
    **`## Verify` is the checklist execute proves line by line** — the contract below, shared with a bug's (Plan the fix, step 3). It is a separate heading
    rather than a stricter `## Done when` because `## Done when` already has a machine reader: the orchestrator's `verify` stage runs the fenced commands in it,
@@ -324,6 +366,13 @@ exactly one such place, step 1's headings.
      code, or — for anything user-visible when the project's `.mcp.json` configures a browser MCP server — a line starting with the literal
      `In the browser (playwright MCP tools):`, then the page, the action and the expected result.
    - Never a judgement line ("code is clean", "matches the style", "works correctly"): if running something cannot answer it, it is not a Verify line.
+   - **A line about the diff must hold before the commit, on a branch that already carries other items' work.** An orchestrated session never commits, and its
+     branch is cut from the run's branch, so `git diff origin/main...HEAD` lists the earlier items and not this one, and `git diff --exit-code` fails on the
+     item's own edits. Write `git diff --name-only HEAD` plus `git status --short` for untracked files; for "a generator changes nothing", compare checksums
+     before and after it runs.
+   - **Run each command once before you write its line**, and read what it prints: a test command must name the cases it ran. When the file or the case does not
+     exist yet, run the same command on a suite that does. A command that exits `0` and prints nothing proves nothing, however broken the fix is. One you cannot
+     run here (it needs another machine, or it publishes) says so on its own line.
 
    **`## Verify` is not part of groomed-ness.** A bug is still groomed on Cause and Fix, a task on Plan, and an item without `## Verify` executes exactly as it
    did before this section existed — requiring it would flip every item groomed earlier to ungroomed and make the orchestrator skip them. So a groom that
@@ -347,6 +396,14 @@ exactly one such place, step 1's headings.
    spelling, hyphenated. The orchestrator hoists a marked item to the front of its queue, so the rest of the run is not executed by the version this item exists
    to repair. It is a judgement, which is why it is asked here and not derived from paths: most `skills/` edits do not affect a running orchestrator, and a
    dispatch-route fix that does need not name any of those paths.
+
+   **Then set the score**, on the new task's id, never the idea's or the refactor's:
+
+   ```bash
+   node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" points task-N <n>
+   ```
+
+   A failure here is reported and the groom goes on; the task is simply not scored.
 
 5. Only now edit the idea: add a `promoted-to: task-N` line inside its existing frontmatter block, before the closing `---`, leaving every other line untouched.
 6. Release the marker on the idea — not on the task step 3 just created; nobody has started working that yet:
@@ -374,9 +431,8 @@ one.
 
 ### Plan the fix — bug stays a bug
 
-1. Invoke `superpowers:brainstorming` only if the fix actually needs design work — a diagnosed one-line fix doesn't. To find the cause, start from
-   `codegraph explore "<symbols the symptom names>"` (Bash; or `codegraph_explore`) when a `.codegraph/` index exists at or above this tree — one call returns
-   the source and its callers, so `## Cause` can cite `file:line` without a grep-and-read loop.
+1. Invoke `superpowers:brainstorming` only if the fix actually needs design work — a diagnosed one-line fix doesn't. Find the cause in the code, so `## Cause`
+   can cite `file:line`.
 2. Search the whole repository for the same defect, once the cause is known: look for the call or pattern the cause names, not for the symptom's wording.
    Include tests, scripts and the other skills' tools, because several tools keep hand-copied twins of one rule. The most common reason a fixed problem comes
    back is that the reported place was repaired and its copies were left. What the search finds goes into the edit of step 3:
@@ -402,6 +458,13 @@ one.
    - **A site too large for this change** is left with the reason `needs its own item` and named in the final message, so a person can file it with
      `backlog-capture`; never file it from here.
 
+   **Score the fix once the fix is drafted and before you write it**, as Promote step 2 does — "Score a plan" in
+   `${CLAUDE_PLUGIN_ROOT}/skills/backlog-groom/references/points.md`:
+
+   ```bash
+   node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" points-refs
+   ```
+
 3. Edit `## Cause` and `## Fix` **in the bug's own file**, replacing `unknown` with the real answer, and add step 2's results in the same edit. No new file, no
    promotion, no id churn — a bug stays a bug from capture through to done, so the whole story of one defect lives in one place.
 
@@ -414,20 +477,23 @@ one.
    3–8 `- ` lines, each a yes/no check answered by running something, a browser one carrying the same prefix. It is not part of groomed-ness either, so a bug
    without it still executes; write it anyway.
 
+   Write `## Points` right after `## Verify`, in the same edit: one line saying why the fix has the size it has, never the number itself.
+
    **If fixing this bug would change `backlog-orchestrate`'s SKILL.md, its CLI (`skills/backlog-orchestrate/tools/orchestrate.mjs`), the reviewer agent
    (`agents/backlog-reviewer.md`) or the dispatch route (`server/src/agents/`), add `runner-fix: true` to the bug's own frontmatter** — that exact key spelling,
    hyphenated. The orchestrator hoists a marked item to the front of its queue, so the rest of the run is not executed by the version this bug exists to repair.
    It is a judgement, which is why it is asked here and not derived from paths: most `skills/` edits do not affect a running orchestrator, and a dispatch-route
    fix that does need not name any of those paths.
 
-4. Release the marker:
+4. Set the score — a failure is reported and the groom goes on — and then release the marker, each as a command of its own:
 
    ```bash
+   node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" points <id> <n>
    node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" stop <id>
    ```
 
-   Skip this only if you are working over another session's live marker at the user's explicit request — see "Already in progress" above; that marker belongs to
-   another session, not this one. A stale stamp you re-took is your own, so this line runs.
+   Skip the `stop` only if you are working over another session's live marker at the user's explicit request — see "Already in progress" above; that marker
+   belongs to another session, not this one. A stale stamp you re-took is your own, so this line runs.
 
 5. Print the **Groomed on disk only** line (below), naming the bug's own path — the one `show` printed; it hasn't moved.
 

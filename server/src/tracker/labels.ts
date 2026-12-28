@@ -1,5 +1,7 @@
+import { POINTS, type Points } from '../../../shared/types';
+
 /**
- * The eleven labels a connected repo must carry (task-45, spec §5.2), and the
+ * The seventeen labels a connected repo must carry (task-45, spec §5.2), and the
  * one home for that list.
  *
  * Four of them ARE the mapping: `section` is read off the one `type:*` label
@@ -83,7 +85,38 @@ export const IN_REVIEW_LABEL = 'in-review';
  */
 export const PLAN_REVIEW_LABEL = 'plan-review';
 
-/** The eleven, in the order spec §5.2 lists them, then `orchestrator:queued`, `in-review` and `plan-review` appended last, each so a bootstrapped repo's diff is one create. */
+/** What every points label starts with. Read by nothing outside this file: a label is one of ours only when its WHOLE name is (`pointsOnIssue`). */
+const POINTS_PREFIX = 'points:';
+
+/** One spelling of a score's label name, for the write route and the create call. */
+export function pointsLabel(points: Points): string {
+  return `${POINTS_PREFIX}${points}`;
+}
+
+/** The six, ascending — derived from the shared scale, so a value cannot exist without its label. */
+export const POINTS_LABELS: readonly string[] = POINTS.map(pointsLabel);
+
+/**
+ * The scores an issue's labels carry, ascending AS NUMBERS (as text, 13 sorts before 2). Exact names only: `points:4` is somebody's own label, so it is no
+ * score and stays a tag, and no write of ours ever removes it.
+ */
+export function pointsOnIssue(names: string[]): Points[] {
+  return POINTS.filter((p) => names.includes(pointsLabel(p)));
+}
+
+/** What each score means when a project has no finished items to compare with. The groom's own table (`skills/backlog-groom/references/points.md`) says the
+ *  same; here it is what somebody reads who meets the label on GitHub. */
+const POINTS_MEANING: Record<Points, string> = {
+  1: 'one obvious edit',
+  2: 'one place, known fix, one test',
+  3: 'a few files in one area, nothing unknown',
+  5: 'several files or two areas, or one real unknown',
+  8: 'crosses server, client and skills, or changes a shared contract',
+  13: 'too big for one session to do and prove'
+};
+
+/** The seventeen, in the order spec §5.2 lists them, then `orchestrator:queued`, `in-review`, `plan-review` and the six points labels appended last, each so a
+ *  bootstrapped repo's diff is only what it lacks. */
 export const TRACKER_LABELS: readonly TrackerLabel[] = [
   { name: 'type:bug', color: 'd73a4a', description: 'A defect — backlog section: bugs' },
   { name: 'type:idea', color: '0e8a16', description: 'Something new — backlog section: ideas' },
@@ -95,7 +128,9 @@ export const TRACKER_LABELS: readonly TrackerLabel[] = [
   { name: 'in-progress', color: 'ededed', description: 'A session holds this item (set by the claim protocol)' },
   { name: QUEUED_LABEL, color: 'bfdadc', description: "In a live orchestrator run's queue, not yet picked up — a plan, not a claim" },
   { name: IN_REVIEW_LABEL, color: 'fef2c0', description: 'A PR for this item is open — the work lands when it merges' },
-  { name: PLAN_REVIEW_LABEL, color: 'f9d0c4', description: 'A plan written unattended — remove this label to approve it for execution' }
+  { name: PLAN_REVIEW_LABEL, color: 'f9d0c4', description: 'A plan written unattended — remove this label to approve it for execution' },
+  // One colour for the six: they are one scale, and a ramp would read as a warning about the item.
+  ...POINTS.map((p) => ({ name: pointsLabel(p), color: 'd4c5f9', description: `Story points ${p}: ${POINTS_MEANING[p]}` }))
 ];
 
 /**
@@ -117,7 +152,7 @@ export const TRACKER_LABELS: readonly TrackerLabel[] = [
  */
 export const KIND_NAMES: readonly string[] = TRACKER_LABELS.filter((l) => l.name.startsWith('kind:')).map((l) => l.name.slice('kind:'.length));
 
-/** The eleven names alone — what the bootstrap compares the repo's existing
+/** The seventeen names alone — what the bootstrap compares the repo's existing
  *  labels against. Case-insensitive on purpose: GitHub label names are
  *  case-preserving but collide case-insensitively, so a repo that already has
  *  `Type:Bug` has the label, and creating it again is a 422. */

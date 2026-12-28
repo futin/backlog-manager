@@ -119,6 +119,20 @@ export function RunControls({
    */
   const [abortNote, setAbortNote] = useState<string | null>(null);
   /**
+   * #883 — `StopResult.unqueueFailed` from the same click: the items whose `orchestrator:queued` label the stop could not remove. Kept only when the abort was
+   * refused. A started `--abort` session repeats that sweep, so its list would name labels that are about to go; with no session nothing else is coming, and
+   * the labels are the reader's to clear. Component state for `abortNote`'s reason: no poll can re-supply it.
+   *
+   * An empty list draws nothing and proves nothing: `StopResult.unqueueFailed` names the labels the stop asked about, and it does not ask about every one.
+   */
+  const [stillQueued, setStillQueued] = useState<string[]>([]);
+  /**
+   * #883 — which of the four requests is in flight. `useAction` has one `busy` for all of them, which is right for the guard and says nothing about the words:
+   * a pending Stop on a paused run read `Resuming…`. Set as the thunk's FIRST statement in `act`, so a click the guard ignores never renames the request that
+   * is already running. Never cleared, because it is only ever read together with `busy`.
+   */
+  const [doing, setDoing] = useState<RunControlsChange | null>(null);
+  /**
    * bug-53 — the Stop chip was clicked and the confirmation is drawn in its
    * place. Nothing has been sent: the click only asks, and the request goes out
    * from the confirmation's accept alone. Plain state, not a ref — nothing
@@ -127,7 +141,11 @@ export function RunControls({
   const [confirmingStop, setConfirmingStop] = useState(false);
 
   const act = (kind: RunControlsChange, call: () => Promise<unknown>): void => {
-    runAction(call, {
+    const start = (): Promise<unknown> => {
+      setDoing(kind);
+      return call();
+    };
+    runAction(start, {
       onSuccess: () => onChanged(kind),
       onError: (err) => {
         // The crashed strip's own rule, reused verbatim: a resume refused
@@ -167,15 +185,19 @@ export function RunControls({
    * the button with a word.
    *
    * "Already on its way" is BOTH halves, and they are not redundant (bug-19):
-   * `busy` is this component's own synchronous in-flight flag, the only thing
-   * that can catch a second click before the first answer lands, and
-   * `resuming` is the host's mark, the only thing that survives past it — a
-   * resumed session needs ~90s to reach its first heartbeat, and re-enabling
-   * the control on settle alone restores exactly the state a triple-click
-   * came out of.
+   * `busy` with `doing` reading `resume` is this component's own in-flight
+   * resume, the only thing that can catch a second click before the first
+   * answer lands, and `resuming` is the host's mark, the only thing that
+   * survives past it — a resumed session needs ~90s to reach its first
+   * heartbeat, and re-enabling the control on settle alone restores exactly
+   * the state a triple-click came out of.
+   *
+   * `busy` with any OTHER request is not a resume (#883), so the word stays away: the chip is kept, `aria-disabled` with the reason as its title, until that
+   * request settles. The guard in `act` would ignore the click anyway; the attribute is what tells the reader so.
    */
   const resumeControl = (): JSX.Element | null => {
     if (!gate.canResume) return null;
+    const blocked = gate.blockedReason ?? (busy ? 'waiting for the request in flight' : null);
     return (
       /* §8.8's third moving thing: a needs-you control FADES into the slot its
          host already reserves rather than snapping in or shoving the row
@@ -190,7 +212,7 @@ export function RunControls({
          sweeper gives up, which is precisely when a row that jumps costs a
          reader their place. */
       <span className="run-controls run-controls-needs-you">
-        {resuming || busy ? (
+        {resuming || (busy && doing === 'resume') ? (
           <span className="run-controls-note" data-testid="run-controls-resuming">
             Resuming…
           </span>
@@ -198,10 +220,10 @@ export function RunControls({
           <Chip
             size={28}
             data-testid="run-controls-resume"
-            aria-disabled={gate.blockedReason !== null || undefined}
-            title={gate.blockedReason ?? undefined}
+            aria-disabled={blocked !== null || undefined}
+            title={blocked ?? undefined}
             onClick={() => {
-              if (gate.blockedReason !== null) return;
+              if (blocked !== null) return;
               // Through `act`, never a second guard of its own — see the
               // file header's "bug-19's layer 1" paragraph.
               act('resume', () => resumeOrchestrate(run.project));
@@ -247,8 +269,8 @@ export function RunControls({
    * confirmation's own accept goes further, to `danger`.
    *
    * The result is read inside the call rather than in `onChanged`, because
-   * `abortRefused` is the one thing this component learns that no later poll
-   * can tell it.
+   * `abortRefused` — and, beside it, `unqueueFailed` — is what this component
+   * learns that no later poll can tell it.
    */
   const stopControl = (): JSX.Element => {
     if (confirmingStop) {
@@ -265,6 +287,7 @@ export function RunControls({
             act('stop', async () => {
               const result = await stopOrchestrate(run.project);
               setAbortNote(result.abortRefused);
+              setStillQueued(result.abortRefused === null ? [] : (result.unqueueFailed ?? []));
             });
           }}
         >
@@ -301,19 +324,24 @@ export function RunControls({
    * stop is an ACT: the request that recorded it already awaited the `--abort`
    * spawn before this field could read `true`, so the child is signalled and
    * the worktree is going. Deleting the control file then restored nothing and
-   * read as an undo. What is left is the note, and the one fact the click
-   * learned that no poll can re-supply. Starting the work again is a new run,
+   * read as an undo. What is left is the note, and what the click learned
+   * that no poll can re-supply. Starting the work again is a new run,
    * which the board already offers.
    */
   if (run.stopRequested) {
     return (
-      <span className="run-controls">
+      <span className="run-controls run-controls-stopped">
         <span className="run-controls-note" data-testid="run-controls-stop-note">
           Stopping — this run is being ended
         </span>
         {abortNote === null ? null : (
           <span className="run-controls-note" data-testid="run-controls-abort-refused">
             {abortNote}
+          </span>
+        )}
+        {stillQueued.length === 0 ? null : (
+          <span className="run-controls-note" data-testid="run-controls-unqueue-failed">
+            {`${stillQueued.map((id) => `#${id}`).join(', ')} still ${stillQueued.length === 1 ? 'carries' : 'carry'} orchestrator:queued`}
           </span>
         )}
         {errorNode}
@@ -392,12 +420,15 @@ export function RunControls({
     // was filed about — a driver killed by hand leaves one for fifteen
     // minutes, and until now the board offered no way to end it. So the
     // Resume stays gated exactly as it was, and the Stop is drawn either way.
+    //
+    //   The error node follows the paused branch's rule below (#883): `resumeControl`
+    // carries it inside its own span, so this row adds one only when no Resume is drawn.
     const resume = run.watchdog !== undefined && watchdogStoodDown(run.watchdog) ? resumeControl() : null;
     return (
       <span className="run-controls">
         {resume}
         {stopControl()}
-        {errorNode}
+        {resume === null ? errorNode : null}
       </span>
     );
   }

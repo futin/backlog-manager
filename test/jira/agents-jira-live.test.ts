@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import { JiraLiveService } from '../../server/src/jira/live.service';
+import { JIRA_LIVE_TTL_MS, JiraLiveService } from '../../server/src/jira/live.service';
 import type { JiraPollerService, JiraResult } from '../../server/src/jira/poller.service';
 import { fakeLinksStore } from '../helpers/jira-links-fake';
 import type { FakeLinksStore } from '../helpers/jira-links-fake';
@@ -10,7 +10,7 @@ import { RUN_META } from '../helpers/jira';
 import { fakeJiraConfig, type FakeJiraConfig } from '../helpers/jira-config';
 import { dashboardSessionRows, dashboardSessions } from '../../server/src/agents/dashboard-sessions.util';
 import { readAgentsConfig } from '../../server/src/agents/config.util';
-import { mainCheckoutOf } from '../../server/src/agents/worktree-main.util';
+import { mainCheckoutOf, sessionFolders } from '../../server/src/jira/worktree-main.util';
 import type { JiraIssue } from '../../shared/types';
 import {
   JIRA_DETECT_RETRY_MS,
@@ -92,7 +92,7 @@ function seed(key: string, sessionId: string, ageMs: number): void {
   jest.setSystemTime(now);
 }
 
-const list = (...entries: { id: string; status?: string }[]) => {
+const list = (...entries: { id: string; status?: string; stopState?: string }[]) => {
   sessions = { status: 200, body: { sessions: entries } };
 };
 const OLD = JIRA_LIVE_GRACE_MS + 1;
@@ -283,9 +283,10 @@ describe('tick — re-attach (C5)', () => {
     expect(live.end('PAY-1', 's1', 'idle')).toBe(true);
     seed('PAY-1', 's2', 10 * 60_000); // a second live Run, allowed now the first has ended
     const before = live.links().length;
+    at(T0 + 1000); // the rows are read after the end, which is what makes them evidence that the session works again
     list({ id: 's1', status: 'working' }, { id: 's2', status: 'working' });
     await reconciler.tick();
-    expect(entryOf('PAY-1', 's1')).toMatchObject({ endedAt: null, endReason: null, reattachedAt: iso(T0) });
+    expect(entryOf('PAY-1', 's1')).toMatchObject({ endedAt: null, endReason: null, reattachedAt: iso(T0 + 1000) });
     expect(entryOf('PAY-1', 's2')).toMatchObject({ endedAt: null, reattachedAt: null });
     expect(live.links()).toHaveLength(before);
     expect(live.liveLinks()).toHaveLength(2);
@@ -297,6 +298,7 @@ describe('tick — re-attach (C5)', () => {
       live.end(key, id, 'idle');
     }
     seed('PAY-9', 'keep', 10 * 60_000); // something live, so the tick reads the list at all
+    at(T0 + 1000);
     list({ id: 'q', status: 'question' }, { id: 'i', status: 'idle' }, { id: 'keep', status: 'working' });
     await reconciler.tick();
     expect(entryOf('PAY-1', 'q')?.endedAt).toBeNull();
@@ -308,12 +310,88 @@ describe('tick — re-attach (C5)', () => {
     await mapRepo(); // nothing else is live, so only a mapped repo makes the tick read the list at all
     seed('PAY-1', 's1', 10 * 60_000);
     live.end('PAY-1', 's1', 'idle');
+    at(T0 + 1000);
     list({ id: 's1', status: 'working' });
     await reconciler.tick();
-    at(T0 + 1000);
+    at(T0 + 2000);
     list({ id: 's1', status: 'incomplete' });
     await reconciler.tick();
-    expect(entryOf('PAY-1', 's1')).toMatchObject({ endedAt: null, quietSince: iso(T0 + 1000) });
+    expect(entryOf('PAY-1', 's1')).toMatchObject({ endedAt: null, quietSince: iso(T0 + 2000) });
+  });
+
+  /* #863: the list is read across an await, so a Stop can land after the dashboard wrote its answer and before the tick judges it. */
+  describe('after a Stop', () => {
+    /** One tick at T0 whose list still shows `s1` working, with the Stop on it landing `afterMs` into the read. */
+    async function stopDuringTheRead(afterMs: number): Promise<void> {
+      await mapRepo(); // the Stop leaves nothing live, so only a mapped repo keeps the later ticks reading
+      seed('PAY-1', 's1', 10 * 60_000);
+      list({ id: 's1', status: 'working' });
+      const answer = global.fetch as jest.Mock;
+      const plain = answer.getMockImplementation() as (input: string) => Promise<Response>;
+      answer.mockImplementationOnce((input: string) => {
+        at(T0 + afterMs);
+        expect(live.end('PAY-1', 's1', 'stopped')).toBe(true);
+        // The answer lands later still, so the start of the read, the end and the tick's own `now` are three times: a rule that compared the end with the
+        // read's COMPLETION would pass a clock that stood still here and undo every real Stop.
+        at(T0 + afterMs + 500);
+        return plain(input);
+      });
+      await reconciler.tick();
+    }
+    const stoppedAt = (ms: number) => ({ endedAt: iso(ms), endReason: 'stopped', reattachedAt: null });
+
+    it('a Stop during the list read keeps endReason stopped: the working row is older than the end', async () => {
+      await stopDuringTheRead(500);
+      expect(entryOf('PAY-1', 's1')).toMatchObject(stoppedAt(T0 + 500));
+    });
+
+    it('a Stop in the same millisecond as the start of the read is not older than it either', async () => {
+      await stopDuringTheRead(0);
+      expect(entryOf('PAY-1', 's1')).toMatchObject(stoppedAt(T0));
+    });
+
+    it('a new Run on the key is accepted between the Stop and the next tick', async () => {
+      await stopDuringTheRead(500);
+      expect(live.reserve('PAY-1', REPO)).toBe(true);
+    });
+
+    it('a stopping row stays ended on the next tick, though it still reads working', async () => {
+      await stopDuringTheRead(500);
+      at(T0 + 15_000);
+      list({ id: 's1', status: 'working', stopState: 'stopping' });
+      await reconciler.tick();
+      expect(entryOf('PAY-1', 's1')).toMatchObject(stoppedAt(T0 + 500));
+    });
+
+    it('a resumed session comes back: working again on a later tick, without stopState', async () => {
+      await stopDuringTheRead(500);
+      at(T0 + 15_000);
+      list({ id: 's1', status: 'working', stopState: 'stopping' });
+      await reconciler.tick();
+      at(T0 + 30_000);
+      list({ id: 's1', status: 'working' });
+      await reconciler.tick();
+      expect(entryOf('PAY-1', 's1')).toMatchObject({ endedAt: null, endReason: null, reattachedAt: iso(T0 + 30_000) });
+    });
+
+    it('a session the Stop did not reach comes back on the first read made after the end, not before; a stop that is only possible (ready) holds nothing back', async () => {
+      await stopDuringTheRead(500);
+      expect(entryOf('PAY-1', 's1')?.endedAt).not.toBeNull();
+      at(T0 + 15_000);
+      list({ id: 's1', status: 'working', stopState: 'ready' });
+      await reconciler.tick();
+      expect(entryOf('PAY-1', 's1')).toMatchObject({ endedAt: null, reattachedAt: iso(T0 + 15_000) });
+    });
+  });
+
+  /* The backstop is applied lazily, so it fires inside the tick itself. It is a verdict on the link's age and none on the session, so a busy session's link must
+     not stay ended — and its Run gate open — for a whole tick because of it. */
+  it('a working session whose link reaches the 8-hour backstop during the tick is live again in that same tick', async () => {
+    await mapRepo();
+    seed('PAY-1', 's1', JIRA_LIVE_TTL_MS + 1);
+    list({ id: 's1', status: 'working' });
+    await reconciler.tick();
+    expect(entryOf('PAY-1', 's1')).toMatchObject({ endedAt: null, endReason: null, reattachedAt: iso(T0) });
   });
 });
 
@@ -782,6 +860,117 @@ describe('mainCheckoutOf', () => {
     expect(mainCheckoutOf(root)).toBeNull();
     writeFileSync(join(root, '.git'), 'gitdir: /r/.git/modules/sub\n');
     expect(mainCheckoutOf(root)).toBeNull();
+  });
+});
+
+// #936: a session's folder is wherever `claude` was started, and a mapped path is wherever a person typed it; the gate compares the two.
+describe('sessionFolders', () => {
+  const HOME = '/home/ada';
+  let base: string;
+  let main: string;
+  const dir = (...parts: string[]): string => {
+    const path = join(base, ...parts);
+    mkdirSync(path, { recursive: true });
+    return path;
+  };
+  /** A linked worktree at `wt` of the repository whose shared git dir is `gitDir`, laid out as `git worktree add` does. */
+  const link = (wt: string, gitDir: string): string => {
+    const own = join(gitDir, 'worktrees', 'x');
+    mkdirSync(own, { recursive: true });
+    mkdirSync(wt, { recursive: true });
+    writeFileSync(join(wt, '.git'), `gitdir: ${own}\n`);
+    return wt;
+  };
+  /** A checkout at `at` whose git dir is elsewhere: a submodule, or a `--separate-git-dir` clone. */
+  const separate = (at: string, gitDir: string): string => {
+    mkdirSync(gitDir, { recursive: true });
+    writeFileSync(join(gitDir, 'config'), '');
+    mkdirSync(at, { recursive: true });
+    writeFileSync(join(at, '.git'), `gitdir: ${gitDir}\n`);
+    return at;
+  };
+  beforeEach(() => {
+    base = realpathSync(mkdtempSync(join(tmpdir(), 'bm-session-folders-')));
+    main = dir('pay');
+    dir('pay', '.git');
+  });
+  afterEach(() => rmSync(base, { recursive: true, force: true }));
+
+  it('lists a subfolder of a main checkout and every folder up to the checkout, so a mapped subfolder counts too, and nothing above it', () => {
+    expect(sessionFolders(main, HOME)).toEqual([main]);
+    expect(sessionFolders(dir('pay', 'packages', 'api', 'src'), HOME)).toEqual([
+      join(main, 'packages', 'api', 'src'),
+      join(main, 'packages', 'api'),
+      join(main, 'packages'),
+      main
+    ]);
+  });
+
+  it('lists a linked worktree’s own top and its main checkout, inside the repo’s folder or beside it', () => {
+    for (const wt of [join(main, '.worktrees', 'x'), join(base, 'pay-x')]) {
+      link(wt, join(main, '.git'));
+      mkdirSync(join(wt, 'client'));
+      const folders = sessionFolders(join(wt, 'client'), HOME);
+      expect(folders.slice(0, 2)).toEqual([join(wt, 'client'), wt]);
+      expect(folders).toContain(main);
+      expect(folders).not.toContain(base);
+    }
+  });
+
+  it('lists the worktree a second worktree sits inside', () => {
+    const outer = link(join(main, '.worktrees', 'a'), join(main, '.git'));
+    const inner = link(join(outer, '.worktrees', 'b'), join(main, '.git'));
+    expect(sessionFolders(inner, HOME)).toEqual(expect.arrayContaining([inner, outer, main]));
+  });
+
+  it('finds the checkout around a worktree whose git dir is not `<repo>/.git`: a submodule, a separate git dir, a bare repo', () => {
+    const cases: [string, string][] = [
+      [join(main, 'lib'), join(main, '.git', 'modules', 'lib')],
+      // The name git gives a submodule at this path puts its shared dir in a folder called `worktrees` too.
+      [join(main, 'worktrees', 'lib'), join(main, '.git', 'modules', 'worktrees', 'lib')],
+      [join(base, 'clone'), join(base, 'git-dirs', 'clone.git')]
+    ];
+    for (const [at, gitDir] of cases) {
+      separate(at, gitDir);
+      const folders = sessionFolders(link(join(at, '.worktrees', 'PAY-1'), gitDir), HOME);
+      expect(folders).toContain(at);
+      expect(folders).not.toContain(main);
+    }
+    const bare = dir('bare.git');
+    writeFileSync(join(bare, 'config'), '');
+    expect(sessionFolders(link(join(bare, 'wt'), bare), HOME)).toEqual([join(bare, 'wt'), bare]);
+  });
+
+  it('keeps the spelling the path came in when the repo is reached through a symlink, beside the real one', () => {
+    const alias = join(base, 'alias');
+    symlinkSync(main, alias);
+    link(join(main, '.worktrees', 'x'), join(main, '.git'));
+    expect(sessionFolders(join(alias, '.worktrees', 'x'), HOME)).toEqual(expect.arrayContaining([alias, main]));
+  });
+
+  it('stops at a nested repo’s or a submodule’s own `.git`, never at the repo around it', () => {
+    const nested = dir('pay', 'vendor', 'lib');
+    dir('pay', 'vendor', 'lib', '.git');
+    const sub = separate(join(main, 'vendor', 'sub'), join(main, '.git', 'modules', 'sub'));
+    for (const repo of [nested, sub]) {
+      expect(sessionFolders(repo, HOME)).toEqual([repo]);
+      expect(sessionFolders(dir('pay', 'vendor', repo === sub ? 'sub' : 'lib', 'src'), HOME)).toEqual([join(repo, 'src'), repo]);
+    }
+  });
+
+  it('reads through a `.git` that points nowhere or says nothing: it is no evidence of another repo', () => {
+    const wt = dir('pay', '.worktrees', 'x');
+    for (const text of ['gitdir: /nowhere/pay/.git/worktrees/x\n', 'gitdir: C:/pay/.git/worktrees/x\n', 'not a pointer']) {
+      writeFileSync(join(wt, '.git'), text);
+      expect(sessionFolders(wt, HOME)).toEqual([wt, join(main, '.worktrees'), main]);
+    }
+  });
+
+  it('lists every folder above where none holds a `.git`, and normalises an absolute path; a path with no stored spelling is no folder', () => {
+    const above = ['/work/pay/client', '/work/pay', '/work', '/'];
+    for (const path of ['/work/pay/client', '/work/pay/client/', '/work//pay/./client']) expect(sessionFolders(path, HOME)).toEqual(above);
+    expect(sessionFolders('~/pay', '/work')).toEqual(['/work/pay', '/work', '/']);
+    for (const path of ['pay', '~bob/pay', '', null, undefined]) expect(sessionFolders(path, HOME)).toEqual([]);
   });
 });
 

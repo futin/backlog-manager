@@ -3,18 +3,19 @@ import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import type { OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
 
-import { claimsByIssue, writerLogins, type WriterLookup } from './claim';
-import { GithubClient, LIST_PAGE_SIZE, isRepo, type GithubComment, type GithubIssue, type GithubResponse } from './github.client';
+import { ATTENTION_PREFIX } from './attention';
+import { claimsByIssue } from './claim';
+import { GithubClient, LIST_PAGE_SIZE, isRepo, type GithubComment, type GithubIssue, type GithubRef, type GithubResponse } from './github.client';
 import { IN_REVIEW_LABEL, TRACKER_LABELS, TRACKER_LABEL_NAMES } from './labels';
 import { intervalFor } from './sync-config.util';
 import { TrackerSyncRepository } from './tracker-sync.repository';
 import { DatabaseUnavailableError } from '../database/database-unavailable.error';
 import { githubToken } from './token.util';
+import { writerLogins, type WriterLookup } from './trust.util';
 import { TRACKER_SOURCE_KINDS, resolveSource } from '../items/sources/resolve.util';
 import { RegistryService } from '../registry/registry.service';
 import type { SourceSummary } from '../items/sources/source';
 import { CLAIM_MARKER, GITHUB_SWEEP_WAIT_MS, TICK_OUTCOME_MARKER, SYNC_INTERVALS, TRACKER_POLL_MS, type SyncInterval } from '../../../shared/types';
-import { ATTENTION_PREFIX } from '../orchestrator/remote-runs.util';
 import { boundedWait } from '../outbound.util';
 import { PollChain } from '../poll-chain.util';
 
@@ -167,6 +168,9 @@ export const LABELS_RETRY_MS = WRITER_RETRY_MS;
 /** How long a failed read of one merged PR's base holds off the next ask about THAT PR (#867), a `404` included. The other PRs are still asked (#421). */
 export const PULL_BASE_RETRY_MS = WRITER_RETRY_MS;
 
+/** How long a failed read of the `execute/<n>` branches (#995) holds off the next one for that repo: the same rule (#867), for the read that came after it. */
+export const EXECUTE_REFS_RETRY_MS = WRITER_RETRY_MS;
+
 /**
  * Whether a request refused at `refusedAt` is still held off: the one home of the rule that a request the poller makes beside its two list reads is not
  * repeated every 15 seconds while it is being refused (#595, #867). `null` or `undefined` — never refused — is not held off. The viewer read keeps its own
@@ -232,13 +236,15 @@ export function sinceFor(mark: string | null, held: HeldMark | null = null): str
 }
 
 /**
- * Whether a comment's body is worth holding in the cache (#712): a claim (`CLAIM_MARKER`, the test `claimsFor` and `parseClaim` apply), an attention
- * entry (`ATTENTION_PREFIX`, the start of the line `parseAttention` matches) or a published tick outcome (`TICK_OUTCOME_MARKER`, the test
- * `parseTickOutcome` applies — #835). Those are the only three readers of a cached comment's body — the claim protocol, the Runs page's remote runs and
- * every machine's `tick.mjs decide`, which reads the outcome off the item row — and every other comment on a busy tracker repo is a conversation nobody here
- * reads, kept whole for the life of the process. Blanking a tick outcome's body would silently put an item another machine already failed back on this
- * machine's queue, which is the very defect the record exists to prevent. Deliberately looser than either parser (anywhere in the body, any kind, any author): a body kept that need not be costs a few KB, while a body
- * dropped that a parser wanted would silently unclaim an item or hide a parked run.
+ * Whether a comment's body is worth holding in the cache (#712): a claim (`CLAIM_MARKER`, read by `parseClaim`), an attention entry (`ATTENTION_PREFIX`, the
+ * start of the line `parseAttention` matches) or a published tick outcome (`TICK_OUTCOME_MARKER`, read by `parseTickOutcome` — #835). Those are the only three
+ * readers of a cached comment's body — the claim protocol, the Runs page's remote runs and every machine's `tick.mjs decide`, which reads the outcome off the
+ * item row — and every other comment on a busy tracker repo is a conversation nobody here reads, kept whole for the life of the process. Blanking a tick
+ * outcome's body would silently put an item another machine already failed back on this machine's queue, which is the very defect the record exists to prevent.
+ *
+ * A plain `includes` ON PURPOSE, and the one marker test outside `marker.util.ts` (#914): this decides what the cache KEEPS, never what a comment MEANS. The
+ * parsers want the marker on line 1 and a trusted author; this wants neither, because it may keep too many bodies and must never keep too few — a body kept
+ * that need not be costs a few KB, while a body dropped that a parser wanted would silently unclaim an item or hide a parked run.
  */
 export function keepsBody(body: string | null | undefined): boolean {
   const text = body ?? '';
@@ -316,6 +322,13 @@ export function pullRefs(body: string | null | undefined): number[] {
     if (Number.isSafeInteger(n) && n > 0 && !out.includes(n)) out.push(n);
   }
   return out;
+}
+
+/** The issue number a ref names when it is exactly `refs/heads/execute/<number>` (#995), else `null`: a files id's branch (`execute/task-3`) and a deeper name
+ *  (`execute/12/x`) match GitHub's prefix and are nobody's here. Guarded, as `ensureLabels` guards its rows: a throw here ends the whole sweep. */
+function executeRefNumber(row: GithubRef | null | undefined): number | null {
+  const match = typeof row?.ref === 'string' ? /^refs\/heads\/execute\/([1-9]\d*)$/.exec(row.ref) : null;
+  return match === null ? null : Number(match[1]);
 }
 
 /** Whether an issue carries a label, either shape GitHub sends — `mapIssue`'s `labelNames` reading, kept local because that file imports this one. */
@@ -461,9 +474,10 @@ interface RepoState {
    *
    *  Filled by the repository-wide `since` read, which can ADD and EDIT but
    *  never delete: a deleted comment is simply not mentioned by any later
-   *  response. Deletions reach this map two ways — `forgetComment`, for the
-   *  loser THIS process deleted, and the per-issue reconcile in `syncRepo`,
-   *  for every other machine's (bug-55). */
+   *  response. Deletions reach this map two ways — `forgetComment`, for a
+   *  claim THIS process posted and deleted itself (a race loser's, or one whose
+   *  second list and release both failed, #866), and the per-issue reconcile in
+   *  `syncRepo`, for every other machine's (bug-55). */
   comments: Map<number, GithubComment>;
   /**
    * When a write of this server last touched each issue and each comment — a `TrackerPollerService.moment` number, a deleted comment's removal included. What
@@ -499,6 +513,12 @@ interface RepoState {
    *  list's last page; `null` before the first. */
   issuesHeld: HeldMark | null;
   commentsHeld: HeldMark | null;
+  /**
+   * This process has read the repo's comments to the end at least once. `polledAt` cannot say it: the issues read stamps that before the comments request goes
+   * out, so after a restart whose comments read fails, a repo looks polled while no claim, and so no hold, has been seen. Never set back: a later failure
+   * leaves the cache as old as `polledAt` says, which is a stale answer and not a missing one.
+   */
+  commentsRead: boolean;
   issuesEtag: string | null;
   commentsEtag: string | null;
   /**
@@ -553,6 +573,15 @@ interface RepoState {
   pullBases: Map<number, boolean>;
   /** Per merged PR number, when the read of its base last FAILED, so `learnReviewBases` holds that PR off for `PULL_BASE_RETRY_MS` (#867); cleared by an answer. */
   pullBaseFailedAt: Map<number, number>;
+  /**
+   * The issue numbers whose `execute/<n>` branch was on origin at the last read (#995), and that read's ETag — `null` when the answer took more than one page.
+   * The whole field is `null` for "not read", which `executeOnOrigin` passes on. Replaced whole or dropped, never merged: a branch deleted on origin has to
+   * leave the set. `asked` is the issues that read was made for, the only ones an absence from `numbers` says anything about. Every successful read stores a
+   * new object, a `304` included, which is how `sweep` tells a sync that read origin from one that stopped before it.
+   */
+  executeRefs: { etag: string | null; numbers: ReadonlySet<number>; asked: ReadonlySet<number> } | null;
+  /** When the read of those branches last FAILED, so `learnExecuteRefs` holds off for `EXECUTE_REFS_RETRY_MS`; `null` once one is answered. */
+  executeRefsFailedAt: number | null;
   /**
    * Per login, the last permission verdict read for it and when (#595) — what `writer` answers and what the trust rule reads for a `MEMBER` or
    * `COLLABORATOR`. Filled by `resolveWriters` only, re-asked after `WRITER_TTL_MS`. Lost on restart like the rest of this state: the first sync resolves
@@ -659,8 +688,10 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * Every repo's stored interval, for the call sites that DEGRADE: any failure of the read — Mongo down, the import not ready, or a bug — answers the empty map,
    * so `intervalFor` reads every repo as `15s` and the sweep keeps its schedule (a throw here would end the chain). A database outage is the expected case and
    * silent; anything else is logged once. The gate (`syncOffBlocks`) reads the repository itself and lets the outage through as a 503.
+   *
+   * Public for `TrackerController`, which reads the map once per request and asks `summaryFrom` per row: each call here is a read of the whole collection.
    */
-  private async intervals(): Promise<Map<string, SyncInterval>> {
+  async intervals(): Promise<Map<string, SyncInterval>> {
     try {
       const map = await this.syncStore.readAll();
       this.intervalsFailureLogged = false;
@@ -695,26 +726,30 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * Start the chain, or confirm it is already running. Idempotent in both
    * directions, like the watchdog's: every caller is a "something might be
    * connected now" signal rather than a command — the bootstrap hook, and the
-   * GitHub adapter on every `list`, which is reached exactly when a project
+   * GitHub adapter's `begin`, which a board read reaches exactly when a project
    * resolved to `github` and so is the cheapest honest trigger there is. A
    * repo connected after this process booted is polled from the first board
    * read that touches it, with no restart.
+   *
+   * Answers the interval map it read — empty when it read none, on a stopped chain — so the request that armed the poller can fill every row from that one
+   * read instead of asking for the collection again per project (#934).
    */
-  async arm(): Promise<void> {
-    if (this.chain.stopped) return;
+  async arm(): Promise<ReadonlyMap<string, SyncInterval>> {
+    if (this.chain.stopped) return new Map();
     const intervals = await this.intervals();
     // Everything after the read is synchronous, so two concurrent arms cannot both pass the timer check below and start two chains.
-    if (this.chain.stopped) return;
+    if (this.chain.stopped) return intervals;
     if (!this.shouldPoll(intervals)) {
       this.chain.disarm();
-      return;
+      return intervals;
     }
     // A pending timer OR a tick mid-flight both mean the chain is alive: a
     // tick clears its own timer on entry, so checking the timer alone would
     // let a concurrent `arm()` start a second chain in that window.
     this.chain.noteArm();
-    if (this.chain.armed || this.chain.running !== null) return;
+    if (this.chain.armed || this.chain.running !== null) return intervals;
     void this.tick();
+    return intervals;
   }
 
   disarm(): void {
@@ -886,7 +921,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * merge into a feature branch, and a base not learned yet.
    *
    * Read by `mapIssue` through `GithubSource`, which is the whole point: the label is lifted by DERIVATION, never by a write — the server writes tracker items
-   * only through the eleven guarded routes, and a merge seen by the poller is not one of them. Every gate that reads `inReview` inherits the answer.
+   * only through the thirteen guarded routes, and a merge seen by the poller is not one of them. Every gate that reads `inReview` inherits the answer.
    */
   reviewLifted(repo: string, number: number): boolean {
     const state = this.repos.get(repo);
@@ -912,6 +947,53 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     const state = this.repos.get(repo);
     if (state === undefined || state.polledAt === null) return true;
     return decidingPull(state.pulls, number) === 'open';
+  }
+
+  /**
+   * The number of the pull request open for this issue, off the same index as `reviewPullOpen`; the newest when several are. `null` for none, and also before
+   * the first finished sync, where that method answers `true`: this one names a pull request, and there is none to name.
+   */
+  openPull(repo: string, number: number): number | null {
+    const state = this.repos.get(repo);
+    if (state === undefined || state.polledAt === null) return null;
+    let newest: number | null = null;
+    for (const [pr, pull] of state.pulls) if (pull.open && pull.refs.includes(number) && pr > (newest ?? 0)) newest = pr;
+    return newest;
+  }
+
+  /**
+   * Whether this pull request itself is open, whatever its body references: a run's own pull request names no item, so `openPull` never answers it. `false` for a
+   * number the index does not hold, and before the first finished sync.
+   */
+  pullOpen(repo: string, pr: number): boolean {
+    const state = this.repos.get(repo);
+    return state !== undefined && state.polledAt !== null && state.pulls.get(pr)?.open === true;
+  }
+
+  /** When this process last finished a sync of the repo, in epoch ms, or `null`: how old `openPull` and `issue` are, for a reader that has a newer word. */
+  syncedAt(repo: string): number | null {
+    const at = this.repos.get(repo)?.polledAt ?? null;
+    return at === null ? null : Date.parse(at);
+  }
+
+  /**
+   * Whether this process has read the repo's comments to the end at least once (`RepoState.commentsRead`). `false` for a repo it has not synced. Until it is
+   * `true`, an item with no claim and no hold on it is one nobody has looked at, which the mapper's callers have to say.
+   */
+  commentsRead(repo: string): boolean {
+    return this.repos.get(repo)?.commentsRead === true;
+  }
+
+  /**
+   * Whether the branch `execute/<number>` is on origin (#995), as of the last sync — or `null` when that was not read: a repo never synced, a read that
+   * failed, a repo with nothing flagged, which asks nothing (`learnExecuteRefs`), or an issue flagged since the read, whose push may be newer than it.
+   * `null` is never `false`: the sentence `inReviewBlock` builds then leaves the branch out rather than saying it is missing.
+   */
+  executeOnOrigin(repo: string, number: number): boolean | null {
+    const refs = this.repos.get(repo)?.executeRefs ?? null;
+    if (refs === null) return null;
+    if (refs.numbers.has(number)) return true;
+    return refs.asked.has(number) ? false : null;
   }
 
   /** One cached issue, or `undefined` — the body route's whole lookup. */
@@ -1057,12 +1139,12 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
 
   /**
    * Drop one comment from the cache — the deletion half, for the ONE thing the
-   * protocol deletes: a claim that lost the race, seconds after posting it.
+   * protocol deletes: a claim its own `claim` call retires, seconds after posting it.
    *
    * The poller's repository-wide comment read is conditional and incremental
    * (`since` plus an ETag), so a comment that no longer exists is never
    * mentioned again by any later response. The per-issue reconcile in
-   * `syncRepo` catches that within a tick for ANY deletion — including a loser
+   * `syncRepo` catches that within a tick for ANY deletion — including a claim
    * deleted by another machine's server, which never reaches this method
    * (bug-55) — so this is no longer the only thing standing between a deleted
    * claim and a permanent ghost. It stays as the zero-latency path for the
@@ -1086,7 +1168,13 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    */
   async summary(repo: string): Promise<SourceSummary> {
     // Degrades: with the store down the card shows the default, never an error — the items list and the Sources card are reads, and the writes gate on their own.
-    const interval = intervalFor(await this.intervals(), repo);
+    return this.summaryFrom(repo, await this.intervals());
+  }
+
+  /** `summary` over an interval map the caller already holds — one read, many rows (#934). The map is one request's own and is never kept past it, so a saved
+   *  interval shows on the next read. */
+  summaryFrom(repo: string, intervals: ReadonlyMap<string, SyncInterval>): SourceSummary {
+    const interval = intervalFor(intervals, repo);
     const state = this.repos.get(repo);
     if (githubToken() === null) {
       return { repo, polledAt: state?.polledAt ?? null, access: 'no-token', detail: null, interval };
@@ -1240,10 +1328,15 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         const state = this.stateOf(repo);
         // The asleep early return in `syncRepo` makes no request, so it must not count as an attempt — see `lastSyncAt`.
         const asleep = this.asleep(state);
+        const refsBefore = state.executeRefs;
         try {
           await this.syncRepo(repo, token);
         } finally {
           if (!asleep) state.lastSyncAt = Date.now();
+          // Still the object from before: this sync ended ahead of `learnExecuteRefs`, by any of its early returns or a throw, so origin was not read and the
+          // old answer could say "not on origin" of a branch pushed since — for as long as the earlier read keeps failing. Here, not at each return, so a
+          // return added later cannot forget it. An asleep repo made no request and keeps what its last sync read, as every other cache does.
+          if (!asleep && state.executeRefs === refsBefore) state.executeRefs = null;
           this.owed.delete(repo);
         }
       }
@@ -1272,6 +1365,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         commentsHwm: null,
         issuesHeld: null,
         commentsHeld: null,
+        commentsRead: false,
         issuesEtag: null,
         commentsEtag: null,
         issueChecks: new Map(),
@@ -1286,6 +1380,8 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         pulls: new Map(),
         pullBases: new Map(),
         pullBaseFailedAt: new Map(),
+        executeRefs: null,
+        executeRefsFailedAt: null,
         writers: new Map(),
         writersWarned: false,
         writerFailedAt: new Map(),
@@ -1392,7 +1488,10 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       let page = comments;
       for (;;) {
         this.absorbComments(state, page.data ?? [], sentAt);
-        if (page.next === null) break;
+        if (page.next === null) {
+          state.commentsRead = true;
+          break;
+        }
         sentAt = this.moment();
         const nextPage = await this.client.page<GithubComment[]>(page.next, { token });
         if (this.handleFailure(state, nextPage)) return;
@@ -1422,6 +1521,9 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     // After the reconcile, for the same reason: `false` here means a limit, recorded as `access`, and a limited repo must not spend requests on labels either.
     // Any other failed PR read is that PR's alone (#421), so the labels below are still reached.
     if (!(await this.learnReviewBases(repo, token, state))) return;
+
+    // After the bases, which decide whether a review is lifted and so whether anything needs this read. `false` is a limit here too.
+    if (!(await this.learnExecuteRefs(repo, token, state))) return;
 
     // The bootstrap, after the first sync that proved the repo is readable
     // (spec §5.2). Phase 2's one write to GitHub.
@@ -1472,6 +1574,11 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * transferred, so its comments are gone too, and it reconciles as an empty
    * list. (Every other `404` in this file means the REPO is unreadable, which
    * the repo-wide reads that just succeeded rule out.)
+   *
+   * **Unread is not empty (#866).** A page whose `data` is not an array says nothing about which comments exist, so it ends the read like a page that did not
+   * answer `200`: the issue is skipped this tick, nothing is deleted, and `issueChecks` keeps the last good read's ETag and ids, so the next tick asks again.
+   * Counted as empty it deleted a live claim, and the board showed an item a session was working on as free. The client answers `status: 0` for such a page
+   * already (#865); the check stands here too because this is where the delete is.
    */
   private async reconcileClaimedIssues(repo: string, token: string, state: RepoState): Promise<boolean> {
     const claimed: number[] = [];
@@ -1507,7 +1614,12 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         let page = first;
         let complete = true;
         for (;;) {
-          for (const comment of Array.isArray(page.data) ? page.data : []) if (typeof comment?.id === 'number') listed.push({ comment, sentAt });
+          // Unread, not empty (#866): what this page would have listed is unknown, so nothing may be deleted for being absent from it.
+          if (!Array.isArray(page.data)) {
+            complete = false;
+            break;
+          }
+          for (const comment of page.data) if (typeof comment?.id === 'number') listed.push({ comment, sentAt });
           if (page.next === null) break;
           sentAt = this.moment();
           const nextPage = await this.client.page<GithubComment[]>(page.next, { token });
@@ -1544,7 +1656,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * Learn the base of the one PR that could lift an `in-review` label (#411): for each cached issue carrying the label, ask `GET /pulls/<n>` of its
    * `decidingPull` when that PR merged and this process does not know its base yet. An issue without the label costs nothing, an issue with an open
    * referencing PR or a latest PR closed unmerged costs nothing (it cannot be lifted whatever the bases say), a CLOSED issue costs nothing (no gate reads the
-   * flag on a done item), and a PR is asked about once — so a quiet repo spends zero requests here.
+   * flag on one), and a PR is asked about once — so a quiet repo spends zero requests here.
    *
    * Only a limit (`failureVerdict`'s non-null `sleepUntil`, hourly or secondary) goes through `handleFailure` and returns `false`, asking about no further PR
    * this tick: it is a fact about the whole repo's budget, and a limited repo must not spend more requests. Every other failed answer — a `404`, a 5xx, a
@@ -1557,8 +1669,8 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     for (const issue of [...state.issues.values()].sort((a, b) => a.number - b.number)) {
       if (!hasLabel(issue, IN_REVIEW_LABEL)) continue;
       // Open issues only (2026-12-10). The label is lifted by derivation and never removed, so every merged item keeps it forever, and with the answers
-      // held in memory each restart re-asked them all: 401 of a cold boot's 473 REST calls. No gate reads `inReview` on a closed item (Run and Lift are
-      // open-only), so it reads the label as it stands; a reopened issue is asked on the sync that sees it open.
+      // held in memory each restart re-asked them all: 401 of a cold boot's 473 REST calls. No gate reads `inReview` on a closed item (`inReviewBlock`
+      // and Lift are open-only), so it reads the label as it stands; a reopened issue is asked on the sync that sees it open.
       if (issue.state !== 'open') continue;
       const deciding = decidingPull(state.pulls, issue.number);
       if (deciding === null || deciding === 'open') continue;
@@ -1581,6 +1693,67 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       state.pullBases.set(number, ref === fallback);
       state.pullBaseFailedAt.delete(number);
     }
+    return true;
+  }
+
+  /**
+   * Learn which `execute/<n>` branches are on origin (#995), so an `in-review` item no open PR references can say whether its work was pushed.
+   *
+   * Asked only while some open issue is in exactly that state, once per sync however many are, and conditionally — a `304` costs no budget. When nothing
+   * needs it the last answer is dropped as well as the request: kept, it would be served to an item flagged later, from before that item's push.
+   *
+   * Open issues only, a rejected one (closed `not_planned`, label still on) included in "closed": the answer's one reader is `inReviewBlock`'s sentence, and
+   * that rung is null on anything not open. Asking for them would cost a request per sync for good, since nothing takes the label off a closed issue.
+   *
+   * Every failure drops the answer too, because keeping it would go on saying "not on origin" after a push. A limit is then recorded and returns `false`, as
+   * in `learnReviewBases`; any other failure is this read's alone, so `access` and `detail` stay as the repo-wide reads left them, the sentence falls back to
+   * the machine, and the read is asked again after `EXECUTE_REFS_RETRY_MS` — which is also how a token that may not read Contents behaves, and without the
+   * hold-off that token would spend 240 refused requests an hour (#867). A page that is not a list is a failure, never an empty one.
+   */
+  private async learnExecuteRefs(repo: string, token: string, state: RepoState): Promise<boolean> {
+    const asked = new Set<number>();
+    for (const i of state.issues.values()) {
+      if (i.state === 'open' && hasLabel(i, IN_REVIEW_LABEL) && !this.reviewLifted(repo, i.number) && !this.reviewPullOpen(repo, i.number)) asked.add(i.number);
+    }
+    const known = state.executeRefs;
+    if (asked.size === 0) {
+      state.executeRefs = null;
+      return true;
+    }
+
+    // The failure that started the hold-off dropped the answer, so what is held off reads as "not known".
+    if (heldOff(state.executeRefsFailedAt, EXECUTE_REFS_RETRY_MS, Date.now())) return true;
+
+    const first = await this.client.executeRefs(repo, { token, etag: known?.etag });
+    if (first.status === 304 && known !== null) {
+      // The same branches, read again now: so the answer covers every issue flagged by now, not only those of the read it repeats.
+      state.executeRefs = { ...known, asked };
+      return true;
+    }
+
+    const numbers = new Set<number>();
+    let page = first;
+    for (;;) {
+      const verdict = failureVerdict(page, Date.now());
+      if (page.status !== 200 || !Array.isArray(page.data)) {
+        state.executeRefs = null;
+        if (verdict === null || verdict.sleepUntil === null) {
+          state.executeRefsFailedAt = Date.now();
+          return true;
+        }
+        this.handleFailure(state, page);
+        return false;
+      }
+      for (const row of page.data) {
+        const number = executeRefNumber(row);
+        if (number !== null) numbers.add(number);
+      }
+      if (page.next === null) break;
+      page = await this.client.page<GithubRef[]>(page.next, { token });
+    }
+    // A `304` on page 1 says nothing about page 2, so only a one-page answer is worth asking about conditionally.
+    state.executeRefs = { etag: page === first ? first.etag : null, numbers, asked };
+    state.executeRefsFailedAt = null;
     return true;
   }
 
@@ -1710,7 +1883,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
   }
 
   /**
-   * Create whichever of the ten labels (spec §5.2, plus task-52's and the pr-mode spec's) the repo is missing, once
+   * Create whichever of the seventeen labels (`TRACKER_LABELS`, `labels.ts`) the repo is missing, once
    * per repo per process. Idempotent twice over: only the missing ones are
    * created, and a 422 from a create — another machine's poller won the race —
    * counts as success, because the label exists either way and that is the
@@ -1745,7 +1918,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     // to "the container is an array": `[1]` or `[{}]` would throw on
     // `undefined.toLowerCase()` one line down, which is the same
     // throw-ends-the-sweep hazard the guard above exists for, one level in. An element this drops is a label this process cannot
-    // name, so it cannot be compared against the ten either way.
+    // name, so it cannot be compared against the seventeen either way.
     const present = new Set(
       listed.data.filter((l): l is { name: string } => typeof (l as { name?: unknown })?.name === 'string').map((l) => l.name.toLowerCase())
     );

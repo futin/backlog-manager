@@ -8,6 +8,7 @@ import {
   controlHome,
   pauseRequestEffective,
   readPauseRequest,
+  stopRequestEffective,
   writePauseRequest
 } from '../../server/src/orchestrator/pause-control.util';
 
@@ -149,6 +150,30 @@ describe('pauseRequestEffective', () => {
   });
 });
 
+// The mirror of the block above. A stop refuses every stage transition and kills the live child, so each clause that says NO matters as much as the one yes.
+describe('stopRequestEffective', () => {
+  const stop = (requestedAt: string, runId = 'run-20260905-100000') => ({ runId, requestedAt, kind: 'stop' as const });
+  const after = '2026-09-05T11:00:00.000Z';
+
+  it('is true for a stop made against this run after it started', () => {
+    expect(stopRequestEffective(stop(after), fakeRun())).toBe(true);
+  });
+
+  it.each([
+    ['no request at all', null, fakeRun()],
+    ['a pause', { runId: 'run-20260905-100000', requestedAt: after, kind: 'pause' as const }, fakeRun()],
+    ['a request with no kind, which means a pause', { runId: 'run-20260905-100000', requestedAt: after }, fakeRun()],
+    ['a stop pinned to another run', stop(after, 'run-other'), fakeRun()],
+    ['a stop made before the run started', stop('2026-09-05T09:00:00.000Z'), fakeRun()],
+    ['a stop made at the very instant the run started', stop('2026-09-05T10:00:00.000Z'), fakeRun()],
+    ['a stop the resume has already moved past', stop(after), fakeRun({ unpausedAt: '2026-09-05T12:00:00.000Z' })],
+    ['an unparseable requestedAt', stop('yesterday'), fakeRun()],
+    ['an unparseable startedAt', stop(after), fakeRun({ startedAt: 'nonsense' })]
+  ])('is false for %s', (_label, request, run) => {
+    expect(stopRequestEffective(request, run)).toBe(false);
+  });
+});
+
 describe('writePauseRequest / clearPauseRequest', () => {
   it('creates the directory and the file, and returns what it wrote', () => {
     const root = join(tempRoot(), 'nested');
@@ -188,5 +213,23 @@ describe('writePauseRequest / clearPauseRequest', () => {
     clearPauseRequest('/a/b', root);
     expect(existsSync(controlFile('/a/b', root))).toBe(false);
     expect(() => clearPauseRequest('/a/b', root)).not.toThrow();
+  });
+
+  // #877 — a resume removes the request it read, after a spawn that took seconds. The file has room for one, so whatever was written meanwhile replaced it.
+  it('given a request, removes the file only while it still holds that one', () => {
+    const root = tempRoot();
+    const read = writePauseRequest('/a/b', 'run-1', new Date('2026-09-05T11:00:00.000Z'), root);
+
+    const stop = writePauseRequest('/a/b', 'run-1', new Date('2026-09-05T11:00:00.000Z'), root, 'stop');
+    clearPauseRequest('/a/b', root, read);
+    expect(readPauseRequest('/a/b', root)).toEqual(stop);
+
+    const later = writePauseRequest('/a/b', 'run-1', new Date('2026-09-05T11:00:05.000Z'), root);
+    clearPauseRequest('/a/b', root, read);
+    expect(readPauseRequest('/a/b', root)).toEqual(later);
+
+    clearPauseRequest('/a/b', root, later);
+    expect(existsSync(controlFile('/a/b', root))).toBe(false);
+    expect(() => clearPauseRequest('/a/b', root, later)).not.toThrow();
   });
 });

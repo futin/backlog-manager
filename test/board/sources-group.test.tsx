@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 
@@ -369,9 +369,39 @@ describe('the status pills', () => {
     expect([pillOf('GitHub'), toneOf('GitHub')]).toEqual(['down', 'red']);
   });
 
-  it('draws GitHub grey before any repo has been polled', async () => {
+  it('draws GitHub grey `not polled yet` before any repo has been polled', async () => {
     await renderCard();
-    expect(toneOf('GitHub')).toBe('grey');
+    expect([pillOf('GitHub'), toneOf('GitHub')]).toEqual(['not polled yet', 'grey']);
+  });
+
+  // A repo polled an hour ago and then switched off was reported as never polled (#884).
+  it('says `sync off` when every repo or board is off, and `nothing connected` with none', async () => {
+    const polledAt = new Date(Date.now() - 3_600_000).toISOString();
+    payload = { platforms: [TOKEN], projects: [row({ interval: 'off', polledAt }), beta] };
+    await renderCard(jiraStatus({ boards: [{ ...jiraBoard('b_00000001'), interval: 'off', polledAt }] }));
+    expect([pillOf('GitHub'), toneOf('GitHub')]).toEqual(['sync off', 'grey']);
+    expect([pillOf('Jira'), toneOf('Jira')]).toEqual(['sync off', 'grey']);
+    cleanup();
+
+    payload = { platforms: [TOKEN], projects: [beta] };
+    await renderCard(jiraStatus({ boards: [] }));
+    expect([pillOf('GitHub'), toneOf('GitHub')]).toEqual(['nothing connected', 'grey']);
+    expect([pillOf('Jira'), toneOf('Jira')]).toEqual(['nothing connected', 'grey']);
+    cleanup();
+
+    // One of each, so a pill that read the other service's list would show it.
+    payload = { platforms: [TOKEN], projects: [row({ interval: 'off', polledAt }), beta] };
+    await renderCard(jiraStatus({ boards: [] }));
+    expect([pillOf('GitHub'), pillOf('Jira')]).toEqual(['sync off', 'nothing connected']);
+  });
+
+  // An empty list that means "could not be read" is not one that means "none".
+  it('says what could not be read when the list is empty for that reason', async () => {
+    payload = { platforms: [TOKEN], projects: [gamma, beta] };
+    await renderCard(jiraStatus({ boards: [], configUnreadable: 'database unavailable' }));
+    expect([pillOf('GitHub'), toneOf('GitHub')]).toEqual(['marker unreadable', 'grey']);
+    expect([pillOf('Jira'), toneOf('Jira')]).toEqual(['settings unreadable', 'grey']);
+    expect(linesOf('Jira')).toEqual(['configured · acme.atlassian.net · settings cannot be read — database unavailable']);
   });
 
   it('draws Jira green when configured and polled, grey `not configured` otherwise', async () => {
@@ -386,12 +416,15 @@ describe('the status pills', () => {
 });
 
 describe('the foot: Last read and Read again', () => {
+  /** Each sweep's answer status, and the `retryAt` a refusal's body carries. */
+  type Sweeps = { github?: number; jira?: number; gitlab?: number; retryAt?: string };
+
   /** Every POST the card made, by URL, and how many times `/api/trackers` was read. */
-  function stubRead(sweeps: { github?: number; jira?: number; gitlab?: number } = {}): { posts: () => string[]; trackerReads: () => number } {
+  function stubRead(sweeps: Sweeps = {}): { posts: () => string[]; trackerReads: () => number } {
     const fn = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const status = init?.method === 'POST' ? (url.endsWith('/github/sweep') ? sweeps.github : url.endsWith('/gitlab/sweep') ? sweeps.gitlab : sweeps.jira) ?? 200 : 200;
-      return Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(init?.method === 'POST' ? { error: 'nothing is being polled' } : payload) } as Response);
+      return Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(init?.method === 'POST' ? { error: 'nothing is being polled', retryAt: sweeps.retryAt } : payload) } as Response);
     });
     global.fetch = fn as unknown as typeof fetch;
     return {
@@ -400,7 +433,7 @@ describe('the foot: Last read and Read again', () => {
     };
   }
 
-  async function renderWithStub(sweeps?: { github?: number; jira?: number; gitlab?: number }) {
+  async function renderWithStub(sweeps?: Sweeps) {
     const probe = stubRead(sweeps);
     const state: JiraState = { data: jiraStatus(), loading: false, error: false, reload: jiraReload };
     render(
@@ -503,6 +536,51 @@ describe('the foot: Last read and Read again', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('nothing is being polled');
     expect(jiraReload).toHaveBeenCalledTimes(1);
+  });
+
+  /*
+    #936: `Read again` kept a rate limit's sentence, which names a clock, after that clock had passed; the chips' `Sync now` did not. Only `setTimeout`'s and
+    the date's fakes are needed, and they are installed after the card has rendered on real ones.
+  */
+  describe('a rate limit’s notice', () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+    const pressReadAgain = async (): Promise<void> => {
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Read again' }));
+        await jest.advanceTimersByTimeAsync(0);
+      });
+    };
+    const pass = async (minutes: number): Promise<void> => {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(minutes * 60_000);
+      });
+    };
+    const inTenMinutes = (): string => new Date(Date.now() + 10 * 60_000).toISOString();
+
+    it('leaves by itself once the wait is over', async () => {
+      await renderWithStub({ jira: 429, retryAt: inTenMinutes() });
+      jest.useFakeTimers();
+      await pressReadAgain();
+      expect(screen.getByRole('alert')).toHaveTextContent(/^Jira asked to wait until /);
+      await pass(9);
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+      await pass(1);
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('stays beside a failure no clock ends, until the next press', async () => {
+      await renderWithStub({ jira: 429, gitlab: 502, retryAt: inTenMinutes() });
+      jest.useFakeTimers();
+      await pressReadAgain();
+      expect(screen.getByRole('alert')).toHaveTextContent('nothing is being polled');
+      await pass(30);
+      expect(screen.getByRole('alert')).toHaveTextContent('Jira asked to wait until');
+      stubRead();
+      await pressReadAgain();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
   });
 
   it('says `API unreachable`, still reloads, and enables Read again, when a sweep’s fetch rejects', async () => {

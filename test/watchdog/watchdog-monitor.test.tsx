@@ -539,6 +539,35 @@ describe('WatchdogMonitor', () => {
     expect(cells(rows[3])).toEqual([formatClock(events[2].at, ZONE), `${WATCHDOG_KIND_GLYPH.armed}${events[2].kind}`, '—', '—', events[2].detail]);
   });
 
+  /* #883: the log is a ring of the server's last events and a quiet machine keeps them for weeks, so a bare clock made last week's failure read as this
+     morning's. NOW is Saturday 5 Sep, 08:00 in New York. */
+  it('names the day of an event that is not from today', async () => {
+    const events: WatchdogEvent[] = [
+      { at: '2026-09-05T09:59:00Z', project: null, runId: null, kind: 'armed', detail: 'today' },
+      { at: '2026-09-02T09:30:00Z', project: null, runId: null, kind: 'idle', detail: 'three days back' },
+      { at: '2026-08-15T09:00:00Z', project: null, runId: null, kind: 'armed', detail: 'three weeks back' }
+    ];
+    await renderMonitor(watchdogStatus({ events }), []);
+
+    const times = [...screen.getByTestId('watchdog-events').querySelectorAll('time')].map((t) => t.textContent);
+    expect(times).toEqual(['05:59', 'Wed 05:30', '15 aug 05:00']);
+  });
+
+  /* The page's clock used to stop while the sweeper was idle, when the log is the only thing on it that still reads a clock: a tab left open overnight kept
+     printing yesterday's events as today's. */
+  it('re-reads the day of an event while the sweeper is idle', async () => {
+    const events: WatchdogEvent[] = [{ at: '2026-09-05T09:59:00Z', project: null, runId: null, kind: 'idle', detail: 'no running run' }];
+    await renderMonitor(watchdogStatus({ phase: 'idle', events }), []);
+    const time = (): string | null | undefined => screen.getByTestId('watchdog-events').querySelector('time')?.textContent;
+    expect(time()).toBe('05:59');
+
+    jest.setSystemTime(NOW + 24 * 60 * 60_000);
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(60_000);
+    });
+    expect(time()).toBe('Sat 05:59');
+  });
+
   // --- 14b: the badge is the column the feed always carried and never drew --
 
   it('badges each event by kind, with its glyph and tone', async () => {

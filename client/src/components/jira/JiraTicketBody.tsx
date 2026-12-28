@@ -17,7 +17,16 @@ import { ticketSessions } from '../../lib/jira-sessions';
 import { stripAgent, stripDelivery } from '../../lib/jira-strip';
 import { childrenCount } from '../../lib/jira-copy';
 import { projectLabel } from '../../lib/project-label';
-import type { GitlabMr, JiraAction, JiraIssue, JiraIssueDetail, JiraWorktreesPayload, ReviewHalf } from '../../../../shared/types';
+import type {
+  GitlabMr,
+  JiraAction,
+  JiraIssue,
+  JiraIssueAssignRequest,
+  JiraIssueDetail,
+  JiraIssueTransitionRequest,
+  JiraWorktreesPayload,
+  ReviewHalf
+} from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
 import { IssueTypeTile } from '../ui/IssueTypeTile';
 import { JiraAgentTab } from './JiraAgentTab';
@@ -134,7 +143,7 @@ export function JiraTicketBody({
   // The Worktrees read (see the header): keyed on WHETHER a session is live, not on the session object a status poll replaces. The previous answer for the
   // same key stays drawn while a re-read is out, so the list does not blink on a Stop.
   const sessionLive = starting !== null || liveLinks.length > 0 || (sessions === null && reserved !== null);
-  const trees = useFetched(() => fetchJiraWorktrees(), [issue.key, sessionLive]);
+  const trees = useFetched((signal) => fetchJiraWorktrees(signal), [issue.key, sessionLive]);
   const keptTrees = useRef<{ key: string; payload: JiraWorktreesPayload } | null>(null);
   if (trees.status === 'ok' && trees.value !== null) keptTrees.current = { key: issue.key, payload: trees.value };
   else if (trees.status === 'failed') keptTrees.current = null;
@@ -322,9 +331,9 @@ export function JiraTicketBody({
         busy={busy}
         transitions={detail === null ? null : detail.transitions}
         moveBlock={moveBlock}
-        onMove={(id) => write('transition', { key: issue.key, transitionId: id })}
+        onMove={(id) => write('transition', { key: issue.key, transitionId: id } satisfies JiraIssueTransitionRequest)}
         assignBlock={assignBlock}
-        onAssign={() => write('assign', { key: issue.key })}
+        onAssign={() => write('assign', { key: issue.key } satisfies JiraIssueAssignRequest)}
         delivery={deliveryCell}
         agent={stripAgent({ links: liveLinks, starting }, ended.length, now)}
         onDelivery={(row) => {

@@ -1,7 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import os, { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+import { MONGO_CONNECT_OPTIONS } from '../../server/src/database/mongo-url.util';
 
 /**
  * env.ts — the one process-wide environment guard every jest suite in this
@@ -21,6 +23,10 @@ import { join } from 'node:path';
  * `BM_ORCH_HOME`. Most suites have no reason to override it, because until
  * this feature landed nothing in the server ever acted on what it found
  * there.
+ *
+ * `BM_ORCH_HOME` has a temp default of its own further down now, so a suite
+ * has to delete or repoint it to reach the real directory. The switch stays
+ * as the second guard: it holds whatever path the sweeper would read.
  *
  * Two things go wrong without this file, and the second is much worse than
  * the first:
@@ -162,6 +168,29 @@ process.env.BM_TABLE_COLUMNS_FILE = join(mkdtempSync(join(tmpdir(), 'bm-table-co
 process.env.BM_JIRA_MENTIONS_FILE = join(mkdtempSync(join(tmpdir(), 'bm-jira-mentions-')), 'jira-mentions.json');
 
 /**
+ * `BM_REVIEW_FILE`, `BM_HEADLESS_FILE`, `BM_TICK_FILE` — three more settings files the server WRITES (`POST /api/settings/review`, `/api/settings/headless`,
+ * `/api/ticks/config`), so a suite that posts to one without an override would overwrite the developer's real `~/.backlog-manager/settings/…`; and
+ * `BM_TICK_HOME`, the per-project tick state the server only reads, which `GET /api/ticks` would otherwise answer from the developer's real machine. A path
+ * under a fresh temp directory that does not exist yet reads as that store's empty state. `=`, not `||=`, as above: an exported path is exactly the real one.
+ */
+process.env.BM_REVIEW_FILE = join(mkdtempSync(join(tmpdir(), 'bm-review-')), 'review.json');
+process.env.BM_HEADLESS_FILE = join(mkdtempSync(join(tmpdir(), 'bm-headless-')), 'headless.json');
+process.env.BM_TICK_FILE = join(mkdtempSync(join(tmpdir(), 'bm-tick-file-')), 'tick.json');
+process.env.BM_TICK_HOME = join(mkdtempSync(join(tmpdir(), 'bm-tick-home-')), 'tick');
+
+/**
+ * `BM_REGISTRY_FILE`, `BM_ORCH_HOME`, `BM_PR_RESOLVE_HOME`, `BM_RESOLVE_PARKED_HOME` — what the skills write and the server only reads: the project list, the
+ * run files, the PR resolve outcomes and the parked-items progress. Nothing is damaged when a suite reads the developer's own, but its answer then depends on
+ * which projects and runs that machine happens to have. A path under a fresh temp directory that does not exist yet reads as none of any. `=`, not `||=`, as
+ * above.
+ * `test/guards/env-isolation.test.ts` requires a line in this file for every `BM_*_FILE` and `BM_*_HOME` that `server/src` names.
+ */
+process.env.BM_REGISTRY_FILE = join(mkdtempSync(join(tmpdir(), 'bm-registry-')), 'registry.json');
+process.env.BM_ORCH_HOME = join(mkdtempSync(join(tmpdir(), 'bm-orch-')), 'orchestrator');
+process.env.BM_PR_RESOLVE_HOME = join(mkdtempSync(join(tmpdir(), 'bm-pr-resolve-')), 'pr-resolve');
+process.env.BM_RESOLVE_PARKED_HOME = join(mkdtempSync(join(tmpdir(), 'bm-resolve-parked-')), 'resolve-parked');
+
+/**
  * `BM_MONGO_URL` — this suite file's own database on the run's memory replica set (`global-setup.ts` starts it and exports its base). `=`, not `||=`, for the
  * reason the credential block above gives: a developer's exported `BM_MONGO_URL` is exactly the value that must not reach a test, and the untouched default
  * is the real compose database on `127.0.0.1:27018`. The name is unique per suite file (`bm-<worker>-<random>`) so two suites never see each other's
@@ -177,3 +206,10 @@ if (mongoBase) {
   // once, so such a suite gets the 503 path instead; jsdom suites run this file too but never boot DatabaseModule, so they are unaffected.
   process.env.BM_MONGO_URL = 'mongodb://127.0.0.1:1/bm-no-test-mongo?directConnection=true';
 }
+
+/**
+ * The driver loads `os` for its handshake through a dynamic `import()` (since 7.9). Jest's module sandbox refuses one without `--experimental-vm-modules`, the
+ * driver swallows that error, and the server then rejects every connection: `Missing required sub-document 'driver' in the client metadata document`. The
+ * driver's own option for handing the module in is the way round it. Set here and not in `MONGO_CONNECT_OPTIONS` itself, because the server needs none of it.
+ */
+MONGO_CONNECT_OPTIONS.runtimeAdapters = { os };

@@ -266,6 +266,17 @@ export class GithubClient {
     return this.list<{ name: string }[]>(`${API}/repos/${repo}/labels?per_page=100`, opts);
   }
 
+  /**
+   * Every branch under `execute/` (#995), as git refs. One request however many items the poller asks about, and a conditional one: the answer carries an
+   * ETag. `matching-refs` matches by PREFIX, so the trailing slash is load-bearing — without it `execute-foo` comes back too — and a deeper name
+   * (`execute/12/x`) still does; the caller reads the names it knows and ignores the rest.
+   */
+  async executeRefs(repo: string, opts: { token: string; etag?: string | null }): Promise<GithubResponse<GithubRef[]>> {
+    const bad = refuseRepo<GithubRef[]>(repo, this.rate);
+    if (bad !== null) return bad;
+    return this.list<GithubRef[]>(`${API}/repos/${repo}/git/matching-refs/heads/execute/`, opts);
+  }
+
   /** Phase 2's ONE write to GitHub. A 422 means the label already exists —
    *  another machine's poller won the race — which is a success for a
    *  bootstrap whose whole contract is idempotence, and the poller treats it
@@ -423,7 +434,8 @@ export class GithubClient {
 
   /** Remove one comment. 204, no body. The ONE thing the protocol ever deletes,
    *  and only ever a comment this same call chain posted seconds earlier — a
-   *  claim that LOST the race. A claim that merely went stale is released, never
+   *  claim that LOST the race, or one whose call failed before it knew and whose
+   *  release GitHub did not take (#866). A claim that merely went stale is released, never
    *  deleted (spec §6.3 step 5). */
   async deleteComment(repo: string, commentId: number, opts: { token: string }): Promise<GithubResponse<unknown>> {
     const bad = refuseRepo<unknown>(repo, this.rate);
@@ -811,6 +823,11 @@ export interface GithubCombinedStatus {
   statuses: { context: string; state: string }[];
 }
 
+/** One git ref as `matching-refs` answers it (#995) — the full name, `refs/heads/…`, is all the poller reads. */
+export interface GithubRef {
+  ref: string;
+}
+
 /** The pull-request fields the review lift reads (#411): where it merged, and what the repo's default branch is — both on `base`, so one GET answers both. */
 export interface GithubPull {
   number: number;
@@ -837,8 +854,8 @@ export interface GithubComment {
   html_url: string;
   user?: { login: string } | null;
   /** The author's relationship to the repository, as GitHub states it on every comment it returns — `OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`,
-   *  `NONE` and a few more. `parseClaim` reads it (#266): on a public repo anybody may comment, and only the first three can be a session of ours — the
-   *  last two only when their repository permission was read as write (#595), since neither association implies it.
+   *  `NONE` and a few more. `readMarked` reads it for every `bm:` marker (#266, #914): on a public repo anybody may comment, and only the first three can be
+   *  a session of ours — the last two only when their repository permission was read as write (#595), since neither association implies it.
    *  Optional because a comment this code builds by hand carries none, and absent is read as "not stated", never as an outsider. */
   author_association?: string;
   created_at: string;

@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 
 import { JIRA_LIVE_CAP, JIRA_LIVE_TTL_MS, JiraLiveService } from '../../server/src/jira/live.service';
 import { jiraLinksFile, parseLinksFile, placeLinksFile, readLink } from '../../server/src/jira/links.store';
-import { jiraSessionName } from '../../shared/types';
+import { jiraSessionName, RUN_STALE_MS } from '../../shared/types';
 import type { JiraLink } from '../../shared/types';
 import { fakeLinksStore } from '../helpers/jira-links-fake';
 import type { FakeLinksStore } from '../helpers/jira-links-fake';
@@ -276,6 +276,24 @@ describe('expiry', () => {
     jest.setSystemTime(T0 + JIRA_LIVE_TTL_MS + 1);
     live.confirm('PAY-1', 'sess-1', META);
     expect(live.get('PAY-1')).toBeNull();
+  });
+
+  // #877 — a spawn that timed out may have started a session, so its key is neither released nor held for the whole 8 h.
+  it.each(['run', 'reply'] as const)('a %s reservation whose spawn never answered stands until RUN_STALE_MS, then the key is free', (kind) => {
+    live.reserve('PAY-1', REPO, kind);
+    live.keepUnanswered('PAY-1', kind);
+    jest.setSystemTime(T0 + RUN_STALE_MS - 1);
+    expect(live.reserve('PAY-1', REPO, kind)).toBe(false);
+    jest.setSystemTime(T0 + RUN_STALE_MS);
+    expect(live.reserve('PAY-1', REPO, kind)).toBe(true);
+  });
+
+  it('a reservation whose spawn is still in flight does not expire at RUN_STALE_MS, and keeping one that is not held creates nothing', () => {
+    live.reserve('PAY-1', REPO);
+    live.keepUnanswered('PAY-2');
+    jest.setSystemTime(T0 + RUN_STALE_MS);
+    expect(live.get('PAY-1')).not.toBeNull();
+    expect(live.get('PAY-2')).toBeNull();
   });
 });
 

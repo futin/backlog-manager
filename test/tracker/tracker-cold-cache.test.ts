@@ -7,7 +7,7 @@ import request from 'supertest';
 
 import { ItemsModule } from '../../server/src/items/items.module';
 import { GithubSource } from '../../server/src/items/sources/github.source';
-import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
+import { REGISTRY_FILE, RegistryService } from '../../server/src/registry/registry.service';
 import { GithubClient } from '../../server/src/tracker/github.client';
 import { TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
@@ -15,7 +15,7 @@ import { FakeGithub, FAKE_REPO } from '../helpers/github';
 import { listenLoopback } from '../helpers/app';
 import { readyStore } from '../helpers/mongo';
 import { makeProject, makeRegistry } from '../helpers/store';
-import type { ClaimRecord, ClaimResult, ItemsIndex } from '../../shared/types';
+import type { BacklogItem, ClaimRecord, ClaimResult, ItemsIndex } from '../../shared/types';
 
 /**
  * A claim posted BEFORE this process started (task-46 fix pass, the review's
@@ -145,6 +145,88 @@ afterEach(async () => {
 
 afterAll(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+});
+
+/* A hold is read off a comment. A sync that got the issues and not the comments leaves `polledAt` looking healthy over a cache that has seen no claim, so
+   the item has to say it itself, or a restart during a GitHub hiccup offers up everything a run stopped. */
+describe('comments this process has not read to the end', () => {
+  const unread = async (): Promise<unknown[]> => {
+    const res = await request(app.getHttpServer()).get('/api/items').expect(200);
+    return (res.body as ItemsIndex).items.map((i) => i.commentsUnread);
+  };
+
+  /** One item the way `dispatch` looks it up, which is a mapping of its own beside the list's. */
+  const found = (number: number): Promise<BacklogItem | null> =>
+    app.get(GithubSource).find(`gh:${FAKE_REPO}#${number}`, app.get(RegistryService).load());
+
+  it('are said on every open item after a sync whose comments read failed, and not after the one that lands', async () => {
+    gh.issue({ number: 3, title: 'closed long ago', state: 'closed', updated_at: '2026-09-18T09:00:00Z' });
+    gh.failNext = { fragment: '/issues/comments', status: 500 };
+    await sweep();
+    // Before the request, because serving the index arms the poller again, and the sweep that starts may read the comments first.
+    expect((await found(5))?.commentsUnread).toBe(true);
+    expect((await found(3))?.commentsUnread).toBeUndefined();
+    const res = await request(app.getHttpServer()).get('/api/items').expect(200);
+    const said = Object.fromEntries((res.body as ItemsIndex).items.map((i) => [i.id, i.commentsUnread]));
+    expect(said).toEqual({ '#3': undefined, '#5': true, '#9': true });
+    expect(Object.keys(said)).toHaveLength(3);
+
+    await sweep();
+    expect(await unread()).toEqual([undefined, undefined, undefined]);
+    expect((await found(5))?.commentsUnread).toBeUndefined();
+    expect((await itemFive())?.started).toBe('2026-09-18T10:00:00Z');
+  });
+
+  it('are not said again when a later read fails: the cache is old then, which polledAt says', async () => {
+    await sweep();
+    gh.failNext = { fragment: '/issues/comments', status: 500 };
+    await sweep();
+    expect(gh.failNext).toBeNull();
+    expect(await unread()).toEqual([undefined, undefined]);
+  });
+
+  it('are said while only the first page has been read', async () => {
+    gh.pageSize = 1;
+    const chatter = gh.claim(record(), 9, 50);
+    chatter.body = 'just a conversation comment';
+    chatter.updated_at = '2026-09-17T09:00:00Z';
+    // The comments list's second page: its first request carries no `bm_page`.
+    gh.failNext = { fragment: '/issues/comments?bm_page=', status: 500 };
+    await sweep();
+    expect(gh.failNext).toBeNull();
+    expect(await unread()).toEqual([true, true]);
+  });
+
+  /* The comments can all be here and the claim still count for nothing: a member's claim is believed once their write access is known, and that read can fail
+     after the comments landed. Drawn as free, the item is started under a person who has not settled it. */
+  it('are said on the one issue whose claimant has no permission verdict yet, until it lands and the hold shows', async () => {
+    const released = { at: '2026-09-18T10:00:00Z', reason: 'parked', by: 'the-other-machine' };
+    const run: ClaimRecord['run'] = {
+      runId: 'run-20260918-090000',
+      startedAt: '2026-09-18T09:00:00Z',
+      mergeMode: 'merge',
+      questionMode: 'park',
+      maxItems: null,
+      base: 'main'
+    };
+    gh.comments.get(100)!.body = gh.claim(record({ run, released }), 5, 101).body;
+    gh.comments.delete(101);
+    Object.assign(gh.comments.get(100)!, { author_association: 'MEMBER', user: { login: 'm' } });
+    gh.permissions.set('m', 'write');
+    gh.failNext = { fragment: '/collaborators/', status: 500 };
+    await sweep();
+    expect(gh.failNext).toBeNull();
+    const five = await found(5);
+    expect([five?.commentsUnread, five?.hold]).toEqual([true, undefined]);
+    expect((await found(9))?.commentsUnread).toBeUndefined();
+    const res = await request(app.getHttpServer()).get('/api/items').expect(200);
+    expect(Object.fromEntries((res.body as ItemsIndex).items.map((i) => [i.id, i.commentsUnread]))).toEqual({ '#5': true, '#9': undefined });
+
+    await app.get(TrackerPollerService).resolveWriters(FAKE_REPO, ['m'], TOKEN, { fresh: true });
+    const known = await found(5);
+    expect(known?.commentsUnread).toBeUndefined();
+    expect(known?.hold).toMatchObject({ kind: 'parked', commentId: 100 });
+  });
 });
 
 describe('a claim made before this process started', () => {
@@ -325,7 +407,7 @@ describe('a claim made before this process started', () => {
 });
 
 /**
- * The read route's refusals carry the SAME statuses the ten write routes give (bug #270): `readClaim` used to collapse every refusal but `not-found` into
+ * The read route's refusals carry the SAME statuses the twelve write routes give (bug #270): `readClaim` used to collapse every refusal but `not-found` into
  * a 502, so `backlog.mjs stop` was told "GitHub failed" for a token this machine is missing (a 503 — fix the environment) and for a rate limit (a 429 with
  * the reset time — wait). Both cases take the fresh-read path: no sweep, so the cache holds nothing and the route has to ask GitHub, or find it cannot.
  */

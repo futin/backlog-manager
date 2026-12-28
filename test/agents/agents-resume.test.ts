@@ -14,7 +14,7 @@ import { listenLoopback } from '../helpers/app';
 import { readyStore, withMongoDown } from '../helpers/mongo';
 import { makeProject, makeRegistry, writeRunFile } from '../helpers/store';
 import rawFixture from '../fixtures/orchestrator-run.json';
-import { pauseRequestEffective, readPauseRequest, writePauseRequest } from '../../server/src/orchestrator/pause-control.util';
+import { pauseRequestEffective, readPauseRequest, stopRequestEffective, writePauseRequest } from '../../server/src/orchestrator/pause-control.util';
 import { RESUME_LOCKED_CODE, RUN_IN_PROGRESS_CODE, RUN_STALE_MS } from '../../shared/types';
 import { WatchdogStateService } from '../../server/src/orchestrator/watchdog-state.service';
 import type { AgentsStatus, OrchestratorRun } from '../../shared/types';
@@ -451,6 +451,61 @@ describe('POST /api/agents/resume', () => {
     expect(readPauseRequest(projectPath, controlRoot)).toBeNull();
   });
 
+  /* #877 — one file holds a pause and a stop, and the clear above used to delete whatever it found there once the spawn had answered. A Stop pressed in
+     those seconds was reported as recorded and then thrown away, and the run went on. */
+  describe('a Stop written while the resume is on its way', () => {
+    /** `stubDashboard`, with `act` run as the first request whose URL ends in `at` arrives. */
+    function stopDuring(at: string): Sent[] {
+      const sent = stubDashboard({ ok: true }, 'auto');
+      const answering = global.fetch;
+      let done = false;
+      global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        if (!done && String(input).endsWith(at)) {
+          done = true;
+          writePauseRequest(projectPath, fixture.runId, new Date(), controlRoot, 'stop');
+        }
+        return answering(input, init);
+      }) as jest.Mock;
+      return sent;
+    }
+    beforeEach(() => {
+      writeRun({ ...fixture, project: projectPath, status: 'paused', updatedAt: new Date().toISOString() });
+      writePauseRequest(projectPath, fixture.runId, new Date(Date.now() - 60_000), controlRoot);
+    });
+
+    it('survives in the control file when it lands during the spawn, still effective', async () => {
+      const sent = stopDuring('/api/spawn');
+
+      await post({ project: projectPath }).expect(201);
+
+      expect(sent.filter((s) => s.url.endsWith('/api/spawn'))).toHaveLength(1);
+      const held = readPauseRequest(projectPath, controlRoot);
+      expect(held?.kind).toBe('stop');
+      expect(stopRequestEffective(held, { runId: fixture.runId, startedAt: fixture.startedAt, unpausedAt: undefined })).toBe(true);
+    });
+
+    it('refuses the resume (409) with no spawn when it lands just before the spawn, and stays in the file', async () => {
+      // The driver's row is the last thing a resume asks before its spawn, long after the stop check at the top of `resume()`; `/api/configs` would be too
+      // early, since the first of those is read before that check.
+      const row = '/api/sessions/sess-driver/row';
+      writeRun({
+        ...fixture,
+        project: projectPath,
+        status: 'paused',
+        updatedAt: new Date().toISOString(),
+        driver: { sessionId: 'sess-driver', at: new Date().toISOString() }
+      });
+      const sent = stopDuring(row);
+
+      const res = await post({ project: projectPath }).expect(409);
+
+      expect(res.body.error).toContain(fixture.runId);
+      expect(sent.some((s) => s.url.endsWith(row))).toBe(true);
+      expect(sent.filter((s) => s.url.endsWith('/api/spawn'))).toEqual([]);
+      expect(readPauseRequest(projectPath, controlRoot)?.kind).toBe('stop');
+    });
+  });
+
   // The clear happens AFTER the spawn, so a spawn that never happened leaves
   // the request alone — the run is still paused, and the board must still
   // show it that way.
@@ -570,10 +625,11 @@ describe('POST /api/agents/resume', () => {
     }
   });
 
-  it('takes no lock when the spawn itself fails, so the next click still spawns', async () => {
-    // A spawn that threw started no session: leaving the stamp behind would
+  it('takes no lock when the spawn never reached the dashboard, so the next click still spawns', async () => {
+    // A refused connection started no session: leaving the stamp behind would
     // silence the board's only resume control for a full RUN_STALE_MS because
-    // the dashboard was briefly down.
+    // the dashboard was briefly down. The failures that MAY have started one
+    // keep the lock, and are spawn-outcome.test.ts's table (#877).
     stubDashboard({ reject: CONN_REFUSED });
     writeRun({
       ...fixture,

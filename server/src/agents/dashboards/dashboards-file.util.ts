@@ -2,8 +2,17 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { EFFORTS, MODELS, defaultBoardUrl } from '../../../../shared/agent';
-import { DASHBOARD_ACCOUNT_MAX, DASHBOARD_LABEL_MAX, DASHBOARD_MAX_REMOTES, dashboardHostProblem, dashboardNameProblem } from '../../../../shared/types';
-import type { DashboardEntry, DashboardsFile, HomeEntry, SuggestStrategy } from '../../../../shared/types';
+import {
+  DASHBOARD_MAX_REMOTES,
+  DASHBOARD_THRESHOLD_LIMITS,
+  dashboardAccountProblem,
+  dashboardHostProblem,
+  dashboardLabelProblem,
+  dashboardNameProblem,
+  dashboardOrigin,
+  dashboardUrlProblem
+} from '../../../../shared/types';
+import type { DashboardEntry, DashboardsFile, HomeEntry, SuggestStrategy, Unchecked } from '../../../../shared/types';
 import { isAccountId } from '../../settings/home-account.util';
 
 /**
@@ -34,8 +43,8 @@ export const DEFAULT_THRESHOLD = 80;
 
 export const STRATEGIES: readonly string[] = ['prefer', 'headroom', 'runway'];
 export const HOME_ID = 'home';
-// The lengths, the remote cap and the name and machine-name rules are `DASHBOARD_*` and `dashboard*Problem` in `shared/types.ts` (#778, #824), because the
-// Settings sheet enforces them too.
+// The remote cap, the threshold's bounds and every string rule are `DASHBOARD_*` and `dashboard*Problem` in `shared/types.ts` (#778, #824, #884, #935),
+// because the Settings sheet enforces them too.
 
 /** The first-boot import's source: `$BM_DASHBOARDS_FILE`, else `~/.backlog-manager/settings/dashboards.json`. `env` is a parameter so a test can hand a plain object — the `tickFile()` shape. */
 export function dashboardsFile(env: NodeJS.ProcessEnv = process.env): string {
@@ -61,17 +70,6 @@ export function normaliseOrder(order: unknown, ids: readonly string[]): string[]
   }
   for (const id of [HOME_ID, ...ids]) if (!out.includes(id)) out.push(id);
   return out;
-}
-
-// A URL string as its http(s) origin (path, query and fragment dropped), else null. `new URL` throws on a string with no scheme or with whitespace in the host.
-function originOf(v: unknown): string | null {
-  if (typeof v !== 'string') return null;
-  try {
-    const u = new URL(v);
-    return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : null;
-  } catch {
-    return null;
-  }
 }
 
 // Absent, `null`, or a string of only whitespace: the shape a cleared form field arrives in, and the cue for `validateEntry` to store a default.
@@ -101,34 +99,38 @@ export function subsetOf(v: unknown, allowed: readonly string[]): string[] | nul
  */
 export function validateEntry(body: unknown): DashboardEntry | string {
   if (!isPlainObject(body)) return 'entry must be an object';
+  const sent = body as Unchecked<DashboardEntry>;
   // A value that is not a string is judged as `''`, which fails both string rules with the sentence a wrong string gets.
-  const name = typeof body.name === 'string' ? body.name : '';
+  const name = typeof sent.name === 'string' ? sent.name : '';
   const nameProblem = dashboardNameProblem(name);
   if (nameProblem !== null) return nameProblem;
-  const url = originOf(body.url);
-  if (url === null) return 'url must be an http(s) origin';
-  const bmUrl = isBlank(body.bmUrl) ? defaultBoardUrl(url) : originOf(body.bmUrl);
-  if (bmUrl === null) return 'bmUrl must be an http(s) origin';
-  const host = isBlank(body.host) ? name : typeof body.host === 'string' ? body.host : '';
+  const url = dashboardOrigin(sent.url);
+  if (url === null) return dashboardUrlProblem('url', sent.url)!;
+  const bmUrl = isBlank(sent.bmUrl) ? defaultBoardUrl(url) : dashboardOrigin(sent.bmUrl);
+  if (bmUrl === null) return dashboardUrlProblem('bmUrl', sent.bmUrl)!;
+  const host = isBlank(sent.host) ? name : typeof sent.host === 'string' ? sent.host : '';
   const hostProblem = dashboardHostProblem(host);
   if (hostProblem !== null) return hostProblem;
   const entry: DashboardEntry = { name, url, bmUrl, host };
-  if (body.account !== undefined && body.account !== null) {
-    if (typeof body.account !== 'string') return 'account must be a string';
-    const account = body.account.trim();
-    if (account.length > DASHBOARD_ACCOUNT_MAX) return `account must be at most ${DASHBOARD_ACCOUNT_MAX} characters`;
+  if (sent.account !== undefined && sent.account !== null) {
+    if (typeof sent.account !== 'string') return 'account must be a string';
+    const account = sent.account.trim();
+    const accountProblem = dashboardAccountProblem(account);
+    if (accountProblem !== null) return accountProblem;
     if (account) entry.account = account;
   }
   // Repaired, never refused: a malformed id is dropped as a key and the row kept (normaliseHome's rule for the same fact). The route's refusals for an id —
   // on an entry that is not on this machine, or one that has no login — are the route's (`DashboardsService.upsertEntry`), which reads the raw value.
-  if (isAccountId(body.accountId)) entry.accountId = body.accountId;
-  if (body.models !== undefined && body.models !== null) {
-    const models = subsetOf(body.models, MODELS);
+  if (isAccountId(sent.accountId)) entry.accountId = sent.accountId;
+  // Only the literal `false` is off: anything else a hand edit left there reads as on, the state every entry had before the switch existed.
+  if (sent.enabled === false) entry.enabled = false;
+  if (sent.models !== undefined && sent.models !== null) {
+    const models = subsetOf(sent.models, MODELS);
     if (!models) return `models must be a non-empty subset of ${MODELS.join(', ')}`;
     entry.models = models;
   }
-  if (body.efforts !== undefined && body.efforts !== null) {
-    const efforts = subsetOf(body.efforts, EFFORTS);
+  if (sent.efforts !== undefined && sent.efforts !== null) {
+    const efforts = subsetOf(sent.efforts, EFFORTS);
     if (!efforts) return `efforts must be a non-empty subset of ${EFFORTS.join(', ')}`;
     entry.efforts = efforts;
   }
@@ -141,11 +143,11 @@ function normaliseHome(v: unknown): HomeEntry | undefined {
   const home: HomeEntry = {};
   if (typeof v.label === 'string') {
     const label = v.label.trim();
-    if (label.length >= 1 && label.length <= DASHBOARD_LABEL_MAX) home.label = label;
+    if (dashboardLabelProblem(label) === null) home.label = label;
   }
   if (typeof v.account === 'string') {
     const account = v.account.trim();
-    if (account.length >= 1 && account.length <= DASHBOARD_ACCOUNT_MAX) home.account = account;
+    if (account !== '' && dashboardAccountProblem(account) === null) home.account = account;
   }
   if (isAccountId(v.accountId)) home.accountId = v.accountId;
   const models = subsetOf(v.models, MODELS);
@@ -155,10 +157,10 @@ function normaliseHome(v: unknown): HomeEntry | undefined {
   return Object.keys(home).length ? home : undefined;
 }
 
-// An integer clamps into 1–100; anything else (a string, a float, null, absent) is the default — `clampHaltAfter`'s rule.
+// An integer clamps into `DASHBOARD_THRESHOLD_LIMITS`; anything else (a string, a float, null, absent) is the default — `clampHaltAfter`'s rule.
 function clampThreshold(v: unknown): number {
   if (typeof v !== 'number' || !Number.isInteger(v)) return DEFAULT_THRESHOLD;
-  return Math.min(100, Math.max(1, v));
+  return Math.min(DASHBOARD_THRESHOLD_LIMITS.max, Math.max(DASHBOARD_THRESHOLD_LIMITS.min, v));
 }
 
 /**

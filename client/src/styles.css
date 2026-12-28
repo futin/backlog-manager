@@ -491,6 +491,9 @@ button.rail-count { cursor: pointer }
    it onto two lines inside a 28 px pill. Held on one line, the four options' floors sum to less than that box and the equal shares fit. */
 .filter-bar-section-fill [role="group"] { display: flex }
 .filter-bar-section-fill [role="group"] button { flex: 1; white-space: nowrap }
+/* `Max points` has seven options where Status has four: at the primitive's 11 px of side padding they outgrow the panel. Each label is three characters at most,
+   so the equal shares centre it with room to spare and the padding goes. The wrapper scopes that to this switch; Status keeps its own. */
+.filter-bar-points [role="group"] button { padding: 0 }
 
 /* The sort panel's rows: 36 px, label 13/500 with its hint at 11, and a tick that is laid out always and shown only on the chosen row so the label never
    shifts. */
@@ -665,16 +668,6 @@ button.rail-count { cursor: pointer }
 /* The card's head: the type glyph and the key left, the crumb pushed right and ellipsised — the crumb is the one value on the row that can be long
    (`↳ PAY-120 Refund flows`), and the key is the card's handle, so the crumb is what gives. */
 .jira-card-head { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--ink3) }
-/* The priority pill, pushed right on the head: 18 px, 11/500. Jira's five names fold to three tones; a custom name is the low look with no glyph. */
-.jira-card-prio {
-  display: inline-flex; align-items: center; gap: 3px; flex: none; margin-left: auto; height: 18px; padding: 0 8px; border-radius: 999px;
-  font-size: 11px; font-weight: 500; white-space: nowrap;
-}
-.jira-card-prio[data-tone="high"] { background: color-mix(in srgb, var(--red) 12%, var(--strip)); color: var(--red) }
-.jira-card-prio[data-tone="med"] { background: color-mix(in srgb, var(--amber-solid) 14%, var(--strip)); color: var(--amber-ink) }
-.jira-card-prio[data-tone="low"], .jira-card-prio[data-tone="other"] { background: var(--strip-hi); color: var(--ink3) }
-/* In Detail's facts the pill is a value in `dd`, which sits at the start of its column like every other value; the head's push-right is the card's alone. */
-.jira-detail-facts .jira-card-prio { margin-left: 0 }
 /* The lane card's priority slot: a page-owned span around `PriorityPill` (a ui-* family a page rule may not name), pushed to the head's right end. It is
    drawn only with a pill, so a card with no priority keeps its key and crumb at the left, where the deck's head keeps them too. */
 .jira-card-prio-slot { margin-left: auto; flex: none; display: inline-flex }
@@ -903,6 +896,17 @@ button.rail-count { cursor: pointer }
   font-size: 11px; font-weight: 500;
 }
 .board-card-queued[data-state="stale"] { background: var(--hairline2); color: var(--ink2) }
+/* The held band (DESIGN.md §8.3): a run stopped this item for a person. The queued band's box and `.ui-pill-warn`'s pair, both declared again here rather
+   than shared, because a band is not a pill and the two are pinned equal by test/board/queued-strip-style.test.ts. The tint and not `--fill-live`: solid
+   amber under the hatch means somebody is on the item now, and this is the item nobody may take. */
+.board-card-held {
+  display: flex; align-items: center; gap: 8px;
+  height: 24px; padding: 0 var(--card-pad-x);
+  background: color-mix(in srgb, var(--amber-solid) 14%, var(--strip)); color: var(--amber-ink);
+  font-size: 11px; font-weight: 500;
+}
+/* One line however long the machine's name is; the title and the item modal carry the rest. */
+.board-card-held > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 
 /* ---------------------------------------------- Settings section
    The page is a band over two hand-balanced columns of cards (DESIGN.md §8.6).
@@ -1017,7 +1021,7 @@ button.rail-count { cursor: pointer }
   background: var(--strip); border: 1px solid var(--hairline2); border-radius: 12px;
 }
 .set-text:focus { outline: none; border-color: var(--ink3) }
-/* A value the field shows but will not send (the Reviewer card's small-group limit out of 1–10000): the red stroke says so where the value sits, focused or
+/* A value the field shows but will not send (the Reviewer card's two numbers, out of range): the red stroke says so where the value sits, focused or
    not, since the focus rule above would otherwise hide it the moment the person goes back to fix it. */
 .set-text[aria-invalid='true'], .set-text[aria-invalid='true']:focus { border-color: var(--red) }
 /* The limit holds at most five digits; 220 px of empty field beside a `300` reads as a text box, not a count. */
@@ -1245,6 +1249,11 @@ button.rail-count { cursor: pointer }
    alerts. */
 .run-controls-note { flex: none; font-size: 12px; color: var(--ink2) }
 .run-controls-error { flex: none; font-size: 12px; color: var(--red) }
+/* A stopped run's branch holds sentences, not chips: the refusal, and the ids still labelled queued, which can be as many as the queue is long (#883). The
+   head's right column never shrinks, so unbounded they make one line as wide as all of them together and widen the page at 390 px — `.run-detail-remote`'s
+   problem (#233, below) and its answer: the cap sits on the text, and each sentence wraps inside it. */
+.run-controls-stopped { max-width: 20ch; justify-content: flex-end; text-align: right }
+.run-controls-stopped > * { flex: 0 1 auto; overflow-wrap: anywhere }
 
 /* §8.8's needs-you fade. The control arrives mid-read — the sweeper has given
    up and a person is the only path left — so it fades in over the slot its
@@ -1331,6 +1340,8 @@ button.rail-count { cursor: pointer }
 .item-facts-dispatch { display: flex }
 /* #225's claim control, under the dispatch one: the chip, or the inline confirm that replaces it, with a refusal on the line below. */
 .item-facts-claim { display: flex; flex-direction: column; align-items: flex-start; gap: 6px }
+/* Why a run stopped this item, in the run's own words: its line breaks kept, and a path or a command longer than the column broken rather than widening it. */
+.hold-reason { white-space: pre-wrap; overflow-wrap: anywhere }
 .item-claim-note { margin: 0; font-size: 12px; color: var(--ink3) }
 .item-plan-prompt { font-size: 12px; color: var(--ink2); user-select: all; overflow-wrap: anywhere }
 
@@ -2119,8 +2130,6 @@ button.rail-count { cursor: pointer }
 .jira-issues-dlv-more { flex: none; font-size: 12px; color: var(--ink3) }
 /* A cell's text beside a mark ellipsises on its own, so the mark keeps its size (the flex row is `min-width: 0`). */
 .jira-issues-cut { min-width: 0; overflow: hidden; text-overflow: ellipsis }
-/* The card's pill sits right on the card head (`margin-left: auto`); in a cell it sits at the start. */
-.jira-issues-prio { margin-left: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis }
 /* `Run ▾` is there for the keyboard and invisible to the eye until the row is pointed at or focused into: `opacity`, never `display` or `visibility`,
    so it stays in the tab order and `:focus-within` can reveal it. The cell does not clip, or the open menu's panel would be cut at the cell edge. */
 .jira-issues-row td.jira-issues-act { overflow: visible; text-align: right } /* td, to beat `.jira-issues-row td`'s overflow: hidden */
@@ -2376,7 +2385,7 @@ button.rail-count { cursor: pointer }
 .jira-setup-figs { display: flex; gap: 20px }
 .jira-setup-fig { display: flex; flex-direction: column; gap: 2px }
 .jira-setup-fig-label { font-size: 11px; color: var(--ink3) }
-.jira-setup-fig b { font-size: 15px; font-weight: 600; color: var(--ink) }
+.jira-setup-fig b { font-size: 15px; font-weight: 600; color: var(--ink); white-space: nowrap }
 .jira-setup-fig-sub { font-size: 11px; color: var(--ink3) }
 .jira-setup-banner-detail { margin-top: 8px; font-size: 12px }
 /* A board row (spec §4.4): name over its fact pills, then the polled age, `Edit` and `Open` on the right. */
@@ -2444,7 +2453,7 @@ button.rail-count { cursor: pointer }
    The rows stand straight on the well, each its own white card — no enclosing Sheet, which had left them no fill of their own (ui-verify 2026-11-05). */
 .dash-page-row[aria-pressed="true"] { background: var(--strip); border-color: var(--ink); box-shadow: inset 0 0 0 .5px var(--ink) }
 .dash-page-ident { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0 }
-.dash-page-account { margin-left: auto; display: inline-flex }
+.dash-page-account { margin-left: auto; display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 8px }
 .dash-page-order {
   display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; font-size: 11px; font-weight: 600; color: var(--ink2);
   border: 1px solid var(--hairline2); border-radius: 6px; font-variant-numeric: tabular-nums
@@ -2587,7 +2596,7 @@ button.rail-count { cursor: pointer }
   padding: 8px 10px; display: flex; flex-direction: column; gap: 4px;
 }
 .run-drawer-item-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap }
-/* An item the run let go of without working it (`isNotRun`, lib/run-detail.ts): the same row, receded, so the live and finished rows above it lead. */
+/* An item the run let go of without working it (`isNotRun`, shared/agent.ts): the same row, receded, so the live and finished rows above it lead. */
 .run-drawer-item-not-run { opacity: .6 }
 .run-drawer-item-id { flex: none; font-size: 12px; color: var(--ink3) }
 .run-drawer-item-title { flex: 1; min-width: 140px; font-size: 12px; color: var(--ink) }
@@ -2718,7 +2727,17 @@ button.rail-count { cursor: pointer }
    everywhere else (mustard groom / cyan execute, DispatchButton's own
    comment on why), so a groomed vs ungroomed item reads the same colour
    here as it will on the card underneath it. */
-.orchestrate-preview-action { font-size: 11px; font-weight: 600 }
+/* `min-width` holds the wider of the two words, `execute`, so the score before it ends at one edge down the whole list. */
+.orchestrate-preview-action { flex: none; min-width: 42px; font-size: 11px; font-weight: 600 }
+/* The `uncommitted` pill follows the title's last word (ItemsStep.tsx), so it needs the gap the row's flex no longer gives it. */
+.orchestrate-flag { margin-left: 8px }
+
+/* A row's story points, between its title and its action word. A fixed width with tabular digits keeps the numbers in one column down the list, `—` for a
+   row nobody scored included, so a queue can be scanned by size. */
+.orchestrate-points {
+  flex: none; min-width: 2ch; text-align: right;
+  font-size: 12px; font-variant-numeric: tabular-nums; color: var(--ink2);
+}
 
 /* The selector's own two rules. `align-items: baseline` on the row head
    (above) leaves a checkbox sitting slightly high against the text it
@@ -2731,13 +2750,24 @@ button.rail-count { cursor: pointer }
    of which a styled span would have to reimplement for a control that
    appears once per row in a dialog people tab through. */
 .orchestrate-select { flex: none; align-self: center; accent-color: var(--accent); cursor: pointer; margin: 0 }
+.orchestrate-select:disabled { cursor: not-allowed }
+/* Why the row above it cannot be ticked, under the title: a sentence, so it gets a line of its own rather than a pill that would push the score out of its
+   column. */
+.orchestrate-held-note { display: block; font-size: 12px; color: var(--ink2) }
 
-/* Sits between the preview note and the rows, sharing the row gap so the
-   count reads as a header for the list rather than a floating caption.
-   `margin-left: auto` on the first button pushes both controls right,
-   keeping the count on the same line at the left edge where the eye
-   already is. */
-.orchestrate-select-actions { display: flex; align-items: center; gap: 8px; margin-bottom: 8px }
+/* The `max points` picker and the count it changes, on one line above the list's own controls: the limit at the left, what it leaves at the right. It wraps
+   on a phone, where the two do not fit side by side. */
+.orchestrate-points-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 8px }
+.orchestrate-points-field { display: flex; align-items: center; gap: 8px }
+
+/* Sits between the preview note and the rows, sharing the row gap so its
+   text — the hidden line on step 1, the count on step 2 — reads as a header
+   for the list rather than a floating caption. `margin-left: auto` on the
+   first button pushes the controls right, keeping that text on the same
+   line at the left edge where the eye already is. It wraps, because on a phone
+   that text and three chips are wider than the sheet, and `flex-end` keeps a
+   chip that wrapped at the right with the others. */
+.orchestrate-select-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-bottom: 8px }
 .orchestrate-select-actions button:first-of-type { margin-left: auto }
 .orchestrate-preview-action.groom { color: var(--mustard) }
 .orchestrate-preview-action.execute { color: var(--cyan) }
@@ -3393,6 +3423,12 @@ button.rail-count { cursor: pointer }
 .runs-count-done { font-size: 13px; font-weight: 500; color: var(--ink) }
 .runs-count-total { font-size: 13px; color: var(--ink3) }
 .runs-row-wall { flex: none; font-size: 12px; color: var(--ink3); font-variant-numeric: tabular-nums }
+/* What an ended run left parked (§8.4.1): a strip under the row's head, inside the row, in the parked block's own amber so the two read as one thing. It spans
+   the row edge to edge — the negative margins undo `.runs-row`'s `10px 12px` padding — so the selection rule and the hover ground belong to the head above it. */
+.runs-row-parked {
+  margin: 5px -12px -10px; padding: 5px 12px; font-size: 12px;
+  color: var(--amber-ink); background: color-mix(in srgb, var(--amber-solid) 8%, var(--strip)); font-variant-numeric: tabular-nums;
+}
 /* The Live card (spec §4.6) is a `.runs-row` wearing the `ui-stripe` edge, so it keeps the row's hairline, padding and hover. Three things differ. Its
    progress line sits 4 px under the meta line. The stripe and the selection marker both want `box-shadow`, and the selected row's inset 2 px ink rule
    (`.runs-row[aria-current]`, earlier) would otherwise replace the stripe: the card keeps the stripe and draws the selection as an ink outline inside it.
@@ -3672,6 +3708,31 @@ button.rail-count { cursor: pointer }
   font-weight: 400;
 }
 
+/* The parked block (§8.4.1, body item 5): a card of its own on the run's sheet, because it is the one part of an ended run that still asks for something. The
+   amber is `.run-drawer-attn`'s stroke, and the tint stays on the head: twelve tinted rows would read as twelve alarms. */
+.parked-block { margin: 20px 0 0; border: 1px solid color-mix(in srgb, var(--amber-solid) 35%, var(--hairline)); border-radius: 12px; background: var(--strip); overflow: hidden }
+.parked-head { display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: color-mix(in srgb, var(--amber-solid) 8%, var(--strip)) }
+.parked-head-text { flex: 1 1 auto; min-width: 0 }
+.parked-title { font-size: 15px; font-weight: 500; color: var(--ink) }
+.parked-sub { font-size: 13px; color: var(--ink2); line-height: 1.45; font-variant-numeric: tabular-nums }
+.parked-error { margin: 0; padding: 8px 14px; font-size: 12px; line-height: 1.45; color: var(--red); border-top: 1px solid var(--hairline); overflow-wrap: anywhere }
+.parked-rows { list-style: none; margin: 0; padding: 0 }
+.parked-row { display: grid; grid-template-columns: minmax(40px, auto) minmax(0, 1fr) auto; column-gap: 12px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--hairline) }
+.parked-row-id { align-self: start; font-size: 13px; line-height: 1.45; color: var(--ink3); font-variant-numeric: tabular-nums }
+.parked-row-main { min-width: 0 }
+.parked-row-title { font-size: 13px; line-height: 1.45; color: var(--ink); overflow-wrap: anywhere }
+/* Three lines of what can be a page of a session's words; the title attribute holds the rest. */
+.parked-row-reason {
+  margin-top: 2px; font-size: 12px; line-height: 1.5; color: var(--ink2); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+}
+.parked-row-end { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; max-width: 180px; text-align: right; font-size: 12px; color: var(--ink3) }
+@media (max-width: 700px) {
+  .parked-head { flex-direction: column; align-items: flex-start }
+  .parked-row { grid-template-columns: minmax(40px, auto) minmax(0, 1fr); row-gap: 6px }
+  .parked-row-end { grid-column: 2; justify-content: flex-start; max-width: none; text-align: left }
+}
+
 /* The one failure this pane can hit on its own (the tail fetch — the list
    and the poll it reads `summary`/`live` from are both handled upstream).
    Red rather than the amber .run-drawer-note: that note reports a
@@ -3927,17 +3988,15 @@ button.rail-count { cursor: pointer }
 }
 .run-track-val-none { color: var(--ink3); font-weight: 400 }
 .run-track-val-when { color: var(--ink2); font-weight: 400 }
-/* Absolutely positioned beside the dot rather than laid out inline with it:
-   the badge only ever appears on one column out of seven (`fixing`), and
-   reserving space for it on every node so the seven names/values still line
-   up under one another would waste the other six columns' worth of it on a
-   badge they can never show. An 11/500 pill on the node it counts, because
-   the number is a property of that stage and nowhere else. */
+/* An 11/500 pill on the node it counts, because the number is a property of
+   that stage and nowhere else. It is the last line of its own column, under
+   the duration: `2 of 4` is about 40 px wide, and beside the dot it hid the
+   next node's wherever the columns are narrow (44 px each in the detail pane
+   of a 1101 px window). Only an item that ran a fix loop is a line taller. */
 .run-track-loops {
-  position: absolute; left: calc(50% + 10px); top: -4px;
   font-size: 11px; font-weight: 500; color: var(--ink);
   background: var(--strip-hi); border-radius: 999px;
-  padding: 0 6px; line-height: 16px; z-index: 2;
+  padding: 0 6px; line-height: 16px; white-space: nowrap;
 }
 @media (max-width: 700px) {
   /* The value is what can least afford to wrap or truncate on a seven-column
@@ -3946,8 +4005,8 @@ button.rail-count { cursor: pointer }
   .run-track-val { font-size: 11px }
   /* Seven equal columns still (§8.4.3), but each at least as wide as the longest stage word plus its gutter: at 390 px a `minmax(0, 1fr)` column is about
      39 px and `dispatched` alone is 54 px at the 11 px floor, so the words clipped (#474). The track scrolls sideways inside itself instead, the way the
-     old PRs Matrix did. `overflow-x: auto` turns the y-axis to `auto` too, which would clip the `×N` fix-loop pill (`top: -4px`), so 6 px of the base
-     `margin-top: 12px` moves into `padding-top`: the pill stays inside the scroll box and the spacing is unchanged. */
+     old PRs Matrix did. `overflow-x: auto` turns the y-axis to `auto` too, which would clip the current dot's ring, so 6 px of the base
+     `margin-top: 12px` moves into `padding-top`: the ring stays inside the scroll box and the spacing is unchanged. */
   .run-track {
     grid-template-columns: repeat(7, minmax(64px, 1fr)); overflow-x: auto; overscroll-behavior-x: contain;
     margin-top: 6px; padding-top: 6px;
@@ -4613,6 +4672,8 @@ button.rail-count { cursor: pointer }
 /* Marker — the word on a card's marker row (§8.3). No fill, no stroke: a row
    of four filled pills on a card this size is a second card. */
 .ui-marker { font-size: 11px; font-weight: 500; white-space: nowrap; color: var(--ink3) }
+/* The item's score, `5 points`. A step above the row's `--ink3` words because it is the one compared card against card; no accent, a size is not a state. */
+.ui-marker-points { color: var(--ink2) }
 .ui-marker-groomed { color: var(--green) }
 .ui-marker-kind { color: var(--ink3) }
 .ui-marker-done { color: var(--ink3) }
@@ -4634,6 +4695,13 @@ button.rail-count { cursor: pointer }
    for anything that is context rather than content (§8.1). The band's matching
    clause left for the shell's tracker chip (the tracker strip spec, §6). */
 .item-body-tracker { margin: -4px 0 12px; font-size: 12px; font-weight: 400; color: var(--ink3) }
+
+/* What happened to the body's text while the modal was open (#884): it changed, or could not be read again. --ink2 at 13, a step above the poll-age line, since
+   it is about the plan being read and not only its age. `Read again` sits under it, on the left like the sentence it answers — and in the middle when there is
+   no text at all, under `.drawer-empty`'s centred line. */
+.item-body-notice { margin: 0 0 12px; font-size: 13px; font-weight: 400; line-height: 1.45; color: var(--ink2) }
+.item-body-again { margin: 0 0 12px }
+.item-body-again-only { text-align: center }
 
 /* ProgressRow — §7's progress row: name + value, a 10 px bar, a caption under.
    The track is flat --steel with no hatch and the fill carries it (§2). */
@@ -4761,6 +4829,10 @@ button.rail-count { cursor: pointer }
 .ui-seg-track button { height: 30px; padding: 0 12px; border: 0; border-radius: 9px; background: none }
 .ui-seg-track button:hover:not(:disabled) { background: none }
 .ui-seg-track button.on { background: var(--strip); box-shadow: 0 1px 2px var(--shadow) }
+/* Both skins: the hover rules above out-rank `.on`, and a pointer rests on an option right after it is clicked, so without this the pick loses its fill at the
+   moment a reader looks for it. */
+.ui-seg-pill button.on:hover:not(:disabled) { background: var(--strip) }
+.ui-seg-track button.on:hover:not(:disabled) { background: var(--strip) }
 
 /* Select and NumberField — the other two of the 36 px family (§8.6).
    `max-width: 100%` because a native select is as wide as its longest option, and an option's label is data — the Skills picker in the launch sheet lists every run
@@ -5155,8 +5227,8 @@ tr.ui-stripe > :first-child { box-shadow: inset 3px 0 0 var(--stripe, transparen
 
 /* The Jira issue's marks (§8.9.1, parent-lanes spec §3.2, §3.4) — one look each wherever the Jira section draws an issue: the lane card and header, Detail,
    the List, Mentions and the children tree all draw `IssueTypeTile` and `PersonMark` / `InitialsDisc` since #658, which deleted the page-local
-   `.jira-card-type` and `.jira-card-av` copies. `.jira-card-prio` and `.jira-status-dot` remain page-local with the same values as `.ui-prio` / `IssueStatus`
-   until those adopt the primitives too; the tints below repeat theirs exactly, so the daylight suite measures the same pairs. */
+   `.jira-card-type` and `.jira-card-av` copies. `.jira-card-prio` followed them in #936. `.jira-status-dot` remains page-local with the same values as
+   `IssueStatus` until it adopts the primitive too. */
 /* IssueTypeTile — an 18 px radius-5 tile round the type glyph. Bug and story are tinted marks; every other type is the neutral tile. */
 .ui-issue-type { display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; border-radius: 5px; background: var(--strip-hi); color: var(--ink2) }
 .ui-issue-type > svg { stroke: currentColor }
@@ -5164,9 +5236,11 @@ tr.ui-stripe > :first-child { box-shadow: inset 3px 0 0 var(--stripe, transparen
 .ui-issue-type[data-tone="story"] { background: color-mix(in srgb, var(--green-solid) 14%, var(--strip)); color: var(--green) }
 /* ProjectTile — the project key's first letter in the neutral tile (§8.9.1, §8.9.2): no glyph, so the size and weight are the letter's own. */
 .ui-issue-type[data-kind="project"] { font-size: 11px; font-weight: 600; line-height: 1 }
-/* PriorityPill — 18 px, 11/500. Jira's five names fold to three tones; a custom name is the low look with no glyph. Where it sits is the composer's. */
+/* PriorityPill — 18 px, 11/500. Jira's five names fold to three tones; a custom name is the low look with no glyph. Where it sits is the composer's:
+   it carries no margin. `max-width` and `overflow` keep it inside the List's fixed-width Priority column, where a site's own priority name can be any length:
+   the name is cut inside the pill, never the pill at the cell's edge. */
 .ui-prio {
-  display: inline-flex; align-items: center; gap: 3px; flex: none; height: 18px; padding: 0 8px; border-radius: 999px;
+  display: inline-flex; align-items: center; gap: 3px; flex: none; max-width: 100%; min-width: 0; overflow: hidden; height: 18px; padding: 0 8px; border-radius: 999px;
   font-size: 11px; font-weight: 500; white-space: nowrap; background: var(--strip-hi); color: var(--ink3);
 }
 .ui-prio[data-tone="high"] { background: color-mix(in srgb, var(--red) 12%, var(--strip)); color: var(--red) }

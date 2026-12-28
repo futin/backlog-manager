@@ -329,12 +329,24 @@ export interface BacklogItem {
   /**
    * Set beside `inReview` when no PR that references this issue is OPEN (`TrackerPollerService.reviewPullOpen`): nothing referenced it, the latest one closed
    * unmerged, merged into a non-default base, or merged with its base not learned yet. The label then guards work no PR carries — unpushed on some machine,
-   * or lost — so `inReviewBlock` says `IN_REVIEW_NO_PR_REASON` instead of claiming a PR is open, and the item modal offers **Lift review**. Never lifts by
-   * itself: in-place work unpushed on another machine leaves nothing here to see, and the label is the one guard that works across machines.
+   * or lost — so `inReviewBlock` says `IN_REVIEW_NO_PR_REASON` (and `reviewWork` below) instead of claiming a PR is open, and the item modal offers **Lift
+   * review**. Never lifts by itself: in-place work unpushed on another machine leaves nothing here to see, and the label is the one guard that works across machines.
    *
    * **Optional, `true` or absent, and never `false`,** `inReview`'s rule; the mapper is the only writer, and never sets it without `inReview`.
    */
   inReviewNoPr?: true;
+  /**
+   * Where the work an `inReviewNoPr` label guards was last seen (#995) — what `inReviewBlock` ends its sentence with, so finished work nobody pushed does not
+   * read the same as work that is lost. Present exactly when `inReviewNoPr` is, absent otherwise; the mapper is its only writer.
+   *
+   * `host` is the newest execute claim's machine as that claim spelled it (`newestExecuteClaim`), `null` when no execute claim recorded one. It is never
+   * compared with this server's own name: the board is also read from other machines and from a phone, where "this machine" is ambiguous.
+   *
+   * `onOrigin` is whether `execute/<n>` is among origin's branches (`TrackerPollerService.executeOnOrigin`). **`null` means origin was not read, which is
+   * never the same as `false`** — a failed read must not say a branch is missing. Origin is read for open issues only, so do not read this on a closed item;
+   * `inReviewBlock` is null there.
+   */
+  reviewWork?: { host: string | null; onOrigin: boolean | null };
   /**
    * A plan written unattended (backlog-tick) that a human has not yet approved: a tracker issue carrying the `plan-review` label, or a files item whose
    * frontmatter has a `plan-review: true` line. Removing the label, or the line, is the approval. Gates will read it — the dispatch ladders, the queue
@@ -357,6 +369,28 @@ export interface BacklogItem {
    */
   unvetted?: true;
   /**
+   * A TRACKER item an orchestrator run stopped for a person, and nobody has cleared since: what stopped it, when, and where the work was left. Derived on every
+   * read from the claim comment the run already wrote (`server/src/tracker/hold.ts`), so it holds on every machine with no label to keep in step. Every
+   * execute gate reads it — the dispatch ladders, the orchestrator's queue, a tick, and `backlog-execute`'s refusal — through `holdBlock` or a copy of its
+   * sentence; a groom does not.
+   *
+   * **Optional, an object or absent, and never `false` or `null`,** by `unvetted`'s rule, with ONE writer: `server/src/tracker/map-issue.ts`. Only an open
+   * issue carries it. It can stand beside a `holder`, when a session started by hand took the item after the stop, and never beside a run's.
+   * A files item has no
+   * claim to read, so it never carries it.
+   */
+  hold?: ItemHold;
+  /**
+   * An open TRACKER item whose claims this server cannot tell yet, so a missing `hold` or `holder` here means "not looked at" and not "none". Either the
+   * repo's comments have not been read to the end since the server started — every open item of the repo then, for the seconds up to the first sync or for as
+   * long as that read keeps failing — or this one issue has a claim comment by somebody whose permission is not known yet, which can outlast the read.
+   * `commentsUnreadBlock` refuses an execute on it. The orchestrator waits one poll, then refuses to build a queue when every item carries it and gates only
+   * the ones that do otherwise. A tick passes over the item, for an execute and for a groom.
+   *
+   * **Optional, `true` or absent, and never `false`,** by `unvetted`'s rule, with ONE writer: `GithubSource.markUnread`.
+   */
+  commentsUnread?: true;
+  /**
    * A TRACKER item, in ANY section, whose issue author `trustedAssociation` trusts — `OWNER`, a `MEMBER`/`COLLABORATOR` with confirmed write access, or an
    * issue with no `author_association` at all (the shared "absent is trusted" rule). The bare authorship fact, distinct from `unvetted`: no pin changes it,
    * and it is set on ideas and refactors too, because a refactor's promote is judged by the REFACTOR's author (the promoted task is a new issue we author).
@@ -370,6 +404,7 @@ export interface BacklogItem {
   filedByUs?: true;
   /**
    * The newest tick outcome a repo writer PUBLISHED on this TRACKER item's issue (#835) — a `TICK_OUTCOME_MARKER` comment `tick.mjs record … failed` posts,
+   * or `decide` when it recovers a killed tick (#886),
    * and `tick.mjs forget` answers with a `forgotten` one. Tick records are per machine (`~/.backlog-manager/tick/`), while a tracker project's queue is shared
    * through the issue, so without this a failure one machine recorded was re-run by every other machine ticking the same project, on the same bytes.
    *
@@ -380,6 +415,16 @@ export interface BacklogItem {
    */
   tickOutcome?: { outcome: TickOutcomeKind; kind: 'execute' | 'groom'; hash?: string; at: string; host: string };
   /**
+   * The item's story points: how big its plan is next to the finished items of the same project. A tracker item reads it off its `points:<n>` label
+   * (`map-issue.ts`), a files item off its `points:` frontmatter line (`scan.util.ts`), and both show a score wherever they find one, whatever the section.
+   *
+   * **A number or no key at all**, by `planReview`'s rule and each reader's own spread: absent is "not scored", drawn as `—` on the Orchestrate sheet and as
+   * nothing on a card, and never read as `0`, because an item nobody has scored is not a small one. No dispatch or orchestrator gate reads it. Three limits a
+   * person sets do: the Board's `Max points` filter, the Orchestrate sheet's points filter, and a tick's `maxPoints` (`TickConfig`), which leaves an item above
+   * it, or one nobody has scored, unexecuted.
+   */
+  points?: Points;
+  /**
    * Who holds this TRACKER item's claim right now (#225) — the lowest-id unreleased claim (`heldClaim`, #348), which is the same claim `started` and `phase`
    * are read from. Absent for a files item, an unclaimed issue and a released claim, by the spread `runnerFix` uses, so `'holder' in item` means what it says.
    *
@@ -389,6 +434,20 @@ export interface BacklogItem {
    * run's id, and a run-held claim offers no control at all.
    */
   holder?: ItemHolder;
+}
+
+/**
+ * Every value a score can have, ascending: the Fibonacci-like scale Jira story points use, whose gaps widen because a big item is guessed at more roughly than
+ * a small one. The one home of the list for the server and the client; the skill tools hold a hand copy (a skill's `tools/` may import nothing from here),
+ * pinned by `test/guards/item-reader-twin.test.ts`, and the tick's own by `test/guards/tick-breaker-twin.test.ts`.
+ */
+export const POINTS = [1, 2, 3, 5, 8, 13] as const;
+
+export type Points = (typeof POINTS)[number];
+
+/** Numbers only: `'5'` off a request body is a mistake worth hearing about, not a five. */
+export function isPoints(value: unknown): value is Points {
+  return (POINTS as readonly unknown[]).includes(value);
 }
 
 /** `BacklogItem.holder`'s shape. */
@@ -552,8 +611,19 @@ export interface SweepRefusal {
   retryAt?: string;
 }
 
+/** `POST /api/github/sweep`'s body: `repo` names the one repository to sweep, absent sweeps every connected one. The other three sweep routes take no fields. */
+export interface GithubSweepRequest {
+  repo?: string;
+}
+
+/** `POST /api/trackers/sync`'s body: one repo's sync interval on this machine (#17). */
+export interface TrackerSyncRequest {
+  repo: string;
+  interval: SyncInterval;
+}
+
 /**
- * `GET /api/trackers` — everything the Shared Settings page's Sources card and
+ * `GET /api/trackers` — everything the Sources card on Settings › General and
  * GitHub › Settings' Sync card draw (task-45, spec §5.6), and deliberately nothing else. There is no
  * connections file — a project is connected by committing `backlog/source.json`,
  * which is `backlog.mjs connect`'s job and nobody else's. The card's one write,
@@ -790,6 +860,56 @@ export interface PrResolvePayload {
   resolves: PrResolveState[];
 }
 
+// ── Resolve parked items ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// `docs/subsystems/api.md`. Resolve parked starts one `backlog-resolve` session on an ended run's parked items; the server keeps the in-memory reservation
+// (`agents/resolve-parked.service.ts`) and reads the session's progress file and lock, and says of every parked item whether it still needs work.
+
+/** Where a resolve session is with one item, as it writes it. `checking`, `asks` and `working` are the ones only a live session can be in. */
+export type ResolveParkedState = 'checking' | 'asks' | 'working' | 'pr-open' | 'closed' | 'held' | 'left';
+
+/** `POST /api/agents/dispatch-resolve-parked`'s body — nothing else is read: the trigger is composed server-side, and the items are the session's to find. */
+export interface ResolveParkedRequest {
+  project: string;
+  runId: string;
+}
+
+/** One parked item, under the newest run that parked it. */
+export interface ResolveParkedItem {
+  /** The bare issue number. */
+  id: string;
+  title: string;
+  /** Why it was parked, from the newest run that recorded a branch for it. */
+  reason: string | null;
+  /** What a session would do with it first. A guess made from the run file alone; the session decides after its own check. */
+  hint: string;
+  /** From the tracker's cache; `unknown` until this process has synced the repo once. */
+  issue: 'open' | 'closed' | 'unknown';
+  pr: { number: number; url: string } | null;
+  /** Whether it still needs work: its issue is not closed and no pull request is open for it. */
+  counts: boolean;
+  /** The session's word for it; `stopped` when its session is gone and left it unfinished; `null` when no session touched it, or what one said is over. */
+  state: ResolveParkedState | 'stopped' | null;
+  note: string | null;
+  loop: number | null;
+  loops: number | null;
+}
+
+/** One ended run with parked items. A run is still listed when none of its items counts any more. */
+export interface ResolveParkedRun {
+  project: string;
+  runId: string;
+  /** The session working on this run's items; `sessionId` is `null` while the spawn is still answering, or when it never said. */
+  live: { sessionId: string | null } | null;
+  /** How many questions the live session asked in its one round. */
+  questions: number;
+  items: ResolveParkedItem[];
+}
+
+/** `GET /api/agents/resolve-parked`'s answer: this machine's ended runs of GitHub-backed projects that have a parked item no later run took over. */
+export interface ResolveParkedPayload {
+  runs: ResolveParkedRun[];
+}
+
 // ── GitLab connection (Jira › delivery) ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 // Spec: docs/superpowers/specs/2026-11-12-gitlab-connection-design.md §5–§6. Read-only, in memory, keyed by GitLab project; `server/src/gitlab/poller.service.ts`
 // is the one writer of everything below.
@@ -923,6 +1043,16 @@ export interface GitlabPayload {
   status: GitlabStatus;
   jiraProjects: Record<string, GitlabProjectView[]>;
   mrs: GitlabMr[];
+}
+
+/** `POST /api/gitlab/sync`'s body: this machine's GitLab sweep interval (#527). */
+export interface GitlabSyncRequest {
+  interval: SyncInterval;
+}
+
+/** `POST /api/prs/refresh`'s body: `repo` forces that one repository's read, absent forces every repo the list reads. */
+export interface PrRefreshRequest {
+  repo?: string;
 }
 
 /** `POST /api/prs/merge`. `headSha` is the head the page read (40 lowercase hex); GitHub refuses the merge with a 409 if the head has moved since. */
@@ -1148,6 +1278,16 @@ export interface JiraBuiltinModelsWrite extends JiraModelEffort {
   builtin: JiraBuiltinModelKey;
 }
 
+/**
+ * `POST /api/jira/builtin-models`'s body, a type of its own beside the validated answer above, as `JiraRepoDefaultsWrite` is beside its result: the Skills
+ * card always sends both halves of the pair, `null` for "Settings default", which the answer spells as an absent key.
+ */
+export interface JiraBuiltinModelsRequest {
+  builtin: JiraBuiltinModelKey;
+  model: string | null;
+  effort: string | null;
+}
+
 /** `POST /api/jira/issue/assign`'s body. The account is always the server's own `me` — a body carrying another is ignored. */
 export interface JiraIssueAssignRequest {
   key: string;
@@ -1202,7 +1342,10 @@ export function isJiraBuiltin(raw: unknown): raw is JiraBuiltin {
   return typeof raw === 'string' && (JIRA_BUILTINS as readonly string[]).includes(raw);
 }
 
-/** The built-ins' menu words (spec §7), one home so the menu, the launch sheet's Action select and a test read the same strings. */
+/**
+ * The built-ins' full names (spec §7): the Run menu's rows, the Skills card's, and a link's label on Sessions and the List. The launch sheet's tiles are the
+ * one surface with shorter words of its own, `JIRA_BUILTIN_TILE_LABELS`.
+ */
 export const JIRA_BUILTIN_LABELS: Record<JiraBuiltin, string> = {
   execute: 'Work it end to end',
   context: 'Open with the ticket loaded',
@@ -1210,6 +1353,15 @@ export const JIRA_BUILTIN_LABELS: Record<JiraBuiltin, string> = {
   review: 'Review the MR',
   // Like `review`, a link label and never a menu row: a reply draft starts from the mention on Jira › Mentions, not from Run ▾.
   reply: 'Draft a reply'
+};
+
+/**
+ * The launch sheet's tile titles for the two built-ins it offers (DESIGN.md §8.9.5): shorter than the menu's names, because a tile draws a glyph over the title
+ * and says the rest on its own line under it. `review` and `reply` have none — a review sheet's one tile is named by its half, and a reply never opens it.
+ */
+export const JIRA_BUILTIN_TILE_LABELS: Record<Extract<JiraBuiltin, 'execute' | 'context'>, string> = {
+  execute: 'End to end',
+  context: 'Ticket loaded'
 };
 
 /** Which half of the review a `review` Run does: ask CodeRabbit to review, or fix what it found (spec 6). The server derives it and 409s a mismatch.
@@ -1442,9 +1594,14 @@ export interface JiraLink {
  * throws is logged and costs nothing else by contract, so without this the store can run memory-only for its whole life and a restart drops every link and
  * unlink with nobody told: 2026-11-04, a path in the compose stack's read-only mount. Optional in the type only so older fixtures stay valid; the route always
  * sends it, and the client reads an absent one as `null`.
+ *
+ * `folders` is every folder a live link's session counts for, once for the link's `repo` and once for its row's `projectPath` (`[]` with no row or no path):
+ * the folder and those above it in the same repository, and the main checkout a linked worktree was cut from. The server lists them (`sessionFolders`)
+ * because that takes reading `.git` on disk, and the review gate compares them with the MR's candidate repos. `null` for an ended link; absent only from a
+ * server older than the field.
  */
 export interface JiraSessionsPayload {
-  links: (JiraLink & { state: JiraSessionState; row: DashboardRow | null; stateSince: string })[];
+  links: (JiraLink & { state: JiraSessionState; row: DashboardRow | null; stateSince: string; folders?: { repo: string[]; row: string[] } | null })[];
   reachable: boolean;
   rowsAt: string | null;
   saveError?: JiraSaveError | null;
@@ -1530,7 +1687,10 @@ export interface JiraStatusPayload {
   /** `sweep` is every call the last tick made, however many boards it swept; `last429At` is an ISO instant or `null`. */
   calls: { sweep: number; last429At: string | null };
   live: Record<string, JiraLiveSession>;
-  /** The poller's `armed` getter: a tick is scheduled. The Connection row's `every 15 s` / `idle` has no other source. Always `false` while unconfigured. */
+  /**
+   * True while a tick is scheduled or a sweep is running. Not the poller's `armed` getter, which is false for the length of a sweep. The Connection row's
+   * `every 15 s` / `idle` has no other source. Always `false` while unconfigured.
+   */
   armed: boolean;
   /**
    * `os.homedir()`, read per call, `null` while unconfigured. The Repositories card shows a path under `$HOME` as `~` and the browser has no other way to
@@ -1895,6 +2055,31 @@ export interface AgentPlan {
  */
 export type LaunchSurface = 'dashboard' | 'desktop';
 
+/** Body of `POST /api/agents/plan`: the absolute path of the item the launch sheet was opened for, in a body so it stays out of logs and history. */
+export interface AgentPlanRequest {
+  itemPath: string;
+}
+
+/**
+ * Body of `POST /api/agents/pause`: the project whose run stops at its next item boundary. `cancel: true` withdraws the request, and only a literal `true`
+ * does — anything else is read as a pause.
+ */
+export interface RunPauseRequest {
+  project: string;
+  cancel?: boolean;
+}
+
+/** Body of `POST /api/agents/stop`. `cancel` is here only to be refused: a stop cannot be withdrawn, so `cancel: true` is a 409 (bug-53) and the board never sends it. */
+export interface RunStopRequest {
+  project: string;
+  cancel?: boolean;
+}
+
+/** Body of `POST /api/agents/resume`: the project whose crashed or paused run to resume. */
+export interface RunResumeRequest {
+  project: string;
+}
+
 /** Body of `POST /api/agents/dispatch`. */
 export interface AgentDispatchRequest {
   itemPath: string;
@@ -1972,10 +2157,10 @@ export type ItemDispatchResult = AgentDispatchResult | { surface: 'desktop' };
  * prompt (the server composes the prompt itself; see `AgentsService.ORCHESTRATE_PROMPT`).
  *
  * This is the NARROW shape. The server's `AgentOrchestrateRequest` (`server/src/agents/agents.service.ts`) is derived from it with `permissionMode`,
- * `mergeMode` and `questionMode` widened to `string` and `ids` to `unknown`, because it reads a body it cannot trust and its `resolve*` methods are the one
- * place each of those becomes the union; a caller composing the request on the client already has the real unions in scope, so there is no reason to widen
- * them just to send them over the wire. Every other field is this declaration's own on both sides, and a compile-time assertion beside the server type fails
- * the typecheck when the two key sets disagree in either direction.
+ * `mergeMode` and `questionMode` widened to `string` and `fixLoopLimit`, `ids` and `review` to `unknown`, because it reads a body it cannot trust and its
+ * `resolve*` methods are the one place each of those becomes the real type; a caller composing the request on the client already has the real types in scope,
+ * so there is no reason to widen them just to send them over the wire. Every other field is this declaration's own on both sides, and a compile-time assertion
+ * beside the server type fails the typecheck when the two key sets disagree in either direction.
  */
 export interface StartOrchestrateRequest {
   /** The registered project's absolute path — `RegistryProject.path`, the same string `OrchestratorRun.project` carries. Never a dashboard dirName: that key
@@ -1995,6 +2180,11 @@ export interface StartOrchestrateRequest {
    * read out of the archive months later, where "the runner was told to park" and "nobody said" are different claims.
    */
   questionMode?: QuestionMode;
+  /**
+   * How many fix loops each item gets, `FIX_LOOP_LIMIT_MIN` to `FIX_LOOP_LIMIT_MAX`. Sent on every launch for `questionMode`'s reason: absent resolves to
+   * `FIX_LOOP_LIMIT_DEFAULT`, the figure an untouched sheet shows, but the value is written into `run.json`, where "told 2" and "nobody said" differ.
+   */
+  fixLoopLimit?: number;
   /**
    * The branch this run gates at, cuts worktrees from and merges into. Absent means `main`.
    *
@@ -2034,9 +2224,12 @@ export interface StartOrchestrateRequest {
  */
 export interface MergeCheckResult {
   covered: boolean;
-  /** Absolute path of the settings file whose `permissions.allow` entry covers the merge, or `null` when nothing does. Display-only data for the sheet's
-   *  setup hint — the client only ever reads it, never writes it (the design's own non-goal: the sheet must never offer to write the file for the user). */
+  /** Absolute path of the settings file whose `permissions.allow` list covers the merge by itself, or `null` when none does — which includes `covered: true`
+   *  from rules split across files, so read `covered` for the answer and never `source !== null`. Display-only data for the sheet's setup hint —
+   *  the client only ever reads it, never writes it (the design's own non-goal: the sheet must never offer to write the file for the user). */
   source: string | null;
+  /** The `mergeAllowRules` entries whose commands no settings file allows yet — what the setup hint lists. Empty exactly when `covered` is true. */
+  missing: string[];
 }
 
 /**
@@ -2098,6 +2291,17 @@ export interface JiraDispatchRequest {
   prompt?: string;
 }
 
+/** Body of `POST /api/agents/jira-stop`, `/jira-link` and `/jira-unlink`: one session of one ticket, because a ticket can hold several live ones. */
+export interface JiraSessionRequest {
+  key: string;
+  sessionId: string;
+}
+
+/** Body of `POST /api/agents/jira-open-desktop`. No key: the hand-over is about the session, not a ticket. */
+export interface JiraOpenDesktopRequest {
+  sessionId: string;
+}
+
 /**
  * 200 body of `POST /api/agents/dispatch-jira`. `assigned` is false when no assign was asked AND when the ticket was already the caller's (no call was sent);
  * `transitioned` is the NAME of the transition applied, or `null`. `session` is what `JiraStatusPayload.live` will show for the key, so the sheet can draw it
@@ -2155,9 +2359,13 @@ export interface StopResult {
    * never-claimed one after it — so a clean sweep and a
    * `files` project — which has no label to sweep — answer the same shape they
    * always did. A failure here is a warning and never fails the stop: the label
-   * is advisory, and the `--abort` session the stop spawns repeats the sweep, so
-   * whatever this one left behind is finished by a session that is already
-   * coming.
+   * is advisory, and the `--abort` session the stop spawns repeats the sweep.
+   * With `abortRefused` set no such session is coming, so the board then names
+   * these ids beside the refusal and leaves the labels to a person (#883).
+   *
+   * Absent is NOT proof that every label is gone. The sweep asks only about never-claimed items, and a claim's own removal of the label is not
+   * checked, so a claimed item can still carry it; and a tracker project the server has no writer for (unregistered, or a marker it cannot use) is
+   * never asked about at all.
    */
   unqueueFailed?: string[];
 }
@@ -2328,6 +2536,18 @@ export type QuestionMode = 'decide' | 'park';
  * caller restates the union by hand.
  */
 export const QUESTION_MODES: readonly QuestionMode[] = ['decide', 'park'];
+
+/**
+ * How many fix loops one orchestrated item gets before the run hands it to a person: a whole number from MIN to MAX, DEFAULT when nobody said. Review findings
+ * and failing checks spend the same count (`RunQueueItem.fixLoops`), so this is one limit per item and not one per kind.
+ *
+ * Three constants and not a list like `QUESTION_MODES` above, because this is a scale: the launch route and the tool ask whether a number is on it, and the
+ * settings row steps along it. Each stays an `export const` on one line — `orchestrate.mjs` imports nothing from here and keeps a hand copy, and the test that
+ * holds the two together reads these lines.
+ */
+export const FIX_LOOP_LIMIT_MIN = 1;
+export const FIX_LOOP_LIMIT_MAX = 6;
+export const FIX_LOOP_LIMIT_DEFAULT = 2;
 
 /**
  * The orchestrator's one-way pipeline for a single queue item, pending
@@ -2581,6 +2801,13 @@ export interface RunQueueItem {
   /** The backlog item's own id — the same id `backlog.mjs` uses. */
   id: string;
   title: string;
+  /**
+   * The item's story points when the run started, `null` for one nobody had scored. A snapshot, never re-read: the retro compares scores with what the items
+   * cost, and a score corrected after the work would make that comparison agree with itself. It gates and orders nothing.
+   *
+   * Optional for the reason `usage` below is: `init` always writes it, and every run file older than the field has no such key.
+   */
+  points?: Points | null;
   stage: RunStage;
   /**
    * The headless `claude -p` session working this item, or `null` before
@@ -2634,6 +2861,14 @@ export interface RunQueueItem {
   worktree: string | null;
   /** The item's working branch name, or `null` for the same reasons as `sessionId`. */
   branch: string | null;
+  /**
+   * The full sha the item's worktree was cut at: the base's commit when `orchestrate.mjs worktree` made a NEW branch, so what a later session subtracts to
+   * find the item's own change. `null` until then, for a branch that was only checked out again (its tip holds work), and when git could not say.
+   *
+   * Optional for `points`' reason: a run file older than the field has no such key, and a reader treats absent and `null` alike — the cut point is then worked
+   * out from the run's pull request or its run branch.
+   */
+  cutCommit?: string | null;
   /**
    * The `--permission-mode` the headless session was dispatched under, or
    * `null` before dispatch and for an item skipped before it (same reasons
@@ -2713,12 +2948,13 @@ export interface RunQueueItem {
    *
    * OPTIONAL, and it is the first field on this interface that is: every run
    * file written before this task exists on disk right now and is served
-   * verbatim by both archive endpoints, so the client must read a missing
+   * without the key by both archive endpoints, so the client must read a missing
    * key as "this run predates the feature" rather than as an empty run. That
    * is also why it is not `[]`-defaulted anywhere on the way through — the
    * distinction between "no sessions recorded" and "recorded nothing" is the
    * one the Runs view renders (absent usage renders nothing, never `$0.00`),
-   * and a default at the seam would erase it before the view could ask.
+   * and a default at the seam would erase it before the view could ask. The
+   * server does drop a malformed entry, and the key when it is no array (#885).
    */
   usage?: RunSessionUsage[];
   /**
@@ -2736,9 +2972,14 @@ export interface RunQueueItem {
    * exactly once, in the comment.
    *
    * Optional for the reason `usage` above is: every run file already on disk
-   * predates it, and both archive endpoints serve those verbatim.
+   * predates it, and both archive endpoints leave an absent one absent.
+   *
+   * `handedOver` marks a claim this run HOLDS NO MORE: a resume found the stop's claim ended by somebody and did not take it back. The comment is still this
+   * run's own, so the id stays: `finished` is stamped on it like on any other, and without that an item the run stopped last would leave other machines
+   * showing the run as open. Nothing beats it, releases it or claims it again, save a `stage` that puts the item back to work or stops it for a person
+   * again (`parked`, `needs-answers`), which stores a new claim.
    */
-  claim?: { commentId: number };
+  claim?: { commentId: number; handedOver?: true };
   /**
    * How much of `usage` the current claim's counters already carry (#267), as the same billable totals `orchestrate.mjs` sums at release: wall-clock
    * milliseconds and non-cache-read tokens. Written by `stage` when it takes a claim on an item that already has usage — in practice the re-claim on leaving
@@ -2780,7 +3021,8 @@ export const RUN_STALE_MS = 15 * 60 * 1000;
 /**
  * The orchestrator's run-state file for one project, as written by
  * `orchestrate.mjs` (Task 3) at `~/.backlog-manager/orchestrator/<project
- * key>/run.json` and read back by the server and client unmodified — this
+ * key>/run.json`. The server hands it on with its damaged entries repaired
+ * (`sanitizeRun`, docs/subsystems/api.md) and otherwise as written — this
  * app never writes one. `status` mirrors the run file's own lifecycle, not
  * any one item's: `running` until every queued item has left the pipeline
  * (merged or otherwise), then `done`; `aborted`/`failed` record how a
@@ -2930,10 +3172,18 @@ export interface OrchestratorRun {
    *
    * A run file written before this field existed simply lacks it, and absent
    * means `park` — the mode whose behaviour those runs actually had. The
-   * archive endpoints serve run files verbatim, so tolerating that absence is
+   * archive endpoints leave the key absent, so tolerating that absence is
    * a display concern in `RunDetail`, not a migration.
    */
   questionMode: QuestionMode;
+  /**
+   * How many fix loops an item of this run gets — `init --fix-loops`' value, or `FIX_LOOP_LIMIT_DEFAULT` when the flag was omitted. Written once by `init`; a
+   * resume keeps it. An item's own `fixLoops` is the count held against it, and may end up higher: a person at the keyboard can say "keep fixing".
+   *
+   * **Absent means a run on another machine**, and there it means unknown, never 2: a claim comment publishes an item's count and no limit. A LOCAL run always
+   * has it, because `sanitizeMergeFields` reads a file without a usable one as the default — what every run before this field really had.
+   */
+  fixLoopLimit?: number;
   /**
    * Which session is driving this run (bug-19) — its `CLAUDE_CODE_SESSION_ID`
    * and when it took the run over — or `null` for a run nobody has claimed.
@@ -2944,7 +3194,7 @@ export interface OrchestratorRun {
    * renders it. It is declared here because the run file is a contract shared
    * with `shared/types.ts` (the tool's own key-set test asserts `init`'s
    * output against this repo's fixture), and because the archive endpoints
-   * serve run files verbatim — a field the type did not know about would be
+   * pass this field on unchecked — a field the type did not know about would be
    * dropped from nothing, but would also be invisible to anyone reading this
    * declaration to find out what a run file contains.
    *
@@ -3029,7 +3279,7 @@ export interface OrchestratorRunsPayload {
    *
    * **A separate top-level array, deliberately NOT a `status: 'starting'`
    * member of `runs` above.** `OrchestratorRun` is documented (its own
-   * comment) as a verbatim read of a file `orchestrate.mjs` wrote, and
+   * comment) as a read of a file `orchestrate.mjs` wrote, and
    * `runs` is iterated by `aggregateRuns` (client/src/lib/run-stats.ts), by
    * `ArchiveView` and by `RunsView`. A synthetic member of that array would
    * reach every one of those consumers plus every `RunStage`/`RunStatus`
@@ -3128,6 +3378,12 @@ export type RemoteRun = OrchestratorRun & {
    * was taken. Read by the orchestrate route, which refuses a second launch to the machine already draining the repo (`a run of <repo> is live on <label>`).
    */
   host: string | null;
+  /**
+   * The run's whole queue length, off the newest claim that publishes one (`ClaimRun.queueTotal`), and never less than `queue.length`. `queue` holds only the
+   * items the run has CLAIMED, so a count must be read over this. `null` when no claim publishes it — an older driver — which a reader must say rather than
+   * print the claimed count as the total.
+   */
+  queueTotal: number | null;
 };
 
 /**
@@ -3159,13 +3415,21 @@ export interface DashboardEntry {
   accountId?: string;
   models?: string[];
   efforts?: string[];
+  /**
+   * The entry's off switch: `false` is off and absent is on, so an entry nobody switched off is stored as it always was. Off means the offers, the machines
+   * read and a launch never contact it, while everything stored on it stays and a Stop still reaches it. Written by `POST /entries/enabled` alone.
+   */
+  enabled?: false;
 }
 
 /**
  * What an entry POST may send: `bmUrl` and `host` may be left out, and the server stores their defaults (`validateEntry`); what it reads back is a
- * `DashboardEntry`. `accountId: null` clears a local entry's pick (POST /home's rule for the same fact); absent keeps it.
+ * `DashboardEntry`. `accountId: null` clears a local entry's pick (POST /home's rule for the same fact); absent keeps it. The off switch is not here: a save
+ * keeps the stored one, so an edit never switches a dashboard back on. Every field but `accountId` is `DashboardEntry`'s own, because that is the type
+ * `validateEntry` reads the body through: a field declared again here could be renamed here alone, and the server would store its default instead (#935).
  */
-export type DashboardEntryInput = Omit<DashboardEntry, 'bmUrl' | 'host' | 'accountId'> & { bmUrl?: string; host?: string; accountId?: string | null };
+export type DashboardEntryInput = Omit<DashboardEntry, 'bmUrl' | 'host' | 'accountId' | 'enabled'> &
+  Partial<Pick<DashboardEntry, 'bmUrl' | 'host'>> & { accountId?: string | null };
 
 /** This machine's own presentation: everything optional, and home's URL and token stay `BM_AGENTS_URL` / `BM_AGENTS_TOKEN`, never in the file. */
 export interface HomeEntry {
@@ -3176,6 +3440,32 @@ export interface HomeEntry {
   models?: string[];
   efforts?: string[];
 }
+
+/** `POST /api/dashboards/entries`'s body. `replaces` is the existing entry's name when the save renames it, which keeps its place in the prefer order. */
+export interface DashboardEntryWrite {
+  entry: DashboardEntryInput;
+  replaces?: string;
+}
+
+/** `POST /api/dashboards/entries/delete`'s body: the remote's name, spelled exactly as the stored row. */
+export interface DashboardNameRequest {
+  name: string;
+}
+
+/** `POST /api/dashboards/entries/enabled`'s body: the off switch of one remote. */
+export interface DashboardEnabledWrite {
+  name: string;
+  enabled: boolean;
+}
+
+/**
+ * `POST /api/dashboards/home`'s body, a patch: an absent key keeps what is stored and `null` clears it back to its default. At most one of `account` and
+ * `accountId` may ride, since they describe one fact.
+ */
+export type DashboardHomePatch = { [K in keyof HomeEntry]?: HomeEntry[K] | null };
+
+/** `POST /api/dashboards/settings`'s body, a patch: an absent key keeps what is stored. `order` names every configured machine, `home` included, once each. */
+export type DashboardSettingsPatch = Partial<Pick<DashboardsFile, 'order' | 'strategy' | 'threshold'>>;
 
 /** The dashboards settings as the server reads them AFTER normalisation; every stored key but `dashboards` may be missing. */
 export interface DashboardsFile {
@@ -3267,6 +3557,10 @@ export interface MachineOffer {
   reason: string | null;
   usage: MachineUsage | null;
   usageAgeMs: number | null;
+  /** The highest permission mode this machine's dashboard grants a session it spawns, off the health answer the offer was judged from; `null` when the machine
+   *  is not offered or its health named none. A launch sheet offers a remote's modes up to THIS and never up to Home's: the two dashboards are configured
+   *  apart, and the remote one clamps whatever is above its own (#884). */
+  maxPermission: PermissionMode | null;
   models: string[];
   efforts: string[];
 }
@@ -3292,13 +3586,31 @@ export interface ProjectOffers {
  * the three, and the sheet only learned about the other two from the 400 after Save.
  *
  * Since #824 a remote's Name and Machine name are here too, and those two are more than a length, so each rule comes as a predicate answering the server's own
- * sentence (or `null`): `validateEntry` returns it as the 400 and the sheet draws it beside a held Save.
+ * sentence (or `null`): `validateEntry` returns it as the 400 and the sheet draws it beside a held Save. Since #884 the two URLs have theirs as well,
+ * `dashboardUrlProblem`: a typed `ftp://x` or `my host` used to reach the server and come back as a 400 the sheet could have said itself. Since #935 so do
+ * the label and the account, whose sentences the sheet spelled by hand and, for the label, differently.
  */
 export const DASHBOARD_LABEL_MAX = 24;
 export const DASHBOARD_ACCOUNT_MAX = 40;
 export const DASHBOARD_MAX_REMOTES = 8;
 export const DASHBOARD_NAME_MAX = 24;
 export const DASHBOARD_HOST_MAX = 64;
+
+/**
+ * The bounds of the suggestion's threshold, a whole percent. A request outside them is a 400, a stored value is clamped into them, and the Suggest card rounds
+ * and clamps what was typed before it posts, so a person never meets that 400.
+ */
+export const DASHBOARD_THRESHOLD_LIMITS = { min: 1, max: 100 } as const;
+
+/** Why `label` cannot be a machine's label, or `null`. Judges the text as given, so a caller trims first; that a BLANK one means "the default" is each caller's own rule. */
+export function dashboardLabelProblem(label: string): string | null {
+  return label.length < 1 || label.length > DASHBOARD_LABEL_MAX ? `label must be 1–${DASHBOARD_LABEL_MAX} characters` : null;
+}
+
+/** Why `account` cannot be an account label, or `null`. An empty one is no problem: it is how a form clears the label. */
+export function dashboardAccountProblem(account: string): string | null {
+  return account.length > DASHBOARD_ACCOUNT_MAX ? `account must be at most ${DASHBOARD_ACCOUNT_MAX} characters` : null;
+}
 
 /**
  * A letter, then letters, digits and underscores, up to `DASHBOARD_NAME_MAX` characters in all: the name becomes part of an env var (`BM_AGENTS_TOKEN_<NAME>`),
@@ -3317,6 +3629,25 @@ export function dashboardHostProblem(host: string): string | null {
   return host.length < 1 || host.length > DASHBOARD_HOST_MAX || /\s/.test(host) ? `host must be 1–${DASHBOARD_HOST_MAX} characters with no whitespace` : null;
 }
 
+/** A URL string as its http(s) origin (path, query and fragment dropped), else `null`. `new URL` throws on a string with no scheme or with whitespace in the host. */
+export function dashboardOrigin(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  try {
+    const u = new URL(value);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Why `value` cannot be an entry's Dashboard URL (`url`) or Board URL (`bmUrl`), or `null`. The key is a parameter because both keys have the same rule and the
+ * sentence names the one that broke it. That a BLANK Board URL means "the default" is each caller's own rule, as it is for the machine name.
+ */
+export function dashboardUrlProblem(key: 'url' | 'bmUrl', value: unknown): string | null {
+  return dashboardOrigin(value) === null ? `${key} must be an http(s) origin` : null;
+}
+
 /**
  * Answer to `GET /api/dashboards` — what Settings draws. Carries each entry's URLs (the card edits them) but never a token: `tokenSet` says whether
  * `tokenVar` is non-empty in this server's environment, and the value itself never leaves it. `source` is `file` when the dashboards settings document exists
@@ -3329,9 +3660,9 @@ export interface DashboardsView {
   /**
    * `local` is whether the entry is on this machine (judged now, never stored): a local entry reads Home's token (`tokenVar` is `BM_AGENTS_TOKEN`) and
    * `accountId` is its pick; on every other entry `accountId` is `null`. `account` is present only when it is a label worth showing — beside an `accountId` on
-   * a local entry, and only with no `accountId` stored on a remote.
+   * a local entry, and only with no `accountId` stored on a remote. `enabled` is the off switch as a plain boolean, always sent.
    */
-  dashboards: Array<Omit<DashboardEntry, 'accountId'> & { local: boolean; accountId: string | null; tokenVar: string; tokenSet: boolean; models: string[]; efforts: string[] }>;
+  dashboards: Array<Omit<DashboardEntry, 'accountId' | 'enabled'> & { enabled: boolean; local: boolean; accountId: string | null; tokenVar: string; tokenSet: boolean; models: string[]; efforts: string[] }>;
   order: string[];
   strategy: SuggestStrategy;
   threshold: number;
@@ -3374,9 +3705,10 @@ export interface StartingRun {
    *  `OrchestratorRun.project` and `RegistryProject.path` carry, which is
    *  what lets eviction be a plain string compare against a real run. */
   project: string;
-  /** ISO timestamp of the moment the spawn RESOLVED (not of the request):
-   *  a spawn that throws never records anything, so this always names an
-   *  instant at which a session really was on its way. */
+  /** ISO timestamp of the moment the spawn SETTLED (not of the request). A
+   *  spawn known to have started nothing records nothing; one whose outcome
+   *  is unknown (a timeout, a dropped connection, no session id) is recorded
+   *  too, because its session may well be on its way (#877). */
   requestedAt: string;
 }
 
@@ -3640,6 +3972,12 @@ export const TICK_CAP_LIMITS = {
  */
 export const TICK_USAGE_LIMITS = { min: 1, max: 100, default: 80 } as const;
 
+/**
+ * What the Settings card writes when a person switches the tick's largest item (`maxPoints`) on. Like `TICK_USAGE_LIMITS.default` it is NOT a read fallback:
+ * a file without the key has no limit. Three is the largest score that still means "a few files in one area, nothing unknown".
+ */
+export const TICK_POINTS_DEFAULT: Points = 3;
+
 /** One finished tick, as `state.json`'s `recent` records it. Strings, not unions: the rule must survive a value a future `tick.mjs` writes that this build
  *  has never heard of (an unknown `outcome` neither counts nor stops a streak). */
 export interface TickRecentEntry {
@@ -3663,7 +4001,9 @@ export interface TickLock {
  * and the reason in `error`: the file is never replaced while it is in that state, so the numbers on screen are not settings anyone can act on until a person
  * has fixed the file by hand. `lowRiskAutoMerge` is the one boolean beside them: whether an execute a tick launches in `pr` mode arms auto-merge when the diff
  * classifies as low-risk; absent from the file and in the unreadable state it is `false`, the opt-in default. `maxUsage` is the five-hour usage cap in percent
- * (`TICK_USAGE_LIMITS`), `null` when the cap is off — the file's absence, a non-integer in it, and the unreadable state all read `null`.
+ * (`TICK_USAGE_LIMITS`), `null` when the cap is off — the file's absence, a non-integer in it, and the unreadable state all read `null`. `maxPoints` is the
+ * highest score a tick executes, itself included, and `null` when there is no limit — read by the same absent-means-off rule, except that a whole number between
+ * two scores reads as the lower one, so a hand-edited `4` does not switch the limit off. With a limit set, an item nobody has scored is not executed either.
  */
 export interface TickConfig {
   haltAfter: number;
@@ -3671,19 +4011,25 @@ export interface TickConfig {
   maxPrs: number;
   lowRiskAutoMerge: boolean;
   maxUsage: number | null;
+  maxPoints: Points | null;
   source: 'default' | 'file' | 'unreadable';
   error?: string;
 }
 
 /**
- * The five `TickConfig` keys `POST /api/ticks/config` sets, in the order its 400s check them. One list for both sides (#778): the server's controller walks
- * it to validate a body and the client's Settings card writes a `TickConfigPatch` built from it, so a sixth key is added here once and the compiler then
- * names every place that has to learn it — before this, the client and the server each spelled the five out in their own `Pick`, free to drift apart.
+ * The six `TickConfig` keys `POST /api/ticks/config` sets, in the order its 400s check them. One list for both sides (#778): the server's controller walks
+ * it to validate a body and the client's Settings card writes a `TickConfigPatch` built from it, so a new key is added here once and the compiler then
+ * names every place that has to learn it — before this, the client and the server each spelled them out in their own `Pick`, free to drift apart.
  */
-export const TICK_CONFIG_KEYS = ['haltAfter', 'maxPlans', 'maxPrs', 'lowRiskAutoMerge', 'maxUsage'] as const;
+export const TICK_CONFIG_KEYS = ['haltAfter', 'maxPlans', 'maxPrs', 'lowRiskAutoMerge', 'maxUsage', 'maxPoints'] as const;
 export type TickConfigKey = (typeof TICK_CONFIG_KEYS)[number];
 /** The values the Settings card can set — any non-empty subset of `TICK_CONFIG_KEYS` in one write (an empty one is the route's `400 nothing to set`). */
 export type TickConfigPatch = Partial<Pick<TickConfig, TickConfigKey>>;
+
+/** `POST /api/ticks/reset`'s body: the halted project, as the absolute path its tick state is kept under. */
+export interface TickResetRequest {
+  project: string;
+}
 
 /**
  * `last-decide.json`: the caps the project's last COUNTING `tick.mjs decide` saw — one that printed `execute`, `groom` or the final `idle`, never a dry run,
@@ -3772,7 +4118,7 @@ export interface OrchestratorArchivePayload {
 
 /* ===========================================================================
  * The write side of a tracker project (task-46, spec §6) — the claim protocol's
- * vocabulary and the ten write routes' request/response shapes.
+ * vocabulary and the twelve write routes' request/response shapes.
  *
  * It sits at the END of this file, after `RUN_STALE_MS`, for one mechanical
  * reason worth stating rather than rediscovering: `CLAIM_STALE_MS` is an ALIAS
@@ -3874,9 +4220,10 @@ export interface ClaimRecord {
    *  comment a permanent record of one session's work rather than a mutable
    *  flag. `by` is the session that released it, which is NOT always the
    *  holder: a dead claim may be retired by whoever next contests the issue,
-   *  with `reason: 'stale'`. `reason: 'lost'` is a race loser retiring its own
-   *  comment because GitHub refused the delete (#807): no work, so its counters
-   *  are never read as the item's. */
+   *  with `reason: 'stale'`. `reason: 'lost'` is a `claim` call retiring its own
+   *  comment — a race loser whose delete GitHub refused (#807), or a call whose
+   *  second list failed (#866): no work, so its counters are never read as the
+   *  item's. */
   released?: { at: string; reason: string; by: string };
   /**
    * Which orchestrator run holds this claim (task-47, spec §7.1).
@@ -3900,14 +4247,18 @@ export interface ClaimRecord {
    *
    * Still `unknown` on the wire, deliberately, where `run` above became
    * typed. It is written by `orchestrate.mjs` through `heartbeat` and
-   * round-tripped verbatim, and it has exactly one reader: task-48's
-   * cross-machine run assembly (`server/src/orchestrator/remote-runs.util.ts`),
-   * which reads it TOLERANTLY through `readClaimState` — keeping each field
+   * round-tripped verbatim, and it has two readers: task-48's cross-machine
+   * run assembly (`server/src/orchestrator/remote-runs.util.ts`) and the hold
+   * (`server/src/tracker/hold.ts`). Both read it TOLERANTLY through `readClaimState` — keeping each field
    * only when it has the right shape and dropping the rest — rather than
-   * trusting a type. Nothing the server decides branches on it (a remote run
-   * is drawn from it, never acted on), so a claim from a newer build that
-   * carries more, or a hand-edited one that carries nonsense, makes the drawn
-   * run say less rather than making the read throw.
+   * trusting a type, so a claim from a newer build that carries more, or a
+   * hand-edited one that carries nonsense, makes the drawn run say less rather
+   * than making the read throw.
+   *
+   * ONE decision depends on it: `hold.ts` reads `stage`, through the same
+   * tolerant reader, to see that a run stopped the item at `needs-answers` —
+   * that claim is released as `finished` or `aborted`, so the release reason
+   * does not say it. A stage that cannot be read means no hold.
    */
   state?: unknown;
   /**
@@ -3928,15 +4279,46 @@ export interface ClaimRecord {
    */
   finished?: ClaimFinished;
   /**
+   * A person said runs may take the item again after this claim's run stopped it (`parked` or `needs-answers`). Written once, by the `unhold` route, on the
+   * claim that decides the hold; `release` and `heartbeat` spread the record, so they carry it unchanged. `isCleared` (`hold.ts`) reads it tolerantly.
+   */
+  cleared?: ClaimCleared;
+  /**
    * The sha256 (`bodyHash`, 64 lowercase hex) of an issue body THIS SERVER wrote through `body` while the session holding this claim held it live (#341) —
    * the trusted record of which body a groom approved. It lives here because a claim comment is the one record on an issue that only a trusted author can
    * carry (`parseClaim` drops an outsider's), and because the `bm:groomed-at` footer lives IN the body, where the body's author can forge it.
    *
-   * Read by exactly one thing, `mapIssue`'s `unvetted` derivation, and only off a well-formed value: `wellFormed` does NOT refuse a record whose `pin` is
-   * malformed, because the claim still governs who holds the item and a bad pin must not cost the holder that — the mapper simply ignores a pin that is not
-   * 64 lowercase hex, which leaves the item unvetted, the fail-closed direction. `release` and `heartbeat` spread the record, so they carry it unchanged.
+   * Read by two things, both through `pinOf` (`server/src/tracker/claim.ts`) and so only off a well-formed value: `mapIssue`'s `unvetted` derivation compares
+   * it with the body, and `hold.ts` takes its presence as "this groom wrote the plan", which is what lifts a `needs-answers` hold. `wellFormed` does NOT
+   * refuse a record whose `pin` is malformed, because the claim still governs who holds the item and a bad pin must not cost the holder that — both readers
+   * ignore a pin that is not 64 lowercase hex, which leaves the item unvetted and held, the fail-closed direction. `release` and `heartbeat` spread the
+   * record, so they carry it unchanged.
    */
   pin?: string;
+}
+
+/** `ClaimRecord.cleared` — when, by the server's clock, and by whom: the literal `board`, or the session identity the command line sends. */
+export interface ClaimCleared {
+  at: string;
+  by: string;
+}
+
+/**
+ * Why no run may take an item (`BacklogItem.hold`): the stop an orchestrator run recorded on its claim. `commentId` names that claim, so a clear can say which
+ * stop it means. The optional facts are absent when the claim, or its attention comment, does not have them.
+ */
+export interface ItemHold {
+  kind: 'parked' | 'needs-answers';
+  /** When the item stopped, or when the claim was let go if the stage has no stamp. Another machine's text: it may not parse. */
+  at: string;
+  commentId: number;
+  run: string;
+  /** `<user>@<host>` as the claim records it. Absent means "not recorded", never "this machine". */
+  host?: string;
+  branch?: string;
+  worktree?: string;
+  /** The run's own words from its attention comment, trusted authors only. */
+  reason?: string;
 }
 
 /**
@@ -3956,7 +4338,7 @@ export type ClaimFinishedStatus = 'done' | 'aborted' | 'failed' | 'paused';
 export const CLAIM_FINISHED_STATUSES: readonly ClaimFinishedStatus[] = ['done', 'aborted', 'failed', 'paused'];
 
 /**
- * Which run a claim belongs to (task-47, spec §7.1) — the six facts about an
+ * Which run a claim belongs to (task-47, spec §7.1) — the facts about an
  * orchestrator run that ride in EVERY one of its claims, redundantly.
  *
  * Redundant on purpose. A run's items are claims on different issues, and the
@@ -3987,6 +4369,13 @@ export interface ClaimRun {
   maxItems: number | null;
   /** The ref every item of this run is cut from and merged into. */
   base: string;
+  /**
+   * How many items the run's queue holds, claimed or not. An item the run has not reached has no claim, so this is the only trace of it another machine can
+   * read, and without it a run of ten that has claimed three drew as `2 of 3`. Never derived from `maxItems` (a cap, `null` when uncapped) or from the
+   * `orchestrator:queued` labels (they carry no run id, and a crashed run leaves them behind). Optional because claims written before it exist and an older
+   * driver still writes them; absent means "not published", never zero.
+   */
+  queueTotal?: number;
 }
 
 /**
@@ -3994,10 +4383,12 @@ export interface ClaimRun {
  * route's `state` field (spec §7.1) — exactly the `RunQueueItem` fields a
  * reader needs to draw the item, and nothing else.
  *
- * Its one reader is task-48's cross-machine run assembly
- * (`readClaimState` in `server/src/orchestrator/remote-runs.util.ts`), which
- * reads it tolerantly — field by field, dropping any that is mis-shaped — and
- * only ever to DRAW a remote run, never to decide anything. It is declared here rather
+ * It has two readers, both through `readClaimState`
+ * (`server/src/tracker/claim-state.ts`), which reads it tolerantly — field by
+ * field, dropping any that is mis-shaped. Task-48's cross-machine run assembly
+ * only DRAWS a remote run from it. `hold.ts` also decides from it, on `stage`
+ * alone: that is what says a run stopped the item for a person, so a build that
+ * renames a stage or stops publishing one frees every held item. It is declared here rather
  * than inside the tool because the tool cannot export a type at all (a plugin
  * skill's `tools/` is plain `.mjs`), and a shape whose whole purpose is to be
  * read by a second program needs one written-down home.
@@ -4028,9 +4419,9 @@ export interface ClaimState {
 }
 
 /**
- * The marker that makes a comment a claim. One constant, one home: a comment IS
- * a claim if and only if its body contains this string, which is why it is an
- * HTML comment — invisible in GitHub's rendered view, so the claim comment
+ * The marker that makes a comment a claim. One constant, one home: a comment is
+ * a claim only when this string is its first line and a repo writer posted it
+ * (`readMarked`, `server/src/tracker/marker.util.ts`, #914). It is an HTML comment — invisible in GitHub's rendered view, so the claim comment
  * reads as the human sentence under it and nothing else.
  */
 export const CLAIM_MARKER = '<!-- bm:claim -->';
@@ -4111,6 +4502,10 @@ export interface ItemCreateRequest extends ItemWriteRequest {
   /** `true` creates the issue already carrying `plan-review` (backlog-tick: a plan written unattended). Strictly `=== true`, `runnerFix`'s parse rule, and
    *  riding the create call itself so the issue is never born unlabelled. */
   planReview?: boolean;
+  /** The score the item is born with, as its `points:<n>` label in the create call itself. Sent by `backlog.mjs import` alone, which carries a files item's
+   *  `points:` line over: a second request would leave a stopped import with an unscored issue that its own idempotency check then skips. Anything but one of
+   *  the six is a 400, `kind`'s rule. */
+  points?: Points;
   /** The item this one came from — a promotion or a revive. Prepended to the
    *  body as `_From #<n>._`, which is the GitHub-native cross-link; nothing
    *  derived reads it, exactly as nothing derived read `from:` in frontmatter. */
@@ -4240,8 +4635,8 @@ export interface ItemAbortResult {
 
 /** `POST /api/items/heartbeat`. `state` is the `ClaimState` task-47's driver
  *  publishes, carried opaque here and round-tripped into the record when
- *  given — its only reader is the remote-run assembly, which reads it
- *  tolerantly. `finished` (task-48) is `finish`'s stamp, validated field by
+ *  given — its readers are the remote-run assembly and the hold
+ *  (`server/src/tracker/hold.ts`), both tolerant. `finished` (task-48) is `finish`'s stamp, validated field by
  *  field by the route and accepted on a released claim too — see
  *  `ClaimRecord.finished`. */
 export interface ItemHeartbeatRequest extends ItemWriteRequest {
@@ -4370,12 +4765,57 @@ export interface ItemReviewResult {
 export interface ItemPlanReviewRequest extends ItemWriteRequest {
   id: string;
   planReview: boolean;
+  /**
+   * The sha256 of the body the caller read, as `GET /api/items/body` named it in `BODY_HASH_HEADER` (#884). With it the server reads the issue fresh and
+   * answers 409 when the body is another one by now, so an approval lifts the hold on the plan that was read and on no other. Absent means no check: the
+   * CLI's `plan-review` sends none, and the board never leaves it out (`PlanApprove` offers no approval without one).
+   */
+  ifBodyHash?: string;
 }
+
+/**
+ * The response header `GET /api/items/body` names its body's sha256 in (#884) — sent back as `ItemPlanReviewRequest.ifBodyHash`. The server hashes and not
+ * the browser, because `crypto.subtle` does not exist on a page served over plain HTTP, which is how a tailnet phone opens the board. Lower case, as Node
+ * reads header names.
+ */
+export const BODY_HASH_HEADER = 'x-bm-body-hash';
 
 /** What `plan-review` answers on success: the item and the mark as it now stands. */
 export interface ItemPlanReviewResult {
   id: string;
   planReview: boolean;
+}
+
+/**
+ * `POST /api/items/points` — set an item's story points, or clear them with `null`; the twelfth write route. `points` is one of `POINTS` or a literal `null`,
+ * and anything else, absence included, is a 400: "no value" must be said, because a caller that forgot the field must not clear a score. A number is refused
+ * (409) for an issue that is not a bug or a task on the server's fresh read; `null` is accepted on any, so a stray score can always be cleared.
+ */
+export interface ItemPointsRequest extends ItemWriteRequest {
+  id: string;
+  points: Points | null;
+}
+
+/** What `points` answers on success: the item and the score as it now stands. */
+export interface ItemPointsResult {
+  id: string;
+  points: Points | null;
+}
+
+/**
+ * `POST /api/items/unhold` — a person ends the hold a run's stop put on an item (`BacklogItem.hold`); the thirteenth write route. `commentId` is that hold's
+ * own, so what is cleared is the stop the person read: when the item was stopped again since, the server's fresh read answers 409 instead of clearing a
+ * reason nobody has seen. `session` is who asked, stamped into `ClaimCleared.by`; the board has no session and sends none, which stamps `board`.
+ */
+export interface ItemUnholdRequest extends ItemWriteRequest {
+  id: string;
+  commentId: number;
+  session?: string;
+}
+
+/** What `unhold` answers on success, the repeat of a clear that already landed included. */
+export interface ItemUnholdResult {
+  id: string;
 }
 
 /**
@@ -4493,6 +4933,12 @@ export interface ReviewConfig {
   small: ReviewPair;
   /** An integer, 1–10000. */
   smallMaxLines: number;
+  /**
+   * The most group reviewers one review may run, an integer 1–50, in either mode; past it the smallest neighbouring groups are joined, however big that makes
+   * them. Absent is no cap, and it is never stored as `null`: an installed skill older than this key refuses a review.json that carries it, so a machine that
+   * sets no cap must keep a file without it.
+   */
+  maxGroups?: number;
 }
 
 /** `GET /api/settings/review`: the config in force, and `fileError` when review.json exists but could not be used (the defaults are what is shown). */
@@ -4510,11 +4956,13 @@ export interface HeadlessConfig {
 
 /**
  * `GET /api/settings/headless`: the config in force and where it came from — `file`, `default` (no file yet) or `unreadable` (a file that exists but is not
- * a valid config: the defaults are what is shown, the tool trims NOTHING while it stays, and a POST is refused 409 rather than overwrite it).
+ * a valid config: the defaults are what is shown, the tool trims NOTHING while it stays, and a POST is refused 409 rather than overwrite it). `error` is
+ * `<file>: <reason>` for an unreadable file and `null` otherwise: the path is `BM_HEADLESS_FILE`'s when that is set, which only the server knows (#884).
  */
 export interface HeadlessSetting {
   config: HeadlessConfig;
   source: 'file' | 'default' | 'unreadable';
+  error: string | null;
 }
 
 /**

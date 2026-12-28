@@ -31,22 +31,29 @@ export class HeadlessFileUnreadable extends Error {
   }
 }
 
-/** The config in force and where it came from. Never throws: a missing file is the defaults, an unusable one the defaults marked `unreadable`. */
+/**
+ * The config in force and where it came from. Never throws: a missing file is the defaults, an unusable one the defaults marked `unreadable`, with `error`
+ * naming the file read and the reason in `tick.json`'s wording (`readTickSettings`), so the card can say which file to fix.
+ */
 export function readHeadless(file: string = headlessFile()): HeadlessSetting {
   let text: string;
   try {
     text = readFileSync(file, 'utf8');
   } catch (e) {
-    return { config: defaultHeadlessConfig(), source: (e as NodeJS.ErrnoException).code === 'ENOENT' ? 'default' : 'unreadable' };
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { config: defaultHeadlessConfig(), source: 'default', error: null };
+    return unreadable(`${file}: cannot be read (${(e as Error).message})`);
   }
+  let raw: unknown;
   try {
-    const parsed = parseHeadlessConfig(JSON.parse(text));
-    if (parsed.ok) return { config: parsed.config, source: 'file' };
-  } catch {
-    // fall through: unparseable JSON is the same answer as a refused shape
+    raw = JSON.parse(text);
+  } catch (e) {
+    return unreadable(`${file}: not valid JSON (${(e as Error).message})`);
   }
-  return { config: defaultHeadlessConfig(), source: 'unreadable' };
+  const parsed = parseHeadlessConfig(raw);
+  return parsed.ok ? { config: parsed.config, source: 'file', error: null } : unreadable(`${file}: invalid headless config: ${parsed.member}`);
 }
+
+const unreadable = (error: string): HeadlessSetting => ({ config: defaultHeadlessConfig(), source: 'unreadable', error });
 
 /** Replaces the file with an already-validated config, unless the file there now is unreadable — then nothing is written and it throws. */
 export function writeHeadless(config: HeadlessConfig, file: string = headlessFile()): void {

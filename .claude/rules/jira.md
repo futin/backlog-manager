@@ -135,7 +135,9 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   (`session`) and `GET /api/jira/sessions`.
   `GET /api/jira/sessions` is every link, live and ended, as `JiraSessionsPayload` (`{ links, reachable, rowsAt }`): each carries `state` (`sessionState`,
   `shared/jira-sessions.ts`, derived and never stored), the dashboard's `row` for a live one the dashboard lists (`null` for an ended or an unlisted one) and
-  `stateSince`. It is memory only — it dials neither Jira nor the
+  `stateSince`, and a live one `folders` (`{ repo, row }`, `sessionFolders` in `jira/worktree-main.util.ts` of the link's `repo` and of the row's
+  `projectPath`: the folder, every one above it in the same repository, and a linked worktree's main checkout — the browser's review gate cannot read a `.git`
+  file, and dispatch's `branchBusy` tests the same function's list; `null` once ended). Beside those `.git` reads per live link it is memory only — it dials neither Jira nor the
   dashboard, so an unconfigured server answers it too, with no 503 — while the link store has not loaded from Mongo it answers 503 `database unavailable` — and `?open=1` (the Jira section's own read, never the rail badge's) tells the reconciler a
   page is open; a read that OPENS the page (`pageOpen` was false) fires `JiraLiveService.onPageOpened`, and the reconciler drops a pending 60 s timer for a 15 s one.
   The Run gate is `run`-only and quiet-only. The dispatch RESERVES the key (`starting`, memory only, never written, dropped by a restart) before its first Jira
@@ -150,7 +152,8 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   row's `gitBranch` and `projectPath`, only while `up && rowsAtMs !== null`. A live `branch` or `manual` link is the user's own and blocks nothing. A `reply`
   reserves in its own map beside `starting`, refused only by another live or starting `reply` on the key, so a Run and a reply draft on one key coexist;
   `get`/`snapshot`/`confirmed` stay `run`-only, and `unlink` refuses a `reply` link (409). Every failure after the reservation runs through one `catch` that
-  `release`s it; `release` touches only a `starting` entry, so it can never drop a session that did start, and a refused `reserve` releases nothing (it would
+  `release`s it, save a spawn whose outcome is unknown, which `keepUnanswered` holds for `RUN_STALE_MS` (#877);
+  `release` touches only a `starting` entry, so it can never drop a session that did start, and a refused `reserve` releases nothing (it would
   drop the other request's entry). `confirm` follows the spawn and turns the reservation into a `run` link (over a live `branch` or `manual` link for the same
   pair it upgrades that entry to `run`); a key released meanwhile is not resurrected, and a pair that has ended keeps its end — only the reconciler's
   re-attach revives one. Live links are capped at `JIRA_LIVE_CAP` (100, `starting` included): one more ENDS the oldest live link by `startedAt` as `expired` —
@@ -172,8 +175,10 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   first such tick and ends the link (`idle`, or `gone` for no row) once that mark is `JIRA_QUIET_MS` (2 min) old, so a session is Quiet for two minutes after
   every finished turn, not only its first; a full 50-row list proves nothing about an absent session, which stays live for the backstop. A `starting` entry is
   never judged, and a verdict applies only to its own `(key, sessionId)`. Then C5: an ENDED link whose row is `working` or `question` again is re-attached —
-  its own entry re-opened, the 8-hour clock restarted — so history does not grow. The edge runs agents → jira and never back: `jira/` imports nothing from
-  `agents/` (the guard it shares is `server/src/origin.guard.ts`, at the server root), which is why the dispatch, the stop and the reconciler live in `agents/`
+  its own entry re-opened, the 8-hour clock restarted — so history does not grow, but only when `worksAgain` holds: the row is not `stopState: 'stopping'`, and
+  the link ended before the tick's list read began (an `expired` end is exempt, being about the link's age). A later or same-millisecond end waits for the next
+  tick's rows, so a Stop landing during the read stands; `endReason: 'stopped'` alone never bars a re-attach (#863). The edge runs agents → jira and never
+  back: `jira/` imports nothing from `agents/` (the guard it shares is `server/src/origin.guard.ts`, at the server root), which is why the dispatch, the stop and the reconciler live in `agents/`
   while the store does not. Why:
   [invariants.md](docs/subsystems/invariants.md#a-jira-session-is-a-persisted-link-and-stop-a-quiet-dashboard-or-the-8-hour-backstop-each-end-it)
 - **`review` is a third built-in action, and it is built from the GitLab cache, never from the request's spelling.** `parseJiraAction` / `parseJiraActionParam`
@@ -196,12 +201,13 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   `GitlabMr.changes.files` is 0 (`null` blocks nothing; `fix` is never changes-gated; a skill is, unconditionally). The ticket gate's 409s keep their text; the
   branch has its own gate (spec 5.2, amended by [review-gate-mr-changes](docs/superpowers/specs/2026-11-30-review-gate-mr-changes-design.md)). It is synchronous
   with the key reservation — no `await` between `live.reserve`, the gate's reads and the insert — so of two reviews racing for one branch exactly one holds
-  it: a memory-only `branchHolds` map keyed `<candidate repo>\0<branch>`, never written, released by token on a failed spawn, on a desktop launch that answered
+  it: a memory-only `branchHolds` map keyed `<candidate repo>\0<branch>`, never written, released by token on a failed spawn (one whose
+  outcome is unknown leaves it standing for `RUN_STALE_MS`, #877), on a desktop launch that answered
   no id, and at `confirm` (the stored link's `branch` then carries the gate). The gate (`branchBusy`, answering `'hold' | 'session' | null`) reads another
   review's hold, then each live link BY WHERE IT IS — `JiraLiveService.locate`'s row branch and path when the link has a fresh row, else its stored `branch`
-  and `repo` (any `how`; a linked worktree folded to its main checkout by `mainCheckoutOf`) — and `JiraLiveService.activeRows()` — `working` / `question`
-  rows that belong to no link, on that branch. A located link elsewhere blocks nothing; one on the branch blocks whatever its status. Those rows come from the
-  reconciler's list, 15–60 s old by design; the spec accepts that window. `branchRefusal` words it by the sent half: a hold is 409
+  and `repo` (any `how`), a path being in a candidate when any folder `sessionFolders` lists for it is one — and `JiraLiveService.activeRows()` — `working` /
+  `question` rows on that branch that belong to no LOCATED link: nobody's, or a live link's that `locate` cannot place (dashboard unreachable, rows kept). A located link elsewhere blocks nothing; one on the branch blocks whatever its status. Those rows come
+  from the reconciler's list, 15–60 s old by design; the spec accepts that window. `branchRefusal` words it by the sent half: a hold is 409
   `a review is already starting on <branch>` for every review; a session on the branch is 409 `a session is live on <branch>` for `fix` and a skill, and for
   `request` the same with ` — the sheet now offers trigger-only` plus `half: 'trigger'`, so the sheet can switch; for `trigger` it is no refusal at all, and
   `trigger` on a free branch is the `moved on` 409. **A `trigger` is the review that touches no git:** `candidatesOrThrow` takes choice mode `none` for it (400
@@ -239,4 +245,9 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   @-mention and handed over with `jira.mjs draft <KEY>` on stdin — never posted, never a Jira call; it carries no ticket or thread text, so the preview equals
   the spawn. The preview has no mention gate. `JIRA_BUILTIN_LABELS.reply` (`Draft a reply`) is a label for links and the List, never a menu row. Why:
   [invariants.md](docs/subsystems/invariants.md#a-reply-draft-session-reads-only-and-only-a-persons-click-posts)
+- **Only `GET /api/jira/prompt` may answer from a remembered ticket** (`issueDetailForPreview`: 60 s, 20 tickets, memory only, joining a read already out);
+  `GET /api/jira/issue/:key` and the dispatch read fresh. Every Jira write of ours to a ticket calls `forgetDetail`, whatever Jira answered, and a failed read
+  is never remembered. Mechanism: `docs/subsystems/jira.md`, "The two reads that are shared" (#882).
+- **`boardStatuses` calls Jira once per project however many ask at once**: a second caller joins the read that is out, its failure included, and the entry is
+  dropped when the read settles, so the next call after a failure asks again (#882).
 - **`jira.mjs` writes no file of its own**; its one exception, `worktree`, is git only — it fetches and makes the ticket's worktree in a mapped repo.

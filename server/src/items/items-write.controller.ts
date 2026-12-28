@@ -2,9 +2,11 @@ import { Body, Controller, HttpException, Post, UseGuards } from '@nestjs/common
 
 import { ItemsService } from './items.service';
 import { SameOriginPostGuard } from '../origin.guard';
+import { isQueueTotal } from '../tracker/claim';
 import { KIND_NAMES } from '../tracker/labels';
+import { ANY_MARKER_LINE, hasMarkerLine } from '../tracker/marker.util';
 import { isMergeMode, isQuestionMode } from '../../../shared/agent';
-import { CLAIM_FINISHED_STATUSES, MERGE_MODES, QUESTION_MODES } from '../../../shared/types';
+import { CLAIM_FINISHED_STATUSES, CLAIM_MARKER, MERGE_MODES, POINTS, QUESTION_MODES, isPoints } from '../../../shared/types';
 import type { CreatedItem } from './sources/source';
 import { answer } from './write-answer.util';
 import { optional, required, text, writable } from './write-gate.util';
@@ -17,22 +19,27 @@ import type {
   ItemBodyResult,
   ItemPlanReviewRequest,
   ItemPlanReviewResult,
+  ItemPointsRequest,
+  ItemPointsResult,
   ItemReviewRequest,
   ItemReviewResult,
+  ItemUnholdRequest,
+  ItemUnholdResult,
   Section,
   Unchecked
 } from '../../../shared/types';
 
 /**
- * items-write.controller.ts — ten of a tracker project's eleven item write routes: task-46's seven (spec §6.2), the eighth, `queue` (the orchestrator:queued
- * spec's §2), the tenth, `review` (the execute pr-mode spec's decision 9), and the eleventh, `plan-review` (backlog-tick).
+ * items-write.controller.ts — twelve of a tracker project's thirteen item write routes: task-46's seven (spec §6.2), the eighth, `queue` (the orchestrator:queued
+ * spec's §2), the tenth, `review` (the execute pr-mode spec's decision 9), the eleventh, `plan-review` (backlog-tick), the twelfth, `points`, and the
+ * thirteenth, `unhold`.
  * The ninth item write, `POST /api/items/abort` (#225), is NOT here: it calls the dashboard, so it lives in
  * `agents/items-abort.controller.ts` and gates and maps through the same `writable`, `required` (`write-gate.util.ts`) and `answer`
  * (`write-answer.util.ts`) these routes use.
  *
  * ## What this file is, and what it deliberately is not
  *
- * Ten thin pass-throughs. Every route does the same four things in the same
+ * Twelve thin pass-throughs. Every route does the same four things in the same
  * order and nothing else: rebuild the body field by field, ask
  * `ItemsService.writerFor` whether this project can be written to at all, call
  * one `ItemWriter` method, and turn its `WriteRefusal` into a status. No route
@@ -108,6 +115,11 @@ export class ItemsWriteController {
       // label instead of a refusal.
       throw new HttpException({ error: `kind must be one of ${KIND_NAMES.join(', ')}` }, 400);
     }
+    // A 400 for `kind`'s reason: `points:4` would be a label no reader of ours takes for a score.
+    const points = raw.points;
+    if (points !== undefined && !isPoints(points)) {
+      throw new HttpException({ error: `points must be one of ${POINTS.join(', ')}` }, 400);
+    }
     const from = raw.from === undefined ? undefined : text(raw.from);
 
     const lookup = this.items.writerFor(project);
@@ -124,6 +136,7 @@ export class ItemsWriteController {
         runnerFix: raw.runnerFix === true,
         // `=== true` for the same reason, and the label rides this create call — see `GithubSource.create`.
         planReview: raw.planReview === true,
+        points,
         from
       })
     );
@@ -140,6 +153,10 @@ export class ItemsWriteController {
       throw new HttpException({ error: 'status must be done or out-of-scope' }, 400);
     }
     const outcome = typeof raw.outcome === 'string' ? raw.outcome : '';
+    // Posted as it stands, under this server's own (trusted) account: an Outcome that OPENED with a marker would be read back as that record (#914).
+    if (hasMarkerLine(outcome, ANY_MARKER_LINE)) {
+      throw new HttpException({ error: 'outcome must not start with a bm: comment marker — put a sentence before it' }, 400);
+    }
 
     const w = writable(this.items.writerFor(project));
     return answer(await w.writer.state(w.project, w.marker, { project, id, status, outcome }));
@@ -205,12 +222,13 @@ export class ItemsWriteController {
     const finished = claimFinishedOf(raw.finished);
 
     const w = writable(this.items.writerFor(project));
-    // `state` is the ONE field on these ten routes taken outright, and it is
-    // safe for the reason the dispatch route's `prompt` is not: no predicate
-    // branches on it. It is the `ClaimState` task-47's driver publishes,
-    // round-tripped into a comment this app wrote and back out again; its one
-    // reader (task-48's remote-run assembly) only DRAWS it, and reads it
-    // tolerantly. `run`, one route over, is the opposite case and is validated
+    // `state` is the ONE field on these thirteen routes taken outright. It is the
+    // `ClaimState` task-47's driver publishes, round-tripped into a comment this
+    // app wrote and back out again, and both its readers go through
+    // `readClaimState`, which drops what is not well formed. Task-48's remote-run
+    // assembly only DRAWS it. `tracker/hold.ts` decides on ONE field, `stage`: a
+    // wrong one here can put a hold on the issue or hide one, never start
+    // anything, and only the claim's own holder or run can send it. `run`, one route over, is the opposite case and is validated
     // field by field for exactly that reason — and so is `finished`, which a
     // derived run's status is decided from.
     return answer(await w.writer.heartbeat(w.project, w.marker, { project, id, commentId, session, runId, state: raw.state, finished }));
@@ -257,6 +275,10 @@ export class ItemsWriteController {
     const id = required(raw.id, 'id');
     const itemBody = typeof raw.body === 'string' ? raw.body : '';
     if (itemBody.trim() === '') throw new HttpException({ error: 'body is required' }, 400);
+    // The claim marker ALONE (#914): a claim has its own route, which runs the protocol. Tick outcomes and attention entries are posted through this one.
+    if (hasMarkerLine(itemBody, CLAIM_MARKER)) {
+      throw new HttpException({ error: 'body must not start with the claim marker — a claim is taken through /api/items/claim' }, 400);
+    }
 
     const w = writable(this.items.writerFor(project));
     return answer(await w.writer.comment(w.project, w.marker, { project, id, body: itemBody }));
@@ -309,6 +331,8 @@ export class ItemsWriteController {
    *
    * `planReview` must be a literal boolean, a 400 otherwise, for `review`'s reason: coercing `'false'` to truthy would add the hold somebody was trying to
    * lift, and coercing `'true'` the other way would leave an unreviewed plan looking approved.
+   *
+   * `ifBodyHash` (#884) is optional and a non-empty string or a 400: a blank one dropped as absent would skip the very check its caller asked for.
    */
   @Post('plan-review')
   async planReview(@Body() body: Unchecked<ItemPlanReviewRequest> | undefined): Promise<ItemPlanReviewResult> {
@@ -317,9 +341,46 @@ export class ItemsWriteController {
     const id = required(raw.id, 'id');
     if (typeof raw.planReview !== 'boolean') throw new HttpException({ error: 'planReview must be a boolean' }, 400);
     const planReview = raw.planReview;
+    const ifBodyHash = optional(raw.ifBodyHash, 'ifBodyHash');
 
     const w = writable(this.items.writerFor(project));
-    return answer(await w.writer.planReview(w.project, w.marker, { project, id, planReview }));
+    return answer(await w.writer.planReview(w.project, w.marker, { project, id, planReview, ifBodyHash }));
+  }
+
+  /**
+   * The twelfth route (story points): set an item's score, or clear it with a literal `null`. `backlog.mjs points` is its one caller.
+   *
+   * Nothing but the six numbers and `null` passes, and an ABSENT `points` is a 400 like any other wrong value: clearing is a decision, and a caller that lost
+   * the field on the way must not make it. `'5'` is refused too, for the reason the booleans above are — a coerced value is a guess about what was meant.
+   */
+  @Post('points')
+  async points(@Body() body: Unchecked<ItemPointsRequest> | undefined): Promise<ItemPointsResult> {
+    const raw: Unchecked<ItemPointsRequest> = body ?? {};
+    const project = required(raw.project, 'project');
+    const id = required(raw.id, 'id');
+    const points = raw.points;
+    if (points !== null && !isPoints(points)) {
+      throw new HttpException({ error: `points must be one of ${POINTS.join(', ')}, or null` }, 400);
+    }
+
+    const w = writable(this.items.writerFor(project));
+    return answer(await w.writer.points(w.project, w.marker, { project, id, points }));
+  }
+
+  /**
+   * The thirteenth route: a person ends the hold a run's stop put on an item. The board's Clear and `backlog.mjs unhold` are its callers, and both send the
+   * comment id of the hold they showed. `session` is the terminal's; the board has none and leaves it out, so a blank one is a mistake and a 400.
+   */
+  @Post('unhold')
+  async unhold(@Body() body: Unchecked<ItemUnholdRequest> | undefined): Promise<ItemUnholdResult> {
+    const raw: Unchecked<ItemUnholdRequest> = body ?? {};
+    const project = required(raw.project, 'project');
+    const id = required(raw.id, 'id');
+    const commentId = commentIdOf(raw.commentId);
+    const session = optional(raw.session, 'session');
+
+    const w = writable(this.items.writerFor(project));
+    return answer(await w.writer.unhold(w.project, w.marker, { project, id, commentId, session }));
   }
 }
 
@@ -352,18 +413,19 @@ function commentIdOf(value: unknown): number {
 /**
  * `ItemClaimRequest.run`, or `undefined` when the caller sent none (task-47).
  *
- * Validated field by field, and it is the only nested object on these ten
+ * Validated field by field, and it is the only nested object on these twelve
  * routes that is — `heartbeat`'s `state` is taken outright one route over, and
  * the difference between them is the whole rule: **the server BRANCHES on this
  * one.** `runId` decides whether a contesting claim is a takeover or a race
  * (`GithubSource.claim`), so a value of the wrong type here does not merely
  * travel through and come back out again — it silently matches no run,
  * contests its own run's claim, and the resumed driver loses the item it
- * already held. `state` has no such reading and is round-tripped verbatim.
+ * already held. `state` is round-tripped verbatim: its one deciding reader,
+ * `tracker/hold.ts`, takes only `stage` from it, and checks it on the way out.
  *
  * Each refusal NAMES the field, `run.mergeMode` rather than `run`, because the
  * caller is a CLI composing this object out of a run file: "something in `run`
- * is wrong" sends it re-reading six fields, and one name sends it to the line.
+ * is wrong" sends it re-reading every field, and one name sends it to the line.
  *
  * `mergeMode` and `questionMode` are checked against the two guards that
  * already exist rather than against literals — the same "one copy of the
@@ -393,13 +455,19 @@ function claimRunOf(value: unknown): ClaimRun | undefined {
   if (raw.maxItems !== null && (typeof raw.maxItems !== 'number' || !Number.isInteger(raw.maxItems) || raw.maxItems < 0)) {
     throw new HttpException({ error: 'run.maxItems must be a non-negative integer or null' }, 400);
   }
+  // Absent is legal and stays absent: a driver older than the field sends none, and writing a stand-in would publish a total nobody counted. `null` is not a
+  // value here, unlike `maxItems` above, and neither is zero — the claim being made is itself one item of the queue.
+  if (raw.queueTotal !== undefined && !isQueueTotal(raw.queueTotal)) {
+    throw new HttpException({ error: 'run.queueTotal must be a positive integer' }, 400);
+  }
   return {
     runId: (raw.runId as string).trim(),
     startedAt: (raw.startedAt as string).trim(),
     mergeMode: raw.mergeMode,
     questionMode: raw.questionMode,
     maxItems: raw.maxItems as number | null,
-    base: (raw.base as string).trim()
+    base: (raw.base as string).trim(),
+    ...(raw.queueTotal === undefined ? {} : { queueTotal: raw.queueTotal })
   };
 }
 

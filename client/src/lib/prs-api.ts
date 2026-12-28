@@ -1,8 +1,9 @@
-import { errorOf, postJson, sendJson } from './http';
+import { errorOf, postJson, sendGet, sendJson } from './http';
 import type {
   AgentDispatchResult,
   PrAutoMergeRequest,
   PrMergeRequest,
+  PrRefreshRequest,
   PrResolvePayload,
   PrResolveRequest,
   PrUpdateBranchRequest,
@@ -34,11 +35,16 @@ function isPayload(data: unknown): data is PullRequestsPayload {
 
 /** `GET /api/prs`. Rejects with the abort's reason when `signal` aborts (the poller's deadline, #758). */
 export async function fetchPullRequests(signal?: AbortSignal): Promise<PullRequestsPayload> {
-  const res = await fetch('/api/prs', { signal });
-  if (!res.ok) throw await readError(res, `could not read pull requests (${res.status})`);
-  const data: unknown = await res.json().catch(() => null);
-  if (!isPayload(data)) throw new Error('unexpected /api/prs response');
-  return data;
+  return sendGet(
+    '/api/prs',
+    async (res) => {
+      if (!res.ok) throw await readError(res, `could not read pull requests (${res.status})`);
+      const data: unknown = await res.json().catch(() => null);
+      if (!isPayload(data)) throw new Error('unexpected /api/prs response');
+      return data;
+    },
+    signal
+  );
 }
 
 /**
@@ -47,7 +53,7 @@ export async function fetchPullRequests(signal?: AbortSignal): Promise<PullReque
  * It rides the PR poll's own flight, so that flight's `signal` is its deadline, in place of the one `sendJson` would set (#804).
  */
 export async function refreshPullRequests(repo?: string, signal?: AbortSignal): Promise<PullRequestsPayload> {
-  const res = await sendJson('/api/prs/refresh', repo === undefined ? {} : { repo }, { signal });
+  const res = await sendJson('/api/prs/refresh', repo === undefined ? {} : ({ repo } satisfies PrRefreshRequest), { signal });
   if (!res.ok) throw await readError(res, `could not refresh pull requests (${res.status})`);
   const data: unknown = await res.json().catch(() => null);
   if (!isPayload(data)) throw new Error('unexpected /api/prs/refresh response');
@@ -88,12 +94,17 @@ export const updateBranch = (body: PrUpdateBranchRequest): Promise<PrWriteResult
  * deadline, #758).
  */
 export async function fetchPrResolves(signal?: AbortSignal): Promise<PrResolvePayload> {
-  const res = await fetch('/api/agents/pr-resolve', { signal });
-  if (!res.ok) throw await readError(res, `could not read resolves (${res.status})`);
-  const data: unknown = await res.json().catch(() => null);
-  if (typeof data !== 'object' || data === null || !Array.isArray((data as { resolves?: unknown }).resolves))
-    throw new Error('unexpected /api/agents/pr-resolve response');
-  return data as PrResolvePayload;
+  return sendGet(
+    '/api/agents/pr-resolve',
+    async (res) => {
+      if (!res.ok) throw await readError(res, `could not read resolves (${res.status})`);
+      const data: unknown = await res.json().catch(() => null);
+      if (typeof data !== 'object' || data === null || !Array.isArray((data as { resolves?: unknown }).resolves))
+        throw new Error('unexpected /api/agents/pr-resolve response');
+      return data as PrResolvePayload;
+    },
+    signal
+  );
 }
 
 /** Starts a headless resolve of one PR. A refusal (sync off, fork, already running, …) rejects with the server's own `error` sentence, like the PR writes. */

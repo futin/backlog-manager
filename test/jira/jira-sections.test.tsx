@@ -43,9 +43,14 @@ jest.mock('../../client/src/components/jira/JiraBoardView', () => ({
   __esModule: true,
   JiraBoardView: () => require('react').createElement('div', null, 'jira board stub')
 }));
+/* `mockSetupThrows` (the `mock` prefix is what lets a hoisted factory read it) makes the Setup page throw on render, for the page-switch case below. */
+let mockSetupThrows = false;
 jest.mock('../../client/src/components/jira/JiraSetupView', () => ({
   __esModule: true,
-  JiraSetupView: () => require('react').createElement('div', null, 'jira setup stub')
+  JiraSetupView: () => {
+    if (mockSetupThrows) throw new Error('malformed setup');
+    return require('react').createElement('div', null, 'jira setup stub');
+  }
 }));
 
 const SECTION_KEY = 'backlog-manager.section';
@@ -198,6 +203,26 @@ describe('the Jira section and its tree', () => {
     await userEvent.click(within(tree).getByRole('button', { name: 'Mentions' }));
     expect(await screen.findByTestId('jira-mentions-page')).toBeInTheDocument();
     expect(storedJiraPage()).toBe('mentions');
+  });
+
+  // #883: Jira's pages share one view, so only the page `App` hands the boundary as `resetKey` can clear a failure between them. Setup keeps throwing.
+  it('clears a failed page on a switch to another page of the section', async () => {
+    const quiet = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockSetupThrows = true;
+    try {
+      storeSection('jira');
+      localStorage.setItem(JIRA_PAGE_KEY, JSON.stringify('setup'));
+      render(<App />);
+      expect(await screen.findByRole('alert')).toHaveTextContent('this section failed to load');
+
+      const tree = within(rail()).getByRole('group', { name: 'Jira pages' });
+      await userEvent.click(within(tree).getByRole('button', { name: 'Board' }));
+      expect(await screen.findByText('jira board stub')).toBeInTheDocument();
+      expect(screen.queryByRole('alert')).toBeNull();
+    } finally {
+      mockSetupThrows = false;
+      quiet.mockRestore();
+    }
   });
 
   it('opens on the stored page', async () => {

@@ -50,6 +50,16 @@ it isn't hiding anything.
 `--json` carries the same thing as `started`, the UTC timestamp the work began (`""` when
 nobody has started it; a bare `YYYY-MM-DD` on items picked up before it stamped a time).
 
+## Story points
+
+Two commands, the same in both kinds of project. `backlog-groom` runs them; run them by hand only when the user asks about or corrects a score.
+
+- `points <id> <1|2|3|5|8|13|none>` sets a bug's or a task's story points, or clears them. In a files project it rewrites the item's `points:` line and nothing
+  else, and the change stays uncommitted. Points say how much work an item is; the one thing that skips an item for its
+  score, or for having none, is a limit a person set, on the board's Orchestrate sheet or for the tick.
+- `points-refs [--unscored]` prints finished items a new plan can be compared with, up to two of the newest per score: points, id, title. With `--unscored` it
+  prints the items that still need a score, and that form alone prints execute tokens, between id and title. It writes nothing.
+
 ## In a tracker project
 
 A project whose `backlog/source.json` says `github` has **no item files**: its items are GitHub issues, and every command above routes through the
@@ -92,6 +102,9 @@ The commands and flags that exist only here, one line each:
 - `plan-review <id> on|off` sets or clears the issue's `plan-review` label — the guard every gate reads as `this plan awaits review`, put there by an unattended
   `backlog-tick` groom so a plan nobody has read is never executed. `off` is how a person approves it. Refused in a files project, where the mark is a
   `plan-review: true` frontmatter line: delete it and commit.
+- `unhold <id>` clears the hold an orchestrator run left on an item it stopped for a person — the guard every gate reads as `a run stopped this item for a
+  person — clear the hold first`. The board's `Clear hold` does the same. Run it only when the user asks for it, never to get an item past a refusal: the hold
+  means somebody has to look at a worktree or answer a question first. Refused in a files project, which keeps no claim to read a hold off.
 
 ## Print it as returned
 
@@ -181,7 +194,7 @@ names the issues:
 Removing or moving a footer edits somebody's issue, so show the user the refusal and let them decide; never do it on your own.
 
 Three things do not survive the move. A body over GitHub's 65,536-character cap is cut at a `## ` heading boundary and gains a line linking the full file at
-HEAD. `tags:` live in the footer only, since the tracker's label set is a closed eleven. And the file's git history stays in the repository — the issue is dated
+HEAD. `tags:` live in the footer only, since the tracker's label set is a closed seventeen. And the file's git history stays in the repository — the issue is dated
 by its `created` frontmatter, not by the commit that filed it.
 
 ## Next

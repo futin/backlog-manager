@@ -195,6 +195,7 @@ describe('UsageHoldService.current', () => {
     accountId: null,
     models: [],
     efforts: [],
+    off: false,
     cfg: { enabled, url: 'http://127.0.0.1:1', token: '' },
     bmUrl: null
   });
@@ -295,6 +296,7 @@ describe('UsageHoldService.homeFiveHour', () => {
     accountId: null,
     models: [],
     efforts: [],
+    off: false,
     cfg: { enabled, url: 'http://127.0.0.1:1', token: '' },
     bmUrl: null
   });

@@ -1,8 +1,27 @@
 import { HttpException, Injectable } from '@nestjs/common';
 
 import { EFFORTS, MODELS } from '../../../../shared/agent';
-import { DASHBOARD_ACCOUNT_MAX, DASHBOARD_LABEL_MAX, DASHBOARD_MAX_REMOTES } from '../../../../shared/types';
-import type { DashboardEntry, DashboardsFile, DashboardsView, HomeEntry, SuggestStrategy } from '../../../../shared/types';
+import {
+  DASHBOARD_ACCOUNT_MAX,
+  DASHBOARD_MAX_REMOTES,
+  DASHBOARD_THRESHOLD_LIMITS,
+  dashboardAccountProblem,
+  dashboardLabelProblem
+} from '../../../../shared/types';
+import type {
+  DashboardEnabledWrite,
+  DashboardEntry,
+  DashboardEntryInput,
+  DashboardEntryWrite,
+  DashboardHomePatch,
+  DashboardNameRequest,
+  DashboardSettingsPatch,
+  DashboardsFile,
+  DashboardsView,
+  HomeEntry,
+  SuggestStrategy,
+  Unchecked
+} from '../../../../shared/types';
 import { readAgentsConfig, type AgentsConfig } from '../config.util';
 import {
   DEFAULT_STRATEGY,
@@ -39,6 +58,11 @@ export interface Machine {
   accountId: string | null;
   models: string[];
   efforts: string[];
+  /**
+   * Switched off in Settings › Dashboards: the offers, the machines read and a launch leave it alone. The list keeps it, because a Stop has to reach a session
+   * that already runs there. Not `cfg.enabled`, which is `BM_AGENTS` and the same for every machine. Always false for Home, which has no switch.
+   */
+  off: boolean;
   cfg: AgentsConfig;
   bmUrl: string | null;
 }
@@ -108,6 +132,7 @@ export class DashboardsService {
       accountId: file?.home?.accountId ?? null,
       models: file?.home?.models ?? [...MODELS],
       efforts: file?.home?.efforts ?? [...EFFORTS],
+      off: false,
       cfg: homeCfg,
       bmUrl: null
     };
@@ -122,6 +147,7 @@ export class DashboardsService {
           accountId: d.accountId ?? null,
           models: d.models ?? [...MODELS],
           efforts: d.efforts ?? [...EFFORTS],
+          off: d.enabled === false,
           // Home's own cfg, token included: it IS Home's dashboard, and its `BM_AGENTS_TOKEN_<NAME>` is never read — a stale one left in the env must not
           // send health and usage reads to Home with the wrong bearer.
           cfg: homeCfg,
@@ -137,6 +163,7 @@ export class DashboardsService {
         accountId: null,
         models: d.models ?? [...MODELS],
         efforts: d.efforts ?? [...EFFORTS],
+        off: d.enabled === false,
         // A remote is enabled exactly when home is (`BM_AGENTS` is the one switch for the whole feature), and a missing token is data, not an error: the request
         // goes without `Authorization`, as home's does today when `BM_AGENTS_TOKEN` is unset. Trimmed like home's, so a stray newline in an export is no header.
         cfg: { enabled: homeCfg.enabled, url: d.url, token: (env[tokenVar(d.name)] ?? '').trim() },
@@ -154,12 +181,14 @@ export class DashboardsService {
   }
 
   /**
-   * The remote whose claims carry `host`, exact match — how a stop after a restart finds the dashboard a session runs on. Never home, and never a local entry:
-   * neither has a `host`, because their sessions run on this machine and their claims carry this machine's own name.
+   * Every remote whose claims carry `host`, exact match, in stored order — how a stop after a restart finds the dashboard a session runs on. Never home, and
+   * never a local entry: neither has a `host`, because their claims carry this machine's own name (`ItemsAbortService.abort` adds home when `host` is that name).
+   * A list because two dashboards may run on one machine, a WSL and a Windows one say, and a claim names only the machine (#877): the first match used to be
+   * taken for the only one, so a stop could release the claim of a session the other dashboard was still running.
    */
-  async byHost(host: string | undefined, env: NodeJS.ProcessEnv = process.env, opts: { homeAloneWhileDown?: boolean } = {}): Promise<Machine | null> {
-    if (host === undefined) return null;
-    return (await this.machines(env, opts)).find((m) => !m.home && m.host === host) ?? null;
+  async byHost(host: string | undefined, env: NodeJS.ProcessEnv = process.env, opts: { homeAloneWhileDown?: boolean } = {}): Promise<Machine[]> {
+    if (host === undefined) return [];
+    return (await this.machines(env, opts)).filter((m) => !m.home && m.host === host);
   }
 
   /** The strategy, threshold and prefer order the suggestion reads; the defaults when nothing is stored. */
@@ -202,11 +231,13 @@ export class DashboardsService {
       dashboards: remotes.map((m, i) => {
         // The stored row, minus the two account keys: which of them the view shows is the locality rule's (`accountLabel`), never the raw spread's — a remote's
         // stored `accountId` (left there when Home moved away) must not reach the sheet as if it were a pick.
-        const { account: _account, accountId: _accountId, ...row } = value.dashboards[i] as DashboardEntry;
+        // `enabled` leaves the spread too: it is stored as `false` or not at all, and the view always says which.
+        const { account: _account, accountId: _accountId, enabled, ...row } = value.dashboards[i] as DashboardEntry;
         const account = accountLabel(value.dashboards[i], m.home);
         return {
           ...row,
           ...(account !== undefined ? { account } : {}),
+          enabled: enabled !== false,
           local: m.home,
           accountId: m.home ? m.accountId : null,
           tokenVar: m.home ? ('BM_AGENTS_TOKEN' as const) : tokenVar(m.id),
@@ -229,13 +260,13 @@ export class DashboardsService {
    */
   async upsertEntry(body: unknown): Promise<DashboardsView> {
     if (!isPlainObject(body)) throw bad('bad body');
-    const valid = validateEntry(body.entry);
+    const { entry: rawEntry, replaces } = body as Unchecked<DashboardEntryWrite>;
+    const valid = validateEntry(rawEntry);
     if (typeof valid === 'string') throw bad(valid);
-    const { replaces } = body;
     if (replaces !== undefined && replaces !== null && typeof replaces !== 'string') throw bad('replaces must be a string');
     // The account half of the saving table, judged on the REQUEST's url (a move to another address is a save that is not local, so its pick goes). The raw
     // `accountId` is read, not `valid`'s: the reader's repair drops a malformed id silently, while a person who sends one must hear `unknown account`.
-    const sent = body.entry as Record<string, unknown>;
+    const sent = rawEntry as Unchecked<DashboardEntryInput>;
     const local = isThisMachine(valid.url, readAgentsConfig(process.env).url);
     if (local && sent.account !== undefined && sent.account !== null) throw bad('a dashboard on this machine picks its account; it takes no account text');
     if (!local && sent.accountId !== undefined && sent.accountId !== null) throw bad("accountId is only for an entry on this machine's dashboard");
@@ -243,7 +274,8 @@ export class DashboardsService {
     // "Account default" must be able to say "no pick" while "absent" keeps the stored one. The check is an outbound call, so it runs BEFORE `edit` — the
     // compare-and-set's mutate must stay pure (it may run twice).
     const pick = !local || sent.accountId === undefined ? undefined : sent.accountId === null ? null : await this.checkedAccount(sent.accountId);
-    const { account: _text, accountId: _id, ...bare } = valid;
+    // A sent `enabled` is dropped: the switch's one writer is `setEntryEnabled`, and a sheet opened before the switch moved must not put the old state back.
+    const { account: _text, accountId: _id, enabled: _enabled, ...bare } = valid;
     return this.edit((cur, raw) => {
       const list = cur.dashboards;
       const target = typeof replaces === 'string' ? replaces : valid.name;
@@ -251,11 +283,13 @@ export class DashboardsService {
       // Absent keeps the pick of the row this save replaces — and only a real pick: a text `account` with no `accountId` beside it was never one.
       const kept = pick === undefined && local && at >= 0 && list[at].accountId !== undefined ? { id: list[at].accountId, name: list[at].account } : null;
       const chosen = pick ?? kept;
+      // An entry that is off stays off through an edit or a rename: the row is rebuilt from the body here, so the stored switch has to be carried over.
+      const switched: DashboardEntry = at >= 0 && list[at].enabled === false ? { ...bare, enabled: false } : bare;
       const entry: DashboardEntry = !local
-        ? { ...bare, ...(valid.account !== undefined ? { account: valid.account } : {}) }
+        ? { ...switched, ...(valid.account !== undefined ? { account: valid.account } : {}) }
         : chosen !== null
-          ? { ...bare, accountId: chosen.id, ...(chosen.name ? { account: chosen.name } : {}) }
-          : bare;
+          ? { ...switched, accountId: chosen.id, ...(chosen.name ? { account: chosen.name } : {}) }
+          : switched;
       if (typeof replaces === 'string' && at < 0) throw new HttpException({ error: `no dashboard named "${replaces}"` }, 404);
       // The clash test skips the entry being replaced or updated: `Pro` → `PRO` is that entry changing case, not a second one.
       if (list.some((d, i) => i !== at && d.name.toLowerCase() === entry.name.toLowerCase())) throw bad(`a dashboard named "${entry.name}" already exists`);
@@ -289,7 +323,7 @@ export class DashboardsService {
    */
   async deleteEntry(body: unknown): Promise<DashboardsView> {
     if (!isPlainObject(body)) throw bad('bad body');
-    const { name } = body;
+    const { name } = body as Unchecked<DashboardNameRequest>;
     if (typeof name !== 'string') throw bad('name must be a string');
     return this.edit((cur, raw) => {
       if (!cur.dashboards.some((d) => d.name === name)) throw new HttpException({ error: `no dashboard named "${name}"` }, 404);
@@ -313,6 +347,28 @@ export class DashboardsService {
   }
 
   /**
+   * The off switch, and its only writer. It changes one key of the raw row the view drew — `enabled: false` for off, no key for on — so an unknown key, an
+   * invalid row and a shadowed duplicate all stay as they were. Nothing is asked of the machine itself: the switch exists for one that does not answer, and
+   * a save that waited on it would be the very stall it removes. Exact name or a 404, `deleteEntry`'s rule; Home has no row, so it cannot be switched off.
+   */
+  async setEntryEnabled(body: unknown): Promise<DashboardsView> {
+    if (!isPlainObject(body)) throw bad('bad body');
+    const { name, enabled } = body as Unchecked<DashboardEnabledWrite>;
+    if (typeof name !== 'string') throw bad('name must be a string');
+    if (typeof enabled !== 'boolean') throw bad('enabled must be true or false');
+    return this.edit((cur, raw) => {
+      if (!cur.dashboards.some((d) => d.name === name)) throw new HttpException({ error: `no dashboard named "${name}"` }, 404);
+      const at = keptRowAt(raw, name);
+      const dashboards = rawRows(raw).map((r, i) => {
+        if (i !== at || !isPlainObject(r)) return r;
+        const { enabled: _was, ...row } = r;
+        return enabled ? row : { ...row, enabled: false };
+      });
+      return { ...raw, dashboards };
+    });
+  }
+
+  /**
    * Home's presentation, as a patch: an omitted key keeps what is stored, `null` clears it back to its default, anything else must pass the rule the reader
    * applies to the same key in a file (`normaliseHome`). `account: ''` clears too — a form that empties the field sends the empty string.
    *
@@ -323,32 +379,36 @@ export class DashboardsService {
    */
   async setHome(body: unknown): Promise<DashboardsView> {
     if (!isPlainObject(body)) throw bad('bad body');
-    if (body.account !== undefined && body.accountId !== undefined) throw bad('send account or accountId, not both');
+    const sent = body as Unchecked<DashboardHomePatch>;
+    if (sent.account !== undefined && sent.accountId !== undefined) throw bad('send account or accountId, not both');
     const patch: Partial<Record<keyof HomeEntry, HomeEntry[keyof HomeEntry] | null>> = {};
-    if (body.label !== undefined) {
-      const label = body.label === null ? null : typeof body.label === 'string' ? body.label.trim() : '';
-      if (label !== null && (label.length < 1 || label.length > DASHBOARD_LABEL_MAX)) throw bad(`label must be 1–${DASHBOARD_LABEL_MAX} characters`);
+    if (sent.label !== undefined) {
+      // A value that is not a string is judged as `''`, which gets the sentence a blank label gets.
+      const label = sent.label === null ? null : typeof sent.label === 'string' ? sent.label.trim() : '';
+      const problem = label === null ? null : dashboardLabelProblem(label);
+      if (problem !== null) throw bad(problem);
       patch.label = label;
     }
-    if (body.account !== undefined) {
-      if (body.account !== null && typeof body.account !== 'string') throw bad('account must be a string');
-      const account = body.account === null ? null : body.account.trim();
-      if (account !== null && account.length > DASHBOARD_ACCOUNT_MAX) throw bad(`account must be at most ${DASHBOARD_ACCOUNT_MAX} characters`);
+    if (sent.account !== undefined) {
+      if (sent.account !== null && typeof sent.account !== 'string') throw bad('account must be a string');
+      const account = sent.account === null ? null : sent.account.trim();
+      const problem = account === null ? null : dashboardAccountProblem(account);
+      if (problem !== null) throw bad(problem);
       patch.account = account || null;
       patch.accountId = null;
     }
-    if (body.models !== undefined) {
-      const models = body.models === null ? null : subsetOf(body.models, MODELS);
-      if (body.models !== null && !models) throw bad(`models must be a non-empty subset of ${MODELS.join(', ')}`);
+    if (sent.models !== undefined) {
+      const models = sent.models === null ? null : subsetOf(sent.models, MODELS);
+      if (sent.models !== null && !models) throw bad(`models must be a non-empty subset of ${MODELS.join(', ')}`);
       patch.models = models;
     }
-    if (body.efforts !== undefined) {
-      const efforts = body.efforts === null ? null : subsetOf(body.efforts, EFFORTS);
-      if (body.efforts !== null && !efforts) throw bad(`efforts must be a non-empty subset of ${EFFORTS.join(', ')}`);
+    if (sent.efforts !== undefined) {
+      const efforts = sent.efforts === null ? null : subsetOf(sent.efforts, EFFORTS);
+      if (sent.efforts !== null && !efforts) throw bad(`efforts must be a non-empty subset of ${EFFORTS.join(', ')}`);
       patch.efforts = efforts;
     }
-    if (body.accountId !== undefined) {
-      const picked = body.accountId === null ? null : await this.checkedAccount(body.accountId);
+    if (sent.accountId !== undefined) {
+      const picked = sent.accountId === null ? null : await this.checkedAccount(sent.accountId);
       patch.accountId = picked?.id ?? null;
       patch.account = picked?.name ?? null;
     }
@@ -386,11 +446,12 @@ export class DashboardsService {
    */
   async setSettings(body: unknown): Promise<DashboardsView> {
     if (!isPlainObject(body)) throw bad('bad body');
-    const { strategy, threshold, order } = body;
+    const { strategy, threshold, order } = body as Unchecked<DashboardSettingsPatch>;
+    const { min, max } = DASHBOARD_THRESHOLD_LIMITS;
     if (strategy !== undefined && (typeof strategy !== 'string' || !STRATEGIES.includes(strategy)))
       throw bad(`strategy must be one of ${STRATEGIES.join(', ')}`);
-    if (threshold !== undefined && (typeof threshold !== 'number' || !Number.isInteger(threshold) || threshold < 1 || threshold > 100))
-      throw bad('threshold must be an integer 1–100');
+    if (threshold !== undefined && (typeof threshold !== 'number' || !Number.isInteger(threshold) || threshold < min || threshold > max))
+      throw bad(`threshold must be an integer ${min}–${max}`);
     if (order !== undefined && (!Array.isArray(order) || order.some((id) => typeof id !== 'string')))
       throw bad('order must list configured machines once each');
     return this.edit((cur, raw) => {

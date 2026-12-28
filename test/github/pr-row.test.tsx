@@ -156,6 +156,13 @@ describe('PrTrack — the four cells', () => {
     expect(cellOf(row, 'merge')).toHaveAttribute('data-tone', 'na');
   });
 
+  it('a red PR GitHub would still merge reads can override, amber, beside its red Checks cell', () => {
+    const row = draw({ p: pr({ checks: 'failure', mergeState: 'unstable', checkCounts: { total: 1, failing: 1, running: 0 } }) });
+    expect(cellOf(row, 'merge')).toHaveTextContent('can override');
+    expect(cellOf(row, 'merge')).toHaveAttribute('data-tone', 'warn');
+    expect(cellOf(row, 'checks')).toHaveAttribute('data-tone', 'bad');
+  });
+
   it('names each cell to a screen reader by its column, and the header variant is the four labels, hidden from it', () => {
     render(
       <>
@@ -303,6 +310,21 @@ describe('PrRow — the Merge menu', () => {
     const merge = within(menuOf(row)).getByRole('button', { name: 'Merge' });
     expect(description(merge)).toHaveTextContent(/^merges into main now$/);
     await user.click(merge);
+    expect(calls).toEqual(['rebase']);
+  });
+
+  it('an override row merges a red PR with its own method', async () => {
+    const user = userEvent.setup();
+    const calls: string[] = [];
+    const row = draw({
+      p: pr({ checks: 'failure', mergeState: 'unstable', checkCounts: { total: 1, failing: 1, running: 0 } }),
+      r: repo({ methods: ['squash', 'merge', 'rebase'] }),
+      onMerge: (_r, _p, m) => calls.push(m)
+    });
+    await user.click(moreOf(keysOf(row)));
+    const rebase = within(menuOf(row)).getByRole('button', { name: 'Rebase and merge anyway' });
+    expect(description(rebase)).toHaveTextContent(/^1 check failing · merges into main now$/);
+    await user.click(rebase);
     expect(calls).toEqual(['rebase']);
   });
 

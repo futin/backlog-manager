@@ -15,7 +15,7 @@ import {
 } from '../../lib/delivery';
 import { ignoreKey } from '../../lib/ignored-steps';
 import type { SessionLink } from '../../lib/jira-sessions';
-import type { GitlabMr, JiraAction, JiraIssue, ReviewHalf } from '../../../../shared/types';
+import { GITLAB_FINISHED_DAYS, type GitlabMr, type JiraAction, type JiraIssue, type ReviewHalf } from '../../../../shared/types';
 import { DeliveryTargetRow } from './DeliveryTargetRow';
 import { NextRow } from './NextRow';
 
@@ -79,7 +79,7 @@ export function JiraDeliveryTab({
   if (index === null || d === null || d.kind === 'hidden') return worktrees === null ? null : <>{worktrees}</>;
 
   if (d.kind !== 'mrs') {
-    const line = d.kind === 'none' ? `no merge request for ${issue.key} in ${d.repos.join(', ')} in the last 30 days` : UNKNOWN_LINE[d.why];
+    const line = d.kind === 'none' ? `no merge request for ${issue.key} in ${d.repos.join(', ')} in the last ${GITLAB_FINISHED_DAYS} days` : UNKNOWN_LINE[d.why];
     return (
       <>
         <section className="jira-detail-pane jira-dlv" aria-label="Delivery">

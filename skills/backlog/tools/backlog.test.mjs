@@ -5,7 +5,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { BacklogError, SECTIONS, resolveRoot, slugify, init, parseFrontmatter, renderFrontmatter, nextId, readItem, listOpen, registerProject, unregisterProject, registryFile, linkedWorktreeInfo, registryRoot, startItem, stopItem, transcriptFiles, sumFreshTokens, sessionTokensSince, parseOriginRepo, isValidRepo, backlogItemFiles } from './backlog.mjs'
+import * as cli from './backlog.mjs'
+import { BacklogError, SECTIONS, resolveRoot, slugify, init, parseFrontmatter, renderFrontmatter, nextId, readItem, listOpen, registerProject, unregisterProject, registryFile, linkedWorktreeInfo, registryRoot, startItem, stopItem, transcriptFiles, sumFreshTokens, sessionTokensSince, parseOriginRepo, isValidRepo, backlogItemFiles, pickPointsRefs, pickUnscored } from './backlog.mjs'
 import { IMPORT_BODY_CAP } from './import-lib.mjs'
 
 const SCRIPT = fileURLToPath(new URL('./backlog.mjs', import.meta.url))
@@ -3045,8 +3046,8 @@ test('backlog-groom still gates the stamp on confirmation, and the gate still pr
 //
 // In THIS file rather than beside the skill it covers, like those cases and for
 // the same reason: `test:skills`'s glob is `skills/*/tools/*.test.mjs`, and
-// `backlog-execute` has no `tools/` directory to put a suite in — it publishes
-// prose only. `agents/backlog-reviewer.md` is further still from any tool, and
+// the suites in `backlog-execute/tools/` cover its two CLIs alone — none of
+// them reads the skill's prose. `agents/backlog-reviewer.md` is further still from any tool, and
 // is read here because the contract is between the two files, so one suite
 // asserting both halves is the only shape that can catch them drifting apart.
 // A file read, never an import: the "one skill's tools/ may never import
@@ -3184,13 +3185,14 @@ test('backlog-execute treats any failed or unrunnable Verify line as failed veri
   }
 })
 
-test('backlog-groom writes a 3–8 line ## Verify that is not part of groomed-ness, and the tick puts Assumptions after it', () => {
+test('backlog-groom writes a 3–8 line ## Verify that is not part of groomed-ness, and the tick puts Assumptions after it and the Points line', () => {
   const groom = flat(GROOM_SKILL_MD)
   const RULES = [
     ['## Verify', 'groom writes a `## Verify` section'],
     ['3–8 lines', 'the 3–8 line bound'],
+    ['Run each command once before you write its line', 'a check that passes without testing anything is caught by the groom, not published'],
     ['`## Verify` is not part of groomed-ness', 'Verify never decides groomed-ness'],
-    ['`## Goal`, `## Plan`, `## Test cases`, `## Done when`, `## Verify`', 'a promoted task gets all five headings'],
+    ['`## Goal`, `## Plan`, `## Test cases`, `## Done when`, `## Verify`, `## Points`', 'a promoted task gets all six headings'],
   ]
   for (const [needle, rule] of RULES) {
     assert.ok(groom.includes(needle), `backlog-groom/SKILL.md lost the rule: ${rule} (${needle})`)
@@ -3198,8 +3200,8 @@ test('backlog-groom writes a 3–8 line ## Verify that is not part of groomed-ne
   assert.ok(!/all four task headings|all four answered/.test(groom), 'backlog-groom/SKILL.md still speaks of four task headings')
   const tick = flat(GROOM_TICK_MD)
   assert.ok(
-    tick.includes('the last heading of the body, after `## Verify`'),
-    'backlog-groom/references/backlog-tick.md no longer puts `## Assumptions (unattended)` after `## Verify`',
+    tick.includes('the last heading of the body, after `## Points`'),
+    'backlog-groom/references/backlog-tick.md no longer puts `## Assumptions (unattended)` last, after `## Points`',
   )
 })
 
@@ -3226,6 +3228,13 @@ test('backlog-groom omits the plan-review mark only on --own-item, and backlog-t
     assert.ok(tick.includes(needle), `backlog-tick/SKILL.md lost the rule: ${rule} (${needle})`)
   }
   assert.ok(!tick.includes('marked plan-review'), 'backlog-tick/SKILL.md still claims every groom is marked plan-review')
+})
+
+// The session passes on only the flags this sentence names, so a flag `decide` knows and the sentence does not is one a schedule sets and the tick then drops.
+test('backlog-tick passes --max-points through to decide', () => {
+  const tick = flat(TICK_SKILL_MD)
+  const passed = tick.slice(tick.indexOf("Pass the trigger's flags through unchanged"), tick.indexOf('and none it did not carry'))
+  assert.ok(passed.includes('`--max-points S`'), `backlog-tick/SKILL.md does not pass --max-points through: ${passed}`)
 })
 
 test('backlog-capture gives a task the ## Verify slot after ## Done when, and a bug none', () => {
@@ -3321,6 +3330,40 @@ test('backlog-reviewer runs a named silent-failure lens over every hunk', () => 
   }
 })
 
+// The reviewer runs in every registered project, and this repo's own layout — a root CLAUDE.md with an `## Invariants` section — is the exception among them:
+// others keep the file at `.claude/CLAUDE.md`, or call the section `## Code rules` or `## Global constraints`, or write bare bullets under no heading. A lookup
+// that names one path and one heading finds nothing there and says nothing about it, which reads exactly like a change that broke no rule.
+test('backlog-reviewer finds a repo\'s rules at either CLAUDE.md path and under any heading', () => {
+  const checks = reviewerSection(CHECKS_HEADING)
+  const RULES = [
+    ['`<worktree>/CLAUDE.md` and `<worktree>/.claude/CLAUDE.md`', 'both places the file can sit'],
+    ['read each one that exists', 'one file present does not end the search'],
+    ['whatever heading it sits under, or none', 'a rule is found by what it says, not by its heading'],
+    ['the `.claude/rules/*.md` whose `paths:` covers it', 'the path-scoped rule files are still opened per touched file'],
+    ['how a session works', 'rules about the session, not the code, are left out'],
+  ]
+  for (const [needle, rule] of RULES) {
+    assert.ok(checks.includes(needle), `backlog-reviewer.md lost the rules lookup: ${rule} (${needle})`)
+  }
+  assert.ok(!checks.includes('work through its **Invariants** section'), 'the lookup is back to one heading, which most registered repos do not have')
+})
+
+// Reading every rule section means reading style rules too, and "breaking a rule is Critical" was written for invariants alone. Without the split, a repo whose
+// rules are mostly conventions would get a `fix` verdict, and so a fix loop, for a misplaced file.
+test('backlog-reviewer keeps Critical for invariants and hard limits, and grades a broken convention by its effect', () => {
+  const checks = reviewerSection(CHECKS_HEADING)
+  assert.ok(checks.includes('Breaking an invariant or a hard limit is Critical by default even when the code "works"'), 'a broken invariant is no longer Critical by default')
+  assert.ok(checks.includes('A broken convention takes the severity its effect earns'), 'a broken convention is no longer graded by the Severity section')
+  assert.ok(checks.includes('Important when a user or a caller meets it'), 'a broken convention a user can see may now pass as a Minor, and so as an approve')
+  assert.ok(checks.includes('names the file and quotes the rule'), 'a broken-rule finding no longer has to quote the rule it relies on')
+})
+
+test('backlog-reviewer records which rule files it read, or that the repo has none', () => {
+  const text = flat(REVIEWER_MD)
+  assert.ok(text.includes('`rules read: <files>`'), 'the `## Checked and clean` record of the rules lookup is gone')
+  assert.ok(text.includes('`rules read: none found`'), 'a repo with no rules is indistinguishable from a skipped check again')
+})
+
 test('backlog-reviewer runs a bounded git-history lens over deleted or rewritten lines', () => {
   const checks = reviewerSection(CHECKS_HEADING)
   const RULES = [
@@ -3392,6 +3435,29 @@ const proseSection = (file, heading, next) => {
   return raw.slice(start, end).replace(/\s+/g, ' ')
 }
 const planTheFix = () => proseSection(GROOM_SKILL_MD, '### Plan the fix', '### Reject')
+
+// "Groom all open bugs" had no step of its own, so each session improvised one. On 2026-12-24 one of them handed 22 bugs to six subagents at more than twice
+// the tokens per bug of the sessions that worked theirs in sequence, and it finished no sooner. Each rule below is a choice a session would otherwise make
+// again, and a different way every time.
+test('backlog-groom works several items in one session, in sequence, one claim at a time', () => {
+  const section = proseSection(GROOM_SKILL_MD, '## Several items in one session', '## In a tracker project')
+  const RULES = [
+    ['in sequence, and never hand them to subagents', 'no fan-out'],
+    ['before the next `start`', 'one claim at a time, never all of them up front'],
+    ['a plan as deep as it would get alone', 'a batch does not thin the plans'],
+    ['never a Reject', 'a section-wide trigger is not consent to reject an item'],
+    ['ask about all of those in one round at the end', 'the open questions wait, and come together'],
+    ['trust the store and not the summary', 'a compacted session re-reads what is done'],
+    ['Under `[backlog-tick]` it never applies', 'a tick stays at one unit of work'],
+    ['a `pr` groom takes one item per session', 'pr mode cuts one tree and one PR for one item'],
+  ]
+  for (const [needle, rule] of RULES) {
+    assert.ok(section.includes(needle), `"Several items in one session" lost the rule: ${rule} (${needle})`)
+  }
+  // The section is only reached if the step that picks an item sends a session there before it claims anything.
+  const pick = proseSection(GROOM_SKILL_MD, '## Pick an item', '## Several items in one session')
+  assert.ok(pick.includes('"Several items in one session" below before the first `start`'), '"Pick an item" no longer points at the several-items section')
+})
 
 test('backlog-groom records a sibling search in both shapes, before it releases the marker', () => {
   const section = planTheFix()
@@ -3575,12 +3641,28 @@ test('backlog-execute reads the tracker refusal the same two ways backlog-groom 
   }
 })
 
+test('backlog-execute refuses a held item, names both ways to clear it, and lets a --fix-rounds trigger through', () => {
+  // The mark is the only thing that says a run stopped here for a person: the plan reads groomed and the issue is unclaimed.
+  const section = executeSection('## The refusal gate')
+  const RULES = [
+    ['"hold":', 'the field in `show --json` the refusal reads'],
+    ['a run stopped this item for a person — clear the hold first', 'the shared sentence'],
+    ['`Clear hold`', "the board's way out"],
+    ['`backlog.mjs unhold <id>`', "the terminal's way out"],
+    ['`--fix-rounds`', 'the one trigger that may work on a held item'],
+    ['"commentsUnread":true', 'an item whose comments are unread may be on hold, so it is refused too'],
+  ]
+  for (const [needle, rule] of RULES) {
+    assert.ok(section.includes(needle), `backlog-execute/SKILL.md lost the rule: ${rule} (${needle})`)
+  }
+})
+
 // --- execute's `pr` finish mode: which tree it commits in, and what it removes --
 //
 // `pr` mode is the first time `backlog-execute` runs `git add -A` and pushes, and both are safe only because of the tree they run in: one that holds this
 // item's work and nothing else. The reference that says which tree that is, and what a refusal before any work may delete, is prose a session follows
-// literally — so the two rules whose loss would be silent are pinned here, beside the other execute prose cases and for their reason (`backlog-execute` has
-// no `tools/` of its own). Read, never imported.
+// literally — so the two rules whose loss would be silent are pinned here, beside the other execute prose cases and for their reason (no suite in
+// `backlog-execute/tools/` reads the skill's prose). Read, never imported.
 //
 // (a) Reuse. A rule that dropped "named branch" would let a detached `HEAD` through, with no branch to push; one that dropped the `<base>` refusal would
 // let `git add -A` + commit land on the base itself — the one branch this mode never writes, and the case the orchestrator's `_base-<base>` tree presents.
@@ -3769,6 +3851,123 @@ test('pr mode adds only .worktrees/ and node_modules to info/exclude', () => {
   assert.ok(commit.includes('cannot be told apart from the work'), 'pr-mode.md no longer stops on an untracked path it cannot attribute')
 })
 
+// --- execute continues parked work: `--continue-from`, `--fix-rounds`, `--open-with-findings` --------------------------------------------------------
+//
+// The three flags `backlog-resolve` types for a parked item. Each one loosens a rule pr mode otherwise holds without exception — an `execute/<id>` that
+// already exists is a stop, two fix rounds are the most, a `fix` verdict opens no PR — so what is pinned here is both halves: what the flag allows, and that
+// nothing is loosened without it. A flag refused quietly, or read in a mode that cannot honour it, would do the ordinary thing under the caller's belief
+// that it did the other one.
+const CONTINUE_FROM_MD = new URL('../../backlog-execute/references/continue-from.md', import.meta.url)
+
+const assertRules = (text, file, rules) => {
+  for (const [needle, rule] of rules) assert.ok(text.includes(needle), `${file} lost the rule: ${rule} (${needle})`)
+}
+
+test('backlog-execute refuses each parked-work flag where it cannot be honoured, by name', () => {
+  assertRules(proseSection(EXECUTE_SKILL_MD, '## Finish mode', '## Pick an item'), 'backlog-execute/SKILL.md Finish mode', [
+    ['`--continue-from <branch>`, `--fix-rounds <n>` and `--open-with-findings` are read in the same pass', 'the three flags are read once, with the others'],
+    ['Any of the three without `--finish pr`, or in a files project → stop and name that rule', 'each flag needs pr mode and a tracker project'],
+    ["`--continue-from` takes `backlog/<id>` or `execute/<id>` with this item's own id; any other value → stop", 'the branch is one of two, and this item’s'],
+    ['`--fix-rounds` outside 1 to 6 → stop, except `0` beside `--open-with-findings`', 'the range, and the one case for 0'],
+    ['`--open-with-findings` without `--fix-rounds 0` → stop', 'opening with findings means no more loops'],
+    ['`--open-with-findings` beside `--auto-merge` or `--low-risk-auto-merge` → stop', 'a PR with known findings is never armed to merge itself'],
+    ['Under an `[orchestrator-run` marker all three are ignored', 'a run owns its own rounds and its own git'],
+    ['references/continue-from.md', 'the reference that holds the first flag’s flow is named'],
+    ['never read it without the flag', 'an ordinary run does not pay for the reference']
+  ])
+})
+
+test('pr-mode keeps its rules when none of the parked-work flags is there', () => {
+  assertRules(prModeSection('### Otherwise, cut a new one'), 'pr-mode §2', [
+    ['already exists → stop and say so. Never reuse it from here and never delete it', 'an execute branch that exists still stops an ordinary run'],
+    ['Only `--continue-from execute/<id>` lifts this', 'the one flag, and the one value of it, that lifts the stop']
+  ])
+  assertRules(prModeSection('## 4. Verification fails'), 'pr-mode §4', [
+    ['**no commit, no push, no PR.**', 'red still stops an ordinary run at once'],
+    ['With `--fix-rounds <n>` and a round left, a red check is a fix round instead (§7)', 'the flag is what makes red a round']
+  ])
+  assertRules(prModeSection('## 7. Review'), 'pr-mode §7', [
+    ['a fix round, at most two', 'two rounds stay the limit without the flag'],
+    ['Without `--fix-rounds` nothing in this paragraph applies', 'the shared count belongs to the flag alone']
+  ])
+})
+
+test('pr-mode §3 leaves the takeover check out when the branch was already chosen', () => {
+  assertRules(prModeSection('## 3. Pick an item'), 'pr-mode §3', [
+    ['With `--continue-from` this whole check is skipped', 'the caller chose the branch, so the remote is not asked for another'],
+    ['An item carrying `inReview: true` is refused by the gate in either mode', 'the in-review refusal stands, flag or not']
+  ])
+})
+
+test('pr-mode §7 counts red checks and review findings in one number under --fix-rounds', () => {
+  assertRules(prModeSection('## 7. Review'), 'pr-mode §7', [
+    ['one count for red checks and review findings, starting at zero in this session', 'one shared count, from zero'],
+    ['fix loop <k> of <n>', 'each round is announced'],
+    ['Red with no round left opens no PR', 'a red check never becomes a PR'],
+    ['Never a second count, and never a round beyond `<n>`', 'no counter resets between build and review']
+  ])
+})
+
+test('pr-mode opens a PR with known findings only on the flag, green checks and a real verdict', () => {
+  assertRules(prModeSection('## 7. Review'), 'pr-mode §7', [
+    ['With `--open-with-findings`, a `"verdict":"fix"` with every check green goes to §8 instead', 'green and fix opens the PR'],
+    ['Red checks still open nothing', 'the flag does not cover a red check'],
+    ['an incomplete review, or no verdict at all, still opens nothing', 'the flag does not cover a review that proved nothing']
+  ])
+  assertRules(prModeSection('## 8. Push, open the PR'), 'pr-mode §8', [
+    ['a `## Open findings` section above `## Outcome`', 'the findings come first in the PR body'],
+    ['every open Critical and Important line', 'all of them, not a pick'],
+    ['marked `new`', 'a finding the person had not seen when they said yes is told apart'],
+    ['Continued from <branch> at <sha>', 'the PR body names the work it continues']
+  ])
+  assertRules(prModeSection('## 9. Leave the tree'), 'pr-mode §9', [
+    ['Continued from <branch> at <sha>', 'the final message names it too']
+  ])
+})
+
+test('continue-from.md: a first press carries the parked change in as one commit on a fresh base', () => {
+  assertRules(proseSection(CONTINUE_FROM_MD, '## From `backlog/<id>`', '## From `execute/<id>`'), 'continue-from.md', [
+    ['worktree add <root>/.worktrees/execute-<id> -b execute/<id> origin/<base>', 'the tree is cut from the fetched base'],
+    ['never local `<base>`', 'every place that measures against the base measures against the same commit'],
+    ['`execute/<id>` already exists, here or on origin → stop and say so', 'naming the parked branch while an earlier attempt exists is refused'],
+    ['carry.mjs" apply <id> --from backlog/<id> --base <base> --into <tree>', 'the one command that brings the change in'],
+    ['**one commit**', 'the parked history does not come along'],
+    ['continued from backlog/<id> at <sha>, tree <tree>', 'a later press can tell what this one took over'],
+    ['Execute-Base: <base>', 'a later takeover on another machine still accepts the branch'],
+    ['green skips the build and goes to a full review; red continues the work', '§3 step 4 decides from there'],
+    ['When one is not mechanical, put the tree back and remove it', 'an empty execute branch left behind would read as an earlier attempt'],
+    ['The parked worktree, its index and its branch are never changed', 'the parked work is read, never touched']
+  ])
+})
+
+test('continue-from.md: a second press never cuts, never squashes, and merges the fetched base in', () => {
+  assertRules(proseSection(CONTINUE_FROM_MD, '## From `execute/<id>`', '## What the PR and the last message say'), 'continue-from.md', [
+    ['Never cut, never squash', 'an earlier attempt is continued as it is'],
+    ['add it again when it is gone', 'a removed tree is no reason to start over'],
+    ['Commit what lies uncommitted there first', 'edits left in that tree are this flow’s own'],
+    ["§3's `Execute-Base:` proof", 'the pushed copy is proved before it is merged'],
+    ['neither contains the other → stop', 'two diverged copies were a question for the caller'],
+    ['merge -m "<subject>" -m "Execute-Base: <base>" --no-edit origin/<base>', 'the merge can title the PR and passes a later takeover'],
+    ["not §3's takeover merge", 'the merge that never resolves a conflict is another one'],
+    ['merge --abort', 'a conflict that is not mechanical is aborted'],
+    ['ends the session with the paths', 'and the caller is told where']
+  ])
+})
+
+test('continue-from.md: the PR and the last message name the branch and the commit', () => {
+  const text = flat(CONTINUE_FROM_MD)
+  assertRules(text, 'continue-from.md', [
+    ['git -C <root> fetch origin <base>', 'the base is fetched, because the local one may lack the code the item was built on'],
+    ['pr-resolve/references/classify.md', 'mechanical means what pr-resolve says it means'],
+    ['or that this session is not sure about** → resolve nothing', 'one doubtful hunk stops the whole carry'],
+    ['Use that commit, never local `<base>`, wherever', 'every rule that measures against the base measures against the fetched one'],
+    ['Continued from <branch> at <sha>', 'the one line both carry'],
+    ['The refusal gate stays as it is, `in-review` included', 'the flag lifts no gate']
+  ])
+  const raw = fs.readFileSync(CONTINUE_FROM_MD, 'utf8')
+  assert.deepEqual(raw.split('\n').filter((l) => /git push[^\n]*(--force|\s-f\b|\s\+)/.test(l)), [], 'continue-from.md has a git push line that forces')
+})
+
 // --- task-44: the orchestrator hands the reviewer its base -------------------
 //
 // Another two-files-one-contract seam, the same shape as the pair above and
@@ -3926,6 +4125,75 @@ test('backlog-review offers to fix and commits nothing', () => {
     assert.ok(text.includes(needle), `backlog-review/SKILL.md lost the rule: ${rule} (${needle})`)
   }
   assert.ok(/headless[^.]*no offer/.test(text), 'backlog-review/SKILL.md no longer says a headless session gets no offer')
+})
+
+// The desktop app returns every Agent call as a background launch and wakes the session once per finished agent. One long wait does not help: the first agent
+// to report moves it to the background and the turn comes back. Waits of about 25 s, all sent in one message, held a turn for 3.5 minutes when this was tried.
+test('the review procedure holds the turn with short waits when its agents come back as launched', () => {
+  const text = fs.readFileSync(REVIEW_PROCEDURE_MD, 'utf8')
+  const section = (from, to) => text.slice(text.indexOf(from), text.indexOf(to)).replace(/\s+/g, ' ')
+  const dispatch = section('## 2. Dispatch', '## 3. Merge')
+  const RULES = [
+    ['Where an Agent call blocks until its agent is done, this turn already waited: skip this', 'the foreground case needs no wait'],
+    ['never end the turn on a launched agent', 'nothing is left running when a turn ends'],
+    ['as 24 separate foreground calls', 'the waits are many short calls in one message'],
+    ['at most 10 minutes', 'the whole wait is bounded'],
+    ['Never make it one long wait instead', 'a long wait is moved to the background'],
+    ['A report counts only when it holds its `verdict:` line', 'a half-written report does not count'],
+    ['never a line of a report', 'the wait prints no report text'],
+    ['go on to `merge`, which reports a missing report as `uncovered`', 'what happens at the limit'],
+    ['send the same message once more, then go on to `merge` whatever the count', 'agents still running get one more wait, not an endless one'],
+  ]
+  for (const [needle, rule] of RULES) {
+    assert.ok(dispatch.includes(needle), `procedure.md §2 lost the rule: ${rule} (${needle})`)
+  }
+  assert.ok(section('## 4. One', '## 4b').includes('comes back as launched is waited for as in §2'), '§4 no longer waits for a launched retry')
+  const check = section('## 4b. Check', '## 5. Re-review')
+  assert.ok(check.includes("waited for with §2's short waits"), '§4b no longer points to the wait in §2')
+  assert.ok(check.includes('`^check:` in place of `^verdict:`'), '§4b no longer says which line finishes a check file')
+})
+
+test('the wait command of the review procedure counts finished files only and prints no report text', () => {
+  const line = fs.readFileSync(REVIEW_PROCEDURE_MD, 'utf8').split('\n').find((l) => l.startsWith('i=0; while n=$(grep'))
+  assert.ok(line, 'procedure.md lost its wait command')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-wait-'))
+  fs.writeFileSync(path.join(dir, 'r.g1.md'), '# Review — x\n\nverdict: approve\n\n## Coverage\n- SECRET-BODY — clean\n')
+  fs.writeFileSync(path.join(dir, 'r.g2.md'), '# Review — x\n\nverdict: fix\n')
+  fs.writeFileSync(path.join(dir, 'r.g3.md'), '# Review — x\n\n')
+  const run = (names, many, cmd = line) =>
+    spawnSync('bash', ['-c', cmd
+      .replace("<the dispatched groups' reports>", names.map((n) => `'${path.join(dir, n)}'`).join(' '))
+      .replaceAll('<how many>', String(many))
+      .replace('sleep 2', 'sleep 0')], { encoding: 'utf8', timeout: 20000 })
+  assert.equal(run(['r.g1.md', 'r.g2.md'], 2).stdout.trim(), '2 of 2')
+  // half-written and missing files: the loop runs out instead of ending early, and says how many are done
+  assert.equal(run(['r.g1.md', 'r.g3.md', 'r.g4.md'], 3).stdout.trim(), '1 of 3')
+  fs.writeFileSync(path.join(dir, 'r.check-F1.md'), 'check: refuted\nevidence: a.mjs:1 SECRET\n')
+  assert.equal(run(['r.check-F1.md'], 1, line.replace('^verdict:', '^check:')).stdout.trim(), '1 of 1')
+  fs.rmSync(dir, { recursive: true, force: true })
+})
+
+// A review that went through several compactions fixed on with a context that was mostly summary. The offer of a fresh session is only useful when that session
+// has its input (the report) and its rules (skip to the fix, same checkout, same two rounds), so each of those is pinned beside the offer itself.
+test('backlog-review offers a fresh session after two auto-compactions, with what that session needs', () => {
+  const text = flat(REVIEW_SKILL_MD)
+  const RULES = [
+    ['When this session was auto-compacted twice or more, this offer and the re-review offer below also say so and offer a fresh session', 'both offers name the compactions and the fresh session'],
+    ["grep -c '\"subtype\":\"compact_boundary\".*\"trigger\":\"auto\"'", 'the compactions are counted, not guessed'],
+    ['`Fix here` / `Fix in a fresh session`', 'the fix offer asks where as a second question, since its four options are taken'],
+    ['`Re-review in a fresh session`', 'the re-review offer has the third option'],
+    ['It is an extra choice, never a refusal', 'going on in this session stays allowed'],
+    ['An autopilot run always goes on here', 'an unattended run never stops to wait for a new session'],
+    ["Report: <the merged report's path>", 'the fix hand-over names the merged report'],
+    ["Last report: <the merged report's path>", 'the re-review hand-over names the merged report'],
+    ['skips §1–§4 and has no `merge` stdout, so the report is its input', 'the fresh fix session starts from the report'],
+    ['an ordinary incremental `/backlog-review` in the same checkout, because the review state is stored per branch', 'the fresh re-review needs no hand-over of state'],
+    ['A fresh session does not start the count again', 'the two fix rounds hold across sessions'],
+    ['in a fresh session opened to fix, the sections §5 names for it', 'the hard limit on reading reports allows the fresh session its input'],
+  ]
+  for (const [needle, rule] of RULES) {
+    assert.ok(text.includes(needle), `backlog-review/SKILL.md lost the rule: ${rule} (${needle})`)
+  }
 })
 
 test('backlog-review says when there is nothing to review', () => {
@@ -4161,6 +4429,10 @@ const CLI_SOURCES = {
   'pr-resolve.mjs': fileURLToPath(new URL('../../pr-resolve/tools/pr-resolve.mjs', import.meta.url)),
   // backlog-execute's classifier. It prints one JSON verdict line a skill reads off a pipe, so the same truncation guard applies.
   'low-risk.mjs': fileURLToPath(new URL('../../backlog-execute/tools/low-risk.mjs', import.meta.url)),
+  // backlog-execute's carrier. Its one JSON line lists every commit and path a parked item holds, so it can outgrow a pipe's buffer.
+  'carry.mjs': fileURLToPath(new URL('../../backlog-execute/tools/carry.mjs', import.meta.url)),
+  // backlog-resolve's CLI. `check` prints every parked item's facts on one line, each with `carry.mjs`'s whole answer inside.
+  'resolve.mjs': fileURLToPath(new URL('../../backlog-resolve/tools/resolve.mjs', import.meta.url)),
 }
 
 // Comment lines are stripped before matching because retro.mjs's own note
@@ -4194,6 +4466,8 @@ const ENTRY_SHAPES = {
   'review.mjs': ['process.exitCode = main('],
   'pr-resolve.mjs': ['process.exitCode = main('],
   'low-risk.mjs': ['process.exitCode = main('],
+  'carry.mjs': ['process.exitCode = main('],
+  'resolve.mjs': ['process.exitCode = main('],
 }
 
 test('every skill CLI ends through process.exitCode, never process.exit', () => {
@@ -6632,7 +6906,7 @@ test('import composes each create from the frontmatter the tracker has a field f
   assert.ok(one.body.endsWith('<!-- bm:imported from=task-1 created=2026-01-01 tags=x,y -->\n_Imported from backlog/tasks/open/task-1-one.md_'), one.body.slice(-200))
   assert.equal('runnerFix' in two, false)
   assert.equal(five.section, 'out-of-scope')
-  // The label set is the closed ten the poller bootstraps, so free-text tags reach GitHub in the footer or not at all.
+  // The label set is the closed seventeen the poller bootstraps, so free-text tags reach GitHub in the footer or not at all.
   for (const create of creates) assert.equal('labels' in create.body, false)
   const tagsOutsideFooter = one.body.replace(/<!-- bm:imported[^]*$/, '')
   assert.equal(/\bx, y\b/.test(tagsOutsideFooter), false, 'the tags line must not survive anywhere but the footer')
@@ -7542,4 +7816,641 @@ test('pr-stamp --item bad is a usage error', () => {
   assert.equal(r.status, 1)
   assert.match(r.stderr, /usage: backlog\.mjs pr-stamp/)
   assert.equal(r.stdout, '')
+})
+
+// --- points / points-refs -----------------------------------------------------
+
+// `points <id> <n|none>` is the one command that changes a score, and in a files project it edits ONE raw line. Every case therefore compares whole files: the
+// fixture carries what a parse-and-render would silently change — an `updated:` stamp it would move, an unknown key with odd spacing it would normalise.
+const POINTS_FRONT = ['id: bug-1', 'title: a bug', 'created: 2026-01-02', 'updated: 2026-01-03T10:00:00Z', 'odd-key   :   kept   as is']
+const POINTS_BODY = ['', '## Cause', '', 'points: 9', '', '## Fix', '', 'Do it.  ', '']
+const pointsText = (extra = [], eol = '\n', front = POINTS_FRONT) => ['---', ...front, ...extra, '---', ...POINTS_BODY].join(eol)
+
+function pointsFixture(text, rel = 'bugs/open/bug-1-a-bug.md') {
+  const { dir, backlog } = backlogFixture()
+  init(backlog)
+  const file = path.join(backlog, rel)
+  fs.writeFileSync(file, text)
+  return { dir, backlog, file, read: () => fs.readFileSync(file, 'utf8') }
+}
+
+const POINTS_WRITES = [
+  ['adds the key as the last frontmatter line', pointsText(), '5', pointsText(['points: 5'])],
+  ['replaces an existing line in place', pointsText(['points: 3', 'from: idea-1']), '5', pointsText(['points: 5', 'from: idea-1'])],
+  ['none removes the line', pointsText(['points: 3', 'from: idea-1']), 'none', pointsText(['from: idea-1'])],
+  ['none on an unscored item changes nothing', pointsText(), 'none', pointsText()],
+  ['two lines become one', pointsText(['points: 3', 'from: idea-1', 'points: 8']), '5', pointsText(['points: 5', 'from: idea-1'])],
+  ['none removes both of two lines', pointsText(['points: 3', 'from: idea-1', 'points: 8']), 'none', pointsText(['from: idea-1'])],
+  ['a CRLF file stays CRLF, the new line included', pointsText([], '\r\n'), '5', pointsText(['points: 5'], '\r\n')],
+  ['a CRLF line is replaced as CRLF', pointsText(['points: 3'], '\r\n'), '13', pointsText(['points: 13'], '\r\n')],
+]
+
+for (const [name, before, arg, after] of POINTS_WRITES) {
+  test(`files mode: points ${name}`, () => {
+    const { dir, read } = pointsFixture(before)
+
+    const out = run(dir, 'points', 'bug-1', arg)
+
+    assert.equal(out.status, 0, out.stderr)
+    assert.equal(out.stdout, arg === 'none' ? 'bug-1 not scored\n' : `bug-1 points ${arg}\n`)
+    assert.equal(read(), after)
+  })
+}
+
+test('files mode: points keeps bytes that are not valid UTF-8', () => {
+  const { dir, file } = pointsFixture('')
+  const before = Buffer.concat([Buffer.from(pointsText()), Buffer.from([0xff, 0xfe, 0x0a])])
+  fs.writeFileSync(file, before)
+
+  assert.equal(run(dir, 'points', 'bug-1', '5').status, 0)
+
+  assert.deepEqual(fs.readFileSync(file), Buffer.concat([Buffer.from(pointsText(['points: 5'])), Buffer.from([0xff, 0xfe, 0x0a])]))
+})
+
+test('files mode: points scores a done task', () => {
+  const front = ['id: task-4', 'title: t', 'created: 2026-01-02']
+  const { dir, read } = pointsFixture(pointsText([], '\n', front), 'tasks/done/task-4-t.md')
+
+  const out = run(dir, 'points', 'task-4', '8')
+
+  assert.equal(out.status, 0, out.stderr)
+  assert.equal(read(), pointsText(['points: 8'], '\n', front))
+})
+
+for (const [id, rel] of [
+  ['idea-1', 'ideas/open/idea-1-x.md'],
+  ['ref-1', 'refactors/open/ref-1-x.md'],
+  ['bug-1', 'out-of-scope/bug-1-x.md'],
+]) {
+  test(`files mode: points refuses a number on ${rel}, and none clears a stray line there`, () => {
+    const front = [`id: ${id}`, 'title: x', 'created: 2026-01-02']
+    const before = pointsText(['points: 3'], '\n', front)
+    const { dir, read } = pointsFixture(before, rel)
+
+    const refused = run(dir, 'points', id, '5')
+    assert.equal(refused.status, 1)
+    assert.equal(refused.stderr, `${id} is not a bug or a task\n`)
+    assert.equal(read(), before)
+
+    const cleared = run(dir, 'points', id, 'none')
+    assert.equal(cleared.status, 0, cleared.stderr)
+    assert.equal(read(), pointsText([], '\n', front))
+  })
+}
+
+test('files mode: points refuses an unknown id, a bad number and an extra argument, and writes nothing', () => {
+  const { dir, read } = pointsFixture(pointsText())
+
+  const unknown = run(dir, 'points', 'bug-9', '5')
+  assert.equal(unknown.status, 1)
+  assert.equal(unknown.stderr, 'unknown id: bug-9\n')
+  for (const args of [['bug-1', '4'], ['bug-1', '05'], ['bug-1', '5', '8'], ['bug-1'], []]) {
+    const out = run(dir, 'points', ...args)
+    assert.equal(out.status, 1, JSON.stringify(args))
+    assert.match(out.stderr, /usage: backlog\.mjs points <id> <1\|2\|3\|5\|8\|13\|none>/, JSON.stringify(args))
+  }
+  assert.equal(read(), pointsText())
+})
+
+test('files mode: points on a file with no closing --- exits 1 and leaves it alone', () => {
+  const before = '---\nid: bug-1\ntitle: a bug\n\n## Cause\n\nx\n'
+  const { dir, read } = pointsFixture(before)
+
+  const out = run(dir, 'points', 'bug-1', '5')
+
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /bug-1-a-bug\.md: frontmatter has no closing --- line/)
+  assert.equal(read(), before)
+})
+
+test('files mode: points replaces the file by rename and leaves no temp file', () => {
+  const { dir, file } = pointsFixture(pointsText())
+  const inode = fs.statSync(file).ino
+
+  assert.equal(run(dir, 'points', 'bug-1', '5').status, 0)
+
+  assert.notEqual(fs.statSync(file).ino, inode, 'points must replace the file, not rewrite it in place')
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['bug-1-a-bug.md'])
+})
+
+// The rename itself fails here, after the temp file was written: `fs.renameSync` is replaced in the child before the tool loads. A read-only directory, the
+// shape `start`'s own case uses, fails one step earlier and never reaches the clean-up of a temp file that exists.
+test('files mode: points whose rename fails leaves the original bytes and no temp file', () => {
+  const { dir, file, read } = pointsFixture(pointsText())
+  const preload = path.join(dir, 'no-rename.cjs')
+  fs.writeFileSync(preload, "require('node:fs').renameSync = () => { throw new Error('rename refused') }\n")
+
+  const out = spawnSync('node', ['--require', preload, SCRIPT, 'points', 'bug-1', '5'], { encoding: 'utf8', cwd: dir })
+
+  assert.notEqual(out.status, 0)
+  assert.match(out.stderr, /rename refused/)
+  assert.equal(read(), pointsText())
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['bug-1-a-bug.md'])
+})
+
+test('API mode: points posts the number, none posts null, and the answer names the item by its URN', async () => {
+  const { dir } = trackerFixture()
+  const routes = { '/api/items/points': (body) => ({ status: 201, body: { id: body.id, points: body.points } }) }
+
+  const set = await withApi(routes, async (port) => await runNode(dir, apiEnv(port), 'points', '31', '5'))
+  assert.equal(set.out.status, 0, set.out.stderr)
+  assert.deepEqual(set.requests.map((r) => [r.method, r.path, r.body]), [['POST', '/api/items/points', { project: dir, id: '#31', points: 5 }]])
+  assert.equal(set.out.stdout, 'gh:futin/x#31 points 5\n')
+
+  const cleared = await withApi(routes, async (port) => await runNode(dir, apiEnv(port), 'points', '#31', 'none'))
+  assert.equal(cleared.out.status, 0, cleared.out.stderr)
+  assert.deepEqual(cleared.requests[0].body, { project: dir, id: '#31', points: null })
+  assert.equal(cleared.out.stdout, 'gh:futin/x#31 not scored\n')
+})
+
+test('API mode: points prints the server refusal and exits 1, and a bad number makes no request', async () => {
+  const { dir } = trackerFixture()
+  const refusal = { '/api/items/points': { status: 409, body: { error: '#31 is not a bug or a task' } } }
+
+  const refused = await withApi(refusal, async (port) => await runNode(dir, apiEnv(port), 'points', '31', '5'))
+  assert.equal(refused.out.status, 1)
+  assert.equal(refused.out.stderr, '#31 is not a bug or a task\n')
+
+  const bad = await withApi(refusal, async (port) => await runNode(dir, apiEnv(port), 'points', '31', '4'))
+  assert.equal(bad.out.status, 1)
+  assert.match(bad.out.stderr, /usage: backlog\.mjs points /)
+  assert.deepEqual(bad.requests, [])
+})
+
+test('API mode: points and points-refs with the stack down are exit 5', async () => {
+  const { dir } = trackerFixture()
+  for (const args of [['points', '31', '5'], ['points-refs'], ['points-refs', '--unscored']]) {
+    assert.equal((await runNode(dir, apiEnv(1), ...args)).status, 5, args.join(' '))
+  }
+})
+
+/* `unhold <id>` — a person's Clear, from a terminal. The comment id it sends is the row's own, so what is cleared is the stop the index showed; the server
+   checks on a fresh read that it is still the stop there is. */
+const HOLD = { kind: 'parked', at: '2026-12-20T09:00:00.000Z', commentId: 4711, run: 'run-1' }
+const unholdRoutes = (dir, over = { hold: HOLD }, answer = (body) => ({ status: 201, body: { id: body.id } })) => ({
+  '/api/items': () => ({
+    status: 200,
+    body: {
+      projects: [],
+      items: [
+        // The same number in another project, held by another stop: a lookup by id alone would send this row's comment id.
+        apiItem({ projectPath: '/elsewhere', hold: { ...HOLD, commentId: 1 } }),
+        apiItem({ projectPath: dir, ...over }),
+      ],
+      errors: [],
+    },
+  }),
+  '/api/items/unhold': answer,
+})
+const unholdPosts = (requests) => requests.filter((r) => r.method === 'POST')
+
+test('API mode: unhold posts the row’s comment id and this session, for every spelling of the id', async () => {
+  const { dir } = trackerFixture()
+  for (const id of ['31', '#31', 'gh:futin/x#31']) {
+    const { out, requests } = await withApi(unholdRoutes(dir), async (port) =>
+      runNode(dir, apiEnv(port, { CLAUDE_CODE_SESSION_ID: 's-7' }), 'unhold', id),
+    )
+    assert.equal(out.status, 0, out.stderr)
+    assert.equal(out.stdout, 'hold cleared: #31\n')
+    assert.deepEqual(
+      unholdPosts(requests).map((r) => [r.path, r.body]),
+      [['/api/items/unhold', { project: dir, id: '#31', commentId: 4711, session: 's-7' }]],
+      id,
+    )
+  }
+})
+
+test('API mode: unhold on an item with no hold, or on none at all, says so and posts nothing', async () => {
+  const { dir } = trackerFixture()
+  const free = await withApi(unholdRoutes(dir, {}), async (port) => runNode(dir, apiEnv(port), 'unhold', '31'))
+  assert.equal(free.out.status, 1)
+  assert.equal(free.out.stderr, '#31 is not on hold\n')
+  assert.deepEqual(unholdPosts(free.requests), [])
+
+  // While the server cannot tell the claims yet, "not on hold" would be a guess, and somebody would take it for an answer.
+  const unread = await withApi(unholdRoutes(dir, { commentsUnread: true }), async (port) => runNode(dir, apiEnv(port), 'unhold', '31'))
+  assert.equal(unread.out.status, 1)
+  assert.equal(unread.out.stderr, 'the comments on this issue have not been read yet — try again in a moment\n')
+  assert.deepEqual(unholdPosts(unread.requests), [])
+
+  const gone = await withApi(unholdRoutes(dir), async (port) => runNode(dir, apiEnv(port), 'unhold', '32'))
+  assert.equal(gone.out.status, 1)
+  assert.equal(gone.out.stderr, `no item #32 in ${dir}\n`)
+  assert.deepEqual(unholdPosts(gone.requests), [])
+})
+
+test('API mode: unhold prints the server refusal and exits 1, and with the stack down exits 5', async () => {
+  const { dir } = trackerFixture()
+  const error = '#31 was stopped again since — reload and read the new reason'
+  const refused = await withApi(unholdRoutes(dir, undefined, () => ({ status: 409, body: { error } })), async (port) => runNode(dir, apiEnv(port), 'unhold', '31'))
+  assert.equal(refused.out.status, 1)
+  assert.equal(refused.out.stderr, `${error}\n`)
+  assert.equal(refused.out.stdout, '')
+
+  assert.equal((await runNode(dir, apiEnv(1), 'unhold', '31')).status, 5)
+})
+
+test('unhold is refused in a files project, prints usage without exactly one id, and is in the help', async () => {
+  const { dir } = backlogFixture()
+  run(dir, 'init')
+  const files = run(dir, 'unhold', 'task-1')
+  assert.equal(files.status, 1)
+  assert.match(files.stderr, /^unhold is for tracker projects/)
+
+  const tracker = trackerFixture()
+  for (const args of [[], ['31', '32']]) {
+    const { out, requests } = await withApi({}, async (port) => runNode(tracker.dir, apiEnv(port), 'unhold', ...args))
+    assert.equal(out.status, 1)
+    assert.match(out.stderr, /usage: backlog\.mjs unhold <id>/)
+    assert.deepEqual(requests, [])
+  }
+  assert.match(run(dir, 'help').stderr + run(dir, 'help').stdout, /^ {2}unhold {6}\S/m)
+})
+
+const finishedItem = (n, points, executeTokens, created = '2026-01-01') => ({ id: `#${n}`, title: `t${n}`, points, executeTokens, created })
+const idsOf = (items) => items.map((item) => item.id)
+
+test('pickPointsRefs takes the two newest items of a value, whatever they cost', () => {
+  const picked = pickPointsRefs([finishedItem(1, 3, 100), finishedItem(2, 3, 200), finishedItem(3, 3, 300), finishedItem(4, 3, 1000)])
+  assert.deepEqual(picked.map(({ points, items }) => [points, idsOf(items)]), [[3, ['#4', '#3']]])
+})
+
+test('pickPointsRefs breaks a tie: a newer created wins over a higher id, and equal ones go by id number', () => {
+  const byDate = pickPointsRefs([finishedItem(9, 5, 100), finishedItem(2, 5, 200), finishedItem(3, 5, 300, '2026-02-01')])
+  assert.deepEqual(idsOf(byDate[0].items), ['#3', '#9'])
+  // `#10` before `#9` as numbers; compared as text it would come second.
+  const byId = pickPointsRefs([finishedItem(9, 5, 100), finishedItem(10, 5, 300), finishedItem(2, 5, 200)])
+  assert.deepEqual(idsOf(byId[0].items), ['#10', '#9'])
+})
+
+test('pickPointsRefs treats an item with no recorded tokens like any other, and leaves out one with no score', () => {
+  const picked = pickPointsRefs([
+    finishedItem(1, 8, 700, '2026-01-01'),
+    finishedItem(4, 8, 900, '2026-01-02'),
+    finishedItem(5, 8, 0, '2026-03-01'),
+    finishedItem(6, 2, 50),
+    finishedItem(7, undefined, 60),
+  ])
+  assert.deepEqual(picked.map(({ points, items }) => [points, idsOf(items)]), [[2, ['#6']], [8, ['#5', '#4']]])
+})
+
+// The guard for #1006. What the counter covers depends on who ran the item and on whether a session was killed, so it must never choose an example again. The
+// 8s start with the two numbers that showed it: one item whose first session was killed, and one that counted its own reviewers.
+test('pickPointsRefs picks the same items when only the tokens change', () => {
+  const recorded = [189021, 4005905, 700000, 448785, 1680493, 620617]
+  const pickedWith = (tokens) =>
+    pickPointsRefs([
+      finishedItem(944, 8, tokens[0]),
+      finishedItem(946, 8, tokens[1]),
+      finishedItem(950, 8, tokens[2]),
+      finishedItem(941, 5, tokens[3]),
+      finishedItem(948, 5, tokens[4]),
+      finishedItem(942, 5, tokens[5]),
+    ]).map(({ points, items }) => [points, idsOf(items)])
+  const expected = [[5, ['#948', '#942']], [8, ['#950', '#946']]]
+  assert.deepEqual(pickedWith(recorded), expected, 'as recorded')
+  assert.deepEqual(pickedWith(recorded.map(() => 0)), expected, 'all 0')
+  assert.deepEqual(pickedWith([...recorded].reverse()), expected, 'reversed')
+})
+
+const unscoredRange = (count) => Array.from({ length: count }, (_, i) => finishedItem(i + 1, undefined, (i + 1) * 100))
+const scoredRange = (count) => Array.from({ length: count }, (_, i) => finishedItem(500 + i, 3, 40))
+
+test('pickUnscored samples from cheap to expensive, only as many as are missing to twelve scored', () => {
+  const tokens = (unscored, scored) => pickUnscored([...unscoredRange(unscored).reverse(), ...scoredRange(scored)]).map((item) => item.executeTokens)
+  assert.deepEqual(tokens(23, 0), [100, 300, 500, 700, 900, 1100, 1300, 1500, 1700, 1900, 2100, 2300])
+  assert.deepEqual(tokens(23, 10), [100, 2300])
+  assert.deepEqual(tokens(23, 11), [1200])
+  assert.deepEqual(tokens(23, 12), [])
+  assert.deepEqual(tokens(23, 15), [])
+  assert.deepEqual(tokens(5, 0), [100, 200, 300, 400, 500])
+})
+
+test('pickUnscored never picks an item without tokens, and orders equal tokens by id number', () => {
+  assert.deepEqual(idsOf(pickUnscored([finishedItem(10, undefined, 70), finishedItem(9, undefined, 70), finishedItem(8, undefined, 0)])), ['#9', '#10'])
+})
+
+const GROOMED_BUG = '\n## Cause\n\nc\n\n## Fix\n\nf\n'
+const GROOMED_TASK = '\n## Plan\n\np\n'
+
+/** One files store and one tracker index holding the same items, so each `points-refs` case states its expected output once per id shape. */
+function refsFixture(rows) {
+  const { dir, backlog } = backlogFixture()
+  init(backlog)
+  for (const [rel, id, fields, body] of rows) {
+    fs.writeFileSync(path.join(backlog, rel, `${id}-x.md`), `${renderFrontmatter({ id, title: `title ${id}`, created: '2026-01-02', ...fields })}\n${body}`)
+  }
+  return dir
+}
+
+const SCORED = [
+  ['tasks/done', 'task-1', { points: 5, 'execute-tokens': 4200 }, GROOMED_TASK],
+  ['bugs/done', 'bug-2', { points: 1 }, GROOMED_BUG],
+]
+const NOT_FINISHED = [
+  ['tasks/open', 'task-3', { points: 3, 'execute-tokens': 10 }, GROOMED_TASK],
+  ['out-of-scope', 'bug-4', { points: 3, 'execute-tokens': 10 }, GROOMED_BUG],
+  ['ideas/done', 'idea-5', { points: 3, 'execute-tokens': 10 }, ''],
+]
+
+test('files mode: points-refs prints this project’s finished bugs and tasks, makes no request and says when there are too few', async () => {
+  const dir = refsFixture([...SCORED, ...NOT_FINISHED])
+
+  const { out, requests } = await withApi({}, async (port) => await runNode(dir, apiEnv(port), 'points-refs'))
+
+  assert.equal(out.status, 0, out.stderr)
+  assert.equal(
+    out.stdout,
+    '1  bug-2  title bug-2\n5  task-1  title task-1\nscored finished items: 2\nfewer than 3: score by the fixed descriptions\n',
+  )
+  assert.deepEqual(requests, [])
+})
+
+test('files mode: points-refs counts every scored finished item, not only the printed ones', () => {
+  const none = run(refsFixture([]), 'points-refs')
+  assert.equal(none.status, 0, none.stderr)
+  assert.equal(none.stdout, 'scored finished items: 0\nfewer than 3: score by the fixed descriptions\n')
+
+  const three = run(refsFixture([1, 2, 3].map((n) => ['tasks/done', `task-${n}`, { points: 2, 'execute-tokens': n * 100 }, GROOMED_TASK])), 'points-refs')
+  assert.equal(three.status, 0, three.stderr)
+  assert.equal(three.stdout, '2  task-3  title task-3\n2  task-2  title task-2\nscored finished items: 3\n')
+})
+
+test('files mode: points-refs names an unreadable item on stderr and still prints the rest', () => {
+  const dir = refsFixture(SCORED)
+  fs.writeFileSync(path.join(dir, 'backlog/tasks/done/task-9-broken.md'), 'no frontmatter\n')
+
+  const out = run(dir, 'points-refs')
+
+  assert.equal(out.status, 0)
+  assert.match(out.stderr, /task-9-broken\.md: frontmatter must start with a --- line/)
+  assert.match(out.stdout, /^scored finished items: 2$/m)
+})
+
+test('files mode: points-refs --unscored prints the finished sample and the open groomed items', () => {
+  const dir = refsFixture([
+    ...SCORED,
+    ['tasks/done', 'task-6', { 'execute-tokens': 900 }, GROOMED_TASK],
+    ['bugs/done', 'bug-7', { 'execute-tokens': 300 }, GROOMED_BUG],
+    ['bugs/done', 'bug-8', {}, GROOMED_BUG],
+    ['bugs/open', 'bug-9', {}, GROOMED_BUG],
+    ['bugs/open', 'bug-10', {}, '\n## Cause\n\nunknown\n\n## Fix\n\nf\n'],
+    ['tasks/open', 'task-11', { points: 3 }, GROOMED_TASK],
+    ['tasks/open', 'task-12', { points: 4 }, GROOMED_TASK],
+    ['ideas/open', 'idea-13', {}, GROOMED_TASK],
+  ])
+
+  const out = run(dir, 'points-refs', '--unscored')
+
+  assert.equal(out.status, 0, out.stderr)
+  assert.equal(
+    out.stdout,
+    'finished:\n—  bug-7  300  title bug-7\n—  task-6  900  title task-6\nopen:\n—  bug-9  —  title bug-9\n—  task-12  —  title task-12\n',
+  )
+})
+
+test('points-refs --unscored prints none under an empty heading, and any other argument is a usage error', () => {
+  const dir = refsFixture([])
+  assert.equal(run(dir, 'points-refs', '--unscored').stdout, 'finished:\nnone\nopen:\nnone\n')
+  for (const args of [['--scored'], ['bug-1'], ['--unscored', '--json']]) {
+    const out = run(dir, 'points-refs', ...args)
+    assert.equal(out.status, 1, JSON.stringify(args))
+    assert.match(out.stderr, /usage: backlog\.mjs points-refs \[--unscored\]/, JSON.stringify(args))
+  }
+})
+
+test('API mode: points-refs reads this project’s rows only, in both forms', async () => {
+  const { dir } = trackerFixture()
+  const row = (n, over) => apiItem({ id: `#${n}`, title: `title ${n}`, projectPath: dir, path: `gh:futin/x#${n}`, ...over })
+  const items = [
+    row(1, { section: 'tasks', status: 'done', points: 5, executeTokens: 4200 }),
+    row(2, { status: 'done', points: 1 }),
+    row(3, { section: 'tasks', points: 3 }),
+    row(4, { status: 'out-of-scope', points: 3 }),
+    row(5, { section: 'ideas', status: 'done', points: 3, groomed: null }),
+    row(6, { section: 'tasks', status: 'done', points: 3, projectPath: '/elsewhere' }),
+    row(7, { status: 'done', executeTokens: 300 }),
+    row(8, {}),
+    row(9, { groomed: false }),
+    row(10, { section: 'ideas', groomed: null }),
+    row(11, { projectPath: '/elsewhere' }),
+  ]
+  const routes = { '/api/items': { body: { items, errors: [] } } }
+
+  const refs = await withApi(routes, async (port) => await runNode(dir, apiEnv(port), 'points-refs'))
+  assert.equal(refs.out.status, 0, refs.out.stderr)
+  assert.equal(
+    refs.out.stdout,
+    '1  #2  title 2\n5  #1  title 1\nscored finished items: 2\nfewer than 3: score by the fixed descriptions\n',
+  )
+  assert.deepEqual(refs.requests.map((r) => [r.method, r.path]), [['GET', '/api/items']])
+
+  const unscored = await withApi(routes, async (port) => await runNode(dir, apiEnv(port), 'points-refs', '--unscored'))
+  assert.equal(unscored.out.status, 0, unscored.out.stderr)
+  assert.equal(unscored.out.stdout, 'finished:\n—  #7  300  title 7\nopen:\n—  #8  —  title 8\n')
+})
+
+test('import carries a valid points line in the create request and leaves an invalid one out', async () => {
+  const { dir } = importFixture({
+    items: [
+      { relPath: 'tasks/open/task-1-one.md', text: itemText('id: task-1\ntitle: one\ncreated: 2026-01-01\npoints: 5', '## Plan\n\np') },
+      { relPath: 'tasks/open/task-2-two.md', text: itemText('id: task-2\ntitle: two\ncreated: 2026-01-02\npoints: 4', '## Plan\n\np') },
+      // A score belongs to a bug or a task: a stray line on an idea is not carried over as a label.
+      { relPath: 'ideas/open/idea-3-three.md', text: itemText('id: idea-3\ntitle: three\ncreated: 2026-01-03\npoints: 5', 'x') },
+    ],
+  })
+  const { routes } = githubRoutes({ projectPath: dir })
+
+  const { out, requests } = await withApi(routes, (port) => runNode(dir, apiEnv(port, { BM_IMPORT_PACE_MS: '0' }), 'import', 'github'))
+
+  assert.equal(out.status, 0, out.stderr)
+  assert.deepEqual(posts(requests, 'create').map((r) => [r.body.title, r.body.points, 'points' in r.body]), [['one', 5, true], ['two', undefined, false], ['three', undefined, false]])
+})
+
+// Story points. The groom scores every plan it writes, and the prose is the only thing that makes a session do it: the tool sets whatever it is told.
+const GROOM_POINTS_MD = fileURLToPath(new URL('../../backlog-groom/references/points.md', import.meta.url))
+const GROOM_PR_MD = fileURLToPath(new URL('../../backlog-groom/references/pr-mode.md', import.meta.url))
+
+/** Asserts that `needles` all occur in `text`, each one starting after the one before it. */
+const assertInOrder = (text, needles, where) => {
+  let from = 0
+  for (const needle of needles) {
+    const at = text.indexOf(needle, from)
+    assert.notEqual(at, -1, `${where} lost \`${needle}\`, or says it before the step that has to come first`)
+    from = at + needle.length
+  }
+}
+
+test('backlog-groom scores a plan in both verdicts: references, then the plan with its Points line, then points, then stop', () => {
+  const promote = proseSection(GROOM_SKILL_MD, '### Promote', '### Plan the fix')
+  assertInOrder(
+    promote,
+    ['once the plan is drafted and before you write it', 'backlog.mjs" points-refs', '`## Verify`, `## Points`', 'backlog.mjs" points task-N <n>', 'backlog.mjs" stop idea-N'],
+    'Promote',
+  )
+  assert.ok(promote.includes("the new task's id, never the idea's or the refactor's"), 'Promote no longer says which item carries the score')
+  assert.ok(promote.includes('`points:` is added by the command, never by hand'), 'Promote no longer keeps a hand off the points line')
+
+  assertInOrder(
+    planTheFix(),
+    ['once the fix is drafted and before you write it', 'backlog.mjs" points-refs', '`## Points` right after `## Verify`, in the same edit', 'backlog.mjs" points <id> <n>', 'backlog.mjs" stop <id>'],
+    'Plan the fix',
+  )
+
+  // A tracker project writes the plan through `body` or `new`, so the score needs a place of its own between that write and the release.
+  const tracker = proseSection(GROOM_SKILL_MD, '## In a tracker project', '## Refusals')
+  assert.ok(tracker.includes('after `body` or `new` exits `0` and before `stop`'), 'the tracker section no longer places the points command')
+
+  for (const [name, section] of [['Promote', promote], ['Plan the fix', planTheFix()]]) {
+    assert.ok(section.includes('references/points.md'), `${name} no longer sends the session to references/points.md`)
+  }
+})
+
+test('backlog-groom answers "score the backlog" with Score only, before it claims anything', () => {
+  const pick = proseSection(GROOM_SKILL_MD, '## Pick an item', '## Several items in one session')
+  assertInOrder(pick, ['"score the backlog"', '*Score only*', 'references/points.md', 'no `start`'], '"Pick an item"')
+})
+
+test('points.md holds the scale, the comparison and what happens when there is nothing to compare with', () => {
+  const text = proseSection(GROOM_POINTS_MD, '## Score a plan', '## Score only')
+  const TABLE = [
+    [1, 'One obvious edit, such as a lockfile bump or a corrected sentence'],
+    [2, 'One place, known fix, one test'],
+    [3, 'A few files in one area, nothing unknown'],
+    [5, 'Several files or two areas, or one real unknown'],
+    [8, 'Crosses server, client and skills, or changes a shared contract'],
+    [13, 'Too big for one session to do and prove'],
+  ]
+  for (const [points, meaning] of TABLE) assert.ok(text.includes(`| ${points} | ${meaning} |`), `points.md lost the fixed description of ${points}`)
+  const RULES = [
+    ['files and areas touched', 'comparison 1 of 4'],
+    ['number of steps', 'comparison 2 of 4'],
+    ['how much is still unknown', 'comparison 3 of 4'],
+    ['how hard the result is to prove', 'comparison 4 of 4'],
+    ['Do not repeat the number', 'an override would make the line wrong'],
+    ['suggest a split', '13 is too big'],
+    ['Unattended, write the suggestion on that same line', 'nobody is there to be told'],
+    ['The item stays executable', 'a 13 is advice, not a refusal'],
+    ["A limit you have seen, in a prompt or in a tick's reason, is never a reason for a lower score.", 'a score set to get an item through a limit measures nothing'],
+    ['report it and finish the groom', 'a failed `points` never costs a finished plan'],
+    ['fewer than three scored finished items, or when `points-refs` fails', 'when the fixed descriptions apply'],
+  ]
+  for (const [needle, rule] of RULES) assert.ok(text.includes(needle), `points.md lost the rule: ${rule} (${needle})`)
+  assert.ok(flat(GROOM_POINTS_MD).includes('never has `${CLAUDE_PLUGIN_ROOT}` filled in'), 'points.md no longer warns that its commands carry an unfilled variable')
+})
+
+test('points.md: Score only scores what the tool lists, shows the finished items first, and writes nothing but points', () => {
+  const raw = fs.readFileSync(GROOM_POINTS_MD, 'utf8')
+  const at = raw.indexOf('\n## Score only')
+  assert.notEqual(at, -1, 'points.md lost its Score only section')
+  const text = raw.slice(at).replace(/\s+/g, ' ')
+  const RULES = [
+    ['backlog.mjs" points-refs --unscored', 'the tool picks the items'],
+    ['evidence, not the answer', 'the tokens beside a finished item do not score it'],
+    ['never compare two items by it', 'the count leaves out a killed session, and holds the reviewers only outside an orchestrated run'],
+    ['Score only what it prints', 'a second run fills gaps and changes no score'],
+    ['before you write any score', 'every later score leans on the finished ones'],
+    ['Without a person to ask, write nothing', 'an unattended session must not set the scale'],
+    ['When the finished list is `none`, score the open items by the fixed descriptions', 'a project with no recorded tokens'],
+    ['no `start`, no `## Points`, no body edit', 'the bodies of finished items are records'],
+    ['stay uncommitted', 'a files project is left with changed lines, and is told so'],
+  ]
+  for (const [needle, rule] of RULES) assert.ok(text.includes(needle), `Score only lost the rule: ${rule} (${needle})`)
+})
+
+test('the groom modes agree about points: pr mode scores in its tree before the commit, a tick scores and never runs Score only', () => {
+  const write = proseSection(GROOM_PR_MD, '## 4. Write the item', '## 5. Commit')
+  assert.ok(write.includes("`points` runs in `<tree>` before §5's commit"), 'pr-mode.md no longer puts a files score into the groom commit')
+  assertInOrder(proseSection(GROOM_PR_MD, '## 6. Push', '## 7.'), ['`points <id> <n>`', 'a plain `stop <id>`'], 'pr-mode.md §6')
+
+  const tick = flat(GROOM_TICK_MD)
+  assert.ok(tick.includes('A tick scores its plan like any groom'), 'backlog-tick.md no longer says that a tick scores')
+  assert.ok(tick.includes('never runs *Score only*'), 'backlog-tick.md no longer keeps a tick away from Score only')
+})
+
+// --- #913: no git call here can hang, and one that did not answer is never read as an answer ---------------------------------------------------------------
+
+test('the runner in backlog.mjs refuses a call without a limit, kills a late child by name, and hands back a failure that came in time', () => {
+  assert.throws(() => cli.runBounded('git', ['--version'], { encoding: 'utf8' }), /git was started without a time limit/)
+  assert.throws(
+    () => cli.runBounded('sleep', ['30'], { timeout: 300 }),
+    (e) => e instanceof BacklogError && e.code === 1 && e.message === 'sleep 30 did not finish within 300 ms',
+  )
+  const failed = cli.runBounded('sh', ['-c', 'echo said >&2; exit 3'], { encoding: 'utf8', timeout: 20_000 })
+  assert.equal(failed.status, 3)
+  assert.equal(failed.stderr, 'said\n')
+})
+
+/** The CLI with a `git` first on PATH that hangs on any call containing `pattern` and hands the rest to the real one, under a 2 s limit. */
+function runWithHangingGit(dir, pattern, ...args) {
+  return runWithGitThat('exec sleep 30', dir, pattern, ...args)
+}
+
+/** As above, with any shell in place of the hang. */
+function runWithGitThat(does, dir, pattern, ...args) {
+  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-hanging-git-'))
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"${pattern}"*) ${does};; esac\nexec "${real}" "$@"\n`, { mode: 0o755 })
+  try {
+    return runWithEnv(dir, { ...process.env, PATH: `${bin}:${process.env.PATH}`, BM_SPAWN_TIMEOUT_MS: '2000' }, ...args)
+  } finally {
+    fs.rmSync(bin, { recursive: true, force: true })
+  }
+}
+
+// The sharp one: `status` is what says there is nothing uncommitted under a directory this command goes on to delete, and a killed git prints nothing.
+for (const pattern of ['status --porcelain', 'ls-files', 'branch -r --contains']) {
+  test(`import refuses when \`git ${pattern}\` hangs, and writes nothing`, () => {
+    const { dir } = importFixture({ items: [TASK_ONE] })
+    const before = treeSnapshot(dir)
+    const out = runWithHangingGit(dir, pattern, 'import', 'github')
+    assert.equal(out.status, 1)
+    assert.match(out.stderr, /^git .* did not finish within 2 s\n$/)
+    assert.deepEqual(treeSnapshot(dir), before)
+  })
+}
+
+// The limit is not the only thing that kills a git: one taken by the OOM killer has a null status, no `error` and an empty stdout, and one that failed has said
+// nothing about the files either. The item is modified here, so an empty `dirty` read as "clean" would delete the only copy of the edit.
+test('import refuses when a git read is killed or fails, and never reads its empty output as "nothing uncommitted"', () => {
+  for (const [pattern, does, said] of [
+    ['status --porcelain', 'kill -9 $$', /^git status --porcelain -- backlog gave no answer: was killed by SIGKILL — nothing was imported\n$/],
+    ['status --porcelain', 'echo broken index >&2; exit 128', /^git status .* gave no answer: exited 128 \(broken index\) — nothing was imported\n$/],
+    ['ls-files', 'kill -9 $$', /^git ls-files .* was killed by SIGKILL/],
+    ['rev-parse HEAD', 'kill -9 $$', /^git rev-parse HEAD .* was killed by SIGKILL/],
+    ['branch -r --contains', 'kill -9 $$', /^git branch -r .* was killed by SIGKILL/],
+  ]) {
+    const { dir } = importFixture({ items: [TASK_ONE] })
+    if (pattern.startsWith('status')) {
+      const open = path.join(dir, 'backlog', 'tasks', 'open')
+      fs.appendFileSync(path.join(open, fs.readdirSync(open).find((f) => f.startsWith('task-1-'))), '\nnever committed\n')
+    }
+    const before = treeSnapshot(dir)
+    const out = runWithGitThat(does, dir, pattern, 'import', 'github')
+    assert.equal(out.status, 1, pattern)
+    assert.match(out.stderr, said, pattern)
+    assert.deepEqual(treeSnapshot(dir), before, pattern)
+  }
+})
+
+test('connect says the remote read timed out, not that there is no origin', () => {
+  const { dir } = importFixture()
+  const before = treeSnapshot(dir)
+  const out = runWithHangingGit(dir, 'remote get-url', 'connect', 'github')
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /^git .*remote get-url origin did not finish within 2 s\n$/)
+  assert.deepEqual(treeSnapshot(dir), before)
+})
+
+test('new, stop and drift end with one sentence and exit 1 when git hangs on HEAD, and stop leaves the marker', () => {
+  const { dir } = importFixture({ items: [TASK_ONE] })
+  assert.equal(run(dir, 'start', 'task-1', '--as', 'groom').status, 0)
+  const before = treeSnapshot(dir)
+  for (const args of [['new', 'tasks', 'Two'], ['stop', 'task-1'], ['drift', 'task-1']]) {
+    const out = runWithHangingGit(dir, 'HEAD^{commit}', ...args)
+    assert.equal(out.status, 1, args.join(' '))
+    assert.match(out.stderr, /^git .* did not finish within 2 s\n$/, args.join(' '))
+    assert.equal(out.stdout, '', args.join(' '))
+  }
+  assert.deepEqual(treeSnapshot(dir), before)
 })

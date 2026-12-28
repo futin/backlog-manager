@@ -17,14 +17,15 @@ import { FakeGithub } from '../helpers/github';
 import { listenLoopback } from '../helpers/app';
 import { readyStore } from '../helpers/mongo';
 import { makeProject, makeRegistry } from '../helpers/store';
-import { CLAIM_STALE_MS } from '../../shared/types';
+import { BODY_HASH_HEADER, CLAIM_MARKER, CLAIM_STALE_MS, TICK_OUTCOME_MARKER } from '../../shared/types';
 import type { ClaimRecord, ClaimRun, ItemsIndex } from '../../shared/types';
 
 /**
  * The eight write routes and the claim protocol, end to end (task-46,
  * spec §6.2 and §6.3; `queue` is the orchestrator:queued spec's §2). The ninth,
  * `abort`, calls the dashboard and has its own suite, `test/tracker/tracker-abort.test.ts`;
- * the tenth, `review` (the execute pr-mode spec, decision 9), is covered below beside `queue`.
+ * the tenth, `review` (the execute pr-mode spec, decision 9), is covered below beside `queue`, and so are the eleventh, `plan-review`, the
+ * twelfth, `points`, and the thirteenth, `unhold`.
  *
  * The network is an in-memory GitHub behind a REAL `GithubClient`
  * (`test/helpers/github.ts` — see its header for why a whole little server
@@ -329,6 +330,29 @@ describe('state', () => {
     expect(order[1].body).toEqual({ state: 'closed', state_reason: 'completed' });
   });
 
+  /* #914: the outcome is free text posted under the server's own trusted account, and unlike `comment` this route carries no record of ours at all — so ANY
+     marker on line 1 is refused, one this build does not know included, before anything is posted or closed. */
+  it.each([CLAIM_MARKER, TICK_OUTCOME_MARKER, '<!-- bm:attention kind=parked run=run-20261220-110000 -->', '<!-- bm:later x=1 -->'])(
+    'answers 400 for an outcome with %s on line 1, and leaves the issue open',
+    async (marker) => {
+      gh.issue();
+      await sync();
+      const res = await post('state', { project: trackerPath, id: '#31', status: 'done', outcome: `${marker}\n\nit worked` }).expect(400);
+      expect(res.body.error).toContain('bm: comment marker');
+      expect(gh.calls).toEqual([]);
+      expect(gh.issues.get(31)?.state).toBe('open');
+    }
+  );
+
+  it('posts an outcome that mentions a marker in a later line, and closes the issue', async () => {
+    gh.issue();
+    await sync();
+    const outcome = `it worked\n${CLAIM_MARKER}\n`;
+    await post('state', { project: trackerPath, id: '#31', status: 'done', outcome }).expect(201);
+    expect(gh.comments.get(100)?.body).toBe(outcome);
+    expect(gh.issues.get(31)?.state).toBe('closed');
+  });
+
   it('closes an out-of-scope move as not_planned', async () => {
     gh.issue();
     await sync();
@@ -626,6 +650,30 @@ describe('comment', () => {
     expect(gh.comments.size).toBe(0);
   });
 
+  /* #914: the server posts this text under its own trusted account, so a claim on line 1 would BE a claim — one that never ran the protocol. */
+  it.each([
+    ['LF', renderClaim(record())],
+    ['CRLF', renderClaim(record()).replace(/\n/g, '\r\n')]
+  ])('answers 400 for a text with the claim marker on line 1 (%s), and sends nothing to GitHub', async (_label, body) => {
+    gh.issue();
+    await sync();
+    const res = await post('comment', { project: trackerPath, id: '#31', body }).expect(400);
+    expect(res.body.error).toContain('claim marker');
+    expect(gh.calls).toEqual([]);
+    expect(gh.comments.size).toBe(0);
+  });
+
+  it.each([
+    ['a tick outcome', `${TICK_OUTCOME_MARKER}\n\n\`\`\`json\n{}\n\`\`\`\n`],
+    ['an attention entry', '<!-- bm:attention kind=parked run=run-20261220-110000 -->\n\n@futin parked'],
+    ['a text that mentions the claim marker further down', `a note\n${CLAIM_MARKER}\n`]
+  ])('posts %s as it stands', async (_label, body) => {
+    gh.issue();
+    await sync();
+    await post('comment', { project: trackerPath, id: '#31', body }).expect(201);
+    expect(gh.comments.get(100)?.body).toBe(body);
+  });
+
   /* A secondary limit carries no reset header and no zero `remaining` — only GitHub's sentence says what it is — so without the `secondary` branch of
      `refusalFor` it would fall through to `upstream` and answer a 502, which a caller reads as "GitHub is broken" rather than "wait a minute". */
   it('answers 429 for a secondary rate limit on the write, with no reset time', async () => {
@@ -908,6 +956,58 @@ describe('plan-review', () => {
     expect(gh.calls).toEqual([]);
   });
 
+  // #884: an approval says WHICH text was read, so one given over an older plan does not lift the hold on a newer one.
+  describe('ifBodyHash', () => {
+    const held = { labels: [{ name: 'type:bug' }, { name: 'plan-review' }], body: 'the new plan' };
+
+    it('is a 409 when the issue no longer has the body that was read, and the label stays', async () => {
+      gh.issue(held);
+      await sync();
+      const res = await post('plan-review', { project: trackerPath, id: '#31', planReview: false, ifBodyHash: bodyHash('the old plan') }).expect(409);
+      expect(res.body.error).toBe('#31 changed since you read it');
+      expect(gh.matching('/labels/plan-review', 'DELETE')).toHaveLength(0);
+      expect(gh.issues.get(31)?.labels.map((l) => l.name)).toContain('plan-review');
+    });
+
+    it('judges a FRESH read, not the cache: an edit made since the last poll is refused too', async () => {
+      gh.issue({ ...held, body: 'the old plan' });
+      await sync();
+      gh.issues.get(31)!.body = 'the new plan';
+      await post('plan-review', { project: trackerPath, id: '#31', planReview: false, ifBodyHash: bodyHash('the old plan') }).expect(409);
+      // The refusal's own read is in the cache, so the modal's next body read is the text the person has to look at — no poll in between.
+      const res = await request(app.getHttpServer()).get('/api/items/body').query({ path: 'gh:futin/x#31' }).expect(200);
+      expect(res.text).toBe('the new plan');
+      expect(res.headers[BODY_HASH_HEADER]).toBe(bodyHash('the new plan'));
+    });
+
+    it('refuses when the fresh read fails, with the label untouched: a check that could not be made is not one that passed', async () => {
+      gh.issue(held);
+      await sync();
+      gh.failNext = { fragment: '/issues/31', status: 500, method: 'GET' };
+      const res = await post('plan-review', { project: trackerPath, id: '#31', planReview: false, ifBodyHash: bodyHash('the new plan') });
+      expect(res.status).toBe(502);
+      expect(gh.matching('/labels/plan-review', 'DELETE')).toHaveLength(0);
+      expect(gh.issues.get(31)?.labels.map((l) => l.name)).toContain('plan-review');
+    });
+
+    it('removes the label when the hash is of the body the issue has', async () => {
+      gh.issue(held);
+      await sync();
+      await post('plan-review', { project: trackerPath, id: '#31', planReview: false, ifBodyHash: bodyHash('the new plan') }).expect(201);
+      expect(gh.issues.get(31)?.labels.map((l) => l.name)).toEqual(['type:bug']);
+    });
+
+    it('400s a blank or non-string hash, reaching GitHub not at all — never read as "no hash given"', async () => {
+      gh.issue(held);
+      await sync();
+      for (const ifBodyHash of ['', 7]) {
+        const res = await post('plan-review', { project: trackerPath, id: '#31', planReview: false, ifBodyHash }).expect(400);
+        expect(res.body.error).toMatch(/ifBodyHash/);
+      }
+      expect(gh.calls).toEqual([]);
+    });
+  });
+
   it('is refused for a files project the way review is, and makes no request', async () => {
     const res = await post('plan-review', { project: filesPath, id: '#31', planReview: true }).expect(400);
     expect(res.body.error).toMatch(/files/);
@@ -996,6 +1096,210 @@ describe('plan-review', () => {
 });
 
 /* =========================================================================
+ * points — the twelfth write route (story points): one of six labels, never two for long
+ * ========================================================================= */
+
+describe('points', () => {
+  const labelled = (...names: string[]): { labels: { name: string }[] } => ({ labels: names.map((name) => ({ name })) });
+  const names = (): string[] | undefined => gh.issues.get(31)?.labels.map((l) => l.name);
+  /** Every call that changed something, in order, as `add points:5` / `remove points:3` — reads are asserted apart. */
+  const writes = (): string[] =>
+    gh.calls
+      .filter((c) => c.method !== 'GET')
+      .map((c) =>
+        c.method === 'POST' && c.url.endsWith('/issues/31/labels')
+          ? `add ${((c.body as { labels: string[] }).labels ?? []).join('+')}`
+          : c.method === 'DELETE' && c.url.includes('/issues/31/labels/')
+            ? `remove ${decodeURIComponent(c.url.split('/labels/')[1])}`
+            : `${c.method} ${c.url}`
+      );
+
+  it('refuses a value off the scale, a string, a boolean and no value at all, reaching GitHub not at all', async () => {
+    gh.issue(labelled('type:task'));
+    await sync();
+    for (const points of [4, 0, '5', true, undefined]) {
+      const res = await post('points', { project: trackerPath, id: '#31', points }).expect(400);
+      expect(res.body).toEqual({ error: 'points must be one of 1, 2, 3, 5, 8, 13, or null' });
+    }
+    expect((await post('points', { project: trackerPath, points: 5 }).expect(400)).body.error).toMatch(/id/);
+    expect((await post('points', { id: '#31', points: 5 }).expect(400)).body.error).toMatch(/project/);
+    expect(gh.calls).toEqual([]);
+  });
+
+  it.each<{ on: string[]; points: number | null; calls: string[] }>([
+    { on: ['type:task'], points: 5, calls: ['add points:5'] },
+    { on: ['type:task', 'points:3'], points: 5, calls: ['add points:5', 'remove points:3'] },
+    { on: ['type:task', 'points:5'], points: 5, calls: [] },
+    { on: ['type:task', 'points:5', 'points:8'], points: 5, calls: ['remove points:8'] },
+    { on: ['type:task', 'points:3', 'points:8', 'points:4'], points: null, calls: ['remove points:3', 'remove points:8'] },
+    { on: ['type:task'], points: null, calls: [] }
+  ])('$on asked for $points sends $calls after one fresh read', async ({ on, points, calls }) => {
+    gh.issue(labelled(...on));
+    await sync();
+    const res = await post('points', { project: trackerPath, id: '#31', points }).expect(201);
+    expect(res.body).toEqual({ id: '#31', points });
+    expect(writes()).toEqual(calls);
+    // One read decides, before anything is written; the second is the re-read, and only after a change.
+    expect(gh.calls[0].method).toBe('GET');
+    expect(gh.matching('/issues/31', 'GET')).toHaveLength(calls.length === 0 ? 1 : 2);
+    expect(names()?.filter((n) => n.startsWith('points:') && n !== 'points:4')).toEqual(points === null ? [] : [`points:${points}`]);
+  });
+
+  describe('only bugs and tasks', () => {
+    const REFUSED: [string, Parameters<FakeGithub['issue']>[0]][] = [
+      ['an idea', labelled('type:idea')],
+      ['a refactor', labelled('type:refactor')],
+      ['an unlabelled issue', labelled()],
+      ['a rejected bug', { ...labelled('type:bug'), state: 'closed', state_reason: 'not_planned' }]
+    ];
+
+    it.each(REFUSED)('refuses a number for %s with no label call', async (_what, over) => {
+      gh.issue(over);
+      await sync();
+      const res = await post('points', { project: trackerPath, id: '#31', points: 5 }).expect(409);
+      expect(res.body.error).toBe('#31 is not a bug or a task');
+      expect(writes()).toEqual([]);
+    });
+
+    it.each(REFUSED)('clears a stray score from %s', async (_what, over) => {
+      gh.issue({ ...over, labels: [...(over?.labels ?? []), { name: 'points:5' }] });
+      await sync();
+      await post('points', { project: trackerPath, id: '#31', points: null }).expect(201);
+      expect(writes()).toEqual(['remove points:5']);
+    });
+
+    it('judges the fresh read, not the cache, both ways', async () => {
+      gh.issue(labelled('type:task'));
+      await sync();
+      gh.issues.get(31)!.labels = [{ name: 'type:idea' }];
+      await post('points', { project: trackerPath, id: '#31', points: 5 }).expect(409);
+
+      gh.issues.get(31)!.labels = [{ name: 'type:task' }];
+      await post('points', { project: trackerPath, id: '#31', points: 5 }).expect(201);
+    });
+
+    it('scores a finished bug', async () => {
+      gh.issue({ ...labelled('type:bug'), state: 'closed', state_reason: 'completed' });
+      await sync();
+      await post('points', { project: trackerPath, id: '#31', points: 8 }).expect(201);
+      expect(names()).toEqual(['type:bug', 'points:8']);
+    });
+  });
+
+  it('never sends the whole label set, and never the body', async () => {
+    gh.issue(labelled('type:task', 'ui', 'in-progress', 'points:3'));
+    await sync();
+    await post('points', { project: trackerPath, id: '#31', points: 5 }).expect(201);
+    expect(gh.matching('/issues/31', 'PATCH')).toEqual([]);
+    expect(gh.matching('/issues/31/labels', 'POST').map((c) => c.body)).toEqual([{ labels: ['points:5'] }]);
+    expect(names()).toEqual(['type:task', 'ui', 'in-progress', 'points:5']);
+  });
+
+  it('answers success when a removal 404s: somebody took the label off first', async () => {
+    gh.issue(labelled('type:task', 'points:3'));
+    await sync();
+    gh.failNext = { fragment: '/issues/31/labels/', status: 404, method: 'DELETE' };
+    const res = await post('points', { project: trackerPath, id: '#31', points: 5 }).expect(201);
+    expect(res.body).toEqual({ id: '#31', points: 5 });
+  });
+
+  it('refuses when the fresh read fails, with no label call', async () => {
+    gh.issue(labelled('type:task'));
+    await sync();
+    gh.failNext = { fragment: '/issues/31', status: 500, method: 'GET' };
+    await post('points', { project: trackerPath, id: '#31', points: 5 }).expect(502);
+    expect(writes()).toEqual([]);
+  });
+
+  it('refuses when the add fails, and removes nothing: the old score stands', async () => {
+    gh.issue(labelled('type:task', 'points:3'));
+    await sync();
+    gh.failNext = { fragment: '/issues/31/labels', status: 500, method: 'POST' };
+    await post('points', { project: trackerPath, id: '#31', points: 5 }).expect(502);
+    expect(writes()).toEqual(['add points:5']);
+    expect(names()).toEqual(['type:task', 'points:3']);
+  });
+
+  /* The half-landed write. The order (add, then remove) is what makes this the worst case: two scores, which the mapper reads as the higher one and
+     complains about — never an item that lost its score. */
+  it('a removal that fails after the add leaves both labels, says so in the cache, and the same request repairs it', async () => {
+    gh.issue(labelled('type:task', 'points:3'));
+    await sync();
+    gh.failNext = { fragment: '/issues/31/labels/', status: 500, method: 'DELETE' };
+    await post('points', { project: trackerPath, id: '#31', points: 8 }).expect(502);
+
+    delete process.env[GITHUB_TOKEN_ENV];
+    const index = (await request(app.getHttpServer()).get('/api/items').expect(200)).body as ItemsIndex;
+    expect(index.items.find((i) => i.id === '#31')?.points).toBe(8);
+    expect(index.errors).toContain(`gh:${REPO}#31: 2 points labels (points:3, points:8) — using points:8`);
+
+    process.env[GITHUB_TOKEN_ENV] = TOKEN;
+    gh.calls.length = 0;
+    await post('points', { project: trackerPath, id: '#31', points: 8 }).expect(201);
+    expect(writes()).toEqual(['remove points:3']);
+    expect(names()).toEqual(['type:task', 'points:8']);
+  });
+
+  it('serves the new score on the next /api/items, with no poll tick', async () => {
+    gh.issue(labelled('type:task'));
+    await sync();
+    await post('points', { project: trackerPath, id: '#31', points: 5 }).expect(201);
+    expect((await servedWithoutAPoll())?.points).toBe(5);
+  });
+
+  it('answers success when the re-read after a landed write fails', async () => {
+    gh.issue(labelled('type:task'));
+    await sync();
+    // The first GET is the read that decides, so only a failure armed once the add is under way can hit the re-read.
+    const client = app.get(GithubClient);
+    const add = client.addLabels.bind(client);
+    const spy = jest.spyOn(client, 'addLabels').mockImplementation(async (...args) => {
+      const res = await add(...args);
+      gh.failNext = { fragment: '/issues/31', status: 500, method: 'GET' };
+      return res;
+    });
+    const res = await post('points', { project: trackerPath, id: '#31', points: 5 }).expect(201);
+    expect(res.body).toEqual({ id: '#31', points: 5 });
+    expect(gh.failNext).toBeNull();
+    spy.mockRestore();
+  });
+
+  it('refuses a URN naming another repo, and a files project, and makes no request', async () => {
+    await post('points', { project: trackerPath, id: 'gh:other/y#31', points: 5 }).expect(404);
+    expect((await post('points', { project: filesPath, id: '#31', points: 5 }).expect(400)).body.error).toMatch(/files/);
+    expect(gh.calls).toEqual([]);
+  });
+
+  it('two writes on one item never interleave their calls', async () => {
+    gh.issue(labelled('type:task', 'points:3'));
+    await sync();
+    const source = app.get(GithubSource);
+    const marker = { kind: 'github', repo: REPO };
+    const [five, eight] = await Promise.all([
+      source.points(registryEntry(), marker, { project: trackerPath, id: '#31', points: 5 }),
+      source.points(registryEntry(), marker, { project: trackerPath, id: '#31', points: 8 })
+    ]);
+    expect([five.ok, eight.ok]).toEqual([true, true]);
+    expect(writes()).toEqual(['add points:5', 'remove points:3', 'add points:8', 'remove points:5']);
+    expect(names()).toEqual(['type:task', 'points:8']);
+  });
+
+  /* `create` takes the score for `import` alone: it rides in the create call's own labels, so a scored item is never born unscored. */
+  it('create carries points in its own labels, and refuses a value off the scale with no request', async () => {
+    await post('create', { project: trackerPath, section: 'tasks', title: 't', body: 'b', points: 5 }).expect(201);
+    expect((gh.matching('/issues', 'POST')[0].body as { labels: string[] }).labels).toEqual(['type:task', 'points:5']);
+
+    gh.calls.length = 0;
+    const res = await post('create', { project: trackerPath, section: 'tasks', title: 't', body: 'b', points: 4 }).expect(400);
+    expect(res.body.error).toBe('points must be one of 1, 2, 3, 5, 8, 13');
+    expect(gh.calls).toEqual([]);
+
+    await post('create', { project: trackerPath, section: 'tasks', title: 't', body: 'b' }).expect(201);
+    expect((gh.matching('/issues', 'POST')[0].body as { labels: string[] }).labels).toEqual(['type:task']);
+  });
+});
+
+/* =========================================================================
  * The protocol
  * ========================================================================= */
 
@@ -1049,7 +1353,8 @@ describe('claim', () => {
   });
 
   /* Lowest LIVE comment id wins — posted first. The loser deletes its own
-     comment, which is the one thing this protocol ever deletes. */
+     comment: this protocol only ever deletes one the same call posted. (The
+     other such delete, #866, is in `tracker-claim.test.ts`.) */
   it('loses to an older live claim, deletes its own comment and names the holder', async () => {
     gh.issue();
     gh.claim(record({ session: 'A' }), 31, 100);
@@ -1883,7 +2188,7 @@ const RUN: ClaimRun = {
 };
 
 describe('claim.run', () => {
-  it('writes the run into the claim comment verbatim, with all six keys', async () => {
+  it('writes the run into the claim comment verbatim, and adds no queueTotal an older driver did not send', async () => {
     gh.issue();
     await sync();
     const res = await post('claim', { project: trackerPath, id: '#31', phase: 'execute', session: 'A', run: RUN }).expect(201);
@@ -1894,9 +2199,25 @@ describe('claim.run', () => {
     expect(claimIn(res.body.commentId)?.run).toEqual(RUN);
   });
 
+  it('writes the queue total into the claim comment when the driver sends one', async () => {
+    gh.issue();
+    await sync();
+    const run = { ...RUN, queueTotal: 10 };
+    const res = await post('claim', { project: trackerPath, id: '#31', phase: 'execute', session: 'A', run }).expect(201);
+    expect(claimIn(res.body.commentId)?.run).toEqual(run);
+  });
+
+  it.each([0, -1, 2.5, '10', null])('400s a queue total of %p and names the field', async (queueTotal) => {
+    gh.issue();
+    await sync();
+    const bad = await post('claim', { project: trackerPath, id: '#31', phase: 'execute', session: 'A', run: { ...RUN, queueTotal } }).expect(400);
+    expect(bad.body.error).toContain('run.queueTotal');
+    expect(gh.matching('/issues/31/comments', 'POST')).toEqual([]);
+  });
+
   /* Field by field, and each refusal names the field. The caller is a CLI
      composing this object out of a run file: "something in `run` is wrong"
-     sends it re-reading six fields, and one name sends it to the line. */
+     sends it re-reading every field, and one name sends it to the line. */
   it('400s a malformed run and names the field', async () => {
     gh.issue();
     await sync();
@@ -1951,8 +2272,8 @@ describe('claim.run', () => {
 
     expect(res.body.holder.session).toBe('A');
     expect(claimIn(100)?.released).toBeUndefined();
-    // The loser deletes its OWN comment, which is the one thing this protocol
-    // ever deletes.
+    // The loser deletes its OWN comment: this protocol only ever deletes one
+    // the same call posted, never another session's.
     expect(gh.comments.has(101)).toBe(false);
   });
 
@@ -2200,5 +2521,163 @@ describe('body.session — the pin', () => {
     await post('release', { project: trackerPath, id: '#31', commentId: 100, session: 'A', reason: 'stopped' }).expect(201);
     expect(claimIn(100)?.released?.reason).toBe('stopped');
     expect(claimIn(100)?.pin).toBe(pin);
+  });
+});
+
+/* =========================================================================
+ * unhold — the thirteenth write route: a person ends the hold a run's stop put on an item, by one stamp on the claim comment that caused it
+ * ========================================================================= */
+
+describe('unhold', () => {
+  const STOPPED = new Date(Date.now() - 3_600_000).toISOString();
+  const run = (runId: string): ClaimRun => ({
+    runId,
+    startedAt: STOPPED,
+    mergeMode: 'merge',
+    questionMode: 'park',
+    maxItems: null,
+    base: 'main'
+  });
+  const parked = (runId: string, over: Partial<ClaimRecord> = {}): ClaimRecord =>
+    record({ session: `s-${runId}`, phase: 'execute', run: run(runId), state: { stage: 'parked' }, released: { at: STOPPED, reason: 'parked', by: `s-${runId}` }, ...over });
+  /** A second, unrelated claim either side of the one that decides, so a write aimed by position rather than by id lands somewhere a case can see. */
+  const groomed = record({ session: 'G', released: { at: STOPPED, reason: 'stopped', by: 'G' } });
+  const seed = async (over: Partial<ClaimRecord> = {}): Promise<void> => {
+    gh.issue();
+    gh.claim(groomed, 31, 99);
+    gh.claim(parked('run-1', over), 31, 100);
+    gh.claim(groomed, 31, 101);
+    await sync();
+  };
+  const unhold = (over: Record<string, unknown> = {}): request.Test => post('unhold', { project: trackerPath, id: '#31', commentId: 100, ...over });
+  const writes = (): string[] => gh.calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.url.split('/repos/futin/x')[1]}`);
+
+  it('stamps the deciding claim and touches nothing else', async () => {
+    await seed();
+    const before = claimIn(100)!;
+    const asked = Date.now();
+    const res = await unhold().expect(201);
+
+    expect(res.body).toEqual({ id: '#31' });
+    expect(writes()).toEqual(['PATCH /issues/comments/100']);
+    const after = claimIn(100)!;
+    expect(after).toEqual({ ...before, cleared: { at: expect.any(String), by: 'board' } });
+    expect(Date.parse(after.cleared!.at)).toBeGreaterThanOrEqual(asked);
+    expect(Date.parse(after.cleared!.at)).toBeLessThanOrEqual(Date.now());
+    expect(claimIn(99)).toEqual(groomed);
+    expect(claimIn(101)).toEqual(groomed);
+  });
+
+  it('lifts the hold on the next /api/items, with no poll tick', async () => {
+    await seed();
+    const held = (await request(app.getHttpServer()).get('/api/items').expect(200)).body as ItemsIndex;
+    expect(held.items.find((i) => i.id === '#31')?.hold).toMatchObject({ kind: 'parked', commentId: 100 });
+
+    await unhold().expect(201);
+    const item = await servedWithoutAPoll();
+    expect(item?.id).toBe('#31');
+    expect(item).not.toHaveProperty('hold');
+  });
+
+  it('names the session that asked, when one did', async () => {
+    await seed();
+    await unhold({ session: 's-7' }).expect(201);
+    expect(claimIn(100)?.cleared?.by).toBe('s-7');
+  });
+
+  it('answers a repeat as done and writes nothing, so the first stamp stands', async () => {
+    await seed();
+    await unhold({ session: 's-7' }).expect(201);
+    gh.calls.length = 0;
+    expect((await unhold({ session: 's-8' }).expect(201)).body).toEqual({ id: '#31' });
+    expect(writes()).toEqual([]);
+    expect(claimIn(100)?.cleared?.by).toBe('s-7');
+  });
+
+  it('refuses a stop that is no longer the newest one', async () => {
+    await seed();
+    gh.claim(parked('run-2'), 31, 200);
+    const res = await unhold().expect(409);
+    expect(res.body).toEqual({ error: '#31 was stopped again since — reload and read the new reason' });
+    expect(writes()).toEqual([]);
+  });
+
+  it('refuses a closed issue, and an item nothing holds', async () => {
+    await seed();
+    gh.issue({ state: 'closed', state_reason: 'completed' });
+    expect((await unhold().expect(409)).body).toEqual({ error: '#31 is not on hold' });
+
+    gh.issue({ number: 32 });
+    expect((await unhold({ id: '#32' }).expect(409)).body).toEqual({ error: '#32 is not on hold' });
+    expect(writes()).toEqual([]);
+  });
+
+  it.each([
+    ['live', 0],
+    ['stale', 2 * CLAIM_STALE_MS]
+  ])('refuses while a newer run holds the item with a %s claim, and names the holder', async (_, age) => {
+    await seed();
+    const heartbeat = new Date(Date.now() - age).toISOString();
+    gh.claim(record({ ...parked('run-2'), released: undefined, session: 'H', host: 'me@box', phase: 'execute', heartbeat }), 31, 300);
+    const res = await unhold().expect(409);
+    expect(res.body).toEqual({
+      error: '#31 is held by session H',
+      holder: { session: 'H', host: 'me@box', heartbeat, ageMs: expect.any(Number), commentId: 300 }
+    });
+    expect(res.body.holder.ageMs).toBeGreaterThanOrEqual(age);
+    expect(writes()).toEqual([]);
+  });
+
+  /* The person clearing it may be the one working it, and a session that took the item to look at it has decided nothing. */
+  it('clears beside a session started by hand, and leaves that claim alone', async () => {
+    await seed();
+    const byHand = record({ session: 'H', host: 'me@box', phase: 'execute', heartbeat: new Date().toISOString() });
+    gh.claim(byHand, 31, 300);
+    await unhold().expect(201);
+    expect(claimIn(100)?.cleared?.by).toBe('board');
+    expect(claimIn(300)).toEqual(byHand);
+  });
+
+  it('refuses a commentId that is not one and a blank session, with no request', async () => {
+    await seed();
+    for (const commentId of [undefined, 0, '7', 1.5]) {
+      expect((await unhold({ commentId }).expect(400)).body).toEqual({ error: 'commentId must be a positive integer' });
+    }
+    for (const session of ['', '  ', 7, null]) {
+      expect((await unhold({ session }).expect(400)).body).toEqual({ error: 'session must be a non-empty string' });
+    }
+    expect(gh.calls).toEqual([]);
+  });
+
+  it('refuses an issue that does not exist, another repo-s URN and a files project', async () => {
+    await unhold({ id: '#404' }).expect(404);
+    gh.calls.length = 0;
+    await unhold({ id: 'gh:other/y#31' }).expect(404);
+    expect((await unhold({ project: filesPath }).expect(400)).body.error).toMatch(/files/);
+    expect(gh.calls).toEqual([]);
+  });
+
+  it('reports a write GitHub refused, and leaves the hold on', async () => {
+    await seed();
+    gh.failNext = { fragment: '/issues/comments/100', status: 500, method: 'PATCH' };
+    await unhold().expect(502);
+    expect(claimIn(100)?.cleared).toBeUndefined();
+    expect((await servedWithoutAPoll())?.hold).toMatchObject({ commentId: 100 });
+  });
+
+  /* `finish` stamps the run's last-touched claim, which can be the one a person cleared while the run was still draining. */
+  it('keeps the stamp when the run finishes afterwards', async () => {
+    await seed();
+    await unhold({ session: 's-7' }).expect(201);
+    const cleared = JSON.stringify(claimIn(100)!.cleared);
+    await post('heartbeat', {
+      project: trackerPath,
+      id: '#31',
+      commentId: 100,
+      session: 's-run-1',
+      finished: { at: new Date().toISOString(), status: 'done' }
+    }).expect(201);
+    expect(claimIn(100)?.finished?.status).toBe('done');
+    expect(JSON.stringify(claimIn(100)!.cleared)).toBe(cleared);
   });
 });

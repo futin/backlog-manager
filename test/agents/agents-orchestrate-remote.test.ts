@@ -137,7 +137,17 @@ describe('POST /api/agents/orchestrate with a machine', () => {
 
   /** A run Pro drives, as `RemoteRunsService` would derive it from Pro's claims — stubbed at the service, deriving one being remote-runs.test.ts's job. */
   function remoteRun(host: string | null): RemoteRun {
-    return { ...fixture, project: trackerPath, status: 'running', startedAt: NOW_ISO(-60_000), fresh: true, remote: true, repo: FAKE_REPO, host };
+    return {
+      ...fixture,
+      project: trackerPath,
+      status: 'running',
+      startedAt: NOW_ISO(-60_000),
+      fresh: true,
+      remote: true,
+      repo: FAKE_REPO,
+      host,
+      queueTotal: null
+    };
   }
 
   beforeEach(async () => {
@@ -234,6 +244,18 @@ describe('POST /api/agents/orchestrate with a machine', () => {
     expect(spawnsOf(pro)).toEqual([]);
   });
 
+  it.each<[string, () => Record<string, unknown>]>([
+    ['a remote', () => ({ enabled: false })],
+    ['a second entry of this machine', () => ({ enabled: false, url: home.url })]
+  ])('409s %s that is switched off, before any request to any dashboard or board', async (_label, over) => {
+    await start(over());
+    const asked = () => [...home.seen, ...pro.seen, ...board.seen].length;
+    const before = asked();
+    await post({ project: trackerPath, machine: 'Pro' }).expect(409, { error: 'Pro is turned off in Settings › Dashboards' });
+    expect(asked()).toBe(before);
+    expect(arm).not.toHaveBeenCalled();
+  });
+
   describe('merge mode on a remote', () => {
     it('400s mergeMode merge', async () => {
       await start();
@@ -251,6 +273,13 @@ describe('POST /api/agents/orchestrate with a machine', () => {
       await start();
       await post({ project: trackerPath, machine: 'Pro' }).expect(201, { sessionId: 'sess-pro' });
       expect((JSON.parse(spawnsOf(pro)[0].body) as { prompt: string }).prompt).toBe('/backlog-orchestrate --merge-mode pr');
+    });
+
+    // The default is absent from the prompt on every machine, which is the case above: a skill on Pro that predates the flag is never handed one unasked.
+    it('fixLoopLimit travels as --fix-loops after --merge-mode pr', async () => {
+      await start();
+      await post({ project: trackerPath, machine: 'Pro', fixLoopLimit: 4 }).expect(201, { sessionId: 'sess-pro' });
+      expect((JSON.parse(spawnsOf(pro)[0].body) as { prompt: string }).prompt).toBe('/backlog-orchestrate --merge-mode pr --fix-loops 4');
     });
 
     // The override is validated HERE and travels to Pro as trigger text; Pro's own review.json applies only when none is sent (the case above).
@@ -309,7 +338,9 @@ describe('POST /api/agents/orchestrate with a machine', () => {
     expect(sent.project).toBe(PRO_DIRNAME);
     expect(sent.model).toBe(DEFAULT_MODEL);
     expect(spawns[0].body).not.toContain(trackerPath);
-    expect(spawnsOf(home)).toEqual([]);
+    // The machine was picked, so nobody else is asked, and it is not asked what only a picker ranks by (#877).
+    expect(home.seen).toEqual([]);
+    expect(pro.seen.map((r) => r.path).filter((p) => p === '/api/account' || p === '/api/usage/profile')).toEqual([]);
 
     expect(arm).not.toHaveBeenCalled();
     expect(app!.get(StartingRunsService).list([])).toEqual([]);

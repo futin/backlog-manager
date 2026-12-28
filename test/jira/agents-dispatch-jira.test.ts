@@ -7,19 +7,21 @@ import request from 'supertest';
 
 import { JiraLiveReconciler } from '../../server/src/agents/jira-live.service';
 import { AppModule } from '../../server/src/app.module';
+import { SPAWN_UNKNOWN_SUFFIX } from '../../server/src/agents/spawn-outcome.util';
 import { GitlabPollerService } from '../../server/src/gitlab/poller.service';
 import { JiraClient } from '../../server/src/jira/jira.client';
 import { JIRA_LIVE_CAP, JiraLiveService } from '../../server/src/jira/live.service';
 import { JiraPollerService } from '../../server/src/jira/poller.service';
 import * as refsUtil from '../../server/src/jira/refs.util';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
+import { jiraWritesStand } from '../../client/src/lib/jira-actions';
 import { DEFAULT_MODEL } from '../../shared/agent';
 import type { DashboardRow, GitlabMr, GitlabReview, JiraRefBranch, JiraRepoRefs, JiraStatusPayload } from '../../shared/types';
 import { readyStore, withMongoDown } from '../helpers/mongo';
 import { ACCOUNT_B, PICKED_B } from '../helpers/accounts';
 import { listenLoopback } from '../helpers/app';
 import { mentionsJql } from '../../server/src/jira/mentions.util';
-import { JIRA_MENTIONS_WINDOW_DAYS } from '../../shared/types';
+import { JIRA_MENTIONS_WINDOW_DAYS, RUN_STALE_MS } from '../../shared/types';
 import { FakeJira, makeRawIssue, RUN_META } from '../helpers/jira';
 import type { FailNext, SeededComment } from '../helpers/jira';
 import { makeRegistry } from '../helpers/store';
@@ -453,6 +455,22 @@ describe('refusals after the reservation — released, so a retry is not a 409',
     expect(sent.spawns).toHaveLength(1);
   });
 
+  // #877: the rewrite goes before the advice, and the error stays the marked one — a plain copy would release the key. The sheet reads the same sentence
+  // (`jiraWritesStand`) to learn that the ticket has moved, so the two halves are held together here.
+  it('a spawn with no session id after both writes → the writes-stand sentence, then the advice; the key stays reserved', async () => {
+    await build();
+    let sent = stubDashboard({ spawn: { body: { ok: true } } });
+    const res = await post(BODY).expect(502);
+    expect(res.body.error).toMatch(/ — the Jira writes stand — a session may have started; look for it in the dashboard before you start another$/);
+    expect(res.body.error).toHaveLength(res.body.error.indexOf(SPAWN_UNKNOWN_SUFFIX) + SPAWN_UNKNOWN_SUFFIX.length);
+    expect(jiraWritesStand(res.body.error)).toBe(true);
+    expect(writes()).toEqual(['PUT /issue/PAY-1/assignee', 'POST /issue/PAY-1/transitions']);
+
+    sent = stubDashboard();
+    expect((await post({ ...BODY, transitionId: null }).expect(409)).body).toEqual({ error: 'PAY-1 is starting' });
+    expect(sent.spawns).toEqual([]);
+  });
+
   // The prompt carries no ticket text, so nothing is recomposed after the writes: the only issue read after them is the poller's splice, whose failure a write
   // survives (`reread: false`). It must not turn a landed launch into a 502.
   it('an issue read that fails after the writes does not stop the spawn: the prompt is not recomposed', async () => {
@@ -586,6 +604,22 @@ describe('the branch choice', () => {
     const preview = (await request(app.getHttpServer()).get(`/api/jira/prompt?${query.toString()}`).expect(200)).text;
     expect(sent.spawns[0].prompt).toBe(preview);
     expect(preview).toContain('Workspace: repository');
+  });
+});
+
+describe('a dispatch after a preview (#882)', () => {
+  it('reads the ticket fresh, though the preview before it was answered from one read', async () => {
+    await build();
+    const sent = stubDashboard();
+    const query = new URLSearchParams({ key: 'PAY-1', action: 'context', repo: REPO, mode: 'none' });
+    const preview = () => request(app.getHttpServer()).get(`/api/jira/prompt?${query.toString()}`).expect(200);
+    const reads = () => fake.calls.filter((c) => c.method === 'GET' && c.url.includes('/issue/PAY-1?')).length;
+    await preview();
+    await preview();
+    expect(reads()).toBe(1);
+    await post({ ...BODY, ...NONE, action: 'context', assign: false, transitionId: null }).expect(200);
+    expect(sent.spawns).toHaveLength(1);
+    expect(reads()).toBe(2);
   });
 });
 
@@ -773,7 +807,7 @@ describe('Open in: the surface', () => {
  * suite seeds it by replacing `findMr` / `reposFor` on the app's own `GitlabPollerService` — no GitLab is dialled, and what dispatch sees is what the board drew.
  *
  * Every field distinct: two sub-tasks (PAY-2, PAY-3) of one story (PAY-1), whose MR !42 in `grp/pay` is on `pay-1-export`; two mapped repos, MAIN (the one
- * review candidate, a real directory so `mainCheckoutOf` can map a linked worktree of it) and CLONE (mapped to PAY, origin elsewhere, so never a candidate).
+ * review candidate, a real directory so `sessionFolders` can map a linked worktree of it) and CLONE (mapped to PAY, origin elsewhere, so never a candidate).
  */
 describe('review', () => {
   const PROJECT = 'grp/pay';
@@ -1038,11 +1072,57 @@ describe('review', () => {
       await post(body()).expect(200);
     });
 
-    it("409 for an ACTIVE row on the branch in a linked worktree of the candidate (mainCheckoutOf maps it), working or question", async () => {
+    it("409 for an ACTIVE row on the branch in a linked worktree of the candidate (sessionFolders lists it), working or question", async () => {
       live.setRows([row({ id: 'row-q', status: 'question', gitBranch: SOURCE, projectPath: WORKTREE })], Date.now());
       expect((await post(body()).expect(409)).body).toEqual(busy);
       live.setRows([row({ id: 'row-w', status: 'working', gitBranch: SOURCE, projectPath: MAIN })], Date.now());
       expect((await post(body()).expect(409)).body).toEqual(busy);
+      untouched();
+    });
+
+    it('409 for a session started in a subfolder of the candidate or of its worktree: a live link by its repo or its row, and a row nobody linked', async () => {
+      const client = join(MAIN, 'client');
+      const wtClient = join(WORKTREE, 'client');
+      mkdirSync(client, { recursive: true });
+      mkdirSync(wtClient, { recursive: true });
+      live.addLink(manual('PAY-3', client, SOURCE));
+      expect((await post(body()).expect(409)).body).toEqual(busy);
+      // Located: the row places it, and an idle session on the branch still counts.
+      live.setRows([row({ id: 'sess-PAY-3', status: 'idle', gitBranch: SOURCE, projectPath: wtClient })], Date.now());
+      expect((await post(body()).expect(409)).body).toEqual(busy);
+      live.unlink('PAY-3', 'sess-PAY-3');
+      live.setRows([row({ id: 'row-w', status: 'working', gitBranch: SOURCE, projectPath: client })], Date.now());
+      expect((await post(body()).expect(409)).body).toEqual(busy);
+      untouched();
+    });
+
+    it('409 for a session in a subfolder of a candidate that is itself a linked worktree', async () => {
+      const wtClient = join(WORKTREE, 'client');
+      mkdirSync(wtClient, { recursive: true });
+      writeConfig({ repos: { PAY: [WORKTREE, CLONE] } });
+      await readyStore(app, 'jira', jiraRaw);
+      candidates = [WORKTREE];
+      sent = stubDashboard({ projectPaths: [WORKTREE, CLONE] });
+      live.setRows([row({ id: 'row-w', status: 'working', gitBranch: SOURCE, projectPath: wtClient })], Date.now());
+      expect((await post(body({ repo: WORKTREE })).expect(409)).body).toEqual(busy);
+      untouched();
+    });
+
+    it('409 for a session in a worktree of a candidate whose git dir is not its own `.git`: a submodule checkout', async () => {
+      const LIB = join(MAIN, 'lib');
+      const gitDir = join(MAIN, '.git', 'modules', 'lib');
+      const libTree = join(LIB, '.worktrees', SOURCE);
+      mkdirSync(join(gitDir, 'worktrees', SOURCE), { recursive: true });
+      writeFileSync(join(gitDir, 'config'), '');
+      mkdirSync(libTree, { recursive: true });
+      writeFileSync(join(LIB, '.git'), 'gitdir: ../.git/modules/lib\n');
+      writeFileSync(join(libTree, '.git'), `gitdir: ${join(gitDir, 'worktrees', SOURCE)}\n`);
+      writeConfig({ repos: { PAY: [LIB, CLONE] } });
+      await readyStore(app, 'jira', jiraRaw);
+      candidates = [LIB];
+      sent = stubDashboard({ projectPaths: [LIB, CLONE] });
+      live.addLink(manual('PAY-3', libTree, SOURCE));
+      expect((await post(body({ repo: LIB })).expect(409)).body).toEqual(busy);
       untouched();
     });
 
@@ -1087,6 +1167,21 @@ describe('review', () => {
       sent = stubDashboard({ projectPaths: [MAIN, CLONE], spawn: { ok: false, status: 500, body: { error: 'boom' } } });
       await post(body()).expect(502);
       sent = stubDashboard({ projectPaths: [MAIN, CLONE] });
+      await post(body({ key: 'PAY-3' })).expect(200);
+      expect(sent.spawns).toHaveLength(1);
+    });
+
+    it('a spawn nobody knows the outcome of keeps the branch reserved for RUN_STALE_MS, against another key too (#877)', async () => {
+      sent = stubDashboard({ projectPaths: [MAIN, CLONE], spawn: { body: { ok: true } } });
+      const before = Date.now();
+      await post(body()).expect(502);
+      sent = stubDashboard({ projectPaths: [MAIN, CLONE] });
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(before + RUN_STALE_MS - 1);
+      expect((await post(body({ key: 'PAY-3' })).expect(409)).body).toEqual({ error: `a review is already starting on ${SOURCE}` });
+      expect(sent.spawns).toEqual([]);
+      clock.mockRestore();
+      const later = Date.now() + RUN_STALE_MS;
+      jest.spyOn(Date, 'now').mockReturnValue(later);
       await post(body({ key: 'PAY-3' })).expect(200);
       expect(sent.spawns).toHaveLength(1);
     });
@@ -1781,13 +1876,16 @@ describe('reply', () => {
     });
 
     // A reply never sends `surface: 'desktop'` (R2), so `launchInProject` reads an id-less answer as a dashboard breaking its contract — the 502 every
-    // headless launch gets — and the failure `catch` is what releases. The point is which reservation it releases.
-    it('an id-less answer is a 502 that releases the reply reservation, not a run reservation on the key', async () => {
+    // headless launch gets. That answer says a session may have started (#877), so the reply's own reservation is kept; the run reservation beside it is
+    // another launch's and is not this one's to touch.
+    it('an id-less answer is a 502 that keeps the reply reservation, and leaves a run reservation on the key alone', async () => {
       await build({ mentions: ['PAY-1'] });
       expect(live.reserve('PAY-1', REPO)).toBe(true);
       stubDashboard({ spawn: { body: { surface: 'desktop' } } });
-      expect((await post(REPLY).expect(502)).body).toEqual({ error: 'spawn returned no session id' });
-      expect(live.replySession('PAY-1')).toBeNull();
+      expect((await post(REPLY).expect(502)).body).toEqual({ error: `spawn returned no session id${SPAWN_UNKNOWN_SUFFIX}` });
+      expect(live.replySession('PAY-1')).toMatchObject({ sessionId: null });
+      stubDashboard();
+      await post(REPLY).expect(409);
       expect(live.get('PAY-1')).toMatchObject({ sessionId: null });
     });
   });

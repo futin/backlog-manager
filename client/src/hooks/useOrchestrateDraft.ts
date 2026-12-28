@@ -16,6 +16,11 @@ import {
   orchestrateQueue,
   prOffered as sourceOffersPr,
   resolveSelection,
+  selectionRefusal,
+  selectVisible,
+  splitByPoints,
+  splitHeld,
+  splitInProgress,
   toggleSelected,
   uncommittedFates,
   withoutIds,
@@ -24,7 +29,7 @@ import {
 } from '../lib/orchestrate-draft';
 import { clampMode, modesUpTo } from '../../../shared/agent';
 import { RUN_IN_PROGRESS_CODE } from '../../../shared/types';
-import type { BacklogItem, MergeCheckResult, MergeMode, PermissionMode, ProjectSummary, QuestionMode, ReviewConfig } from '../../../shared/types';
+import type { BacklogItem, MergeCheckResult, MergeMode, PermissionMode, Points, ProjectSummary, QuestionMode, ReviewConfig } from '../../../shared/types';
 
 /**
  * Everything the Orchestrate sheet's three step views and its footer read (#306) — one props currency, so each view renders alone from a hand-built one
@@ -45,14 +50,30 @@ export interface OrchestrateDraft {
   mergeModeLabels: Record<MergeMode, string>;
   questionMode: QuestionMode;
   setQuestionMode: (mode: QuestionMode) => void;
+  /** How many fix loops each item gets, 1 to 6. */
+  fixLoopLimit: number;
+  setFixLoopLimit: (limit: number) => void;
   base: string;
   setBase: (base: string) => void;
   branches: string[];
   mergeCoverage: MergeCheckResult | null;
+  /** The open bugs and tasks a run can take: nobody is working on them and none is on hold (`splitHeld`'s `queue`). What the steps count and order. */
   queue: QueueRow[];
+  /** The ids of ALL open bugs and tasks, the ones in progress included, because `selected` speaks about all of them. */
   queueIds: string[];
+  /** How many open bugs and tasks `queue` leaves out because a session holds them. */
+  inProgress: number;
+  /** The `max points` pick, `null` for "any". */
+  maxPoints: Points | null;
+  setMaxPoints: (max: Points | null) => void;
+  /** The rows the limit leaves on screen — the whole `queue` under "any". Every field below that counts or lists rows speaks about these alone. */
+  visible: QueueRow[];
+  /** What step 1 lists: `visible` and, whatever the limit, the rows on hold, each in its place in the queue. A row on hold is in no other field. */
+  listed: QueueRow[];
   selectedIds: string[];
   narrowed: boolean;
+  /** Why the selection cannot start, or `null`; `emptySelection` is that as the one flag `next` and Start are held back on. */
+  refusal: string | null;
   emptySelection: boolean;
   isSelected: (id: string) => boolean;
   uncommittedIds: string[];
@@ -77,8 +98,8 @@ export interface OrchestrateDraft {
   review: ReviewConfig | null;
   setReview: (config: ReviewConfig) => void;
   /**
-   * #509: whether the Reviewer's limit field holds a draft that does not parse. Step 3's Start waits on it, so the run never gets the last valid pick while
-   * the field on screen is red; the field's unmount (stepping back, `Same for all groups`) reports it clear.
+   * #509: whether either of the Reviewer's number fields holds a draft that does not parse. Step 3's Start waits on it, so the run never gets the last valid
+   * pick while a field on screen is red; a field's unmount (stepping back; for the small-group limit, `Same for all groups` too) reports it clear.
    */
   reviewLimitInvalid: boolean;
   setReviewLimitInvalid: (invalid: boolean) => void;
@@ -89,6 +110,8 @@ export interface OrchestrateDraftInput {
   source: ProjectSummary['source'];
   items: BacklogItem[];
   spawnMaxPermission: PermissionMode | null;
+  /** The board's clock (`BoardView`'s `now`), which ages a tracker claim here exactly as it does on the card behind the sheet. */
+  now: number;
   /** `useOrchestratorRuns()`'s own refresh — see `OrchestrateSheet`'s prop of the same name. */
   refresh: () => void;
   onClose: () => void;
@@ -99,13 +122,12 @@ export interface OrchestrateDraftInput {
  * picker, and `start`. `OrchestrateSheet` keeps only `step`, which is screen state (its own comment says why), and the step views are presentational over
  * the `OrchestrateDraft` this returns. The derivations themselves are `lib/orchestrate-draft.ts`'s, called here every render.
  */
-export function useOrchestrateDraft({ project, source, items, spawnMaxPermission, refresh, onClose }: OrchestrateDraftInput): OrchestrateDraft {
+export function useOrchestrateDraft({ project, source, items, spawnMaxPermission, now, refresh, onClose }: OrchestrateDraftInput): OrchestrateDraft {
   const { settings } = useSettings();
   // Reviewer coverage task 11. Every run reviews each item whatever its merge mode, so the sheet always reads the setting; the start body carries `review`
   // only when the pick differs from it (`buildStartRequest`).
   const { seed: reviewSeed, pick: review, setPick: setReview } = useReviewPick(true);
   const [reviewLimitInvalid, setReviewLimitInvalid] = useState(false);
-  const allowedModes = modesUpTo(spawnMaxPermission);
   // Same rule LaunchSheet's own defaultMode gets from the server
   // (`clampMode('auto', status.spawnMaxPermission)`, agents.service.ts's
   // `plan()`) — restated here as the same client-side call rather than a
@@ -114,10 +136,10 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
   // high" always lands on the same rung this way, whether it runs on the
   // server for a per-item plan or here for a whole project.
   //
-  // The pick is stored and the sent value derived in render, `mergeMode`'s pattern below (#306): seeded once, `mode` would keep a pick above a ceiling that
-  // dropped while the sheet was open — sent with Start and refused by the server — and clamping it into state would lose the pick when the ceiling rose again.
+  // The pick is stored and the sent value derived in render (below `runOn`, whose ceiling clamps it), `mergeMode`'s pattern below (#306): seeded once, `mode`
+  // would keep a pick above a ceiling that dropped while the sheet was open — sent with Start and refused by the server — and clamping it into state would lose
+  // the pick when the ceiling rose again.
   const [pickedMode, setMode] = useState<PermissionMode>(clampMode('auto', spawnMaxPermission));
-  const mode: PermissionMode = clampMode(pickedMode, spawnMaxPermission);
   // Seeded from Settings and nowhere else — same invariant, same fields,
   // same reasoning as LaunchSheet's identical two lines (see that file's own
   // comment): a sticky per-launch pick is exactly the failure mode a stored
@@ -128,7 +150,11 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
   //
   // Both live in `useRunOn` now (multi-dashboard task 9): picking a remote machine narrows them to its lists and writes the narrowed value back, which is
   // state the hook owns. Still seeded from Settings and from nowhere else.
-  const runOn = useRunOn(project);
+  const runOn = useRunOn(project, spawnMaxPermission);
+  // The PICKED machine's ceiling, not Home's (#884): a remote's dashboard is configured apart, so Home's could offer a mode the remote clamps or hide one it
+  // runs. On home `runOn.ceiling` is `spawnMaxPermission` itself, so a home sheet offers and sends what it always did.
+  const allowedModes = modesUpTo(runOn.ceiling);
+  const mode: PermissionMode = clampMode(pickedMode, runOn.ceiling);
   const { model, effort } = runOn;
   /**
    * The merge-mode picker (Task 8; design §2.2) — seeded from Settings and
@@ -163,11 +189,16 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
    */
   const [questionMode, setQuestionMode] = useState<QuestionMode>(settings.orchestrateDefaultQuestionMode);
   /**
+   * The fix-loop stepper, seeded from Settings and overridable for this launch only, as the two modes above are. No range check here: `clampSettings` has
+   * already put a stored figure on the 1 to 6 scale, and the stepper offers no other.
+   */
+  const [fixLoopLimit, setFixLoopLimit] = useState<number>(settings.orchestrateDefaultFixLoops);
+  /**
    * The base picker (task-44) — the branch this run gates at, cuts worktrees
    * from and merges into.
    *
    * **Seeded to the literal `'main'`, NOT from Settings**, and that is a
-   * deliberate departure from both pickers directly above rather than an
+   * deliberate departure from the three pickers directly above rather than an
    * oversight to be tidied up into consistency later. `mergeMode` and
    * `questionMode` each have two permanently sensible values, so a stored
    * preference stays true indefinitely. A base is temporary by construction:
@@ -192,7 +223,7 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
    * A sheet that refused to start because it could not list branches would
    * fail every ordinary `main` run over a feature nobody in that run used.
    */
-  const fetchedBranches = useFetched(() => fetchBranches(project), [project]);
+  const fetchedBranches = useFetched((signal) => fetchBranches(project, signal), [project]);
   const branches: string[] = branchOptions(fetchedBranches);
   /**
    * The setup hint's own data (§6) — whether this project's Claude Code
@@ -228,7 +259,7 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
    * otherwise works.
    */
   // Skipped for a remote pick as well: the hint is about THIS machine's `settings.local.json`, and the run is going somewhere else.
-  const fetchedCoverage = useFetched(mergeMode === 'branch' || runOn.remote ? null : () => fetchMergeCheck(project), [mergeMode, project, runOn.remote]);
+  const fetchedCoverage = useFetched(mergeMode === 'branch' || runOn.remote ? null : (signal) => fetchMergeCheck(project, signal), [mergeMode, project, runOn.remote]);
   const mergeCoverage: MergeCheckResult | null = fetchedCoverage.status === 'ok' ? fetchedCoverage.value : null;
   /**
    * Which of this project's item files differ from the picked `base` (task-32; `main` by default, #254) — the
@@ -270,7 +301,7 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
    * hiccup here must cost nothing more than a warning that never shows up.
    * `error`/`busy` stay `start`'s own state, untouched.
    */
-  const fetchedUncommitted = useFetched(() => fetchUncommitted(project, base), [project, base]);
+  const fetchedUncommitted = useFetched((signal) => fetchUncommitted(project, base, signal), [project, base]);
   const uncommitted = fetchedUncommitted.status === 'ok' ? fetchedUncommitted.value : null;
   const { busy, error, run } = useAction();
   /**
@@ -315,10 +346,29 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
    */
   const [order, setOrder] = useState<string[] | null>(null);
 
-  const queue = orchestrateQueue(items);
-  const queueIds = queue.map(({ item }) => item.id);
-  const { selectedIds, narrowed, emptySelection, isSelected } = resolveSelection(queueIds, selected);
-  const { uncommittedIds, absentCount, staleCount, fateOf } = uncommittedFates(queue, uncommitted);
+  /**
+   * The points limit, `null` for "any". It opens on "any" every time and is stored nowhere, like every other pick this sheet makes about ONE run: a limit
+   * carried over from the last launch would quietly shorten the next one.
+   *
+   * It never writes to `selected`. What it hides leaves the run through the derivations below, which read the visible rows, so lifting it gives every tick
+   * back exactly as the person left it.
+   */
+  const [maxPoints, setMaxPoints] = useState<Points | null>(null);
+
+  const rows = orchestrateQueue(items);
+  const { free, inProgress } = splitInProgress(rows, now);
+  const { queue, held } = splitHeld(free);
+  const queueIds = rows.map(({ item }) => item.id);
+  const { visible } = splitByPoints(queue, maxPoints);
+  const visibleIds = visible.map(({ item }) => item.id);
+  const listed = rows.filter((row) => held.includes(row) || visible.includes(row));
+  // The rows in progress and those on hold keep their ticks: `selected` speaks about every open row, so one that is released or cleared while the sheet is
+  // open comes back as the person left it. Only those the limit would show count here, so a row above it stays out of `select all`, `select none` and
+  // `narrowed` whether a run could take it or not.
+  const leftOutIds = splitByPoints([...inProgress, ...held], maxPoints).visible.map(({ item }) => item.id);
+  const { selectedIds, narrowed, isSelected } = resolveSelection(visibleIds, selected, leftOutIds);
+  const refusal = selectionRefusal(queue.length, visible.length, selectedIds.length, maxPoints, inProgress.length, held.length);
+  const { uncommittedIds, absentCount, staleCount, fateOf } = uncommittedFates(visible, uncommitted);
   /** Only the flagged rows that are still ticked — the control's own count,
    *  so pressing it once disables it rather than leaving a button that claims
    *  there is still something to deselect. */
@@ -369,7 +419,8 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
 
   const start = (): void => {
     // The Start chip is disabled on it too (`OrchestrateSheet`); this is the defence for a path that reaches `start` without the chip.
-    if (reviewLimitInvalid) return;
+    // The same for a refused selection: under a points limit the ids ride along even when there are none, and the queue is polled, so it can empty on step 3.
+    if (reviewLimitInvalid || refusal !== null) return;
     run(
       () =>
         startOrchestrate(
@@ -380,8 +431,10 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
             mergeMode,
             machine: runOn.request,
             questionMode,
+            fixLoopLimit,
             base,
             narrowed,
+            limited: maxPoints !== null,
             order,
             arranged,
             mode,
@@ -459,15 +512,23 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
     mergeModeLabels,
     questionMode,
     setQuestionMode,
+    fixLoopLimit,
+    setFixLoopLimit,
     base,
     setBase,
     branches,
     mergeCoverage,
     queue,
     queueIds,
+    inProgress: inProgress.length,
+    maxPoints,
+    setMaxPoints,
+    visible,
+    listed,
     selectedIds,
     narrowed,
-    emptySelection,
+    refusal,
+    emptySelection: refusal !== null,
     isSelected,
     uncommittedIds,
     absentCount,
@@ -478,8 +539,10 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
     arranged,
     byId,
     toggle,
-    selectAll: () => setSelected(null),
-    selectNone: () => setSelected(new Set()),
+    // Both speak about the left-out rows too. `select all` must, or it could never get back to `null` while there is one. `select none` does because whoever
+    // ticks rows by hand after it chose a list, and an item released or cleared later must not join that list by itself.
+    selectAll: () => setSelected((prev) => selectVisible(prev, queueIds, [...visibleIds, ...leftOutIds])),
+    selectNone: () => setSelected((prev) => (maxPoints === null ? new Set() : withoutIds(prev, queueIds, [...visibleIds, ...leftOutIds]))),
     deselectUncommitted,
     move,
     resetOrder: () => setOrder(null),

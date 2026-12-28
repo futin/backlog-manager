@@ -29,7 +29,7 @@ import { TrackersProvider, useTrackersContext } from './hooks/TrackersContext';
 import { TableColumnsProvider } from './hooks/TableColumnsContext';
 import { TimeZoneProvider } from './hooks/TimeZoneContext';
 import { useNarrow } from './hooks/useNarrow';
-import { setRunsMode } from './hooks/useRunsMode';
+import { setRunsMode, useRunsMode } from './hooks/useRunsMode';
 
 // Lazy: each section's chunk loads only when it is opened.
 const BoardView = lazy(() => import('./components/board/BoardView'));
@@ -170,6 +170,7 @@ function AppShell() {
     (`board`, say) beside the link's key, and the derived rule below would take that pair for a leave and clear the key the link just opened.
   */
   const [jiraPage] = useJiraPage();
+  const [runsMode] = useRunsMode();
   const ticketKey = useJiraTicketKey();
   /*
     `pending` is the provisional landing, or `null` once there is none: the page a legacy `board`/`archive` meant, or `null` inside for a landing that
@@ -235,6 +236,10 @@ function AppShell() {
   // The view on screen — the section, and for a source section its page. GitHub › Board and GitHub › Archive are one section, and a pick in the GitHub
   // tree swaps the view without a section change, so the boundary below keys on this rather than on the section alone.
   const view = section === 'files' ? `files:${filesPage}` : section === 'github' ? `github:${githubPage}` : section;
+  // The page on screen in ANY section: what clears a failure (#883). Runs, Jira and Settings switch pages under one `view`, and must — keying them by page
+  // would remount Jira on every switch and lose its open modal and launch sheet — so their pages reach the boundary as a prop and never as a React key.
+  const pageOf = { files: filesPage, github: githubPage, jira: jiraPage, runs: runsMode, settings: settings.settingsScope } satisfies Record<Section, string>;
+  const resetKey = `${section}:${pageOf[section]}`;
 
   // A section the reader (or a link, or the shell's own fall) moved to is never provisional: clearing `pending` here is what keeps a click made before the
   // first projects answer from being yanked back to wherever the settle below would have put the guess.
@@ -416,8 +421,9 @@ function AppShell() {
               <div className="wrap wide">
                 {/* Keyed by view — section, and a source section's page — so a switch clears one page's failure rather than carrying it onto the next (#270,
                   `SectionBoundary`). By section alone, GitHub › Board's crash would follow the reader to GitHub › Archive, which was a section of its own
-                  before the source rows and so never shared a boundary with it. */}
-                <SectionBoundary key={view}>
+                  before the source rows and so never shared a boundary with it. `resetKey` does the same clearing for the pages of Runs, Jira and Settings,
+                  which share one view and are not remounted between pages (#883). */}
+                <SectionBoundary key={view} resetKey={resetKey}>
                   <Suspense fallback={<SectionLoading />}>
                     {/* A provisional landing paints nothing the projects answer could take back: the section's loading shape until it settles. Gated on
                       `pending` alone, not on `drawn` too: in the render where the first answer lands, `drawn` is set and `pending` still is, and the settle

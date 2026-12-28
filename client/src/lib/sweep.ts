@@ -1,4 +1,4 @@
-import type { SweepRefusal } from '../../../shared/types';
+import type { GithubSweepRequest, SweepRefusal } from '../../../shared/types';
 import { errorOf, postJson } from './http';
 import { formatZonedClock } from './time-zone';
 
@@ -18,7 +18,7 @@ export const SERVICE_NAME: Record<SweepService, string> = { github: 'GitHub', ji
 
 export async function postSweep(service: SweepService, target?: string): Promise<SweepOutcome> {
   try {
-    const answer = await postJson(URLS[service], service === 'github' && target !== undefined ? { repo: target } : undefined);
+    const answer = await postJson(URLS[service], service === 'github' && target !== undefined ? ({ repo: target } satisfies GithubSweepRequest) : undefined);
     if (answer.ok) return { ok: true };
     // Every refusal a sweep route answers is `{ error }` — the 409 and the 429 are `SweepRefusal`s, the 400/404 the routes' own — so `errorOf` reads them all.
     const body = answer.body as Partial<Record<keyof SweepRefusal, unknown>> | null;
@@ -27,6 +27,20 @@ export async function postSweep(service: SweepService, target?: string): Promise
   } catch {
     return { ok: false, status: 0, message: 'API unreachable', retryAt: null };
   }
+}
+
+/**
+ * When a notice made of these refusals stops being true: the LATEST `retryAt`, and only while every one of them is a 429 that names a time. One 502 beside a
+ * 429 makes the line hold a failure no clock ends, so it stays until the next ask; likewise a 429 with no readable time. `null` is "does not expire".
+ */
+export function refusalUntil(refusals: readonly Extract<SweepOutcome, { ok: false }>[]): string | null {
+  let latest: { at: number; iso: string } | null = null;
+  for (const { status, retryAt } of refusals) {
+    const at = status === 429 && retryAt !== null ? Date.parse(retryAt) : NaN;
+    if (retryAt === null || Number.isNaN(at)) return null;
+    if (latest === null || at > latest.at) latest = { at, iso: retryAt };
+  }
+  return latest?.iso ?? null;
 }
 
 /** The sentence a refused sweep prints: a 429 names the clock it may be retried at, in the board's zone; anything else is the server's own words. */

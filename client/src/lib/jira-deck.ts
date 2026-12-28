@@ -1,6 +1,8 @@
 import { needsYou, type JiraSessionState } from '../../../shared/jira-sessions';
 import type { JiraIssue, JiraLiveSession, JiraParentRef, JiraSessionsPayload, JiraSkillGroup } from '../../../shared/types';
-import type { JiraLanes } from './jira-lanes';
+import { matchesDelivery, ticketDelivery, type DeliveryFilter, type DeliveryIndex } from './delivery';
+import { matchesBoardFilters, type JiraBoardFilters } from './jira-filters';
+import { laneViews, type JiraLanes, type JiraLaneView } from './jira-lanes';
 import { projectLabel } from './project-label';
 import { runLabel, surfaceWord, type SessionLink } from './jira-sessions';
 import { pollAge } from './tracker';
@@ -95,6 +97,58 @@ export function boardAgents(
   return liveEntries(on, payload, live);
 }
 
+/** What the Board and List views draw once the page's filters are applied: `filteredBoard`'s answer. */
+export interface FilteredBoard {
+  /** Every live session on the board, filters or not: a card a filter keeps reads its session from here (`sessionCells`). */
+  agents: DeckEntry[];
+  views: JiraLaneView[];
+  deck: DeckEntry[];
+  matching: JiraIssue[];
+  /** The off-board lanes still drawn, by key — an off-board header's read checks it when its answer lands. */
+  drawnOff: ReadonlySet<string>;
+}
+
+/**
+ * The page's filters over the lanes, the deck and the loaded list. ONE predicate answers for every surface (parent-lanes spec §6.2): the panel's filters and
+ * the search AND, while a delivery filter is picked and GitLab's index is loaded, the issue's OWN delivery. Filters match per issue: a lane is drawn when its
+ * subtree holds a match or its own header matches (`laneViews`), and the deck keeps a live session whose own ticket matches.
+ *
+ * An off-board lane's head counts for the deck too (DESIGN.md §8.9.1): Timify names a sub-task's branch after its parent, so that session's key is one the
+ * board draws only as a lane head. Its issue is a stub built from the lane — `offBoard`, the caller's `offBoardLaneIssues`, handed in because `jira-list`
+ * already imports this file — which the predicate cannot judge the way it judges a loaded issue. So the deck keeps such a card exactly while its lane is
+ * drawn, and `drawnOff` is that answer, computed once here so the deck and the header's read can never disagree on which off-board lanes the filter left.
+ */
+export function filteredBoard(input: {
+  issues: readonly JiraIssue[];
+  lanes: JiraLanes;
+  offBoard: readonly JiraIssue[];
+  sessions: JiraSessionsPayload | null;
+  live: Readonly<Record<string, JiraLiveSession>>;
+  /** The EFFECTIVE filters: a stored value the board no longer offers, or a delivery filter with no index, already reads as unset. */
+  filters: JiraBoardFilters & { delivery: DeliveryFilter };
+  me: { accountId: string } | null;
+  deliveryIndex: DeliveryIndex | null;
+  /** The `Review open` filter's clock: a stuck review stops reading `reviewing`. */
+  now: number;
+}): FilteredBoard {
+  const { issues, lanes, offBoard, sessions, live, filters, me, deliveryIndex, now } = input;
+  const byDelivery =
+    filters.delivery === 'all' || deliveryIndex === null ? null : (i: JiraIssue) => matchesDelivery(filters.delivery, ticketDelivery(i, deliveryIndex), now);
+  const matches = (i: JiraIssue): boolean => matchesBoardFilters(i, filters, me) && (byDelivery === null || byDelivery(i));
+  const offKeys = new Set(offBoard.map((i) => i.key));
+  const agents = boardAgents(issues, lanes.parentOf, sessions, live, offBoard);
+  const views = laneViews(lanes, matches);
+  // An off-board lane is always a root (`laneBoard`: nothing on the board says what is above it), so the root views are every one there is.
+  const drawnOff = new Set(views.filter((v) => v.lane.kind === 'off').map((v) => v.lane.key));
+  return {
+    agents,
+    views,
+    drawnOff,
+    deck: agents.filter((e) => (offKeys.has(e.issue.key) ? drawnOff.has(e.issue.key) : matches(e.issue))),
+    matching: issues.filter(matches)
+  };
+}
+
 /**
  * The one reading of "which sessions are live on these tickets", shared by the deck (`boardAgents`, over a board's loaded list) and Detail (`childSessions`,
  * over a ticket's Children tree), so the two can never disagree on what counts as live: a linked session that has not ended, or a `starting` reservation from
@@ -165,7 +219,11 @@ export function deckTally(entries: readonly DeckEntry[]): { needs: number; worki
  * `↳ <parent key>` (parent-lanes spec §5) — the card shows the session's own key, and this is what says which lane of the board it sits in, on the board
  * or off it. A reservation knows only its name and repo, so the surface and the model are absent rather than guessed.
  */
-export function deckCrumb(entry: DeckEntry, skills: readonly { id: string; name: string; group: JiraSkillGroup }[], opts: { lead?: boolean } = {}): string {
+export function deckCrumb(
+  entry: DeckEntry,
+  skills: readonly { id: string; name: string; group: JiraSkillGroup }[] | null,
+  opts: { lead?: boolean } = {}
+): string {
   // `lead: false` leaves the `↳ parent` out: the deck card draws it as a pill beside the key and keeps the crumb to the run's own words.
   const parts: (string | null)[] = [opts.lead === false || entry.parent === null ? null : `↳ ${entry.parent.key}`];
   const { link, starting } = entry;

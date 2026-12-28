@@ -40,7 +40,7 @@ import { fileURLToPath } from 'node:url';
 // skills/backlog/tools/) asserts the two files are identical and runs every case against both.
 // `extractSection` comes from there too (#705): the gate and the plan hash read sections through one function, so a fix to it cannot reach one and miss the
 // other.
-import { extractSection, planSection, planHash, planDrift, parseGroomedAtFooter, driftLine } from './drift-lib.mjs';
+import { SpawnTimeoutError, extractSection, planSection, planHash, planDrift, parseGroomedAtFooter, driftLine } from './drift-lib.mjs';
 // The PR origin stamp: this tools dir's own byte-identical copy of skills/backlog/tools/origin-stamp.mjs (a skill never imports another skill's tools).
 import { originStamp } from './origin-stamp.mjs';
 
@@ -68,6 +68,58 @@ export class OrchestrateError extends Error {
   }
 }
 
+// --- child processes ------------------------------------------------------
+// Every program this file starts goes through `runBounded`, and every one has a limit (#913). Before it, only the network calls and the worktree adds had one:
+// a `git` waiting on a lock, a filter driver or a dead network mount held this synchronous process, and the run's lease with it, forever. The one exception is
+// `runVerifyCommand`, whose command is a shell string with an hour's limit of its own; `test/guards/skill-spawn-bound.test.ts` names it, and fails on the next
+// child started anywhere else.
+//
+// 60 s for a read of git or the process table, which takes milliseconds when it works at all: the limit says "stuck", never "slow". 300 s for a worktree
+// add or remove, which writes or deletes a whole checkout and may run a hook or fetch LFS objects. The env names exist for the suites, as
+// `BM_VERIFY_TIMEOUT_MS` does: no test may wait a real minute.
+const SPAWN_TIMEOUT_MS = 60_000;
+const WORKTREE_TIMEOUT_MS = 300_000;
+
+function limitFrom(name, fallback) {
+  const raw = Number(process.env[name]);
+  return Number.isInteger(raw) && raw > 0 ? raw : fallback;
+}
+
+const spawnTimeoutMs = () => limitFrom('BM_SPAWN_TIMEOUT_MS', SPAWN_TIMEOUT_MS);
+const worktreeTimeoutMs = () => limitFrom('BM_WORKTREE_TIMEOUT_MS', WORKTREE_TIMEOUT_MS);
+
+// `abort` runs one teardown per item inside ONE Bash call, whose ceiling is 600 s, and writes what it found only once the loop is over: cut off by that
+// ceiling it records nothing, releases no claim and leaves the run `running`. So its children share a budget. Each gets its ordinary limit until the budget is
+// spent, and then ten seconds, which is still plenty for a tree that is not stalled. The three minutes left under the ceiling are for the claim releases and
+// `finish`. `BM_ABORT_BUDGET_MS` is for the suites, like the two above.
+const ABORT_BUDGET_MS = 420_000;
+const ABORT_FLOOR_MS = 10_000;
+
+const abortBudgetMs = () => limitFrom('BM_ABORT_BUDGET_MS', ABORT_BUDGET_MS);
+
+/** The limit of `abort`'s next child: `full`, or what is left of the budget, never under the floor and never over `full`. Exported for its unit case. */
+export const abortLimit = (full, remaining) => Math.min(full, Math.max(ABORT_FLOOR_MS, remaining));
+
+// `60 s` for a whole number of seconds, else `300 ms`, so a sentence never rounds the limit it reports.
+const formatLimit = (ms) => (ms % 1000 === 0 ? `${ms / 1000} s` : `${ms} ms`);
+
+/**
+ * `spawnSync` with a limit it cannot be called without. A child that finished, whatever its exit status, comes back as `spawnSync`'s own result with
+ * `timedOut: null`. One that hit the limit THROWS, because its `status` is `null` and every `status !== 0` branch in this file would read that as an answer:
+ * "no such branch", "not in the worktree". A call site that has a real branch for a failure asks for the result with `timeoutAsResult` instead, and gets the
+ * sentence in `timedOut` — so it handles the timeout by name rather than by accident. Exported for its unit case.
+ *
+ * The kill is SIGTERM, on which git removes its lock files; `readPluginInventory` passes SIGKILL.
+ */
+export function runBounded(command, args, { timeout, ...options } = {}, { timeoutAsResult = false } = {}) {
+  if (!Number.isInteger(timeout) || timeout <= 0) throw new TypeError(`${command} was started without a time limit`);
+  const result = spawnSync(command, args, { ...options, timeout });
+  if (result.error?.code !== 'ETIMEDOUT') return { ...result, timedOut: null };
+  const timedOut = `${[command, ...args].join(' ').slice(0, 200)} did not finish within ${formatLimit(timeout)}`;
+  if (!timeoutAsResult) throw new OrchestrateError(timedOut, 1);
+  return { ...result, timedOut };
+}
+
 // --- the API, for a tracker project (task-47) ------------------------------
 //
 // A project whose committed `backlog/source.json` says `github` has NO ITEM
@@ -85,8 +137,9 @@ export class OrchestrateError extends Error {
 //
 // **In files mode nothing below is ever reached.** Not one command in this
 // tool spawns the helper for a project with no marker or a `files` one; test
-// case O-1 pins that by running the whole stage sequence with `BM_API_PORT`
-// pointed at a closed port and expecting exit `0` at every step.
+// case O-1 pins that by running the whole stage sequence twice: against a
+// recording server that must see no request, and with `BM_API_PORT` pointed at
+// a closed port, expecting exit `0` and an empty stderr at every step.
 
 // The stack is not running. A code of its own rather than a `1`, for the
 // reason `backlog.mjs`'s own exit `5` has one: "the store said no" and "there
@@ -137,12 +190,14 @@ const API_CALL_SPAWN_TIMEOUT_MS = API_CALL_TIMEOUT_MS + 5_000;
 // — and argv has a length ceiling (`E2BIG`) that a long item would cross
 // silently at the worst moment.
 function apiCall(method, requestPath, body) {
-  const res = spawnSync(process.execPath, [API_CALL, method, requestPath, body === undefined ? undefined : '-'].filter((a) => a !== undefined), {
+  const argv = [API_CALL, method, requestPath, body === undefined ? undefined : '-'].filter((a) => a !== undefined);
+  const options = {
     encoding: 'utf8',
     input: body === undefined ? undefined : JSON.stringify(body),
     maxBuffer: GIT_BLOB_MAX_BUFFER,
     timeout: API_CALL_SPAWN_TIMEOUT_MS
-  });
+  };
+  const res = runBounded(process.execPath, argv, options, { timeoutAsResult: true });
 
   if (res.status === HELPER_EXIT_NO_API) {
     throw new OrchestrateError((res.stderr || '').trim() || 'the backlog-manager API is not running', EXIT_API_DOWN);
@@ -150,7 +205,7 @@ function apiCall(method, requestPath, body) {
   // An API that did not answer in time is a refusal the command cannot absorb, not the stack being down: something is listening, and a write may have
   // landed, so the reaction is the one `9` already asks for — a park and a re-read — never `8`'s "start the stack". The helper's timeout and this spawn's
   // backstop read the same.
-  if (res.status === HELPER_EXIT_TIMEOUT || res.error?.code === 'ETIMEDOUT') {
+  if (res.status === HELPER_EXIT_TIMEOUT || res.timedOut !== null) {
     const said = (res.stderr || '').trim();
     const stalled = new OrchestrateError(
       said || `the backlog-manager API did not answer ${method} ${requestPath} within ${API_CALL_SPAWN_TIMEOUT_MS / 1000} s — a write may have landed; re-read before retrying`,
@@ -409,10 +464,12 @@ export function pauseRequestEffective(control, run) {
 // ABSENT `kind` can never satisfy, so every control file written before this
 // key existed goes on meaning exactly the pause it has always meant.
 //
-// Byte-equivalent to the server's own `stopRequestEffective`
+// The same rule as the server's own `stopRequestEffective`
 // (`server/src/orchestrator/pause-control.util.ts`), duplicated rather than
 // imported for the boundary reason `pauseRequestEffective` above already
 // gives: a skill's `tools/` may never import from the server.
+// `test/guards/control-request-twin.test.ts` runs both pairs of predicates,
+// each through its own `readPauseRequest`, over one table of control files.
 //
 // Read at three places, and they are three different kinds of reader: the
 // `stage` gate (refuse every transition), `cmdWatch`'s per-tick body (kill
@@ -931,12 +988,16 @@ export function readRun(dir) {
 // read-modify-write, and two processes that each read, mutate and write
 // leave whichever wrote last (#349). The driver protocol sequences almost
 // every writer — one command at a time, from one session — so a plain
-// `readRun` → mutate → `writeRunAtomic` is safe for them. Two pairings run
+// `readRun` → mutate → `writeRunAtomic` is safe for them. Three pairings run
 // CONCURRENTLY by design: `verify` with `watch` heartbeating the same run file
-// beside it (SKILL.md §8), and `abort` beside a live driver's `watch` or a
-// hand-run `verify` (bug-54, and `finish` is the write abort ends with) — and
-// all four go through `mutateRun` below, abort's opening through `withRunLock`
-// (#427). A future writer that can run alongside another must use `mutateRun`
+// beside it (SKILL.md §8), `abort` beside a live driver's `watch` or a
+// hand-run `verify` (bug-54, and `finish` is the write abort ends with), and
+// `keepalive` beside whatever the driver runs during a review — `stage`,
+// `attention`, `assume`, `heartbeat` (#951, SKILL.md §7) — and all of them go
+// through `mutateRun` below, abort's opening through `withRunLock` (#427). The
+// commands left on the plain shape never overlap a beat: `keepalive` writes
+// only while its item reads `reviewing`, and what moves the item on is a
+// `stage`. A future writer that can run alongside another must use `mutateRun`
 // too, never a bare read and write.
 function writeRunAtomic(dir, run) {
   fs.mkdirSync(dir, { recursive: true });
@@ -978,6 +1039,9 @@ function writeRunAtomic(dir, run) {
 // tests that pin it stay fast.
 const RUN_LOCK_RETRY_MS = 20;
 const RUN_LOCK_STALE_MS = 30_000;
+
+// Its own class so `keepalive`, the one caller that has a next tick to retry on, can tell "the lock was busy" from every other exit 1.
+class RunLockTimeout extends OrchestrateError {}
 
 function runLockPath(dir) {
   return path.join(dir, 'run.json.lock');
@@ -1058,7 +1122,7 @@ function withRunLock(dir, fn) {
         continue;
       }
       if (Date.now() >= deadline) {
-        throw new OrchestrateError(`${file}: held by another process past ${runLockTimeoutMs()} ms — run.json was not written`, 1);
+        throw new RunLockTimeout(`${file}: held by another process past ${runLockTimeoutMs()} ms — run.json was not written`, 1);
       }
       sleepSync(RUN_LOCK_RETRY_MS);
     }
@@ -1273,10 +1337,10 @@ const CLAIM_USAGE = 'usage: orchestrate.mjs claim';
 // `force` is passed as `stopRequestEffective(readPauseRequest(run.project), run)`
 // by `cmdAbort` and as a literal `false` by `cmdClaim`, and that split IS the
 // design. What the refusal below actually measures is the freshness of the run
-// FILE, never the liveness of the driver PROCESS — nothing anywhere records a
-// pid for the driver, so no reader can ask whether it still exists — and a
-// session killed one second ago therefore leaves a lease that reads live for
-// fifteen minutes. A recorded control-file request is the evidence this tool
+// FILE, never the liveness of the driver PROCESS — the lease records a session
+// id and no pid, and the one process check there is, `keepalive`'s, answers
+// only for a driver on the machine it runs on — and a session killed one
+// second ago therefore leaves a lease that reads live for fifteen minutes. A recorded control-file request is the evidence this tool
 // has no other way to get: a human act that passed the server's origin guard,
 // naming this run, made after it started. It is deliberately not a flag: a
 // flag is available to every automated caller, including a confused `--resume`
@@ -1361,7 +1425,14 @@ function cmdClaim(argv) {
   const reclaimed = [];
   if (projectSource(run.project) === 'github') {
     for (const item of run.queue) {
-      if (item.claim === undefined || CLAIM_RELEASE_STAGES.has(item.stage)) continue;
+      if (!holdsClaim(item)) continue;
+      if (item.stage === 'needs-answers' && stopHandedOver(run, item)) {
+        // Marked and not deleted: the comment is still this run's, and `trackerFinish` stamps `finished` on it. With the id gone, a run whose only claimed item
+        // this is would never be seen to end on another machine.
+        item.claim = { ...item.claim, handedOver: true };
+        console.error(`${item.id} is not claimed again: its claim was released since this run stopped it, so what holds it now is for the issue to say`);
+        continue;
+      }
       const taken = trackerClaim(run, item);
       if (taken.won) {
         item.claim = { commentId: taken.commentId };
@@ -1374,6 +1445,9 @@ function cmdClaim(argv) {
     }
     run.updatedAt = nowISO();
     writeRunAtomic(dir, run);
+    // The takeover posted a new comment per item, and a new claim carries no stage. A `needs-answers` item may never be touched again by this run, so its stop
+    // would stay on the retired comment and the item would read as free once the run ends: `deriveHold` reads the newest claim's stage and no other.
+    heartbeatHeldClaims(run);
     console.log(JSON.stringify({ runId: run.runId, driver: run.driver, updatedAt: run.updatedAt, reclaimed }));
     return 0;
   }
@@ -1391,7 +1465,8 @@ function cmdClaim(argv) {
 // silently accepted. `branched` sits right after `merged` — same terminal
 // position in the pipeline as the union itself documents: one success exit
 // per MergeMode, and a queue item reaches exactly one of the two, never
-// both.
+// both. Pinned equal to the union, order included, by
+// test/guards/run-vocabulary-twin.test.ts, as the two lists below are.
 const RUN_STAGES = [
   'pending',
   'preflight',
@@ -1427,9 +1502,9 @@ const RUN_STAGES = [
 // `init --merge-mode` and the `merge-mode` command below both validate
 // against this exact list, rather than a hand-written `=== 'merge' || ===
 // 'branch'` chain, for the same "one copy of the vocabulary" reason
-// RUN_STAGES is a list and not a scattered set of string literals — and a
-// node test pins it equal to shared/types.ts's copy by reading both sources,
-// since an import is not available to do it.
+// RUN_STAGES is a list and not a scattered set of string literals — and
+// test/guards/run-vocabulary-twin.test.ts pins it equal to shared/types.ts's
+// copy by reading both sources, since an import is not available to do it.
 const MERGE_MODES = ['merge', 'branch', 'pr'];
 
 // The QuestionMode vocabulary, verbatim from shared/types.ts's own
@@ -1444,8 +1519,24 @@ const MERGE_MODES = ['merge', 'branch', 'pr'];
 // not obligation, which is why `attention --kind needs-answers` stays legal
 // under it. `init --question-mode` validates against this exact list rather
 // than a hand-written `=== 'decide' || === 'park'` chain, for the "one copy
-// of the vocabulary" reason MERGE_MODES' own comment gives.
+// of the vocabulary" reason MERGE_MODES' own comment gives, and the same
+// guard pins it.
 const QUESTION_MODES = ['decide', 'park'];
+
+// The fix-loop limit's range and default, by hand from shared/types.ts like the two lists above and pinned to it by the same suite. The limit is how many fix
+// loops the driver gives one item, review findings and failing checks counted together, before it parks the item. The default is also what a run file with no
+// `fixLoopLimit` means: every run begun before the field existed was promised two.
+const FIX_LOOP_LIMIT_MIN = 1;
+const FIX_LOOP_LIMIT_MAX = 6;
+const FIX_LOOP_LIMIT_DEFAULT = 2;
+
+// `--fix-loops`' text as the limit it names, or null when it names none. Matched as text and never handed to `Number()`, which reads `''` as 0, `' 3 '` and
+// `3.0` as 3 and `0x2` as 2: the flag is one digit by contract, so another spelling is a hand call that did not mean what it typed.
+function parseFixLoopLimit(text) {
+  if (typeof text !== 'string' || !/^\d$/.test(text)) return null;
+  const limit = Number.parseInt(text, 10);
+  return limit >= FIX_LOOP_LIMIT_MIN && limit <= FIX_LOOP_LIMIT_MAX ? limit : null;
+}
 
 // Builds one full RunQueueItem from just an id and a title, with every
 // other field at the shape's own documented default: `pending` is the
@@ -1457,10 +1548,14 @@ const QUESTION_MODES = ['decide', 'park'];
 // a queue item is constructed, so every queue item this tool ever writes
 // has the exact same key set by construction — which is what Test case 1's
 // key-set comparison against the contract fixture is actually checking.
-function makeQueueItem(id, title, stamp) {
+//
+// `points` is the third argument and the one gate reading that IS baked in, where the verdict is deliberately not (see `cmdInit`): it decides nothing in the
+// run, and a retro asking what a 5 cost needs the score the item had when the work was done, not one somebody corrected afterwards.
+function makeQueueItem(id, title, points, stamp) {
   return {
     id,
     title,
+    points,
     stage: 'pending',
     sessionId: null,
     // bug-39. Null until `stage <id> dispatched --pid <p>` records the child
@@ -1472,6 +1567,8 @@ function makeQueueItem(id, title, stamp) {
     pid: null,
     worktree: null,
     branch: null,
+    // Null until `worktree <id>` cuts a new tree for this item, and still null for one whose branch was only checked out again: see `recordCutCommit`.
+    cutCommit: null,
     fixLoops: 0,
     stageAt: { pending: stamp },
     verification: [],
@@ -1512,7 +1609,7 @@ function makeQueueItem(id, title, stamp) {
 // why the two tools stand alone rather than sharing a module. The reader
 // below is intentionally narrower than backlog.mjs's own: it only ever needs
 // an item's `title` and its raw body text (to find `## Plan`/`## Fix`/
-// `## Done when`), never `tags`, `started`, or any of the other keys
+// `## Done when`), plus the few keys the gate itself reads, never `tags` or any other key
 // backlog.mjs's version round-trips for a full read-modify-write — this file
 // never writes an item back, so there is nothing here to round-trip.
 
@@ -1581,6 +1678,15 @@ function readItemForGate(absPath) {
   return parseItemForGate(fs.readFileSync(absPath, 'utf8'));
 }
 
+// Twin: `POINTS` in shared/types.ts, a hand copy for the reason this file's header gives; `test/guards/item-reader-twin.test.ts` runs it.
+const POINTS = [1, 2, 3, 5, 8, 13];
+
+// A score as an item file spells it, or as the API sends it, and `null` for anything off the scale. Compared as text, so `05` and `5.0` are not scores.
+// `null` rather than an absent key, because it goes straight into the run file, where every queue item has the same keys.
+function pointsOrNull(raw) {
+  return POINTS.find((p) => String(p) === String(raw)) ?? null;
+}
+
 // The same narrow read, applied to bytes that never came off the working
 // tree at all: the gate below hands this a blob read out of `<base>` with
 // `git show`, because the content a dispatched session will actually see is
@@ -1616,16 +1722,23 @@ function readItemForGate(absPath) {
 // empty body, so the gate refused a groomed plan. Twins: `readFrontmatter` in skills/backlog-tick/tools/tick-lib.mjs, and `parseFrontmatter` in both
 // skills/backlog/tools/backlog.mjs and server/src/items/parse.util.ts. `test/guards/item-reader-twin.test.ts` runs them, and `itemFrontmatterHasKey` below,
 // over one table — which is what the export is for — so a change to one is a change to all five.
+//
+// `points` rides along for the run file's snapshot and gates nothing. It is assigned on every `points:` line, so the last one wins and an unreadable last one
+// means not scored — the answer the two `parseFrontmatter` readers give, held to them by a second table in that same guard.
 export function parseItemForGate(text) {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
-  if (lines[0] !== '---') return { title: '', body: '', runnerFix: false, planReview: false, frontmatter: {} };
+  if (lines[0] !== '---') return { title: '', body: '', runnerFix: false, planReview: false, points: null, frontmatter: {} };
   let i = 1;
   let title = '';
   let runnerFix = false;
   let planReview = false;
+  let points = null;
   // The two keys `planDrift` anchors on (#322), read by this same narrow
   // splitter rather than a second parser: `groomed-at:` (written by
   // backlog.mjs) and `created:`, its fallback. Only `plan` uses them.
+  // `started:` and `phase:` are here for a second reader, `progressBlock`,
+  // which `buildGatedQueue` hands the WORKING COPY's pair and never
+  // `<base>`'s. Absent when the file has none, like the other two.
   const frontmatter = {};
   for (; i < lines.length; i++) {
     if (lines[i] === '---') break;
@@ -1633,7 +1746,8 @@ export function parseItemForGate(text) {
     if (sep === -1) continue;
     const key = lines[i].slice(0, sep).trim();
     if (key === 'title') title = lines[i].slice(sep + 1).trim();
-    else if (key === 'groomed-at' || key === 'created') frontmatter[key] = lines[i].slice(sep + 1).trim();
+    else if (key === 'groomed-at' || key === 'created' || key === 'started' || key === 'phase') frontmatter[key] = lines[i].slice(sep + 1).trim();
+    else if (key === 'points') points = pointsOrNull(lines[i].slice(sep + 1).trim());
     else if (key === 'runner-fix')
       runnerFix =
         lines[i]
@@ -1647,8 +1761,8 @@ export function parseItemForGate(text) {
           .trim()
           .toLowerCase() !== 'false';
   }
-  if (i === lines.length) return { title, body: '', runnerFix, planReview, frontmatter };
-  return { title, body: lines.slice(i + 1).join('\n'), runnerFix, planReview, frontmatter };
+  if (i === lines.length) return { title, body: '', runnerFix, planReview, points, frontmatter };
+  return { title, body: lines.slice(i + 1).join('\n'), runnerFix, planReview, points, frontmatter };
 }
 
 // The task half of the gate: `## Plan` must exist and hold something beyond
@@ -1685,6 +1799,10 @@ export function gateBug(body) {
   const fix = extractSection(body, 'Fix');
   if (fix === undefined) {
     return { reasons: ['## Fix heading is missing'], questionSection: undefined };
+  }
+  // `UNKNOWN` does not match blank text, so an empty section needs its own refusal, as in `gateTask` above and in both `deriveGroomed` twins.
+  if (fix.trim() === '') {
+    return { reasons: ['## Fix has no content under it — it is still empty'], questionSection: fix };
   }
   if (UNKNOWN.test(fix)) {
     return { reasons: [`## Fix is still a placeholder ("${PLACEHOLDER}", "Not decided", "TBD", …) — nobody has decided it yet`], questionSection: fix };
@@ -1753,7 +1871,8 @@ function findUnresolvedCommands(doneWhenText, projectRoot) {
   return commands.filter((cmd) => {
     if (verifyCommands.includes(cmd)) return false;
     const m = /^(?:pnpm|npm|yarn)\s+(?:run\s+)?([\w:-]+)$/.exec(cmd);
-    return !(m && scripts[m[1]] !== undefined);
+    // Own names only: `scripts` inherits `constructor`, `toString` and the rest from Object.prototype, and a plain lookup would approve a script nobody declared.
+    return !(m && Object.hasOwn(scripts, m[1]));
   });
 }
 
@@ -1820,12 +1939,16 @@ function gateItem(section, body, projectRoot) {
 // them here would make `--ids ''` silently mean "give me everything"
 // instead of "give me nothing," the opposite of what a caller building this
 // flag from a possibly-empty list would expect.
+//
+// A repeated id is dropped, first-seen order kept — what the server's orchestrate-args.service.ts does with its own list. Queued twice, the second row could
+// never leave `pending`, because every later command finds an item by its first match, and it would take a `--max` slot too.
 function parseIdsArg(idsArg) {
   if (idsArg === undefined) return undefined;
-  return idsArg
+  const ids = idsArg
     .split(',')
     .map((s) => s.trim())
     .filter((s) => s !== '');
+  return [...new Set(ids)];
 }
 
 // The ref the gate reads, the item worktree is cut from, and the finished
@@ -1877,7 +2000,7 @@ const GIT_BLOB_MAX_BUFFER = 16 * 1024 * 1024;
 // index or the working tree, which is what keeps `plan`'s "writes nothing"
 // guarantee true now that it covers git state too.
 function blobReaderAt(projectRoot, base) {
-  const top = spawnSync('git', ['-C', projectRoot, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' });
+  const top = runBounded('git', ['-C', projectRoot, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   if (top.status !== 0) return null;
   let toplevel;
   let root;
@@ -1888,10 +2011,10 @@ function blobReaderAt(projectRoot, base) {
     return null;
   }
   if (toplevel !== root) return null;
-  const resolved = spawnSync('git', ['-C', projectRoot, 'rev-parse', '--verify', '--quiet', `${base}^{commit}`], { encoding: 'utf8' });
+  const resolved = runBounded('git', ['-C', projectRoot, 'rev-parse', '--verify', '--quiet', `${base}^{commit}`], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   if (resolved.status !== 0) return null;
   return (relPath) => {
-    const shown = spawnSync('git', ['-C', projectRoot, 'show', `${base}:${relPath}`], { encoding: 'utf8', maxBuffer: GIT_BLOB_MAX_BUFFER });
+    const shown = runBounded('git', ['-C', projectRoot, 'show', `${base}:${relPath}`], { encoding: 'utf8', maxBuffer: GIT_BLOB_MAX_BUFFER, timeout: spawnTimeoutMs() });
     return shown.status === 0 ? shown.stdout : null;
   };
 }
@@ -1977,6 +2100,7 @@ function buildGatedQueue(projectRoot, { ids, maxItems = null, base = BASE_REF_DE
   // that exists; for a present one it comes off the blob, so that everything
   // this function reports about an item describes the same bytes.
   const readBlob = blobReaderAt(projectRoot, base);
+  const now = Date.now();
   // #322: what the gate adds to a verdict it read the content of — the plan's
   // hash, for `applyStaleMarks`, and, only when `plan` asked, its drift. Both
   // off the SAME bytes the verdict came from, so a mark is matched against the
@@ -1990,11 +2114,15 @@ function buildGatedQueue(projectRoot, { ids, maxItems = null, base = BASE_REF_DE
   });
   const gateEntry = (entry) => {
     if (readBlob === null) {
-      const { title, body, runnerFix, planReview, frontmatter } = readItemForGate(entry.path);
+      const { title, body, runnerFix, planReview, points, frontmatter } = readItemForGate(entry.path);
       return {
         title,
+        points,
         hoisted: runnerFix,
-        ...executeHeldGate(executeHeld(projectRoot, entry.id), planReviewGate(planReview, gateItem(entry.section, body, projectRoot))),
+        ...inProgressGate(
+          progressBlock(frontmatter, now),
+          executeHeldGate(executeHeld(projectRoot, entry.id), planReviewGate(planReview, gateItem(entry.section, body, projectRoot)))
+        ),
         ...planFacts(entry, body, frontmatter)
       };
     }
@@ -2003,6 +2131,8 @@ function buildGatedQueue(projectRoot, { ids, maxItems = null, base = BASE_REF_DE
     if (committed === null) {
       return {
         title: readItemForGate(entry.path).title,
+        // Not the working copy's score, for the reason `hoisted` below gives.
+        points: null,
         // Deliberately NOT the working copy's marker, even though the title
         // right above it is: an item the run cannot see the content of is
         // not an item whose frontmatter gets to reorder the queue. The title
@@ -2015,11 +2145,20 @@ function buildGatedQueue(projectRoot, { ids, maxItems = null, base = BASE_REF_DE
         ...(drift ? { drift: { status: 'unknown', anchor: null, anchorSource: null, commits: 0, paths: [], reason: `not committed on ${base}` } } : {})
       };
     }
-    const { title, body, runnerFix, planReview, frontmatter } = parseItemForGate(committed);
+    const { title, body, runnerFix, planReview, points, frontmatter } = parseItemForGate(committed);
+    // The one fact about a committed item that comes off the working copy: a
+    // stamp says what is happening now and is normally never committed, so
+    // `<base>` cannot show it. Only the two keys — the verdict, the score and
+    // the hoist stay `<base>`'s, which is what the run's worktree will hold.
+    const { started, phase } = readItemForGate(entry.path).frontmatter;
     return {
       title,
+      points,
       hoisted: runnerFix,
-      ...executeHeldGate(executeHeld(projectRoot, entry.id), planReviewGate(planReview, gateItem(entry.section, body, projectRoot))),
+      ...inProgressGate(
+        progressBlock({ started, phase }, now),
+        executeHeldGate(executeHeld(projectRoot, entry.id), planReviewGate(planReview, gateItem(entry.section, body, projectRoot)))
+      ),
       ...planFacts(entry, body, frontmatter)
     };
   };
@@ -2089,13 +2228,14 @@ function orderGatedQueue(gated, maxItems) {
   // `readyCount` is read BEFORE it is possibly incremented for the item
   // currently being examined — see the long comment above `gateEntry`.
   let readyCount = 0;
-  return hoistedOrder.map(({ id, title, gate, reasons, questions, hoisted, drift, bodyHash }) => {
+  return hoistedOrder.map(({ id, title, points, gate, reasons, questions, hoisted, drift, bodyHash }) => {
     const beyondMax = maxItems !== null && readyCount >= maxItems;
     if (gate === 'ready') readyCount++;
     // `drift` and a tracker item's `bodyHash` (#887) only when `plan` asked for
     // them (#322), so `init`'s queue — and the run file it seeds — carries
     // exactly the keys it always did.
-    return { id, title, gate, reasons, questions, beyondMax, hoisted, ...(drift === undefined ? {} : { drift }), ...(bodyHash === undefined ? {} : { bodyHash }) };
+    const extras = { ...(drift === undefined ? {} : { drift }), ...(bodyHash === undefined ? {} : { bodyHash }) };
+    return { id, title, points, gate, reasons, questions, beyondMax, hoisted, ...extras };
   });
 }
 
@@ -2205,16 +2345,35 @@ function trackerById(mine) {
 //   * `hoisted` reads `item.runnerFix`, the label, where the files walk reads
 //     a frontmatter key.
 //
-// And two additions the files walk has no counterpart for: `item.inReview`, the
+// And four additions the files walk has no counterpart for: `item.inReview`, the
 // `in-review` label, gates the item through `inReviewGate` (execute `pr` mode),
-// and `item.unvetted`, an outsider-filed issue no trusted groom has pinned,
-// gates it through `unvettedGate` (#341).
+// `item.hold`, a stop a person has not cleared, gates it through `holdGate`,
+// `item.commentsUnread`, claims the server cannot tell yet, through
+// `commentsUnreadGate`, and `item.unvetted`, an outsider-filed issue no trusted groom has pinned, gates it
+// through `unvettedGate` (#341).
 //
 // Ordering is bugs then tasks, oldest ISSUE NUMBER first — the same rule the
 // files walk applies to its own `<prefix>-<n>` numbers, and for the same
 // reason: the oldest open thing has been waiting longest.
 function trackerCandidates(projectRoot, { ids, drift = false, base = BASE_REF_DEFAULT }) {
   let mine = trackerIndexItems(projectRoot);
+  // A server that has not read the repo's comments since it started knows no holds and no claims, so every gate below would pass an item a run stopped for a
+  // person. That is the state for a few seconds after a restart, so it buys one re-read at the next poll, exactly as a missing `--ids` entry does below. When
+  // every item is still unread after that, the queue is refused at once: a list with each item gated would say nothing more. When only some are, the comments
+  // were read and those issues wait for the permission of whoever claimed them; that can last, so they are gated one by one (`commentsUnreadGate`) and the
+  // rest of the queue goes on.
+  if (mine.some((item) => item.commentsUnread === true)) {
+    sleepSync(trackerRetryDelayMs(trackerPolledAt(projectRoot)));
+    mine = trackerIndexItems(projectRoot);
+    if (mine.length > 0 && mine.every((item) => item.commentsUnread === true)) {
+      throw new OrchestrateError(
+        `the tracker cache (${trackerPollAgeText(trackerPolledAt(projectRoot))}) has not read this repo's issue comments since the server started, or not ` +
+          'learned who may write the claims in them, on two reads a poll apart, so items on hold or already claimed cannot be told from free ones. ' +
+          'No queue was built; re-run once the board shows the repo synced.',
+        1
+      );
+    }
+  }
   // The bare issue number is the id INSIDE a run, and `#31` is the id
   // everywhere else. `#` opens a comment in every shell SKILL.md's fenced
   // blocks use, and this id is substituted into dozens of them — so the `#`
@@ -2291,6 +2450,7 @@ function trackerCandidates(projectRoot, { ids, drift = false, base = BASE_REF_DE
     ordered.push(...bugs, ...tasks);
   }
 
+  const now = Date.now();
   return ordered.map((item) => {
     const id = String(item.id).replace(/^#/, '');
     const body = apiCall('GET', `/api/items/body?path=${encodeURIComponent(item.path)}`);
@@ -2307,15 +2467,47 @@ function trackerCandidates(projectRoot, { ids, drift = false, base = BASE_REF_DE
     return {
       id,
       title: item.title,
+      points: pointsOrNull(item.points),
       hoisted: item.runnerFix === true,
-      // Three per-item marks, innermost applied first so each outer one puts its reason in front: plan-review, then unvetted (#341), then in-review.
-      // The reasons therefore read in-review, unvetted, plan-review — the order `shared/agent.ts`'s ladder checks them in.
-      ...inReviewGate(item, unvettedGate(item, planReviewGate(item.planReview === true, gateItem(item.section, text, projectRoot)))),
+      // Six per-item marks, innermost applied first so each outer one puts its reason in front: plan-review, then unvetted (#341), then claims not known, then
+      // the hold, then in-review, then in progress. The reasons therefore read in progress, in-review, hold, comments unread, unvetted, plan-review — the order
+      // the card's Run button checks them in.
+      ...inProgressGate(
+        progressBlock(item, now),
+        inReviewGate(
+          item,
+          holdGate(item, commentsUnreadGate(item, unvettedGate(item, planReviewGate(item.planReview === true, gateItem(item.section, text, projectRoot)))))
+        )
+      ),
       planHash: planHash(planSection(text, item.section) ?? ''),
       // `plan`'s two extras. `bodyHash` (#887) says which body this verdict is about, for `stage <id> preflight --body-hash` (`recordGateDoneWhen`).
       ...(drift ? { bodyHash: bodyHash(text), drift: planDrift({ projectRoot, body: text, frontmatter, section: item.section, base }) } : {})
     };
   });
+}
+
+// Why an OPEN item must not be started now, because a session is already grooming or executing it, or `null` — a HAND-KEPT copy of `progressBlock` in
+// `client/src/lib/item-progress.ts`, sentences included, because this file imports nothing from the board. `test/guards/progress-block-twin.test.ts` runs both
+// over one table, so a change there is a change here. Any field may be missing: a files item's come off its frontmatter, a tracker item's off the API row.
+//
+// A files stamp blocks however old it is, as `backlog.mjs start` refuses it. A tracker claim silent for `RUN_STALE_MS` does not, because any `start` may retire
+// it — unless a run holds it (a crashed run's items are its own `--resume`'s) or the board's own session does, which sends no heartbeat while it waits for an
+// answer. A heartbeat that does not parse is stale. A claimed row with no `holder` cannot be aged, so it blocks.
+export function progressBlock(item, nowMs) {
+  const { started = '', phase = '', holder } = item;
+  if (started === '') return null;
+  if (holder && holder.run === undefined && !isFresh(holder.heartbeat, nowMs)) {
+    return holder.dispatched === true ? `the board's own session ${holder.session} holds this item — Stop & release it first` : null;
+  }
+  const label = phase === 'groom' ? 'grooming' : phase === 'execute' ? 'executing' : 'in progress';
+  return `a session is already working this item (${label} since ${started})`;
+}
+
+// Puts `progressBlock`'s reason on a verdict, in the shape of the gates below: `ungroomed`, the reason first, `questions` emptied, and the item gated rather
+// than dropped, so `--ids` naming one says why. It is the outermost gate in both sources: it is the one that clears by itself.
+function inProgressGate(reason, verdict) {
+  if (reason === null) return verdict;
+  return { ...verdict, gate: 'ungroomed', reasons: [reason, ...verdict.reasons], questions: [] };
 }
 
 // The in-review guard's sentence (execute `pr` mode, spec decision 9) — a HAND-KEPT copy of `IN_REVIEW_REASON` in `shared/agent.ts`, because this file
@@ -2397,19 +2589,49 @@ const UNVETTED_REASON = 'filed from outside the repo — groom it to vet the pla
 // machine's tools — so it reads ready to `gateItem` and must not reach dispatch. Shaped exactly like `planReviewGate` — `ungroomed`, the reason first,
 // `questions` emptied, membership untouched — so no new verdict reaches `RunStage`, and `--ids` naming one says why rather than silently running nothing.
 // It reads the item, not a flag, because only the tracker path can carry it: a files item is written into the repo by somebody with commit access, so the
-// files walk never calls it. The caller applies it OVER `planReviewGate` and UNDER `inReviewGate`, so an item with all three marks reads in-review, then
-// unvetted, then plan-review: an open PR is the strongest fact, and "a stranger wrote this" outranks "a person has not read it yet" because approving a
-// plan-review mark does not vet the body — only a trusted groom's `body` write, which pins it, does.
+// files walk never calls it. The caller applies it OVER `planReviewGate` and UNDER `commentsUnreadGate`, `holdGate` and `inReviewGate`, so an item with those
+// marks reads in-review, then the hold, then comments unread, then unvetted, then plan-review: an open PR is the strongest fact, and "a stranger wrote
+// this" outranks "a person has not read it yet" because approving a plan-review mark does not vet the body — only a trusted groom's `body` write, which pins
+// it, does.
 function unvettedGate(item, verdict) {
   if (item.unvetted !== true) return verdict;
   return { ...verdict, gate: 'ungroomed', reasons: [UNVETTED_REASON, ...verdict.reasons], questions: [] };
 }
 
+// The fifth HAND-KEPT copy, of `COMMENTS_UNREAD_REASON` in `shared/agent.ts`, pinned to it by the same jest twin suite as the others.
+const COMMENTS_UNREAD_REASON = 'the comments on this issue have not been read yet — try again in a moment';
+
+// An item whose claims the server cannot tell yet: it may be on hold or taken, and the row cannot say so. Tracker only, and shaped like `holdGate`, its silence
+// on an ungroomed item included, because it stands in for a hold nobody can see. It is what lets one issue wait for its claimant's permission while the rest
+// of the queue runs; `trackerCandidates` refuses the queue instead when no item could be read. Applied OVER `unvettedGate` and UNDER `holdGate`: a hold that
+// IS known says more.
+function commentsUnreadGate(item, verdict) {
+  if (item.commentsUnread !== true || (item.groomed !== true && verdict.gate === 'ungroomed')) return verdict;
+  return { ...verdict, gate: 'ungroomed', reasons: [COMMENTS_UNREAD_REASON, ...verdict.reasons], questions: [] };
+}
+
+// The hold's sentence — the fourth HAND-KEPT copy, of `HOLD_REASON` in `shared/agent.ts`, for the same reason as the three above: this file cannot import it.
+// The board's Run button, the server's plan/dispatch ladder, this gate and backlog-execute's own refusal all say it.
+const HOLD_REASON = 'a run stopped this item for a person — clear the hold first';
+
+// An item an earlier run stopped for a person (`parked`, `needs-answers`) carries `hold` on the API item until that person clears it. Its plan is still
+// groomed and nobody holds its claim, so it reads ready to `gateItem`, and a second run would spend itself on the decision the first one could not make.
+// Shaped like `unvettedGate` — `ungroomed`, the reason first, `questions` emptied, membership untouched — and, like it, tracker only: the hold is read off
+// the claim comment a files item does not have. It is silent only on an ungroomed item this gate refuses anyway, because grooming that one is a way to answer
+// what it stopped on. `groomed: false` alone is not enough to stay silent: `gateBug` asks a bug for its Fix and the server asks for its Cause too, so a held
+// bug with no Cause reads ready here and only this line keeps it out of the run.
+// The caller applies it OVER `commentsUnreadGate` and UNDER `inReviewGate`: an open
+// PR is what the work became after the stop, so it is the stronger fact, and a mark on the plan matters only once a person has said the item may run at all.
+function holdGate(item, verdict) {
+  if (item.hold === undefined || (item.groomed !== true && verdict.gate === 'ungroomed')) return verdict;
+  return { ...verdict, gate: 'ungroomed', reasons: [HOLD_REASON, ...verdict.reasons], questions: [] };
+}
+
 // --- the claim, as this machine's state on a tracker item (task-47) ------
 //
 // Everything in this section runs in TRACKER MODE ONLY. A files run reaches
-// none of it, and O-1 pins that by driving a whole stage sequence with the API
-// port closed.
+// none of it, and O-1 pins that by driving a whole stage sequence against a
+// server that counts requests, then with the API port closed.
 //
 // ## Who owns the claim
 //
@@ -2430,7 +2652,7 @@ function unvettedGate(item, verdict) {
 //
 // ## What the claim carries
 //
-// `run` — six fields identifying the run, on every claim, redundantly (see
+// `run` — the fields identifying the run, on every claim, redundantly (see
 // `ClaimRun` in shared/types.ts for why redundantly). `state` — the queue
 // item, published so another machine can draw it. Neither is read by anything
 // in this build: `run.runId` is read by the SERVER, to decide a same-run
@@ -2444,7 +2666,9 @@ function unvettedGate(item, verdict) {
 // this machine an item mid-flight, over a write nothing local depends on. The
 // known trade is that a claim can go stale, and be retired by the next
 // contestant, if the API is down for fifteen minutes; that is the protocol
-// working as designed rather than a hole in it.
+// working as designed rather than a hole in it. That contestant is a
+// `backlog.mjs start`, never another run: `progressBlock` gates a run's claim
+// at any age.
 
 // The stages at which the driver has finished with the item and gives the
 // issue back. `needs-answers` is deliberately NOT here: the run is waiting on
@@ -2470,9 +2694,11 @@ function claimItemId(itemId) {
   return `#${itemId}`;
 }
 
-// The six run facts every claim carries. `mergeModeEffective` rather than
+// The run facts every claim carries. `mergeModeEffective` rather than
 // `mergeMode`: a reader on another machine wants to know whether this item
 // will be merged, not what was hoped for before a classifier said no.
+// `queueTotal` is the whole queue, claimed or not: an unclaimed item has no
+// comment, so this count is all another machine can know of it.
 function claimRunOf(run) {
   return {
     runId: run.runId,
@@ -2480,7 +2706,8 @@ function claimRunOf(run) {
     mergeMode: run.mergeModeEffective ?? run.mergeMode ?? 'merge',
     questionMode: run.questionMode ?? 'park',
     maxItems: run.maxItems ?? null,
-    base: run.base ?? BASE_REF_DEFAULT
+    base: run.base ?? BASE_REF_DEFAULT,
+    queueTotal: run.queue.length
   };
 }
 
@@ -2508,9 +2735,10 @@ function claimStateOf(item) {
  * Publish this item's state onto its claim. Best-effort, always.
  *
  * Called by every command that changes an item's fields — `stage`, `usage`,
- * `verify`, `assume`, and `watch`'s tick — AFTER the run file is written, so
- * what it publishes is what this machine actually recorded rather than what it
- * was about to.
+ * `verify`, `assume`, and `watch`'s tick — and, for every held claim at once,
+ * by `heartbeat` and `keepalive` (`heartbeatHeldClaims` below), AFTER the run
+ * file is written, so what it publishes is what this machine actually recorded
+ * rather than what it was about to.
  *
  * A failure is one stderr line and never a failure of the command. See this
  * section's header for why; the short version is that `run.json` is the
@@ -2529,7 +2757,7 @@ function claimStateOf(item) {
  * so another machine's run asserting ours is still a 409.
  */
 function trackerHeartbeat(run, item) {
-  if (item.claim === undefined) return;
+  if (item.claim === undefined || item.claim.handedOver === true) return;
   try {
     const res = apiCall('POST', '/api/items/heartbeat', {
       project: claimProjectOf(run),
@@ -2542,6 +2770,46 @@ function trackerHeartbeat(run, item) {
     if (!res.ok) console.error(`heartbeat for ${item.id} was refused: ${apiErrorText(res, 'the API refused it')}`);
   } catch (e) {
     console.error(`heartbeat for ${item.id} could not be sent: ${e.message}`);
+  }
+}
+
+/**
+ * Whether a `needs-answers` item's claim has been ended by somebody else since this run took it, asked once per such item on a resume.
+ *
+ * A run that is down for a while loses that claim: any `start` retires a stale one, and the person who then groomed the item or cleared its hold has answered
+ * the stop. A re-claim would post a NEWER run claim and publish the old stage on it, which is a stop nobody made, and the item would be on hold again. There
+ * is nothing to win by taking it either way: while nobody decided anything, the released claim still carries the stop and so still holds the item.
+ *
+ * Only an answer that names another claim, or this run's own claim released, says so. A read that failed, or found no claim, is `false`, and the re-claim
+ * goes ahead as it does for every other item.
+ */
+function stopHandedOver(run, item) {
+  const res = apiCall('GET', `/api/items/claim?project=${encodeURIComponent(claimProjectOf(run))}&id=${encodeURIComponent(claimItemId(item.id))}`);
+  const record = res.ok && res.data !== null && typeof res.data === 'object' ? res.data.record : undefined;
+  if (record === undefined || record === null) return false;
+  return record.run?.runId !== run.runId || record.released !== undefined;
+}
+
+/**
+ * Does this run still hold the item's claim? `claim` set, not marked as handed over by a resume, and the stage not one that released it. A `needs-answers` item
+ * is held: the run keeps that claim (see `CLAIM_RELEASE_STAGES`).
+ */
+function holdsClaim(item) {
+  return item.claim !== undefined && item.claim.handedOver !== true && !CLAIM_RELEASE_STAGES.has(item.stage);
+}
+
+/**
+ * Heartbeat every claim the run still HOLDS — `cmdHeartbeat` and `keepalive`'s one loop.
+ *
+ * task-48, tracker only: before it, `heartbeat` stamped only `run.json`, so a review or a merge longer than fifteen minutes let the in-flight item's claim go
+ * stale — and another machine then read the run as crashed, and was entitled to contest and retire the claim.
+ * "Still holds" is `holdsClaim`. Best-effort per item, through
+ * `trackerHeartbeat`; a files run makes no request. Never under the run lock: each beat is a network call.
+ */
+function heartbeatHeldClaims(run) {
+  if (projectSource(run.project) !== 'github') return;
+  for (const item of run.queue) {
+    if (holdsClaim(item)) trackerHeartbeat(run, item);
   }
 }
 
@@ -2629,14 +2897,15 @@ function usageTotals(usage) {
  * on the `merged` path the issue is already closed. Failing the command would
  * report a finished item as unfinished. A dangling live claim goes stale on
  * its own within `CLAIM_STALE_MS`, which is the protocol's own repair — of the
- * PROTOCOL only. Going stale entitles the next contestant to retire the claim;
- * it does not clear what the board reads off it (bug-40), so the repair is
+ * PROTOCOL only. Going stale entitles the next `backlog.mjs start` to retire
+ * the claim; it does not clear what the board reads off it (bug-40), nor what
+ * the next run's gate reads (`progressBlock`), so the repair is
  * worth relying on for a rare failed call and was never worth relying on for a
  * release nobody makes. `cmdFinish` is this function's second caller for that
  * reason — the release of every claim a finished or aborted run still holds.
  */
 function trackerRelease(run, item, reason, counters = undefined) {
-  if (item.claim === undefined) return;
+  if (item.claim === undefined || item.claim.handedOver === true) return;
   try {
     // Read here unless the caller already read them. `stage <n> merged` reads
     // them BEFORE it closes the issue, so the three requests that path makes
@@ -2746,7 +3015,7 @@ function unclaimedQueueItems(run) {
 }
 
 /**
- * Take the issue for this run, at `preflight` or on a resume.
+ * Take the issue for this run: at `preflight`, on a resume, on leaving `parked`, and on a stop for a person when the run holds no claim yet.
  *
  * Three outcomes, and the middle one is the whole point of the phase:
  *
@@ -2757,7 +3026,8 @@ function unclaimedQueueItems(run) {
  *     the right answer is to skip it and move to the next one. Exit `0`.
  *   * **Anything else** — a throw with exit `9`. A 503 with no token, a 502
  *     from GitHub: the run cannot know whether it holds the item, and
- *     proceeding on that would be two sessions on one issue.
+ *     proceeding on that would be two sessions on one issue. `cmdStage` catches
+ *     this one for a stop, which proceeds with nothing and must be written.
  *
  * The 409 is told from the rest by its `holder`, which only the claim route's
  * conflict answer carries — never by parsing the sentence.
@@ -3040,17 +3310,21 @@ function applyQueueItemFields(item, { stage, session, pid, worktree, branch, not
     }
   }
   // `fixLoops` is the ONLY counter in a queue item, and this is the only
-  // place it ever moves. It exists because the skill's own ceiling ("at most
-  // two fix loops per item") has to survive the thing most likely to break
-  // it: a crash and a `--resume`, after which the session enforcing that
-  // ceiling from memory is gone and a brand-new one takes over. Counted in
-  // the run file, the ceiling is still there after the resume; counted in
-  // the orchestrator's head, an item could loop forever, two loops at a
-  // time. Deliberately a separate boolean rather than being inferred from
-  // `stage === 'fixing'`: the run file records first ARRIVAL at a stage
-  // (see stageAt above), so a second visit to `fixing` is indistinguishable
-  // from the first by stage alone, and a caller that re-stages an item for
-  // any other reason must not silently spend one of its two loops.
+  // place it ever moves. It exists because the skill's own ceiling (the run's
+  // recorded `fixLoopLimit`, per item) has to survive the thing most likely
+  // to break it: a crash and a `--resume`, after which the session enforcing
+  // that ceiling from memory is gone and a brand-new one takes over. Counted
+  // in the run file, the ceiling is still there after the resume; counted in
+  // the orchestrator's head, an item could loop forever, one full limit at a
+  // time. Counted, never refused: this tool moves the number past the limit
+  // when asked, because the limit is where the DRIVER stops on its own and a
+  // person reading a parked item may still say "keep fixing" — a refusal here
+  // would leave that loop out of the count, not stop it. Deliberately a
+  // separate boolean rather than being inferred from `stage === 'fixing'`:
+  // the run file records first ARRIVAL at a stage (see stageAt above), so a
+  // second visit to `fixing` is indistinguishable from the first by stage
+  // alone, and a caller that re-stages an item for any other reason must not
+  // silently spend one of its loops.
   if (fixLoop) {
     // Guarded rather than a bare `+ 1` because a non-integer would go
     // through JSON.stringify as `null` (NaN has no JSON form) and silently
@@ -3148,10 +3422,12 @@ function itemHasPhaseMarker(absPath) {
 // MAIN tree, always — see resolveProjectRoot's own comment on why every
 // command in this file runs from there): a linked worktree's branch is a
 // branch in the SAME repository, visible from the main tree regardless of
-// whether the worktree directory itself still exists on disk.
+// whether the worktree directory itself still exists on disk. A read that hit its
+// limit throws (`runBounded`): "not found" is what sends a caller on to create the
+// branch, or to report that there is nothing to merge.
 function branchExists(projectRoot, branch) {
   if (!branch) return false;
-  return spawnSync('git', ['-C', projectRoot, 'show-ref', '--verify', '--quiet', `refs/heads/${branch}`]).status === 0;
+  return runBounded('git', ['-C', projectRoot, 'show-ref', '--verify', '--quiet', `refs/heads/${branch}`], { timeout: spawnTimeoutMs() }).status === 0;
 }
 
 // task-44: the checks a run-scoped base must pass, in this order, before
@@ -3215,7 +3491,7 @@ function assertUsableBase(projectRoot, base) {
       1
     );
   }
-  if (spawnSync('git', ['check-ref-format', '--branch', base]).status !== 0) {
+  if (runBounded('git', ['check-ref-format', '--branch', base], { timeout: spawnTimeoutMs() }).status !== 0) {
     throw new OrchestrateError(`--base must be an existing local branch: ${JSON.stringify(base)} is not a valid branch name`, 1);
   }
   if (!branchExists(projectRoot, base) && !isUnbornHead(projectRoot, base)) {
@@ -3251,7 +3527,7 @@ function assertUsableBase(projectRoot, base) {
 // would trade a clear late failure for a confusing early one in the one case
 // where the base is not the user's choice at all.
 function isUnbornHead(projectRoot, base) {
-  const head = spawnSync('git', ['-C', projectRoot, 'symbolic-ref', '--quiet', 'HEAD'], { encoding: 'utf8' });
+  const head = runBounded('git', ['-C', projectRoot, 'symbolic-ref', '--quiet', 'HEAD'], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   return head.status === 0 && head.stdout.trim() === `refs/heads/${base}`;
 }
 
@@ -3270,9 +3546,10 @@ function isUnbornHead(projectRoot, base) {
 // `null` covers the two states §9 enumerates as outcomes 2 and 3 — no tree
 // holds the base, and a tree holds it but is mid-rebase and reports
 // `detached`. Neither is distinguishable here and neither needs to be: both
-// mean "there is nothing checked out on this branch to fast-forward".
+// mean "there is nothing checked out on this branch to fast-forward". A scan that
+// hit its limit is neither of them, and throws.
 function treeHoldingBranch(projectRoot, branch) {
-  const listed = spawnSync('git', ['-C', projectRoot, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' });
+  const listed = runBounded('git', ['-C', projectRoot, 'worktree', 'list', '--porcelain'], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   if (listed.status !== 0) return null;
   let current = null;
   for (const line of listed.stdout.split('\n')) {
@@ -3318,12 +3595,12 @@ function treeHoldingBranch(projectRoot, branch) {
  * tracking information that has nothing to do with what went wrong.
  */
 function pullBaseAtInit(projectRoot, base) {
-  if (spawnSync('git', ['-C', projectRoot, 'remote', 'get-url', 'origin'], { encoding: 'utf8' }).status !== 0) return;
+  if (runBounded('git', ['-C', projectRoot, 'remote', 'get-url', 'origin'], { encoding: 'utf8', timeout: spawnTimeoutMs() }).status !== 0) return;
   const tree = treeHoldingBranch(projectRoot, base);
   if (tree === null) return;
 
   const { args, options } = pullBaseArgs(tree, base);
-  const failure = pullFailure(tree, base, spawnSync('git', args, options));
+  const failure = pullFailure(tree, base, runBounded('git', args, options, { timeoutAsResult: true }));
   if (failure !== null) throw failure;
 }
 
@@ -3345,8 +3622,7 @@ export function pullBaseArgs(tree, base) {
 
 // The checkout's bound (#760). `git worktree add` runs the repo's `post-checkout` hook and any smudge filter — git-lfs fetching objects over the network — so
 // a hung hook, a dead LFS remote or a credential prompt used to block this synchronous driver forever while it held the run's lease. A checkout can
-// legitimately pull LFS objects for minutes, so the bound is five times the pull's: the goal is "not forever", not "fast".
-const WORKTREE_ADD_TIMEOUT_MS = 300_000;
+// legitimately pull LFS objects for minutes, so the bound is five times the pull's: the goal is "not forever", not "fast". It is `worktreeTimeoutMs()`.
 
 /**
  * A `git worktree add` as `spawnSync` arguments — the same split `pullBaseArgs` makes, so a unit case can pin the bound and the prompt switch without a hook
@@ -3356,7 +3632,7 @@ const WORKTREE_ADD_TIMEOUT_MS = 300_000;
 export function worktreeAddArgs(root, addArgs) {
   return {
     args: ['-C', root, ...addArgs],
-    options: { encoding: 'utf8', timeout: WORKTREE_ADD_TIMEOUT_MS, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }
+    options: { encoding: 'utf8', timeout: worktreeTimeoutMs(), env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }
   };
 }
 
@@ -3468,7 +3744,7 @@ function mintRunBranch(projectRoot, target) {
   const date = localDate();
   const names = [];
 
-  const local = spawnSync('git', ['-C', projectRoot, 'for-each-ref', '--format=%(refname)', 'refs/heads/backlog/'], { encoding: 'utf8' });
+  const local = runBounded('git', ['-C', projectRoot, 'for-each-ref', '--format=%(refname)', 'refs/heads/backlog/'], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   if (local.status !== 0) {
     throw new OrchestrateError(
       `git for-each-ref failed in ${projectRoot} while minting the run branch. Nothing was written. git said: ${(local.stderr || '').trim()}`,
@@ -3480,21 +3756,21 @@ function mintRunBranch(projectRoot, target) {
   }
 
   const { args, options } = runBranchLsRemote(projectRoot, date);
-  const remote = spawnSync('git', args, options);
+  const remote = runBounded('git', args, options, { timeoutAsResult: true });
   if (remote.status === 0) {
     for (const line of remote.stdout.split('\n')) {
       const ref = line.split('\t')[1];
       if (ref !== undefined && ref.startsWith('refs/heads/')) names.push(ref.slice('refs/heads/'.length));
     }
   } else {
-    const why = remote.error?.code === 'ETIMEDOUT' ? `timed out after ${LS_REMOTE_TIMEOUT_MS} ms` : `exit ${remote.status ?? remote.signal}`;
+    const why = remote.timedOut !== null ? `timed out after ${LS_REMOTE_TIMEOUT_MS} ms` : `exit ${remote.status ?? remote.signal}`;
     console.error(
       `warning: git ls-remote origin failed (${why}) — minting the run branch from local refs only, so a run another machine started today may hold the same name`
     );
   }
 
   const name = nextRunBranchName(date, names);
-  const created = spawnSync('git', ['-C', projectRoot, 'branch', '--no-track', name, `refs/heads/${target}`], { encoding: 'utf8' });
+  const created = runBounded('git', ['-C', projectRoot, 'branch', '--no-track', name, `refs/heads/${target}`], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   if (created.status !== 0) {
     throw new OrchestrateError(
       `could not create the run branch ${name} at ${target} in ${projectRoot}. Nothing was written. git said: ${(created.stderr || created.stdout || '').trim()}`,
@@ -3514,7 +3790,7 @@ function mintRunBranch(projectRoot, target) {
 // inside cmdStage and not spread across a bigger switch.
 
 const INIT_USAGE =
-  'usage: orchestrate.mjs init --project <abs path> [--ids a,b,c] [--max N] [--base <ref>] [--merge-mode <merge|branch|pr>] [--question-mode <decide|park>] [--review-config <json>]';
+  'usage: orchestrate.mjs init --project <abs path> [--ids a,b,c] [--max N] [--base <ref>] [--merge-mode <merge|branch|pr>] [--question-mode <decide|park>] [--fix-loops <1-6>] [--review-config <json>]';
 
 function cmdInit(argv) {
   let project;
@@ -3545,7 +3821,10 @@ function cmdInit(argv) {
   // board that has been working for a fortnight to keep behaving the way it
   // always has.
   let questionMode = 'park';
-  // NOT defaulted, unlike the three above: an absent flag leaves `reviewConfig` off the run file altogether, which is how SKILL.md §7 and the board tell a
+  // Held as text until the check below: `undefined` from a flag with no value has to stay distinguishable from a flag that was never given, so the default is
+  // spelled here in the flag's own form instead of being filled in afterwards.
+  let fixLoopsArg = String(FIX_LOOP_LIMIT_DEFAULT);
+  // NOT defaulted, unlike the four above: an absent flag leaves `reviewConfig` off the run file altogether, which is how SKILL.md §7 and the board tell a
   // run begun before the reviewer config existed (review on the defaults, show `Reviewer: default`) from one that recorded its config.
   let reviewConfigArg;
   let reviewConfigGiven = false;
@@ -3556,6 +3835,7 @@ function cmdInit(argv) {
     else if (argv[i] === '--base') base = argv[++i];
     else if (argv[i] === '--merge-mode') mergeMode = argv[++i];
     else if (argv[i] === '--question-mode') questionMode = argv[++i];
+    else if (argv[i] === '--fix-loops') fixLoopsArg = argv[++i];
     else if (argv[i] === '--review-config') {
       reviewConfigGiven = true;
       reviewConfigArg = argv[++i];
@@ -3630,6 +3910,16 @@ function cmdInit(argv) {
     );
   }
 
+  // Here with the other flags for the reason --question-mode's comment gives: `init` archives the old run before it writes the new one. Never clamped: a clamp
+  // would start an unattended run on a limit nobody chose.
+  const fixLoopLimit = parseFixLoopLimit(fixLoopsArg);
+  if (fixLoopLimit === null) {
+    throw new OrchestrateError(
+      `--fix-loops must be a whole number from ${FIX_LOOP_LIMIT_MIN} to ${FIX_LOOP_LIMIT_MAX} (got ${fixLoopsArg === undefined ? 'no value' : fixLoopsArg})`,
+      1
+    );
+  }
+
   // The reviewer config `review.mjs config` printed, recorded so every `scope` of this run — a resumed driver's included — reviews on the models the run
   // began with. Checked here, in the pre-write block, for the reason --question-mode's comment above gives: init archives an existing run before writing.
   // Only "is a JSON object" is checked: `review.mjs scope` validates the members on every use, and this tool imports nothing from another skill's tools,
@@ -3653,9 +3943,9 @@ function cmdInit(argv) {
   // comment directly above gives in full: cmdInit ARCHIVES any existing
   // run.json before it writes the new one, so a base validated after that
   // point would destroy a real run's file on behalf of a call that was never
-  // going to succeed. It goes last of the four because it is the only one that
-  // touches the filesystem — the other three are membership tests against
-  // constants — and there is no reason to shell out to git twice before a
+  // going to succeed. It goes last because it is the only one of them that
+  // runs git — the flag checks above only look at the value they were
+  // given — and there is no reason to shell out to git twice before a
   // misspelled --merge-mode has even been caught.
   //
   // Re-checked here rather than trusted from the caller because this tool is
@@ -3717,7 +4007,7 @@ function cmdInit(argv) {
   // item always has: `pending`, via the same makeQueueItem every other
   // caller already uses.
   const gated = buildGatedQueue(project, { ids: parseIdsArg(idsArg), maxItems, base });
-  const queue = gated.filter((item) => !item.beyondMax).map((item) => makeQueueItem(item.id, item.title, stamp));
+  const queue = gated.filter((item) => !item.beyondMax).map((item) => makeQueueItem(item.id, item.title, item.points, stamp));
 
   const root = orchHome();
   const dir = projectDir(root, project);
@@ -3881,6 +4171,9 @@ function cmdInit(argv) {
     // for the fuller rationale this file may not import but must uphold byte
     // for byte.
     questionMode,
+    // How many fix loops the driver gives each item before it parks it, a number. One field for `questionMode`'s reason: nothing moves it mid-run, and a loop a
+    // person asks for past it moves the item's `fixLoops`, not this.
+    fixLoopLimit,
     // Absent when init was given no --review-config (spread, never `undefined`, so the key is not written at all): see the flag's parse above.
     ...(reviewConfig === undefined ? {} : { reviewConfig }),
     queue,
@@ -4098,8 +4391,8 @@ function cmdStage(argv, out = console.log) {
 
   const root = resolveProjectRoot();
   const dir = projectDir(orchHome(), root);
-  const run = readRun(dir);
-  assertDriver(run);
+  const seen = readRun(dir);
+  assertDriver(seen);
 
   // Design §3: enforcement lives in the TOOL, not in SKILL.md's prose — a
   // prose reminder has to survive several hundred turns of a headless
@@ -4118,14 +4411,14 @@ function cmdStage(argv, out = console.log) {
   // is precisely what a merge denied mid-queue degrades an item to (design
   // §5.2) — see the `merge-mode` command below for the run-level half of
   // that same degrade.
-  if (stage === 'merged' && run.mergeModeEffective === 'branch') {
+  if (stage === 'merged' && seen.mergeModeEffective === 'branch') {
     throw new OrchestrateError(
       `this run's merge mode is 'branch' — an item cannot be staged 'merged' under branch mode. Use \`stage ${itemId} branched\` instead.`,
       1
     );
   }
 
-  const item = findQueueItem(run, itemId);
+  const seenItem = findQueueItem(seen, itemId);
 
   // task-17's dispatch gate, in the tool for the same reason the branch-mode
   // `merged` refusal one screen up is: SKILL.md is re-read on every one of a
@@ -4153,7 +4446,7 @@ function cmdStage(argv, out = console.log) {
   //
   // bug-39 reads the control file ONCE here and asks it two disjoint
   // questions, in the order of how wide each refusal is.
-  const control = readPauseRequest(run.project);
+  const control = readPauseRequest(seen.project);
 
   // The STOP gate, and it is deliberately wider than the pause gate below in
   // both dimensions: every stage, and every call rather than only a
@@ -4177,14 +4470,14 @@ function cmdStage(argv, out = console.log) {
   // declined: it would only help the driver that survives long enough to make
   // the call, which is the less dangerous half, at the cost of a hole in a
   // rule currently stated in one sentence.
-  if (stopRequestEffective(control, run)) {
+  if (stopRequestEffective(control, seen)) {
     throw new OrchestrateError(
       `a stop was requested for this run — ${itemId} is not being staged '${stage}'. Nothing was written. End the run with \`--abort\` (\`references/stopping.md\`, "Stopping").`,
       EXIT_STOP_REQUESTED
     );
   }
 
-  if ((stage === 'preflight' || stage === 'dispatched') && item.stage !== stage && pauseRequestEffective(control, run)) {
+  if ((stage === 'preflight' || stage === 'dispatched') && seenItem.stage !== stage && pauseRequestEffective(control, seen)) {
     throw new OrchestrateError(
       `a pause was requested for this run — ${itemId} is not being staged '${stage}'. Nothing was written. Finish the run with \`finish --status paused\` (\`references/stopping.md\`, "Pausing").`,
       6
@@ -4195,7 +4488,7 @@ function cmdStage(argv, out = console.log) {
      Everything from here to `applyQueueItemFields` is skipped outright for a
      files project — `projectSource` is asked once, off the committed marker,
      and O-1 pins that a files run makes no request on any stage. */
-  const tracker = projectSource(run.project) === 'github';
+  const tracker = projectSource(seen.project) === 'github';
 
   // `--outcome` belongs to exactly one (mode, stage) pair, and both halves of
   // that are refused here — before the queue item is touched, so a refusal
@@ -4209,6 +4502,10 @@ function cmdStage(argv, out = console.log) {
       1
     );
   }
+
+  // What a claim taken here adds to the item, applied with everything else in the one write below.
+  let newClaim;
+  let newClaimBilled;
 
   /* **`preflight` is where a tracker run takes the issue**, before the
      worktree exists and before anything is spent on the item. On a TRANSITION
@@ -4225,34 +4522,61 @@ function cmdStage(argv, out = console.log) {
      refused, and another machine free to take it. Same transition-only rule
      and same won/held/throw handling as `preflight`; a move from `parked` to
      another release stage holds nothing, so claims nothing. */
-  const leavingParked = item.stage === 'parked' && !CLAIM_RELEASE_STAGES.has(stage);
-  if (tracker && ((stage === 'preflight' && item.stage !== stage) || leavingParked)) {
-    const claimed = trackerClaim(run, item);
-    if (!claimed.won) {
+  const leavingParked = seenItem.stage === 'parked' && !CLAIM_RELEASE_STAGES.has(stage);
+  // The same for a `needs-answers` item whose claim a resume did not take back (`stopHandedOver`): work must not go on under no claim. One that still has its
+  // claim holds the issue already.
+  const unclaimed = seenItem.claim === undefined || seenItem.claim.handedOver === true;
+  const leavingUnclaimedStop =
+    seenItem.stage === 'needs-answers' && unclaimed && stage !== 'needs-answers' && !CLAIM_RELEASE_STAGES.has(stage);
+  /* **A stop for a person claims too**, when this run never claimed the item: a parked leftover or an unanswered question is staged straight from
+     `pending`. The hold every later run, tick and execute reads is derived from the claim comment, so a stop that leaves none holds nothing, and the next
+     run stops on the same decision again. Holding no claim is the whole condition — a claimed item's stop is already on its comment, and a handed-over
+     claim can take no more writes — and an item whose claim was refused at `preflight` and is then parked gets its one retry here. */
+  const stopping = stage === 'parked' || stage === 'needs-answers';
+  if (tracker && ((stage === 'preflight' && seenItem.stage !== stage) || leavingParked || leavingUnclaimedStop || (stopping && unclaimed))) {
+    let claimed = null;
+    try {
+      claimed = trackerClaim(seen, seenItem);
+    } catch (e) {
+      /* A stop must never fail because the tracker does: an item left `pending` would be dispatched next, on the very question the driver stopped for. So
+         the stage is written as asked and the line says what is missing. Any other stage lets this through to exit `9`, because it is about to spend work on
+         an item it does not know it holds. */
+      if (!stopping || !(e instanceof OrchestrateError)) throw e;
+      // An item that was parked before has a released claim, and the hold that one left is still there; it only says the older thing.
+      const consequence =
+        unclaimed
+          ? 'without a claim, so this stop puts no hold on the issue for later runs'
+          : 'without a new claim, so the issue still shows the stop before this one';
+      console.error(`${itemId} is staged '${stage}' ${consequence}: ${e.message}`);
+    }
+    if (claimed !== null && !claimed.won) {
       /* Another run holds it. The item is SKIPPED and the loop moves on, exit
          `0` — a refusal here is information about the world, not a failure of
          this call. This is the one place a `stage` command writes a stage
          other than the one it was given, and it says so in the note. An item
-         leaving `parked` already has a worktree and a branch, which this
-         leaves in place and names, so whoever reads the skip knows what is
-         still on disk. */
-      const kept = [item.worktree ?? worktree, item.branch ?? branch].filter((v) => typeof v === 'string' && v !== '');
-      const note = leavingParked && kept.length > 0 ? `${claimed.note}; left in place: ${kept.join(', ')}` : claimed.note;
-      applyQueueItemFields(item, { stage: 'skipped', note });
-      run.updatedAt = nowISO();
-      writeRunAtomic(dir, run);
+         leaving `parked`, or being stopped, can already have a worktree and a
+         branch, which this leaves in place and names, so whoever reads the
+         skip knows what is still on disk. */
+      const kept = [seenItem.worktree ?? worktree, seenItem.branch ?? branch].filter((v) => typeof v === 'string' && v !== '');
+      const note = (leavingParked || leavingUnclaimedStop || stopping) && kept.length > 0 ? `${claimed.note}; left in place: ${kept.join(', ')}` : claimed.note;
+      const skipped = mutateRun(dir, (current) => {
+        applyQueueItemFields(findQueueItem(current, itemId), { stage: 'skipped', note });
+        current.updatedAt = nowISO();
+      });
       // Out of this run's plan, so off the label. Usually a no-op the route
       // answers 200 for: the winner's claim already removed it (§3.3).
-      trackerQueueLabel(run, [item], false);
+      trackerQueueLabel(skipped, [findQueueItem(skipped, itemId)], false);
       out(JSON.stringify({ id: itemId, stage: 'skipped', note }));
       return 0;
     }
-    item.claim = { commentId: claimed.commentId };
+    if (claimed !== null) newClaim = { commentId: claimed.commentId };
     /* #267: what the new claim's seed already carries of this item's spend. The server seeds a claim from the newest claim's counters, which on leaving
        `parked` are the ones the park's release wrote — this item's `usage` as it stood then — so the release that ends this claim must bill only what
        comes after. Recorded on every claim this command takes, so a second park and re-claim moves it forward rather than keeping the first. Only
-       here and never in `cmdClaim`: a resumed driver's re-claim takes over a claim that was never released, whose seed has billed none of it. */
-    if (item.usage !== undefined && item.usage.length > 0) item.claimBilled = usageTotals(item.usage);
+       here and never in `cmdClaim`: a resumed driver's re-claim takes over a claim that was never released, whose seed has billed none of it. Nor for a
+       claim that was not taken, or for one taken by an item with no claim before it, or one that was handed over: that seed is another session's bill, so this
+       item's spend is still unbilled in it. */
+    if (claimed !== null && !unclaimed && seenItem.usage !== undefined && seenItem.usage.length > 0) newClaimBilled = usageTotals(seenItem.usage);
   }
 
   /* **`merged` closes the issue, and it happens BEFORE the stage is written.**
@@ -4271,8 +4595,8 @@ function cmdStage(argv, out = console.log) {
     }
     // Read before the close, so this path's three requests go out as
     // `GET claim`, `state`, `release` — see `trackerRelease` for why.
-    mergedCounters = claimCountersFor(run, item);
-    trackerClose(run, item, outcome);
+    mergedCounters = claimCountersFor(seen, seenItem);
+    trackerClose(seen, seenItem, outcome);
   }
 
   // #322: the marker and the mark's hash are both read BEFORE the run file is
@@ -4282,7 +4606,7 @@ function cmdStage(argv, out = console.log) {
   // behind for a stage that was not recorded.
   let staleMark = null;
   if (planStale) {
-    const marker = planStaleLine(readItemOutcome(dir, root, run, item).text);
+    const marker = planStaleLine(readItemOutcome(dir, root, seen, seenItem).text);
     if (marker === null) {
       throw new OrchestrateError(
         `${itemId}'s Outcome does not open with a \`${PLAN_STALE_PREFIX}\` line — \`inspect ${itemId}\` reports planStale null, ` +
@@ -4291,17 +4615,25 @@ function cmdStage(argv, out = console.log) {
       );
     }
     note = marker;
-    staleMark = { planHash: currentPlanHash(run, itemId), detail: marker.slice(PLAN_STALE_PREFIX.length).trim() || marker, runId: run.runId, at: nowISO() };
+    staleMark = { planHash: currentPlanHash(seen, itemId), detail: marker.slice(PLAN_STALE_PREFIX.length).trim() || marker, runId: seen.runId, at: nowISO() };
   }
 
-  applyQueueItemFields(item, { stage, session, pid, worktree, branch, note, permissionMode, fixLoop });
-  // #628: a new session id is the continuation the usage limit was waiting for (references/usage-limit.md re-stages with `--session` once the
-  // transcript names it), so the item's `limit` stamp ends here. Here and not in applyQueueItemFields: `watch` writes a session id through that
-  // function on every tick that first reads one, and the stamp must survive the watch that RECORDED it.
-  if (session !== undefined) delete item.limit;
-
-  run.updatedAt = nowISO();
-  writeRunAtomic(dir, run);
+  // Everything above decided; the change itself is applied here, to a fresh read under the run lock (#951). A review's `keepalive` writes this same file beside
+  // this command, and between the first read and here lie git reads, an Outcome file and, on a tracker project, a claim or a close — so writing that first read
+  // back would undo whatever landed meanwhile. The lock cannot cover the whole command for the same reason: `mutateRun` allows no request and no subprocess
+  // under it. `fixLoops` is counted inside for the same reason `claim` is applied inside: the count that matters is the one on disk now.
+  let item;
+  const run = mutateRun(dir, (current) => {
+    item = findQueueItem(current, itemId);
+    if (newClaim !== undefined) item.claim = newClaim;
+    if (newClaimBilled !== undefined) item.claimBilled = newClaimBilled;
+    applyQueueItemFields(item, { stage, session, pid, worktree, branch, note, permissionMode, fixLoop });
+    // #628: a new session id is the continuation the usage limit was waiting for (references/usage-limit.md re-stages with `--session` once the
+    // transcript names it), so the item's `limit` stamp ends here. Here and not in applyQueueItemFields: `watch` writes a session id through that
+    // function on every tick that first reads one, and the stamp must survive the watch that RECORDED it.
+    if (session !== undefined) delete item.limit;
+    current.updatedAt = nowISO();
+  });
   if (staleMark !== null) writeStalePlanMark(dir, itemId, staleMark);
 
   /* The claim's two ends, after the run file is written so that what is
@@ -4323,12 +4655,18 @@ function cmdStage(argv, out = console.log) {
     if (CLAIM_RELEASE_STAGES.has(stage) && item.claim === undefined) trackerQueueLabel(run, [item], false);
   }
   // The new count is echoed back only when this call actually incremented it,
-  // so the caller enforcing the two-loop ceiling reads it straight off the
+  // so the caller enforcing the run's fix-loop limit reads it straight off the
   // command that spent the loop rather than making a second `status --json`
   // round trip (and rather than counting in its own head, which a crash and
-  // a `--resume` would reset). Every other stage call keeps the exact
-  // two-key line it has always printed.
-  out(JSON.stringify(fixLoop ? { id: itemId, stage, fixLoops: item.fixLoops } : { id: itemId, stage }));
+  // a `--resume` would reset). The limit goes out beside it, so both halves of
+  // that comparison come off one line. A run file without one, begun before the
+  // field existed, reads as the default and is not repaired here. Every other
+  // stage call keeps the exact two-key line it has always printed.
+  out(
+    JSON.stringify(
+      fixLoop ? { id: itemId, stage, fixLoops: item.fixLoops, fixLoopLimit: run.fixLoopLimit ?? FIX_LOOP_LIMIT_DEFAULT } : { id: itemId, stage }
+    )
+  );
   return 0;
 }
 
@@ -4405,23 +4743,10 @@ function cmdMergeMode(argv) {
 
 function cmdHeartbeat() {
   const dir = projectDir(orchHome(), resolveProjectRoot());
-  const run = readRun(dir);
-  assertDriver(run);
-  run.updatedAt = nowISO();
-  writeRunAtomic(dir, run);
-  // task-48, tracker only: every claim the run still HOLDS is heartbeated too.
-  // Before this, `heartbeat` stamped only `run.json`, so a review or a merge
-  // longer than fifteen minutes let the in-flight item's claim go stale — and
-  // another machine then read the run as crashed, and was entitled to contest
-  // and retire the claim. "Still holds" is `claim` set and the stage not one
-  // that released it, so a `needs-answers` item is included: the run keeps
-  // that claim (see `CLAIM_RELEASE_STAGES`). Best-effort per item, through
-  // `trackerHeartbeat`; a files run makes no request.
-  if (projectSource(run.project) === 'github') {
-    for (const item of run.queue) {
-      if (item.claim !== undefined && !CLAIM_RELEASE_STAGES.has(item.stage)) trackerHeartbeat(run, item);
-    }
-  }
+  const run = mutateRun(dir, (current) => {
+    current.updatedAt = nowISO();
+  });
+  heartbeatHeldClaims(run);
   console.log(run.updatedAt);
   return 0;
 }
@@ -4430,8 +4755,8 @@ const ATTENTION_USAGE = 'usage: orchestrate.mjs attention <itemId> --kind <needs
 const ATTENTION_KINDS = ['needs-answers', 'parked', 'fix-exhausted'];
 
 // Line 1 of an attention COMMENT on a tracker item's issue (task-48). The
-// server parses it with `ATTENTION_LINE` (`server/src/orchestrator/
-// remote-runs.util.ts`) to put the entry on the run another machine sees, and
+// server parses it with `ATTENTION_LINE` (`server/src/tracker/
+// attention.ts`) to put the entry on the run another machine sees, and
 // this file cannot import that — a plugin skill's `tools/` stands alone — so
 // the two agree through a source-reading guard (`test/runs/remote-runs.test.ts`,
 // G-1) that substitutes into THIS declaration. Keep it one arrow function
@@ -4492,13 +4817,9 @@ function cmdAttention(argv, out = console.log) {
   }
 
   const dir = projectDir(orchHome(), resolveProjectRoot());
-  const run = readRun(dir);
-  assertDriver(run);
-
-  const item = run.queue.find((q) => q.id === itemId);
-  if (!item) {
-    throw new OrchestrateError(`unknown item id: ${itemId}`, 1);
-  }
+  const seen = readRun(dir);
+  assertDriver(seen);
+  findQueueItem(seen, itemId);
 
   // --questions-json only ever means something for kind needs-answers — the
   // field it mirrors onto the queue item (RunQueueItem.questions) is
@@ -4520,13 +4841,15 @@ function cmdAttention(argv, out = console.log) {
     questions = parsed;
   }
 
-  run.attention.push({ id: itemId, kind, detail });
-  if (kind === 'needs-answers' && questions !== undefined) {
-    item.questions = questions;
-  }
-
-  run.updatedAt = nowISO();
-  writeRunAtomic(dir, run);
+  // Everything above validated this call; only the change itself runs under the run lock, on a fresh read, because a review's `keepalive` writes this same file
+  // beside it (#951).
+  const run = mutateRun(dir, (current) => {
+    current.attention.push({ id: itemId, kind, detail });
+    if (kind === 'needs-answers' && questions !== undefined) {
+      findQueueItem(current, itemId).questions = questions;
+    }
+    current.updatedAt = nowISO();
+  });
   // AFTER the write, as every tracker publish in this file is: the comment is
   // a copy of an entry this machine has already recorded.
   if (projectSource(run.project) === 'github') trackerAttention(run, itemId, kind, detail);
@@ -4550,6 +4873,7 @@ const MERGE_CHECK_USAGE = 'usage: orchestrate.mjs merge-check <itemId> [--park-o
 // branches. Two failures, one answer: `symbolic-ref` printing another ref, and `symbolic-ref` EXITING NON-ZERO with
 // nothing printed (a detached HEAD — mid-rebase, mid-bisect, a tag). The exit status is read, never just the output: an
 // empty string compared against `refs/heads/<base>` reads as a mismatch you handled rather than a command that failed.
+// A `symbolic-ref` that never answered is a third thing and says so: "a detached HEAD" would send a person to a tree that may be fine.
 //
 // Returns `null` when the tree is on the base, else the park verdict with the §9 template filled. The template has no
 // wording of its own for a detached HEAD; `<ref>` is filled as "a detached HEAD", which is the defined fill.
@@ -4558,7 +4882,8 @@ const MERGE_CHECK_USAGE = 'usage: orchestrate.mjs merge-check <itemId> [--park-o
 // refs/heads/<base>`, so a detached or switched tree is never chosen, and the command creates `_base-<base>` instead.
 // What this guards now is the window inside one process, so it is tested directly on a prepared tree.
 export function baseTreePrecondition(tree, base, itemId) {
-  const head = spawnSync('git', ['-C', tree, 'symbolic-ref', 'HEAD'], { encoding: 'utf8' });
+  const head = runBounded('git', ['-C', tree, 'symbolic-ref', 'HEAD'], { encoding: 'utf8', timeout: spawnTimeoutMs() }, { timeoutAsResult: true });
+  if (head.timedOut !== null) return { verdict: 'park', detail: `${head.timedOut} — branch backlog/${itemId} kept for a manual merge` };
   const printed = head.status === 0 ? head.stdout.trim() : null;
   if (printed === `refs/heads/${base}`) return null;
   const ref = printed === null || printed === '' ? 'a detached HEAD' : printed;
@@ -4569,7 +4894,9 @@ export function baseTreePrecondition(tree, base, itemId) {
 // rename reports BOTH names: the merge touches the old path as well as the new one, and a probe that saw only the new
 // name would read clean over a staged `git mv`.
 function changedPaths(tree, args) {
-  const out = spawnSync('git', ['-C', tree, 'diff', '--name-only', '--no-renames', '-z', ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const options = { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: spawnTimeoutMs() };
+  const out = runBounded('git', ['-C', tree, 'diff', '--name-only', '--no-renames', '-z', ...args], options, { timeoutAsResult: true });
+  if (out.timedOut !== null) return { error: out.timedOut };
   if (out.status !== 0) return { error: (out.stderr || '').trim().split('\n')[0] || `git diff exited ${out.status}` };
   return { paths: out.stdout.split('\0').filter((p) => p !== '') };
 }
@@ -4620,7 +4947,15 @@ function cmdMergeCheck(argv) {
     return 0;
   };
 
-  let tree = treeHoldingBranch(root, base);
+  let tree;
+  try {
+    tree = treeHoldingBranch(root, base);
+  } catch (e) {
+    // The scan hit its limit. Not outcome 2: "no tree holds the base" would go on to create one, over a tree that may well hold it. Parked rather than
+    // thrown, because the item is already staged `merging` and an error here would leave it there.
+    if (!(e instanceof OrchestrateError)) throw e;
+    return park(`${e.message} — branch ${branch} kept for a manual merge`, null, false);
+  }
   let created;
   if (tree !== null) {
     // Outcome 1 — a tree already holds the base. A worktree the person made is theirs, so `created` is only ever
@@ -4641,12 +4976,12 @@ function cmdMergeCheck(argv) {
       );
     }
     const { args: addArgv, options: addOptions } = worktreeAddArgs(root, ['worktree', 'add', target, base]);
-    const added = spawnSync('git', addArgv, addOptions);
+    const added = runBounded('git', addArgv, addOptions, { timeoutAsResult: true });
     if (worktreeAddTimedOut(added)) {
       // Killed by the bound, not refused by git: a hook, a smudge filter or a prompt stalled. Nothing is deleted — a run never removes a tree whose state
       // it cannot prove — so the park names the target for a person to inspect, the same shape as the outcome-2/3 parks around it.
       return park(
-        `git worktree add for ${base} did not finish within ${WORKTREE_ADD_TIMEOUT_MS / 1000} s — a post-checkout hook, a smudge filter (git-lfs) or a ` +
+        `git worktree add for ${base} did not finish within ${formatLimit(worktreeTimeoutMs())} — a post-checkout hook, a smudge filter (git-lfs) or a ` +
           `credential prompt is stalled; ${target} may hold a partial checkout — inspect it and remove it with \`git worktree remove --force\`. ` +
           `Branch ${branch} kept for a manual merge`,
         null,
@@ -4765,7 +5100,7 @@ function probeLeftover(root, itemId, base) {
   } catch {
     // the project root is always resolvable here; the plain spelling stands
   }
-  const listed = spawnSync('git', ['-C', root, 'worktree', 'list', '--porcelain'], { encoding: 'utf8' });
+  const listed = runBounded('git', ['-C', root, 'worktree', 'list', '--porcelain'], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   if (listed.status !== 0) {
     throw new OrchestrateError(`could not list the worktrees of ${root} (git: ${(listed.stderr || '').trim().split('\n')[0] || `exit ${listed.status}`})`, 1);
   }
@@ -4838,6 +5173,23 @@ export function ensureExcludeLines(commonDir, patterns) {
   return missing;
 }
 
+// The commit a freshly cut item branch started at, on its queue item. A session that continues a parked item needs it to tell the item's own change from what
+// the base already held: the run branch may be gone by then, and its name may belong to a later run. Read inside the new tree, before anything is committed
+// there, so it is the base as it was at the add and not as it was at `init`. Only for a NEW branch: a reattached one carries the item's work, and its tip
+// recorded here would hide that work. The field helps a later reader and nothing in this run, so a failure is one stderr line and never fails the item.
+function recordCutCommit(dir, itemId, target) {
+  try {
+    const head = runBounded('git', ['-C', target, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: spawnTimeoutMs() });
+    const sha = (head.stdout || '').trim();
+    if (head.status !== 0 || !/^[0-9a-f]{40,64}$/.test(sha)) throw new Error((head.stderr || '').trim().split('\n')[0] || `git rev-parse exited ${head.status}`);
+    mutateRun(dir, (run) => {
+      findQueueItem(run, itemId).cutCommit = sha;
+    });
+  } catch (e) {
+    console.error(`orchestrate: could not record the commit ${itemId} was cut from (${e.message}) — the worktree stands`);
+  }
+}
+
 function cmdWorktree(argv) {
   const itemId = leftoverItemArg(argv, WORKTREE_USAGE);
   const root = resolveProjectRoot();
@@ -4861,11 +5213,11 @@ function cmdWorktree(argv) {
   const created = probe.verdict === 'none' ? 'new' : 'reattached';
   const addArgs = created === 'new' ? ['worktree', 'add', target, '-b', branch, base] : ['worktree', 'add', target, branch];
   const { args: addArgv, options: addOptions } = worktreeAddArgs(root, addArgs);
-  const added = spawnSync('git', addArgv, addOptions);
+  const added = runBounded('git', addArgv, addOptions, { timeoutAsResult: true });
   if (worktreeAddTimedOut(added)) {
     // Nothing is deleted automatically: the server and the run never remove a tree whose state they cannot prove.
     throw new OrchestrateError(
-      `worktree ${itemId}: git worktree add did not finish within ${WORKTREE_ADD_TIMEOUT_MS / 1000} s — a post-checkout hook, a smudge filter (git-lfs) ` +
+      `worktree ${itemId}: git worktree add did not finish within ${formatLimit(worktreeTimeoutMs())} — a post-checkout hook, a smudge filter (git-lfs) ` +
         `or a credential prompt is stalled. Nothing was recorded; ${target} may hold a partial checkout — inspect it, remove it with ` +
         '`git worktree remove --force`, then re-run.',
       1
@@ -4876,6 +5228,7 @@ function cmdWorktree(argv) {
     const said = lines.find((l) => l.startsWith('fatal:')) ?? lines[lines.length - 1] ?? `exit ${added.status}`;
     throw new OrchestrateError(`worktree ${itemId}: git ${addArgs.join(' ')} failed (git: ${said}). Nothing was recorded.`, 1);
   }
+  if (created === 'new') recordCutCommit(dir, itemId, target);
 
   // Prove the item survived the checkout: the worktree holds `<base>`'s COMMIT, not the working copy, so an item groomed
   // but never committed — the normal state of an item the moment grooming finishes — exists only in the main tree, and a
@@ -4883,10 +5236,14 @@ function cmdWorktree(argv) {
   // no lifecycle move on it. Asked from INSIDE the worktree, so `backlog.mjs`'s own `.git`-ancestor walk resolves to it.
   // A tracker item is an issue, not a file, and no tree holds one for a session to find, so the probe is skipped there.
   if (projectSource(run.project) !== 'github') {
-    const shown = spawnSync('node', [BACKLOG_CLI, 'show', itemId], { cwd: target, encoding: 'utf8' });
+    const shown = runBounded('node', [BACKLOG_CLI, 'show', itemId], { cwd: target, encoding: 'utf8', timeout: spawnTimeoutMs() }, { timeoutAsResult: true });
     if (shown.status !== 0) {
       // Worktree and branch are kept, as every park path keeps them: nothing is deleted, pruned or forced.
-      const detail = `${itemId} is not present in the worktree checked out from ${base} — commit backlog/ on ${base}, then re-run`;
+      // A `show` that never answered said nothing about the item, so its park names the check that stalled and not a commit nobody forgot.
+      const detail =
+        shown.timedOut !== null
+          ? `could not check that ${itemId} is in the worktree ${target}: backlog.mjs show did not finish within ${formatLimit(spawnTimeoutMs())} — find what stalled it, then re-run`
+          : `${itemId} is not present in the worktree checked out from ${base} — commit backlog/ on ${base}, then re-run`;
       cmdAttention([itemId, '--kind', 'parked', '--detail', detail], () => {});
       cmdStage([itemId, 'parked'], () => {});
       console.log(JSON.stringify({ verdict: 'park', worktree: target, branch, created, detail }));
@@ -4896,10 +5253,10 @@ function cmdWorktree(argv) {
 
   // Keep the new directory, and anything the run later puts in a worktree to make verification possible, out of everybody's
   // `git status`. Resolved against the project root: `--git-common-dir` prints a path relative to the cwd.
-  const common = spawnSync('git', ['-C', root, 'rev-parse', '--git-common-dir'], { encoding: 'utf8' });
+  const common = runBounded('git', ['-C', root, 'rev-parse', '--git-common-dir'], { encoding: 'utf8', timeout: spawnTimeoutMs() }, { timeoutAsResult: true });
   if (common.status !== 0) {
     throw new OrchestrateError(
-      `worktree ${itemId}: the worktree exists at ${target}, but git could not name its common directory (${(common.stderr || '').trim()})`,
+      `worktree ${itemId}: the worktree exists at ${target}, but git could not name its common directory (${common.timedOut ?? (common.stderr || '').trim()})`,
       1
     );
   }
@@ -4961,7 +5318,7 @@ export function finishFailedDelete(target) {
 // real evidence of a missing merge, and from anywhere else evidence only of a misaimed command, so the answer is reported and the
 // body's one-line reading decides what it means. `--format` so a `*`/`+` marker never has to be stripped off a line.
 function branchMergedInto(tree, base, branch) {
-  const listed = spawnSync('git', ['-C', tree, 'branch', '--merged', base, '--format=%(refname:short)'], { encoding: 'utf8' });
+  const listed = runBounded('git', ['-C', tree, 'branch', '--merged', base, '--format=%(refname:short)'], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   return listed.status === 0 && listed.stdout.split('\n').some((line) => line.trim() === branch);
 }
 
@@ -5009,8 +5366,9 @@ function cmdCleanup(argv) {
   // Plain `worktree remove`, run from the project root: worktree administration is repo-wide, so the root is correct for it and
   // the only command here that may stay there. NEVER `--force` — the one state it would work in, a tree holding something never
   // committed, is the one state it must never be used in.
-  const removed = spawnSync('git', ['-C', root, 'worktree', 'remove', target], { encoding: 'utf8' });
-  const kind = classifyWorktreeRemove({ status: removed.status, stderr: removed.stderr });
+  const removeOptions = { encoding: 'utf8', timeout: worktreeTimeoutMs() };
+  const removed = runBounded('git', ['-C', root, 'worktree', 'remove', target], removeOptions, { timeoutAsResult: true });
+  const kind = removed.timedOut !== null ? 'timed-out' : classifyWorktreeRemove({ status: removed.status, stderr: removed.stderr });
   const said = (removed.stderr || '').split('\n').find((l) => l.trim() !== '') ?? `git worktree remove exited ${removed.status}`;
   // Asked again, so a second call over a finished cleanup is a no-op rather than a failure.
   const alreadyGone = kind === 'other' && /is not a working tree/.test(removed.stderr || '') && !fs.existsSync(target);
@@ -5037,6 +5395,17 @@ function cmdCleanup(argv) {
       result.removed = 'failed';
       park(`${word}; worktree ${target} would not remove — git could not finish deleting it and neither could rm (${finished.error})`);
     }
+  } else if (kind === 'timed-out') {
+    // git was killed at the limit, somewhere between its clean check and the last file. It printed neither message, so nothing licenses `finishFailedDelete`:
+    // the clean check may never have passed. What is left on disk is the only fact, and it decides who hears about it — a directory that is gone needs nobody.
+    result.gitError = removed.timedOut;
+    if (fs.existsSync(target)) {
+      result.removed = 'failed';
+      removeSettled = false;
+      park(`${word}; worktree ${target} would not remove — ${removed.timedOut}`);
+    } else {
+      result.removed = 'deleted';
+    }
   } else {
     // Not a failure this tool has a response for. Nothing is deleted on a hunch, and the worktree may still be registered, so
     // the branch is left alone too.
@@ -5050,18 +5419,25 @@ function cmdCleanup(argv) {
   // worktree is still registered (leftovers), because git refuses to delete a branch a worktree has checked out.
   result.branchDeleted = false;
   if (merged && removeSettled) {
-    if (!branchExists(root, branch)) {
-      result.branchDeleted = true;
-    } else {
-      const deleted = spawnSync('git', ['-C', baseTree, 'branch', '-d', branch], { encoding: 'utf8' });
-      if (deleted.status === 0) {
+    try {
+      if (!branchExists(root, branch)) {
         result.branchDeleted = true;
       } else {
-        // A refusal carries information only about the tree it ran in, and this one ran in the base tree: `--merged` settles
-        // whether the merge is real. git's own text rides beside it, never in a string the body puts on a command line.
-        result.branchMergedIntoBase = branchMergedInto(baseTree, base, branch);
-        result.branchError = (deleted.stderr || '').split('\n').find((l) => l.trim() !== '') ?? `git branch -d exited ${deleted.status}`;
+        const deleted = runBounded('git', ['-C', baseTree, 'branch', '-d', branch], { encoding: 'utf8', timeout: spawnTimeoutMs() });
+        if (deleted.status === 0) {
+          result.branchDeleted = true;
+        } else {
+          // A refusal carries information only about the tree it ran in, and this one ran in the base tree: `--merged` settles
+          // whether the merge is real. git's own text rides beside it, never in a string the body puts on a command line.
+          result.branchError = (deleted.stderr || '').split('\n').find((l) => l.trim() !== '') ?? `git branch -d exited ${deleted.status}`;
+          result.branchMergedIntoBase = branchMergedInto(baseTree, base, branch);
+        }
       }
+    } catch (e) {
+      // One of the three git calls hit its limit. The merge stands and the worktree is already dealt with, so the command still reports; and with no
+      // refusal to read, `branchMergedIntoBase` stays absent — `false` there means a merge that is not real, and stops the run.
+      if (!(e instanceof OrchestrateError)) throw e;
+      result.branchError = result.branchError === undefined ? e.message : `${result.branchError}; ${e.message}`;
     }
   }
 
@@ -5236,8 +5612,8 @@ function cmdAssume(argv) {
   }
 
   const dir = projectDir(orchHome(), resolveProjectRoot());
-  const run = readRun(dir);
-  assertDriver(run);
+  const seen = readRun(dir);
+  assertDriver(seen);
 
   // Checked BEFORE the file is opened, let alone parsed, so a refused call
   // reports exactly one thing: that this run parks its unanswerable items.
@@ -5255,9 +5631,9 @@ function cmdAssume(argv) {
   //
   // Absent reads as 'park' for the same reason cmdInit defaults it there:
   // a run file written before this field existed had park's behaviour.
-  if ((run.questionMode ?? 'park') !== 'decide') {
+  if ((seen.questionMode ?? 'park') !== 'decide') {
     throw new OrchestrateError(
-      `assume is refused: this run's questionMode is '${run.questionMode ?? 'park'}', so an item whose questions ` +
+      `assume is refused: this run's questionMode is '${seen.questionMode ?? 'park'}', so an item whose questions ` +
         `nobody answered is parked, not decided — record it with ` +
         `\`attention ${itemId} --kind needs-answers --questions-json <file>\` and stage it 'needs-answers' instead`,
       1
@@ -5267,7 +5643,7 @@ function cmdAssume(argv) {
   // Through the shared lookup rather than a second `run.queue.find`, which
   // is what that helper exists for: a new writer must not become a second
   // code path that can drift from the one `stage` and `watch` already use.
-  const item = findQueueItem(run, itemId);
+  findQueueItem(seen, itemId);
 
   let parsed;
   try {
@@ -5301,10 +5677,14 @@ function cmdAssume(argv) {
   //
   // `?? []` covers a queue item written before this field existed, which a
   // `--resume` against an older run file can genuinely produce.
-  item.assumptions = [...(item.assumptions ?? []), ...parsed];
-
-  run.updatedAt = nowISO();
-  writeRunAtomic(dir, run);
+  //
+  // On a fresh read under the run lock, for `attention`'s reason (#951).
+  let item;
+  const run = mutateRun(dir, (current) => {
+    item = findQueueItem(current, itemId);
+    item.assumptions = [...(item.assumptions ?? []), ...parsed];
+    current.updatedAt = nowISO();
+  });
   // task-47, as in `stage` and `usage`: the item's fields changed, so the
   // published copy follows. Best-effort; a files project never reaches it.
   if (projectSource(run.project) === 'github') trackerHeartbeat(run, item);
@@ -5335,15 +5715,25 @@ const FINISH_STATUSES = ['done', 'aborted', 'failed', 'paused'];
  * same posture as the tracker publishes around it: the journal of record is `run.json`, not the branch.
  */
 function removeEmptyRunBranch(projectRoot, run) {
+  try {
+    removeIfEmpty(projectRoot, run);
+  } catch (e) {
+    // A git call that hit its limit. Neither condition is known, so the branch stays, on the same one line every other refusal gets.
+    if (!(e instanceof OrchestrateError)) throw e;
+    console.error(`run branch ${run.base} was kept: ${e.message}`);
+  }
+}
+
+function removeIfEmpty(projectRoot, run) {
   const branch = run.base;
   const ref = `refs/heads/${branch}`;
-  const tip = spawnSync('git', ['-C', projectRoot, 'rev-parse', '--verify', '-q', `${ref}^{commit}`], { encoding: 'utf8' });
+  const tip = runBounded('git', ['-C', projectRoot, 'rev-parse', '--verify', '-q', `${ref}^{commit}`], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   if (tip.status !== 0) {
     console.error(`run branch ${branch} was not removed: it could not be read (${(tip.stderr || 'no such branch').trim()})`);
     return;
   }
   const sha = tip.stdout.trim();
-  const ahead = spawnSync('git', ['-C', projectRoot, 'rev-list', '--count', `refs/heads/${run.prTarget}..${ref}`], { encoding: 'utf8' });
+  const ahead = runBounded('git', ['-C', projectRoot, 'rev-list', '--count', `refs/heads/${run.prTarget}..${ref}`], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   if (ahead.status !== 0) {
     console.error(`run branch ${branch} was kept: its commits beyond ${run.prTarget} could not be counted (${(ahead.stderr || '').trim()})`);
     return;
@@ -5357,7 +5747,7 @@ function removeEmptyRunBranch(projectRoot, run) {
     console.error(`run branch ${branch} was kept: ${tree} has it checked out`);
     return;
   }
-  const del = spawnSync('git', ['-C', projectRoot, 'update-ref', '-d', ref, sha], { encoding: 'utf8' });
+  const del = runBounded('git', ['-C', projectRoot, 'update-ref', '-d', ref, sha], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   if (del.status !== 0) console.error(`run branch ${branch} was kept: git refused to delete it (${(del.stderr || '').trim()})`);
 }
 
@@ -5408,7 +5798,7 @@ function cmdFinish(argv) {
   // lease take, which is what authorises a `runId`-only release (bug-42).
   //
   // The reason is `aborted` for an abort and `finished` otherwise, and both
-  // are deliberately NOT a `RunStage`: `remote-runs.util.ts` reads a release
+  // are deliberately NOT a `RunStage`: `claim-state.ts` reads a release
   // reason as the item's stage when it is one, so either spelling leaves the
   // item's last reported stage — `needs-answers`, say — intact on every other
   // machine's Runs page. The releases land before `trackerFinish`'s stamp,
@@ -5418,7 +5808,10 @@ function cmdFinish(argv) {
     if (status !== 'paused') {
       const reason = status === 'aborted' ? 'aborted' : 'finished';
       for (const item of run.queue) {
-        if (item.claim !== undefined && !CLAIM_RELEASE_STAGES.has(item.stage)) trackerRelease(run, item, reason);
+        if (!holdsClaim(item)) continue;
+        // The last chance to say why the item stopped: the hold is read off this claim's stage, and every heartbeat since the stop may have failed.
+        if (item.stage === 'needs-answers') trackerHeartbeat(run, item);
+        trackerRelease(run, item, reason);
       }
     }
     trackerFinish(run, status);
@@ -5453,8 +5846,11 @@ function lastTouchedClaimedItem(run) {
  * Stamp `finished: { at, status }` on the run's last-touched claim (task-48,
  * spec §7.3) through the heartbeat route, which accepts that one field on a
  * RELEASED claim too — by now that item's terminal stage has normally
- * released it. `at` is the run file's own `updatedAt`, so the stamp and the
- * journal name the same instant.
+ * released it. `at` is read here, AFTER the sweep, and is not the run file's
+ * `updatedAt`: the sweep publishes a `needs-answers` stage first, a heartbeat
+ * on another claim, and `statusOf` (`remote-runs.util.ts`) reads any heartbeat
+ * later than `at` as a run that was resumed. A stamp older than its own
+ * sweep would show every such finished run as running, then as crashed.
  *
  * A run with no claimed item stamps nothing and says nothing: there is no
  * comment another machine could have found it by, which the Runs page states.
@@ -5476,7 +5872,7 @@ function trackerFinish(run, status) {
       commentId: item.claim.commentId,
       session: sessionIdentity() ?? run.runId,
       runId: run.runId,
-      finished: { at: run.updatedAt, status }
+      finished: { at: nowISO(), status }
     });
     if (!res.ok) console.error(`finished stamp on ${item.id} was refused: ${apiErrorText(res, 'the API refused it')}`);
   } catch (e) {
@@ -5678,7 +6074,7 @@ export function isZombieStatState(stat) {
 // The fallback: once `kill(pid, 0)` confirms the pid exists, confirm its
 // process STATE via `ps -o stat= -p <pid>` and treat a leading `Z` (see
 // isZombieStatState above) as actually dead. `ps` itself failing — not
-// installed, the pid raced away between the two checks, unexpected output —
+// installed, still running at its limit, the pid raced away between the two checks, unexpected output —
 // is treated as "still alive," never as "dead": the bias is deliberately
 // one-directional. Worst case on a flaky `ps` probe, a truly-dead zombie
 // gets reported alive for one more `watch` interval (the run just waits a
@@ -5693,13 +6089,13 @@ export function isZombieStatState(stat) {
 // process (state `S`/`D`, not `Z`) is indistinguishable from a live-and-
 // working one — this function answers "does the OS still consider this pid
 // occupied by a real process," not "is the claude session making progress."
-function pidAlive(pid) {
+function pidAlive(pid, timeout = spawnTimeoutMs()) {
   try {
     process.kill(pid, 0);
   } catch (e) {
     return e.code !== 'ESRCH';
   }
-  const probe = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
+  const probe = runBounded('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8', timeout }, { timeoutAsResult: true });
   if (probe.error || probe.status !== 0 || !probe.stdout) return true;
   return !isZombieStatState(probe.stdout);
 }
@@ -5852,8 +6248,11 @@ export function readPermissionDenials(file) {
 // blocks too: a deny rule, a classifier that gave no verdict, and any wording Claude Code changes later.
 //
 // The START of the text only: hook and classifier messages quote commands, so the same phrase further in proves nothing.
+//
+// The permission check words one refusal two ways: "part requires", and "parts require" as soon as two parts of the command need approval (#967).
+const PERMISSION_CHECK_OPENING = /^This Bash command contains multiple operations\. The following (?:part requires|parts require) approval: /;
 const REFUSAL_KINDS = [
-  { kind: 'permission-check', blocking: false, opening: /^This Bash command contains multiple operations\. The following part requires approval: / },
+  { kind: 'permission-check', blocking: false, opening: PERMISSION_CHECK_OPENING },
   { kind: 'hook', blocking: false, opening: /^PreToolUse:\S+ hook error: / },
   { kind: 'classifier', blocking: true, opening: /^Permission for this action was denied by the Claude Code auto mode classifier\./ }
 ];
@@ -6121,6 +6520,7 @@ export function detectUsageLimit(file) {
 // `$CLAUDE_CONFIG_DIR` when that is set, else in the home. A folder that is set and holds no usable file is `null` and never the home's login: that login is
 // another account, and a hold filed under it would stop the wrong work and leave the right work running. The id becomes part of a file name, so it is
 // proved here; the rule is the server's `isAccountId` (server/src/settings/home-account.util.ts), kept by hand because `skills/` imports nothing from it.
+// The tick has a twin of this function (skills/backlog-tick/tools/tick-hold.mjs); `test/guards/usage-hold-twin.test.ts` pins all three.
 const ACCOUNT_ID = /^[A-Za-z0-9-]{1,64}$/;
 export function ownAccountUuid(env = process.env) {
   try {
@@ -6135,7 +6535,8 @@ export function ownAccountUuid(env = process.env) {
 // Beside the project directories, not inside one: the limit is the ACCOUNT's, so a hold one project's run detected holds every project's work on that
 // account. One file per account, because two accounts on one machine have two limits: with one file, the later reset of one stopped the work of the other.
 // `null` is `usage-hold.json`, for a login this process cannot name; readers count it for every account. orchestrate.mjs is the files' one writer
-// (writeUsageHold); the server and tick.mjs read them through twins of readUsageHold.
+// (writeUsageHold); the server and the tick read them through twins of readUsageHold (`readHoldFiles`,
+// usage-hold.util.ts; `readUsageHoldTwin`, tick-hold.mjs), which `test/guards/usage-hold-twin.test.ts` runs beside it and over what the writer writes.
 export function usageHoldPath(accountUuid = null) {
   return path.join(orchHome(), accountUuid === null ? 'usage-hold.json' : `usage-hold-${accountUuid}.json`);
 }
@@ -6566,6 +6967,158 @@ function cmdWatch(argv) {
   }
 }
 
+// --- keepalive (#951) -------------------------------------------------------
+//
+// A driver in a review makes no call to this tool: SKILL.md §7 dispatches its reviewers in the foreground and waits, and a review can take longer than
+// RUN_STALE_MS. Nothing else stamps run.json then — `watch` belongs to a dispatched session and `verify` to its commands — so a healthy run read as crashed,
+// and the board's watchdog resumed it: a second driver, handed a lease `takeOverRun` had every reason to call dead. `keepalive` is the helper the driver
+// starts in the background beside the review, stamping the run on the driver's behalf.
+//
+// It stamps for a driver that is THERE, never instead of one: an unconditional beat would keep a run whose driver died reading as healthy, which is the one
+// thing `updatedAt` exists to rule out. So it finds the driver's own process first, and stops the moment that process is gone.
+
+// The three functions below are TWINS of the ones in `skills/backlog/tools/backlog.mjs` — `claudeConfigDir`, `procStartOf` and
+// `registryEntryRunning` — copied because a skill's tools import nothing from another skill's. That file carries the reasoning (bug-48, bug-49);
+// `test/guards/session-registry-twin.test.ts` runs both over one table, so a change to one copy is a change to both.
+function claudeConfigDir(env) {
+  return env.CLAUDE_CONFIG_DIR || path.join(env.HOME || os.homedir(), '.claude');
+}
+
+// Field 22 of `/proc/<pid>/stat`, the start time Claude Code records as `procStart` on Linux; `null` where there is no `/proc`.
+function procStartOf(pid) {
+  let stat;
+  try {
+    stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+  } catch {
+    return null;
+  }
+  const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+  return fields[19] ?? null;
+}
+
+// `kill(pid, 0)` answers for the pid; where `/proc` can say when it started, the entry's all-digits `procStart` must match, so a reused pid is not the session.
+function registryEntryRunning(entry) {
+  try {
+    process.kill(entry.pid, 0);
+  } catch (e) {
+    if (e.code !== 'EPERM') return false;
+  }
+  const recorded = String(entry.procStart ?? '');
+  if (!/^\d+$/.test(recorded)) return true;
+  const actual = procStartOf(entry.pid);
+  return actual === null || actual === recorded;
+}
+
+// The running process of `session`, out of Claude Code's own registry (`<configDir>/sessions/<pid>.json`). Twin of `holdingSessionEvidence`, less its
+// self-check: that one asks about ANOTHER session and first proves it can find its own, and here the session asked about is this one, so not finding it is
+// already the refusal. The same three answers, `unknown` for anything in the registry this build does not understand; `alive` carries the entry itself, which
+// `keepalive` re-tests on every tick. Exported for the guard alone.
+export function sessionProcessEvidence(session, env = process.env) {
+  const dir = path.join(claudeConfigDir(env), 'sessions');
+  let names;
+  try {
+    names = fs
+      .readdirSync(dir)
+      .filter((n) => n.endsWith('.json'))
+      .sort();
+  } catch {
+    return { state: 'unknown', why: `${dir} could not be read` };
+  }
+  const entries = [];
+  for (const name of names) {
+    const file = path.join(dir, name);
+    let entry;
+    try {
+      entry = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch {
+      return { state: 'unknown', why: `${file} could not be read as JSON` };
+    }
+    if (entry === null || typeof entry !== 'object' || typeof entry.sessionId !== 'string' || !Number.isInteger(entry.pid)) {
+      return { state: 'unknown', why: `${file} carries no sessionId and pid this build understands` };
+    }
+    entries.push({ file, entry });
+  }
+  for (const { file, entry } of entries) {
+    if (entry.sessionId === session && registryEntryRunning(entry)) return { state: 'alive', file, pid: entry.pid, entry };
+  }
+  return { state: 'gone', why: `${dir} holds no running entry for this session (${session})` };
+}
+
+const KEEPALIVE_USAGE = 'usage: orchestrate.mjs keepalive <itemId> [--interval-ms 60000] [--max-ms 3600000]';
+
+// Beats until the review it was started for is over, then prints one line, `{ id, beats, ended }`, and exits 0. Nothing waits for it and nothing stops it: it
+// ends itself, and `ended` says on what —
+//   `driver-gone`  the driver's process is not running any more. Checked first, so a dead driver gets no further beat.
+//   `run`          the run is not `running` (or is not the run this started on): finished, paused or archived.
+//   `stop`         a stop is effective. No stamp, for `watch`'s reason: `takeOverRun` reads that freshness and would refuse the abort.
+//   `stage`        the item is not `reviewing`: the driver moved it on.
+//   `cap`          `--max-ms` has passed since the start. The one bound on a driver that is running and doing nothing, which no process check can see.
+// A PAUSE ends nothing: a paused run still finishes the item it has.
+//
+// The checks and the stamp are one `mutateRun`, so a beat can only land on a run file that says `reviewing` right then, and never puts an older one back. The
+// claims are heartbeated after it, outside the lock. A lock this tick could not get is one stderr line and the next tick's business — ending on it would leave
+// the rest of the review uncovered — while a foreign lease (7) or a run file that is gone (3) ends the helper like any other command.
+function cmdKeepalive(argv) {
+  const itemId = argv[0];
+  let intervalMs = 60_000;
+  let maxMs = 3_600_000;
+  for (let i = 1; i < argv.length; i++) {
+    if (argv[i] === '--interval-ms') intervalMs = Number(argv[++i]);
+    else if (argv[i] === '--max-ms') maxMs = Number(argv[++i]);
+    else throw new OrchestrateError(KEEPALIVE_USAGE, 1);
+  }
+  if (!itemId || itemId.startsWith('--')) throw new OrchestrateError(KEEPALIVE_USAGE, 1);
+  for (const [flag, value] of [
+    ['--interval-ms', intervalMs],
+    ['--max-ms', maxMs]
+  ]) {
+    if (!Number.isInteger(value) || value <= 0) throw new OrchestrateError(`${flag} must be a positive integer: ${value}`, 1);
+  }
+
+  const dir = projectDir(orchHome(), resolveProjectRoot());
+  const started = readRun(dir);
+  findQueueItem(started, itemId);
+
+  const session = sessionIdentity();
+  if (session === null) {
+    throw new OrchestrateError('keepalive needs CLAUDE_CODE_SESSION_ID to find the driver it beats for — nothing was written', 1);
+  }
+  const driver = sessionProcessEvidence(session);
+  if (driver.state !== 'alive') {
+    throw new OrchestrateError(`keepalive cannot find its driver's process: ${driver.why} — nothing was written`, 1);
+  }
+
+  const startedAt = Date.now();
+  let beats = 0;
+  let ended = null;
+  while (ended === null) {
+    if (!registryEntryRunning(driver.entry)) {
+      ended = 'driver-gone';
+      break;
+    }
+    try {
+      const run = mutateRun(dir, (current) => {
+        if (current.status !== 'running' || current.runId !== started.runId) ended = 'run';
+        else if (stopRequestEffective(readPauseRequest(current.project), current)) ended = 'stop';
+        else if (findQueueItem(current, itemId).stage !== 'reviewing') ended = 'stage';
+        if (ended !== null) return false;
+        current.updatedAt = nowISO();
+        return true;
+      });
+      if (ended !== null) break;
+      beats++;
+      heartbeatHeldClaims(run);
+    } catch (e) {
+      if (!(e instanceof RunLockTimeout)) throw e;
+      console.error(e.message);
+    }
+    if (Date.now() - startedAt >= maxMs) ended = 'cap';
+    else sleepSync(intervalMs);
+  }
+  console.log(JSON.stringify({ id: itemId, beats, ended }));
+  return 0;
+}
+
 // --- verify -------------------------------------------------------------
 // Resolves the project's own proof commands (backlog/verify.json, else
 // package.json's test/typecheck/build scripts) plus the item's own fenced
@@ -6755,8 +7308,8 @@ function formatVerifyTimeout(ms) {
 // green suite is recorded red — with a tail of perfectly ordinary passing
 // output. Unattended that is worse than a crash: backlog-orchestrate's §8
 // feeds the "failure" into a fix loop, asks the executor session to fix tests
-// that were never broken, spends the second loop the same way, and parks the
-// item on a healthy tree. And it would do that to EVERY item in the queue,
+// that were never broken, spends every loop the run allows the same way, and
+// parks the item on a healthy tree. And it would do that to EVERY item in the queue,
 // because the cause is the project's output volume, not the item's code.
 //
 // `result.error` is then its own outcome, never folded into "the command
@@ -7193,9 +7746,14 @@ function cmdReconcile(argv) {
     console.log(JSON.stringify(report));
   } else {
     for (const row of report) {
+      // The resume procedure runs this command without `--json`, so the fields its continuation launch needs are printed here too.
+      const limit =
+        row.suggestion === 'resume-after-limit'
+          ? `limitTranscript=${row.limitTranscript}  limitSessionId=${row.limitSessionId}  limitSlot=${row.limitSlot}  `
+          : '';
       console.log(
         `${row.id}  stage=${row.stage}  worktree=${row.worktreeExists}  branch=${row.branchExists}  ` +
-          `marker=${row.marker}  ${row.claim === undefined ? '' : `claim=${row.claim}  `}session=${row.sessionId ?? '(none)'}  -> ${row.suggestion}`
+          `marker=${row.marker}  ${row.claim === undefined ? '' : `claim=${row.claim}  `}session=${row.sessionId ?? '(none)'}  ${limit}-> ${row.suggestion}`
       );
     }
   }
@@ -7362,6 +7920,10 @@ function cmdAbort() {
   const preservedIds = [];
   const keptBranchIds = [];
   const keptItemIds = [];
+  // Items a git call of the teardown hit its limit on, or whose live pid `ps` did not name: neither removed nor kept on purpose, so in neither count.
+  const unfinishedIds = [];
+  const deadline = Date.now() + abortBudgetMs();
+  const within = (full) => abortLimit(full, deadline - Date.now());
   const signalledIds = [];
 
   // #427: what the teardown below decides, collected rather than written. The teardown is all subprocesses, so it runs outside the lock (`mutateRun` forbids
@@ -7409,11 +7971,20 @@ function cmdAbort() {
          killing is a stray process a person can find and the cost of killing
          wrongly is somebody else's work.
 
+     A `ps` that named NOTHING — it hit its limit, could not start, failed or
+     printed an empty line — is neither answer, unless the pid has ended since
+     (the one failure a healthy `ps` has here, so it is asked again): the pid
+     is alive and may well be this item's session. It is not signalled, and
+     its worktree and branch are not torn down either, because a forced remove
+     under a session still writing there is the loss this whole loop exists to
+     prevent. A person gets the pid and the two commands instead (#913).
+
      `SIGTERM` for `watch`'s reason: the child owns a transcript that
      `usage`/`denials` still read. Best-effort per item — a refusal is one
      stderr line and never fails the abort, which is the same posture the
      claim release below takes, and for the same reason: `run.json` is the
      journal of record. */
+  const unidentified = new Set();
   for (const item of run.queue) {
     if (RECONCILE_TERMINAL_STAGES.has(item.stage)) continue;
     // bug-43: two sources, the log file first — see `resolveItemPid` for why
@@ -7422,9 +7993,30 @@ function cmdAbort() {
     // rather than a run with no child.
     const pid = resolveItemPid(dir, item);
     if (pid === null) continue;
-    if (!pidAlive(pid)) continue;
-    const probe = spawnSync('ps', ['-o', 'args=', '-p', String(pid)], { encoding: 'utf8' });
-    if (probe.error || probe.status !== 0 || !/claude/.test(probe.stdout ?? '')) continue;
+    if (!pidAlive(pid, within(spawnTimeoutMs()))) continue;
+    const probeOptions = { encoding: 'utf8', timeout: within(spawnTimeoutMs()) };
+    const probe = runBounded('ps', ['-o', 'args=', '-p', String(pid)], probeOptions, { timeoutAsResult: true });
+    let unnamed = probe.timedOut;
+    if (unnamed === null && (probe.error || probe.status !== 0 || probe.stdout.trim() === '')) {
+      if (!pidAlive(pid, within(spawnTimeoutMs()))) continue;
+      const ended = probe.status === 0 ? 'it printed nothing' : `it ended with ${probe.status ?? probe.signal}`;
+      const said = probe.error?.message ?? (probe.stderr.trim() || ended);
+      unnamed = `\`ps -o args= -p ${pid}\` gave no name (${said})`;
+    }
+    if (unnamed !== null) {
+      unidentified.add(item.id);
+      attention.push({
+        id: item.id,
+        kind: 'parked',
+        detail:
+          `abort could not tell whether pid ${pid} is this item's session: ${unnamed}. It was NOT signalled and may still be running, so worktree ` +
+          `${item.worktree ?? '(none recorded)'} and branch ${item.branch ?? '(none recorded)'} were left in place. Run \`ps -o args= -p ${pid}\`; if it names ` +
+          `claude, end it with \`kill ${pid}\`. Then keep what you want from the worktree and remove it ` +
+          `(\`git -C ${projectRoot} worktree remove ${item.worktree}\`) and the branch (\`git -C ${projectRoot} branch -D ${item.branch}\`) by hand.`
+      });
+      continue;
+    }
+    if (!/claude/.test(probe.stdout)) continue;
     try {
       process.kill(pid, 'SIGTERM');
       signalledIds.push(`${item.id} (pid ${pid})`);
@@ -7495,6 +8087,12 @@ function cmdAbort() {
       continue;
     }
 
+    // After the marker cases, whose entries say what else a person has to do there. This item's own entry was written by the signal loop above.
+    if (unidentified.has(item.id)) {
+      unfinishedIds.push(item.id);
+      continue;
+    }
+
     if (KEPT_BY_ABORT_STAGES.has(item.stage)) {
       // #264 — the THIRD exemption in this function's header comment. A parked or failed item already ran `stop --keep-started`, so it has no marker
       // and would otherwise fall through to the forced teardown below, deleting the only copy of committed work that never reached the base.
@@ -7520,7 +8118,27 @@ function cmdAbort() {
       // uncommitted modifications, a risk `worktree remove`/`branch -D`
       // (which only ever touch THIS item's own worktree/branch, never the
       // main tree's own working copy) simply do not carry.
-      spawnSync('git', ['-C', projectRoot, 'worktree', 'remove', '--force', item.worktree]);
+      const removeArgs = ['-C', projectRoot, 'worktree', 'remove', '--force', item.worktree];
+      const removed = runBounded('git', removeArgs, { timeout: within(worktreeTimeoutMs()) }, { timeoutAsResult: true });
+      if (removed.timedOut !== null) {
+        // Killed at its limit, so the tree may be whole, half deleted or gone, and may still hold the branch. The item is not reported as removed, its branch
+        // is left alone, and the loop goes on: one stalled filesystem must not leave the other items' trees behind and the run unended.
+        const branchLine =
+          item.stage === 'branched'
+            ? `Branch ${item.branch} was KEPT: the item finished as 'branched', so that branch is the deliverable and was never merged into main.`
+            : item.branch
+              ? `Branch ${item.branch} was left alone; once the worktree is gone, delete it with \`git -C ${projectRoot} branch -D ${item.branch}\`.`
+              : 'No branch is recorded for it.';
+        attention.push({
+          id: item.id,
+          kind: 'parked',
+          detail:
+            `abort could not finish removing worktree ${item.worktree}: ${removed.timedOut}. It may be partly deleted. Find what stalled it, then run ` +
+            `\`git -C ${projectRoot} worktree remove --force ${item.worktree}\` by hand. ${branchLine}`
+        });
+        unfinishedIds.push(item.id);
+        continue;
+      }
     }
     if (item.branch) {
       if (item.stage === 'branched') {
@@ -7551,7 +8169,16 @@ function cmdAbort() {
         // was already deleted by the run itself at merge time (§9), which
         // makes this call a harmless no-op for that stage rather than a
         // second case needing its own guard.
-        spawnSync('git', ['-C', projectRoot, 'branch', '-D', item.branch]);
+        const deleted = runBounded('git', ['-C', projectRoot, 'branch', '-D', item.branch], { timeout: within(spawnTimeoutMs()) }, { timeoutAsResult: true });
+        if (deleted.timedOut !== null) {
+          attention.push({
+            id: item.id,
+            kind: 'parked',
+            detail: `abort removed this item's worktree but could not finish deleting branch ${item.branch}: ${deleted.timedOut}. Run it again by hand.`
+          });
+          unfinishedIds.push(item.id);
+          continue;
+        }
       }
     }
     if (item.worktree || (item.branch && item.stage !== 'branched')) removedIds.push(item.id);
@@ -7574,7 +8201,7 @@ function cmdAbort() {
   // "Still holds" is the same predicate `cmdHeartbeat` uses, including the
   // marker-preserved items above: their worktree was left in place, but the
   // run that claimed the issue is over either way. The reason is `'aborted'`
-  // and deliberately NOT a `RunStage` — `remote-runs.util.ts` reads a release
+  // and deliberately NOT a `RunStage` — `claim-state.ts` reads a release
   // reason as the item's stage when it happens to be one, so this spelling
   // leaves the item's last reported stage intact on every other machine's
   // Runs page. Counters are billed the ordinary way (no `counters` argument,
@@ -7630,7 +8257,9 @@ function cmdAbort() {
       `removed ${removedIds.length} item(s)${removedIds.length ? ` (${removedIds.join(', ')})` : ''}; ` +
       `kept ${keptBranchIds.length} branch(es) already staged 'branched'${keptBranchIds.length ? ` (${keptBranchIds.join(', ')} — see attention)` : ''}; ` +
       `kept ${keptItemIds.length} parked/failed item(s)${keptItemIds.length ? ` (${keptItemIds.join(', ')} — see attention)` : ''}; ` +
-      `left ${preservedIds.length} in place with an in-progress marker${preservedIds.length ? ` (${preservedIds.join(', ')} — see attention)` : ''}`
+      `left ${preservedIds.length} in place with an in-progress marker${preservedIds.length ? ` (${preservedIds.join(', ')} — see attention)` : ''}` +
+      // Only when there is one: a git that hung or a session `ps` would not name is rare enough that a "0" here on every abort would be noise.
+      (unfinishedIds.length ? `; could not finish ${unfinishedIds.length} item(s) (${unfinishedIds.join(', ')} — see attention)` : '')
   );
 
   return cmdFinish(['--status', 'aborted']);
@@ -7796,7 +8425,7 @@ export function prBody(run, env = process.env) {
  */
 function mergedSubjects(projectRoot, run, merged) {
   const range = `refs/heads/${run.prTarget}..refs/heads/${run.base}`;
-  const log = spawnSync('git', ['-C', projectRoot, 'log', '--first-parent', '--format=%H %s', range], { encoding: 'utf8' });
+  const log = runBounded('git', ['-C', projectRoot, 'log', '--first-parent', '--format=%H %s', range], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   if (log.status !== 0) {
     throw new OrchestrateError(`git log ${range} failed in ${projectRoot}. Nothing was written. git said: ${(log.stderr || '').trim()}`, 1);
   }
@@ -7808,10 +8437,10 @@ function mergedSubjects(projectRoot, run, merged) {
   return merged.map((item) => {
     const merge = firstParents.find((c) => c.subject.startsWith(`Merge backlog/${item.id}: `));
     if (merge === undefined) return null;
-    const work = spawnSync('git', ['-C', projectRoot, 'rev-list', '--reverse', '--topo-order', `${merge.sha}^1..${merge.sha}^2`], { encoding: 'utf8' });
+    const work = runBounded('git', ['-C', projectRoot, 'rev-list', '--reverse', '--topo-order', `${merge.sha}^1..${merge.sha}^2`], { encoding: 'utf8', timeout: spawnTimeoutMs() });
     const first = work.status === 0 ? work.stdout.split('\n')[0] : '';
     if (first === '') return null;
-    const subject = spawnSync('git', ['-C', projectRoot, 'log', '-1', '--format=%s', first], { encoding: 'utf8' });
+    const subject = runBounded('git', ['-C', projectRoot, 'log', '-1', '--format=%s', first], { encoding: 'utf8', timeout: spawnTimeoutMs() });
     return subject.status === 0 ? subject.stdout.trim() : null;
   });
 }
@@ -7962,10 +8591,11 @@ function readHeadlessAllowlist() {
 // `claude plugin list --json`, or `null` with one stderr line. Bounded: a CLI that hangs must not hold a launch, so the child is SIGKILLed at the
 // timeout (`BM_HEADLESS_LIST_TIMEOUT_MS` shortens it, for the test that proves the bound).
 function readPluginInventory(cwd) {
-  const timeout = Number(process.env.BM_HEADLESS_LIST_TIMEOUT_MS) > 0 ? Number(process.env.BM_HEADLESS_LIST_TIMEOUT_MS) : HEADLESS_LIST_TIMEOUT_MS;
-  const r = spawnSync('claude', ['plugin', 'list', '--json'], { cwd, encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024 });
+  const timeout = limitFrom('BM_HEADLESS_LIST_TIMEOUT_MS', HEADLESS_LIST_TIMEOUT_MS);
+  const options = { cwd, encoding: 'utf8', timeout, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024 };
+  const r = runBounded('claude', ['plugin', 'list', '--json'], options, { timeoutAsResult: true });
   if (r.error || r.status !== 0) {
-    const why = r.error?.code === 'ETIMEDOUT' ? `timed out after ${timeout} ms` : r.error ? r.error.message : `exited ${r.status ?? r.signal}`;
+    const why = r.timedOut !== null ? `timed out after ${timeout} ms` : r.error ? r.error.message : `exited ${r.status ?? r.signal}`;
     console.error(`headless-settings: claude plugin list --json ${why} — trimming nothing`);
     return null;
   }
@@ -8089,6 +8719,7 @@ commands:
   cleanup      after a merge or a branch-mode stop: remove the worktree, delete the merged branch, report a runner fix
   inspect      §5 in one call: stage inspecting (or, on a usage-limit transcript, record the hold and print its limit instead), record the session's cost, count and save the calls it was refused and how many of them block, say where the item stands
   heartbeat    re-stamp the run's updatedAt
+  keepalive    re-stamp it on an interval while an item is reviewing and this session's process is alive (started in the background)
   attention    record something a human should look at
   assume       record a question this run answered itself (decide mode only)
   finish       set the run's final status
@@ -8134,7 +8765,10 @@ commands:
 //      pr mode adds two more of the same shape: `pr-draft` refuses a run that
 //      is not `pr`, has nothing `merged` or already has a `prUrl`, and `pr
 //      --url` refuses a run that is not `pr` (see cmdPrDraft and cmdPr) —
-//      nothing written by either, `<dir>/pr/` included.
+//      nothing written by either, `<dir>/pr/` included. `keepalive` (#951)
+//      is `1` too when it cannot find the process of the session that started
+//      it: no CLAUDE_CODE_SESSION_ID, or no running entry in Claude Code's
+//      registry. Its other ends are all exit `0`, named in `ended`.
 //   3  no run exists for this project (readRun's own refusal) — EXCEPT for
 //      `watch`, which also exits 3 when its own `--budget-ms` elapses with
 //      the child still alive. That second meaning is a deliberate reuse of
@@ -8199,6 +8833,7 @@ export function main(argv) {
     if (cmd === 'cleanup') return cmdCleanup(rest);
     if (cmd === 'inspect') return cmdInspect(rest);
     if (cmd === 'heartbeat') return cmdHeartbeat(rest);
+    if (cmd === 'keepalive') return cmdKeepalive(rest);
     if (cmd === 'attention') return cmdAttention(rest);
     if (cmd === 'assume') return cmdAssume(rest);
     if (cmd === 'finish') return cmdFinish(rest);
@@ -8218,7 +8853,8 @@ export function main(argv) {
     console.error(`unknown command: ${cmd ?? '(none)'}\n\n${USAGE}`);
     return 1;
   } catch (e) {
-    if (!(e instanceof OrchestrateError)) throw e;
+    // drift-lib's own runner throws its own error (`plan` reads drift through it), with the same `code` contract.
+    if (!(e instanceof OrchestrateError || e instanceof SpawnTimeoutError)) throw e;
     console.error(e.message);
     return e.code;
   }
@@ -8243,7 +8879,7 @@ function isMain(url) {
 //
 // This file looks like the one that might need the forced exit and does not:
 // every child process is `spawnSync` (reaped before the call returns), and
-// `watch`'s polling sleep is `sleepSync`, an `Atomics.wait` that BLOCKS the
+// `watch` and `keepalive` sleep through `sleepSync`, an `Atomics.wait` that BLOCKS the
 // thread rather than scheduling a timer. There is no `setTimeout`, no
 // `setInterval`, no async/await, no server and no stdin read here, so `main`
 // returning leaves no live handle. A future edit that introduces one must

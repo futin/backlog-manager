@@ -12,8 +12,13 @@ import path from 'node:path';
 
 import { sidecarFiles, sidecarRunRoot } from './paths.mjs';
 
-// `<id>.jsonl` | `<id>-fix-<n>.jsonl` | `<id>-retry-<n>.jsonl`, and nothing
-// else. The FILE NAME is the only thing that can classify these: `claude -p
+// `<id>.jsonl` | `<id>-fix-<n>.jsonl` | `<id>-retry-<n>.jsonl` |
+// `<id>-limit-<n>.jsonl`, and nothing else — the four names orchestrate.mjs's
+// `transcriptSlot` knows. The last is the continuation of a session the usage
+// limit cut off (#628); a reader that skips it loses that spend, and misses
+// that it was killed.
+//
+// The FILE NAME is the only thing that can classify these: `claude -p
 // --resume` keeps the session id it was handed, so an item's execute
 // transcript and its fix loop's report the same `session_id` (task-27's own
 // note on `RunSessionUsage.sessionId`, verified on this machine's task-22
@@ -27,7 +32,7 @@ import { sidecarFiles, sidecarRunRoot } from './paths.mjs';
 // `#` is not accepted: a file carrying one is a file no writer produced.
 // The two shapes cannot swallow the suffix, because a bare id is digits
 // only and every suffix starts with `-` (#223).
-const LOG_NAME = /^((?:[a-z]+-)?\d+)(?:-(fix|retry)-(\d+))?\.jsonl$/;
+const LOG_NAME = /^((?:[a-z]+-)?\d+)(?:-(fix|retry|limit)-(\d+))?\.jsonl$/;
 
 export function classifyLog(basename) {
   const m = LOG_NAME.exec(basename);
@@ -201,7 +206,10 @@ function dispatchIndex(items) {
 // note on RunSessionUsage.sessionId), so a sessionId match would attach a
 // fix loop's log to the execute session's entry. The session id is used to
 // CORROBORATE the match, never to make it.
-function matchUsage(item, session) {
+//
+// Exported for totals.mjs, which asks the same question the other way round:
+// whether an item has an entry none of its sessions matched.
+export function matchUsage(item, session) {
   if (!Array.isArray(item.usage)) return null;
   return item.usage.find((u) => u && u.kind === session.kind && (u.loop ?? null) === (session.loop ?? null)) ?? null;
 }

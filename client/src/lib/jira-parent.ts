@@ -22,7 +22,8 @@ import { ticketSessions, type SessionLink } from './jira-sessions';
  *
  * **Why a failure is never cached.** A failed read is the network's or Jira's state at that instant, and the person's next click is exactly a retry. Keeping
  * the rejection would turn one blip into a dead link until the Detail closed; so the pending entry is removed the moment it fails, and the next `askParent`
- * reads again. Showing the failure is per surface (`hooks/useParentRead.ts`): this store holds only the read, never who has seen it fail.
+ * reads again. Showing the failure is per surface (`hooks/useParentRead.ts`): this store holds only the read, never who has seen it fail. A read that never
+ * answers is a failure too, at `sendGet`'s deadline (#915) — without one its pending entry stayed, and every later ask joined a read that would never end.
  *
  * This file stays React-free, like the rest of `lib/`; the hook that mounts a surface on it is `hooks/useParentRead.ts`.
  */
@@ -68,7 +69,8 @@ export function releaseParent(key: string): void {
 
 /**
  * The parent issue: the landed one if held, the read in flight if there is one, else a new read. Rejects with `fetchJiraDetail`'s sentence on a failure,
- * and the failure is not kept — the next call reads again.
+ * and the failure is not kept — the next call reads again. Takes no `AbortSignal`, unlike the other reads a surface makes (#915): the read is shared, so
+ * one surface closing would take the answer away from the others.
  */
 export function askParent(key: string): Promise<JiraIssue> {
   const e = entryOf(key);

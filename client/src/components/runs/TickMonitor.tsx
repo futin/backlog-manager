@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 import { useNow } from '../../hooks/useNow';
 import { useResizableTable } from '../../hooks/useResizableTable';
 import { useTicks } from '../../hooks/useTicks';
-import { formatClock } from '../../lib/run-time';
+import { formatDatedClock } from '../../lib/run-time';
 import { sortTickProjects, tickActivity, tickStrip, ticksLast24h } from '../../lib/ticks';
 import { Band } from '../ui/Band';
 import { Chip } from '../ui/Chip';
@@ -22,14 +22,16 @@ const TICK_COLUMN_KEYS = TABLE_COLUMNS['runs-ticks'].map((tableColumn) => tableC
  * (`Runs · Ticks`, the `section · destination` convention the rail's tree sets), three figures, a sheet of per-project rows and a sheet of activity. It reads
  * what the breaker has decided, per project, and carries the ONE write the breaker needs a person for: Reset.
  *
- * It takes no props, unlike `WatchdogMonitor`, because nothing here joins another payload: `useTicks({ live: true })` is the only source, and it mounts only
- * while this page is open, so the 15 s poll runs exactly while someone is looking. `streak`, `halted` and `haltedSince` arrive already derived by the server
- * (the breaker rule lives in `tick-breaker.util.ts` and nowhere on the client), so no row below recomputes a verdict — it prints one.
+ * Its one prop is where the policy chip goes. Unlike `WatchdogMonitor` it takes no runs, because nothing here joins another payload: `useTicks({ live: true })`
+ * is the only source, and it mounts only while this page is open, so the 15 s poll runs exactly while someone is looking. `streak`, `halted` and `haltedSince`
+ * arrive already derived by the server (the breaker rule lives in `tick-breaker.util.ts` and nowhere on the client), so no row below recomputes a verdict — it
+ * prints one.
  *
- * Why Reset lives on this page and the policy does not: the threshold is edited in Settings › Backlog tick, and a second editor for the same number is a
- * second thing to keep in agreement, so the band carries a flat `Policy in Settings ›` chip. It is still inert here: the Watchdog page's twin navigates
- * since #588, through a callback `RunsView` threads to it, and none is threaded to this one yet. A Reset, by contrast, is an
- * act on one project's history and has no home in a settings card.
+ * Why Reset lives on this page and the policy does not: the threshold is edited in Runs › Settings › Backlog tick, and a second editor for the same number is a
+ * second thing to keep in agreement, so the band carries a flat `Policy in Settings ›` chip that opens that page through
+ * `onOpenTickSettings`, `RunsView`'s own mode switch, as the Watchdog page's twin does through its callback (#588). A mount with no callback draws no chip
+ * (#883): a control that looks pressable and does nothing is worse than none. A Reset, by contrast, is an act on one project's history and has no home in a
+ * settings card.
  *
  * The Reset button's two guards are this component's own, not the hook's. `useTicks.reset` is a bare awaited call; a double-click would fire two POSTs
  * (two stamps, `max(now, newest at)` each) unless the button is closed before the first settles — and `disabled` alone is a re-render away, so the in-flight
@@ -39,9 +41,10 @@ const TICK_COLUMN_KEYS = TABLE_COLUMNS['runs-ticks'].map((tableColumn) => tableC
  * card is now its only reader.
  *
  * Every row, figure and sheet is drawn from ONE payload, so a figure and the rows under it cannot disagree. The 24 h figure is the one reading that moves
- * with no new payload (a tick ages out of the window), so the clock is enabled at a minute — the cadence the figure's own resolution deserves.
+ * with no new payload (a tick ages out of the window), so the clock is enabled at a minute — the cadence the figure's own resolution deserves. Every stamp
+ * on the page is read against that same clock (`formatDatedClock`, #883): ticks are kept for weeks, so one that is not from today names its day.
  */
-export function TickMonitor() {
+export function TickMonitor({ onOpenTickSettings }: { onOpenTickSettings?: () => void }) {
   const { zone } = useTimeZone();
   const { data, error, reset } = useTicks({ live: true });
   const now = useNow(true, 60_000);
@@ -115,11 +118,12 @@ export function TickMonitor() {
         title="Runs · Ticks"
         sub={<span data-testid="tick-band-sub">{`${halted.length > 0 ? `${halted.length} halted · ` : ''}${withHistory} with tick history`}</span>}
       >
-        {/* Flat, and still inert: the threshold is read here and edited in one place. The Watchdog page's chip navigates since #588; this one has no
-            callback yet. */}
-        <Chip variant="flat" data-testid="tick-policy-link" title="Settings › Backlog tick">
-          Policy in Settings ›
-        </Chip>
+        {/* Flat: the threshold is read here and edited in one place, so this navigates and changes nothing. */}
+        {onOpenTickSettings && (
+          <Chip variant="flat" data-testid="tick-policy-link" title="Runs › Settings › Backlog tick" onClick={onOpenTickSettings}>
+            Policy in Settings ›
+          </Chip>
+        )}
       </Band>
 
       <FigureStrip cols={3}>
@@ -164,6 +168,7 @@ export function TickMonitor() {
             <div className="watchdog-rows" data-testid="tick-rows">
               {sorted.map((p) => (
                 <TickRow
+                  now={now}
                   key={p.root}
                   project={p}
                   pending={pending.has(p.root)}
@@ -210,7 +215,7 @@ export function TickMonitor() {
                   {activity.map((e, i) => (
                     <tr key={`${e.root}-${e.at}-${i}`}>
                       <td>
-                        <time dateTime={e.at}>{formatClock(e.at, zone) ?? '—:—'}</time>
+                        <time dateTime={e.at}>{formatDatedClock(e.at, now, zone) ?? '—:—'}</time>
                       </td>
                       <td>
                         {/* Pill carries the word, so the tone is never the only carrier; an outcome this build has no name for prints as it came. */}
@@ -234,7 +239,19 @@ export function TickMonitor() {
 }
 
 /** One project's row — a `<div>` for the reason `WatchdogMonitor`'s rows are: the body and the Reset are two controls' worth of layout, never nested. */
-function TickRow({ project: p, pending, failure, onReset }: { project: TickProject; pending: boolean; failure: string | null; onReset: () => void }) {
+function TickRow({
+  project: p,
+  now,
+  pending,
+  failure,
+  onReset
+}: {
+  project: TickProject;
+  now: number;
+  pending: boolean;
+  failure: string | null;
+  onReset: () => void;
+}) {
   const { zone } = useTimeZone();
   if (p.error !== undefined) {
     // Muted and button-less: an unreadable `state.json` has no verdict to reset, and a Reset on it would clear nothing a person could see.
@@ -253,7 +270,7 @@ function TickRow({ project: p, pending, failure, onReset }: { project: TickProje
   const last = p.recent[0];
   const isHalted = p.halted === true;
   const streak = p.streak ?? 0;
-  const cells = tickStrip(p, zone);
+  const cells = tickStrip(p, now, zone);
   const ok = cells.filter((c) => c.tone === 'ok').length;
   const failed = cells.filter((c) => c.tone === 'failed').length;
   return (
@@ -279,7 +296,7 @@ function TickRow({ project: p, pending, failure, onReset }: { project: TickProje
         </span>
         {isHalted && (
           <span className="watchdog-card-item">
-            {`since ${formatClock(p.haltedSince, zone) ?? '—:—'}`}
+            {`since ${formatDatedClock(p.haltedSince, now, zone) ?? '—:—'}`}
             {last !== undefined && ` · last: ${last.reason} on ${last.id}`}
           </span>
         )}
@@ -298,13 +315,13 @@ function TickRow({ project: p, pending, failure, onReset }: { project: TickProje
         {last === undefined ? (
           <span className="watchdog-card-beat">no tick yet</span>
         ) : (
-          <span className="watchdog-card-item">{`last tick ${formatClock(last.at, zone) ?? '—:—'} · ${last.kind} ${last.id} → ${last.outcome}`}</span>
+          <span className="watchdog-card-item">{`last tick ${formatDatedClock(last.at, now, zone) ?? '—:—'} · ${last.kind} ${last.id} → ${last.outcome}`}</span>
         )}
         {/* #367 — the caps the last `decide` saw, which is the one place a tick that keeps answering `idle` says why: grooming waits while the plans
             awaiting review fill `--max-plans`. Absent until a tick has recorded them (`last-decide.json` is written by `decide`, not `record`). */}
         {p.lastDecide !== undefined && (
           <span className="watchdog-card-beat" data-testid="tick-row-caps">
-            {`plans awaiting review ${p.lastDecide.caps.planReview}/${p.lastDecide.caps.maxPlans} · open PRs ${p.lastDecide.caps.openPrs ?? '?'}/${p.lastDecide.caps.maxPrs} · as of ${formatClock(p.lastDecide.at, zone) ?? '—:—'}`}
+            {`plans awaiting review ${p.lastDecide.caps.planReview}/${p.lastDecide.caps.maxPlans} · open PRs ${p.lastDecide.caps.openPrs ?? '?'}/${p.lastDecide.caps.maxPrs} · as of ${formatDatedClock(p.lastDecide.at, now, zone) ?? '—:—'}`}
             {p.lastDecide.caps.planReview >= p.lastDecide.caps.maxPlans && ' · grooming blocked'}
           </span>
         )}

@@ -20,16 +20,16 @@ import {
   boardFilterOptions,
   statusChips,
   effectiveBoardFilters,
-  matchesBoardFilters,
   type JiraAssigneeFilter,
   type JiraBoardFilters,
   type JiraPanelFilters
 } from '../../lib/jira-filters';
 import { fetchJiraBoardStatuses, fetchJiraWorktrees } from '../../lib/jira-api';
-import { viewParents, laneViews, type JiraChildrenIndex } from '../../lib/jira-lanes';
+import { jiraUnreadLine } from '../../lib/jira-config';
+import { viewParents, type JiraChildrenIndex } from '../../lib/jira-lanes';
 import { ticketWorktrees } from '../../lib/jira-branch-choice';
-import { DELIVERY_FILTER_LABELS, effectiveDeliveryFilter, matchesDelivery, ticketDelivery, type DeliveryFilter } from '../../lib/delivery';
-import { boardAgents, endedByKey, sessionCells } from '../../lib/jira-deck';
+import { DELIVERY_FILTER_LABELS, effectiveDeliveryFilter, type DeliveryFilter } from '../../lib/delivery';
+import { endedByKey, filteredBoard, sessionCells } from '../../lib/jira-deck';
 import { offBoardLaneIssues } from '../../lib/jira-list';
 import type { JiraPage } from '../../lib/jira-page';
 import type { JiraAction, JiraIssue, JiraIssueStatus, JiraLiveSession, JiraWorktree, JiraWorktreesPayload } from '../../../../shared/types';
@@ -154,7 +154,7 @@ export function JiraBoardView({
   // The drag's optimistic layer sits BEFORE the lanes: `usePickedJiraBoard` lays the held moves over the polled list, and the effect below tells the hook
   // each poll so it can drop the moves the poll confirms.
   const { moves, failures, move, reconcile, clearFailure } = useJiraMoves(onWrote ?? NO_WROTE);
-  const { boards, board, unreadable, pick, list, raw, lanes, loaded, shown } = usePickedJiraBoard(nudge, moves);
+  const { boards, board, unreadable, pending, pick, list, raw, lanes, loaded, shown } = usePickedJiraBoard(nudge, moves);
   useEffect(() => reconcile(raw), [raw, reconcile]);
   const moving = useMemo(() => new Set(moves.keys()), [moves]);
   // Card ages are relative (`now`, `4m`, `2h`, `6d`), so a minute's tick is plenty; the band's seconds have their own clock below.
@@ -172,17 +172,18 @@ export function JiraBoardView({
   const live = data?.live ?? NO_LIVE;
   // The set of live keys as a string, so the worktrees read below is keyed on WHICH keys are live and not on the `live` object's identity.
   const liveKeys = Object.keys(live).sort().join(',');
-  const worktrees = useFetched(board === null ? null : () => fetchJiraWorktrees(), [liveKeys]);
+  const worktrees = useFetched(board === null ? null : (signal) => fetchJiraWorktrees(signal), [liveKeys]);
   const lastTrees = useRef<JiraWorktreesPayload | null>(null);
   if (worktrees.status === 'ok') lastTrees.current = worktrees.value;
   else if (worktrees.status === 'failed') lastTrees.current = null;
   const treesOf = (key: string): readonly JiraWorktree[] => (lastTrees.current === null ? NO_TREES : ticketWorktrees(key, lastTrees.current));
   // The board's workflow statuses, so the Status filter offers a chip for a status no loaded ticket sits in yet (`boardFilterOptions`). Re-read on a board
-  // switch and on each sweep's `polledAt` — the server answers from its hour-long cache, so that costs Jira nothing — because a sweep can bring the
-  // board's first ticket of a new project or issue type. Held across a re-read and dropped only on a failure or a board switch, like the worktrees above:
+  // switch and on each sweep's `polledAt`, because a sweep can bring the board's first ticket of a new project or issue type. That costs Jira nothing while
+  // the server's hour-long cache holds the project; on a cold one the first `polledAt` lands while the board switch's own read is still out, and the server
+  // answers both from one call per project (#882). Held across a re-read and dropped only on a failure or a board switch, like the worktrees above:
   // a failed read just leaves the chips the loaded list offers, which is what the panel drew before the catalogue existed.
   const boardId = board?.id ?? null;
-  const catalogueRead = useFetched(boardId === null ? null : () => fetchJiraBoardStatuses(boardId), [boardId, list.polledAt]);
+  const catalogueRead = useFetched(boardId === null ? null : (signal) => fetchJiraBoardStatuses(boardId, signal), [boardId, list.polledAt]);
   const lastCatalogue = useRef<{ board: string; statuses: readonly JiraIssueStatus[] } | null>(null);
   if (catalogueRead.status === 'ok' && boardId !== null) lastCatalogue.current = { board: boardId, statuses: catalogueRead.value! };
   else if (catalogueRead.status === 'failed') lastCatalogue.current = null;
@@ -199,28 +200,21 @@ export function JiraBoardView({
   const [view] = useJiraView();
   // Memoised on the lanes, the filters, the sessions answer and the minute's `now` — `now` only since the `Review open` filter, whose match
   // depends on the clock (a stuck review stops reading `reviewing`); the lane model is not rebuilt by it, and the filter pass over up to 500 issues is a map
-  // lookup each. ONE predicate answers for every surface (parent-lanes spec §6.2): the panel's filters and the search AND, while a delivery filter is picked
-  // and GitLab's index is loaded, the issue's OWN delivery. Filters match per issue — no fold, so no F1 ring: a lane is drawn when its subtree holds a match
-  // or its own header matches (`laneViews`), and the deck keeps a live session whose own ticket matches.
-  //
-  // An off-board lane's head counts for the deck too (DESIGN.md §8.9.1): Timify names a sub-task's branch after its parent, so that session's key
-  // is one the board draws only as a lane head. Its issue is a stub built from the lane (`offBoardLaneIssues`), which `matches` cannot judge the way it
-  // judges a loaded issue — so the deck keeps such a card exactly while its lane is drawn, and `drawnOff` (the same set the header's read checks) is that
-  // answer, computed once here so the deck and the read can never disagree on which off-board lanes the filter left.
+  // lookup each. What the filters keep, and why an off-board lane's head counts, is `filteredBoard`'s (`lib/jira-deck.ts`).
   const { views, deck, matching, cells, ended, drawnOff } = useMemo(() => {
-    const byDelivery = applied.delivery === 'all' || deliveryIndex === null ? null : (i: JiraIssue) => matchesDelivery(applied.delivery, ticketDelivery(i, deliveryIndex), now);
-    const matches = (i: JiraIssue): boolean => matchesBoardFilters(i, applied, me) && (byDelivery === null || byDelivery(i));
-    const offBoard = offBoardLaneIssues(lanes, site);
-    const offKeys = new Set(offBoard.map((i) => i.key));
-    const agents = boardAgents(list.issues, lanes.parentOf, sessions.data, live, offBoard);
-    const drawn = laneViews(lanes, matches);
-    // An off-board lane is always a root (`laneBoard`: nothing on the board says what is above it), so the root views are every one there is.
-    const off = new Set(drawn.filter((v) => v.lane.kind === 'off').map((v) => v.lane.key));
+    const { agents, ...drawn } = filteredBoard({
+      issues: list.issues,
+      lanes,
+      offBoard: offBoardLaneIssues(lanes, site),
+      sessions: sessions.data,
+      live,
+      filters: applied,
+      me,
+      deliveryIndex,
+      now
+    });
     return {
-      views: drawn,
-      drawnOff: off,
-      deck: agents.filter((e) => (offKeys.has(e.issue.key) ? off.has(e.issue.key) : matches(e.issue))),
-      matching: list.issues.filter(matches),
+      ...drawn,
       // A card's session reading is keyed by its OWN key, read off the UNFILTERED agents, so a card a filter keeps says its session even when the deck's
       // copy of that session is filtered out — the deck filters by the session's ticket, the card IS that ticket, so the two never disagree in practice.
       cells: sessionCells(agents, sessions.data?.links ?? []),
@@ -241,7 +235,9 @@ export function JiraBoardView({
       <div className="board">
         <Band title="Jira" />
         {unreadable !== null ? (
-          <div className="board-empty">Jira settings cannot be read — {unreadable}</div>
+          <div className="board-empty">{jiraUnreadLine(unreadable)}</div>
+        ) : pending ? (
+          <div className="board-empty">loading…</div>
         ) : (
           <div className="board-empty">
             No boards yet

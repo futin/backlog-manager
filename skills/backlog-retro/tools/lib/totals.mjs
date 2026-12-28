@@ -9,6 +9,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { matchUsage } from './sessions.mjs';
+
 // An item that reached one of these ended the pipeline successfully.
 // `branched` is here for the same reason CLAUDE.md's own invariant puts it
 // in RECONCILE_TERMINAL_STAGES: `merged` is no longer the only success exit,
@@ -19,6 +21,8 @@ const SUCCESS_STAGES = new Set(['merged', 'branched']);
 // The two dispatch slots that are rework. `execute` is the work; a `retry`
 // is the runner going again after a crash and a `fix` is the reviewer
 // sending it back, and both cost money the item was not supposed to need.
+// A `limit` continuation is neither: it is the same work going on after a
+// usage limit, so it counts in `measured` and never as rework.
 const REWORK_KINDS = new Set(['fix', 'retry']);
 
 // ONE convention for a median, used everywhere one appears: the mean of the
@@ -43,6 +47,15 @@ export function p90(values) {
 
 function round2(n) {
   return Math.round(n * 100) / 100;
+}
+
+// ONE place that adds up recorded costs, and it says whether that was all of them. A session that was killed has no recorded cost, so `sum` alone cannot tell
+// "this is what it cost" from "this is the part somebody wrote down" (#1007). `complete` is that difference: every value a finite number, and at least one of
+// them. A recorded `0` is a measurement. A total of recorded spend reads `sum`; anything that calls the sum the whole cost of something must read `complete`
+// too. Not rounded here: the callers round where they print, as they did when each had its own copy of this.
+export function sumCosts(costs) {
+  const recorded = costs.filter((c) => Number.isFinite(c));
+  return { sum: recorded.reduce((a, b) => a + b, 0), complete: costs.length > 0 && recorded.length === costs.length };
 }
 
 function tally(values) {
@@ -126,7 +139,7 @@ function fixLoopsByMode(sessions, reviews) {
 
   const fold = (loops) => ({
     loops: loops.length,
-    costUsd: round2(loops.filter((l) => Number.isFinite(l.session.result?.costUsd)).reduce((a, l) => a + l.session.result.costUsd, 0)),
+    costUsd: round2(sumCosts(loops.map((l) => l.session.result?.costUsd)).sum),
     peakMedian: median(loops.map((l) => l.session.context?.peak)),
     nextPass: {
       approve: loops.filter((l) => l.verdict === 'approve').length,
@@ -136,20 +149,60 @@ function fixLoopsByMode(sessions, reviews) {
   return { resumed: fold(modes.resumed), fresh: fold(modes.fresh) };
 }
 
+// What each story-points score turned out to cost, one row per score that was actually dispatched, ascending, with "not scored" last. This is the scale's
+// only check: a 5 that does not cost more than a 2 says the scores measure nothing.
+//
+// Dispatched items only, for the reason `items.dispatched` gives below. The MEDIAN and not the mean, because one runaway item would otherwise speak for its
+// whole row.
+//
+// An item enters the median only when its WHOLE cost is recorded (`wholeCost`); every other item still counts in `items` and `fixLoopShare`. Unknown spend is
+// not free spend, and a sum that is short by one killed session is a lower bound: one of those in the median put 8 points below 5 (#1007). `costed` is how many
+// items the median was taken over, so a row that rests on fewer than it counts says so.
+function costByPoints(items, sessions) {
+  const sessionOf = new Map(sessions.map((s) => [s.key, s]));
+  const groups = new Map();
+  for (const item of items) {
+    if (item.stageAt?.dispatched === undefined) continue;
+    const points = item.points ?? null;
+    if (!groups.has(points)) groups.set(points, []);
+    groups.get(points).push(item);
+  }
+  return [...groups.entries()]
+    .sort(([a], [b]) => (a ?? Infinity) - (b ?? Infinity))
+    .map(([points, group]) => {
+      const costs = group.map((item) => wholeCost(item, sessionOf)).filter((c) => c !== null);
+      return {
+        points,
+        items: group.length,
+        costed: costs.length,
+        medianCostUsd: median(costs),
+        fixLoopShare: group.filter((item) => item.fixLoops > 0).length / group.length
+      };
+    });
+}
+
+// What one item cost, or `null` when some of it is not recorded: a session with no cost (killed, or a result event that names none), or a run-file `usage`
+// entry no transcript joined — the `unjoined` caveat's case, matched by the join's own rule. An older run has no `usage` and is judged by its sessions alone.
+// Sessions are looked up by the keys the join gave the item, never by item id, so an id two runs or two projects share cannot mix its costs.
+function wholeCost(item, sessionOf) {
+  const own = item.sessionKeys.map((key) => sessionOf.get(key));
+  const { sum, complete } = sumCosts(own.map((s) => s?.result?.costUsd));
+  const joined = new Set(own.map((s) => s && matchUsage(item, s)));
+  const unjoined = (item.usage ?? []).some((u) => u && !joined.has(u));
+  return complete && !unjoined ? round2(sum) : null;
+}
+
 export function computeTotals(sweep) {
   const { runs, items, sessions, reviews, drivers } = sweep;
 
-  const measured = sessions
-    .map((s) => s.result?.costUsd)
-    .filter((c) => Number.isFinite(c))
-    .reduce((a, b) => a + b, 0);
+  const measured = sumCosts(sessions.map((s) => s.result?.costUsd)).sum;
 
   // The driver's spend is estimated from fitted rates, never measured — the
   // orchestrating session is a live Claude Code session and nothing writes
   // a `result` event for it. `null` rather than 0 when there is no fit:
   // an unpriced driver is unknown spend, not free spend.
   const driverEstimates = drivers.map((d) => d.estimatedCostUsd).filter((c) => Number.isFinite(c));
-  const driverEstimated = drivers.some((d) => d.driver !== null) && driverEstimates.length > 0 ? round2(driverEstimates.reduce((a, b) => a + b, 0)) : null;
+  const driverEstimated = drivers.some((d) => d.driver !== null) && driverEstimates.length > 0 ? round2(sumCosts(driverEstimates).sum) : null;
   const allIn = driverEstimated === null ? null : round2(measured + driverEstimated);
 
   const merged = items.filter((i) => SUCCESS_STAGES.has(i.stage)).length;
@@ -167,7 +220,7 @@ export function computeTotals(sweep) {
   const fixLoops = {
     count: items.reduce((a, i) => a + i.fixLoops, 0),
     itemsAffected: withFixLoop.length,
-    costUsd: round2(sessions.filter((s) => REWORK_KINDS.has(s.kind) && Number.isFinite(s.result?.costUsd)).reduce((a, s) => a + s.result.costUsd, 0)),
+    costUsd: round2(sumCosts(sessions.filter((s) => REWORK_KINDS.has(s.kind)).map((s) => s.result?.costUsd)).sum),
     minutes: round2(items.reduce((a, i) => a + (i.stages.fixing ?? 0), 0)),
     byMode: fixLoopsByMode(sessions, reviews)
   };
@@ -262,6 +315,7 @@ export function computeTotals(sweep) {
       measured: merged === 0 ? null : round2(measured / merged),
       allIn: merged === 0 || allIn === null ? null : round2(allIn / merged)
     },
+    byPoints: costByPoints(items, sessions),
     stageMinutes,
     queueWaitMin: {
       total: round2(queueWaits.reduce((a, b) => a + b, 0)),

@@ -3,15 +3,16 @@ import { useRef, useState, type ReactNode } from 'react';
 import { SettingsErrorRow, SettingsGroup, SettingsRow } from '../ui/SettingsRow';
 import { StatusPill } from '../ui/StatusPill';
 import { useGitlabContext } from '../../hooks/GitlabContext';
-import { useJiraContext } from '../../hooks/JiraContext';
+import { useJiraContext, type JiraReading } from '../../hooks/JiraContext';
 import { useProjectsContext } from '../../hooks/ProjectsContext';
 import { useTimeZone } from '../../hooks/TimeZoneContext';
 import { useTrackersContext } from '../../hooks/TrackersContext';
+import { useExpiringNotice } from '../../hooks/useExpiringNotice';
 import type { JiraPage } from '../../lib/jira-page';
 import type { GithubPage } from '../../lib/source-page';
-import { githubDown, gitlabLines, gitlabTone, jiraDown, serviceTone } from '../../lib/service-status';
+import { githubDown, githubUnread, gitlabLines, gitlabTone, jiraDown, jiraUnread, serviceTone, serviceWord, TONE_WORD } from '../../lib/service-status';
 import { projectsPerSource, sourceSectionOf } from '../../lib/sources';
-import { postSweep, refusalText, type SweepOutcome } from '../../lib/sweep';
+import { postSweep, refusalText, refusalUntil, type SweepOutcome } from '../../lib/sweep';
 import type { StateTone } from '../../lib/tones';
 import { platformLine, pollAge, reachLines } from '../../lib/tracker';
 import type { TrackerProjectRow } from '../../../../shared/types';
@@ -60,7 +61,7 @@ export function SourcesGroup({
   const answers = [projects.answeredAt, trackers.answeredAt, jira.answeredAt, gitlab.answeredAt].filter((t): t is number => typeof t === 'number');
   const answeredAt = answers.length === 0 ? null : Math.min(...answers);
   const [reading, setReading] = useState(false);
-  const [readNotice, setReadNotice] = useState<string | null>(null);
+  const { notice: readNotice, show: showReadNotice, clear: clearReadNotice } = useExpiringNotice();
   const inFlight = useRef(false);
   // One instant for the whole card, read here and passed down, because `lib/tracker.ts` reads no clock: every age on one surface is aged against one moment.
   // The card has no ticking clock of its own — it re-renders when the shell's `useTrackers` answers — so "now" is the moment it rendered.
@@ -80,10 +81,12 @@ export function SourcesGroup({
           { down: githubDown(platform?.hasToken === true, githubRows.map((r) => r.access)), rows: githubRows, limited: githubRows.some((r) => r.access === 'rate-limited') },
           now
         );
+  // Empty while unread; `jiraUnread` and `jiraLine` say so, and nothing counts it.
+  const jiraBoards = jira.config.state === 'ready' ? jira.config.boards : [];
   const jiraTone: StateTone | null =
     jira.data === null || !jira.data.configured
       ? null
-      : serviceTone({ down: jiraDown(jira.data.access), rows: jira.data.boards, limited: jira.data.access === 'rate-limited' }, now);
+      : serviceTone({ down: jiraDown(jira.data.access), rows: jiraBoards, limited: jira.data.access === 'rate-limited' }, now);
 
   // GitLab: before its first answer the pill says `checking…`, and `unavailable` when that read failed. Otherwise the word is `CARD_WORD`'s for the tone, bar
   // the two grey states that have a word of their own (`not configured`, `checking…`) — `not polled yet` is only the idle state's.
@@ -100,13 +103,13 @@ export function SourcesGroup({
 
   // Read again: all three sweeps, then every context re-reads. A sweep's 409 means nothing is armed to sweep — Jira unconfigured or `unsupported` (a
   // configured Jira always keeps a chain now, for its mentions, even with every board `off`, so "idle" is no longer a 409), GitLab unconfigured or idle, or no
-  // github repo — which is not an error on a card whose job is to say what the machine has; anything else is a sentence under the foot. A ref guards the
-  // double click `reading` cannot.
+  // github repo — which is not an error on a card whose job is to say what the machine has; anything else is a sentence under the foot, which leaves by itself
+  // once every wait it names is over (`refusalUntil`). A ref guards the double click `reading` cannot.
   const readAgain = async (): Promise<void> => {
     if (inFlight.current) return;
     inFlight.current = true;
     setReading(true);
-    setReadNotice(null);
+    clearReadNotice();
     const [github, jiraOutcome, gitlabOutcome] = await Promise.all([postSweep('github'), postSweep('jira'), postSweep('gitlab')]);
     const outcomes: ['github' | 'jira' | 'gitlab', SweepOutcome][] = [
       ['github', github],
@@ -117,8 +120,8 @@ export function SourcesGroup({
     trackers.reload();
     jira.reload();
     void gitlab.refresh();
-    const refused = outcomes.flatMap(([service, o]) => (o.ok || o.status === 409 ? [] : [refusalText(service, o, zone)]));
-    setReadNotice(refused.length === 0 ? null : refused.join(' · '));
+    const refused = outcomes.flatMap(([service, o]) => (o.ok || o.status === 409 ? [] : [{ o, text: refusalText(service, o, zone) }]));
+    if (refused.length > 0) showReadNotice(refused.map((r) => r.text).join(' · '), refusalUntil(refused.map((r) => r.o)));
     inFlight.current = false;
     setReading(false);
   };
@@ -154,7 +157,10 @@ export function SourcesGroup({
         }
         more={repoLines.length > 0 ? <Lines lines={repoLines} /> : undefined}
       >
-        <StatusPill tone={githubTone ?? 'grey'} word={githubTone === null ? pending : CARD_WORD[githubTone]} />
+        <StatusPill
+          tone={githubTone ?? 'grey'}
+          word={githubTone === null ? pending : serviceWord(githubTone, githubRows, githubUnread(data?.projects ?? []), CARD_WORD)}
+        />
         {/* Gated on the rail's `drawn`, never on `counts`: the counts read `/api/trackers` and the rail reads `/api/projects`, two separate fetches that can be
             out of step. "Drawn only while the section it opens is drawn" is the rail's fact, so it is read where the rail reads it; unknown (`null`) draws no
             link, as the rail draws no row on a guess. */}
@@ -166,10 +172,18 @@ export function SourcesGroup({
         )}
       </SettingsRow>
 
-      <SettingsRow name="Jira" hint={<Lines lines={[jiraLine(jira.data, jira.loading)]} />}>
+      <SettingsRow name="Jira" hint={<Lines lines={[jiraLine(jira)]} />}>
         <StatusPill
           tone={jiraTone ?? 'grey'}
-          word={jiraTone !== null ? CARD_WORD[jiraTone] : jira.data === null ? (jira.loading ? 'checking…' : 'unavailable') : 'not configured'}
+          word={
+            jiraTone !== null && jira.data !== null
+              ? serviceWord(jiraTone, jiraBoards, jiraUnread(jira.config), CARD_WORD)
+              : jira.data === null
+                ? jira.loading
+                  ? 'checking…'
+                  : 'unavailable'
+                : 'not configured'
+          }
         />
         {jira.data?.configured === true && onOpenJiraPage && (
           <button type="button" className="set-link" onClick={() => onOpenJiraPage('setup')}>
@@ -200,8 +214,8 @@ export function SourcesGroup({
   );
 }
 
-/** The word on a source's pill for each tone — the card's own vocabulary ("connected"), where the strip chip's `TONE_WORD` is its accessible name ("on time"). */
-const CARD_WORD: Record<StateTone, string> = { green: 'connected', amber: 'late', red: 'down', grey: 'not polled yet' };
+/** The word on a source's pill for each tone: the strip chips' own `TONE_WORD`, except that a card says "connected" where their accessible name says "on time". */
+const CARD_WORD: Record<StateTone, string> = { ...TONE_WORD, green: 'connected' };
 
 /** A hint of several lines, each its own block (`.set-hint-line`), so one line is one reading and no reader — or test — sees two run together. */
 function Lines({ lines }: { lines: ReactNode[] }) {
@@ -237,10 +251,15 @@ function filesLine(project: TrackerProjectRow): ReactNode[] {
   ];
 }
 
-/** `configured · acme.atlassian.net · 2 boards`, `not configured`, or the read's own state before Jira has answered. */
-function jiraLine(data: ReturnType<typeof useJiraContext>['data'], loading: boolean): string {
+/**
+ * `configured · acme.atlassian.net · 2 boards`, `not configured`, or the read's own state before Jira has answered. With the settings unreadable the server's
+ * reason stands where the count would: the list is empty then whatever it holds, so `0 boards` would be a guess.
+ */
+function jiraLine({ data, config, loading }: JiraReading): string {
   if (data === null) return loading ? 'checking…' : 'unavailable';
   if (!data.configured) return 'not configured';
-  const n = data.boards.length;
+  if (config.state === 'unreadable') return `configured · ${data.site ?? '—'} · settings cannot be read — ${config.reason}`;
+  if (config.state === 'loading') return 'checking…';
+  const n = config.boards.length;
   return `configured · ${data.site ?? '—'} · ${n} ${n === 1 ? 'board' : 'boards'}`;
 }

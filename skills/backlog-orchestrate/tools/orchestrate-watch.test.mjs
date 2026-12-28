@@ -1,4 +1,4 @@
-// `watch`, `verify`, `reconcile` and `abort` over real child processes and real worktrees, and the run lock serialising verify's and watch's writes.
+// `watch`, `keepalive`, `verify`, `reconcile` and `abort` over real child processes and real worktrees, and the run lock serialising their writes.
 // orchestrate.mjs's suite is split across the orchestrate*.test.mjs files beside it, because `node --test` runs files in parallel and the tests inside one
 // file one after another (#390). The shared harness is orchestrate-test-lib.mjs. A new case goes into the file for its topic; a file that grows past ~60 s
 // on an idle run is split again rather than grown — docs/subsystems/invariants.md, "Where a test file sits decides which runner executes it".
@@ -21,15 +21,25 @@ import {
   SCRIPT,
   STREAM_INIT,
   TEST_SESSION_ID,
+  assertRefused,
   branchList,
   commitEverything,
   effectiveStop,
+  GROOMED_BUG_BODY,
+  apiItem,
+  gateRoutes,
   limitTranscriptAs,
   loginAs,
   orchFixture,
+  posts,
   run,
+  runApi,
+  runAs,
   runFile,
-  seedReadyTask
+  seedReadyTask,
+  trackerFixture,
+  withApi,
+  writeControl
 } from './orchestrate-test-lib.mjs';
 
 const STREAM_NOINIT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'stream-noinit.jsonl');
@@ -135,15 +145,21 @@ test('watch exits 0 the moment a short-lived child dies, with the fixture sessio
 // way — sampled by polling run.json from a SEPARATE process while watch's
 // own blocking loop runs, since watch itself is synchronous end-to-end (see
 // orchestrate.mjs's own sleepSync comment for why that is safe here).
+// The `updatedAt` that `init` wrote is excluded: it is on disk before the watch starts, so counting it let a watch that heartbeats once pass (#924).
+// The budget is wall time (#586), so it is ten intervals long: a late wake on a slow machine still leaves room for a second tick.
 test('watch heartbeats at least twice before its budget elapses, then exits 3 with the child still alive', async (t) => {
   const { home, project } = orchFixture(t);
   seedReadyTask(project, 'task-11', 'Some task');
   assert.equal(run(project, home, 'init', '--project', project).status, 0);
 
+  const file = runFile(home, project);
+  const readUpdatedAt = () => JSON.parse(fs.readFileSync(file, 'utf8')).updatedAt;
+  const initialUpdatedAt = Date.parse(readUpdatedAt());
+
   const child = spawnChild(t, 60_000);
   const watchProc = spawn(
     'node',
-    [SCRIPT, 'watch', 'task-11', '--pid', String(child.pid), '--jsonl', STREAM_NOINIT, '--interval-ms', '100', '--budget-ms', '300'],
+    [SCRIPT, 'watch', 'task-11', '--pid', String(child.pid), '--jsonl', STREAM_NOINIT, '--interval-ms', '100', '--budget-ms', '1000'],
     { cwd: project, env: { ...process.env, BM_ORCH_HOME: home, CLAUDE_CODE_SESSION_ID: TEST_SESSION_ID } }
   );
   t.after(() => {
@@ -154,11 +170,14 @@ test('watch heartbeats at least twice before its budget elapses, then exits 3 wi
     }
   });
 
-  const file = runFile(home, project);
-  const seen = new Set();
+  const heartbeats = new Set();
+  const sample = () => {
+    const updatedAt = readUpdatedAt();
+    if (Date.parse(updatedAt) > initialUpdatedAt) heartbeats.add(updatedAt);
+  };
   const poll = setInterval(() => {
     try {
-      seen.add(JSON.parse(fs.readFileSync(file, 'utf8')).updatedAt);
+      sample();
     } catch {
       // a transient read racing writeRunAtomic's rename — try again next tick
     }
@@ -166,9 +185,12 @@ test('watch heartbeats at least twice before its budget elapses, then exits 3 wi
 
   const [code] = await once(watchProc, 'exit');
   clearInterval(poll);
+  // One last read: a heartbeat written between the last poll and the exit still counts.
+  sample();
 
   assert.equal(code, 3);
-  assert.ok(seen.size >= 2, `expected at least two distinct heartbeats, saw ${seen.size}`);
+  assert.ok(heartbeats.size >= 2, `expected at least two distinct heartbeats from the watch itself, saw ${heartbeats.size}`);
+  assert.deepEqual([child.exitCode, child.signalCode], [null, null], 'the child died before the watch exited');
   child.kill('SIGKILL');
 });
 
@@ -234,6 +256,30 @@ test('watch skips a malformed leading line and still finds the session id on the
   assert.equal(out.status, 0, out.stderr);
   const after = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
   assert.equal(after.queue.find((q) => q.id === 'task-15').sessionId, 'deadbeef-1111-4fff-8fff-222222222222');
+});
+
+// The normal order for a fresh dispatch: the transcript is empty (or holds half a line) on the first check and gains its init event later. A watch that
+// scanned only once would leave `sessionId` null, and `reconcile` would then suggest redispatching where it could have resumed.
+test('watch picks up the session id from an init event appended after its first check', async (t) => {
+  const fx = watchFixture(t);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-jsonl-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const jsonl = path.join(dir, 'task-9.jsonl');
+  const init = fs.readFileSync(STREAM_INIT, 'utf8');
+  fs.writeFileSync(jsonl, init.slice(0, 20));
+  const child = spawnChild(t, 60_000);
+  const before = readRunFile(fx).updatedAt;
+
+  const watching = startCli(t, fx, {}, 'watch', 'task-9', '--pid', String(child.pid), '--jsonl', jsonl, '--interval-ms', '20', '--budget-ms', '30000');
+  // A heartbeat proves a check has already run over the incomplete file.
+  await until(() => readRunFile(fx).updatedAt !== before, 'the watch never ticked');
+  assert.equal(readRunFile(fx).queue[0].sessionId, null);
+  fs.appendFileSync(jsonl, init.slice(20));
+  await until(() => readRunFile(fx).queue[0].sessionId === 'a1b2c3d4-5e6f-4a1b-8c2d-9f0e1a2b3c4d', 'the appended init event was never read');
+
+  child.kill('SIGKILL');
+  const out = await watching.done;
+  assert.equal(out.status, 0, out.stderr);
 });
 
 // Supplementary: a `--jsonl` file that never gets created is tolerated for
@@ -324,7 +370,7 @@ test('watch on a dead child with an unreadable transcript is still exit 1, never
 
   const out = await runAsync(project, home, 'watch', 'task-9', '--pid', String(await deadPid(t)), '--jsonl', dir, '--interval-ms', '30', '--budget-ms', '5000');
 
-  assert.equal(out.status, 1, out.stderr);
+  assertRefused(out, 1, /could not be read .* parse wedge/);
   assert.equal(fs.existsSync(holdFile(home)), false);
 });
 
@@ -350,8 +396,7 @@ test('watch exits 1 when the jsonl file is still missing after the first interva
 
   const out = run(project, home, 'watch', 'task-13', '--pid', String(child.pid), '--jsonl', missingJsonl, '--interval-ms', '30', '--budget-ms', '5000');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /never-written\.jsonl/);
+  assertRefused(out, 1, /--jsonl file not found after the first interval: .*never-written\.jsonl/);
   child.kill('SIGKILL');
 });
 
@@ -369,7 +414,7 @@ test('watch exits 1 when --jsonl names something unreadable as a file at all (a 
 
   const out = run(project, home, 'watch', 'task-14', '--pid', String(child.pid), '--jsonl', dirAsJsonl, '--interval-ms', '30', '--budget-ms', '5000');
 
-  assert.equal(out.status, 1);
+  assertRefused(out, 1, /could not be read .* parse wedge/);
   child.kill('SIGKILL');
 });
 
@@ -387,7 +432,7 @@ test('watch with an unknown item id exits 1', (t) => {
 
   const out = run(project, home, 'watch', 'ghost-1', '--pid', '999999', '--jsonl', '/nonexistent');
 
-  assert.equal(out.status, 1);
+  assertRefused(out, 1, /unknown item id: ghost-1/);
 });
 
 test('watch missing --pid or --jsonl exits 1', (t) => {
@@ -395,8 +440,27 @@ test('watch missing --pid or --jsonl exits 1', (t) => {
   seedReadyTask(project, 'task-1', 'Some task');
   assert.equal(run(project, home, 'init', '--project', project).status, 0);
 
-  assert.equal(run(project, home, 'watch', 'task-1', '--jsonl', STREAM_INIT).status, 1);
-  assert.equal(run(project, home, 'watch', 'task-1', '--pid', '123').status, 1);
+  assertRefused(run(project, home, 'watch', 'task-1', '--jsonl', STREAM_INIT), 1, /^usage: orchestrate\.mjs watch <itemId> --pid/m);
+  assertRefused(run(project, home, 'watch', 'task-1', '--pid', '123'), 1, /^usage: orchestrate\.mjs watch <itemId> --pid/m);
+});
+
+// The dead pid ends a watch that accepted a bad value on its first check, so a lost refusal shows as a wrong status rather than a hang.
+test('watch refuses a --pid, --interval-ms or --budget-ms that is not a positive integer, writing nothing', async (t) => {
+  const { home, project } = watchFixture(t);
+  const before = fs.readFileSync(runFile(home, project), 'utf8');
+  const gone = String(await deadPid(t));
+
+  for (const flag of ['--pid', '--interval-ms', '--budget-ms']) {
+    for (const value of ['0', '-1', '1.5', 'abc']) {
+      const flags = { '--pid': gone, '--jsonl': STREAM_INIT, '--interval-ms': '20', '--budget-ms': '200', [flag]: value };
+      const out = run(project, home, 'watch', 'task-9', ...Object.entries(flags).flat());
+
+      // `--interval-ms abc` and `--budget-ms abc` are answered with `NaN`, not with what was typed, so the value is left out for those two rather than pinned.
+      const said = value === 'abc' && flag !== '--pid' ? '' : `: ${value.replace('.', '\\.')}$`;
+      assertRefused(out, 1, new RegExp(`${flag} must be a positive integer${said}`, 'm'), `${flag} ${value}`);
+    }
+  }
+  assert.equal(fs.readFileSync(runFile(home, project), 'utf8'), before);
 });
 
 // --- Task 5: verify ---------------------------------------------------------
@@ -475,6 +539,46 @@ test('verify prefers pnpm run when pnpm-lock.yaml is present, and orders test/ty
   );
 });
 
+// No lockfile in the verified directory (a workspace member, say), so `packageManager` alone has to pick the runner. Both runners are stubs on PATH: the case
+// is about which one is called, and a real pnpm asked for a pinned version would reach the network through corepack.
+test('verify takes the runner from package.json\'s packageManager when there is no pnpm lockfile', (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-3', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-bin-'));
+  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  for (const runner of ['npm', 'pnpm']) fs.writeFileSync(path.join(bin, runner), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+
+  for (const [packageManager, expected] of [
+    ['pnpm@9.0.0', 'pnpm run test'],
+    ['npm@10.0.0', 'npm run test']
+  ]) {
+    const worktree = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-verify-'));
+    t.after(() => fs.rmSync(worktree, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(worktree, 'package.json'), JSON.stringify({ packageManager, scripts: { test: 'true' } }));
+
+    const out = spawnSync('node', [SCRIPT, 'verify', 'task-3', '--cwd', worktree, '--json'], {
+      encoding: 'utf8',
+      cwd: project,
+      maxBuffer: CLI_MAX_BUFFER,
+      env: {
+        ...process.env,
+        PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+        BM_ORCH_HOME: home,
+        BM_ORCH_CONTROL_HOME: `${home}-control`,
+        CLAUDE_CODE_SESSION_ID: TEST_SESSION_ID
+      }
+    });
+
+    assert.equal(out.status, 0, out.stderr);
+    assert.deepEqual(
+      JSON.parse(out.stdout).map((r) => r.cmd),
+      [expected],
+      packageManager
+    );
+  }
+});
+
 // Test case 6: nothing resolvable at all → exit 5, zero rows written.
 test('verify with nothing resolvable exits 5 and writes zero verification rows', (t) => {
   const { home, project } = orchFixture(t);
@@ -541,9 +645,33 @@ test('verify.json with a non-string commands entry exits 1 with a clean message,
 
   const out = run(project, home, 'verify', 'task-6', '--cwd', worktree, '--json');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /commands.*string/i);
+  assertRefused(out, 1, /"commands" must be an array of strings/);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))), 'run.json must be untouched on a malformed verify.json');
+});
+
+// The other two ways verify.json can be unusable are NOT refusals: a file that does not parse, or whose `commands` is not an array, gives way to the
+// package.json scripts.
+test('verify falls back to the package.json scripts when verify.json does not parse or its commands is not an array', (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-6', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+
+  for (const content of ['{ "commands": [', JSON.stringify({ commands: 'node -e "process.exit(1)"' })]) {
+    const worktree = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-verify-'));
+    t.after(() => fs.rmSync(worktree, { recursive: true, force: true }));
+    fs.mkdirSync(path.join(worktree, 'backlog'), { recursive: true });
+    fs.writeFileSync(path.join(worktree, 'backlog', 'verify.json'), content);
+    fs.writeFileSync(path.join(worktree, 'package.json'), JSON.stringify({ scripts: { test: 'node -e "process.exit(0)"' } }));
+
+    const out = run(project, home, 'verify', 'task-6', '--cwd', worktree, '--json');
+
+    assert.equal(out.status, 0, `${content}: ${out.stderr}`);
+    assert.deepEqual(
+      JSON.parse(out.stdout).map((r) => r.cmd),
+      ['npm run test'],
+      content
+    );
+  }
 });
 
 // Final-review Important 4: Node's default spawnSync maxBuffer is 1 MiB, and
@@ -575,6 +703,33 @@ test('verify records a passing command that prints more than 1 MiB as passing, n
   // The row is still a TAIL, not the whole 1.6 MiB — the bigger buffer buys
   // an honest exit status, it does not widen what gets stored on the run.
   assert.ok(rows[0].tail.split('\n').length <= 20);
+});
+
+// The tail has a second limit beside the 20 lines: a few very long lines must not put megabytes on the run file. The END is what is kept.
+test('verify keeps only the last 8 KiB characters of a tail whose lines are very long', (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-7', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  const worktree = verifyWorktree(t, ['node -e "for (let i = 0; i < 5; i++) console.log(String(i).repeat(4000))"']);
+
+  const out = run(project, home, 'verify', 'task-7', '--cwd', worktree, '--json');
+
+  assert.equal(out.status, 0, out.stderr);
+  const printed = [0, 1, 2, 3, 4].map((i) => String(i).repeat(4000)).join('\n');
+  assert.equal(JSON.parse(out.stdout)[0].tail, printed.slice(-8192));
+});
+
+// Which 20 lines: a failing suite says what broke at the end of its log, so the opening lines are the ones to drop.
+test('verify keeps the last 20 lines of a tail, not the first 20', (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-7', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  const worktree = verifyWorktree(t, ['node -e "for (let i = 1; i <= 30; i++) console.log(String(i))"']);
+
+  const out = run(project, home, 'verify', 'task-7', '--cwd', worktree, '--json');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(JSON.parse(out.stdout)[0].tail, Array.from({ length: 20 }, (_, i) => i + 11).join('\n'));
 });
 
 // Same finding, the other half: `result.error` is "we could not run this
@@ -627,7 +782,9 @@ test('verify kills a command that outlives BM_VERIFY_TIMEOUT_MS and records it a
   const worktree = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-verify-'));
   t.after(() => fs.rmSync(worktree, { recursive: true, force: true }));
   fs.mkdirSync(path.join(worktree, 'backlog'), { recursive: true });
-  const hang = 'node -e "setInterval(() => {}, 1000)"';
+  // It ignores SIGTERM, so only a SIGKILL ends it inside the bound: `spawnSync` signals once and then waits. The shell's `trap` is in force before anything
+  // runs and survives `exec`, and the sleep ends by itself past the outer timeout, so a regression leaves no process behind.
+  const hang = "trap '' TERM; exec sleep 40";
   fs.writeFileSync(path.join(worktree, 'backlog', 'verify.json'), JSON.stringify({ commands: [hang, 'node -e "process.exit(0)"'] }));
 
   const started = Date.now();
@@ -729,7 +886,7 @@ test('verify with an unknown item id exits 1 and writes nothing', (t) => {
 
   const out = run(project, home, 'verify', 'ghost-1', '--cwd', worktree);
 
-  assert.equal(out.status, 1);
+  assertRefused(out, 1, /unknown item id: ghost-1/);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
 });
 
@@ -740,7 +897,7 @@ test('verify without --cwd exits 1', (t) => {
 
   const out = run(project, home, 'verify', 'task-1');
 
-  assert.equal(out.status, 1);
+  assertRefused(out, 1, /usage: orchestrate\.mjs verify <itemId> --cwd <dir>/);
 });
 
 // --- Task 5: reconcile -------------------------------------------------
@@ -880,7 +1037,13 @@ function limitReconcileFixture(t, id, { sessionId, marker = false } = {}) {
     assert.equal(out.status, 0, out.stderr);
     return JSON.parse(out.stdout).find((r) => r.id === id);
   };
-  return { home, project, transcript, stamp, reconcileRow };
+  // The command as the resume procedure runs it: no `--json`, one line per item.
+  const reconcileText = () => {
+    const out = run(project, home, 'reconcile');
+    assert.equal(out.status, 0, out.stderr);
+    return out.stdout;
+  };
+  return { home, project, transcript, stamp, reconcileRow, reconcileText };
 }
 
 test('reconcile: a stamped limit on the newest transcript, with a marker and a session id, is resume-after-limit, and nothing is written', (t) => {
@@ -922,6 +1085,22 @@ test('reconcile: a fix loop that hit the limit resumes the FIXER session, not th
   assert.equal(row.limitSessionId, 'FIXER');
 });
 
+// The resume procedure reads the plain-text report, so the three fields a continuation launch needs must be in it — the fixer's session, not the item's own.
+test('reconcile: the plain-text report carries the transcript, session and slot on a limit row, and none of them on an ordinary row', (t) => {
+  const limited = limitReconcileFixture(t, 'task-48', { sessionId: 'EXEC', marker: true });
+  limited.transcript('healthy.jsonl', 'task-48.jsonl', 30, 'EXEC');
+  const file = limited.transcript('limit-five-hour.jsonl', 'task-48-fix-1.jsonl', 5, 'FIXER');
+  const ordinary = limitReconcileFixture(t, 'task-49', { sessionId: 'EXEC', marker: true });
+  ordinary.transcript('healthy.jsonl', 'task-49.jsonl', 5, 'EXEC');
+
+  assert.equal(
+    limited.reconcileText(),
+    'task-48  stage=dispatched  worktree=true  branch=true  marker=true  session=EXEC  ' +
+      `limitTranscript=${file}  limitSessionId=FIXER  limitSlot=1  -> resume-after-limit\n`
+  );
+  assert.equal(ordinary.reconcileText(), 'task-49  stage=dispatched  worktree=true  branch=true  marker=true  session=EXEC  -> resume-session\n');
+});
+
 test('reconcile: a continuation that hit the limit again chains — its own session id, and the next slot', (t) => {
   const fx = limitReconcileFixture(t, 'task-43');
   fx.transcript('limit-five-hour.jsonl', 'task-43.jsonl', 30, 'EXEC');
@@ -944,6 +1123,21 @@ test('reconcile: a stale stamp — a newer continuation ended cleanly — falls 
 
   assert.equal(row.suggestion, 'redispatch-after-stop');
   assert.equal(row.limitTranscript, undefined);
+});
+
+// `watch --jsonl` takes any path, so the stamp can be the only thing that knows where the session's transcript is: a scan of `logs/` alone would miss it
+// and send the item down the ladder for a session that simply died. The older file in `logs/` shows the stamped one competes on mtime like any other.
+test('reconcile: a stamped limit transcript outside logs/ is still found, and is resume-after-limit on that file', (t) => {
+  const fx = limitReconcileFixture(t, 'task-47', { sessionId: 'EXEC', marker: true });
+  fx.transcript('healthy.jsonl', 'task-47.jsonl', 30, 'EXEC');
+  const { file } = limitTranscriptAs(t, 'limit-five-hour.jsonl', 'elsewhere.jsonl');
+  fx.stamp(file);
+
+  const row = fx.reconcileRow();
+
+  assert.equal(row.suggestion, 'resume-after-limit');
+  assert.equal(row.limitTranscript, file);
+  assert.equal(row.limitSessionId, 'sess-limit');
 });
 
 test('reconcile: a limit transcript with no init event has no session to resume — the suggestion is unchanged', (t) => {
@@ -983,6 +1177,28 @@ test('reconcile also skips a branched item — branched is a true exit like merg
 
   assert.equal(out.status, 0, out.stderr);
   assert.deepEqual(JSON.parse(out.stdout), []);
+});
+
+// Every terminal stage by name, each on its own item, beside one still in flight: a stage dropped from the set, or added to it, shows as a wrong list of ids.
+test('reconcile skips an item at each of the seven terminal stages and reports the one still in flight', (t) => {
+  const { home, project } = orchFixture(t);
+  const stages = ['merged', 'branched', 'failed', 'skipped', 'needs-answers', 'ungroomed', 'parked', 'verifying'];
+  const ids = stages.map((_, i) => `task-${60 + i}`);
+  for (const id of ids) seedReadyTask(project, id, 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  // Set on disk: reaching every exit through `stage` would test `stage`'s own preconditions, not reconcile's filter.
+  const data = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
+  for (const item of data.queue) item.stage = stages[ids.indexOf(item.id)];
+  assert.equal(data.queue.length, stages.length);
+  fs.writeFileSync(runFile(home, project), JSON.stringify(data, null, 2));
+
+  const out = run(project, home, 'reconcile', '--json');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(
+    JSON.parse(out.stdout).map((r) => r.id),
+    ['task-67']
+  );
 });
 
 test('reconcile with no run exits 3', (t) => {
@@ -1405,8 +1621,7 @@ test('verify exits 1 naming run.json.lock when a live holder keeps the lock past
   t.after(() => fs.rmSync(runLockFile(home, project), { force: true }));
 
   const out = await runAsyncEnv(project, home, { BM_RUN_LOCK_TIMEOUT_MS: '300' }, 'verify', 'task-1', '--cwd', worktree, '--json');
-  assert.equal(out.status, 1, out.stderr);
-  assert.match(out.stderr, /run\.json\.lock/);
+  assertRefused(out, 1, /run\.json\.lock: held by another process past 300 ms/);
   assert.equal(fs.readFileSync(runFile(home, project), 'utf8'), before);
   // The holder's lock is still the holder's: a timed-out waiter never removes it.
   assert.equal(fs.readFileSync(runLockFile(home, project), 'utf8').split('\n')[0], String(process.pid));
@@ -1436,22 +1651,386 @@ test('verify beside a fast-ticking watch on the same item keeps every row it pri
   const { home, project } = orchFixture(t);
   seedReadyTask(project, 'task-9', 'Some task');
   assert.equal(run(project, home, 'init', '--project', project).status, 0);
-  // The watch's budget counts ticks, not wall time (elapsed += interval-ms), so 30 ticks of 20 ms each, every one a locked read-modify-write, overlap the
-  // 800 ms suite without the round outliving the child it watches.
-  const worktree = verifyWorktree(t, ['node -e "setTimeout(() => {}, 800)"', 'node -e "process.exit(0)"']);
+  // The watch's budget is wall time (#586), so it is set far past any round and never ends one: each round kills the watched child once `verify` has returned and
+  // the watch has ticked again, and the watch exits 0 because its child is gone. A tick seen before `verify` starts and another after it returns put
+  // `verify`'s write inside the watch's ticking, so a budget that runs out early fails here instead of quietly passing (#923). The 600 ms command keeps
+  // `verify` going for some thirty tick intervals.
+  const worktree = verifyWorktree(t, ['node -e "setTimeout(() => {}, 600)"', 'node -e "process.exit(0)"']);
+  const readState = () => JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
+  const waitForHeartbeatAfter = async (updatedAt, message) => {
+    const deadline = Date.now() + 5_000;
+    while (Date.parse(readState().updatedAt) <= Date.parse(updatedAt)) {
+      assert.ok(Date.now() < deadline, message);
+      await delay(5);
+    }
+  };
 
   for (let round = 0; round < 4; round++) {
     const child = spawnChild(t, 120_000);
-    const watching = runAsyncEnv(project, home, {}, 'watch', 'task-9', '--pid', String(child.pid), '--jsonl', STREAM_INIT, '--interval-ms', '20', '--budget-ms', '600');
+    const beforeWatch = readState().updatedAt;
+    const watching = runAsyncEnv(project, home, {}, 'watch', 'task-9', '--pid', String(child.pid), '--jsonl', STREAM_INIT, '--interval-ms', '20', '--budget-ms', '30000');
+    await waitForHeartbeatAfter(beforeWatch, `round ${round}: the watch never started ticking`);
     const out = await runAsyncEnv(project, home, {}, 'verify', 'task-9', '--cwd', worktree, '--json');
-    const watched = await watching;
-    child.kill('SIGKILL');
     assert.equal(out.status, 0, out.stderr);
-    assert.equal(watched.status, 3, watched.stderr);
+    await waitForHeartbeatAfter(readState().updatedAt, `round ${round}: no heartbeat after verify returned — the watch was not ticking when verify wrote`);
+
     const printed = JSON.parse(out.stdout);
-    const onDisk = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue.find((q) => q.id === 'task-9').verification;
-    for (const row of printed) assert.ok(onDisk.some((r) => JSON.stringify(r) === JSON.stringify(row)), `round ${round}: a printed row is missing from run.json`);
-    assert.equal(onDisk.length, printed.length * (round + 1), `round ${round}: run.json lost rows`);
+    const assertRowsKept = (when) => {
+      const onDisk = readState().queue.find((q) => q.id === 'task-9').verification;
+      for (const row of printed) assert.ok(onDisk.some((r) => JSON.stringify(r) === JSON.stringify(row)), `round ${round}, ${when}: a printed row is missing from run.json`);
+      assert.equal(onDisk.length, printed.length * (round + 1), `round ${round}, ${when}: run.json lost rows`);
+    };
+    assertRowsKept('while the watch was still ticking');
+    child.kill('SIGKILL');
+    const watched = await watching;
+    assert.equal(watched.status, 0, watched.stderr);
+    // Again once the watch is gone: a stale tick landing late is the loss this case exists for.
+    assertRowsKept('after the watch exited');
   }
   assert.equal(fs.existsSync(runLockFile(home, project)), false);
+});
+
+// --- #951: `keepalive`, the heartbeat of a review ----------------------------------------------------------------------------------------------------------
+//
+// A review runs in the driver's foreground, so nothing stamped run.json for as long as it took, and past RUN_STALE_MS a healthy run read as crashed. `keepalive`
+// is the helper SKILL.md §7 starts beside it. Every wait below is a poll with a deadline, never a guess at when a tick lands.
+
+/** A Claude Code session registry (`<configDir>/sessions/<pid>.json`) holding `entries`, one file each; a string entry is written as it stands. */
+function sessionRegistry(t, entries) {
+  const config = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-registry-'));
+  t.after(() => fs.rmSync(config, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(config, 'sessions'));
+  entries.forEach((entry, i) => fs.writeFileSync(path.join(config, 'sessions', `${entry.pid ?? i}.json`), typeof entry === 'string' ? entry : JSON.stringify(entry)));
+  return config;
+}
+
+const readRunFile = (fx) => JSON.parse(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'));
+
+async function until(check, message) {
+  const deadline = Date.now() + 20_000;
+  for (;;) {
+    const answer = check();
+    if (answer) return answer;
+    assert.ok(Date.now() < deadline, message);
+    await delay(5);
+  }
+}
+
+/** The CLI in the background, with its output readable while it runs. `env` values of `undefined` unset the variable. */
+function startCli(t, fx, env, ...args) {
+  const merged = { ...process.env, BM_ORCH_HOME: fx.home, BM_ORCH_CONTROL_HOME: `${fx.home}-control`, CLAUDE_CODE_SESSION_ID: TEST_SESSION_ID, ...env };
+  for (const key of Object.keys(merged)) if (merged[key] === undefined) delete merged[key];
+  const proc = spawn('node', [SCRIPT, ...args], { cwd: fx.project, env: merged });
+  t.after(() => proc.kill('SIGKILL'));
+  const cli = { proc, stdout: '', stderr: '' };
+  proc.stdout.on('data', (d) => (cli.stdout += d));
+  proc.stderr.on('data', (d) => (cli.stderr += d));
+  cli.done = once(proc, 'close').then(([status]) => ({ status, stdout: cli.stdout, stderr: cli.stderr }));
+  return cli;
+}
+
+/** Ends a helper the case is done with, before the fixture's own teardown removes the directory it writes into. */
+async function endCli(cli) {
+  cli.proc.kill('SIGKILL');
+  await cli.done;
+}
+
+/** A files run with `task-9` at `reviewing` (and `task-1` beside it, untouched), a stand-in driver process, and a registry naming it as this session's. */
+function reviewingFixture(t, { stage = 'reviewing' } = {}) {
+  const fx = orchFixture(t);
+  seedReadyTask(fx.project, 'task-1', 'The item another command works');
+  seedReadyTask(fx.project, 'task-9', 'The item under review');
+  assert.equal(run(fx.project, fx.home, 'init', '--project', fx.project).status, 0);
+  assert.equal(run(fx.project, fx.home, 'stage', 'task-9', stage).status, 0);
+  const driver = spawnChild(t, 120_000);
+  const config = sessionRegistry(t, [{ pid: driver.pid, sessionId: TEST_SESSION_ID }]);
+  return { ...fx, driver, env: { CLAUDE_CONFIG_DIR: config } };
+}
+
+/** Resolves once `updatedAt` has moved `times` times. */
+async function beats(fx, times) {
+  for (let i = 0; i < times; i++) {
+    const from = readRunFile(fx).updatedAt;
+    await until(() => readRunFile(fx).updatedAt !== from, `updatedAt did not move (beat ${i + 1} of ${times})`);
+  }
+}
+
+const endOf = (out) => {
+  assert.equal(out.status, 0, out.stderr);
+  return JSON.parse(out.stdout);
+};
+
+const stageOfItem = (fx, id) => readRunFile(fx).queue.find((q) => q.id === id).stage;
+
+test('keepalive stamps updatedAt while its item is reviewing, and ends `stage` when the driver moves the item on', async (t) => {
+  const fx = reviewingFixture(t);
+  const helper = startCli(t, fx, fx.env, 'keepalive', 'task-9', '--interval-ms', '20');
+  await beats(fx, 2);
+
+  const staged = await startCli(t, fx, {}, 'stage', 'task-9', 'verifying').done;
+  assert.equal(staged.status, 0, staged.stderr);
+
+  const end = endOf(await helper.done);
+  assert.equal(end.id, 'task-9');
+  assert.equal(end.ended, 'stage');
+  assert.ok(end.beats >= 2, `beats: ${end.beats}`);
+  // The beat after the stage change must not have written the old stage back.
+  assert.equal(stageOfItem(fx, 'task-9'), 'verifying');
+});
+
+test('keepalive ends `driver-gone` once the driver process is dead, and stamps nothing after it', async (t) => {
+  const fx = reviewingFixture(t);
+  const helper = startCli(t, fx, fx.env, 'keepalive', 'task-9', '--interval-ms', '20');
+  await beats(fx, 1);
+
+  fx.driver.kill('SIGKILL');
+  const end = endOf(await helper.done);
+  assert.equal(end.ended, 'driver-gone');
+  const after = fs.readFileSync(runFile(fx.home, fx.project), 'utf8');
+  await delay(200);
+  assert.equal(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'), after);
+  assert.equal(stageOfItem(fx, 'task-9'), 'reviewing');
+});
+
+test('keepalive ends `stop` on an effective stop request, with run.json byte-identical', async (t) => {
+  const fx = reviewingFixture(t);
+  effectiveStop(fx.home, fx.project);
+  const before = fs.readFileSync(runFile(fx.home, fx.project), 'utf8');
+  const end = endOf(await startCli(t, fx, fx.env, 'keepalive', 'task-9', '--interval-ms', '20').done);
+  assert.deepEqual(end, { id: 'task-9', beats: 0, ended: 'stop' });
+  assert.equal(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'), before);
+});
+
+test('keepalive keeps beating under a pause request: the run is still finishing the item it has', async (t) => {
+  const fx = reviewingFixture(t);
+  writeControl(fx.home, fx.project, { runId: readRunFile(fx).runId, requestedAt: new Date().toISOString(), kind: 'pause' });
+  const helper = startCli(t, fx, fx.env, 'keepalive', 'task-9', '--interval-ms', '20');
+  await beats(fx, 2);
+  assert.equal(helper.proc.exitCode, null, 'a pause ended the helper');
+  fx.driver.kill('SIGKILL');
+  assert.equal(endOf(await helper.done).ended, 'driver-gone');
+});
+
+test('keepalive ends `cap` at --max-ms, with the item still reviewing', async (t) => {
+  const fx = reviewingFixture(t);
+  const end = endOf(await startCli(t, fx, fx.env, 'keepalive', 'task-9', '--interval-ms', '20', '--max-ms', '60').done);
+  assert.equal(end.ended, 'cap');
+  assert.ok(end.beats >= 1);
+  assert.equal(stageOfItem(fx, 'task-9'), 'reviewing');
+});
+
+test('keepalive ends `run` on a run that is not running, and `stage` on an item that is not reviewing, writing nothing', async (t) => {
+  const finished = reviewingFixture(t);
+  assert.equal(run(finished.project, finished.home, 'finish', '--status', 'done').status, 0);
+  const verifying = reviewingFixture(t, { stage: 'verifying' });
+  for (const [fx, ended] of [
+    [finished, 'run'],
+    [verifying, 'stage']
+  ]) {
+    const before = fs.readFileSync(runFile(fx.home, fx.project), 'utf8');
+    const end = endOf(await startCli(t, fx, fx.env, 'keepalive', 'task-9', '--interval-ms', '20').done);
+    assert.deepEqual(end, { id: 'task-9', beats: 0, ended });
+    assert.equal(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'), before);
+  }
+});
+
+test('keepalive ends `run` when a different running run has taken run.json, and stamps nothing on it', async (t) => {
+  const fx = reviewingFixture(t);
+  // `--max-ms` ends a helper that wrongly keeps beating, so that shows as `cap` instead of an hour's wait.
+  const helper = startCli(t, fx, fx.env, 'keepalive', 'task-9', '--interval-ms', '20', '--max-ms', '15000');
+  await beats(fx, 1);
+
+  // Swapped under the run lock, so a beat already in progress cannot write the old run back over the new one.
+  const lock = runLockFile(fx.home, fx.project);
+  await until(() => {
+    try {
+      fs.writeFileSync(lock, `${process.pid}\n${new Date().toISOString()}\n`, { flag: 'wx' });
+      return true;
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      return false;
+    }
+  }, 'the run lock never came free');
+  const next = readRunFile(fx);
+  next.runId = `${next.runId}-next`;
+  const replaced = `${JSON.stringify(next, null, 2)}\n`;
+  fs.writeFileSync(runFile(fx.home, fx.project), replaced);
+  fs.rmSync(lock);
+
+  assert.equal(endOf(await helper.done).ended, 'run');
+  assert.equal(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'), replaced);
+});
+
+test('keepalive refuses with exit 7 when another session leads the run, writing nothing', async (t) => {
+  const fx = reviewingFixture(t);
+  const file = runFile(fx.home, fx.project);
+  const led = readRunFile(fx);
+  led.driver = { sessionId: 'sess-other', at: led.updatedAt };
+  fs.writeFileSync(file, `${JSON.stringify(led, null, 2)}\n`);
+  const before = fs.readFileSync(file, 'utf8');
+  const out = await startCli(t, fx, fx.env, 'keepalive', 'task-9', '--interval-ms', '20').done;
+  assert.equal(out.status, 7, out.stderr);
+  assert.equal(fs.readFileSync(file, 'utf8'), before);
+});
+
+test('keepalive refuses with exit 1 and writes nothing when it cannot find its driver process', async (t) => {
+  const fx = reviewingFixture(t);
+  const before = fs.readFileSync(runFile(fx.home, fx.project), 'utf8');
+  const noDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-registry-'));
+  t.after(() => fs.rmSync(noDirectory, { recursive: true, force: true }));
+  const cases = {
+    'no session id': [{ ...fx.env, CLAUDE_CODE_SESSION_ID: undefined }, /CLAUDE_CODE_SESSION_ID/],
+    'no registry directory': [{ CLAUDE_CONFIG_DIR: noDirectory }, /could not be read/],
+    'a registry without this session': [{ CLAUDE_CONFIG_DIR: sessionRegistry(t, [{ pid: fx.driver.pid, sessionId: 'sess-other' }]) }, /no running entry for this session/]
+  };
+  for (const [name, [env, why]] of Object.entries(cases)) {
+    const out = await startCli(t, fx, env, 'keepalive', 'task-9', '--interval-ms', '20').done;
+    assertRefused(out, 1, why, name);
+    assert.equal(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'), before, name);
+  }
+});
+
+test('keepalive: a bad argument or an unknown item is exit 1, and no run is exit 3', async (t) => {
+  const fx = reviewingFixture(t);
+  const usage = /^usage: orchestrate\.mjs keepalive/m;
+  const cases = [
+    [[], usage],
+    [['task-9', '--interval-ms', '0'], /--interval-ms must be a positive integer: 0/],
+    [['task-9', '--interval-ms', 'x'], /--interval-ms must be a positive integer: NaN/],
+    [['task-9', '--max-ms', '-1'], /--max-ms must be a positive integer: -1/],
+    [['task-9', '--what'], usage],
+    [['task-77'], /unknown item id: task-77/]
+  ];
+  for (const [args, reason] of cases) {
+    const out = await startCli(t, fx, fx.env, 'keepalive', ...args).done;
+    assertRefused(out, 1, reason, `keepalive ${args.join(' ')}`);
+  }
+  const empty = orchFixture(t);
+  assert.equal((await startCli(t, empty, fx.env, 'keepalive', 'task-9').done).status, 3);
+});
+
+test('keepalive survives a run lock it cannot get: one stderr line, and the next tick beats', async (t) => {
+  const fx = reviewingFixture(t);
+  const lock = runLockFile(fx.home, fx.project);
+  const before = readRunFile(fx).updatedAt;
+  fs.writeFileSync(lock, `${process.pid}\n${new Date().toISOString()}\n`);
+  const helper = startCli(t, fx, { ...fx.env, BM_RUN_LOCK_TIMEOUT_MS: '40' }, 'keepalive', 'task-9', '--interval-ms', '20');
+  await until(() => /run\.json\.lock/.test(helper.stderr), 'no line about the held lock');
+  assert.equal(readRunFile(fx).updatedAt, before);
+  assert.equal(helper.proc.exitCode, null, 'a held lock ended the helper');
+  fs.rmSync(lock);
+  await until(() => readRunFile(fx).updatedAt !== before, 'no beat after the lock was released');
+  await endCli(helper);
+});
+
+test('keepalive makes a run read fresh again: after its first beat another session\'s claim is refused', async (t) => {
+  const fx = reviewingFixture(t);
+  const old = readRunFile(fx);
+  old.updatedAt = new Date(Date.now() - 16 * 60_000).toISOString();
+  fs.writeFileSync(runFile(fx.home, fx.project), `${JSON.stringify(old, null, 2)}\n`);
+  const helper = startCli(t, fx, fx.env, 'keepalive', 'task-9', '--interval-ms', '20');
+  await until(() => readRunFile(fx).updatedAt !== old.updatedAt, 'no beat');
+  assert.equal(runAs('sess-b', fx.project, fx.home, 'claim').status, 7);
+  await endCli(helper);
+});
+
+/** A tracker run holding `3` at `reviewing`, `5` at `needs-answers` and `7` released at `merged`, each with a claim comment. */
+async function reviewingTrackerFixture(t) {
+  const fx = trackerFixture(t);
+  const claims = { 3: ['reviewing', 503], 5: ['needs-answers', 505], 7: ['merged', 507] };
+  const ids = Object.keys(claims);
+  const gate = gateRoutes(ids.map((id) => apiItem(fx.project, Number(id), { section: 'bugs' })), Object.fromEntries(ids.map((id) => [id, GROOMED_BUG_BODY])));
+  const { out } = await withApi(gate, (port) => runApi(fx.project, fx.home, port, 'init', '--project', fx.project));
+  assert.equal(out.status, 0, out.stderr);
+  const seeded = readRunFile(fx);
+  for (const item of seeded.queue) {
+    const [stage, commentId] = claims[item.id];
+    item.stage = stage;
+    item.claim = { commentId };
+  }
+  fs.writeFileSync(runFile(fx.home, fx.project), `${JSON.stringify(seeded, null, 2)}\n`);
+  return fx;
+}
+
+test('keepalive on a tracker project heartbeats every claim the run holds on each beat, and none it released', async (t) => {
+  const fx = await reviewingTrackerFixture(t);
+  const env = { CLAUDE_CONFIG_DIR: sessionRegistry(t, [{ pid: spawnChild(t, 120_000).pid, sessionId: TEST_SESSION_ID }]) };
+  const { out, requests } = await withApi({ '/api/items/heartbeat': { status: 201, body: { commentId: 0, record: { v: 1 } } } }, (port) =>
+    startCli(t, fx, { ...env, BM_API_PORT: String(port) }, 'keepalive', '3', '--interval-ms', '20', '--max-ms', '400').done
+  );
+  const end = endOf(out);
+  const sent = posts(requests, 'heartbeat').map((r) => r.body.commentId);
+  assert.deepEqual(sent, Array.from({ length: end.beats }, () => [503, 505]).flat());
+});
+
+test('keepalive on a files project makes no request', async (t) => {
+  const fx = reviewingFixture(t);
+  const { out, requests } = await withApi({}, (port) => startCli(t, fx, { ...fx.env, BM_API_PORT: String(port) }, 'keepalive', 'task-9', '--interval-ms', '20', '--max-ms', '60').done);
+  assert.equal(endOf(out).ended, 'cap');
+  assert.deepEqual(requests, []);
+});
+
+// `keepalive` runs beside the driver's own commands, so the ones that change run.json during a review must apply their change to a read taken under the lock.
+// Staged rather than raced: the test holds the lock until the command is waiting for it, changes run.json meanwhile, and both changes must survive.
+test('stage, attention, assume and heartbeat apply their change to a read taken under the run lock', async (t) => {
+  const answers = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-assume-')), 'answers.json');
+  t.after(() => fs.rmSync(path.dirname(answers), { recursive: true, force: true }));
+  fs.writeFileSync(answers, JSON.stringify([{ question: 'q', answer: 'a' }]));
+  const item = (r, id) => r.queue.find((q) => q.id === id);
+  const cases = [
+    [['stage', 'task-9', 'fixing', '--fix-loop'], (r) => assert.deepEqual([item(r, 'task-9').stage, item(r, 'task-9').fixLoops], ['fixing', 5])],
+    [['attention', 'task-9', '--kind', 'parked', '--detail', 'mine'], (r) => assert.deepEqual(r.attention.map((a) => a.detail), ['theirs', 'mine'])],
+    [['assume', 'task-9', '--json', answers], (r) => assert.deepEqual(item(r, 'task-9').assumptions.map((a) => a.question), ['earlier', 'q'])],
+    [['heartbeat'], (r) => assert.notEqual(r.updatedAt, '2020-01-01T00:00:00.000Z')]
+  ];
+  for (const [args, check] of cases) {
+    const fx = reviewingFixture(t);
+    const file = runFile(fx.home, fx.project);
+    const lock = runLockFile(fx.home, fx.project);
+    const seeded = readRunFile(fx);
+    seeded.questionMode = 'decide';
+    fs.writeFileSync(file, `${JSON.stringify(seeded, null, 2)}\n`);
+
+    fs.writeFileSync(lock, `${process.pid}\n${new Date().toISOString()}\n`);
+    const cli = startCli(t, fx, { BM_RUN_LOCK_TIMEOUT_MS: '20000' }, ...args);
+    // `run.json.lock.<pid>` is the waiter's own stamp: it exists from the moment the command wants the lock until it has it.
+    await until(() => cli.proc.exitCode !== null || fs.existsSync(`${lock}.${cli.proc.pid}`), `${args[0]} never asked for the lock`);
+    assert.equal(cli.proc.exitCode, null, `${args[0]} wrote run.json without the lock`);
+
+    const meanwhile = readRunFile(fx);
+    item(meanwhile, 'task-1').note = 'written meanwhile';
+    item(meanwhile, 'task-9').fixLoops = 4;
+    item(meanwhile, 'task-9').assumptions = [{ question: 'earlier', answer: 'b' }];
+    meanwhile.attention = [{ id: 'task-1', kind: 'parked', detail: 'theirs' }];
+    meanwhile.updatedAt = '2020-01-01T00:00:00.000Z';
+    fs.writeFileSync(file, `${JSON.stringify(meanwhile, null, 2)}\n`);
+    fs.rmSync(lock);
+
+    const out = await cli.done;
+    assert.equal(out.status, 0, `${args[0]}: ${out.stderr}`);
+    const after = readRunFile(fx);
+    assert.equal(item(after, 'task-1').note, 'written meanwhile', `${args[0]} wrote its first read back`);
+    check(after);
+    if (args[0] === 'stage') assert.equal(JSON.parse(out.stdout).fixLoops, 5, 'stage printed a count it did not write');
+  }
+});
+
+test('stage and attention beside a fast keepalive lose no stage, no fix loop and no attention entry', async (t) => {
+  const fx = reviewingFixture(t);
+  const helper = startCli(t, fx, fx.env, 'keepalive', 'task-9', '--interval-ms', '1');
+  await beats(fx, 1);
+  const rounds = 15;
+  for (let n = 1; n <= rounds; n++) {
+    const staged = await startCli(t, fx, {}, 'stage', 'task-1', 'fixing', '--fix-loop').done;
+    assert.equal(staged.status, 0, staged.stderr);
+    const entry = await startCli(t, fx, {}, 'attention', 'task-1', '--kind', 'parked', '--detail', `entry ${n}`).done;
+    assert.equal(entry.status, 0, entry.stderr);
+    // A beat that read before those writes and lands after them is the loss, so give one the chance.
+    await beats(fx, 1);
+    const now = readRunFile(fx);
+    const other = now.queue.find((q) => q.id === 'task-1');
+    assert.deepEqual([other.stage, other.fixLoops, now.attention.length], ['fixing', n, n], `round ${n}`);
+  }
+  assert.equal(helper.proc.exitCode, null, helper.stderr);
+  await endCli(helper);
 });

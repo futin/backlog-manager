@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { classify } from './low-risk.mjs';
+import { SpawnTimeoutError, classify, runBounded } from './low-risk.mjs';
 
 const SCRIPT = fileURLToPath(new URL('./low-risk.mjs', import.meta.url));
 
@@ -15,13 +15,16 @@ const m = (p, added = 1, deleted = 0, x = {}) => ({ status: 'M', path: p, oldMod
 const a = (p, added = 1, deleted = 0, x = {}) => ({ status: 'A', path: p, oldMode: '000000', newMode: '100644', added, deleted, ...x });
 const other = (status, p, x = {}) => ({ status, path: p, oldMode: '100644', newMode: '100644', added: 1, deleted: 0, ...x });
 
+// The refusal every file outside the listed kinds gets (#911).
+const unlisted = (p) => `${p} is not on the low-risk list`;
+
 const CASES = [
   ['empty list', [], false, null, 'empty diff'],
   ['only backlog/ rename', [other('R', 'backlog/bugs/done/x.md', { oldPath: 'backlog/bugs/open/x.md', added: 0 })], false, null, 'empty diff'],
   ['backlog/ ignored next to docs', [other('R', 'backlog/bugs/done/x.md', { oldPath: 'backlog/bugs/open/x.md', added: 0 }), m('README.md', 3, 1)], true, 'docs'],
   ['docs no size limit', [m('docs/guide.md', 500, 200)], true, 'docs'],
   ['docs/conf.py is patch', [m('docs/conf.py', 1, 1)], true, 'patch'],
-  ['CMakeLists.txt is patch', [m('CMakeLists.txt', 1, 0)], true, 'patch'],
+  ['CMakeLists.txt is no longer patch: not listed (#911)', [m('CMakeLists.txt', 1, 0)], false, null, unlisted('CMakeLists.txt')],
   ['LICENSE.txt docs', [m('LICENSE.txt', 900, 0)], true, 'docs'],
   ['license docs', [m('license', 900, 0)], true, 'docs'],
   ['CLAUDE.md patch', [m('CLAUDE.md', 1, 0)], true, 'patch'],
@@ -30,9 +33,9 @@ const CASES = [
   ['tests with README', [m('test/a.test.ts', 300, 10), m('README.md', 5, 0)], true, 'tests'],
   ['spec file added', [a('src/foo.spec.ts', 50, 0)], true, 'tests'],
   ['tests/test_x.py added', [a('tests/test_x.py', 5, 0)], true, 'tests'],
-  ['jest.config is patch', [m('test/jest.config.ts', 1, 0)], true, 'patch'],
+  ['test/jest.config.ts is no longer patch: a runner config (#911)', [m('test/jest.config.ts', 1, 0)], false, null, unlisted('test/jest.config.ts')],
   ['setup-env.ts is patch', [m('test/setup-env.ts', 1, 0)], true, 'patch'],
-  ['conftest.py is patch', [m('conftest.py', 1, 0)], true, 'patch'],
+  ['conftest.py is no longer patch: a runner config (#911)', [m('conftest.py', 1, 0)], false, null, unlisted('conftest.py')],
   // #806: source under a test dir with no test name is harness — it changes how many suites behave, so it answers to patch's limits. Data files stay tests.
   ['test/helpers/env.ts is patch', [m('test/helpers/env.ts', 1, 0)], true, 'patch'],
   ['test/helpers/global-setup.ts is patch', [m('test/helpers/global-setup.ts', 1, 0)], true, 'patch'],
@@ -77,9 +80,59 @@ const CASES = [
   ['backlog/README.md denied', [m('backlog/README.md', 1, 0)], false, null, 'backlog/README.md is never low-risk'],
   ['in-place item edit stays bookkeeping', [m('backlog/bugs/open/x.md', 5, 0), m('README.md', 3, 1)], true, 'docs'],
   ['only item rename to done', [other('R', 'backlog/tasks/done/x.md', { oldPath: 'backlog/tasks/open/x.md', added: 0 })], false, null, 'empty diff'],
+  // An archive rename in the two sections execute never works itself is still the store's own move; `test/guards/item-dirs-twin.test.ts` pins the whole list.
+  ...['ideas', 'refactors'].map((section) => [
+    `${section} item rename to done stays bookkeeping`,
+    [other('R', `backlog/${section}/done/x.md`, { oldPath: `backlog/${section}/open/x.md`, added: 0 }), m('README.md', 3, 1)], true, 'docs',
+  ]),
   ['out-of-scope item stays bookkeeping', [m('backlog/out-of-scope/x.md', 2, 0), m('README.md', 1, 0)], true, 'docs'],
   ['nested path under a leaf denied', [m('backlog/bugs/open/sub/x.md', 1, 0)], false, null, 'backlog/bugs/open/sub/x.md is never low-risk'],
+  // The exemption is for `.md` item files only: a script dropped into an item directory is judged, not ignored as bookkeeping.
+  ['non-.md file in an item dir denied', [m('backlog/bugs/open/run.sh', 1, 0), m('README.md', 3, 1)], false, null, 'backlog/bugs/open/run.sh is never low-risk'],
   ['item renamed out of backlog/', [other('R', 'notes/x.md', { oldPath: 'backlog/bugs/open/x.md' })], false, null, 'backlog/bugs/open/x.md renamed'],
+  // The mirror: a source file moved INTO an item directory is a source file removed, not bookkeeping.
+  ['source renamed into an item dir', [other('R', 'backlog/bugs/open/a.md', { oldPath: 'src/a.ts' }), m('README.md', 3, 1)], false, null, 'src/a.ts renamed'],
+  // #911: a file is one of the listed kinds or the change is refused. The first 18 each came out as low risk before that.
+  ...[
+    'compose.yaml', 'compose.yml', 'docker-compose.yaml', '.npmrc', '.husky/pre-push', 'Makefile', 'Jenkinsfile', '.circleci/config.yml',
+    'pnpm-workspace.yaml', '.pnpmfile.cjs', 'Containerfile', 'bun.lockb', 'setup.py', 'scripts/deploy.sh', 'vite.config.ts', 'tsconfig.json',
+    'tests/run.sh', 'test/tsconfig.json',
+  ].map((p) => [`unlisted ${p}`, [m(p, 1, 0)], false, null, unlisted(p)]),
+  ...['src/thing.unknownext', 'src/Makefile', 'NOTES'].map((p) => [`unknown kind ${p}`, [m(p, 1, 0)], false, null, unlisted(p)]),
+  ...[
+    'packages/x/vite.config.ts', 'packages/x/setup.py', 'packages/x/scripts/build.mjs', '.github-tools/x.ts', 'packages/x/bin/cli.js', 'tools/ci/x.ts',
+    'packages/x/.eslintrc.js', 'packages/x/vitest.setup.ts', 'packages/x/conftest.py', 'packages/x/noxfile.py', 'packages/x/gulpfile.mjs',
+    'packages/x/Gruntfile.js', 'app/build.gradle.kts', 'packages/x/.storybook/main.ts',
+  ].map((p) => [`steers a tool at depth ${p}`, [m(p, 1, 0)], false, null, unlisted(p)]),
+  ['a root source file is not listed', [m('index.js', 1, 0)], false, null, unlisted('index.js')],
+  ['a refused file beside docs refuses the change', [m('README.md', 3, 1), m('Makefile', 1, 0)], false, null, unlisted('Makefile')],
+  ['unlisted beats added and the patch limits', [a('src/a.ts', 90, 0), m('Makefile', 1, 0)], false, null, unlisted('Makefile')],
+  ['test/setup.mts is patch', [m('test/setup.mts', 1, 0)], true, 'patch'],
+  ['test/setup.mts too big for patch', [m('test/setup.mts', 80, 0)], false, null, '80 lines, patch limit 40'],
+  ...['src/a.ts', 'src/a.mts', 'src/app.css', 'sub/AGENTS.md', 'GEMINI.md', 'agents/x.ts'].map((p) => [`still patch ${p}`, [m(p, 1, 0)], true, 'patch']),
+  ['agent instructions below scripts/ are not listed', [m('scripts/CLAUDE.md', 1, 0)], false, null, unlisted('scripts/CLAUDE.md')],
+  ['test data named like agent instructions is patch', [m('test/fixtures/CLAUDE.md', 80, 0)], false, null, '80 lines, patch limit 40'],
+  ['a .snap anywhere below a test dir is tests', [a('test/ui/a.snap', 300, 0)], true, 'tests'],
+  ['golden .txt below a test dir is tests', [a('pkg/spec/golden/out.txt', 300, 0)], true, 'tests'],
+  ['a test name on an unlisted extension is not listed', [m('src/deploy.test.sh', 1, 0)], false, null, unlisted('src/deploy.test.sh')],
+  ['an unlisted extension in a fixture dir is not listed', [m('test/fixtures/run.sh', 1, 0)], false, null, unlisted('test/fixtures/run.sh')],
+  ['a runner config in a fixture dir is not listed', [m('test/fixtures/jest.config.json', 1, 0)], false, null, unlisted('test/fixtures/jest.config.json')],
+  ['a runner config with a test name is not a test', [m('src/jest.config.test.ts', 1, 0)], false, null, unlisted('src/jest.config.test.ts')],
+  ['a fixture dir outside a test dir is not listed', [m('src/fixtures/data.json', 1, 0)], false, null, unlisted('src/fixtures/data.json')],
+  // Outside a test dir, test data is tests only with a test name (a jest snapshot beside its suite); without one it answered to patch's limits before #911
+  // and still does.
+  ['testdata outside a test dir is patch', [m('pkg/testdata/in.json', 40, 0)], true, 'patch'],
+  ['testdata outside a test dir too big for patch', [m('pkg/testdata/in.json', 300, 0)], false, null, '300 lines, patch limit 40'],
+  ['testdata outside a test dir added', [a('pkg/testdata/in.json', 5, 0)], false, null, 'pkg/testdata/in.json added'],
+  ['a snapshot beside its suite is tests', [a('src/__snapshots__/a.test.tsx.snap', 300, 0)], true, 'tests'],
+  // Case: extensions and special names read the same in any case — except where reading MORE names as tests would lift the size limits.
+  ['src/A.TS is patch', [m('src/A.TS', 1, 0)], true, 'patch'],
+  ...['packages/x/Vite.Config.ts', 'packages/x/Scripts/build.mjs', 'packages/x/SETUP.PY'].map((p) => [
+    `any case ${p}`, [m(p, 1, 0)], false, null, unlisted(p),
+  ]),
+  ...['packages/x/Package.JSON', '.GitHub/x.md'].map((p) => [`deny in any case ${p}`, [m(p, 1, 0)], false, null, `${p} is never low-risk`]),
+  ['an upper-case test name does not lift the limits', [m('src/a.TEST.ts', 80, 0)], false, null, '80 lines, patch limit 40'],
+  ['an upper-case test dir does not lift the limits', [m('Test/testdata/a.json', 80, 0)], false, null, '80 lines, patch limit 40'],
 ];
 
 for (const [name, entries, lowRisk, category, reason] of CASES) {
@@ -208,4 +261,33 @@ test('cli: missing --base is a usage error', () => {
   const r = run(makeRepo(), []);
   assert.equal(r.status, 2);
   assert.ok(r.stderr.includes('usage: low-risk.mjs --base <base>'), r.stderr);
+});
+
+// --- #913: every program this tool starts has a time limit -----------------------------------------------------------------------------------------------
+
+test('the runner refuses a call without a limit, kills a late child by name, and hands back a failure that came in time', () => {
+  assert.throws(() => runBounded('git', ['--version'], { encoding: 'utf8' }), /git was started without a time limit/);
+  assert.throws(() => runBounded('sleep', ['30'], { timeout: 300 }), (e) => e instanceof SpawnTimeoutError && e.message === 'sleep 30 did not finish within 300 ms');
+  const failed = runBounded('sh', ['-c', 'echo said >&2; exit 3'], { encoding: 'utf8', timeout: 20_000 });
+  assert.equal(failed.status, 3);
+  assert.equal(failed.stderr, 'said\n');
+});
+
+/** The environment of a run whose `git` hangs on any call containing `pattern` and hands the rest to the real one, under a 2 s limit. `exec`, so the limit
+ *  kills the sleep itself and no orphan outlives the case. */
+function hangingGit(dir, pattern) {
+  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const bin = fs.mkdtempSync(path.join(dir, 'hanging-git-'));
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"${pattern}"*) exec sleep 30;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  return { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, BM_SPAWN_TIMEOUT_MS: '2000', BM_WORKTREE_TIMEOUT_MS: '2000' };
+}
+
+test('cli: a git that hangs is a lowRisk:false verdict naming the command and the limit', () => {
+  const tree = makeRepo();
+  for (const [pattern, said] of [['fetch origin', 'git: git fetch origin main did not finish within 2 s'], ['merge-base', 'git: git merge-base HEAD origin/main did not finish within 2 s']]) {
+    const r = spawnSync(process.execPath, [SCRIPT, '--base', 'main'], { cwd: tree, encoding: 'utf8', env: hangingGit(work, pattern) });
+    assert.equal(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.deepEqual([out.lowRisk, out.reason], [false, said]);
+  }
 });

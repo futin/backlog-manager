@@ -39,13 +39,13 @@ import type { OrchestratorRun } from '../../shared/types';
  *
  * Route inventory — every `@Post` under `server/src`, by what it writes:
  *   covered, tier 2 settings (503): Jira boards, boards/delete, boards/sweep, repos, repo-defaults, skills, skills/delete, skills/order, builtin-models; dashboards entries,
- *   entries/delete, home, settings; time zone; GitLab sync; tracker sync; watchdog config.
+ *   entries/delete, entries/enabled, home, settings; time zone; GitLab sync; tracker sync; watchdog config.
  *   covered, tier 1 (memory is the truth): jira-link and jira-unlink answer 200 with `saveError` set; Jira mentions dismiss, restore, draft, discard and reply
  *   answer 503 and (reply) post nothing to Jira.
  *   covered, a read of the Jira settings (503): dispatch-jira, refused before the reservation, the assign or the spawn.
- *   covered, gated by the sync setting (`syncOffBlock`, 503 `database unavailable`, never the sync-off 409): the ten `/api/items/*` writes, dispatch, plan,
- *   orchestrate and resume of a tracker project, abort, a dispatch to a remote dashboard, prs/merge, prs/auto-merge, prs/update-branch and dispatch-pr-resolve
- *   (zero GitHub calls). Recovery paths that work from memory succeed: agents/stop and jira-stop.
+ *   covered, gated by the sync setting (`syncOffBlock`, 503 `database unavailable`, never the sync-off 409): the twelve `/api/items/*` writes, dispatch, plan,
+ *   orchestrate and resume of a tracker project, abort, a dispatch to a remote dashboard, prs/merge, prs/auto-merge, prs/update-branch, dispatch-pr-resolve
+ *   and dispatch-resolve-parked (zero GitHub calls). Recovery paths that work from memory succeed: agents/stop and jira-stop.
  *   excluded, they write no Mongo-backed state: review / headless / tick config and tick reset (files under `settings/`, which stay files by design); Jira
  *   issue/assign, issue/transition and sweep (Jira writes or reads only); GitLab sweep (GitLab only); tracker github/sweep, pulls refresh
  *   (GitHub only); pause (a control file); jira-open-desktop (a dashboard call); mentions/sweep (a Jira read).
@@ -69,6 +69,7 @@ const KEYS = [
   'BM_AGENTS_TOKEN_PRO',
   'BM_ORCH_HOME',
   'BM_ORCH_CONTROL_HOME',
+  'BM_RESOLVE_PARKED_HOME',
   GITHUB_TOKEN_ENV
 ] as const;
 
@@ -176,6 +177,7 @@ beforeAll(async () => {
   process.env.BM_AGENTS_TOKEN_PRO = 'tok-pro';
   process.env.BM_ORCH_HOME = join(tmp, 'orchestrator');
   process.env.BM_ORCH_CONTROL_HOME = join(tmp, 'settings', 'orchestrator-control');
+  process.env.BM_RESOLVE_PARKED_HOME = join(tmp, 'resolve-parked');
   process.env[GITHUB_TOKEN_ENV] = 'ghp_outageSweepSentinel';
 
   gh = new FakeGithub();
@@ -272,6 +274,7 @@ describe('with Mongo down', () => {
     ['/api/jira/builtin-models', { builtin: 'execute', model: 'opus', effort: null }],
     ['/api/dashboards/entries', { entry: { name: 'Pro2', url: 'http://pro2.test:4173', bmUrl: 'http://pro2.test:4322', host: 'pro2' } }],
     ['/api/dashboards/entries/delete', { name: 'Pro' }],
+    ['/api/dashboards/entries/enabled', { name: 'Pro', enabled: false }],
     ['/api/dashboards/home', { label: 'Max' }],
     ['/api/dashboards/settings', { threshold: 70 }],
     ['/api/settings/timezone', { timeZone: 'Europe/Belgrade' }],
@@ -297,7 +300,9 @@ describe('with Mongo down', () => {
     ['comment', { project: () => trackerPath, id: '#31', body: 'hello' }],
     ['queue', { project: () => trackerPath, id: '#31', queued: true }],
     ['review', { project: () => trackerPath, id: '#31', inReview: true }],
-    ['plan-review', { project: () => trackerPath, id: '#31', planReview: true }]
+    ['plan-review', { project: () => trackerPath, id: '#31', planReview: true }],
+    ['points', { project: () => trackerPath, id: '#31', points: 5 }],
+    ['unhold', { project: () => trackerPath, id: '#31', commentId: 100 }]
   ])('POST /api/items/%s on a tracker project is 503, not the sync-off 409, and calls GitHub never', async (route, shape) => {
     const body = { ...shape, project: shape.project() };
     gh.calls.length = 0;
@@ -415,6 +420,17 @@ describe('with Mongo down', () => {
     const res = await withMongoDown(app, () => post(path, body));
     expect(res.status).toBe(503);
     expect(res.body).toEqual(DOWN);
+    expect(gh.calls).toEqual([]);
+    expect(spawns()).toHaveLength(spawnsBefore);
+  });
+
+  it('answers dispatch-resolve-parked with 503 and calls GitHub zero times: its run is on disk, its sync gate is not', async () => {
+    const queue = [{ ...fixture.queue[0], id: '31', stage: 'parked' as const }];
+    writeRunFile(join(tmp, 'orchestrator'), trackerPath, { ...fixture, runId: 'run-20261223-134153', project: trackerPath, status: 'done', queue });
+    gh.calls.length = 0;
+    const spawnsBefore = spawns().length;
+    const res = await withMongoDown(app, () => post('/api/agents/dispatch-resolve-parked', { project: trackerPath, runId: 'run-20261223-134153' }));
+    expect({ status: res.status, body: res.body }).toEqual({ status: 503, body: DOWN });
     expect(gh.calls).toEqual([]);
     expect(spawns()).toHaveLength(spawnsBefore);
   });

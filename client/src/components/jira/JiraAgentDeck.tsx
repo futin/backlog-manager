@@ -4,9 +4,10 @@ import { useDeliveryIndex } from '../../hooks/useDeliveryIndex';
 import { useNarrow } from '../../hooks/useNarrow';
 import { ticketDelivery } from '../../lib/delivery';
 import { openDesktopJira } from '../../lib/jira-api';
+import { knownSkills } from '../../lib/jira-config';
 import { deckCrumb, deckTally, type DeckEntry } from '../../lib/jira-deck';
 import { openButtons, stripTitle } from '../../lib/jira-sessions';
-import { browserPlatform, fullPageTitle, wantsPage, wantsPageAux } from '../../lib/open-intent';
+import { pageClickProps } from '../../lib/open-intent';
 import { sessionTone } from '../../lib/tones';
 import { pollAge } from '../../lib/tracker';
 import { STATE_LABEL } from '../../../../shared/jira-sessions';
@@ -83,12 +84,12 @@ function DeckCard({
   onOpenIssue: (issue: JiraIssue) => void;
   onOpenPage?: (issue: JiraIssue) => void;
 }) {
-  const { data } = useJiraContext();
+  const { config } = useJiraContext();
   const phone = useNarrow();
   const handover = useAction();
   const { issue, link, state } = entry;
   const row = link?.row ?? null;
-  const crumb = deckCrumb(entry, data?.skills ?? [], { lead: false });
+  const crumb = deckCrumb(entry, knownSkills(config), { lead: false });
   const pct = row?.contextPct;
   const sessionId = link?.sessionId ?? null;
   const buttons = link !== null && sessionId !== null ? openButtons(link, row, state, { phone, wide: false }) : null;
@@ -112,11 +113,7 @@ function DeckCard({
         <button
           type="button"
           className="jira-deck-title"
-          title={onOpenPage === undefined ? undefined : fullPageTitle(browserPlatform())}
-          onClick={(e) => (onOpenPage !== undefined && wantsPage(e) ? onOpenPage(issue) : onOpenIssue(issue))}
-          onAuxClick={(e) => {
-            if (onOpenPage !== undefined && wantsPageAux(e)) onOpenPage(issue);
-          }}
+          {...pageClickProps(() => onOpenIssue(issue), onOpenPage && (() => onOpenPage(issue)))}
         >
           {issue.summary}
         </button>

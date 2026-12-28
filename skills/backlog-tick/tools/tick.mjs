@@ -2,7 +2,7 @@
 // tick: pick at most ONE unit of backlog work per scheduled tick — an execute of a ready bug or task, or a groom of an ungroomed bug or a refactor —
 // when nothing else is in this project's pipeline, and remember what each tick did so a failure is not retried until the item changes.
 //
-//   tick.mjs decide [--max-prs M] [--max-plans N] [--max-usage P] [--base <ref>] [--lock-ttl <minutes>] [--dry-run | --peek]
+//   tick.mjs decide [--max-prs M] [--max-plans N] [--max-usage P] [--max-points S] [--base <ref>] [--lock-ttl <minutes>] [--dry-run | --peek]
 //   tick.mjs record <id> ok|failed --kind groom|execute [--reason <text>]
 //   tick.mjs status [--json]
 //   tick.mjs forget <id>
@@ -15,7 +15,8 @@
 // left (see `cmdRecord`). An omitted `--max-prs` / `--max-plans` falls back to `tick.json`'s `maxPrs` / `maxPlans` (Runs › Settings › Backlog tick), then to
 // 2 / 3: a flag is a fact about one schedule, the setting the machine's default for every job that does not say (#378). `--max-usage P` is the same shape for
 // the five-hour usage cap (flag, else `maxUsage`, else off) and holds the tick as `idle` while the board's usage reading is at or over it (gate 3d,
-// `cmdDecide`; docs/subsystems/skills.md, "Gate 3d"). The design is
+// `cmdDecide`; docs/subsystems/skills.md, "Gate 3d"). `--max-points S` is that shape again (flag, else `maxPoints`, else off) and picks rather than holds: only
+// an item scored S or below is executed, one nobody scored is not, and grooming is not limited (step 5). The design is
 // docs/superpowers/specs/2026-10-22-backlog-tick-design.md; this header keeps only what the code needs.
 //
 // What this file never does, each for a reason worth keeping:
@@ -24,11 +25,11 @@
 //     same refs.
 //   - **It imports nothing from another skill's `tools/`, nor from `server/` or `shared/`**, and shells out to neither `orchestrate.mjs` nor `backlog.mjs`: an
 //     install is a copy of whatever shipped, and a prune of one skill must never break another (CLAUDE.md Invariants). Every borrowed rule is a TWIN with a
-//     comment naming its original, in `tick-lib.mjs` or below.
+//     comment naming its original, in `tick-lib.mjs`, `tick-hold.mjs` or below.
 //   - **It never writes outside `tickHome()` — save one API write on a tracker project.** The lock, `state.json` and `last-decide.json` are
-//     `tick-state.mjs`'s, and only there. The exception is #835's shared tick outcome: `record … failed` and `forget` POST one comment to the issue through
-//     `/api/items/comment` (`apiPost`), because a failure recorded only on this machine let every other machine run the same failed item again. Nothing else
-//     in this file writes, through the API or otherwise.
+//     `tick-state.mjs`'s, and only there. The exception is #835's shared tick outcome: `record … failed`, the recovery of a killed tick (`recover`, #886) and
+//     `forget` POST one comment to the issue through `/api/items/comment` (`apiPost`), because a failure recorded only on this machine let every other machine
+//     run the same failed item again. Nothing else in this file writes, through the API or otherwise.
 //
 // Async on purpose, and safe to end with `process.exitCode = await main(...)` for the reason `backlog.mjs` and `jira.mjs` give (the skill-CLI exit invariant):
 // every `fetch` is awaited to completion with `connection: close`, its timeout is an `AbortSignal.timeout` (an unref'd timer), and every child is `spawnSync`,
@@ -38,6 +39,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { HALT_DEFAULT, MAX_PLANS_DEFAULT, MAX_PRS_DEFAULT, USAGE_MAX, USAGE_MIN, readTickSettings, streakOf } from './tick-breaker.mjs';
+import { ownAccountUuid, readUsageHoldTwin } from './tick-hold.mjs';
 import {
   CLAIM_STALE_MS,
   apiBase,
@@ -50,6 +52,8 @@ import {
   orchHome,
   orderExecute,
   orderGroom,
+  POINTS,
+  pointsOf,
   projectDir,
   projectSource,
   readFrontmatter,
@@ -72,12 +76,13 @@ import {
 } from './tick-state.mjs';
 
 const USAGE = `usage:
-  tick.mjs decide [--max-prs M] [--max-plans N] [--max-usage P] [--base <ref>] [--lock-ttl <minutes>] [--dry-run | --peek]
+  tick.mjs decide [--max-prs M] [--max-plans N] [--max-usage P] [--max-points S] [--base <ref>] [--lock-ttl <minutes>] [--dry-run | --peek]
   tick.mjs record <id> ok|failed --kind groom|execute [--reason <text>]
   tick.mjs status [--json]
   tick.mjs forget <id>
 an omitted --max-prs / --max-plans is tick.json's maxPrs / maxPlans (Runs › Settings › Backlog tick), else 2 / 3
---max-usage P (1-100) holds the tick while this machine's five-hour Claude usage is at or over P%; omitted, tick.json's maxUsage, else off`;
+--max-usage P (1-100) holds the tick while this machine's five-hour Claude usage is at or over P%; omitted, tick.json's maxUsage, else off
+--max-points S (${POINTS.join(', ')}) executes only items scored S or below, never one with no score; omitted, tick.json's maxPoints, else no limit`;
 
 // Three hours: comfortably above any sane job `timeout:`, so a lock this old belongs to a tick the dashboard killed (spec, "A tick the dashboard killed").
 const DEFAULT_LOCK_TTL_MIN = 180;
@@ -108,6 +113,16 @@ function ghTimeoutMs() {
   return Number.isInteger(raw) && raw > 0 ? raw : GH_TIMEOUT_MS;
 }
 
+// Every program this tool starts goes through `runBounded`, which refuses to start one without a limit (#913): a git waiting on a lock or a dead disk held
+// `decide`, and the scheduled step with it, for as long as it liked. `BM_SPAWN_TIMEOUT_MS` exists for the tests alone, read per call and ignored unless it is a
+// positive integer.
+const SPAWN_TIMEOUT_MS = 60_000;
+
+function spawnTimeoutMs() {
+  const raw = Number(process.env.BM_SPAWN_TIMEOUT_MS);
+  return Number.isInteger(raw) && raw > 0 ? raw : SPAWN_TIMEOUT_MS;
+}
+
 const MARKER = '[backlog-tick]';
 
 // Twin: `SECTIONS` in skills/backlog/tools/backlog.mjs — the directory under `backlog/` and the id prefix its files carry.
@@ -127,10 +142,29 @@ class UsageError extends Error {}
 
 const shown = (value) => (value === undefined ? 'nothing' : JSON.stringify(value));
 
+// --- child processes -----------------------------------------------------
+
+/** A program that did not finish within its limit. It says nothing about what it was asked, so it is never read as "no": `main` exits 2 on it. */
+class SpawnTimeoutError extends Error {}
+
+// The one place this tool starts a program: `spawnSync`'s own result plus `timedOut`, null or the sentence naming the command and the limit. A timeout THROWS
+// unless the caller says it reads `timedOut` itself, so forgetting is loud.
+export function runBounded(command, args, { timeout, ...options } = {}, { timeoutAsResult = false } = {}) {
+  if (!Number.isInteger(timeout) || timeout <= 0) throw new TypeError(`${command} was started without a time limit`);
+  const result = spawnSync(command, args, { ...options, timeout });
+  if (result.error?.code !== 'ETIMEDOUT') return { ...result, timedOut: null };
+  const limit = timeout % 1000 === 0 ? `${timeout / 1000} s` : `${timeout} ms`;
+  const timedOut = `${[command, ...args].join(' ').slice(0, 200)} did not finish within ${limit}`;
+  if (!timeoutAsResult) throw new SpawnTimeoutError(timedOut);
+  return { ...result, timedOut };
+}
+
 // --- git (read-only) -----------------------------------------------------
 
+// `ok: false` is git's own "no". A git that never answered throws instead: as a "no" it would read as "no ready bug or task" about a backlog nobody read.
+
 function git(root, args) {
-  const r = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const r = runBounded('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: spawnTimeoutMs() });
   return { ok: r.status === 0, stdout: r.stdout ?? '' };
 }
 
@@ -300,10 +334,19 @@ async function apiPost(route, body, timeoutMs = API_TIMEOUT_MS) {
   }
 }
 
-// Publish one tick outcome on a tracker issue (#835). Answers the `apiPost` result; the caller decides what a failure means — `record` warns and keeps its
-// exit, because the local record already stands, while `forget` fails, because a person who asked for a retry everywhere did not get one.
+// Publish one tick outcome on a tracker issue (#835). Answers the `apiPost` result; the caller decides what a failure means — `publishFailure` warns, because
+// the local record already stands, while `forget` fails, because a person who asked for a retry everywhere did not get one.
 function publishTickOutcome({ root }, id, record) {
   return apiPost('/api/items/comment', { project: root, id, body: renderTickOutcome({ v: 1, ...record, host: hostIdentity(), at: new Date().toISOString() }) });
+}
+
+// #835: a tracker failure is published on the issue, so every other machine's `decide` skips it too. Only a `failed` WITH a hash — the record that skips
+// something; a hashless one (the body could not be read) skips nothing here either. A publish that does not land costs the other machines one re-run, not
+// this record, so it is one warning and the caller's answer and exit code stand. Its two callers are `cmdRecord` and `recover`.
+async function publishFailure(ctx, id, { kind, hash, reason }) {
+  if (!ctx.tracker || hash === undefined) return;
+  const posted = await publishTickOutcome(ctx, id, { outcome: 'failed', kind, hash, reason });
+  if (!posted.ok) process.stderr.write(`tick.mjs: could not publish the failure of ${id} to the tracker (${posted.status}); other machines may run it again\n`);
 }
 
 function parseJson(text) {
@@ -337,18 +380,15 @@ function markerRepo(root) {
 // --- open execute PRs ----------------------------------------------------
 
 // Every open PR whose head starts with `execute/` — hand-run `--finish pr` PRs included, because the cap is about the review pile, not who made it. `null` for
-// every way the count cannot be trusted: no `gh`, a non-zero exit, a `gh` killed at `GH_TIMEOUT_MS` (`r.error` is ETIMEDOUT), output that is not a JSON
+// every way the count cannot be trusted: no `gh`, a non-zero exit, a `gh` killed at `GH_TIMEOUT_MS` (`timedOut`), output that is not a JSON
 // list, or a list that reached the limit and may have been cut. The repo squash-merges, so a branch's merged state cannot be read from git alone, and no
 // count is safer than a wrong one: execute is capped. `GH_PROMPT_DISABLED` makes a `gh` that wants input fail at once instead of waiting on a terminal no
 // one is at.
 function openExecutePrs(root) {
-  const r = spawnSync('gh', ['pr', 'list', '--state', 'open', '--limit', String(GH_PR_LIMIT), '--json', 'headRefName'], {
-    cwd: root,
-    encoding: 'utf8',
-    timeout: ghTimeoutMs(),
-    env: { ...process.env, GH_PROMPT_DISABLED: '1' }
-  });
-  if (r.error || r.status !== 0) return null;
+  const args = ['pr', 'list', '--state', 'open', '--limit', String(GH_PR_LIMIT), '--json', 'headRefName'];
+  const options = { cwd: root, encoding: 'utf8', timeout: ghTimeoutMs(), env: { ...process.env, GH_PROMPT_DISABLED: '1' } };
+  const r = runBounded('gh', args, options, { timeoutAsResult: true });
+  if (r.timedOut || r.error || r.status !== 0) return null;
   let list;
   try {
     list = JSON.parse(r.stdout);
@@ -397,7 +437,7 @@ function intFlag(name, value, min) {
 
 // An unflagged cap is `null`, not a default: the default is `tick.json`'s, and that file is read only at step 3b, once the lock is settled (`cmdDecide`).
 function parseDecide(argv) {
-  const opts = { maxPrs: null, maxPlans: null, maxUsage: null, base: null, lockTtl: DEFAULT_LOCK_TTL_MIN, dryRun: false, peek: false };
+  const opts = { maxPrs: null, maxPlans: null, maxUsage: null, maxPoints: null, base: null, lockTtl: DEFAULT_LOCK_TTL_MIN, dryRun: false, peek: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--dry-run') opts.dryRun = true;
@@ -412,6 +452,11 @@ function parseDecide(argv) {
         throw new UsageError(`--max-usage needs an integer ${USAGE_MIN}-${USAGE_MAX}, got ${shown(v)}`);
       }
       opts.maxUsage = Number(v);
+    } else if (a === '--max-points') {
+      // Strict where the file's reader rounds down (`readPointsCap`): whoever typed the flag is there to be told, and a gate must fail loudly here too.
+      const v = argv[++i];
+      opts.maxPoints = pointsOf(v);
+      if (opts.maxPoints === null) throw new UsageError(`--max-points needs one of ${POINTS.join(', ')}, got ${shown(v)}`);
     } else if (a === '--lock-ttl') opts.lockTtl = intFlag(a, argv[++i], 1);
     else if (a === '--base') {
       const v = argv[++i];
@@ -430,58 +475,6 @@ function parseDecide(argv) {
 // exact — the tests pin the whole sentence.
 function haltedReason(streak, haltAfter) {
   return `halted: ${streak} failures in a row (halt after ${haltAfter}) — reset on the board, Runs › Ticks`;
-}
-
-// Twin: `ownAccountUuid` in skills/backlog-orchestrate/tools/orchestrate.mjs — the Claude account this process runs on, `null` when it cannot tell. A config
-// folder that is set but holds no usable login is `null`, never the home's: that one is another account.
-const ACCOUNT_ID = /^[A-Za-z0-9-]{1,64}$/;
-function ownAccountUuid(env = process.env) {
-  try {
-    const config = JSON.parse(fs.readFileSync(path.join(env.CLAUDE_CONFIG_DIR || env.HOME || os.homedir(), '.claude.json'), 'utf8'));
-    const id = config?.oauthAccount?.accountUuid;
-    return typeof id === 'string' && ACCOUNT_ID.test(id) ? id : null;
-  } catch {
-    return null;
-  }
-}
-
-// Twin: `readUsageHold` in skills/backlog-orchestrate/tools/orchestrate.mjs, narrowed to the one field a tick reads. The hold files are the orchestrator's —
-// `<orchHome>/usage-hold-<accountUuid>.json`, one per Claude account, written by its `watch` and `inspect` when a session ends on the usage limit (#628) — and
-// read-only from here, as `run.json` is. They sit beside the projects on purpose: the limit belongs to the account, not to the project whose session hit it, so
-// a tick in any project that started a unit before the reset would spend its whole session on one error and record a failure against the breaker for a cause no
-// item has. The shape check is the original's — an object with a parseable `until` and an object `source` — so a file either tool would ignore, both ignore;
-// anything that cannot be read is no hold, never a throw, because a tick that refused to run over a broken file nobody is watching would stop the machine's
-// ticks for good. Only a FUTURE `until` holds: a past one is history the next limit overwrites, and nothing ever deletes it.
-function readHoldFileTwin(name, nowMs) {
-  let parsed;
-  try {
-    parsed = JSON.parse(fs.readFileSync(path.join(orchHome(), name), 'utf8'));
-  } catch {
-    return null;
-  }
-  const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-  if (!isObject(parsed) || typeof parsed.until !== 'string' || !isObject(parsed.source)) return null;
-  const untilMs = Date.parse(parsed.until);
-  if (!Number.isFinite(untilMs) || untilMs <= nowMs) return null;
-  return { until: parsed.until, untilMs };
-}
-
-// The hold a tick on this account waits for: the later of its own account's file and `usage-hold.json`, which names no account — an older installed
-// orchestrator wrote it, or one that could not tell its login — and so counts for every one. A tick that cannot tell its OWN account counts every file: it may
-// be on the held one, and waiting costs a tick while guessing wrong costs a session.
-const SHARED_HOLD = 'usage-hold.json';
-const HOLD_NAME = /^usage-hold(-[A-Za-z0-9-]{1,64})?\.json$/;
-function readUsageHoldTwin(nowMs, accountUuid) {
-  let names = [SHARED_HOLD, `usage-hold-${accountUuid}.json`];
-  if (accountUuid === null) {
-    try {
-      names = fs.readdirSync(orchHome()).filter((name) => HOLD_NAME.test(name));
-    } catch {
-      return null;
-    }
-  }
-  const holds = names.map((name) => readHoldFileTwin(name, nowMs)).filter((hold) => hold !== null);
-  return holds.reduce((best, hold) => (best === null || hold.untilMs > best.untilMs ? hold : best), null);
 }
 
 async function cmdDecide(argv) {
@@ -535,6 +528,8 @@ async function cmdDecide(argv) {
   // counting, so the board always shows the cap the tick actually applied.
   caps.maxPrs = opts.maxPrs ?? settings.maxPrs;
   caps.maxPlans = opts.maxPlans ?? settings.maxPlans;
+  // Not a member of `caps`: the board reads that object by shape, and the verdict's reason already says what the limit held back.
+  const maxPoints = opts.maxPoints ?? settings.maxPoints;
   const state = readState(dir);
   const { streak } = streakOf(state.recent, settings.resetAt[root]);
   if (streak >= settings.haltAfter) return say('idle', haltedReason(streak, settings.haltAfter));
@@ -602,15 +597,22 @@ async function cmdDecide(argv) {
     ? mine.filter((it) => it.status === 'open' && it.planReview === true).length
     : itemsOnDisk(root, ALL_SECTIONS).filter((it) => awaitsReview(readText(it.file) ?? '')).length;
 
-  // 5. Execute, when the review pile has room.
+  // 5. Execute, when the review pile has room — and only from a base that is a local branch (#886), because that is what execute's worktree is cut from. Asked
+  // here and not left to the candidates: against a missing base every files item reads as uncommitted, which came out as "no ready bug or task", and a tracker
+  // item's execute was handed out only to stop on it and be recorded, and published, as the item's own failure. Said before the PR caps, which clear by
+  // themselves: this one waits for a person. A groom needs no base, so step 6 still runs. With a largest item set (`maxPoints`) and nothing that fits it, the reason
+  // counts what the limit held back: "no ready bug or task" would send a person looking for work that is there.
   caps.openPrs = openExecutePrs(root);
+  const baseIsLocal = branchExists(root, base);
   let executeWhy;
   let pick = null;
-  if (caps.openPrs === null) executeWhy = 'cannot count open PRs';
+  if (!baseIsLocal) executeWhy = `base ${base} is not a local branch — pass --base, or run git remote set-head origin -a`;
+  else if (caps.openPrs === null) executeWhy = 'cannot count open PRs';
   else if (caps.openPrs >= caps.maxPrs) executeWhy = `${caps.openPrs} open execute PRs (cap ${caps.maxPrs})`;
   else {
-    pick = tracker ? await trackerExecuteCandidate(ctx, mine, state) : filesExecuteCandidate(ctx, base, state);
-    if (pick === null) executeWhy = 'no ready bug or task';
+    const found = tracker ? await trackerExecuteCandidate(ctx, mine, state, maxPoints) : filesExecuteCandidate(ctx, base, state, maxPoints);
+    pick = found.item;
+    if (pick === null) executeWhy = nothingReady(maxPoints, found);
   }
   if (pick !== null) {
     // The low-risk auto-merge flag rides only an execute, and only when the lock TTL can outlast the wait it starts: an armed execute holds this lock for up to
@@ -638,11 +640,13 @@ async function cmdDecide(argv) {
   // `maxPlans` — that count reads the mark — so the pile cap alone would let a tick whose execute is capped groom one own item per tick with no bound,
   // stacking plans nobody executes. Hence the throttle: own items are groomed only while execute is NOT capped, i.e. step 5 counted the open PRs, found room
   // and simply had nothing ready (`ownAllowed`). A failed or untrustworthy count (`openPrs === null`) throttles too: it is the same "cannot prove room" that
-  // stops execute. What it does NOT guarantee: one unexecuted own plan at most. A tick that grooms one is followed by a tick that may execute it — or may
-  // not (the plan fails its own gates, execute is skipped by a failure record), and then the next uncapped tick grooms another. It bounds the pile by the
-  // execute cap's own cadence, not by a count. And `maxPlans` still blocks own grooms too, checked first and unchanged: a full pile of OUTSIDERS' plans says
-  // a person is behind on review, and adding even unmarked plans then only adds to what they will find (spec, autopilot decision 4).
-  const ownAllowed = caps.openPrs !== null && caps.openPrs < caps.maxPrs;
+  // stops execute; so does a base that is no local branch, since nothing can execute until a person fixes it. What it does NOT guarantee: one unexecuted own
+  // plan at most. A tick that grooms one is followed by a tick that may execute it — or may not (the plan fails its own gates, execute is skipped by a failure
+  // record), and then the next uncapped tick grooms another. It bounds the pile by the execute cap's own cadence, not by a count. And `maxPlans` still blocks
+  // own grooms too, checked first and unchanged: a full pile of OUTSIDERS' plans says a person is behind on review, and adding even unmarked plans then only
+  // adds to what they will find (spec, autopilot decision 4). The largest item (`maxPoints`) is deliberately NOT a throttle here: a plan over it waits for a
+  // machine with a higher limit, not for this one, so own plans above it may collect without a bound, which is the behaviour the user chose with the limit.
+  const ownAllowed = baseIsLocal && caps.openPrs !== null && caps.openPrs < caps.maxPrs;
   let groomWhy;
   let groom = null;
   if (caps.planReview >= caps.maxPlans) groomWhy = `${caps.planReview} plans awaiting review (cap ${caps.maxPlans})`;
@@ -685,7 +689,7 @@ function recordCaps(dir, verdict, caps, now) {
 function act(dir, ctx, base, now, opts, caps, say, unit) {
   if (!opts.dryRun) {
     // The base COMMIT, not its name (tick-state.mjs's `Lock`): `record` and a recovery hash the blob at the commit `decide` read, so an item committed between
-    // the two cannot make a failure look like one on the new text.
+    // the two cannot make a failure look like one on the new text. The name alone is left only for a groom whose base is no local branch, which hashes no blob.
     const lock = { host: os.hostname(), verdict: { kind: unit.kind, id: unit.id }, base: commitOf(ctx.root, base) ?? base, at: new Date(now).toISOString() };
     // The API's boot stamp as this tick saw it (tracker projects only, and only when the server sent one) — identity, never ordering: see `environmentOf`.
     if (typeof ctx.bootedAt === 'string') lock.bootedAt = ctx.bootedAt;
@@ -784,14 +788,33 @@ function awaitsReview(text) {
   return !complete || isMarked(fields['plan-review']);
 }
 
+// How an item stands against the largest item a tick may execute: `null` when it may run (or there is no limit), else which of the two reasons holds it. An
+// item nobody scored is held too, since the limit is there to keep big work off this machine and an unknown size is no proof of a small one.
+function heldByPoints(points, maxPoints) {
+  if (maxPoints === null) return null;
+  if (points === null) return 'unscored';
+  return points > maxPoints ? 'above' : null;
+}
+
+// Why step 5 found nothing. A part that counts zero is left out, and with nothing held back the sentence is the one a tick without a limit prints.
+function nothingReady(maxPoints, { above, unscored }) {
+  if (above + unscored === 0) return 'no ready bug or task';
+  const parts = [above > 0 ? `${above} over the limit` : null, unscored > 0 ? `${unscored} not scored` : null].filter((part) => part !== null);
+  return `no ready bug or task scored ${maxPoints} or below (${above + unscored} held back: ${parts.join(', ')})`;
+}
+
+// Both execute candidates answer `{ item, above, unscored }`: the pick, or `null` with how many otherwise ready items the largest-item limit held back. The
+// counts mean something only when `item` is null, since a pick ends the walk. The limit is asked after every check that says an item is not this tick's to
+// run, so an item waiting for review or already in a PR is not blamed on it, and before the failure record, which on a tracker costs a body read.
+
 // Files: LISTED off the working tree's `open/`, READ at `<base>` — the shape of orchestrate.mjs's `listOpenItems` plus its `<base>` read. Both halves are a
 // veto. The listing is the working tree's because a groom's rejection or archive is uncommitted by design: an item moved out of `open/` on disk is decided
 // against, and listing at `<base>` would execute it anyway. The bytes are `<base>`'s because they are what execute's worktree will hold — `groomed`,
-// `runner-fix`, `plan-review` and the hash all come off that blob, so a `plan-review:` line deleted only on disk is not an approval yet, and an item with no
+// `runner-fix`, `plan-review`, `points` and the hash all come off that blob, so a `plan-review:` line deleted only on disk is not an approval yet, and an item with no
 // blob at `<base>` (never committed there) is not a candidate. Neither is one whose frontmatter is not complete (#910): a byte-order mark or a stray blank line
 // before the opening `---` hides every mark under it, and "no `plan-review` seen" is not "not marked". There is no files `in-review` marker; that guard is a
 // tracker label.
-function filesExecuteCandidate({ root }, base, state) {
+function filesExecuteCandidate({ root }, base, state, maxPoints) {
   const items = [];
   for (const it of itemsOnDisk(root, ['bugs', 'tasks'])) {
     const rel = path.relative(root, it.file).split(path.sep).join('/');
@@ -800,38 +823,55 @@ function filesExecuteCandidate({ root }, base, state) {
     const { fields, body, complete } = readFrontmatter(text);
     if (!complete) continue;
     const groomed = deriveGroomed(it.section, body);
-    items.push({ ...it, text, groomed, runnerFix: isMarked(fields['runner-fix']), planReview: isMarked(fields['plan-review']) });
+    const points = pointsOf(fields.points);
+    items.push({ ...it, text, groomed, points, runnerFix: isMarked(fields['runner-fix']), planReview: isMarked(fields['plan-review']) });
   }
+  const held = { above: 0, unscored: 0 };
   for (const it of orderExecute(items)) {
     if (it.groomed !== true || it.planReview) continue;
     if (executeTaken(root, it.id)) continue;
+    const why = heldByPoints(it.points, maxPoints);
+    if (why !== null) {
+      held[why]++;
+      continue;
+    }
     if (isSkipped(state.items[it.id], contentHash(it.text), 'execute')) continue;
-    return it;
+    return { item: it, ...held };
   }
-  return null;
+  return { item: null, ...held };
 }
 
 // Tracker: the API's own rows for this project. The body is fetched only for an issue that passed every other check, and one whose body cannot be read is
-// passed over this tick — its failure record cannot be checked against it. Three API marks take an issue out besides an ungroomed body: `planReview` (a plan
-// nobody has approved), `inReview` (a PR already open) and `unvetted` (#341 — filed from outside the repo and not yet pinned by a trusted groom, so its plan is
-// a stranger's text; the server's `UNVETTED_REASON` gate says the same). An unvetted groomed bug is no groom candidate either (`groomed` is true), so a tick
-// never vets one: that is a person's or a trusted session's groom.
-async function trackerExecuteCandidate({ root }, mine, state) {
+// passed over this tick — its failure record cannot be checked against it. Five API marks take an issue out besides an ungroomed body: `planReview` (a plan
+// nobody has approved), `inReview` (a PR already open), `unvetted` (#341 — filed from outside the repo and not yet pinned by a trusted groom, so its plan is
+// a stranger's text; the server's `UNVETTED_REASON` gate says the same), and `hold` (a run stopped it for a person, who has not cleared it — skipped before the
+// points counts, so it is never reported as held back by a limit), and `commentsUnread` beside it (the server has not read the comments a hold is derived
+// from since it started, so the next tick asks again). An unvetted groomed bug is no groom candidate either (`groomed` is true), so a tick never vets one:
+// that is a person's or a trusted session's groom.
+async function trackerExecuteCandidate({ root }, mine, state, maxPoints) {
   const items = mine
     .filter((it) => it.status === 'open' && (it.section === 'bugs' || it.section === 'tasks'))
     .map((it) => ({ ...it, runnerFix: it.runnerFix === true }));
+  const held = { above: 0, unscored: 0 };
   for (const it of orderExecute(items)) {
     if (it.groomed !== true || it.planReview === true || it.inReview === true || it.unvetted === true) continue;
+    if (it.hold !== undefined || it.commentsUnread === true) continue;
     if (executeTaken(root, it.id)) continue;
+    // A row with no `points` key (nobody scored it, or an older server) is not scored.
+    const why = heldByPoints(pointsOf(it.points), maxPoints);
+    if (why !== null) {
+      held[why]++;
+      continue;
+    }
     const body = await issueBody(it.path);
     if (body === null) continue;
     // This machine's record, then the one another machine published on the issue (#835) — the same rule over both, so a failure anywhere skips the item
     // here until its body changes. The shared one is never copied into `state.json`: it is not this machine's history, and the breaker must not count it.
     const hash = contentHash(body, { tracker: true });
     if (isSkipped(state.items[it.id], hash, 'execute') || isSkipped(it.tickOutcome, hash, 'execute')) continue;
-    return it;
+    return { item: it, ...held };
   }
-  return null;
+  return { item: null, ...held };
 }
 
 // Files: the WORKING TREE, where step 5 read `<base>` — a tick's groom is uncommitted by design, so a `<base>` read would still see last night's bug as
@@ -858,8 +898,13 @@ function filesGroomCandidate({ root }, state) {
 // `ownAllowed` false (execute capped, step 6 says why) drops every item a repo writer filed BEFORE `groomTaken`, the body read and the failure record, and
 // `throttled` reports that at least one was dropped — so the idle reason names the throttle whenever an own item was waiting, even one those later checks
 // would have skipped too. It answers `{ item, throttled }`; `item` is `null` when nothing qualified.
+//
+// `commentsUnread` is the one API mark this pick reads. A hold does not stop a groom, but a session at work on the issue does, and `busyReason` sees that
+// session only through the `holder` such a row may be missing. The next tick asks again.
 async function trackerGroomCandidate({ root }, mine, state, ownAllowed) {
-  let items = mine.filter((it) => it.status === 'open' && ((it.section === 'bugs' && it.groomed === false) || it.section === 'refactors'));
+  let items = mine.filter(
+    (it) => it.status === 'open' && it.commentsUnread !== true && ((it.section === 'bugs' && it.groomed === false) || it.section === 'refactors')
+  );
   let throttled = false;
   if (!ownAllowed) {
     const others = items.filter((it) => it.filedByUs !== true);
@@ -889,6 +934,11 @@ async function trackerGroomCandidate({ root }, mine, state, ownAllowed) {
 // `stop` asks the skill to run `backlog.mjs stop <id> --abandon`, and is true only where the marker is provably the dead tick's own: a files project, a groom
 // verdict, and the item in the main checkout carrying `started:` with `phase: groom`. An execute's marker lives in its own `.worktrees/execute-<id>`, which
 // the busy scan skips; a tracker claim goes stale on its own and the next `start` retires it.
+//
+// On a tracker project the failure is also PUBLISHED on the issue (#886), as `record` publishes one: a killed session never reaches `record`, so without this
+// every other machine picked the same unchanged item and burned a whole job timeout on it. After the claim is dropped, so a slow API holds no lock, and not
+// when `environmentOf` answers something — the API went away under the killed tick, so the item may not be at fault, and one machine's guess must not skip it
+// on all of them. The local record is the same either way: a `killed at timeout` counts here whatever killed it.
 async function recover(ctx, dir, snap, dryRun) {
   const v = snap.lock && snap.lock.verdict;
   const usable = v && typeof v.id === 'string' && v.id !== '' && (v.kind === 'execute' || v.kind === 'groom');
@@ -910,16 +960,19 @@ async function recover(ctx, dir, snap, dryRun) {
   if (!dryRun) {
     const claimed = claimStaleLock(dir, snap.raw);
     if (claimed === null) return { verdict: 'busy', reason: 'another tick' };
+    const reason = 'killed at timeout';
+    let hash;
     try {
       const base = typeof snap.lock.base === 'string' && snap.lock.base !== '' ? snap.lock.base : defaultBase(ctx.root);
-      const hash = await hashFor(ctx, kind, id, base);
-      recordOutcome(dir, id, { outcome: 'failed', kind, reason: 'killed at timeout', at: new Date().toISOString(), ...(hash === undefined ? {} : { hash }) });
+      hash = await hashFor(ctx, kind, id, base);
+      recordOutcome(dir, id, { outcome: 'failed', kind, reason, at: new Date().toISOString(), ...(hash === undefined ? {} : { hash }) });
     } catch (e) {
       // Nothing was recorded: put the lock back, so the next tick tries the recovery again rather than losing it.
       restoreClaim(dir, claimed);
       throw e;
     }
     dropClaim(claimed);
+    if (ctx.tracker && hash !== undefined && (await environmentOf(snap.lock)) === null) await publishFailure(ctx, id, { kind, hash, reason });
   }
   return { verdict: 'recover', reason: `recovered a killed ${kind} on ${id}`, extra: { id, stop } };
 }
@@ -957,7 +1010,8 @@ function requireProject() {
 }
 
 // Did the stack go away under the tick that holds `lock`? `null` = no proof (the outcome stays whatever the session said); otherwise the kind, as the
-// text after `environment: `. Called only for a tracker `failed` whose lock is ours — an `ok` and a files project never reach the API from `record`.
+// text after `environment: `. Called only for a tracker `failed` whose lock is ours — an `ok` and a files project never reach the API from `record` — and
+// for a tracker recovery, over the killed tick's own lock.
 //
 //   - health unreachable, non-2xx or not JSON → `api down`;
 //   - lock and answer both carry a string `bootedAt` and the two differ → `api restarted at <the answer's>`;
@@ -1018,13 +1072,8 @@ async function cmdRecord(argv) {
 
   const released = releaseLock(dir, id);
   process.stdout.write(`recorded ${id} ${outcome} (${kind})${released ? '; lock released' : ''}\n`);
-  // #835: a tracker failure is published on the issue, so every other machine's `decide` skips it too. Only a `failed` WITH a hash — the record that skips
-  // something; a hashless one (the body could not be read) skips nothing here either, and `released`/`ok` are not failures. A publish that does not land
-  // costs the other machines one re-run, not this record, so it warns and leaves the exit code alone.
-  if (ctx.tracker && outcome === 'failed' && hash !== undefined) {
-    const posted = await publishTickOutcome(ctx, id, { outcome: 'failed', kind, hash, reason });
-    if (!posted.ok) process.stderr.write(`tick.mjs: could not publish the failure of ${id} to the tracker (${posted.status}); other machines may run it again\n`);
-  }
+  // `released` and `ok` are not failures, so only this outcome is published.
+  if (outcome === 'failed') await publishFailure(ctx, id, { kind, hash, reason });
   if (environment !== null) process.stderr.write(`tick.mjs: recorded ${id} released, not failed — ${environment}, so the item is not at fault and runs again\n`);
   // Exit 3 when the lock names ANOTHER id (I3 of the final review). The record above stands — it is the outcome the caller saw — and the lock stays, because
   // it may be a live tick's. But the usual way here is the skill recording the wrong id: a promote prints a new task id, and recording that one left the
@@ -1056,12 +1105,13 @@ function cmdStatus(argv) {
   const capsSource = settings.ok ? settings.source : 'unreadable';
   const maxPlans = settings.ok ? settings.maxPlans : MAX_PLANS_DEFAULT;
   const maxPrs = settings.ok ? settings.maxPrs : MAX_PRS_DEFAULT;
+  const maxPoints = settings.ok ? settings.maxPoints : null;
   const resetAt = settings.ok ? (settings.resetAt[root] ?? null) : null;
   const { streak, since } = streakOf(state.recent, resetAt);
   const halted = settings.ok && streak >= haltAfter;
   if (json) {
     const breaker = { streak, haltAfter, halted, resetAt, settings: settings.ok ? settings.source : 'unreadable' };
-    process.stdout.write(`${JSON.stringify({ lock, recent, breaker, caps: { maxPlans, maxPrs, source: capsSource } })}\n`);
+    process.stdout.write(`${JSON.stringify({ lock, recent, breaker, caps: { maxPlans, maxPrs, maxPoints, source: capsSource } })}\n`);
     return 0;
   }
   const lines = [];
@@ -1074,7 +1124,8 @@ function cmdStatus(argv) {
       ? `breaker: HALTED — ${streak} failures in a row (halt after ${haltAfter}) since ${since}${reset}`
       : `breaker: ${streak} of ${haltAfter} failures in a row${reset}`,
   );
-  lines.push(`caps: plans ${maxPlans}, PRs ${maxPrs} (${capsSource === 'file' ? 'tick.json' : capsSource})`);
+  const points = maxPoints === null ? 'any' : `up to ${maxPoints}`;
+  lines.push(`caps: plans ${maxPlans}, PRs ${maxPrs}, points ${points} (${capsSource === 'file' ? 'tick.json' : capsSource})`);
   if (recent.length === 0) lines.push('no outcomes recorded');
   for (const e of recent) lines.push(`${e.at}  ${e.outcome.padEnd(8)}  ${e.kind.padEnd(7)}  ${e.id}${e.reason ? `  ${e.reason}` : ''}`);
   process.stdout.write(`${lines.join('\n')}\n`);

@@ -99,7 +99,7 @@ describe('the agents POST guard', () => {
   // here, because the guard refuses every case in this loop before a handler
   // runs.
   const bodyFor = (route: string): Record<string, unknown> => {
-    // Every field any of the ten needs, in one object: the routes validate
+    // Every field any of the twelve needs, in one object: the routes validate
     // the BODY before they ask which project this is, so a body missing a field
     // would be refused for the wrong reason and the case below would pass on a
     // 400 that says nothing about the project gate.
@@ -118,14 +118,16 @@ describe('the agents POST guard', () => {
         ifUpdatedAt: '2026-09-18T10:00:00Z',
         queued: true,
         inReview: true,
-        planReview: true
+        planReview: true,
+        points: 5
       };
     }
-    // The four `/api/dashboards` POSTs (multi-dashboard task 2) take bodies their controller would accept, so a 403 here is the guard's alone.
+    // The five `/api/dashboards` POSTs (multi-dashboard task 2) take bodies their controller would accept, so a 403 here is the guard's alone.
     if (route === '/api/dashboards/entries') {
       return { entry: { name: 'Pro', url: 'http://pro.test:4173', bmUrl: 'http://pro.test:4322', host: 'pro-mac' } };
     }
     if (route === '/api/dashboards/entries/delete') return { name: 'Pro' };
+    if (route === '/api/dashboards/entries/enabled') return { name: 'Pro', enabled: false };
     if (route === '/api/dashboards/home') return { label: 'Max' };
     if (route === '/api/dashboards/settings') return { threshold: 70 };
     // The three PR writes (Plan B, task 4) take bodies their controller would accept, so a 403 here is the guard's alone; `futin/x` is registered nowhere
@@ -138,6 +140,8 @@ describe('the agents POST guard', () => {
     }
     // dispatch-pr-resolve names a PR, not an item: a body its controller would accept, so a 403 here is the guard's alone.
     if (verb === 'dispatch-pr-resolve') return { repo: 'futin/x', number: 7 };
+    // dispatch-resolve-parked names a run.
+    if (verb === 'dispatch-resolve-parked') return { project: projectPath, runId: 'run-20261223-134153' };
     // jira-stop, jira-link and jira-unlink name a ticket and one of its sessions.
     if (verb === 'jira-stop' || verb === 'jira-open-desktop' || verb === 'jira-link' || verb === 'jira-unlink') return { key: 'PAY-1', sessionId: 'sess-1' };
     return verb === 'orchestrate' || verb === 'resume' || verb === 'pause' || verb === 'stop' ? { project: projectPath } : verb === 'watchdog/config' ? { enabled: true } : body();
@@ -147,7 +151,7 @@ describe('the agents POST guard', () => {
   // actually lives — the agents routes (`pause` is task-17's, `stop` is
   // bug-39's), the seven item-write routes task-46 added, `queue`, the
   // eighth (the orchestrator:queued spec, §2), `abort`, the ninth (#225) — the one item write that lives in `agents/`, because it calls the
-  // dashboard — `review`, the tenth (the execute pr-mode spec, decision 9) — and `plan-review`, the eleventh (backlog-tick) — and the four `/api/dashboards` settings POSTs
+  // dashboard — `review`, the tenth (the execute pr-mode spec, decision 9), `plan-review`, the eleventh (backlog-tick), `points`, the twelfth (story points), and `unhold`, the thirteenth (clearing a run's hold) — and the five `/api/dashboards` settings POSTs
   // (multi-dashboard task 2), which change which machine a launch may be sent to and so are as guarded as the launch itself.
   // `dispatch-jira` is Jira phase 5's Start, the second session-starting POST; `jira-stop` is its Stop, `jira-open-desktop` its desktop hand-over, and `jira-link` / `jira-unlink` make and drop a link by hand. The four `/api/prs` POSTs are guarded per route
   // beside their unguarded `GET /api/prs`: three (Plan B, task 4) write to GitHub — merge, auto-merge, update-branch — and `/api/prs/refresh` (the PRs track
@@ -162,6 +166,7 @@ describe('the agents POST guard', () => {
     '/api/agents/stop',
     '/api/agents/dispatch-jira',
     '/api/agents/dispatch-pr-resolve',
+    '/api/agents/dispatch-resolve-parked',
     '/api/agents/jira-stop',
     '/api/agents/jira-open-desktop',
     '/api/agents/jira-link',
@@ -177,8 +182,11 @@ describe('the agents POST guard', () => {
     '/api/items/abort',
     '/api/items/review',
     '/api/items/plan-review',
+    '/api/items/points',
+    '/api/items/unhold',
     '/api/dashboards/entries',
     '/api/dashboards/entries/delete',
+    '/api/dashboards/entries/enabled',
     '/api/dashboards/home',
     '/api/dashboards/settings',
     '/api/prs/merge',

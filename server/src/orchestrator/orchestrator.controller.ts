@@ -136,7 +136,7 @@ export class OrchestratorController {
   }
 
   /**
-   * One run file, verbatim (tails included), for the archive view's detail
+   * One run file, in full (tails included), for the archive view's detail
    * pane (Task 2). `project`/`runId` ride as query params — the same
    * transport GET /api/items/body uses for its own path param, and for the
    * same reason: this is a GET, so there is no body to carry them in.

@@ -17,6 +17,7 @@ import { fetchSubagents } from '../../client/src/lib/subagents';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import { DEFAULT_WATCHDOG_CONFIG } from '../../shared/types';
 import type { AgentsStatus, GitlabPayload, OrchestratorRun, OrchestratorRunsPayload, ProjectSummary, TicksPayload, WatchdogPhase, WatchdogStatus } from '../../shared/types';
+import { expectAbortReachesFetch } from '../helpers/abort-reaches-fetch';
 
 /**
  * #277 — the board's pollers never have two of their own requests in flight, and a focus / mount / refresh that lands mid-flight coalesces into exactly ONE
@@ -78,11 +79,29 @@ function watchdog(phase: WatchdogPhase): WatchdogStatus {
 
 // The tick breaker's page payload. Both `Kind`s answer the same body: `useTicks` has no arming condition beyond `live`, so there is no "quiet" world for the
 // answer to describe — see GATED below.
-const TICKS: TicksPayload = { config: { haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, source: 'default' }, projects: [] };
+const TICKS: TicksPayload = { config: { haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, maxPoints: null, source: 'default' }, projects: [] };
 
 // The GitLab reader's payload. Both `Kind`s answer the same body: `useGitlab` is armed constant `true` (the Sources row needs the status whatever GitLab
-// says), so nothing in its answer can disarm it.
-const GITLAB = { status: { configured: false }, jiraProjects: {}, mrs: [] } as unknown as GitlabPayload;
+// says), so nothing in its answer can disarm it. Complete and typed, no cast: `useGitlab` refuses a payload short of a field it dereferences (#885), and a
+// refused answer would leave this suite timing a poll that only ever fails.
+const GITLAB: GitlabPayload = {
+  status: {
+    state: 'unconfigured',
+    site: null,
+    malformedSite: false,
+    user: null,
+    httpStatus: null,
+    reason: null,
+    armed: false,
+    retryAt: null,
+    mappedRepos: 0,
+    foundHosts: [],
+    problems: [],
+    interval: '1m'
+  },
+  jiraProjects: {},
+  mrs: []
+};
 
 const AGENTS: AgentsStatus = {
   enabled: true,
@@ -302,12 +321,8 @@ describe.each(POLLERS)('$name — no overlap on a slow answer (#277 case 7)', (s
   });
 });
 
-it('fetchSubagents hands its signal to fetch (#804)', async () => {
-  const fn = jest.fn(() => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ agents: [] }) } as Response));
-  global.fetch = fn as unknown as typeof fetch;
-  const signal = new AbortController().signal;
-  await fetchSubagents('s-1', signal);
-  expect(fn).toHaveBeenCalledWith('/api/agents/sessions/s-1/subagents', { signal });
+it('aborting the signal handed to fetchSubagents aborts its request (#804)', async () => {
+  await expectAbortReachesFetch((signal) => fetchSubagents('s-1', signal), '/api/agents/sessions/s-1/subagents');
 });
 
 /** Flips `document.visibilityState` (a getter jsdom pins to `visible`) and fires the event the shell listens for. */

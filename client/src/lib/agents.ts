@@ -3,16 +3,21 @@ import type {
   AgentDispatchRequest,
   AgentDispatchResult,
   AgentPlan,
+  AgentPlanRequest,
   AgentsStatus,
+  BacklogItem,
   ExecuteFinish,
   ItemAbortRequest,
   ItemAbortResult,
   ItemDispatchResult,
   ItemHeld,
+  ItemHold,
   ItemPlanReviewRequest,
   ItemPlanReviewResult,
   ItemReviewRequest,
   ItemReviewResult,
+  ItemUnholdRequest,
+  ItemUnholdResult,
   LaunchSurface,
   MergeCheckResult,
   OrchestratorArchivePayload,
@@ -23,6 +28,9 @@ import type {
   ReviewConfig,
   ReviewEffort,
   ReviewModel,
+  RunPauseRequest,
+  RunResumeRequest,
+  RunStopRequest,
   StartOrchestrateRequest,
   StartingRun,
   StopResult,
@@ -36,12 +44,14 @@ import {
   MODELS,
   REVIEW_EFFORTS,
   REVIEW_MODELS,
+  REVIEW_MAX_GROUPS_MAX,
+  REVIEW_MAX_GROUPS_MIN,
   REVIEW_SMALL_MAX_LINES_MAX,
   REVIEW_SMALL_MAX_LINES_MIN,
   reviewFlags,
   reviewWord
 } from '../../../shared/agent';
-import { errorOf, sendJson } from './http';
+import { errorOf, sendGet, sendJson } from './http';
 import { EXECUTE_FINISHES } from '../../../shared/types';
 
 /**
@@ -140,7 +150,7 @@ function isAgentsStatus(data: unknown): data is AgentsStatus {
 }
 
 export async function fetchAgentsStatus(signal?: AbortSignal): Promise<AgentsStatus> {
-  const data = await unwrap<AgentsStatus>(await fetch('/api/agents/status', { signal }));
+  const data = await sendGet('/api/agents/status', unwrap<AgentsStatus>, signal);
   // Thrown, not returned-anyway: `useAgents`' own `.catch` already handles a
   // failed fetch — it keeps the status it holds, or reads "off" when it has
   // none, and retries (#864). Reusing that path here means a wrong-shaped 200
@@ -156,7 +166,7 @@ export async function fetchAgentsStatus(signal?: AbortSignal): Promise<AgentsSta
  *  query string puts it in history and in logs. */
 export async function fetchAgentPlan(itemPath: string): Promise<AgentPlan> {
   return unwrap<AgentPlan>(
-    await sendJson('/api/agents/plan', { itemPath })
+    await sendJson('/api/agents/plan', { itemPath } satisfies AgentPlanRequest)
   );
 }
 
@@ -223,7 +233,7 @@ function isOrchestratorRunsPayload(data: unknown): data is OrchestratorRunsPaylo
 /** `GET /api/orchestrator/runs` (Task 8) — one entry per project with any run
  *  history, each already annotated with `fresh`/`pastRuns`. */
 export async function fetchOrchestratorRuns(signal?: AbortSignal): Promise<OrchestratorRunsPayload> {
-  const data = await unwrap<OrchestratorRunsPayload>(await fetch('/api/orchestrator/runs', { signal }));
+  const data = await sendGet('/api/orchestrator/runs', unwrap<OrchestratorRunsPayload>, signal);
   // Thrown, not returned-anyway, mirroring fetchAgentsStatus: a caller gets
   // a clean rejection rather than a payload that looks real until something
   // reads the wrong field out of it.
@@ -271,8 +281,8 @@ function isOrchestratorArchivePayload(data: unknown): data is OrchestratorArchiv
 /** `GET /api/orchestrator/archive` (Task 1) — every run the orchestrator
  *  state directory has ever recorded, across every project, verification
  *  tails already stripped by the server. */
-export async function fetchOrchestratorArchive(): Promise<OrchestratorArchivePayload> {
-  const data = await unwrap<OrchestratorArchivePayload>(await fetch('/api/orchestrator/archive'));
+export async function fetchOrchestratorArchive(signal?: AbortSignal): Promise<OrchestratorArchivePayload> {
+  const data = await sendGet('/api/orchestrator/archive', unwrap<OrchestratorArchivePayload>, signal);
   // Thrown, not returned-anyway, mirroring fetchOrchestratorRuns above: a
   // caller gets a clean rejection rather than a payload that looks real
   // until some row's render reads the wrong field out of it.
@@ -283,14 +293,15 @@ export async function fetchOrchestratorArchive(): Promise<OrchestratorArchivePay
 }
 
 /**
- * `GET /api/orchestrator/archive/run` (Task 2) — one archived run, verbatim,
+ * `GET /api/orchestrator/archive/run` (Task 2) — one archived run, in full,
  * tails included: the detail pane's one fetch, made only when a viewer
  * actually opens that run. Unlike `fetchOrchestratorArchive` above this
  * function carries no shape guard, and deliberately so — the response is
  * rendered exactly once, by the same pane that issued the fetch, in the same
  * round trip; there is no hook state for a malformed shape to lie quietly
  * inside of, so a downstream `undefined` read fails exactly where and when
- * it happened rather than needing to be pre-empted here. A 404 (unknown run,
+ * it happened rather than needing to be pre-empted here. The fields the pane
+ * dereferences are the server's to repair (`sanitizeRun`, #885). A 404 (unknown run,
  * unregistered project, a runId shaped like path traversal — every failure
  * mode the controller has collapses to the same 404, on purpose) already
  * arrives as an `ApiError` via `unwrap`, which is the one failure this
@@ -304,8 +315,9 @@ export async function fetchOrchestratorArchive(): Promise<OrchestratorArchivePay
  * caller already has in hand, so putting it in a query string here discloses
  * nothing that response didn't already hand the client.
  */
-export async function fetchArchivedRun(project: string, runId: string): Promise<OrchestratorRun> {
-  return unwrap<OrchestratorRun>(await fetch(`/api/orchestrator/archive/run?project=${encodeURIComponent(project)}&runId=${encodeURIComponent(runId)}`));
+export async function fetchArchivedRun(project: string, runId: string, signal?: AbortSignal): Promise<OrchestratorRun> {
+  const query = `project=${encodeURIComponent(project)}&runId=${encodeURIComponent(runId)}`;
+  return sendGet(`/api/orchestrator/archive/run?${query}`, unwrap<OrchestratorRun>, signal);
 }
 
 /**
@@ -337,7 +349,7 @@ export async function startOrchestrate(req: StartOrchestrateRequest): Promise<Ag
  */
 export async function pauseOrchestrate(project: string): Promise<PauseResult> {
   return unwrap<PauseResult>(
-    await sendJson('/api/agents/pause', { project })
+    await sendJson('/api/agents/pause', { project } satisfies RunPauseRequest)
   );
 }
 
@@ -346,7 +358,7 @@ export async function pauseOrchestrate(project: string): Promise<PauseResult> {
  *  it is a literal here rather than anything derived from a caller. */
 export async function cancelPauseOrchestrate(project: string): Promise<PauseResult> {
   return unwrap<PauseResult>(
-    await sendJson('/api/agents/pause', { project, cancel: true })
+    await sendJson('/api/agents/pause', { project, cancel: true } satisfies RunPauseRequest)
   );
 }
 
@@ -368,7 +380,7 @@ export async function cancelPauseOrchestrate(project: string): Promise<PauseResu
  */
 export async function stopOrchestrate(project: string): Promise<StopResult> {
   return unwrap<StopResult>(
-    await sendJson('/api/agents/stop', { project })
+    await sendJson('/api/agents/stop', { project } satisfies RunStopRequest)
   );
 }
 
@@ -388,10 +400,14 @@ export async function abortClaim(project: string, id: string): Promise<ItemAbort
  * TRACKER item. `abortClaim`'s shape and its reasons: the route, its guard and the GitHub write (with the cache re-read) are the server's, and `unwrap` turns
  * a refusal — a files project, a sync-off repo — into an `ApiError` carrying the server's own sentence. A files item never reaches this: the board writes no
  * item file, so its approval is a copied prompt (`planApprovePrompt`, `lib/plan-review.ts`).
+ *
+ * `ifBodyHash` (#884) is the hash the body came with (`BODY_HASH_HEADER`), so the server refuses an approval of a plan that has changed since it was read.
+ * Required here though the route takes a request without it: the route's other caller is the CLI, where a person names the item themselves, while the board
+ * only ever approves the text it is showing. With no hash there is no such text, and `PlanApprove` holds its chip.
  */
-export async function approvePlan(project: string, id: string): Promise<ItemPlanReviewResult> {
+export async function approvePlan(project: string, id: string, ifBodyHash: string): Promise<ItemPlanReviewResult> {
   return unwrap<ItemPlanReviewResult>(
-    await sendJson('/api/items/plan-review', { project, id, planReview: false } satisfies ItemPlanReviewRequest)
+    await sendJson('/api/items/plan-review', { project, id, planReview: false, ifBodyHash } satisfies ItemPlanReviewRequest)
   );
 }
 
@@ -400,9 +416,9 @@ export async function approvePlan(project: string, id: string): Promise<ItemPlan
  * `.worktrees/execute-<n>` for a tracker item. A read the confirm words its sentence from and nothing else; both parameters are encoded because the id
  * carries a `#` and the project is an absolute path.
  */
-export async function readHeld(project: string, id: string): Promise<ItemHeld> {
+export async function readHeld(project: string, id: string, signal?: AbortSignal): Promise<ItemHeld> {
   const query = `project=${encodeURIComponent(project)}&id=${encodeURIComponent(id)}`;
-  return unwrap<ItemHeld>(await fetch(`/api/items/held?${query}`));
+  return sendGet(`/api/items/held?${query}`, unwrap<ItemHeld>, signal);
 }
 
 /**
@@ -417,6 +433,17 @@ export async function liftReview(project: string, id: string): Promise<ItemRevie
 }
 
 /**
+ * The item modal's **Clear hold** — `POST /api/items/unhold`, letting runs take an item an orchestrator run stopped for a person. `liftReview`'s shape and
+ * its reasons, plus the id of the claim comment the hold on screen came from: the server reads the issue fresh and refuses when another stop decides by then,
+ * so a click never clears a reason nobody has read. No `session`, which only the command line has to give.
+ */
+export async function clearHold(item: BacklogItem & { hold: ItemHold }): Promise<ItemUnholdResult> {
+  return unwrap<ItemUnholdResult>(
+    await sendJson('/api/items/unhold', { project: item.projectPath, id: item.id, commentId: item.hold.commentId } satisfies ItemUnholdRequest)
+  );
+}
+
+/**
  * The strip's manual "Resume" button — `POST /api/agents/resume`, `origin:
  * 'board'` server-side (`AgentsService.resume()`). One field, matching the
  * request itself: there is no `prompt`/`ids`/`model` for a caller to send,
@@ -426,7 +453,7 @@ export async function liftReview(project: string, id: string): Promise<ItemRevie
  */
 export async function resumeOrchestrate(project: string): Promise<AgentDispatchResult> {
   return unwrap<AgentDispatchResult>(
-    await sendJson('/api/agents/resume', { project })
+    await sendJson('/api/agents/resume', { project } satisfies RunResumeRequest)
   );
 }
 
@@ -479,14 +506,24 @@ export const REVIEW_MODE_OPTIONS: { value: ReviewConfig['mode']; label: string }
   { value: 'split', label: 'Big and small groups' }
 ];
 
+/** `text` as a whole number within `min`..`max`, or `null`: digits only, so a sign, a decimal and an exponent are all refused rather than coerced. */
+function wholeNumberIn(text: string, min: number, max: number): number | null {
+  if (!/^\d+$/.test(text.trim())) return null;
+  const n = Number(text.trim());
+  return n >= min && n <= max ? n : null;
+}
+
 /**
  * The small-group limit as typed, or `null` when it is not one the server would take: digits only (no sign, no decimal, no exponent — a number input lets all
  * three through) and within `REVIEW_SMALL_MAX_LINES_MIN`..`MAX`, the bounds `parseReviewConfig` enforces. `null` draws the field invalid and sends nothing.
  */
 export function parseSmallMaxLines(text: string): number | null {
-  if (!/^\d+$/.test(text.trim())) return null;
-  const n = Number(text.trim());
-  return n >= REVIEW_SMALL_MAX_LINES_MIN && n <= REVIEW_SMALL_MAX_LINES_MAX ? n : null;
+  return wholeNumberIn(text, REVIEW_SMALL_MAX_LINES_MIN, REVIEW_SMALL_MAX_LINES_MAX);
+}
+
+/** The reviewer cap as typed, by the same grammar over its own bounds. Empty is `null` here too; that it means "no cap" is the field's to know. */
+export function parseMaxGroups(text: string): number | null {
+  return wholeNumberIn(text, REVIEW_MAX_GROUPS_MIN, REVIEW_MAX_GROUPS_MAX);
 }
 
 /**
@@ -554,7 +591,9 @@ function isMergeCheckResult(data: unknown): data is MergeCheckResult {
     typeof data === 'object' &&
     data !== null &&
     typeof (data as MergeCheckResult).covered === 'boolean' &&
-    (typeof (data as MergeCheckResult).source === 'string' || (data as MergeCheckResult).source === null)
+    (typeof (data as MergeCheckResult).source === 'string' || (data as MergeCheckResult).source === null) &&
+    Array.isArray((data as MergeCheckResult).missing) &&
+    (data as MergeCheckResult).missing.every((rule) => typeof rule === 'string')
   );
 }
 
@@ -570,15 +609,15 @@ function isMergeCheckResult(data: unknown): data is MergeCheckResult {
  * a run onto `main` must never be blocked by a read that is only there to
  * offer alternatives to it.
  */
-export async function fetchBranches(project: string): Promise<string[]> {
-  const data = await unwrap<Unchecked<AgentBranchesPayload>>(await fetch(`/api/agents/branches?project=${encodeURIComponent(project)}`));
+export async function fetchBranches(project: string, signal?: AbortSignal): Promise<string[]> {
+  const data = await sendGet(`/api/agents/branches?project=${encodeURIComponent(project)}`, unwrap<Unchecked<AgentBranchesPayload>>, signal);
   const list = data.branches;
   if (!Array.isArray(list)) return [];
   return list.filter((b): b is string => typeof b === 'string' && b !== '');
 }
 
-export async function fetchMergeCheck(project: string): Promise<MergeCheckResult> {
-  const data = await unwrap<MergeCheckResult>(await fetch(`/api/agents/merge-check?project=${encodeURIComponent(project)}`));
+export async function fetchMergeCheck(project: string, signal?: AbortSignal): Promise<MergeCheckResult> {
+  const data = await sendGet(`/api/agents/merge-check?project=${encodeURIComponent(project)}`, unwrap<MergeCheckResult>, signal);
   // Thrown, not returned-anyway, mirroring fetchAgentsStatus /
   // fetchOrchestratorRuns above: a caller gets a clean rejection rather
   // than a payload that looks real until the render that reads `.covered`
@@ -628,10 +667,9 @@ function isUncommittedItems(data: unknown): data is UncommittedItems {
  * `main` as the default either way, and an always-present parameter is one
  * URL shape rather than two (#254).
  */
-export async function fetchUncommitted(project: string, base: string): Promise<UncommittedItems> {
-  const data = await unwrap<UncommittedItems>(
-    await fetch(`/api/items/uncommitted?project=${encodeURIComponent(project)}&base=${encodeURIComponent(base)}`)
-  );
+export async function fetchUncommitted(project: string, base: string, signal?: AbortSignal): Promise<UncommittedItems> {
+  const query = `project=${encodeURIComponent(project)}&base=${encodeURIComponent(base)}`;
+  const data = await sendGet(`/api/items/uncommitted?${query}`, unwrap<UncommittedItems>, signal);
   if (!isUncommittedItems(data)) {
     throw new Error('malformed /api/items/uncommitted response');
   }
@@ -676,7 +714,7 @@ function isWatchdogStatus(data: unknown): data is WatchdogStatus {
  *  unguarded on the server side (like `fetchAgentsStatus`'s own route), so
  *  this is a plain GET with no body to compose. Rejects with the abort's reason when `signal` aborts (the poller's deadline, #758). */
 export async function fetchWatchdog(signal?: AbortSignal): Promise<WatchdogStatus> {
-  const data = await unwrap<WatchdogStatus>(await fetch('/api/agents/watchdog', { signal }));
+  const data = await sendGet('/api/agents/watchdog', unwrap<WatchdogStatus>, signal);
   // Thrown, not returned-anyway, mirroring every other shape-guarded fetch
   // above: a caller gets a clean rejection rather than a payload that looks
   // real until the Settings group's own render reads the wrong field off it.

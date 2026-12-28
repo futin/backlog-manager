@@ -172,7 +172,8 @@ it does not stop a resume. A files project's rows have no `claim` key at all.
   ```
 
   `--detail` is mandatory on every `attention` call — omitting it exits `1` with the usage line, and an attention row with no detail would be a drawer entry
-  that says nothing anyway. Then let the next run pick the item up from the top.
+  that says nothing anyway. The next run takes the item from the top: in a files project at once, in a tracker project only after a person has cleared the hold
+  this park puts on it (`Clear hold` in the item on the board, or `backlog.mjs unhold <n>`), so say that in the summary.
 
 **Then pick up the usage the crashed driver never recorded.** SKILL.md §5 stamps what each dispatched session cost onto its queue item, and a run that died
 between a session finishing and that call landing has the number sitting in `logs/` with nothing pointing at it — and the logs are pruned long before the run
@@ -217,6 +218,11 @@ additions, and took the other abort emptying the directory for the child's work.
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" abort
 ```
 
+**Make this call with the Bash tool's `timeout: 600000`.** One stalled `git worktree remove` may take 300 s, and the default cuts the call off at 120 s. Abort
+writes its `attention` entries, releases the claims and ends the run only after the last item, so a call cut off half way does none of that and the run stays
+`running`. The tool keeps itself under the ten minutes: its teardown shares a budget of 420 s, and once that is spent every further git or `ps` gets 10 s. If the
+call is cut off all the same, run `abort` again from this session, which holds the lease.
+
 No `claim` before it, deliberately: `abort` takes the run over itself, as its first write. A crashed run's driver lease belongs to the session that died, and
 abort is the command whose whole premise is that that session is gone — so the lease may not be allowed to refuse it (a refused abort leaves the run `running`
 forever, and `init` refuses a `running` run file with exit `4`, which locks the project out of the orchestrator entirely). The first thing abort still refuses is
@@ -238,7 +244,10 @@ instead: an item whose worktree exists and whose stage is still `dispatched` cou
 worktree, and its edits are not committed until the run's next step.
 
 - **No marker** → it tears the item down: `git worktree remove --force` on the worktree, `git branch -D` on the branch, best-effort (a worktree or branch git
-  has never heard of just fails harmlessly — that is the state abort is trying to reach anyway).
+  has never heard of just fails harmlessly — that is the state abort is trying to reach anyway). A removal that hits its time limit is not that case: abort
+  leaves the branch, records an `attention` entry with the tree's path and the commands to finish by hand, and goes on to the next item.
+- **No marker, but its session's pid is alive and `ps` did not name it** (it hit its limit, failed or is missing) → it keeps **both** the worktree and the
+  branch and signals nothing: that pid may be the item's session, still writing. The `attention` entry names the pid, how to check it and what to run after.
 - **No marker, but the item finished `branched`** → the worktree still goes, and the **branch is kept**. Under branch mode that branch was never merged into
   anything, so it is the only copy of that item's work; `-D` would force past git's "not fully merged" check and leave nothing to recover from. Abort records
   the kept branch in `attention` — it needs no action, it is simply waiting to be merged by hand. A `merged` item is the opposite case and keeps today's
@@ -253,14 +262,15 @@ worktree, and its edits are not committed until the run's next step.
 **In a tracker project it then gives every claim the run still holds back**, with the reason `aborted` and this run's bill, before it ends the run — every
 queue item that carries a claim and has not reached a stage that already released it, the marker-preserved ones included. Without that release the issue keeps
 an unreleased claim comment, the `in-progress` label and the assignee, and the item's dispatch control stays disabled on every machine's board: an unreleased
-claim going stale entitles the next run to contest it but does not clear what the board reads. A failed release is one stderr line and never fails the abort.
-A files run makes no request at all. (For an item stranded by an abort from an older build, `backlog.mjs stop <id> --abandon` releases its claim by hand.)
+claim going stale does not clear what the board reads, and the next run's gate skips the item for the same reason. A failed release is one stderr
+line and never fails the abort. A files run makes no request at all. (For an item stranded by an abort from an older build, `backlog.mjs stop <id> --abandon` releases its claim by hand.)
 
 Before any of that, it fills in every queue item's empty `sessionId` from `<dir>/logs/<id>.jsonl` (bug-52) — a stop inside the dispatch block never reaches
 `watch`, which was the only other reader of the child's init event. A recorded id is never replaced, and a missing or unreadable log leaves the field null.
 
 Then it prints a one-line summary of its counts: the sessions it signalled, what it removed, how many branches it kept because their items were `branched`,
-how many `parked`/`failed` items it kept whole, and what it left in place with a marker. And it ends the run through `finish --status aborted`, the same command
+how many `parked`/`failed` items it kept whole, what it left in place with a marker, and — only when there are any — how many items it could not finish.
+And it ends the run through `finish --status aborted`, the same command
 SKILL.md §10 runs, so everything `finish` does on an abort happens here too. **In a run whose `mergeMode` is `pr` and that merged nothing, that includes deleting
 the empty run branch**: one `git update-ref -d` on `refs/heads/<run branch>`, run by the tool, only when the branch has no commit beyond `prTarget` and no
 worktree has it checked out, and otherwise kept with one stderr line (`references/tracker.md` §10, _The pull request_). There is no step for this session in it,

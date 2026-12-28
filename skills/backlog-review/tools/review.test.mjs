@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SpawnTimeoutError, runBounded } from './review.mjs';
 
 const SCRIPT = fileURLToPath(new URL('./review.mjs', import.meta.url));
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'review-'));
@@ -51,6 +52,51 @@ test('config reads review.json', () => {
   const r = run(['config'], written);
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(JSON.parse(r.stdout), written);
+});
+
+// `maxGroups` is optional: a review.json written before it existed must keep every value it holds, and nothing prints the key for a config without a cap — an
+// older installed review.mjs refuses a key it does not know.
+test('config reads a file without maxGroups as no cap, prints the key only when set, and takes null as unset', () => {
+  const old = { ...DEFAULTS, mode: 'same', same: { model: 'opus', effort: 'high' } };
+  for (const [file, expected] of [
+    [old, old],
+    [{ ...old, maxGroups: null }, old],
+    [{ ...old, maxGroups: 4 }, { ...old, maxGroups: 4 }],
+    [{ ...old, maxGroups: 1 }, { ...old, maxGroups: 1 }],
+    [{ ...old, maxGroups: 50 }, { ...old, maxGroups: 50 }],
+  ]) {
+    const r = run(['config'], file);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stderr, '');
+    assert.equal(r.stdout, `${JSON.stringify(expected)}\n`);
+  }
+});
+
+test('--review-max-groups is taken in both modes', () => {
+  const same = run(['config', '--review-mode', 'same', '--review-max-groups', '4']);
+  assert.equal(same.status, 0, same.stderr);
+  assert.deepEqual(JSON.parse(same.stdout), { ...DEFAULTS, mode: 'same', maxGroups: 4 });
+  const split = run(['config', '--review-mode', 'split', '--review-max-groups=50'], { ...DEFAULTS, maxGroups: 2 });
+  assert.equal(split.status, 0, split.stderr);
+  assert.deepEqual(JSON.parse(split.stdout), { ...DEFAULTS, maxGroups: 50 });
+  // Flags replace the file, its cap included.
+  const none = run(['config', '--review-mode', 'split'], { ...DEFAULTS, maxGroups: 2 });
+  assert.deepEqual(JSON.parse(none.stdout), DEFAULTS);
+});
+
+test('a bad maxGroups is one warning and the defaults from a file, and exit 1 from --review-config', () => {
+  for (const maxGroups of [0, 51, 2.5, '4', true]) {
+    const bad = { ...DEFAULTS, mode: 'same', maxGroups };
+    const file = run(['config'], bad);
+    assert.equal(file.status, 0);
+    assert.equal(file.stderr.trim().split('\n').length, 1, file.stderr);
+    assert.ok(file.stderr.includes('maxGroups must be an integer 1-50'), file.stderr);
+    assert.deepEqual(JSON.parse(file.stdout), DEFAULTS);
+    const arg = run(['config', '--review-config', JSON.stringify(bad)]);
+    assert.equal(arg.status, 1);
+    assert.ok(arg.stderr.includes('--review-config is invalid: maxGroups must be an integer 1-50'), arg.stderr);
+    assert.equal(arg.stdout, '');
+  }
 });
 
 test('config flags override the file', () => {
@@ -97,6 +143,13 @@ test('an invalid flag exits 1 naming it', () => {
     [['--review-mode', 'split', '--review-small-max-lines', '0'], '--review-small-max-lines'],
     [['--review-mode', 'split', '--review-small-max-lines', '10001'], '--review-small-max-lines'],
     [['--review-mode', 'split', '--review-small-max-lines', '3.5'], '--review-small-max-lines'],
+    [['--review-mode', 'same', '--review-max-groups', '0'], '--review-max-groups must be an integer 1-50, got "0"'],
+    [['--review-mode', 'split', '--review-max-groups', '51'], '--review-max-groups must be an integer 1-50, got "51"'],
+    [['--review-mode', 'split', '--review-max-groups', '2.5'], '--review-max-groups'],
+    [['--review-mode', 'split', '--review-max-groups', 'default'], '--review-max-groups'],
+    [['--review-mode', 'split', '--review-max-groups='], '--review-max-groups'],
+    [['--review-mode', 'split', '--review-max-groups'], '--review-max-groups needs a value'],
+    [['--review-max-groups', '4'], '--review-max-groups requires --review-mode'],
     [['--review-model', 'opus'], '--review-mode'],
     [['--review-mode', 'same', '--review-big-model', 'opus'], '--review-big-model'],
     [['--review-mode', 'split', '--review-model', 'opus'], '--review-model'],
@@ -289,6 +342,20 @@ test('scope gives each skip reason, and reviews a plain file', () => {
   assert.deepEqual(r.manifest.groups.map((grp) => grp.files), [['keep.mjs']]);
 });
 
+// The name rules behind `lockfile` and `generated`, at any depth. The reviewed ones only look alike: a rule loosened to a substring would skip real source,
+// and a generated directory's name counts only for a directory, never for a file called that.
+test('scope skips every lockfile name, minified scripts and source maps, and not files named like them', () => {
+  const lockfiles = ['package-lock.json', 'web/yarn.lock', 'Cargo.lock', 'poetry.lock', 'go.sum', 'Gemfile.lock', 'composer.lock'];
+  const generated = ['public/app.min.js', 'public/app.css.map', 'dist/a.js', 'build/out.js', 'web/coverage/report.js', 'web/node_modules/dep/index.js'];
+  const reviewedFiles = ['src/lock.mjs', 'src/map.mjs', 'src/min.js', 'scripts/build.mjs', 'src/coverage.mjs', 'scripts/dist', 'my-node_modules/a.mjs'];
+  const repo = repoWith({}, Object.fromEntries([...lockfiles, ...generated, ...reviewedFiles].map((p) => [p, 'x\n'])));
+  const r = scope(repo);
+  assert.equal(r.status, 0, r.stderr);
+  for (const p of lockfiles) assert.deepEqual([fileOf(r.manifest, p)?.decision, fileOf(r.manifest, p)?.reason], ['skip', 'lockfile'], p);
+  for (const p of generated) assert.deepEqual([fileOf(r.manifest, p)?.decision, fileOf(r.manifest, p)?.reason], ['skip', 'generated'], p);
+  for (const p of reviewedFiles) assert.equal(fileOf(r.manifest, p)?.decision, 'review', p);
+});
+
 // Every work-tree file (outside .git) with its bytes, for a before/after comparison.
 function treeBytes(repo) {
   const out = {};
@@ -389,6 +456,9 @@ test('scope in full mode diffs from the merge base with the given base', () => {
   assert.deepEqual(r.manifest.files.map((f) => f.path), ['feat.mjs']);
 });
 
+// c/'s lines in the fixtures nothing folds: 60 over 8 files, so b/ (3 files, 30 lines) cannot join it, while 50 stays between the two groups' sizes.
+const C_LINES = [8, 8, 8, 8, 7, 7, 7, 7];
+
 // `count` files under `dir`, each `each` lines long (a single number, or one per file).
 function many(dir, count, each, prefix = 'f') {
   return Object.fromEntries(
@@ -431,6 +501,18 @@ test('scope pairs a flat test/ suite with its one source anywhere in scope', () 
   assert.equal(grp.label, 'server/src/items/');
 });
 
+test('scope leaves a flat test/ suite unpaired when several sources share its name', () => {
+  // Both modules are full at 10 files, so an unpaired suite keeps a group of its own and a pairing with either source would move it and split that module.
+  const a = { 'a/index.ts': 'x\n', ...many('a', 9, 1) };
+  const b = { 'b/index.tsx': 'x\n', ...many('b', 9, 1) };
+  const r = scope(repoWith({}, { ...a, ...b, 'test/index.test.ts': 't\n' }));
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(
+    r.manifest.groups.map((grp) => [grp.label, grp.files]),
+    [['a/', Object.keys(a).sort()], ['b/', Object.keys(b).sort()], ['test/', ['test/index.test.ts']]],
+  );
+});
+
 test('scope folds a one-file bucket into the previous bucket, else the next', () => {
   const previous = scope(repoWith({}, { ...many('a', 6, 1), 'b/one.mjs': 'one\n', ...many('c', 6, 1) }));
   assert.equal(previous.status, 0, previous.stderr);
@@ -446,6 +528,78 @@ test('scope folds a one-file bucket into the previous bucket, else the next', ()
     next.manifest.groups.map((grp) => [grp.label, grp.files]),
     [['a/', Object.keys(many('a', 10, 1))], ['b/', ['b/one.mjs', 'c/f01.mjs', 'c/f02.mjs']]],
   );
+});
+
+// [label, file count] per group, after checking that every file sits in exactly one group and each group's files are in path order.
+function shapeOf(r, feat) {
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.manifest.groups.flatMap((grp) => grp.files).sort(), Object.keys(feat).sort());
+  for (const grp of r.manifest.groups) assert.deepEqual(grp.files, [...grp.files].sort());
+  return r.manifest.groups.map((grp) => [grp.label, grp.files.length]);
+}
+
+test('scope folds a small bucket of several files into its neighbour', () => {
+  const back = { ...many('a', 6, 1), ...many('b', 2, 1), ...many('c', 6, 1) };
+  assert.deepEqual(shapeOf(scope(repoWith({}, back)), back), [['a/', 8], ['c/', 6]]);
+  const forward = { ...many('a', 10, 1), ...many('b', 2, 1), ...many('c', 3, 1) };
+  assert.deepEqual(shapeOf(scope(repoWith({}, forward)), forward), [['a/', 10], ['b/', 5]]);
+});
+
+test('scope folds a run of small buckets into the fewest groups', () => {
+  // 20 files. Joining the smallest pair first would end at 8, 8 and 4 files; two full groups are possible.
+  const feat = Object.assign({}, ...[2, 2, 2, 2, 1, 1, 2, 2, 2, 2, 2].map((n, i) => many(`d${String(i + 1).padStart(2, '0')}`, n, 1)));
+  assert.deepEqual(shapeOf(scope(repoWith({}, feat)), feat), [['d01/', 10], ['d07/', 10]]);
+});
+
+test('scope folds up to the group limits and not past them', () => {
+  const files = (b) => ({ ...many('a', 5, 1), ...many('b', b, 1), ...many('c', 10, 1) });
+  assert.deepEqual(shapeOf(scope(repoWith({}, files(5))), files(5)), [['a/', 10], ['c/', 10]]);
+  assert.deepEqual(shapeOf(scope(repoWith({}, files(6))), files(6)), [['a/', 5], ['b/', 6], ['c/', 10]]);
+  const sized = (b) => ({ 'a/x.mjs': lines(500), 'b/y.mjs': lines(b), 'c/z.mjs': lines(700) });
+  assert.deepEqual(shapeOf(scope(repoWith({}, sized(300))), sized(300)), [['a/', 2], ['c/', 1]]);
+  assert.deepEqual(shapeOf(scope(repoWith({}, sized(301))), sized(301)), [['a/', 1], ['b/', 1], ['c/', 1]]);
+  const huge = { 'a/huge.mjs': lines(900), ...many('b', 2, 1), ...many('c', 11, 1) };
+  assert.deepEqual(groupOf(scope(repoWith({}, huge)).manifest, 'a/huge.mjs').files, ['a/huge.mjs']);
+});
+
+// a/ (10 files), b/ (3), c/ (8): nothing folds, so only a cap can bring it under three groups.
+const UNFOLDED = { ...many('a', 10, 1), ...many('b', 3, 10), ...many('c', 8, C_LINES) };
+const cap = (n, mode = 'split') => ['--mode', 'full', '--review-mode', mode, '--review-max-groups', String(n)];
+
+test('a cap joins the smallest neighbouring groups past the limits, in both modes', () => {
+  const repo = repoWith({}, UNFOLDED);
+  for (const mode of ['same', 'split']) {
+    // b+c is 11 files and a+b is 13, so the later pair joins, over the 10-file limit.
+    assert.deepEqual(shapeOf(scope(repo, cap(2, mode)), UNFOLDED), [['a/', 10], ['b/', 11]], mode);
+    assert.deepEqual(shapeOf(scope(repo, cap(1, mode)), UNFOLDED), [['a/', 21]], mode);
+    for (const n of [3, 50]) assert.deepEqual(shapeOf(scope(repo, cap(n, mode)), UNFOLDED), [['a/', 10], ['b/', 3], ['c/', 8]], `${mode} ${n}`);
+  }
+  const two = scope(repo, cap(2)).manifest.groups;
+  assert.deepEqual(two.map((grp) => [grp.n, grp.lines]), [[1, 10], [2, 90]]);
+});
+
+test('a cap weighs lines as well as files', () => {
+  // By files the later pair is smaller (2 against 11); by lines it is 1,400 of 800 and the earlier one 710.
+  const feat = { ...many('a', 10, 1), 'b/x.mjs': lines(700), 'c/y.mjs': lines(700) };
+  assert.deepEqual(shapeOf(scope(repoWith({}, feat), cap(2)), feat), [['a/', 11], ['c/', 1]]);
+});
+
+test('a joined group takes the big pair when it passes smallMaxLines, and a pair stays whole', () => {
+  const feat = { ...many('a', 10, 1), 'b/p.mjs': lines(30), 'b/p.test.mjs': lines(20), ...many('c', 9, 1) };
+  const repo = repoWith({}, feat);
+  const args = ['--review-big-model', 'opus', '--review-small-model', 'haiku', '--review-small-max-lines', '50'];
+  const before = scope(repo, [...cap(3), ...args]).manifest.groups;
+  assert.deepEqual(before.map((grp) => [grp.lines, grp.model]), [[10, 'opus'], [50, 'haiku'], [9, 'haiku']]);
+  const after = scope(repo, [...cap(2), ...args]).manifest;
+  assert.deepEqual(after.groups.map((grp) => [grp.lines, grp.model]), [[10, 'opus'], [59, 'opus']]);
+  assert.equal(groupOf(after, 'b/p.mjs'), groupOf(after, 'b/p.test.mjs'));
+});
+
+test('a cap in review.json applies with no flag', () => {
+  const r = scope(repoWith({}, UNFOLDED), ['--mode', 'full'], { ...DEFAULTS, maxGroups: 2 });
+  assert.equal(r.stderr, '');
+  assert.deepEqual(shapeOf(r, UNFOLDED), [['a/', 10], ['b/', 11]]);
+  assert.equal(r.manifest.config.maxGroups, 2);
 });
 
 test('scope gives the same groups for the same input', () => {
@@ -528,8 +682,8 @@ test('scope skips a renamed item passed by its old path', () => {
 });
 
 test('scope gives each group its model and effort', () => {
-  // Three buckets, none foldable: a/ (10 files, 10 lines), b/ (3 files, 30 lines), c/ (3 files, 60 lines) — 16 files, so partitioned.
-  const repo = repoWith({}, { ...many('a', 10, 1), ...many('b', 3, 10), ...many('c', 3, 20) });
+  // Three buckets, none foldable: a/ (10 files, 10 lines), b/ (3 files, 30 lines), c/ (8 files, 60 lines) — 21 files, so partitioned.
+  const repo = repoWith({}, { ...many('a', 10, 1), ...many('b', 3, 10), ...many('c', 8, C_LINES) });
   const pairs = (m) => m.groups.map((grp) => [grp.label, grp.lines, grp.model, grp.effort, grp.rerun, grp.earlier.length]);
 
   const same = scope(repo, ['--review-mode', 'same', '--review-model', 'fable', '--review-effort', 'high']);
@@ -567,6 +721,19 @@ test('scope gives each group its model and effort', () => {
   assert.equal(broken.stderr.trim().split('\n').length, 1, broken.stderr);
   assert.deepEqual(broken.manifest.config, DEFAULTS);
   assert.deepEqual(broken.manifest.groups.map((grp) => grp.model), [null, 'sonnet', 'sonnet']);
+});
+
+test('scope keeps a later group of exactly smallMaxLines on the small model, and one line over goes big', () => {
+  // b/ is 30 lines.
+  const repo = repoWith({}, { ...many('a', 10, 1), ...many('b', 3, 10) });
+  const modelOfB = (max) => {
+    const r = scope(repo, ['--review-mode', 'split', '--review-big-model', 'opus', '--review-small-max-lines', max]);
+    assert.equal(r.status, 0, r.stderr);
+    const grp = groupOf(r.manifest, 'b/f01.mjs');
+    return [grp.n, grp.lines, grp.model];
+  };
+  assert.deepEqual(modelOfB('30'), [2, 30, 'sonnet']);
+  assert.deepEqual(modelOfB('29'), [2, 30, 'opus']);
 });
 
 test('an invalid scope flag exits 1 naming it and writes no manifest', () => {
@@ -784,6 +951,26 @@ test('detached HEAD is always full', () => {
   assert.equal(detached.stderr, FULL_REASON('no earlier review'));
 });
 
+// A branch reviewed in a linked worktree and then checked out in the main tree is the same branch, so its review is found there: the state is keyed on the git
+// common dir, the one path both trees share. The state goes where the tool itself said (`statePath`), so the case depends on the key and not on its spelling.
+test('a review recorded in a linked worktree is found from the main tree', () => {
+  const repo = repoWith({}, { 'x.mjs': 'x\n' });
+  g(repo, 'checkout', '-q', 'main');
+  const tree = path.join(fs.mkdtempSync(path.join(root, `tree${counter++}-`)), 'feat');
+  g(repo, 'worktree', 'add', '-q', tree, 'feat');
+  const home = fs.mkdtempSync(path.join(root, `home${counter++}-`));
+  const first = scope(tree, ['--mode', 'full'], undefined, home);
+  assert.equal(first.status, 0, first.stderr);
+  writeJson(first.manifest.statePath, stateFrom(first.manifest));
+  write(tree, 'y.mjs', 'y\n');
+  commitAll(tree, 'second');
+  g(repo, 'worktree', 'remove', tree);
+  g(repo, 'checkout', '-q', 'feat');
+  const fromMain = scope(repo, [], undefined, home);
+  assert.equal(fromMain.manifest.statePath, first.manifest.statePath);
+  assert.deepEqual([fromMain.manifest.mode, fromMain.manifest.from], ['incremental', first.manifest.to], fromMain.stderr);
+});
+
 const earlierIds = (m) => m.groups.map((grp) => grp.earlier.map((f) => f.id));
 
 test('earlier findings are assigned', () => {
@@ -825,9 +1012,9 @@ test('earlier findings are assigned', () => {
   assert.equal(only.stdout, `${JSON.stringify({ mode: 'incremental', files: 1, review: 0, skip: 1, groups: 1 })}\n`);
 });
 
-// Three buckets, none foldable — a/ (10 files, 10 lines), b/ (3 files, 30 lines), c/ (3 files, 60 lines) — scoped with a split config whose models differ
+// Three buckets, none foldable — a/ (10 files, 10 lines), b/ (3 files, 30 lines), c/ (8 files, 60 lines) — scoped with a split config whose models differ
 // per group, so a later round that copies them (and passes no config of its own) is visible.
-const PARTITIONED = { ...many('a', 10, 1), ...many('b', 3, 10), ...many('c', 3, 20) };
+const PARTITIONED = { ...many('a', 10, 1), ...many('b', 3, 10), ...many('c', 8, C_LINES) };
 const SPLIT_ARGS = ['--review-mode', 'split', '--review-small-max-lines', '50', '--review-big-model', 'opus', '--review-small-effort', 'low'];
 const partitionOf = (m) => m.groups.map((grp) => [grp.n, grp.label, grp.files, grp.model, grp.effort]);
 
@@ -842,7 +1029,7 @@ test('--previous keeps the partition', () => {
     finding('C', 'c/f02.mjs'),
     finding('NONE', null)
   ]);
-  write(repo, 'c/f01.mjs', lines(21));
+  write(repo, 'c/f01.mjs', lines(9));
   write(repo, 'd/new.mjs', 'new\n');
   commitAll(repo, 'fix');
   const r = scope(repo, ['--previous', first.out]);
@@ -858,6 +1045,50 @@ test('--previous keeps the partition', () => {
   assert.deepEqual(r.manifest.groups.map((grp) => grp.lines), [11, 30, 61]);
 });
 
+// A `--carried` report finds its group by number, so a cap that joined groups between rounds would credit one group's report to another's files.
+test('--previous keeps its groups under a lower cap, and a round with none is partitioned under the cap', () => {
+  const repo = repoWith({}, PARTITIONED);
+  const first = scope(repo, ['--mode', 'full', ...SPLIT_ARGS]);
+  writeJson(`${first.out}.findings.json`, []);
+  write(repo, 'c/f01.mjs', lines(9));
+  commitAll(repo, 'fix');
+  const kept = scope(repo, ['--previous', first.out, '--review-mode', 'split', '--review-max-groups', '1']);
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.deepEqual(partitionOf(kept.manifest), partitionOf(first.manifest));
+
+  const empty = repoWith({}, { 'pnpm-lock.yaml': 'lock\n' });
+  const none = scope(empty, ['--mode', 'full']);
+  writeJson(`${none.out}.findings.json`, []);
+  for (const [rel, content] of Object.entries(PARTITIONED)) write(empty, rel, content);
+  commitAll(empty, 'fix');
+  const fresh = scope(empty, ['--previous', none.out, '--review-mode', 'split', '--review-max-groups', '2']);
+  assert.equal(fresh.status, 0, fresh.stderr);
+  assert.deepEqual(fresh.manifest.groups.map((grp) => [grp.label, grp.files.length]), [['a/', 10], ['b/', 11]]);
+});
+
+test('--previous does not re-run a later group whose files the fix all removed', () => {
+  const repo = repoWith({}, PARTITIONED);
+  const first = scope(repo, ['--mode', 'full', ...SPLIT_ARGS]);
+  writeJson(`${first.out}.findings.json`, []);
+  for (const p of Object.keys(many('b', 3, 10))) fs.rmSync(path.join(repo, p));
+  commitAll(repo, 'fix');
+  const r = scope(repo, ['--previous', first.out]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.manifest.groups.map((grp) => [grp.label, grp.files.length, grp.rerun]), [['a/', 10, true], ['b/', 0, false], ['c/', 8, false]]);
+});
+
+test('--previous after a round with no groups partitions afresh', () => {
+  const repo = repoWith({}, { 'pnpm-lock.yaml': 'lock\n' });
+  const first = scope(repo, ['--mode', 'full']);
+  assert.deepEqual(first.manifest.groups, []);
+  writeJson(`${first.out}.findings.json`, []);
+  write(repo, 'src/x.mjs', 'x\n');
+  commitAll(repo, 'fix');
+  const r = scope(repo, ['--previous', first.out]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.manifest.groups.map((grp) => [grp.n, grp.label, grp.files, grp.lines, grp.rerun]), [[1, 'all files', ['src/x.mjs'], 1, true]]);
+});
+
 test('three rounds carry round-2 findings', () => {
   const repo = repoWith({}, PARTITIONED);
   const m1 = scope(repo, ['--mode', 'full', ...SPLIT_ARGS]);
@@ -869,7 +1100,7 @@ test('three rounds carry round-2 findings', () => {
   assert.deepEqual(m2.manifest.groups.map((grp) => grp.rerun), [true, true, false]);
   const f2 = finding('F2', 'b/f02.mjs');
   writeJson(`${m2.out}.findings.json`, [f2]);
-  write(repo, 'c/f01.mjs', lines(21));
+  write(repo, 'c/f01.mjs', lines(9));
   commitAll(repo, 'fix 2');
   const m3 = scope(repo, ['--previous', m2.out]);
   assert.equal(m3.status, 0, m3.stderr);
@@ -1055,6 +1286,27 @@ test('earlier finding marks', () => {
   assert.deepEqual(unmarked.lines, ['a.mjs:1 — Critical: finding E2 (earlier)']);
 });
 
+// Two reports that disagree about one earlier finding, in either order. Each kind goes to its own safe side: a Critical/Important closed by a reviewer who did
+// not look at the right code is the costlier mistake, so `open` wins; a Minor never touches the verdict, so `resolved` wins and the list can shrink.
+test('two reports disagreeing on an earlier finding: open wins for a Critical or Important, resolved for a Minor', () => {
+  const run = (earlier, marks) => {
+    const fx = mergeFixture({ groups: [{ files: ['a.mjs'], earlier: [earlier] }, { files: ['b.mjs'] }] });
+    const reports = marks.map((mark, i) =>
+      reportFile(fx.dir, `task-1-1.g${i + 1}.md`, { coverage: clean(['a.mjs', 'b.mjs'][i]), earlier: [`${earlier.id} — ${mark} — says group ${i + 1}`] }));
+    const r = merge(fx, ['--reports', ...reports]);
+    assert.equal(r.status, 0, r.stderr);
+    return r.summary;
+  };
+  for (const marks of [['open', 'resolved'], ['resolved', 'open']]) {
+    for (const severity of ['Critical', 'Important']) {
+      const s = run(finding('E1', 'a.mjs', { severity }), marks);
+      assert.deepEqual([s.verdict, s.stillOpen], ['fix', 1], `${severity}: ${marks}`);
+    }
+    const minor = run(finding('M1', 'a.mjs', { severity: 'Minor', kind: 'bug' }), marks);
+    assert.deepEqual([minor.verdict, minor.minor, minor.minorResolved], ['approve', 0, 1], `Minor: ${marks}`);
+  }
+});
+
 test('verdict fix on a re-run group\'s fix, on a new Important, approve otherwise', () => {
   const fx = mergeFixture({ groups: [{ files: ['a.mjs'] }, { files: ['b.mjs'] }] });
   const cov = (n, f, extra = {}) => reportFile(fx.dir, `task-1-1.g${n}.md`, { coverage: clean(f), ...extra });
@@ -1073,6 +1325,35 @@ test('a finding keeps its claimed location and its anchor text', () => {
   const open = JSON.parse(fs.readFileSync(`${fx.manifestPath}.findings.json`, 'utf8'));
   assert.deepEqual(open.map((f) => [f.severity, f.path, f.line, f.anchor]), [['Critical', 'a.mjs', 7, 'a.mjs | const x = 7;'], ['Critical', null, null, null]]);
   assert.equal(new Set(open.map((f) => f.id)).size, 2);
+});
+
+// A reviewer with nothing to report may say so in a bullet instead of leaving the section empty.
+test('a none, n/a or nothing bullet is not a finding', () => {
+  for (const none of ['None.', 'none', 'n/a', 'N/A.', 'Nothing.', '—', '-']) {
+    const fx = mergeFixture({ groups: [{ files: ['a.mjs'] }] });
+    const entry = [`- ${none}`];
+    const g1 = reportFile(fx.dir, 'task-1-1.g1.md', { coverage: clean('a.mjs'), critical: entry, important: entry, minor: entry });
+    const r = merge(fx, ['--reports', g1]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual([r.summary.verdict, r.summary.minor, r.lines], ['approve', 0, []], none);
+  }
+});
+
+// Reviewers do not all type an em dash: coverage lines, finding locations, earlier marks and risk claims each take an en dash or a spaced hyphen too.
+test('a report written with an en dash or a spaced hyphen reads like one written with an em dash', () => {
+  for (const sep of ['–', '-']) {
+    const fx = mergeFixture({ groups: [{ files: ['a.mjs'], earlier: [finding('F1', 'a.mjs')] }] });
+    const g1 = reportFile(fx.dir, 'task-1-1.g1.md', {
+      coverage: [`a.mjs ${sep} clean`],
+      important: [`- a.mjs:7 ${sep} it breaks`, '  anchor: a.mjs | const x = 7;'],
+      earlier: [`F1 ${sep} resolved`],
+      checked: [`- a.mjs:5 ${sep} [risk] empty set denies`, '  anchor: a.mjs | const x = 5;'],
+    });
+    const r = merge(fx, ['--reports', g1]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual([r.summary.uncovered, r.summary.stillOpen, r.lines], [[], 0, ['a.mjs:7 — Important: it breaks']], sep);
+    assert.deepEqual(claimsOf(fx).map((c) => [c.path, c.line, c.text]), [['a.mjs', 5, 'empty set denies']], sep);
+  }
 });
 
 // An Important finding claiming `claimed` and quoting `quote` in a.mjs.
@@ -1129,6 +1410,16 @@ test('de-dup keeps the highest severity and both texts', () => {
   assert.deepEqual(r.lines, ['a.mjs:8 — Critical: leaks / races']);
   assert.deepEqual(openOf(fx).map((f) => [f.severity, f.line, f.text]), [['Critical', 8, 'leaks / races']]);
   assert.match(fs.readFileSync(fx.out, 'utf8'), /## Critical\n\n- a\.mjs:8 — leaks \/ races/);
+});
+
+// A report's Criticals are read before its Importants, so only a later report can raise an entry already kept as Important.
+test('de-dup raises an Important to Critical when a later report rates the same line higher', () => {
+  const fx = oneGroup();
+  const g1 = reportFile(fx.dir, 'task-1-1.g1.md', { coverage: clean('a.mjs'), important: quoted(8, 'const x = 8;', 'races') });
+  const retry = reportFile(fx.dir, 'task-1-1.retry.md', { coverage: clean('a.mjs'), critical: quoted(8, 'const x = 8;', 'leaks') });
+  const r = merge(fx, ['--reports', g1, '--retry', retry]);
+  assert.deepEqual(r.lines, ['a.mjs:8 — Critical: races / leaks']);
+  assert.deepEqual(openOf(fx).map((f) => [f.severity, f.line, f.text]), [['Critical', 8, 'races / leaks']]);
 });
 
 test('identical quoted text on different lines stays two findings', () => {
@@ -1189,7 +1480,10 @@ test('fallbacks are listed', () => {
   const text = fs.readFileSync(fx.out, 'utf8');
   assert.match(text, /group 2 ran without its model/);
   assert.match(text, /group 3 ran without its effort/);
-  assert.equal(merge(fx, ['--reports', g1, '--fallback', '2:speed']).status, 1);
+  // A fresh fixture: this one has already merged, so it could not show that the refusal writes nothing.
+  const bad = mergeFixture({ groups: [{ files: ['a.mjs'] }] });
+  const report = reportFile(bad.dir, 'task-1-1.g1.md', { coverage: clean('a.mjs') });
+  assertMergeRefused(bad, merge(bad, ['--reports', report, '--fallback', '2:speed']), '--fallback must be <n>:model or <n>:effort, got "2:speed"', '2:speed');
 });
 
 test('no groups and no reports', () => {
@@ -1223,12 +1517,15 @@ test('scope --state X then merge without --state writes X', () => {
   assert.ok(!fs.existsSync(fx.state));
 });
 
-test('merge exits 1 on bad arguments and an unreadable manifest', () => {
+// Each refusal is asserted by its own sentence: `main` turns every throw into exit 1, so the status alone would pass on a crash.
+test('merge exits 1 on bad arguments and an unreadable manifest, and writes nothing', () => {
   const fx = mergeFixture({ groups: [{ files: ['a.mjs'] }] });
-  assert.equal(merge(fx, ['--reports', path.join(fx.dir, 'oops.md')]).status, 1);
-  assert.equal(merge(fx, ['--bogus', 'x']).status, 1);
+  assertMergeRefused(fx, merge(fx, ['--reports', path.join(fx.dir, 'oops.md')]), 'oops.md is not a group report', '--reports');
+  assertMergeRefused(fx, merge(fx, ['--bogus', 'x']), 'unknown argument: --bogus', '--bogus');
+  assertMergeRefused(fx, run(['merge', '--out', fx.out, '--state', fx.state]), 'merge needs --manifest', 'no --manifest');
+  assertMergeRefused(fx, run(['merge', '--manifest', fx.manifestPath, '--state', fx.state]), 'merge needs --out', 'no --out');
   fs.writeFileSync(fx.manifestPath, '{nope');
-  assert.equal(merge(fx).status, 1);
+  assertMergeRefused(fx, merge(fx), `--manifest: cannot read ${fx.manifestPath}`, 'unreadable');
 });
 
 // #714: merge's own input refusals. Each must stop the merge before it writes anything — a merged report, a findings file or a state file built from a
@@ -2085,5 +2382,96 @@ test('review.mjs agrees with shared/agent.ts on the lists, the range and the def
   assert.deepEqual(mjsList('EFFORTS'), list('REVIEW_EFFORTS'));
   assert.equal(mjsNum('SMALL_MAX_LINES_MIN'), num('REVIEW_SMALL_MAX_LINES_MIN'));
   assert.equal(mjsNum('SMALL_MAX_LINES_MAX'), num('REVIEW_SMALL_MAX_LINES_MAX'));
+  assert.equal(mjsNum('MAX_GROUPS_MIN'), num('REVIEW_MAX_GROUPS_MIN'));
+  assert.equal(mjsNum('MAX_GROUPS_MAX'), num('REVIEW_MAX_GROUPS_MAX'));
   assert.deepEqual(defaults, DEFAULTS);
+});
+
+// --- #913: every program this tool starts has a time limit -----------------------------------------------------------------------------------------------
+
+test('the runner refuses a call without a limit, kills a late child by name, and hands back a failure that came in time', () => {
+  assert.throws(() => runBounded('git', ['--version'], { encoding: 'utf8' }), /git was started without a time limit/);
+  assert.throws(() => runBounded('sleep', ['30'], { timeout: 300 }), (e) => e instanceof SpawnTimeoutError && e.message === 'sleep 30 did not finish within 300 ms');
+  const failed = runBounded('sh', ['-c', 'echo said >&2; exit 3'], { encoding: 'utf8', timeout: 20_000 });
+  assert.equal(failed.status, 3);
+  assert.equal(failed.stderr, 'said\n');
+});
+
+/** The environment of a run whose `git` hangs on any call containing `pattern` and hands the rest to the real one, under a 2 s limit. `exec`, so the limit
+ *  kills the sleep itself and no orphan outlives the case. `action` is what the shim does there instead of hanging. */
+function hangingGit(dir, pattern, action = 'exec sleep 30') {
+  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim();
+  const bin = fs.mkdtempSync(path.join(dir, 'hanging-git-'));
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"${pattern}"*) ${action};; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  return { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, BM_SPAWN_TIMEOUT_MS: '2000', BM_WORKTREE_TIMEOUT_MS: '2000' };
+}
+
+// Each of these is a call whose own failure MEANS something — a detached HEAD, a rewritten history, a snapshot gone, no merge base — so a git that never
+// answered would pick a review mode, or blame the branch, on no evidence.
+for (const [pattern, wrong] of [
+  ['symbolic-ref', /./],
+  ['--is-ancestor', /history rewritten/],
+  ['cat-file', /snapshot gone/],
+  ['merge-base main', /no merge base/],
+]) {
+  test(`scope fails by name when \`git ${pattern}\` hangs, instead of reading it as an answer`, () => {
+    const { repo, state } = reviewed();
+    const out = path.join(path.dirname(state), 'manifest.json');
+    // The state path is given except where finding it is the case: only then does `scope` ask which branch it is on.
+    const stateArgs = pattern === 'symbolic-ref' ? [] : ['--state', state];
+    const env = { ...hangingGit(root, pattern), BM_REVIEW_HOME: path.dirname(state), BM_REVIEW_FILE: path.join(path.dirname(state), 'none.json') };
+    const r = spawnSync(process.execPath, [SCRIPT, 'scope', '--tree', repo, '--base', 'main', '--out', out, ...stateArgs], { encoding: 'utf8', env });
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, /^git .* did not finish within 2 s\n$/);
+    if (pattern !== 'symbolic-ref') assert.doesNotMatch(r.stderr, wrong);
+    assert.equal(fs.existsSync(out), false, 'no manifest on a scope that could not read the branch');
+  });
+
+  // What the OOM killer leaves: a null status, no spawn error and an empty stderr, which is also how git says a quiet "no".
+  test(`scope fails by name when \`git ${pattern}\` is killed, instead of reading it as an answer`, () => {
+    const { repo, state } = reviewed();
+    const out = path.join(path.dirname(state), 'manifest.json');
+    const stateArgs = pattern === 'symbolic-ref' ? [] : ['--state', state];
+    const home = path.dirname(state);
+    const env = { ...hangingGit(root, pattern, 'kill -KILL $$'), BM_REVIEW_HOME: home, BM_REVIEW_FILE: path.join(home, 'none.json') };
+    const r = spawnSync(process.execPath, [SCRIPT, 'scope', '--tree', repo, '--base', 'main', '--out', out, ...stateArgs], { encoding: 'utf8', env });
+    assert.equal(r.status, 1, r.stdout);
+    assert.match(r.stderr, /^git [a-z-]+ gave no answer: it was ended by SIGKILL\n$/);
+    assert.equal(fs.existsSync(out), false, 'no manifest on a scope that could not read the branch');
+  });
+}
+
+test('scope fails by name when `git merge-base` cannot be started, instead of reporting no merge base', () => {
+  const { repo, state } = reviewed();
+  const out = path.join(path.dirname(state), 'manifest.json');
+  // The shim answers the call just before `merge-base` and then removes itself. It is the only `git` on this PATH, so the next one cannot start.
+  const sh = (name) => spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).stdout.trim();
+  const bin = fs.mkdtempSync(path.join(root, 'vanishing-git-'));
+  const real = sh('git');
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"rev-parse --verify"*) "${sh('rm')}" "$0";; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  const env = { ...process.env, PATH: bin, BM_REVIEW_HOME: path.dirname(state), BM_REVIEW_FILE: path.join(path.dirname(state), 'none.json') };
+  const r = spawnSync(process.execPath, [SCRIPT, 'scope', '--tree', repo, '--base', 'main', '--out', out, '--state', state], { encoding: 'utf8', env });
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stderr, /^git merge-base gave no answer: spawnSync git ENOENT\n$/);
+  assert.equal(fs.existsSync(out), false);
+});
+
+test('merge fails by name when `git show` hangs, instead of marking the finding unanchored', () => {
+  const fx = mergeFixture({ groups: [{ files: ['a.mjs'] }] });
+  const g1 = reportFile(fx.dir, 'task-1-1.g1.md', { verdict: 'fix', coverage: ['a.mjs — findings'], important: importantEntry('a.mjs', 4, 'bad') });
+  const env = { ...hangingGit(root, ' show '), BM_REVIEW_HOME: fx.dir, BM_REVIEW_FILE: path.join(fx.dir, 'review.json') };
+  const r = spawnSync(process.execPath, [SCRIPT, 'merge', '--manifest', fx.manifestPath, '--out', fx.out, '--reports', g1], { encoding: 'utf8', env });
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stderr, /^git .*show .* did not finish within 2 s\n$/);
+  assert.equal(fs.existsSync(fx.out), false);
+});
+
+test('merge fails by name when `git show` is killed, instead of marking the finding unanchored', () => {
+  const fx = mergeFixture({ groups: [{ files: ['a.mjs'] }] });
+  const g1 = reportFile(fx.dir, 'task-1-1.g1.md', { verdict: 'fix', coverage: ['a.mjs — findings'], important: importantEntry('a.mjs', 4, 'bad') });
+  const env = { ...hangingGit(root, ' show ', 'kill -KILL $$'), BM_REVIEW_HOME: fx.dir, BM_REVIEW_FILE: path.join(fx.dir, 'review.json') };
+  const r = spawnSync(process.execPath, [SCRIPT, 'merge', '--manifest', fx.manifestPath, '--out', fx.out, '--reports', g1], { encoding: 'utf8', env });
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stderr, /^git show gave no answer: it was ended by SIGKILL\n$/);
+  assert.equal(fs.existsSync(fx.out), false);
 });

@@ -19,8 +19,8 @@ What differs is gathered here, and each item names the section it belongs to. A 
 - **Ids are bare issue numbers inside a run: `31`, never `#31`.** Every `<id>` placeholder in `SKILL.md` is that number, in every command and in the dispatch
   prompt. `#` opens a comment in a shell, and a `#31` substituted into one of these fenced blocks would swallow the rest of the line.
 - **The stack must be up.** Exit `8` from any command means it is not; start it and retry the same call. There is no offline mode on purpose.
-- **The driver holds the item's claim, not the execute session** (§3, §9). The run claims the issue at `stage <n> preflight`, before the worktree exists, and
-  releases it at the item's terminal stage — or at `finish`, which releases everything the run still holds (a `needs-answers` item's claim, say) on every
+- **The driver holds the item's claim, not the execute session** (§3, §9). The run claims the issue at `stage <n> preflight`, before the worktree exists —
+  or at the stop, for an item it stops before that (§3, _A stop claims too_) — and releases it at the item's terminal stage, or at `finish`, which releases everything the run still holds (a `needs-answers` item's claim, say) on every
   status but `paused`, `abort` included (§10). A `parked` item carried forward by hand (`stage <n> inspecting` and on) claims again on that first
   `stage` out of `parked`, because the park released it (#250); a refusal there skips it, leaving its worktree and branch in place. The dispatched session
   never runs `start`, `stop`, `move` or `heartbeat` on the item — its SKILL.md says so.
@@ -92,6 +92,14 @@ the gate read and not ones added to the issue since (#887):
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" stage <n> preflight --body-hash <the bodyHash plan --json printed for this item>
 ```
 
+The gate has already skipped an issue the cache shows as held (`a session is already working this item (…)`, staged `ungroomed`), so this call settles only what
+the cache could not show: a claim made since the last poll. A hand claim silent for 15 minutes passes the gate and is retired here. One a run or the board's own
+session holds does not pass, however old, so a claim left behind by a run that has ended keeps its issue out of every run until a person clears it with
+`backlog.mjs start <n>`, then `backlog.mjs stop <n> --abandon`.
+
+It has also skipped an issue an earlier run stopped for a person (`a run stopped this item for a person — clear the hold first`, staged `ungroomed` too). Leave
+it: only a person clears a hold, with `Clear hold` in the item on the board or `backlog.mjs unhold <n>`, and a run never does either.
+
 Three outcomes, and the tool prints which:
 
 - **`{"id":"<n>","stage":"preflight"}`** — the run holds it. Carry on.
@@ -100,6 +108,21 @@ Three outcomes, and the tool prints which:
 - **exit `9`** — the claim was refused for some other reason (no token, a 502 from GitHub). Nothing was written and the run cannot know whether it holds the
   item, so it must not proceed: `attention <n> --kind parked --detail "the claim for this item was refused — <what the API refused, your
   words>"`, `stage <n> parked`, and continue with the next item.
+
+## §3 Pre-flight, per item — A stop claims too
+
+**`stage <n> parked` and `stage <n> needs-answers` claim the issue first when this run never did, or handed its claim over**, because the claim comment is the
+only record of the stop that outlives the run: the board's band, the next run's gate and a tick's pick are all read off it. Without one the stop leaves nothing to hold, and the next run
+takes the item again and stops on the same decision. The claim is `preflight`'s own, and two of its outcomes read the same here:
+
+- **`"stage":"skipped"`**, exit `0` — somebody else holds the issue, so it is theirs and not this run's to stop. Move to the next item.
+- **A claim refused for any other reason does not stop the stop.** The stage is written as asked, exit `0`, with one stderr line saying the issue carries no hold.
+  Do not retry it: the item is out of this run either way, and `attention` has already told the person.
+
+An issue this run already claimed is not claimed again. A `parked` item's claim is released at once and a `needs-answers` one at `finish`; the hold outlives both.
+
+**A resumed run does not take a `needs-answers` item back once its claim was ended**, by a groom, a cleared hold or anybody's `start`. `claim` prints one stderr
+line, `<n> is not claimed again: …`, and goes on. Leave the item at `needs-answers`: a person may have settled it, and the next run reads what the issue says.
 
 ## §3 Pre-flight, per item — Hunt for open questions: `attention` becomes a comment
 
@@ -242,8 +265,9 @@ decision, and reopening those issues by hand is its fix.
   from a crashed one; like every publish to the issue it is best-effort, one stderr line on failure and exit `0`. The tool also keeps `orchestrator:queued` — the
   run's plan, on the issues — by itself: `init` adds it to every queue item, a skip takes it off, and every `finish` but `paused` (and so every `abort`) sweeps it
   off each item the run never claimed; you run nothing for it, and a failed label write is a warning, never a park.
-- **`heartbeat`** also heartbeats every claim the run still holds — `needs-answers` items included — so a long review cannot let the in-flight item's claim go
-  stale and read to another machine as a crashed run it may contest. Nothing extra to run; the same one line does both.
+- **`heartbeat`** also heartbeats every claim the run still holds — `needs-answers` items included — and so does every beat of the `keepalive` a review starts,
+  so neither a long merge nor a long review can let the in-flight item's claim go stale and read to another machine as a crashed run it may contest. Nothing
+  extra to run; the same one line does both.
 - **`--abort` gives every claim the run still holds back**, with the reason `aborted`, before it ends the run. Nothing to do by hand: the tool does it,
   best-effort, and a refusal is one stderr line rather than a failed abort. It matters because a run torn down this way reaches no terminal stage, and an
   unreleased claim keeps the item's dispatch control disabled on every machine's board — going stale does not clear it.

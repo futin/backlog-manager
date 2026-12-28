@@ -4,11 +4,11 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Injectable } from '@nestjs/common';
 
-import { isMergeMode, isPrUrl, parseReviewConfig } from '../../../shared/agent';
-import { RUN_STALE_MS } from '../../../shared/types';
+import { isFixLoopLimit, isMergeMode, isPrUrl, parseReviewConfig } from '../../../shared/agent';
+import { FIX_LOOP_LIMIT_DEFAULT, RUN_STALE_MS } from '../../../shared/types';
 import type { OrchestratorArchivePayload, OrchestratorArchiveRun, OrchestratorRun, OrchestratorRunsPayload, WatchdogConfig } from '../../../shared/types';
+import { isFixLoops, isObject, isRunAssumption, isRunSessionUsage, isRunVerification, isString, readStageAt } from '../tracker/claim-state';
 import { pauseRequestEffective, readPauseRequest, stopRequestEffective } from './pause-control.util';
-import { isRunVerification } from './remote-runs.util';
 import { StartingRunsService } from './starting-runs.service';
 import { WatchdogStateService } from './watchdog-state.service';
 
@@ -26,12 +26,20 @@ export function orchHome(): string {
   return process.env.BM_ORCH_HOME || join(homedir(), '.backlog-manager', 'orchestrator');
 }
 
+/** One run of the archive with where it came from (`archiveFiles`). */
+export interface ArchiveFile {
+  /** The project's directory under the state home: `encodeURIComponent(<absolute project path>)`. */
+  dir: string;
+  file: string;
+  run: OrchestratorArchiveRun;
+}
+
 /**
  * Which entries directly under `orchHome()` are PROJECT DIRS — the directories only, by `withFileTypes`, never by name. A missing `root` still throws, so each
  * caller keeps its own empty-state `catch` exactly as it was.
  *
  * `orchHome()` stopped being a listing of project dirs alone in #628: the usage-hold files (`usage-hold.json`, `usage-hold-<account>.json`) live there — written by
- * orchestrate.mjs's `usageHoldPath()` (temp file plus rename, so a `.usage-hold.json.<pid>.….tmp` can sit there for a moment too), read by tick.mjs and `usage-hold.util.ts`.
+ * orchestrate.mjs's `usageHoldPath()` (temp file plus rename, so a `.usage-hold.json.<pid>.….tmp` can sit there for a moment too), read by tick-hold.mjs and `usage-hold.util.ts`.
  * Read as a project dir, such a file is a `run.json` lookup under a FILE, which `runs()` reported as an unreadable run on every 5 s poll (#761). A name filter
  * ("skip `usage-hold.json`") would miss its temp file today and the next machine-wide file tomorrow; a directory filter cannot. A DIRECTORY without a
  * `run.json` still warns in `runs()` and `archive()`: that is a real oddity in a project dir, unlike a file a tool keeps here on purpose.
@@ -98,9 +106,9 @@ function isPlausibleRun(value: unknown): value is OrchestratorRun {
  * render history helps nobody and a single bad byte on disk must not 500 an
  * entire project's run list.
  *
- * Applied at every site that hands a parsed run file back to a caller, with
- * `sanitizeQueue` beside it — `runs()`'s own inline loop, and `readOneRun()` further down in this file
- * (shared by `archive()` and `archivedRun()`) — rather than folded
+ * Applied at the one site that hands a parsed run file back to a caller, through
+ * `sanitizeRun` below — `parseOneRun()` further down in this file
+ * (shared by `runs()`, `archive()` and `archivedRun()`) — rather than folded
  * into `isPlausibleRun` itself: that guard's job is "safe enough to read the
  * handful of fields this service touches directly," not "every field is
  * valid," and conflating the two would make a merge-mode typo reject an
@@ -136,6 +144,10 @@ function isPlausibleRun(value: unknown): value is OrchestratorRun {
  * "Reviewer: default", so a record `parseReviewConfig` refuses is removed instead of replaced. Held to the same strict parser the launch route uses, because
  * `reviewerLabel` names its members on the client and a half-written record would read as a reviewer nobody chose. A valid one is kept as the parser's
  * normalised copy, so no stray key in the file rides along.
+ *
+ * `fixLoopLimit` is the eighth, and resolves the way `base` does: absent from every run file written before the setting existed, and `FIX_LOOP_LIMIT_DEFAULT`
+ * is a statement of fact about those runs, which all stopped at two. A value no `init` writes gets the same answer. Resolved HERE so that a local run always
+ * carries a limit and the client reads an absent one as a single thing, a run on another machine.
  */
 function sanitizeMergeFields(run: OrchestratorRun): OrchestratorRun {
   const { reviewConfig, ...rest } = run;
@@ -148,26 +160,102 @@ function sanitizeMergeFields(run: OrchestratorRun): OrchestratorRun {
     mergeModeNote: typeof run.mergeModeNote === 'string' ? run.mergeModeNote : null,
     base: typeof run.base === 'string' && run.base !== '' ? run.base : 'main',
     prTarget: typeof run.prTarget === 'string' && run.prTarget !== '' ? run.prTarget : null,
-    prUrl: isPrUrl(run.prUrl) ? run.prUrl : null
+    prUrl: isPrUrl(run.prUrl) ? run.prUrl : null,
+    fixLoopLimit: isFixLoopLimit(run.fixLoopLimit) ? run.fixLoopLimit : FIX_LOOP_LIMIT_DEFAULT
   };
 }
 
 /**
- * The queue's half of the same degrade-don't-throw reading, applied beside `sanitizeMergeFields` at the same two sites (#349). `isPlausibleRun` checks only
- * that `queue` is an array, so a hand-edited or pre-`verification` run file could hand `toArchiveEntry` an item with no `verification` array — a TypeError out
- * of `archive()`, a 500 for the whole Archive page rather than a skip of one file — and hand `run-detail.ts` the same item in the browser, where
- * `q.verification.length` throws instead. Here every run that leaves this service has a queue of plain objects whose `verification` is an array of
- * well-formed rows: a non-object entry is dropped, a non-array `verification` becomes `[]`, and a row failing `isRunVerification` — the predicate the remote
- * path already filters with — is filtered out. Not folded into `isPlausibleRun` for the reason above: one bad queue item must not hide the whole run.
+ * The queue's half of the same degrade-don't-throw reading (#349, #885). `isPlausibleRun` checks only that `queue` is an array, so a hand-edited run file, or
+ * one written before a field existed, could hand a reader an item short of a field it dereferences: `toArchiveEntry` threw on a missing `verification`, a 500
+ * for the whole Archive page, and in the browser `run-stats.ts` walks `stageAt` with `Object.entries`, `RunDetail` reads `questions.length` and `run-detail.ts`
+ * sums `fixLoops` — one bad item there took every other run off the page. Repaired here rather than in those readers, so each of them is covered and none needs
+ * a check of its own.
+ *
+ * Every item that leaves this service is an object with a text `id` and a text `stage`; one without either is dropped, because no row can be keyed or placed
+ * without them. A stage NAME this build does not know stays: the page prints it as a word without a tone, and hiding a newer driver's item would lose more.
+ * A missing `title` is the `id`, a missing `stageAt`, `verification` or `questions` is empty, a missing `fixLoops` is 0, and a malformed member of any of them
+ * is dropped alone.
+ *
+ * `usage`, `assumptions`, `branch` and `sessionId` are repaired only when PRESENT. Absent stays absent: a missing `usage` means the run predates cost
+ * recording, and `[]` would say it had been measured; the other three are read through `??`. Present and malformed is what threw: `foldUsage` reads each
+ * entry's `costUsd` for every row of the list, so one `null` in one item's `usage` took the whole section down and one `{}` made the run's cost `NaN`; the
+ * opened run prints both halves of an assumption, and `branch` inside its merge command, where an object is a React crash. An array keeps the members that pass
+ * the predicate the remote path holds a claim comment to; any other malformed value leaves the key absent, which is what each reader already takes for "not
+ * recorded".
+ *
+ * The rest of an item (`pid`, `worktree`, `permissionMode`, `note`, `claim`, `claimBilled`) passes through as it is, because no page prints or walks it.
+ * `test/orchestrator/orchestrator-archive.test.ts` removes each field in turn and states its answer, and `test/runs/runs-view.test.tsx` draws the page with
+ * each one malformed. Not folded into `isPlausibleRun` for the reason above: one bad queue item must not hide the whole run.
  */
 function sanitizeQueue(run: OrchestratorRun): OrchestratorRun {
   const queue: unknown[] = run.queue;
   return {
     ...run,
     queue: queue
-      .filter((item): item is OrchestratorRun['queue'][number] => typeof item === 'object' && item !== null && !Array.isArray(item))
-      .map((item) => ({ ...item, verification: Array.isArray(item.verification) ? item.verification.filter(isRunVerification) : [] }))
+      .filter((item): item is OrchestratorRun['queue'][number] => isObject(item) && isString(item.id) && isString(item.stage))
+      .map((item) => ({
+        ...withoutMalformedOptionals(item),
+        title: isString(item.title) ? item.title : item.id,
+        fixLoops: isFixLoops(item.fixLoops) ? item.fixLoops : 0,
+        stageAt: readStageAt(item.stageAt),
+        verification: Array.isArray(item.verification) ? item.verification.filter(isRunVerification) : [],
+        questions: Array.isArray(item.questions) ? item.questions.filter(isString) : []
+      }))
   };
+}
+
+/** The present-only half of `sanitizeQueue`. Assigned in place on a copy, never rebuilt from parts, so a healthy item keeps its keys in the file's order. */
+function withoutMalformedOptionals(item: OrchestratorRun['queue'][number]): OrchestratorRun['queue'][number] {
+  const out: Record<string, unknown> = { ...item };
+  for (const [key, isMember] of [['usage', isRunSessionUsage], ['assumptions', isRunAssumption]] as const) {
+    const value = out[key];
+    if (Array.isArray(value)) out[key] = value.filter(isMember);
+    else delete out[key];
+  }
+  for (const key of ['branch', 'sessionId'] as const) {
+    if (out[key] !== null && !isString(out[key])) delete out[key];
+  }
+  return out as unknown as OrchestratorRun['queue'][number];
+}
+
+/** What an attention entry says when its own text cannot be read. A statement about the file and nothing more: the reason is lost, so none is given. */
+const NO_ATTENTION_DETAIL = 'no readable detail in the run file';
+
+/**
+ * `attention`, held to the same rule (#885): the Runs list and the detail sheet both read `attention.length` and then print each entry's three texts, so a run
+ * without the array has none, and an entry without a text `id` or `kind` is dropped, because it names nothing a person could look at.
+ *
+ * An entry short only of its `detail` STAYS, with `NO_ATTENTION_DETAIL` in its place. The item's stage does not always repeat what the entry says: `abort`
+ * files a `parked` entry about an item it leaves staged `dispatched` or `branched`, so dropping it would leave nothing on the page saying a person is wanted.
+ * `kind` is any text, not one of the three known kinds, for the reason an unknown stage stays above.
+ */
+function sanitizeAttention(run: OrchestratorRun): OrchestratorRun {
+  const attention: unknown = run.attention;
+  return {
+    ...run,
+    attention: Array.isArray(attention)
+      ? attention
+          .filter((a): a is OrchestratorRun['attention'][number] => isObject(a) && isString(a.id) && isString(a.kind))
+          .map((a) => (isString(a.detail) ? a : { ...a, detail: NO_ATTENTION_DETAIL }))
+      : []
+  };
+}
+
+/**
+ * The two stamps `isPlausibleRun` does not ask for. Absent, every reader copes: an unparseable `startedAt` sorts last and draws no clock, and most runs have no
+ * `unpausedAt`. But `Date.parse` converts an object to text first, and throws on one that will not convert (`{"toString": 1}`), so a stamp that is not text is
+ * removed and reads as absent (#885).
+ */
+function sanitizeStamps(run: OrchestratorRun): OrchestratorRun {
+  const out: Record<string, unknown> = { ...run };
+  for (const key of ['startedAt', 'unpausedAt'] as const) if (!isString(out[key])) delete out[key];
+  return out as unknown as OrchestratorRun;
+}
+
+/** The one repair every parsed run file goes through before a caller sees it. */
+function sanitizeRun(run: OrchestratorRun): OrchestratorRun {
+  return sanitizeAttention(sanitizeQueue(sanitizeMergeFields(sanitizeStamps(run))));
 }
 
 /**
@@ -220,10 +308,40 @@ function countPastRuns(runsDir: string): number {
   return archivedRunFiles(runsDir).length;
 }
 
+/** How every warning names a run file: `<file> for "<project directory name>"`. The one spelling, because `RunFileWarnings` compares it. */
+function runFileLabel(file: string, name: string): string {
+  return `${file} for "${name}"`;
+}
+
+/**
+ * Which run files are known to be bad, so each is logged when it goes bad and not on every read (#934): the board polls `runs()` every 5 s, and one bad
+ * `run.json` was a line per poll for as long as it stayed. `GitlabPollerService.logOnce`'s rule — a new or changed message is news — plus the clearing: a file
+ * that reads well, or a project directory that is gone, leaves the map, so the same fault coming back is news again. One instance per service, shared by all
+ * three readers, so one bad file is one line whichever of them meets it first.
+ */
+class RunFileWarnings {
+  private readonly last = new Map<string, string>();
+
+  bad(label: string, message: string): void {
+    if (this.last.get(label) === message) return;
+    this.last.set(label, message);
+    console.warn(`orchestrator: ${label} ${message}`);
+  }
+
+  good(label: string): void {
+    this.last.delete(label);
+  }
+
+  /** Forgets every file of a project directory `names` does not list. */
+  keepProjects(names: string[]): void {
+    for (const label of this.last.keys()) if (!names.some((name) => label.endsWith(runFileLabel('', name)))) this.last.delete(label);
+  }
+}
+
 /**
  * Parses and validates one run file at `path`, skip-and-warn on failure —
- * the exact behaviour `runs()` inlines for `run.json` alone, factored out
- * here because `archive()` (below) performs this same read twice per
+ * `runs()` reads each project's `run.json` through it, and `archive()`
+ * (below) performs the same read, asynchronously, twice per
  * project: once for `run.json`, once per `runs/*.json` sibling. `label` is
  * folded into the warning so a skipped archived file names itself
  * (`runs/run-20260831-211011.json for "…"`) rather than borrowing
@@ -237,21 +355,21 @@ function countPastRuns(runsDir: string): number {
  * just the probe finding out "no, check run.json instead." Passing
  * `expectMiss: true` keeps THAT ONE outcome — the file genuinely absent,
  * `ENOENT` — silent. Every other way this function can fail still warns
- * exactly as before, `expectMiss` or not: a permission error, truncated
+ * (once, `RunFileWarnings`), `expectMiss` or not: a permission error, truncated
  * JSON, a file that parses but isn't shaped like a run. Those are facts
  * about a file that exists and is broken, which is a different situation
  * from a file that was never there to begin with, and only the caller
  * making a speculative "does this exist" probe knows to read an absence as
  * the harmless answer to its own question rather than as a problem.
  */
-function readOneRun(path: string, label: string, expectMiss = false): OrchestratorRun | null {
+function readOneRun(path: string, label: string, warnings: RunFileWarnings, expectMiss = false): OrchestratorRun | null {
   let text: string;
   try {
     text = readFileSync(path, 'utf8');
   } catch (e) {
-    return unreadableRun(e, label, expectMiss);
+    return unreadableRun(e, label, warnings, expectMiss);
   }
-  return parseOneRun(text, label);
+  return parseOneRun(text, label, warnings);
 }
 
 /**
@@ -260,32 +378,33 @@ function readOneRun(path: string, label: string, expectMiss = false): Orchestrat
  * them — 288 files, ~2.8 MB on one machine — held every other request, the 5 s runs poll included, for as long as it took. `run.json` goes through here on
  * every request; an archived `runs/*.json` only when `archive()`'s `(mtimeMs, size)` memo misses (`OrchestratorService.archiveMemo`, #761).
  */
-async function readOneRunAsync(path: string, label: string): Promise<OrchestratorRun | null> {
+async function readOneRunAsync(path: string, label: string, warnings: RunFileWarnings): Promise<OrchestratorRun | null> {
   let text: string;
   try {
     text = await readFile(path, 'utf8');
   } catch (e) {
-    return unreadableRun(e, label, false);
+    return unreadableRun(e, label, warnings, false);
   }
-  return parseOneRun(text, label);
+  return parseOneRun(text, label, warnings);
 }
 
-function parseOneRun(text: string, label: string): OrchestratorRun | null {
+function parseOneRun(text: string, label: string, warnings: RunFileWarnings): OrchestratorRun | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch (e) {
-    return unreadableRun(e, label, false);
+    return unreadableRun(e, label, warnings, false);
   }
   if (!isPlausibleRun(parsed)) {
-    console.warn(`orchestrator: ${label} parsed but is not a run, skipping`);
+    warnings.bad(label, 'parsed but is not a run, skipping');
     return null;
   }
-  return sanitizeQueue(sanitizeMergeFields(parsed));
+  warnings.good(label);
+  return sanitizeRun(parsed);
 }
 
 /** A run file that could not be read or did not parse: `null`, with a warning unless it is the absence an `expectMiss` caller asked about. */
-function unreadableRun(e: unknown, label: string, expectMiss: boolean): null {
+function unreadableRun(e: unknown, label: string, warnings: RunFileWarnings, expectMiss: boolean): null {
   // `.code`, not `e instanceof Error`: a plain property read survives
   // across the realm boundary Jest's node test environment puts between a
   // built-in fs error (constructed in Node's own realm) and this module's
@@ -306,7 +425,7 @@ function unreadableRun(e: unknown, label: string, expectMiss: boolean): null {
     // shape (a crashed-then-cleaned run), so this is skip-and-warn, not a
     // reason to fail the whole payload.
     const message = e instanceof Error ? e.message : String(e);
-    console.warn(`orchestrator: ${label} is unreadable or not valid JSON, skipping (${message})`);
+    warnings.bad(label, `is unreadable or not valid JSON, skipping (${message})`);
   }
   return null;
 }
@@ -389,11 +508,14 @@ export class OrchestratorService {
    * `archive()`'s parse memo for ARCHIVED run files only, keyed by absolute path, each entry valid while the file's `(mtimeMs, size)` still match (#761).
    * The class comment's "read fresh, never cached" is about `run.json`, which `orchestrate.mjs` re-stamps on every heartbeat, and `run.json` never enters
    * this map. An archived `runs/<stem>.json` is written once, by `cmdInit`'s rename (`archiveStem`), and nothing writes it again — and the memo `stat`s it
-   * on every request anyway, so a file replaced by hand is re-read. Only a successful parse is stored, so a corrupt file warns on every request as before;
+   * on every request anyway, so a file replaced by hand is re-read. Only a successful parse is stored, so a corrupt file is read again on every request (and logged once, `warnings`);
    * `entry` is the tail-stripped `toArchiveEntry(run, false)`, so the memo holds no test output; and every key the latest `archive()` did not list is
    * pruned at its end, so the map never outgrows the archive on disk. `archivedRun()` and `localRunIds()` never read it.
    */
   private readonly archiveMemo = new Map<string, { mtimeMs: number; size: number; entry: OrchestratorArchiveRun }>();
+
+  /** One line per bad run file across `runs()`, `archive()` and `archivedRun()` — see `RunFileWarnings`. It changes what is logged, never what is returned. */
+  private readonly warnings = new RunFileWarnings();
 
   constructor(
     private readonly watchdogState: WatchdogStateService,
@@ -423,31 +545,22 @@ export class OrchestratorService {
       // is the exact shape a first-ever run takes. `[]` as the real runs,
       // because there genuinely are none — which also means rule 1 cannot
       // match and only the RUN_STALE_MS rule can retire an entry here.
+      this.warnings.keepProjects([]);
       return { runs: [], starting: this.starting.list([]), remote: [], remoteStarting: [], usageHold: null };
     }
 
+    this.warnings.keepProjects(entries);
     const runs: OrchestratorRunsPayload['runs'] = [];
     for (const name of entries) {
       const dir = join(root, name);
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(readFileSync(join(dir, 'run.json'), 'utf8'));
-      } catch (e) {
-        // Missing run.json (a stray non-project entry), unreadable, or not
-        // valid JSON at all — skip this one project rather than fail the
-        // whole payload. A board showing three runs out of four beats one
-        // showing none because a single file on disk is mid-write or
-        // hand-edited.
-        const message = e instanceof Error ? e.message : String(e);
-        console.warn(`orchestrator: run.json for "${name}" is unreadable or not valid JSON, skipping (${message})`);
-        continue;
-      }
-      if (!isPlausibleRun(parsed)) {
-        console.warn(`orchestrator: run.json for "${name}" parsed but is not a run, skipping`);
-        continue;
-      }
+      // Missing run.json (a stray non-project entry), unreadable, not valid
+      // JSON at all, or not a run — skip this one project rather than fail
+      // the whole payload. A board showing three runs out of four beats one
+      // showing none because a single file on disk is mid-write or
+      // hand-edited.
+      const run = readOneRun(join(dir, 'run.json'), runFileLabel('run.json', name), this.warnings);
+      if (run === null) continue;
 
-      const run = sanitizeQueue(sanitizeMergeFields(parsed));
       const fresh = run.status === 'running' && Date.now() - Date.parse(run.updatedAt) < RUN_STALE_MS;
       const pastRuns = countPastRuns(join(dir, 'runs'));
       // `annotate()` returns undefined for every run but the crashed one
@@ -522,7 +635,7 @@ export class OrchestratorService {
         if (typeof runId === 'string') ids.add(runId);
       } catch {
         // No current run, or an unreadable one — `runs()` already warns about
-        // the latter, once per request; a second warning here would be noise.
+        // the latter; a second warning here would be noise.
       }
       for (const file of archivedRunFiles(join(dir, 'runs'))) {
         const id = ARCHIVED_RUN_ID.exec(file);
@@ -541,8 +654,19 @@ export class OrchestratorService {
    * history: every project's `run.json` *and* every `runs/*.json` sibling,
    * flattened into one list with tails stripped so the payload's size
    * tracks run count rather than run count times average test-output size.
+   *
+   * Not paged, by decision (#934): the Runs page computes its totals over every run (`client/src/lib/run-stats.ts`), so a page would make those numbers wrong
+   * or need a second route — revisit when the payload passes 10 MB.
    */
   async archive(): Promise<OrchestratorArchivePayload> {
+    return { runs: (await this.archiveFiles()).map(({ run }) => run) };
+  }
+
+  /**
+   * `archive()`'s runs, each with the file it was read from and its project's directory name. The resolve-parked reader needs both: two files can carry one run
+   * id, a run's side files sit in a directory named after the FILE, and the directory name is the project's key whatever the file says of itself.
+   */
+  async archiveFiles(): Promise<ArchiveFile[]> {
     const root = orchHome();
     let entries: string[];
     try {
@@ -552,22 +676,25 @@ export class OrchestratorService {
       // means nothing has ever run here, not an error. Nothing is listed,
       // so nothing in the memo survives either.
       this.archiveMemo.clear();
-      return { runs: [] };
+      this.warnings.keepProjects([]);
+      return [];
     }
+    this.warnings.keepProjects(entries);
 
-    const runs: OrchestratorArchiveRun[] = [];
+    const runs: ArchiveFile[] = [];
     const listed = new Set<string>();
     for (const name of entries) {
       const dir = join(root, name);
-      const projectRuns: OrchestratorArchiveRun[] = [];
+      const projectRuns: ArchiveFile[] = [];
 
       // run.json — this project's current/latest run, if any. Absent is a
       // legitimate shape (a crashed-then-cleaned project dir with only
       // archived history left, or one whose only run never finished
       // writing this file) — readOneRun already skip-and-warns on it, so
       // there is nothing further to do here beyond checking for null.
-      const current = await readOneRunAsync(join(dir, 'run.json'), `run.json for "${name}"`);
-      if (current) projectRuns.push(toArchiveEntry(current, true));
+      const currentFile = join(dir, 'run.json');
+      const current = await readOneRunAsync(currentFile, runFileLabel('run.json', name), this.warnings);
+      if (current) projectRuns.push({ dir: name, file: currentFile, run: toArchiveEntry(current, true) });
 
       // runs/ — every run this project has archived, one file per
       // superseded run. A project with only ever one run has no runs/ dir
@@ -576,27 +703,27 @@ export class OrchestratorService {
       // also holds each archived run's sidecar DIRECTORY since task-31,
       // which archivedRunFiles is what filters back out — see its comment.
       // Each file is parsed once per (mtimeMs, size) — see `archiveMemo`.
-      // A failed stat is a miss: the read below then warns as it always did.
+      // A failed stat is a miss: the read below then reports the file.
       for (const file of archivedRunFiles(join(dir, 'runs'))) {
         const path = join(dir, 'runs', file);
         listed.add(path);
         const st = await stat(path).catch(() => null);
         const memo = this.archiveMemo.get(path);
         if (st && memo && memo.mtimeMs === st.mtimeMs && memo.size === st.size) {
-          projectRuns.push(memo.entry);
+          projectRuns.push({ dir: name, file: path, run: memo.entry });
           continue;
         }
-        const archived = await readOneRunAsync(path, `runs/${file} for "${name}"`);
+        const archived = await readOneRunAsync(path, runFileLabel(`runs/${file}`, name), this.warnings);
         if (!archived) {
           // Never memo a failure, nor keep an earlier success for a file
-          // that now fails: it warns again on the next request.
+          // that now fails: it is read again on the next request.
           this.archiveMemo.delete(path);
           continue;
         }
         const entry = toArchiveEntry(archived, false);
         if (st) this.archiveMemo.set(path, { mtimeMs: st.mtimeMs, size: st.size, entry });
         else this.archiveMemo.delete(path);
-        projectRuns.push(entry);
+        projectRuns.push({ dir: name, file: path, run: entry });
       }
 
       // Newest first within this project. Plain string comparison is
@@ -607,17 +734,18 @@ export class OrchestratorService {
       // so descending order correctly puts it first. Projects themselves
       // are appended in readdirSync order rather than interleaved; the
       // client re-sorts the flattened list globally (Task 4).
-      projectRuns.sort((a, b) => (a.runId < b.runId ? 1 : a.runId > b.runId ? -1 : 0));
+      projectRuns.sort(({ run: a }, { run: b }) => (a.runId < b.runId ? 1 : a.runId > b.runId ? -1 : 0));
       runs.push(...projectRuns);
     }
 
     // A file or project gone from disk leaves the memo with this request.
     for (const path of this.archiveMemo.keys()) if (!listed.has(path)) this.archiveMemo.delete(path);
-    return { runs };
+    return runs;
   }
 
   /**
-   * One run file, verbatim (tails included) — the detail pane's data source
+   * One run file, in full (tails included) and repaired like every run this
+   * service hands out (`sanitizeRun`) — the detail pane's data source
    * (Task 2), the companion to archive() above: that method lists every run
    * with tails stripped so the payload scales with run count, this one
    * fetches a single run in full for the one entry a user actually opens.
@@ -683,7 +811,8 @@ export class OrchestratorService {
     // this probes the one exact path `runs/<runId>.json`, which a sibling
     // sidecar directory named `<runId>` can never answer to, and RUN_ID_RE
     // is unchanged.
-    const archived = readOneRun(join(dir, 'runs', `${runId}.json`), `runs/${runId}.json for "${project}"`, true);
+    // Labelled by the DIRECTORY name, not `project`, so a file `runs()` or `archive()` already reported is not a second line here.
+    const archived = readOneRun(join(dir, 'runs', `${runId}.json`), runFileLabel(`runs/${runId}.json`, encoded), this.warnings, true);
     if (archived) return archived;
 
     // Fall back to the current run — but only when ITS OWN runId field
@@ -691,7 +820,7 @@ export class OrchestratorService {
     // filename says nothing about which run it holds (it is always literally
     // "run.json"), so this is the one branch where archivedRun has to check
     // content rather than trust a path's existence.
-    const current = readOneRun(join(dir, 'run.json'), `run.json for "${project}"`);
+    const current = readOneRun(join(dir, 'run.json'), runFileLabel('run.json', encoded), this.warnings);
     if (current && current.runId === runId) return current;
 
     return null;

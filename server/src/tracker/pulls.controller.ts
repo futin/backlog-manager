@@ -8,9 +8,11 @@ import {
   type MergeMethod,
   type PrAutoMergeRequest,
   type PrMergeRequest,
+  type PrRefreshRequest,
   type PrUpdateBranchRequest,
   type PrWriteResult,
-  type PullRequestsPayload
+  type PullRequestsPayload,
+  type Unchecked
 } from '../../../shared/types';
 
 /**
@@ -32,12 +34,15 @@ const SHA = /^[0-9a-f]{40}$/;
 
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
 
-function fieldsOf(body: unknown): Record<string, unknown> {
-  return typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+/** The body's fields under the names of the request type `T`, each still `unknown`: a body that is no plain object holds none. */
+function fieldsOf<T>(body: unknown): Unchecked<T> {
+  return typeof body === 'object' && body !== null && !Array.isArray(body) ? (body as Unchecked<T>) : {};
 }
 
+type PrTarget = Pick<PrMergeRequest, 'repo' | 'number'>;
+
 /** `repo` and `number`, which every write names: the PR as `<repo>#<number>`, its serialisation key. */
-function target(b: Record<string, unknown>): Parsed<{ repo: string; number: number }> {
+function target(b: Unchecked<PrTarget>): Parsed<{ repo: string; number: number }> {
   if (!isRepo(b.repo)) return { ok: false, error: 'repo must be an owner/name repository' };
   if (typeof b.number !== 'number' || !Number.isSafeInteger(b.number) || b.number < 1) return { ok: false, error: 'number must be a positive integer' };
   return { ok: true, value: { repo: b.repo, number: b.number } };
@@ -51,7 +56,7 @@ const METHOD_ERROR = `method must be one of ${MERGE_METHODS.join(', ')}`;
 const SHA_ERROR = 'headSha must be a 40-character lowercase hex SHA';
 
 export function parseMerge(body: unknown): Parsed<PrMergeRequest> {
-  const b = fieldsOf(body);
+  const b = fieldsOf<PrMergeRequest>(body);
   const t = target(b);
   if (!t.ok) return t;
   if (!isMethod(b.method)) return { ok: false, error: METHOD_ERROR };
@@ -60,7 +65,7 @@ export function parseMerge(body: unknown): Parsed<PrMergeRequest> {
 }
 
 export function parseAutoMerge(body: unknown): Parsed<PrAutoMergeRequest> {
-  const b = fieldsOf(body);
+  const b = fieldsOf<PrAutoMergeRequest>(body);
   const t = target(b);
   if (!t.ok) return t;
   if (typeof b.enable !== 'boolean') return { ok: false, error: 'enable must be a boolean' };
@@ -71,7 +76,7 @@ export function parseAutoMerge(body: unknown): Parsed<PrAutoMergeRequest> {
 }
 
 export function parseUpdateBranch(body: unknown): Parsed<PrUpdateBranchRequest> {
-  const b = fieldsOf(body);
+  const b = fieldsOf<PrUpdateBranchRequest>(body);
   const t = target(b);
   if (!t.ok) return t;
   if (typeof b.headSha !== 'string' || !SHA.test(b.headSha)) return { ok: false, error: SHA_ERROR };
@@ -108,7 +113,7 @@ export class PullsController {
   @HttpCode(200)
   @UseGuards(SameOriginPostGuard)
   refresh(@Body() body: unknown): Promise<PullRequestsPayload> {
-    const b = fieldsOf(body);
+    const b = fieldsOf<PrRefreshRequest>(body);
     if (b.repo !== undefined && !isRepo(b.repo)) throw new HttpException({ error: 'repo must be an owner/name repository' }, 400);
     return this.prs.forceRefresh(b.repo ?? null);
   }

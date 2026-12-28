@@ -1,7 +1,15 @@
-import { actionLabel } from '../../../../../shared/agent';
+import { useId } from 'react';
+
+import { actionLabel, holdBlock } from '../../../../../shared/agent';
 import { Chip } from '../../ui/Chip';
 import { Pill } from '../../ui/Pill';
+import { Select } from '../../ui/Select';
+import { ALL_IN_PROGRESS, hiddenText, pointsSummary, pointsText, splitByPoints } from '../../../lib/orchestrate-draft';
+import { POINTS } from '../../../../../shared/types';
 import type { StepProps } from './types';
+
+/** `any` and the whole scale. The platform picker speaks in strings, so the scale is matched back on the way out rather than parsed. */
+const MAX_POINTS_OPTIONS = ['any', ...POINTS.map(String)].map((value) => ({ value, label: value }));
 
 /**
  * ItemsStep — the Orchestrate sheet's step 1, `items` (.claude/DESIGN.md §8.7 Overlays): the queue preview, its selection controls and the uncommitted note.
@@ -13,8 +21,12 @@ export function ItemsStep({ draft }: StepProps) {
   const {
     narrowed,
     selectedIds,
-    queueIds,
     queue,
+    inProgress,
+    maxPoints,
+    setMaxPoints,
+    visible,
+    listed,
     base,
     uncommittedIds,
     absentCount,
@@ -22,12 +34,24 @@ export function ItemsStep({ draft }: StepProps) {
     uncommittedSelected,
     fateOf,
     isSelected,
-    emptySelection,
+    refusal,
     toggle,
     selectAll,
     selectNone,
     deselectUncommitted
   } = draft;
+  const { above, unscored } = splitByPoints(queue, maxPoints);
+  const hidden = hiddenText(inProgress, above, unscored, maxPoints);
+  const summary = pointsSummary(
+    visible.filter(({ item }) => isSelected(item.id)),
+    maxPoints
+  );
+  // Nothing to list because sessions hold all of it: the empty state says so itself, so the refusal line below, the same sentence, stays out. A row on hold
+  // is something to list.
+  const allInProgress = listed.length === 0 && queue.length === 0 && inProgress > 0;
+  const noteIds = useId();
+  // The hold is asked of the rule itself rather than handed down as a list, so a row here and the item's own card cannot disagree.
+  const rows = listed.map((row, index) => ({ ...row, held: holdBlock(row.item), noteId: `${noteIds}-${index}` }));
   return (
     <div className="orchestrate-step-body" data-testid="orchestrate-step-items">
       <div className="sheet-note">
@@ -37,8 +61,10 @@ export function ItemsStep({ draft }: StepProps) {
             skipping most of the list, so a narrowed selection needs
             its own sentence: an orchestrate run is a multi-hour
             unattended operation, and "I thought it was draining
-            everything" is not something anyone finds out cheaply. */}
-        {narrowed && selectedIds.length > 0 && (
+            everything" is not something anyone finds out cheaply. A
+            points limit narrows the run by itself, every visible row
+            ticked or not. */}
+        {(narrowed || maxPoints !== null) && selectedIds.length > 0 && (
           <>
             {' '}
             only the {selectedIds.length} selected {selectedIds.length === 1 ? 'item' : 'items'} will run.
@@ -107,8 +133,31 @@ export function ItemsStep({ draft }: StepProps) {
         </div>
       )}
 
-      {queue.length === 0 ? (
-        <div className="drawer-empty">nothing groomed and open in this project</div>
+      {/* Absent over an empty queue, where there is nothing to limit —
+          unless a limit is already set: the queue is polled and can empty
+          under an open sheet, and the refusal below then tells the person
+          to lift a limit this must still be here to lift. */}
+      {(queue.length > 0 || maxPoints !== null) && (
+        <div className="orchestrate-points-row">
+          <label className="orchestrate-points-field">
+            <span className="set-name">max points</span>
+            <Select
+              label="max points"
+              value={maxPoints === null ? 'any' : String(maxPoints)}
+              onChange={(value) => setMaxPoints(POINTS.find((n) => String(n) === value) ?? null)}
+              options={MAX_POINTS_OPTIONS}
+            />
+          </label>
+          {queue.length > 0 && (
+            <span className="sheet-note">
+              {selectedIds.length} of {visible.length} selected{summary}
+            </span>
+          )}
+        </div>
+      )}
+
+      {queue.length === 0 && listed.length === 0 ? (
+        <div className="drawer-empty">{allInProgress ? ALL_IN_PROGRESS : 'nothing groomed and open in this project'}</div>
       ) : (
         <>
           {/* Buttons rather than a tri-state header checkbox: an
@@ -120,9 +169,7 @@ export function ItemsStep({ draft }: StepProps) {
               request, and only "select all" can get back to the
               first. */}
           <div className="orchestrate-select-actions">
-            <span className="sheet-note">
-              {selectedIds.length} of {queueIds.length} selected
-            </span>
+            {hidden !== null && <span className="sheet-note">{hidden}</span>}
             <Chip size={28} onClick={selectAll} disabled={!narrowed}>
               select all
             </Chip>
@@ -145,57 +192,81 @@ export function ItemsStep({ draft }: StepProps) {
           </div>
 
           <div className="run-drawer-queue" data-testid="orchestrate-queue">
-            {queue.map(({ item, action }) => (
+            {rows.map(({ item, action, held, noteId }) => (
               <div key={item.path} className="run-drawer-item" data-fate={fateOf(item.path) ?? undefined}>
                 <div className="run-drawer-item-head">
                   {/* Labelled by id, which is both unique in this
                       list and the exact string the request carries —
                       so the accessible name names the thing being
-                      selected rather than describing it. Never
-                      disabled for an ungroomed row: the run really
-                      will queue it, gate it and report it, and this
-                      screen has no authority to decide otherwise
-                      (see `queue` above). */}
+                      selected rather than describing it. An
+                      ungroomed row is never disabled: the run
+                      really will queue it, gate it and report it.
+                      One on hold is, because the run refuses it
+                      and a tick here would promise otherwise. */}
                   <input
                     type="checkbox"
                     className="orchestrate-select"
                     aria-label={`select ${item.id}`}
-                    checked={isSelected(item.id)}
+                    checked={held === null && isSelected(item.id)}
+                    disabled={held !== null}
+                    aria-describedby={held === null ? undefined : noteId}
                     onChange={() => toggle(item.id)}
                   />
                   <span className="run-drawer-item-id">{item.id}</span>
-                  <span className="run-drawer-item-title">{item.title}</span>
-                  <span className={`orchestrate-preview-action ${action}`}>{actionLabel(item, action)}</span>
-                  {/* Beside the action label, not instead of it: the
-                      two say different things — what the run would DO
-                      with this item, and whether the bytes it will do
-                      that to are the ones on this screen — and the run
-                      really will queue this row, gate it and report
-                      it, which is why the checkbox stays enabled and
-                      the row stays in the list. Same reasoning the
-                      file already gives for never disabling an
-                      ungroomed row: this screen has no authority to
-                      decide otherwise.
+                  <span className="run-drawer-item-title">
+                    {item.title}
+                    {/* Inside the title, so it follows the title's last word and
+                        wraps with it: a pill of its own to the right of the
+                        score moved that score, and the numbers stopped being a
+                        column.
 
-                      The word stays `uncommitted` rather than forking
-                      into one word per fate (review round 1, Minor;
-                      re-decided in #235): one vocabulary across the
-                      chip, the `deselect uncommitted (N)` button, the
-                      endpoint and the docs is worth more than a second
-                      visible word. The per-row fate rides in the
-                      pill's `title` and the row's `data-fate` instead,
-                      and the note directly above states each fate as
-                      fact with its count. */}
-                  {fateOf(item.path) === 'absent' && (
-                    <Pill tone="warn" title={`missing from ${base} — the run skips it (not committed on ${base})`}>
-                      uncommitted
-                    </Pill>
-                  )}
-                  {fateOf(item.path) === 'stale' && (
-                    <Pill tone="warn" title={`on ${base} but older there — the run executes ${base}'s copy, not this file`}>
-                      uncommitted
-                    </Pill>
-                  )}
+                        Beside the action label, not instead of it: the
+                        two say different things — what the run would DO
+                        with this item, and whether the bytes it will do
+                        that to are the ones on this screen — and the run
+                        really will queue this row, gate it and report
+                        it, which is why the checkbox stays enabled and
+                        the row stays in the list, as an ungroomed
+                        row's does.
+
+                        The word stays `uncommitted` rather than forking
+                        into one word per fate (review round 1, Minor;
+                        re-decided in #235): one vocabulary across the
+                        chip, the `deselect uncommitted (N)` button, the
+                        endpoint and the docs is worth more than a second
+                        visible word. The per-row fate rides in the
+                        pill's `title` and the row's `data-fate` instead,
+                        and the note directly above states each fate as
+                        fact with its count. */}
+                    {fateOf(item.path) !== null && (
+                      <span className="orchestrate-flag">
+                        {fateOf(item.path) === 'absent' && (
+                          <Pill tone="warn" title={`missing from ${base} — the run skips it (not committed on ${base})`}>
+                            uncommitted
+                          </Pill>
+                        )}
+                        {fateOf(item.path) === 'stale' && (
+                          <Pill tone="warn" title={`on ${base} but older there — the run executes ${base}'s copy, not this file`}>
+                            uncommitted
+                          </Pill>
+                        )}
+                      </span>
+                    )}
+                    {/* In the title's cell, so it starts where the title does
+                        whatever the width of the id before it. */}
+                    {held !== null && (
+                      <span id={noteId} className="orchestrate-held-note">
+                        {held}
+                      </span>
+                    )}
+                  </span>
+                  {/* A number alone reads as nothing to a screen reader,
+                      and a dash as less; `img` is the role that may carry
+                      a name in place of its text. */}
+                  <span className="orchestrate-points" role="img" aria-label={pointsText(item.points)}>
+                    {item.points ?? '—'}
+                  </span>
+                  <span className={`orchestrate-preview-action ${action}`}>{actionLabel(item, action)}</span>
                 </div>
               </div>
             ))}
@@ -211,8 +282,10 @@ export function ItemsStep({ draft }: StepProps) {
           sheet became a wizard this refuses `next` rather than
           `start`: the two are the same refusal one screen apart, and
           blocking it here means the state can never reach a screen
-          that would have to explain itself all over again. */}
-      {emptySelection && <div className="sheet-note">pick at least one item, or select all to drain the queue.</div>}
+          that would have to explain itself all over again. The words are
+          `selectionRefusal`'s: a points limit has two of its own, and
+          the one for a queue wholly in progress is drawn above. */}
+      {refusal !== null && !allInProgress && <div className="sheet-note">{refusal}</div>}
     </div>
   );
 }

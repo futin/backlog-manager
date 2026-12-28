@@ -7,7 +7,7 @@ import '@testing-library/jest-dom';
 import { TrackersProvider, useTrackersContext } from '../../client/src/hooks/TrackersContext';
 import { TRACKER_FETCH_SLACK_MS, useTrackers } from '../../client/src/hooks/useTrackers';
 import { TRACKER_CYCLE_MS } from '../../client/src/lib/tracker';
-import { POLL_FETCH_TIMEOUT_MS } from '../../client/src/lib/http';
+import { POLL_FETCH_TIMEOUT_MS, WRITE_FETCH_TIMEOUT_MS } from '../../client/src/lib/http';
 import type { TrackerProjectRow, TrackersPayload } from '../../shared/types';
 
 /**
@@ -471,6 +471,66 @@ describe('saveInterval refusals', () => {
   it('reads a body that is not JSON as the status', async () => {
     refuseWith({ status: 502, json: () => Promise.reject(new SyntaxError('Unexpected token <')) });
     expect(await refusalAfterSave()).toEqual({ 'futin/x': 'refused (502)' });
+  });
+
+  // #884: an aborted write may have landed (#818), so the sentence may not promise otherwise, and a refetch is what finds out. The repo is `off` throughout, so
+  // no timer is armed and every read counted here is one `saveInterval` asked for.
+  describe('a write with no answer in WRITE_FETCH_TIMEOUT_MS', () => {
+    const rowAt = (interval: '5m' | 'off') => payload([row({ interval, polledAt: new Date(NOW - 5_000).toISOString() })]);
+    let landed: boolean;
+    const reads = (): number => fetchMock.mock.calls.filter(([url]) => url === '/api/trackers').length;
+
+    async function abortTheWrite(): Promise<unknown> {
+      fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+        url === '/api/trackers/sync' ? hungUntilAborted(url, init) : answer(rowAt(landed && reads() > 1 ? '5m' : 'off'))
+      );
+      await refusalAfterSave();
+      expect(reads()).toBe(1);
+      await advance(WRITE_FETCH_TIMEOUT_MS);
+      for (let i = 0; i < 6; i++) await flush();
+      return JSON.parse(screen.getByTestId('refusal').textContent ?? 'null');
+    }
+
+    it('says the change may or may not be saved, and refetches once', async () => {
+      landed = false;
+      expect(await abortTheWrite()).toEqual({ 'futin/x': 'the server did not answer — the change may or may not be saved' });
+      expect(reads()).toBe(2);
+    });
+
+    it('drops the refusal when that refetch shows the write had landed', async () => {
+      landed = true;
+      expect(await abortTheWrite()).toEqual({});
+      expect(reads()).toBe(2);
+    });
+  });
+
+  // #884: what a control waits on to open again. Settled at the POST's answer, it opened over the old value.
+  it.each([
+    ['landed', () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) } as Response)],
+    ['got no answer', () => Promise.reject(new TypeError('Failed to fetch'))]
+  ])('stays pending until the refetch after a write that %s has answered', async (_how, post) => {
+    let settled = false;
+    let answerRead!: () => void;
+    function Awaiting() {
+      const { saveInterval } = useTrackers();
+      return <button onClick={() => void saveInterval('futin/x', '5m').then(() => (settled = true))}>save</button>;
+    }
+    render(<Awaiting />);
+    await flush();
+    fetchMock.mockImplementation((url: string) =>
+      url === '/api/trackers/sync'
+        ? post()
+        : new Promise((resolve) => (answerRead = () => resolve(answer(healthy()))))
+    );
+    await act(async () => {
+      screen.getByRole('button', { name: 'save' }).click();
+    });
+    for (let i = 0; i < 6; i++) await flush();
+    expect(fetchMock.mock.calls.filter(([url]) => url === '/api/trackers')).toHaveLength(2);
+    expect(settled).toBe(false);
+    await act(async () => answerRead());
+    for (let i = 0; i < 6; i++) await flush();
+    expect(settled).toBe(true);
   });
 });
 

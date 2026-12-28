@@ -39,7 +39,7 @@ const posts = (fn: jest.Mock) =>
   fn.mock.calls.filter(([url, init]) => String(url).endsWith('/api/settings/headless') && (init as RequestInit)?.method === 'POST');
 const postedBody = (fn: jest.Mock, i: number): unknown => JSON.parse(String((posts(fn)[i][1] as RequestInit).body));
 
-const DEFAULT: HeadlessSetting = { config: defaultHeadlessConfig(), source: 'default' };
+const DEFAULT: HeadlessSetting = { config: defaultHeadlessConfig(), source: 'default', error: null };
 const realFetch = global.fetch;
 
 describe('HeadlessPluginsGroup', () => {
@@ -96,13 +96,21 @@ describe('HeadlessPluginsGroup', () => {
     expect(postedBody(fn, 0)).toEqual({ enabled: false, plugins: ['backlog-manager', 'superpowers'] });
   });
 
-  it('an unreadable file disables every control and names the file', async () => {
-    stubFetch({ get: { config: defaultHeadlessConfig(), source: 'unreadable' } });
+  // The file is whatever `BM_HEADLESS_FILE` names, so the card can only repeat the server (#884): it used to print the default path over an override.
+  it('an unreadable file disables every control and names the file and the reason the server gave', async () => {
+    stubFetch({ get: { config: defaultHeadlessConfig(), source: 'unreadable', error: '/etc/bm/trim.json: invalid headless config: plugins' } });
     render(<HeadlessPluginsGroup />);
     expect(await screen.findByRole('switch', { name: 'Trim plugins in orchestrator sessions' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Remove superpowers' })).toBeDisabled();
     expect(screen.getByRole('textbox', { name: 'Plugin name' })).toBeDisabled();
-    expect(screen.getByText(/headless\.json/)).toBeInTheDocument();
+    expect(screen.getByText(/^\/etc\/bm\/trim\.json: invalid headless config: plugins — runs trim nothing/)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('.backlog-manager/settings/headless.json');
+  });
+
+  it('refuses an answer without the error key, rather than drawing an unreadable file with nothing to say about it', async () => {
+    stubFetch({ get: { config: defaultHeadlessConfig(), source: 'unreadable' } as unknown as HeadlessSetting });
+    render(<HeadlessPluginsGroup />);
+    expect(await screen.findByText(/malformed \/api\/settings\/headless response/)).toBeInTheDocument();
   });
 
   it('a refused save says so and leaves the server value on screen', async () => {

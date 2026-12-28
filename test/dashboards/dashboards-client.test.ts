@@ -20,6 +20,7 @@ import {
   saveEntry,
   saveHome,
   saveSuggestion,
+  setEntryEnabled,
   statusFor
 } from '../../client/src/lib/dashboards';
 import { dispatchAgent, startOrchestrate } from '../../client/src/lib/agents';
@@ -50,6 +51,7 @@ const VIEW: DashboardsView = {
       host: 'pro-mac',
       tokenVar: 'BM_AGENTS_TOKEN_PRO',
       tokenSet: true,
+      enabled: true,
       local: false,
       accountId: null,
       models: ['sonnet'],
@@ -62,7 +64,7 @@ const VIEW: DashboardsView = {
 };
 
 function offer(patch: Partial<MachineOffer>): MachineOffer {
-  return { machine: 'home', label: 'Home', home: true, url: null, account: null, offered: true, reason: null, usage: null, usageAgeMs: null, models: [], efforts: [], ...patch };
+  return { machine: 'home', label: 'Home', home: true, url: null, account: null, offered: true, reason: null, usage: null, usageAgeMs: null, maxPermission: null, models: [], efforts: [], ...patch };
 }
 
 const PRO = offer({ machine: 'Pro', label: 'Pro', home: false, models: ['sonnet'], efforts: ['low', 'medium'] });
@@ -168,6 +170,14 @@ describe('the dashboards calls', () => {
     expect(JSON.parse(init.body as string)).toEqual({ name: 'Pro' });
   });
 
+  it('setEntryEnabled posts { name, enabled } to /entries/enabled, and answers the fresh view', async () => {
+    const fn = stubFetch(VIEW);
+    await expect(setEntryEnabled('Pro', false)).resolves.toEqual(VIEW);
+    const { url, init } = lastCall(fn);
+    expect(url).toBe('/api/dashboards/entries/enabled');
+    expect(JSON.parse(init.body as string)).toEqual({ name: 'Pro', enabled: false });
+  });
+
   it('saveHome posts the patch as it is, null included, to /home', async () => {
     const fn = stubFetch(VIEW);
     await saveHome({ label: 'Studio', account: null });
@@ -197,6 +207,17 @@ describe('the dashboards calls', () => {
   it('a body that is not a ProjectOffers is refused rather than cached', async () => {
     stubFetch({ project: '/p' });
     await expect(fetchOffers('/p')).rejects.toThrow(/offers/i);
+  });
+
+  // #884: a sheet reads a remote's ceiling off its offer, so an answer from a server that does not send one must not read as "this machine runs plan only".
+  it('an offer with no maxPermission is refused; null and a mode are both taken', async () => {
+    const { maxPermission: _dropped, ...older } = offer({});
+    stubFetch({ project: '/p', machines: [older], suggestion: null });
+    await expect(fetchOffers('/p')).rejects.toThrow(/offers/i);
+    for (const maxPermission of [null, 'acceptEdits'] as const) {
+      stubFetch({ project: '/p', machines: [offer({ maxPermission })], suggestion: null });
+      await expect(fetchOffers('/p')).resolves.toMatchObject({ machines: [{ maxPermission }] });
+    }
   });
 });
 

@@ -2,6 +2,8 @@ import { claimHeartbeatLive, isMergeMode, isQuestionMode } from '../../../shared
 import { CLAIM_FINISHED_STATUSES, CLAIM_MARKER } from '../../../shared/types';
 import type { ClaimFinishedStatus, ClaimRecord } from '../../../shared/types';
 import type { GithubComment } from './github.client';
+import { hasMarkerLine, openingJson, readMarked } from './marker.util';
+import { writerLogins, type WriterLookup } from './trust.util';
 
 /**
  * claim.ts — the readable half of the claim protocol (task-46, spec §6.3).
@@ -30,8 +32,10 @@ import type { GithubComment } from './github.client';
  * clocks: GitHub assigns comment ids monotonically, so "lowest" means "posted
  * first" and every reader of the same comment list reaches the same verdict.
  * The loser deletes its own comment (or, when GitHub refuses the delete,
- * releases it as `lost`); the winner sets the assignee and the
- * `in-progress` label. Contrast the alternative — highest id, i.e. last writer
+ * releases it as `lost`). A claimant whose second list failed never learns
+ * which it was, and does the reverse with its own: releases it as `lost`, or
+ * deletes it when GitHub refuses the edit (#866). The winner sets the assignee
+ * and the `in-progress` label. Contrast the alternative — highest id, i.e. last writer
  * wins — which is not convergent at all: a third claimant arriving mid-race
  * would change the answer for everyone who had already decided.
  */
@@ -58,8 +62,8 @@ export interface ParsedClaim {
  * The comment body for a record: the marker, a fenced JSON block, and one
  * human sentence.
  *
- * The order is deliberate. The marker first, so `parseClaim`'s cheapest check
- * is a substring test that does not have to parse anything. The JSON second,
+ * The order is deliberate. The marker first, because line 1 is the only place
+ * `readMarked` accepts it (#914). The JSON second, nothing but a blank line above it,
  * because it is what this app reads. The sentence last, because it is what a
  * PERSON reads — and putting it last means a claim that grows a field later
  * still ends with the line a human scans for.
@@ -82,11 +86,6 @@ export function renderClaim(record: ClaimRecord): string {
   return `${CLAIM_MARKER}\n\n\`\`\`json\n${JSON.stringify(record, null, 2)}\n\`\`\`\n\n${human}\n`;
 }
 
-/** The fenced JSON block inside a claim body. Non-greedy, so a body that grew a
- *  second fence later still yields the first one — the claim is always written
- *  first by `renderClaim`. */
-const FENCE = /```json\s*\n([\s\S]*?)\n```/;
-
 /**
  * One comment → the claim inside it, or `null`.
  *
@@ -100,10 +99,12 @@ const FENCE = /```json\s*\n([\s\S]*?)\n```/;
  *
  * Since #266 three more things read as "not a claim", because on a public
  * repository ANYONE can comment, not only those with write access: a comment
- * by an outsider (`trustedAuthor` — since #595 that includes a `MEMBER` or
+ * by an outsider (`trustedAssociation` — since #595 that includes a `MEMBER` or
  * `COLLABORATOR` whose write permission `writers` has not confirmed), a record whose fields do not have the shape
  * their writers give them (`wellFormed`) — and a heartbeat from the future is
  * clamped (`CLAIM_HEARTBEAT_SKEW_MS`) rather than believed.
+ *
+ * Since #914 a marker anywhere but line 1 is "not a claim" too: a trusted comment can QUOTE a stranger's record. Both checks are `readMarked`'s.
  *
  * A `v` this build does not know reads as `null` too, deliberately. An old
  * build ignoring a future version's claim is a build that will contest an issue
@@ -111,20 +112,19 @@ const FENCE = /```json\s*\n([\s\S]*?)\n```/;
  * half-reading one would act on fields it does not understand, which is not.
  */
 export function parseClaim(comment: GithubComment, writers: WriterLookup): ClaimRecord | null {
-  const body = comment.body ?? '';
-  if (!body.includes(CLAIM_MARKER)) return null;
-  const fenced = FENCE.exec(body);
-  if (fenced === null) return null;
+  const marked = readMarked(comment, writers, CLAIM_MARKER);
+  if (marked === null) return null;
+  const json = openingJson(marked.rest);
+  if (json === null) return null;
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(fenced[1]);
+    parsed = JSON.parse(json);
   } catch {
     return null;
   }
   if (!isObject(parsed)) return null;
   if (parsed.v !== 1) return null;
-  if (!trustedAuthor(comment, writers)) return null;
   if (!wellFormed(parsed)) return null;
   const record = parsed as unknown as ClaimRecord;
   const ceiling = heartbeatCeiling(comment);
@@ -151,95 +151,35 @@ function heartbeatCeiling(comment: GithubComment): number | null {
 }
 
 /**
- * The authors whose comments can carry a claim (#266): every account a token this app holds can belong to, since writing a claim needs write access.
- *
- * Read off `author_association`, which GitHub sets on every comment, rather than compared with the token's own login: two machines on one repo may hold
- * two people's tokens, and both are legitimate claimants. An absent field is trusted — it means the comment was built here, not received — because every
- * comment the API returns carries one, so the case this check exists for always states its association.
- *
- * `OWNER` is trusted on its say-so. `MEMBER` and `COLLABORATOR` are NOT (#595): on an organisation-owned repo `MEMBER` is any member of the org, whose base
- * permission may be read or none, and `COLLABORATOR` includes outside collaborators granted read or triage — so the association names a relationship, not
- * write access, and a read-only account could post a claim with a `pin` (vetting a stranger's plan), a fresh live claim (blocking every real session), or
- * an attention marker. Those two are trusted only once the server has READ the account's repository permission as write or admin — `writers(login)`,
- * `TrackerPollerService.writer`, filled by `resolveWriters` from `GET /repos/{repo}/collaborators/{login}/permission`.
- */
-const OWNER_ASSOCIATION = 'OWNER';
-
-/** The two associations that say "related to the repository" without saying "may write to it" (#595) — trusted only behind a permission read. */
-const VERIFIED_ASSOCIATIONS: ReadonlySet<string> = new Set(['MEMBER', 'COLLABORATOR']);
-
-/**
- * The verdict a permission read left for one login (#595): `true` write or admin, `false` read, none or not a collaborator, `undefined` not resolved yet.
- * A REQUIRED parameter of every reader of the trust rule, never defaulted, so no caller can quietly keep the association-only rule this replaced.
- */
-export type WriterLookup = (login: string) => boolean | undefined;
-
-/**
- * The one trust rule over an `author_association` (#341), for a comment and an issue alike: absent, `OWNER`, or `MEMBER`/`COLLABORATOR` whose repository
- * permission `writers` answers as write (#595). Absent is trusted for the reason above — every comment and every issue the API returns states one, so only an
- * object built here carries none. `mapIssue` reads it on the issue's author to decide `unvetted`; `trustedAuthor` reads it on a claim comment's, and
- * `parseAttention` (`remote-runs.util.ts`) on an attention comment's. One function, so the three can never disagree about who is inside.
- *
- * FAIL CLOSED: a `MEMBER`/`COLLABORATOR` whose verdict is `false` or not resolved yet (`undefined`), or who carries no login to look up, is untrusted.
- * Fail-open would reopen the hole whenever GitHub is slow to answer the permission read, and the cost of closed is bounded — the poller resolves every such
- * login on its next sync, and `GithubSource.allClaims` resolves before it parses and refuses outright while a claimant stays unresolved (`unresolvedClaimants`), so a real claimant
- * never loses — or silently wins — a race on an unresolved cache.
- */
-export function trustedAssociation(assoc: string | undefined, login: string | null | undefined, writers: WriterLookup): boolean {
-  if (assoc === undefined || assoc === OWNER_ASSOCIATION) return true;
-  if (!VERIFIED_ASSOCIATIONS.has(assoc)) return false;
-  return typeof login === 'string' && login !== '' && writers(login) === true;
-}
-
-/**
- * The logins among `authors` whose trust waits on a permission read (#595): every distinct login whose association is `MEMBER` or `COLLABORATOR`. `OWNER`,
- * absent and outsider associations never cost a request, so a user-owned repo whose comments are all the owner's asks GitHub nothing.
- */
-export function writerLogins(authors: Iterable<{ author_association?: string; user?: { login: string } | null }>): Set<string> {
-  const out = new Set<string>();
-  for (const author of authors) {
-    const login = author.user?.login;
-    if (author.author_association !== undefined && VERIFIED_ASSOCIATIONS.has(author.author_association) && typeof login === 'string' && login !== '') {
-      out.add(login);
-    }
-  }
-  return out;
-}
-
-/**
  * `writerLogins` over the CLAIM comments alone (#595 review): the logins `GithubSource.allClaims` asks about, bypassing the poll's hold-off. Only a claim
  * comment's author can change who holds an issue, so a plain commenter whose read failed is left to the sweep rather than re-asked on every claim operation.
+ * The position half of the marker check alone (#914): the author half is the very question this list exists to get answered.
  */
 export function claimantLogins(comments: Iterable<GithubComment>): Set<string> {
   const claims: GithubComment[] = [];
-  for (const comment of comments) if ((comment.body ?? '').includes(CLAIM_MARKER)) claims.push(comment);
+  for (const comment of comments) if (hasMarkerLine(comment.body, CLAIM_MARKER)) claims.push(comment);
   return writerLogins(claims);
 }
 
 /**
- * The logins whose CLAIM comments on this list cannot be judged yet (#595): a `MEMBER`/`COLLABORATOR` author of a comment carrying `CLAIM_MARKER` whose
+ * The logins whose CLAIM comments on this list cannot be judged yet (#595): a `MEMBER`/`COLLABORATOR` author of a comment with `CLAIM_MARKER` on line 1 whose
  * verdict `writers` does not have. `GithubSource.allClaims` refuses its read while this is non-empty, because the claim protocol cannot fail closed the way
  * every other reader of the trust rule does: dropping a claimant who may in fact write makes their lower-id claim invisible, and two sessions both win.
- * Only claim-shaped comments count — an unresolved commenter who claimed nothing cannot change who holds the issue.
+ * Only claim-shaped comments count — an unresolved commenter who claimed nothing, or who only mentions the marker in a sentence (#914), cannot change who
+ * holds the issue, and must not be able to block every claim on it.
  */
 export function unresolvedClaimants(comments: Iterable<GithubComment>, writers: WriterLookup): string[] {
-  const out = new Set<string>();
-  for (const comment of comments) {
-    if (!(comment.body ?? '').includes(CLAIM_MARKER)) continue;
-    const login = comment.user?.login;
-    if (comment.author_association === undefined || !VERIFIED_ASSOCIATIONS.has(comment.author_association)) continue;
-    if (typeof login === 'string' && login !== '' && writers(login) === undefined) out.add(login);
-  }
-  return [...out];
-}
-
-function trustedAuthor(comment: GithubComment, writers: WriterLookup): boolean {
-  return trustedAssociation(comment.author_association, comment.user?.login, writers);
+  return [...claimantLogins(comments)].filter((login) => writers(login) === undefined);
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isString = (v: unknown): v is string => typeof v === 'string';
 const isCount = (v: unknown): boolean => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+
+/** What `ClaimRun.queueTotal` may be. One predicate for the write route, which refuses anything else, and the remote-run read, which treats it as absent. */
+export function isQueueTotal(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v > 0;
+}
 
 /**
  * Does the parsed JSON have the shape `ClaimRecord` declares (#266)?
@@ -250,7 +190,9 @@ const isCount = (v: unknown): boolean => typeof v === 'number' && Number.isFinit
  *
  * Every field is held to what its one writer produces: the item write routes validate `run` and `finished` with the same vocabularies (`claimRunOf`,
  * `claimFinishedOf` in `items-write.controller.ts`), and the server seeds all four counters. `state` is not checked — it is carried opaque and read
- * tolerantly by `readClaimState` — and unknown keys pass through, which is how an old build reads a newer build's claim.
+ * tolerantly by `readClaimState` — nor is `run.queueTotal`, which only decorates the Runs page: `deriveRemoteRuns` reads a bad one as absent, where refusing
+ * the record here would drop a live claim, and with it the exclusion, over a display number. Unknown keys pass through, which is how an old build reads a
+ * newer build's claim.
  */
 function wellFormed(raw: Record<string, unknown>): boolean {
   if (!isString(raw.session) || raw.session === '') return false;
@@ -343,6 +285,26 @@ export function claimsByIssue(comments: Iterable<GithubComment>, writers: Writer
 }
 
 /**
+ * The issues that have a claim comment whose author's permission this server has not learned yet, so nobody can say whether that comment is a real claim.
+ *
+ * `parseClaim` drops such a comment, which is right for the protocol: an unverified writer holds nothing. For a READER it makes "not known yet" look exactly
+ * like "nobody", and the hold a run left on the issue goes missing with it. The comments being read is not enough, because the permission lookups run after
+ * that read and can fail on their own; `GithubSource.markUnread` asks this so such an issue says "not looked at" instead of "free".
+ *
+ * Released claims count too, because a parked item's hold is read off a released one. Only `undefined` counts: a verdict of `false` is an answer. It is per
+ * issue and never per repo, since a token that may not read permissions leaves its rows here for good, and one such row must not stop the whole queue.
+ */
+export function issuesWithUnresolvedClaimant(comments: Iterable<GithubComment>, writers: WriterLookup): Set<number> {
+  const out = new Set<number>();
+  for (const comment of comments) {
+    if (typeof comment.issue_url !== 'string') continue;
+    const tail = ISSUE_TAIL.exec(comment.issue_url);
+    if (tail !== null && unresolvedClaimants([comment], writers).length > 0) out.add(Number(tail[1]));
+  }
+  return out;
+}
+
+/**
  * Is this claim still held?
  *
  * Two conditions, and the ORDER of the fields they read is the whole rule: a
@@ -363,11 +325,24 @@ export function isLive(record: ClaimRecord, nowMs: number): boolean {
 }
 
 /**
- * `released.reason` on a race loser's own claim whose DELETE GitHub refused
- * (#807): the fallback that keeps a comment nobody could remove from blocking
- * the next claimant. The only claim on an issue that records no work at all.
+ * `released.reason` on a claim its own `claim` call retired: a race loser's whose
+ * DELETE GitHub refused (#807), or one whose second list failed, so the call
+ * never learned whether it had won (#866). It keeps a comment nobody holds from
+ * blocking the next claimant. The only claim on an issue that records no work at all.
  */
 export const LOST_REASON = 'lost';
+
+/** `pinBody`'s value: a sha256 as `bodyHash` writes it, 64 lowercase hex characters. */
+const PIN_SHAPE = /^[0-9a-f]{64}$/;
+
+/**
+ * The claim's `pin`, or `null` for none and for one of any other shape. A pin says that the session holding this claim wrote the issue's body. `wellFormed`
+ * lets a malformed one through, because a bad pin must not cost the holder the claim, so every reader has to ignore it here.
+ */
+export function pinOf(record: ClaimRecord): string | null {
+  const pin: unknown = record.pin;
+  return typeof pin === 'string' && PIN_SHAPE.test(pin) ? pin : null;
+}
 
 /**
  * The most recently POSTED claim — highest comment id — released or not, or
@@ -379,8 +354,8 @@ export const LOST_REASON = 'lost';
  * separate question, asked separately (`isLive`).
  *
  * One released claim is skipped: a `LOST_REASON` one. Its counters are a copy of
- * the seed it was posted with, frozen at the start of somebody else's session,
- * and its id is higher than the winner's — so read as the newest it would hide
+ * the seed it was posted with, frozen before any work was done,
+ * and its id can be higher than the winner's — so read as the newest it would hide
  * everything the winner went on to bill, and seed the next claim without it.
  */
 export function newestClaim(claims: readonly ParsedClaim[]): ParsedClaim | null {
@@ -390,6 +365,17 @@ export function newestClaim(claims: readonly ParsedClaim[]): ParsedClaim | null 
     if (newest === null || claim.commentId > newest.commentId) newest = claim;
   }
   return newest;
+}
+
+/**
+ * The most recent claim that EXECUTED the item, or `null` when none did — whose machine did the work an `in-review` label guards (#995).
+ *
+ * Not `newestClaim`: a groom taken after the execute is newer, and would name the machine that read the issue rather than the one holding the work. Released
+ * or not, and whatever the reason: a session killed after it set the label never released its claim, and an `aborted` one may have left work behind. Only a
+ * `LOST_REASON` release is skipped, by `newestClaim` itself — a claim that lost the race did none.
+ */
+export function newestExecuteClaim(claims: readonly ParsedClaim[]): ParsedClaim | null {
+  return newestClaim(claims.filter((c) => c.record.phase === 'execute'));
 }
 
 /** The claims still held at `nowMs`. */
@@ -420,8 +406,10 @@ export function winner(live: readonly ParsedClaim[]): ParsedClaim | null {
  * refuses or releases by it, `heartbeat` beats it, `abort` checks its host and
  * `show` prints its session. Inside a race window the loser's comment is both
  * live and NEWER, so answering `newestClaim` there named the loser as the
- * holder until the loser deleted it — and `claim` leaves that comment standing
- * for the full stale window when its delete and its fallback release both fail.
+ * holder until the loser deleted it — and `claim` leaves a comment nobody holds
+ * standing for the full stale window when it lost and both the delete and the
+ * fallback release failed (#807), or when its second list failed and the release
+ * and the delete after it did too (#866).
  *
  * The newest-claim fallback is not a convenience. With nothing live the
  * counters live on the newest claim, and `stop`'s released and stale paths

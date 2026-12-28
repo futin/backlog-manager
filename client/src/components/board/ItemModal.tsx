@@ -1,16 +1,19 @@
+import { Fragment } from 'react';
 import { elapsedSince, formatSeconds } from '../../lib/item-age';
 import { isInProgress, isLiveWork } from '../../lib/item-progress';
 import { renderMarkdown } from '../../lib/markdown';
 import { claimReading } from '../../lib/tracker';
 import type { ProjectHues } from '../../lib/project-hue';
+import { Chip } from '../ui/Chip';
 import { Dot } from '../ui/Dot';
 import { Fact } from '../ui/Fact';
 import { Modal } from '../ui/Modal';
 import { ClaimRelease } from './ClaimRelease';
 import { DispatchButton } from './DispatchButton';
+import { HoldClear } from './HoldClear';
 import { PlanApprove } from './PlanApprove';
 import { ReviewLift } from './ReviewLift';
-import { useFetched } from '../../hooks/useFetched';
+import { useItemBody } from '../../hooks/useItemBody';
 import type { AgentsStatus, BacklogItem } from '../../../../shared/types';
 
 /**
@@ -52,7 +55,9 @@ const NO_REMOTE_HOSTS: ReadonlySet<string> = new Set();
  *
  * The body is fetched on open rather than carried in the index: the index is
  * refetched on every window focus, and shipping every body every time would
- * make that refresh pay for content nobody is looking at.
+ * make that refresh pay for content nobody is looking at. `useItemBody` reads
+ * it again when the item's `updated` moves (#884), because `trackerLine` ages
+ * the poll and the text under it has to be the one that poll brought.
  */
 export function ItemModal({
   item,
@@ -66,6 +71,7 @@ export function ItemModal({
   onReleased,
   onApproved,
   onLifted,
+  onCleared,
   remoteHosts = NO_REMOTE_HOSTS
 }: {
   item: BacklogItem;
@@ -115,22 +121,14 @@ export function ItemModal({
   /** The board's re-read after `ReviewLift` removed an `in-review` label no open PR answered for, so the dispatch chip enables. Like `onApproved`, its
    *  presence is what draws the control. */
   onLifted?: () => void;
+  /** The board's re-read after `HoldClear` cleared the hold of an item a run stopped for a person, so the dispatch chip enables. Its presence draws the
+   *  control alone: the reason is shown either way. */
+  onCleared?: () => void;
   /** Multi-dashboard task 10 — the hosts the configured remotes own, for the claim control: a claim held on one offers Stop & release. Absent means no
    *  remotes. */
   remoteHosts?: ReadonlySet<string>;
 }) {
-  // Keyed on the path: opening another item reads pending — no body — on the very render that carries it, never the previous item's text
-  // (`useFetched`). A non-OK answer throws, so it lands as failed.
-  const fetchedBody = useFetched(
-    () =>
-      fetch(`/api/items/body?path=${encodeURIComponent(item.path)}`).then((res) => {
-        if (!res.ok) throw new Error(String(res.status));
-        return res.text();
-      }),
-    [item.path]
-  );
-  const body = fetchedBody.value;
-  const failed = fetchedBody.status === 'failed';
+  const { body, hash, failed, changed, outdated, readAgain } = useItemBody(item);
 
   /* The shared predicate, not a local copy of its two conditions — see
      item-progress.ts for why it is two and not one. This modal and the card
@@ -156,6 +154,14 @@ export function ItemModal({
      hand-builds every link/image tag with its
      href/src escaped — see its header. */
   const html = body === null ? '' : renderMarkdown(body);
+
+  // Drawn by both failures, each under the sentence that reports it: nothing else asks again until the item moves, and an approval waits on the text (or,
+  // with an older text on screen, on the one the server would compare it with).
+  const again = (
+    <Chip size={28} onClick={readAgain}>
+      Read again
+    </Chip>
+  );
 
   const facts = (
     <div className="item-facts">
@@ -218,6 +224,8 @@ export function ItemModal({
         {item.executeElapsed > 0 && <Fact label="worked for">{formatSeconds(item.executeElapsed)}</Fact>}
         {item.groomTokens > 0 && <Fact label="groom tokens">{groupDigits(item.groomTokens)}</Fact>}
         {item.executeTokens > 0 && <Fact label="execute tokens">{groupDigits(item.executeTokens)}</Fact>}
+        {/* The size a groom gave the plan, beside what the work cost. Absent means nobody scored it, which is not a small score — so no line, never `0`. */}
+        {item.points !== undefined && <Fact label="points">{item.points}</Fact>}
         {/* A tracker row's `path` is a `gh:<owner>/<repo>#<n>` URN, not a file — a person cannot open it, but the issue it names has a page, so the row
             links there and says `issue`. A files row has no `url` (`BacklogItem.url`) and keeps its on-disk path as plain text. */}
         {item.url === null ? (
@@ -237,9 +245,14 @@ export function ItemModal({
           <DispatchButton item={item} status={agents ?? null} onDispatch={onDispatch} runBlock={runBlock} reverify={reverify} />
         </div>
       )}
-      {onLifted && <ReviewLift item={item} onLifted={onLifted} />}
-      {onApproved && <PlanApprove item={item} onApproved={onApproved} />}
-      {onReleased && <ClaimRelease item={item} onReleased={onReleased} remoteHosts={remoteHosts} />}
+      {/* Keyed because the modal can be handed another item in place: it traps no focus, so the keyboard can open a card behind it. An open question, a
+          refusal or a request still out belongs to the item it was about, and that is true of all four, so one key covers them. */}
+      <Fragment key={item.path}>
+        <HoldClear item={item} onCleared={onCleared} />
+        {onLifted && <ReviewLift item={item} onLifted={onLifted} />}
+        {onApproved && <PlanApprove item={item} plan={{ body, hash, failed }} onApproved={onApproved} />}
+        {onReleased && <ClaimRelease item={item} onReleased={onReleased} remoteHosts={remoteHosts} />}
+      </Fragment>
     </div>
   );
 
@@ -249,9 +262,23 @@ export function ItemModal({
       {/* Between the title and the body, so it reads as a statement about what
           follows rather than as one more fact in the left column. */}
       {trackerLine && <p className="item-body-tracker">{trackerLine}</p>}
+      {changed && (
+        <p className="item-body-notice" role="status">
+          the plan changed while this was open
+        </p>
+      )}
+      {outdated && (
+        <p className="item-body-notice" role="status">
+          this item changed and its text could not be read again — what is below may be out of date
+        </p>
+      )}
+      {outdated && <div className="item-body-again">{again}</div>}
       <div className="item-body">
         {failed ? (
-          <div className="drawer-empty">item file unavailable</div>
+          <>
+            <div className="drawer-empty">item file unavailable</div>
+            <div className="item-body-again item-body-again-only">{again}</div>
+          </>
         ) : body === null ? (
           <div className="drawer-empty">loading…</div>
         ) : (

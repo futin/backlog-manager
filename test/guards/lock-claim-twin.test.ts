@@ -5,15 +5,15 @@ import { join } from 'node:path';
 import { runMjs } from '../helpers/mjs-twin';
 
 /**
- * #657: claiming a stale lock is written twice — `claimStaleLock` in `skills/backlog-tick/tools/tick-state.mjs` (the original) and `claimStale` in
- * `skills/pr-resolve/tools/pr-resolve-lib.mjs`, a TWIN copied rather than imported because a skill's tools import nothing from another skill's. Both are the
- * one thing standing between two recoveries of one lock: rename aside, compare the claimed bytes with the bytes that were judged, and give back what was
- * not judged. A copy that drifted would let two pr-resolve sessions both believe they recovered one PR, and nothing but this suite would notice.
+ * #657: claiming a stale lock is written three times — `claimStaleLock` in `skills/backlog-tick/tools/tick-state.mjs` (the original) and `claimStale` in
+ * `skills/pr-resolve/tools/pr-resolve-lib.mjs` and `skills/backlog-resolve/tools/resolve-lib.mjs` (#251), TWINS copied rather than imported because a skill's
+ * tools import nothing from another skill's. Each is the one thing standing between two recoveries of one lock: rename aside, compare the claimed bytes with the bytes that were judged, and give back what was
+ * not judged. A copy that drifted would let two sessions both believe they recovered one lock, and nothing but this suite would notice.
  *
- * The two differ only in what they are handed — the tick a directory holding `lock`, pr-resolve the lock file's own path — so each case runs both, in a
+ * They differ only in what they are handed — the tick a directory holding `lock`, the other two the lock file's own path — so each case runs all, in a
  * directory of its own under the per-run temp root (`test/helpers/tmp-root.ts`), and compares what each left on disk. The race the restore exists for (a
  * newer lock written between the rename and the link back) cannot be staged from outside a synchronous call, so that case wraps `fs.renameSync` in the child
- * to write the racer's lock the moment the claim's own rename lands. A red case means the copies disagree — change BOTH, to the tick's behaviour.
+ * to write the racer's lock the moment the claim's own rename lands. A red case means the copies disagree — change ALL, to the tick's behaviour.
  */
 interface Outcome {
   claimed: boolean;
@@ -45,7 +45,7 @@ const BODY = `
   const path = (await import('node:path')).default;
   const rename = fs.renameSync;
   const out = {};
-  for (const side of ['tick', 'pr']) {
+  for (const side of ['tick', 'pr', 'resolve']) {
     const dir = path.join(input.root, side);
     fs.mkdirSync(dir, { recursive: true });
     const lock = path.join(dir, 'lock');
@@ -56,7 +56,7 @@ const BODY = `
     }
     let claimed;
     try {
-      claimed = side === 'tick' ? m.tick.claimStaleLock(dir, input.judgedRaw) : m.pr.claimStale(lock, input.judgedRaw);
+      claimed = side === 'tick' ? m.tick.claimStaleLock(dir, input.judgedRaw) : m[side].claimStale(lock, input.judgedRaw);
     } finally {
       fs.renameSync = rename;
     }
@@ -71,17 +71,21 @@ const BODY = `
   }
   return out;`;
 
-function run(s: Scenario): { tick: Outcome; pr: Outcome } {
+function run(s: Scenario): { tick: Outcome; pr: Outcome; resolve: Outcome } {
   const root = mkdtempSync(join(tmpdir(), 'lock-claim-twin-'));
   return runMjs(
-    { tick: 'skills/backlog-tick/tools/tick-state.mjs', pr: 'skills/pr-resolve/tools/pr-resolve-lib.mjs' },
+    {
+      tick: 'skills/backlog-tick/tools/tick-state.mjs',
+      pr: 'skills/pr-resolve/tools/pr-resolve-lib.mjs',
+      resolve: 'skills/backlog-resolve/tools/resolve-lib.mjs'
+    },
     BODY,
     { root, before: s.before, judgedRaw: s.judgedRaw, racer: s.racer }
   );
 }
 
-describe('claimStale (pr-resolve) twins claimStaleLock (backlog-tick)', () => {
-  // The tick's answer, stated by hand so a drift in the ORIGINAL goes red too, not only a disagreement between the two.
+describe('claimStale (pr-resolve, backlog-resolve) twins claimStaleLock (backlog-tick)', () => {
+  // The tick's answer, stated by hand so a drift in the ORIGINAL goes red too, not only a disagreement between the copies.
   const EXPECTED: Record<string, Outcome> = {
     absent: { claimed: false, claimedName: null, claimedBody: null, lock: null, entries: [] },
     'bytes match': {
@@ -103,8 +107,9 @@ describe('claimStale (pr-resolve) twins claimStaleLock (backlog-tick)', () => {
   };
 
   it.each(SCENARIOS.map((s) => [s.name, s] as const))('%s', (name, s) => {
-    const { tick, pr } = run(s);
+    const { tick, pr, resolve } = run(s);
     expect(tick).toEqual(EXPECTED[name]);
     expect(pr).toEqual(tick);
+    expect(resolve).toEqual(tick);
   });
 });

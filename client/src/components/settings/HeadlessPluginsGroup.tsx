@@ -19,7 +19,8 @@ import type { HeadlessConfig } from '../../../../shared/types';
  *
  * Saves on every change (`useHeadlessSetting.save`) and disables its controls while a save is out, so at most one POST is in flight and the card always shows
  * the server's answer. A name that fails the shape is refused inline — the field turns red and nothing is sent. An `unreadable` source disables every control
- * and names the file, `TickGroup`'s pattern: the server refuses to write over a file it could not read (409), so offering edits would only fail.
+ * and draws the server's `error`, `<file>: <reason>`, as `TickGroup` does — never a path written here, which `BM_HEADLESS_FILE` makes wrong (#884): the
+ * server refuses to write over a file it could not read (409), so offering edits would only fail.
  */
 export function HeadlessPluginsGroup() {
   const { status, setting, loadError, saving, save, saveError } = useHeadlessSetting();
@@ -37,10 +38,10 @@ export function HeadlessPluginsGroup() {
     );
   }
 
-  const { config, source } = setting;
+  const { config, source, error } = setting;
   const locked = source === 'unreadable';
   const disabled = locked || saving;
-  const why = locked ? 'headless.json could not be read — fix or remove it by hand' : undefined;
+  const why = locked ? 'the plugin list file could not be read — fix or remove it by hand' : undefined;
   const commit = (next: HeadlessConfig) => void save(next);
 
   const add = () => {
@@ -59,7 +60,7 @@ export function HeadlessPluginsGroup() {
       {locked && (
         <div className="set-row">
           <span className="set-hint">
-            <code>~/.backlog-manager/settings/headless.json</code> exists but could not be read, so runs trim nothing. Fix or remove it by hand.
+            {error ?? 'The plugin list file could not be read'} — runs trim nothing. Fix or remove the file by hand.
           </span>
         </div>
       )}

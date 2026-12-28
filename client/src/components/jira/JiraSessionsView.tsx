@@ -4,6 +4,7 @@ import { useJiraContext } from '../../hooks/JiraContext';
 import { useNow } from '../../hooks/useNow';
 import { usePickedJiraBoard } from '../../hooks/usePickedJiraBoard';
 import { laneParents, type JiraChildrenIndex } from '../../lib/jira-lanes';
+import { jiraUnreadLine } from '../../lib/jira-config';
 import type { JiraPage } from '../../lib/jira-page';
 import type { JiraAction, JiraIssue } from '../../../../shared/types';
 import { Band } from '../ui/Band';
@@ -43,14 +44,16 @@ export function JiraSessionsView({
   nudge: number;
 }) {
   const { data } = useJiraContext();
-  const { boards, board, unreadable, pick, list, lanes, loaded, shown } = usePickedJiraBoard(nudge);
+  const { boards, board, unreadable, pending, pick, list, lanes, loaded, shown } = usePickedJiraBoard(nudge);
   const now = useNow(true);
   const [search, setSearch] = useState('');
 
   // The Board page's states, in its precedence: a config that cannot be read hides everything, no board comes next, then the list's own loading/failure.
   const unavailable =
     unreadable !== null ? (
-      `Jira settings cannot be read — ${unreadable}`
+      jiraUnreadLine(unreadable)
+    ) : pending ? (
+      'loading…'
     ) : board === null ? (
       <>
         No boards yet
@@ -68,6 +71,8 @@ export function JiraSessionsView({
   const sub =
     unreadable !== null ? (
       'Jira settings cannot be read'
+    ) : pending ? (
+      'loading…'
     ) : board === null || shown === null ? (
       'no board to scope to'
     ) : (

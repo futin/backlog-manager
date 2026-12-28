@@ -1,7 +1,15 @@
 import { Body, Controller, HttpCode, HttpException, Post, UseGuards } from '@nestjs/common';
 
 import { isJiraKey, parseJiraAction } from '../../../shared/types';
-import type { JiraDispatchRequest, JiraDispatchResult, ReviewHalf, ReviewSkillMr } from '../../../shared/types';
+import type {
+  JiraDispatchRequest,
+  JiraDispatchResult,
+  JiraOpenDesktopRequest,
+  JiraSessionRequest,
+  ReviewHalf,
+  ReviewSkillMr,
+  Unchecked
+} from '../../../shared/types';
 import { REPLY_SHAPE_ERROR, parseBranchChoice, replyChoiceIsNarrow } from '../jira/branch-choice.util';
 import { JIRA_TRANSITION_ID_MAX_CHARS } from '../jira/config.util';
 import { isSessionId, SESSION_ID_RE } from '../jira/session-id.util';
@@ -39,7 +47,7 @@ export class JiraAgentsController {
   @Post('dispatch-jira')
   @HttpCode(200)
   dispatchJira(@Body() raw: unknown): Promise<JiraDispatchResult> {
-    const body = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
+    const body: Unchecked<JiraDispatchRequest> = typeof raw === 'object' && raw !== null ? raw : {};
     const key = body.key;
     if (!isJiraKey(key)) throw new HttpException({ error: 'invalid issue key' }, 400);
     const action = parseJiraAction(body.action);
@@ -66,7 +74,7 @@ export class JiraAgentsController {
     let review: { mr: { project: string; iid: number }; half: ReviewHalf } | null = null;
     if (action === 'review') {
       const rawMr = body.mr;
-      const mrBody = typeof rawMr === 'object' && rawMr !== null && !Array.isArray(rawMr) ? (rawMr as Record<string, unknown>) : null;
+      const mrBody = typeof rawMr === 'object' && rawMr !== null && !Array.isArray(rawMr) ? (rawMr as Unchecked<ReviewSkillMr>) : null;
       const mr = mrBody !== null && typeof mrBody.iid === 'number' ? parseReviewMr(mrBody.project, mrBody.iid) : null;
       if (mr === null) throw new HttpException({ error: 'mr must be { project, iid }' }, 400);
       const half = parseReviewHalf(body.half);
@@ -81,7 +89,7 @@ export class JiraAgentsController {
       if (body.half !== undefined) throw new HttpException({ error: "half is the review bot's only" }, 400);
       if (body.mr !== undefined) {
         const rawMr = body.mr;
-        const mrBody = typeof rawMr === 'object' && rawMr !== null && !Array.isArray(rawMr) ? (rawMr as Record<string, unknown>) : null;
+        const mrBody = typeof rawMr === 'object' && rawMr !== null && !Array.isArray(rawMr) ? (rawMr as Unchecked<ReviewSkillMr>) : null;
         skillMr =
           mrBody === null
             ? null
@@ -144,7 +152,7 @@ export class JiraAgentsController {
   @Post('jira-stop')
   @HttpCode(200)
   jiraStop(@Body() raw: unknown): Promise<{ ok: true }> {
-    const body = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
+    const body: Unchecked<JiraSessionRequest> = typeof raw === 'object' && raw !== null ? raw : {};
     if (!isJiraKey(body.key)) throw new HttpException({ error: 'invalid issue key' }, 400);
     if (!isSessionId(body.sessionId)) throw new HttpException({ error: 'invalid session id' }, 400);
     return this.dispatcher.stop(body.key, body.sessionId);
@@ -158,7 +166,7 @@ export class JiraAgentsController {
   @Post('jira-link')
   @HttpCode(200)
   jiraLink(@Body() raw: unknown): Promise<{ ok: true; linked: 'added' | 'exists' }> {
-    const body = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
+    const body: Unchecked<JiraSessionRequest> = typeof raw === 'object' && raw !== null ? raw : {};
     if (!isJiraKey(body.key)) throw new HttpException({ error: 'invalid issue key' }, 400);
     if (!isSessionId(body.sessionId)) throw new HttpException({ error: 'invalid session id' }, 400);
     return this.dispatcher.link(body.key, body.sessionId);
@@ -172,7 +180,7 @@ export class JiraAgentsController {
   @Post('jira-open-desktop')
   @HttpCode(200)
   jiraOpenDesktop(@Body() raw: unknown): Promise<{ ok: true }> {
-    const body = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
+    const body: Unchecked<JiraOpenDesktopRequest> = typeof raw === 'object' && raw !== null ? raw : {};
     if (!isSessionId(body.sessionId)) throw new HttpException({ error: 'invalid session id' }, 400);
     return this.dispatcher.openDesktop(body.sessionId);
   }
@@ -182,7 +190,7 @@ export class JiraAgentsController {
   @Post('jira-unlink')
   @HttpCode(200)
   jiraUnlink(@Body() raw: unknown): { ok: true } {
-    const body = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
+    const body: Unchecked<JiraSessionRequest> = typeof raw === 'object' && raw !== null ? raw : {};
     if (!isJiraKey(body.key)) throw new HttpException({ error: 'invalid issue key' }, 400);
     if (!isSessionId(body.sessionId)) throw new HttpException({ error: 'invalid session id' }, 400);
     return this.dispatcher.unlink(body.key, body.sessionId);

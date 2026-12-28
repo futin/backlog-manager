@@ -24,6 +24,7 @@ import {
   branchCarriesKey,
   isLockFailure,
   ensureExcludeLines,
+  runBounded,
 } from './jira.mjs'
 
 const SCRIPT = fileURLToPath(new URL('./jira.mjs', import.meta.url))
@@ -1080,6 +1081,286 @@ test('worktree refuses a branch held by a tree whose directory is gone, naming t
   const again = runWorktree(wtArgs(fx, 'continue', 'TIMIFY-123-h'))
   assert.equal(again.status, 0, again.stderr)
   assert.equal(again.json.created, 'attached')
+})
+
+// #886: a `git worktree add` that fails may still have made the branch, and after a failed hook the whole tree. The fixture's own git calls run with
+// `core.hooksPath=/dev/null`, so a hook written into the mapped repo here fires for the tool's git alone.
+function postCheckoutHook(fx, script) {
+  const file = path.join(fx.repo, '.git', 'hooks', 'post-checkout')
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, `#!/bin/sh\n${script}\n`)
+  fs.chmodSync(file, 0o755)
+}
+
+/** `origin/main` gains a file behind a required filter whose smudge is `command` in the mapped repo, so checking out any branch cut from it runs that. */
+function requiredFilter(fx, command) {
+  git(fx.seed, 'checkout', '-q', 'main')
+  commitFile(fx.seed, '.gitattributes', '*.dat filter=boom\n')
+  commitFile(fx.seed, 'asset.dat', 'asset\n')
+  git(fx.seed, 'push', '-q', 'origin', 'main')
+  git(fx.repo, 'config', 'filter.boom.clean', 'cat')
+  git(fx.repo, 'config', 'filter.boom.required', 'true')
+  git(fx.repo, 'config', 'filter.boom.smudge', command)
+}
+
+const hasBranch = (fx, branch) => gitTry(fx.repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`).status === 0
+
+test('worktree new with a failing post-checkout hook keeps the finished tree and notes the hook (#886)', () => {
+  for (const [script, said] of [
+    ['echo "hook unhappy" >&2\nexit 3', 'hook unhappy'],
+    ['exit 3', 'git exited 3'],
+  ]) {
+    const fx = wtFixture()
+    postCheckoutHook(fx, script)
+    const out = runWorktree(wtArgs(fx, 'new', 'TIMIFY-123-hook', 'main'))
+    assert.equal(out.status, 0, out.stderr)
+    assert.equal(out.json.created, 'new')
+    assert.deepEqual(out.json.notes, [`post-checkout hook failed: ${said} — the worktree is complete`])
+    assert.equal(git(out.json.worktree, 'rev-parse', '--abbrev-ref', 'HEAD'), 'TIMIFY-123-hook')
+    assert.ok(fs.lstatSync(path.join(out.json.worktree, 'node_modules')).isSymbolicLink())
+    assert.equal(excludeCount(fx, '.worktrees/'), 1)
+    assert.equal(excludeCount(fx, 'node_modules'), 1)
+  }
+})
+
+test('worktree new and tracked with a failing required smudge filter leave no branch and no tree, and the retry works (#886)', () => {
+  for (const [mode, branch, base, created] of [
+    ['new', 'TIMIFY-123-filter', 'main', 'new'],
+    ['continue', 'TIMIFY-123-remote', undefined, 'tracked'],
+  ]) {
+    const fx = wtFixture()
+    requiredFilter(fx, 'false')
+    if (mode === 'continue') pushCommits(fx, branch, 1, 'main')
+    const before = worktreeList(fx)
+    const out = runWorktree(wtArgs(fx, mode, branch, base))
+    assert.equal(out.status, 4, `${mode}: ${out.stderr}`)
+    assert.match(out.stderr, /filter/)
+    assert.doesNotMatch(out.stderr, /left/, 'nothing was left, so nothing is named')
+    assert.equal(hasBranch(fx, branch), false, `${mode}: the branch this call made is gone`)
+    assert.notEqual(gitTry(fx.repo, 'config', '--get-regexp', `^branch\\.${branch}\\.`).status, 0, `${mode}: no upstream config is left`)
+    assert.equal(worktreeList(fx), before)
+    assert.equal(fs.existsSync(path.join(fx.repo, '.worktrees', branch)), false)
+
+    git(fx.repo, 'config', 'filter.boom.smudge', 'cat')
+    const again = runWorktree(wtArgs(fx, mode, branch, base))
+    assert.equal(again.status, 0, `${mode} again: ${again.stderr}`)
+    assert.equal(again.json.created, created)
+  }
+})
+
+test('worktree continue on an existing local branch with a failing add keeps the branch where it was (#886)', () => {
+  const fx = wtFixture()
+  requiredFilter(fx, 'false')
+  const tip = pushCommits(fx, 'TIMIFY-123-mine', 1, 'main')
+  localFromOrigin(fx, 'TIMIFY-123-mine')
+  const out = runWorktree(wtArgs(fx, 'continue', 'TIMIFY-123-mine'))
+  assert.equal(out.status, 4, out.stderr)
+  assert.doesNotMatch(out.stderr, /left/)
+  assert.equal(git(fx.repo, 'rev-parse', 'refs/heads/TIMIFY-123-mine'), tip)
+})
+
+test('worktree: a failed add that leaves a dirty tree deletes nothing and names what is left and the command that clears it (#886)', () => {
+  for (const mode of ['new', 'continue']) {
+    const fx = wtFixture()
+    const branch = `TIMIFY-123-dirty-${mode}`
+    if (mode === 'continue') git(fx.repo, 'branch', '-q', branch, 'main')
+    postCheckoutHook(fx, 'echo half > half-made.txt\nexit 3')
+    const out = runWorktree(wtArgs(fx, mode, branch, mode === 'new' ? 'main' : undefined))
+    assert.equal(out.status, 4, out.stderr)
+    const target = path.join(fx.repo, '.worktrees', branch)
+    assert.ok(fs.existsSync(path.join(target, 'half-made.txt')), 'the tree is left as it was')
+    assert.equal(hasBranch(fx, branch), true)
+    assert.ok(out.stderr.includes(target), out.stderr)
+    assert.ok(out.stderr.includes(branch), out.stderr)
+    const command = /`([^`]+)`/.exec(out.stderr)?.[1]
+    assert.ok(command, `no command named: ${out.stderr}`)
+    const cleared = spawnSync('sh', ['-c', command], { cwd: fx.root, env: GIT_ENV, encoding: 'utf8' })
+    assert.equal(cleared.status, 0, cleared.stderr)
+    assert.equal(fs.existsSync(target), false)
+    // A branch that was there before the call is not this command's to clear either.
+    assert.equal(hasBranch(fx, branch), mode === 'continue')
+  }
+})
+
+test('worktree: a branch that moved during the failed add is kept and named (#886)', () => {
+  const fx = wtFixture()
+  const branch = 'TIMIFY-123-moved'
+  const first = git(fx.repo, 'rev-parse', 'origin/main')
+  // The smudge filter runs after git made the branch: it moves it, then fails the checkout.
+  requiredFilter(fx, `git update-ref refs/heads/${branch} ${first} && false`)
+  const out = runWorktree(wtArgs(fx, 'new', branch, 'main'))
+  assert.equal(out.status, 4, out.stderr)
+  assert.equal(git(fx.repo, 'rev-parse', `refs/heads/${branch}`), first)
+  assert.ok(out.stderr.includes(`left behind: the branch ${branch}`), out.stderr)
+})
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------
+// #913: every git this tool starts has a limit. `BM_WORKTREE_TIMEOUT_MS` shortens the five minutes of a `worktree add`, `BM_SPAWN_TIMEOUT_MS` the minute of
+// everything else, so no case here waits for a real one.
+
+test('the runner refuses a call without a limit, kills a late child by name, and hands back a failure that came in time', () => {
+  assert.throws(() => runBounded('git', ['--version'], { encoding: 'utf8' }), /git was started without a time limit/)
+  assert.throws(() => runBounded('sleep', ['30'], { timeout: 300 }), (e) => e.message === 'sleep 30 did not finish within 300 ms' && e.code === 4)
+  const asResult = runBounded('sleep', ['30'], { timeout: 300 }, { timeoutAsResult: true })
+  assert.deepEqual([asResult.status, asResult.timedOut], [null, 'sleep 30 did not finish within 300 ms'])
+  const failed = runBounded('sh', ['-c', 'echo said >&2; exit 3'], { encoding: 'utf8', timeout: 20_000 })
+  assert.deepEqual([failed.status, failed.stderr, failed.timedOut], [3, 'said\n', null])
+  // The program ended in time; what it left in the background holds the pipe past the limit. Its exit code is an answer, so this is no timeout.
+  for (const code of [0, 3]) {
+    const ended = runBounded('sh', ['-c', `echo said >&2; sleep 4 & exit ${code}`], { encoding: 'utf8', timeout: 1000 })
+    assert.deepEqual([ended.status, ended.stderr, ended.timedOut, ended.error], [code, 'said\n', null, undefined])
+  }
+})
+
+test('worktree: a post-checkout hook that ends in time but leaves a child holding the pipe is judged by its exit code, not as a timeout (#913)', () => {
+  for (const [code, notes] of [[3, ['post-checkout hook failed: hook unhappy — the worktree is complete']], [0, []]]) {
+    const fx = wtFixture()
+    const branch = `TIMIFY-123-bghook-${code}`
+    postCheckoutHook(fx, `echo "hook unhappy" >&2\nsleep 6 &\nexit ${code}`)
+    const out = runWorktree(wtArgs(fx, 'new', branch, 'main'), { BM_WORKTREE_TIMEOUT_MS: '2000' })
+    assert.equal(out.status, 0, out.stderr)
+    assert.equal(out.json.created, 'new')
+    assert.deepEqual(out.json.notes, notes)
+    assert.equal(hasBranch(fx, branch), true)
+  }
+})
+
+test('worktree: a post-checkout hook that hangs past the limit is exit 4 naming the timeout, and the command it offers clears the tree (#913)', () => {
+  for (const mode of ['new', 'continue']) {
+    const fx = wtFixture()
+    const branch = `TIMIFY-123-hanghook-${mode}`
+    if (mode === 'continue') git(fx.repo, 'branch', '-q', branch, 'main')
+    postCheckoutHook(fx, 'exec >/dev/null 2>&1\nexec sleep 20')
+    const started = Date.now()
+    const out = runWorktree(wtArgs(fx, mode, branch, mode === 'new' ? 'main' : undefined), { BM_WORKTREE_TIMEOUT_MS: '2000' })
+    assert.ok(Date.now() - started < 15_000, `took ${Date.now() - started} ms`)
+    // Not the finished tree's note a hook that FAILED gets: a hook that never answered may have been half way through anything.
+    assert.equal(out.status, 4, out.stdout)
+    assert.match(out.stderr, /^git -C .* worktree add .* did not finish within 2 s — left behind: /)
+    const target = path.join(fx.repo, '.worktrees', branch)
+    assert.ok(out.stderr.includes(target), out.stderr)
+    const cleared = spawnSync('sh', ['-c', /`([^`]+)`/.exec(out.stderr)[1]], { cwd: fx.root, env: GIT_ENV, encoding: 'utf8' })
+    assert.equal(cleared.status, 0, cleared.stderr)
+    assert.equal(fs.existsSync(target), false)
+    assert.equal(hasBranch(fx, branch), mode === 'continue', 'only a branch this call made is offered for deletion')
+  }
+})
+
+test('worktree: a checkout that hangs past the limit leaves no branch and no tree, and says why (#913)', () => {
+  const fx = wtFixture()
+  requiredFilter(fx, 'exec sleep 20')
+  const before = worktreeList(fx)
+  const out = runWorktree(wtArgs(fx, 'new', 'TIMIFY-123-hangco', 'main'), { BM_WORKTREE_TIMEOUT_MS: '2000' })
+  assert.equal(out.status, 4, out.stdout)
+  assert.match(out.stderr, /worktree add .* did not finish within 2 s$/m)
+  assert.doesNotMatch(out.stderr, /left behind/)
+  assert.equal(hasBranch(fx, 'TIMIFY-123-hangco'), false)
+  assert.equal(worktreeList(fx), before)
+})
+
+/** The environment of a run whose `git` hangs on any call containing `pattern`, under a 2 s limit; `exec`, so the limit kills the sleep itself. */
+function hangingGit(fx, pattern) {
+  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()
+  const bin = fs.mkdtempSync(path.join(fx.root, 'hanging-git-'))
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"${pattern}"*) exec sleep 30;; esac\nexec '${real}' "$@"\n`, { mode: 0o755 })
+  return { PATH: `${bin}${path.delimiter}${process.env.PATH}`, BM_SPAWN_TIMEOUT_MS: '2000' }
+}
+
+test('worktree: a re-check git never answers is exit 4 by name, not "no branch" and not "not a git repository" (#913)', () => {
+  for (const [pattern, wrong] of [['--show-toplevel', /is not a git repository/], ['refs/heads/TIMIFY-123-ask^{commit}', /no branch/]]) {
+    const fx = wtFixture()
+    git(fx.repo, 'branch', '-q', 'TIMIFY-123-ask', 'main')
+    const out = runWorktree(wtArgs(fx, 'continue', 'TIMIFY-123-ask'), hangingGit(fx, pattern))
+    assert.equal(out.status, 4, out.stdout)
+    assert.match(out.stderr, /^git .* did not finish within 2 s$/m)
+    assert.doesNotMatch(out.stderr, wrong)
+    assert.equal(fs.existsSync(path.join(fx.repo, '.worktrees')), false, 'a re-check runs before any tree is made')
+  }
+})
+
+test('worktree: a git that hangs once the tree is made is exit 4 and names the tree it leaves (#913)', () => {
+  const fx = wtFixture()
+  const out = runWorktree(wtArgs(fx, 'new', 'TIMIFY-123-late', 'main'), hangingGit(fx, '--abbrev-ref'))
+  assert.equal(out.status, 4, out.stdout)
+  const target = path.join(fx.repo, '.worktrees', 'TIMIFY-123-late')
+  assert.ok(fs.existsSync(target))
+  assert.match(out.stderr, /--abbrev-ref HEAD did not finish within 2 s — left behind: /)
+  assert.ok(out.stderr.includes(`the worktree path ${target} and the branch TIMIFY-123-late`), out.stderr)
+})
+
+/** A clean linked tree made by hand on `branch`, one commit behind origin: what Continue enters and fast-forwards. */
+function enteredBehind(fx, branch, pushMore = () => pushCommits(fx, branch, 1)) {
+  pushCommits(fx, branch, 1, 'main')
+  localFromOrigin(fx, branch)
+  const tree = path.join(fx.root, 'by-hand')
+  git(fx.repo, 'worktree', 'add', '-q', tree, branch)
+  const head = git(tree, 'rev-parse', 'HEAD')
+  pushMore()
+  return { tree, head }
+}
+
+test('worktree: a fast-forward killed half way in an entered tree names the tree and its partial update (#913)', () => {
+  const fx = wtFixture()
+  const branch = 'TIMIFY-123-ffhang'
+  const { tree, head } = enteredBehind(fx, branch, () => {
+    git(fx.seed, 'checkout', '-q', branch)
+    commitFile(fx.seed, '.gitattributes', '*.dat filter=boom\n')
+    commitFile(fx.seed, 'asset.dat', 'asset\n')
+    git(fx.seed, 'push', '-q', 'origin', branch)
+  })
+  git(fx.repo, 'config', 'filter.boom.required', 'true')
+  git(fx.repo, 'config', 'filter.boom.clean', 'cat')
+  git(fx.repo, 'config', 'filter.boom.smudge', 'exec sleep 20')
+  const out = runWorktree(wtArgs(fx, 'continue', branch), { BM_WORKTREE_TIMEOUT_MS: '2000' })
+  assert.equal(git(tree, 'rev-parse', 'HEAD'), head)
+  assert.notEqual(git(tree, 'status', '--porcelain'), '', 'the fixture no longer leaves a half-written tree')
+  assert.equal(out.status, 4, out.stdout)
+  assert.match(out.stderr, /merge --ff-only .* did not finish within 2 s — left behind: /)
+  assert.ok(out.stderr.includes(`the worktree path ${fs.realpathSync(tree)} and the branch ${branch} — the fast-forward was stopped part way`), out.stderr)
+  assert.match(out.stderr, /uncommitted changes; look at `git -C .* status`/)
+  assert.doesNotMatch(out.stderr, /clears what this call made/)
+})
+
+test('worktree: a post-merge hook that hangs in an entered tree is not "nothing changed": the branch has moved (#913)', () => {
+  const fx = wtFixture()
+  const branch = 'TIMIFY-123-ffhook'
+  const { tree, head } = enteredBehind(fx, branch)
+  const hook = path.join(fx.repo, '.git', 'hooks', 'post-merge')
+  fs.mkdirSync(path.dirname(hook), { recursive: true })
+  fs.writeFileSync(hook, '#!/bin/sh\nexec >/dev/null 2>&1\nexec sleep 20\n', { mode: 0o755 })
+  const out = runWorktree(wtArgs(fx, 'continue', branch), { BM_WORKTREE_TIMEOUT_MS: '2000' })
+  assert.notEqual(git(tree, 'rev-parse', 'HEAD'), head)
+  assert.equal(out.status, 4, out.stdout)
+  assert.ok(out.stderr.includes(`left behind: the worktree path ${fs.realpathSync(tree)} and the branch ${branch}`), out.stderr)
+})
+
+test('worktree: a later git that hangs in an entered tree names the tree only when the fast-forward had changed it (#913)', () => {
+  for (const behind of [true, false]) {
+    const fx = wtFixture()
+    const branch = 'TIMIFY-123-fflate'
+    const { tree } = enteredBehind(fx, branch, behind ? undefined : () => {})
+    const out = runWorktree(wtArgs(fx, 'continue', branch), hangingGit(fx, '--abbrev-ref'))
+    assert.equal(out.status, 4, out.stdout)
+    assert.match(out.stderr, /--abbrev-ref HEAD did not finish within 2 s/)
+    if (behind) assert.ok(out.stderr.includes(`${fs.realpathSync(tree)} and the branch ${branch} — already fast-forwarded to origin/${branch}`), out.stderr)
+    else assert.doesNotMatch(out.stderr, /left behind/, 'nothing was changed, and the sentence may not say otherwise')
+  }
+})
+
+test('worktree: a branch somebody else made between the re-check and the add is never deleted (#886)', () => {
+  const fx = wtFixture()
+  const branch = 'TIMIFY-123-race'
+  // A `git` in front of the real one that makes the branch, at the very commit this call would cut it from, just before `worktree add` runs.
+  const bin = path.join(fx.root, 'bin')
+  fs.mkdirSync(bin)
+  const real = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()
+  const shim = `#!/bin/sh\ncase " $* " in *" worktree add "*) '${real}' -C '${fx.repo}' branch ${branch} origin/main ;; esac\nexec '${real}' "$@"\n`
+  fs.writeFileSync(path.join(bin, 'git'), shim)
+  fs.chmodSync(path.join(bin, 'git'), 0o755)
+  const out = runWorktree(wtArgs(fx, 'new', branch, 'main'), { PATH: `${bin}${path.delimiter}${process.env.PATH}` })
+  assert.equal(out.status, 4, out.stderr)
+  assert.match(out.stderr, /already exists/)
+  assert.equal(hasBranch(fx, branch), true)
 })
 
 test('worktree with no origin at all goes on from local refs and says so (Review Focus 2)', () => {

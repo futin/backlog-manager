@@ -11,13 +11,14 @@ import { itemClaimBlock, readDriverAccount, type DriverAccount } from './dashboa
 import { desktopSpawnError } from './desktop.util';
 import { executeHeldBlock } from './execute-held.util';
 import { UNQUEUE_BUDGET_MS, withinBudget } from './unqueue-budget.util';
-import { machineChoiceBlock, remoteDefaultModel, remoteGateBlock } from './machine-choice.util';
+import { machineChoiceBlock, remoteDefaultModel } from './machine-choice.util';
 import { DashboardStatusService } from './dashboard-status.service';
 import { HOME_ID } from './dashboards/dashboards-file.util';
 import { DashboardsService, type Machine } from './dashboards/dashboards.service';
 import { HomeAccountsService } from './dashboards/home-accounts.service';
 import { filesBackedReason, OffersService, REMOTE_BUDGET } from './dashboards/offers.service';
 import { OrchestrateArgsService } from './orchestrate-args.service';
+import { neverConnected, SpawnOutcomeUnknown, spawnOutcomeUnknown } from './spawn-outcome.util';
 import {
   clampMode,
   deriveAction,
@@ -40,8 +41,10 @@ import { appendFinishClause, composePrompt, orchestrateSessionName, resumeSessio
 import { clearPauseRequest, controlHome, pauseRequestEffective, readPauseRequest, stopRequestEffective, writePauseRequest } from '../orchestrator/pause-control.util';
 import { WatchdogStateService } from '../orchestrator/watchdog-state.service';
 import { RemoteStartingService } from '../orchestrator/remote-starting.service';
+import { StartingRunsService } from '../orchestrator/starting-runs.service';
 import { RemoteRunsService } from '../orchestrator/remote-runs.service';
-import { RESUME_LOCKED_CODE, RUN_IN_PROGRESS_CODE, RUN_STALE_MS } from '../../../shared/types';
+import { FIX_LOOP_LIMIT_DEFAULT, RESUME_LOCKED_CODE, RUN_IN_PROGRESS_CODE, RUN_STALE_MS } from '../../../shared/types';
+import type { AgentAction } from '../../../shared/agent';
 import type { SyncInterval } from '../../../shared/types';
 import type {
   AgentDispatchRequest,
@@ -101,7 +104,7 @@ const PROMPT_MAX = 8_000;
 
 /**
  * The base of every prompt `orchestrate()` will ever send — never accepted
- * from the request body. What a caller can influence is exactly five things,
+ * from the request body. What a caller can influence is exactly six things,
  * enumerated here and composed in `orchestrate()` and nowhere else:
  *
  *   1. **`ids`** — a list `resolveIds` has already proved name open bugs or
@@ -113,15 +116,17 @@ const PROMPT_MAX = 8_000;
  *      tracker project.
  *   3. **` --question-mode decide`** — appended when `resolveQuestionMode`
  *      (task-19) resolved `questionMode` to `'decide'`.
- *   4. **` --base <ref>`** — appended when `resolveBase` (task-44) resolved
+ *   4. **` --fix-loops <n>`** — appended when `resolveFixLoopLimit` resolved
+ *      `fixLoopLimit` to anything other than the default of 2.
+ *   5. **` --base <ref>`** — appended when `resolveBase` (task-44) resolved
  *      `base` to anything other than `'main'`.
- *   5. **the `--review-*` flags** — appended last, after `--base`, when the
+ *   6. **the `--review-*` flags** — appended last, after `--base`, when the
  *      request carried a `review` that `parseReviewConfig` accepted; they are
  *      `reviewFlags` of the VALIDATED config, never the caller's text.
  *
  * Each is appended only off its own guard and each default appends nothing,
  * so a request written before any of these fields existed composes the
- * byte-identical prompt it always did. All five are flags `orchestrate.mjs`
+ * byte-identical prompt it always did. All six are things `orchestrate.mjs`
  * takes and SKILL.md documents on the trigger, so composing them here is
  * speaking the skill's own invocation surface rather than inventing a
  * channel.
@@ -131,20 +136,22 @@ const PROMPT_MAX = 8_000;
  * text each can append is one of a few compile-time constants (`branch` or
  * `pr` for the merge mode, `decide` for the question mode) selected
  * by a guard, so no caller-supplied character reaches the prompt through
- * either channel at all. An id (1) is looser — caller text that passed a
+ * either channel at all. The fix-loop limit (4) is as tight by another road: it
+ * is no literal, but a number the server checked against 1 to 6 and printed
+ * itself, so again no character of the caller's is in it. An id (1) is looser — caller text that passed a
  * shape check and was then proved against a closed vocabulary, this project's
- * own open items. A base (4) is looser still in form and is the reason this
+ * own open items. A base (5) is looser still in form and is the reason this
  * comment can no longer say "no caller text reaches the prompt": it appends
  * the caller's own string. What makes it acceptable is that it, too, is
  * proved against a closed vocabulary before composition — the branches that
  * exist in this one project — plus a ref-name check that runs first precisely
  * so the value cannot be read as an option. An earlier version of this
  * comment claimed every appended flag was a compile-time literal; that was
- * true of two of the three flags and is now true of two of four, and a
+ * true of two of the three flags and is now true of two of five, and a
  * comment that lists some of the influences is worse than one that lists
- * none. The review flags (5) sit with 2 and 3, not with 4: every token is
+ * none. The review flags (6) sit with 2, 3 and 4, not with 5: every token is
  * either a fixed flag name or a member `parseReviewConfig` checked against a
- * closed list (model, effort, mode) or an integer range (`smallMaxLines`), so
+ * closed list (model, effort, mode) or an integer range (`smallMaxLines`, `maxGroups`), so
  * a caller picks among values but never supplies a character.
  *
  * `dispatch`'s prompt varies by design: the action the item needs (groom vs.
@@ -159,7 +166,7 @@ const PROMPT_MAX = 8_000;
  * for why that is exactly the threat these POST routes exist to prevent). A
  * `prompt` in the body is therefore dropped the same way dispatch drops any
  * field outside AgentDispatchRequest: by never being read. The asymmetry that
- * makes all five members above acceptable where a `prompt` would not be is
+ * makes all six members above acceptable where a `prompt` would not be is
  * the same one in every case: a prompt is free text and there is no check
  * that could make it safe, while each of these is checked against something
  * the server can enumerate for itself.
@@ -224,7 +231,7 @@ const ACCOUNT_REFUSALS = new Set([
 /**
  * Body of `POST /api/agents/orchestrate`, already reduced to exactly the fields that survive the controller's field-by-field rebuild — see
  * AgentsController.orchestrate(). The WIDENED twin of the client's `StartOrchestrateRequest` (shared/types.ts, where every field is documented): the same
- * keys, with the five a body this service cannot trust could hold anything in widened to what it actually might hold. Every other field — `project`,
+ * keys, with the six a body this service cannot trust could hold anything in widened to what it actually might hold. Every other field — `project`,
  * `model`, `effort`, `base`, `machine` — is the shared field itself, so the two cannot drift apart on a field neither side narrows; and
  * `OrchestrateRequestKeysMatch` below fails the typecheck the moment the key sets differ, in either direction.
  */
@@ -243,6 +250,11 @@ export interface AgentOrchestrateRequest extends Omit<StartOrchestrateRequest, O
    */
   questionMode?: string;
   /**
+   * `unknown` rather than `number`: a JSON body can hold anything here, and `resolveFixLoopLimit` is the one place this is read and the one place it becomes a
+   * number. Present but not a whole number on the scale is a 400, like its two neighbours above.
+   */
+  fixLoopLimit?: unknown;
+  /**
    * `unknown` rather than `string[]`: this arrives straight off a request body, and the narrowing is the point — see `resolveIds`, which is the only place
    * this value is read and the only place it is allowed to become a string. An explicitly EMPTY array is not the same as an absent one and is refused rather
    * than folded into "everything"; that is the same distinction `parseIdsArg` keeps in orchestrate.mjs, for the same reason, one layer down.
@@ -255,8 +267,8 @@ export interface AgentOrchestrateRequest extends Omit<StartOrchestrateRequest, O
   review?: unknown;
 }
 
-/** The five fields `AgentOrchestrateRequest` widens. Everything else it takes from `StartOrchestrateRequest` as is. */
-type OrchestrateWidenedKey = 'permissionMode' | 'mergeMode' | 'questionMode' | 'ids' | 'review';
+/** The six fields `AgentOrchestrateRequest` widens. Everything else it takes from `StartOrchestrateRequest` as is. */
+type OrchestrateWidenedKey = 'permissionMode' | 'mergeMode' | 'questionMode' | 'fixLoopLimit' | 'ids' | 'review';
 
 /**
  * Compile-time only, and required rather than optional: `Omit` alone does not couple the two key sets, because omitting a key the shared type no longer has
@@ -301,20 +313,46 @@ interface LaunchOpts {
 }
 
 /**
- * A launch that has to have started a headless session. Every launch but an item dispatch or a Jira Run sends no `surface`, and the dashboard answers such a body with an
- * id, so a desktop answer here is a dashboard breaking its contract — the 502 `spawn returned no session id` a missing id has always been.
- */
-/**
- * `orchestrateSpawning`'s key: the machine id and the project path, NUL-joined because neither can contain one. Every machine with `home: true` — Home and
- * each local entry — keys as Home: they are one machine, one checkout and one `orchestrate.mjs init`, so two clicks on Home and on a local entry for the same
- * project must collide here exactly as two clicks on Home do (#719), not each pass its own reservation and boot two drivers into one run file.
+ * `remoteOrchestrateSpawning`'s key: the machine id and the project path, NUL-joined because neither can contain one. Never asked for a `home: true` machine:
+ * Home and each local entry reserve the project itself (`StartingRunsService.reserve`), since they are one checkout and one `orchestrate.mjs init`.
  */
 function spawningKey(project: string, m: Machine): string {
-  return `${m.home ? HOME_ID : m.id}\u0000${project}`;
+  return `${m.id}\u0000${project}`;
 }
 
+/** The 409 of a run somebody asked to end, said by `resume()` and again by `spawnResume` right before the spawn goes out. */
+function stoppedRun(runId: string): HttpException {
+  return new HttpException(
+    { error: `run ${runId} has a stop request on file — nothing resumes a stopped run. Let it end, and start a new run for the work that is left.` },
+    409
+  );
+}
+
+/** `itemSpawning`'s key: the project path and the item's id within it. */
+function itemSpawningKey(item: BacklogItem): string {
+  return `${item.projectPath}\u0000${item.id}`;
+}
+
+/**
+ * One item's launch, from the last awaiting check of `dispatch()` to its spawn's answer. `keptAt` is `null` while that spawn is in flight; a home spawn whose
+ * outcome is unknown sets it, and the entry then stands for `RUN_STALE_MS` or until the item shows that the session arrived (`launchLanded`).
+ */
+interface ItemSpawning {
+  /** What the launch was for. An item whose next step is no longer this one has been worked since. */
+  action: AgentAction;
+  /** The newest claim comment the item carried when the launch began, as far as the cache knew. */
+  floor: number;
+  /** When the launch began: epoch ms, floored to the second, since a claim's own stamp may carry no more than that. */
+  takenAt: number;
+  keptAt: number | null;
+}
+
+/**
+ * A launch that has to have started a headless session. Every launch but an item dispatch or a Jira Run sends no `surface`, and the dashboard answers such a
+ * body with an id, so a desktop answer here is a dashboard breaking its contract: a 2xx that names no session, and so the same unknown outcome a missing id is.
+ */
 function headless(result: ItemDispatchResult): AgentDispatchResult {
-  if (result.surface === 'desktop') throw new HttpException({ error: 'spawn returned no session id' }, 502);
+  if (result.surface === 'desktop') throw new SpawnOutcomeUnknown('spawn returned no session id');
   return result;
 }
 
@@ -327,12 +365,20 @@ export class AgentsService {
   unqueueBudgetMs = UNQUEUE_BUDGET_MS;
 
   /**
-   * Orchestrates between their locks and their spawn's answer (#719), keyed by `spawningKey` — (machine, project), the key `remoteStarting.projectBlock`
-   * uses, so each remote's reservation is as independent as its starting record. Home and every local entry share Home's key: they are one machine. Memory only, like `starting`: a restart mid-spawn
-   * loses nothing worth keeping, since the request that held it dies with the process. See `orchestrate()` for why the add and the check never straddle
-   * an `await`.
+   * REMOTE orchestrates between their locks and their spawn's answer (#719), keyed by `spawningKey` — (machine, project), the key
+   * `remoteStarting.projectBlock` uses, so each remote's reservations are as independent as their starting records. Home's half, which every local entry
+   * shares, lives in `StartingRunsService` (#877), beside the starting entries it hands over to, because `POST /api/trackers/sync` has to read
+   * it and `orchestrator/` cannot import this module. Memory only, like `starting`: a restart mid-spawn loses nothing worth keeping, since the request that
+   * held it dies with the process. See `orchestrate()` for why the add and the check never straddle an `await`.
    */
-  private readonly orchestrateSpawning = new Set<string>();
+  private readonly remoteOrchestrateSpawning = new Set<string>();
+
+  /**
+   * Item launches between `dispatch()`'s last awaiting check and their spawn's answer, keyed by `itemSpawningKey` (#877). Every check above the spawn reads a
+   * record somebody else writes — a claim, a run, a remote's starting entry — and none of them exists until the spawned session is up, so two clicks that both
+   * cleared the ladder used to start two sessions on one item. Memory only, for the reason above. See `ItemSpawning` for when an entry outlives its request.
+   */
+  private readonly itemSpawning = new Map<string, ItemSpawning>();
 
   constructor(
     private readonly orchestrator: OrchestratorService,
@@ -395,7 +441,9 @@ export class AgentsService {
      */
     private readonly remoteRuns: RemoteRunsService,
     /** The dashboard's account list, for one thing: the name of the account a refused launch was on when it is not the picked one (`accountName`). */
-    private readonly homeAccounts: HomeAccountsService
+    private readonly homeAccounts: HomeAccountsService,
+    /** Home's orchestrate reservation alone (`reserve`, `unreserve`, `isReserved`). The starting ENTRY is the controller's to mark, never this service's. */
+    private readonly starting: StartingRunsService
   ) {}
 
   /**
@@ -652,17 +700,13 @@ export class AgentsService {
     // lists. Home keeps its `pickFrom` drop untouched.
     if (!m.home) this.remoteChoiceChecks(m, item.source === 'github', item.projectPath, req.model, req.effort);
 
-    // Offered NOW and the project's path on that machine asked again (`remoteLaunchPath`, shared with orchestrate) — uncoded 409s, with the 502 left to
-    // the gate below for the one case with an upstream to blame.
-    const remotePath = m.home ? undefined : await this.remoteLaunchPath(item.projectPath, m);
-
-    // Home: `dispatchBlock` against home's status, exactly as before. A remote: the same gate (`projectDispatchGate`, which `dispatchBlock` is a one-line
-    // delegate to) against THAT machine's status and THAT machine's path — never `dispatchBlock(item, …)`, whose `item.projectPath` is this machine's
-    // path, which a remote dashboard's project list never holds. Its status is read under the 5 s every remote read gets, and its ceiling clamps the
-    // spawn below, so a stricter remote is never widened by home's. `remoteStatusOf`, so a project list that fails between the offer and here is the 502
-    // "unreachable" below, not a 409 saying Pro has never seen the project (final-review I1).
-    const status = m.home ? await this.status() : await this.dashboardStatus.remoteStatusOf(m.cfg, REMOTE_BUDGET);
-    const blocked = m.home ? dispatchBlock(item, status) : remoteGateBlock(status, remotePath as string);
+    // A remote is judged once, NOW (`remoteLaunchPath`, shared with orchestrate): an uncoded 409 when it is not offered, else the project's path on that
+    // machine and the status it was judged from. That judgement already ran the gate (`projectDispatchGate`) against THAT machine's status and THAT
+    // machine's path, so there is nothing left for `dispatchBlock` to ask of it — whose `item.projectPath` is this machine's path anyway, which a remote
+    // dashboard's project list never holds. The status is kept for its ceiling, which clamps the spawn below, so a stricter remote is never widened by home's.
+    const remote = m.home ? null : await this.remoteLaunchPath(item.projectPath, m);
+    const status = remote === null ? await this.status() : remote.status;
+    const blocked = remote === null ? dispatchBlock(item, status) : null;
     if (blocked !== null) {
       // 502 only when the feature is on and we genuinely failed to reach the
       // dashboard — the one case with an upstream to blame. BM_AGENTS off is
@@ -682,7 +726,7 @@ export class AgentsService {
     // un-pins it, and a tick may have written a plan and marked the item. `itemLadderBlock` holds the order.
     //
     // Uncoded 409, the run-claim refusal's status — a fact about this item a person can go and resolve, with no upstream to blame: in-review by merging or
-    // closing the PR, or `backlog.mjs review <id> off`; execute-held by merging the PR or deleting the branch and worktree; unvetted by grooming the item,
+    // closing the PR, or `backlog.mjs review <id> off`; execute-held by merging the PR or deleting the branch and worktree; a hold by clearing it; unvetted by grooming the item,
     // whose `body` write pins it; plan-review by removing the label (or the `plan-review:` line) once they have read the plan.
     //
     // The git read runs ahead of the in-review test, and that costs nothing: `executeHeldBlock` returns at once unless the item is a files item, and only a
@@ -739,45 +783,97 @@ export class AgentsService {
     const startingOn = this.remoteStarting.itemBlock(item.projectPath, item.id, Date.now(), (p, id) => this.remoteRuns.claimsOn(p, id));
     if (startingOn !== null) throw new HttpException({ error: `${item.id} is already starting on ${startingOn.machine}` }, 409);
 
-    // Proved last of the checks, and always asked of git — `main` included (`proveBaseBranch`, which says why `resolveBase`'s `'main'` carve-out is wrong
-    // here). `item.projectPath` is the registry's own path for the project, resolved from the item, never from the body — and it is THIS machine's clone
-    // for a remote launch too (the plan's "Base proof" decision): the server never fetches, and the PR the remote opens targets the shared repo's branch.
-    const base = finish === 'pr' ? await proveBaseBranch(req.base, item.projectPath) : '';
+    // #877 — the item's own reservation, taken with no `await` between the check inside `reserveItem` and its `set`, so of two launches that both cleared
+    // everything above exactly one spawns. Every machine and both surfaces, because the item is what must not be worked twice. A capture neither takes nor
+    // reads it: it files a NEW item and works on nothing this one's launch could collide with.
+    const reserved = action === 'capture' ? null : this.reserveItem(item, action);
+    try {
+      // Proved last of the checks, and always asked of git — `main` included (`proveBaseBranch`, which says why `resolveBase`'s `'main'` carve-out is wrong
+      // here). `item.projectPath` is the registry's own path for the project, resolved from the item, never from the body — and it is THIS machine's clone
+      // for a remote launch too (the plan's "Base proof" decision): the server never fetches, and the PR the remote opens targets the shared repo's branch.
+      const base = finish === 'pr' ? await proveBaseBranch(req.base, item.projectPath) : '';
 
-    const spawned = await this.launchInProject(item.projectPath, {
-      // An execute's or groom's body is the sheet's text as sent and the clause follows it, built from `finish`, the proved `base` and the two validated
-      // booleans alone — see composePrompt's note on why the clause is not in the editable body. A groom body from a tab that predates the move still ends
-      // in `COMMIT_RULE`, so one trailing copy is stripped first: the in-place clause puts the same bytes back, and a PR finish does not end up with a
-      // "do not push" the clause then contradicts. An execute is NOT stripped — its existing "doubled, harmless" case stays. Capture keeps its
-      // `COMMIT_RULE` inside the text and goes out unchanged.
-      prompt: appendFinishClause(prompt, action, finish, base, { autoMerge: req.autoMerge, fix: req.fix, lowRiskAutoMerge: req.lowRiskAutoMerge, review }),
-      name: sessionName(item, action),
-      permissionMode: req.permissionMode,
-      maxPermission: status.spawnMaxPermission,
-      model: req.model,
-      effort: req.effort,
-      remoteControl: req.remoteControl,
-      machine: m,
-      remotePath,
-      surface: req.surface
-    });
-    // A desktop launch ends here. It has no session id — the app mints its own — so there is nothing to remember: abort and the holder claim key on the id
-    // a dispatch record stores, and the session is the app's to stop. And it is home-only (above), so there is no remote starting entry to mark.
-    if (spawned.surface === 'desktop') return spawned;
-    // #225 — remembered, because this id is the one the spawned session claims its issue under (`claude -p --session-id`), and without it nothing on
-    // the board can later tell "the board started the session holding this claim" from "somebody at a terminal did". Only after a spawn that came
-    // back with an id: a refused spawn started nothing to remember.
-    // `machine` is which dashboard holds the session — `home` for this machine's, a local entry included (its session runs on Home's dashboard, and a
-    // record naming it would make Stop 409 "no longer configured" once the entry is deleted) — so Stop & release can be sent where the session actually runs.
-    this.dispatches.record(spawned.sessionId, { projectPath: item.projectPath, itemPath: item.path, action, machine: m.home ? HOME_ID : m.id, at: Date.now() });
-    // Marked only after the spawn came back with an id, as `StartingRunsService` is: a refused spawn started nothing to wait for. Remote only — a home
-    // session is this machine's, and its claim is visible to the gates above the moment it lands. Never for a capture (final-review I2): it files a NEW
-    // item and never claims this one, so nothing could retire the entry but age, and the card would read "Starting on" for the full RUN_STALE_MS. The
-    // floor is the newest claim already on the issue, so only a claim this launch's session writes retires the entry (see `RemoteStartingService`).
-    if (!m.home && action !== 'capture') {
-      this.remoteStarting.markItem(item.projectPath, item.id, m, this.remoteRuns.claimFloor(item.projectPath, item.id), Date.now());
+      const spawned = await this.launchInProject(item.projectPath, {
+        // An execute's or groom's body is the sheet's text as sent and the clause follows it, built from `finish`, the proved `base` and the two validated
+        // booleans alone — see composePrompt's note on why the clause is not in the editable body. A groom body from a tab that predates the move still ends
+        // in `COMMIT_RULE`, so one trailing copy is stripped first: the in-place clause puts the same bytes back, and a PR finish does not end up with a
+        // "do not push" the clause then contradicts. An execute is NOT stripped — its existing "doubled, harmless" case stays. Capture keeps its
+        // `COMMIT_RULE` inside the text and goes out unchanged.
+        prompt: appendFinishClause(prompt, action, finish, base, { autoMerge: req.autoMerge, fix: req.fix, lowRiskAutoMerge: req.lowRiskAutoMerge, review }),
+        name: sessionName(item, action),
+        permissionMode: req.permissionMode,
+        maxPermission: status.spawnMaxPermission,
+        model: req.model,
+        effort: req.effort,
+        remoteControl: req.remoteControl,
+        machine: m,
+        remotePath: remote?.path,
+        surface: req.surface
+      });
+      // A desktop launch ends here. It has no session id — the app mints its own — so there is nothing to remember: abort and the holder claim key on the id
+      // a dispatch record stores, and the session is the app's to stop. And it is home-only (above), so there is no remote starting entry to mark.
+      if (spawned.surface === 'desktop') return spawned;
+      // #225 — remembered, because this id is the one the spawned session claims its issue under (`claude -p --session-id`), and without it nothing on
+      // the board can later tell "the board started the session holding this claim" from "somebody at a terminal did". Only after a spawn that came
+      // back with an id: a refused spawn started nothing to remember.
+      // `machine` is which dashboard holds the session — `home` for this machine's, a local entry included (its session runs on Home's dashboard, and a
+      // record naming it would make Stop 409 "no longer configured" once the entry is deleted) — so Stop & release can be sent where the session actually
+      // runs.
+      this.dispatches.record(spawned.sessionId, { projectPath: item.projectPath, itemPath: item.path, action, machine: m.home ? HOME_ID : m.id, at: Date.now() });
+      // Marked only after the spawn came back with an id, as `StartingRunsService` is: a refused spawn started nothing to wait for. Remote only — a home
+      // session is this machine's, and its claim is visible to the gates above the moment it lands. Never for a capture (final-review I2): it files a NEW
+      // item and never claims this one, so nothing could retire the entry but age, and the card would read "Starting on" for the full RUN_STALE_MS. The
+      // floor is the newest claim already on the issue, so only a claim this launch's session writes retires the entry (see `RemoteStartingService`).
+      if (!m.home && reserved !== null) {
+        this.remoteStarting.markItem(item.projectPath, item.id, m, this.remoteRuns.claimFloor(item.projectPath, item.id), reserved.takenAt);
+      }
+      return spawned;
+    } catch (e) {
+      // A spawn that may have started a session keeps the item taken, in the record its machine's launches already use: a remote's starting entry, exactly as
+      // on success, which the board draws; home's own reservation, which `reserveItem` lets go of. The floor is the one from before the spawn — a session that
+      // did start can have claimed while this call was timing out, and that claim is what must be able to retire the entry.
+      if (reserved !== null && spawnOutcomeUnknown(e)) {
+        if (m.home) reserved.keptAt = Date.now();
+        else this.remoteStarting.markItem(item.projectPath, item.id, m, reserved.floor, reserved.takenAt);
+      }
+      throw e;
+    } finally {
+      // After `markItem` on either path, so a remote launch is covered without a gap.
+      if (reserved !== null && reserved.keptAt === null) this.itemSpawning.delete(itemSpawningKey(item));
     }
-    return spawned;
+  }
+
+  /**
+   * Takes `item`'s launch reservation or refuses with 409 `<id> is already starting`. Synchronous from the read to the `set`, which is the whole of what makes
+   * it a lock. An entry kept past an unknown outcome is let go here, lazily: past `RUN_STALE_MS`, this app's one measure of "that session is not coming", or
+   * once the item shows that the session did come.
+   */
+  private reserveItem(item: BacklogItem, action: AgentAction): ItemSpawning {
+    const key = itemSpawningKey(item);
+    const held = this.itemSpawning.get(key);
+    if (held !== undefined) {
+      const over = held.keptAt !== null && (Date.now() - held.keptAt >= RUN_STALE_MS || this.launchLanded(item, action, held));
+      if (!over) throw new HttpException({ error: `${item.id} is already starting` }, 409);
+    }
+    const taken: ItemSpawning = {
+      action,
+      floor: this.remoteRuns.claimFloor(item.projectPath, item.id),
+      takenAt: Math.floor(Date.now() / 1000) * 1000,
+      keptAt: null
+    };
+    this.itemSpawning.set(key, taken);
+    return taken;
+  }
+
+  /**
+   * Whether the item shows that the session of a launch nobody could vouch for did start, after which the ordinary checks answer for it. Two signs, because the
+   * two sources leave different ones. Either: the item's next step is no longer the one launched, which is all a files item can show (it has no claims), and
+   * what a groom that landed looks like. A tracker item: a claim newer than the launch, by comment id AND by the instant it was made. The id alone is not
+   * enough: the floor comes from the poller's cache, which has no comments yet right after a boot, and an old claim arriving later would then read as new.
+   */
+  private launchLanded(item: BacklogItem, action: AgentAction, held: ItemSpawning): boolean {
+    if (action !== held.action) return true;
+    return this.remoteRuns.claimsOn(item.projectPath, item.id).some((c) => c.commentId > held.floor && Date.parse(c.at) >= held.takenAt);
   }
 
   /**
@@ -870,16 +966,17 @@ export class AgentsService {
     }
 
     // A remote's two 400s and its offer, in dispatch's order and through dispatch's own helpers, so the sheet and the card refuse in the same words.
-    let remotePath: string | undefined;
+    let remote: { path: string; status: AgentsStatus } | null = null;
     if (!m.home) {
       this.remoteChoiceChecks(m, this.items.sourceOf(req.project) === 'github', req.project, req.model, req.effort);
-      remotePath = await this.remoteLaunchPath(req.project, m);
+      remote = await this.remoteLaunchPath(req.project, m);
     }
+    // The project's path as the machine this launch goes to knows it.
+    const target = remote === null ? req.project : remote.path;
 
-    // Home's status as before; a remote's read under the 5 s every remote read gets. Its `enabled` is home's own flag (`DashboardsService` copies it into
-    // every machine's config), so the 404 below means the same thing on either. `remoteStatusOf`, as dispatch reads it: a remote's failed project list
-    // is unreachable (the 502 below), never "does not list" (final-review I1).
-    const status = m.home ? await this.status() : await this.dashboardStatus.remoteStatusOf(m.cfg, REMOTE_BUDGET);
+    // Home's status as before; a remote's is the one `remoteLaunchPath` just judged it by, never read a second time. A remote that reached this line passed
+    // every rung below already, so from here to the locks the ladder only ever refuses home.
+    const status = remote === null ? await this.status() : remote.status;
     if (!status.enabled) {
       // 404, not dispatch's 409-with-a-reason. dispatch's off case still has
       // a sheet open for one specific item, and plan()/dispatchBlock exist
@@ -915,9 +1012,8 @@ export class AgentsService {
     // never produce `hidden` for THAT specific reason here — only its other
     // three environment reasons, or `disabled` for project visibility, can.
     //
-    // A remote is asked about the project's path ON that machine (task 5's `remoteGateBlock` does the same for dispatch): `req.project` is this
-    // machine's path, which a remote dashboard's project list never holds.
-    const gate = projectDispatchGate(status, m.home ? req.project : (remotePath as string));
+    // A remote is asked about the project's path ON that machine: `req.project` is this machine's path, which a remote dashboard's project list never holds.
+    const gate = projectDispatchGate(status, target);
     if (gate.control === 'hidden') {
       // Same split dispatch() makes for the identical situation via
       // dispatchBlock: 502 only when there is a genuine upstream to blame
@@ -982,7 +1078,7 @@ export class AgentsService {
     }
     const remoteIntervals = m.home ? null : await this.remoteRuns.syncIntervals();
     const key = spawningKey(req.project, m);
-    if (m.home) this.homeOrchestrateLocks(req.project, key);
+    if (m.home) this.homeOrchestrateLocks(req.project);
     else this.remoteOrchestrateLocks(req.project, m, key, remoteIntervals ?? new Map());
 
     // #17 — after both run-in-progress locks, before the spawn. A drain on a repo whose sync is off would park at its first claim.
@@ -991,18 +1087,27 @@ export class AgentsService {
 
     // #719 — the reservation, taken with no `await` between the lock check above and this `add`, so of two POSTs that both cleared the locks exactly one
     // gets here first and the other's check sees it. Both locks are synchronous reads of records the CONTROLLER writes (`starting.mark` /
-    // `remoteStarting.markProject`), and it writes them only after this method resolves — after the project map, `resolveIds`, `resolveBase` and the spawn
+    // `remoteStarting.markProject`), and it writes them only after this method settles — after the project map, `resolveIds`, `resolveBase` and the spawn
     // itself, hundreds of milliseconds to seconds in which nothing said a run was coming and a second click spawned a second driver. Released in `finally`
-    // on EVERY exit: a refusal or a failed spawn must not leave the project blocked until a restart. Releasing on success is safe because the controller's
-    // mark is synchronous code in the microtask continuation of its `await` on this method — nothing that waits on I/O or a timer, which is where a new
-    // request's lock check starts, can run between this `finally` and that mark — so the reservation hands straight over to the starting entry. `resumeSpawnAt` and pr-resolve's reservation are the same shape.
-    this.orchestrateSpawning.add(key);
+    // on EVERY exit: a refusal or a spawn that started nothing must not leave the project blocked until a restart. Releasing on success is safe because the
+    // controller's mark is synchronous code in the microtask continuation of its `await` on this method — nothing that waits on I/O or a timer, which is
+    // where a new request's lock check starts, can run between this `finally` and that mark — so the reservation hands straight over to the starting entry.
+    // An unknown outcome hands over the same way (#877): it is thrown with the machine on it, and the controller marks before passing it on.
+    // `resumeSpawnAt`, pr-resolve's reservation and `itemSpawning` are the same shape.
+    if (m.home) this.starting.reserve(req.project);
+    else this.remoteOrchestrateSpawning.add(key);
     try {
+      // The sync setting once more, now that the reservation stands (#877). `POST /api/trackers/sync` refuses `off` while a home reservation exists and looks
+      // both before and after its write, so whichever of the two came first, one of them sees the other: an `off` that landed before the reservation is read
+      // here, and one that lands after it meets the reservation. Without this read an `off` between the gate above and the `reserve` was seen by neither.
+      const offNow = await this.poller.syncOffBlock(req.project);
+      if (offNow !== null) throw new HttpException({ error: offNow }, 409);
+
       // Home's config and map exactly as before; a remote's from its own settings entry, read under the management budget, and looked up by the path the
       // offer resolved on that machine.
       const cfg = m.home ? readAgentsConfig() : m.cfg;
       const map = m.home ? await this.dashboardStatus.projectMap(cfg) : await this.dashboardStatus.projectMap(cfg, REMOTE_BUDGET.managementMs);
-      const dirName = map.get(m.home ? req.project : (remotePath as string));
+      const dirName = map.get(target);
       if (dirName === undefined) {
         // Same race dispatch()'s identical line guards against: the membership
         // check above and this lookup read the same cache, and only a TTL
@@ -1011,16 +1116,33 @@ export class AgentsService {
         throw new HttpException({ error: 'the dashboard cannot see this project' }, 409);
       }
       return { result: await this.spawnOrchestrate(req, m, status, cfg, dirName), machine: m };
+    } catch (e) {
+      // The controller owns the mark and must act on the machine THIS call judged, the reason a success returns `machine` — so a failure that may have
+      // started a run carries it too, as the four fields a mark needs and never the config beside them.
+      if (spawnOutcomeUnknown(e)) throw new SpawnOutcomeUnknown(e.reason, { id: m.id, label: m.label, host: m.host, home: m.home });
+      throw e;
     } finally {
-      this.orchestrateSpawning.delete(key);
+      if (m.home) this.starting.unreserve(req.project);
+      else this.remoteOrchestrateSpawning.delete(key);
     }
   }
 
-  /** `orchestrate`'s two home locks, unchanged since bug-21 — extracted only so the remote's pair can sit beside them under one `m.home` branch. */
-  private homeOrchestrateLocks(project: string, key: string): void {
+  /**
+   * Whether an orchestrator run holds this project on this machine: the live run's id, `starting` from the launch's reservation until its run file exists, or
+   * `null`. One question for every launch that must not work beside a run; each says it in its own sentence.
+   */
+  homeRunLock(project: string): { runId: string } | 'starting' | null {
     const { runs, starting } = this.orchestrator.runs();
     const activeRun = runs.find((r) => r.project === project && r.fresh);
-    if (activeRun) {
+    if (activeRun) return { runId: activeRun.runId };
+    // An orchestrate of this project still between these locks and its spawn's answer (#719) is a starting entry not yet written — the same refusal.
+    return starting.some((s) => s.project === project) || this.starting.isReserved(project) ? 'starting' : null;
+  }
+
+  /** `orchestrate`'s two home locks, unchanged since bug-21 — extracted only so the remote's pair can sit beside them under one `m.home` branch. */
+  private homeOrchestrateLocks(project: string): void {
+    const activeRun = this.homeRunLock(project);
+    if (activeRun !== null && activeRun !== 'starting') {
       throw new HttpException(
         {
           error: `a run is already in progress for this project (${activeRun.runId})`,
@@ -1078,8 +1200,7 @@ export class AgentsService {
        requestedAt and nothing else — there is no runId until `init` mints
        one. That is also why the block it produces everywhere else is
        project-wide rather than per-item (see `runClaimBlock`). */
-    // An orchestrate of this project still between these locks and its spawn's answer (#719) is a starting entry not yet written — the same refusal.
-    if (starting.some((s) => s.project === project) || this.orchestrateSpawning.has(key)) {
+    if (activeRun === 'starting') {
       throw new HttpException({ error: 'a run is already starting for this project', code: RUN_IN_PROGRESS_CODE }, 409);
     }
   }
@@ -1094,6 +1215,8 @@ export class AgentsService {
     // Gated: with the machine list unavailable (Mongo down, or its file refused) a launch is a 503 BEFORE any outbound call, home included.
     const m = raw === undefined || typeof raw === 'string' ? await this.dashboards.machine(raw) : null;
     if (m === null) throw new HttpException({ error: `unknown machine "${String(raw)}"` }, 400);
+    // Off in Settings: a sheet drawn before the switch moved can still name it. A 409, the machine being known, and before any outbound call.
+    if (m.off) throw new HttpException({ error: `${m.label} is turned off in Settings › Dashboards` }, 409);
     return m;
   }
 
@@ -1111,20 +1234,17 @@ export class AgentsService {
   }
 
   /**
-   * The project's path on remote `m`, or the uncoded 409 `<label> is not offered for <project>: <reason>` — dispatch's and orchestrate's one copy. Offered
-   * NOW, not when the picker drew: the offers are minutes old by the time Start is clicked, and a remote that has since gone down, lost the repo or had its
-   * sync turned off is refused with the same reason the picker would now show. Then the path ON that machine, asked again rather than lifted from the
-   * offer, so the gate and the spawn after it judge the path that is true at this moment. 409, a state a reader can go and change; the 502 is left to the
-   * caller's gate for the one case with an upstream to blame.
+   * The project's path on remote `m` and the status it was judged by, or the uncoded 409 `<label> is not offered for <project>: <reason>` — dispatch's and
+   * orchestrate's one copy. Offered NOW, not when the picker drew: the offers are minutes old by the time Start is clicked, and a remote that has since gone
+   * down, lost the repo or had its sync turned off is refused with the same reason the picker would now show. 409, a state a reader can go and change.
+   *
+   * `OffersService.judge`, which asks this one machine once (#877). It used to ask for the whole offers answer, the path and the status in three rounds: every
+   * other machine's reads and every usage read were spent on an answer nobody here looks at, and a hung third machine held the launch for its timeout.
    */
-  private async remoteLaunchPath(projectPath: string, m: Machine): Promise<string> {
-    const notOffered = (reason: string): HttpException => new HttpException({ error: `${m.label} is not offered for ${projectPath}: ${reason}` }, 409);
-    const offer = (await this.offers.offers(projectPath)).machines.find((o) => o.machine === m.id);
-    if (offer === undefined) throw notOffered('no longer configured');
-    if (offer.reason !== null) throw notOffered(offer.reason);
-    const there = await this.offers.remotePath(projectPath, m);
-    if ('reason' in there) throw notOffered(there.reason);
-    return there.path;
+  private async remoteLaunchPath(projectPath: string, m: Machine): Promise<{ path: string; status: AgentsStatus }> {
+    const judged = await this.offers.judge(projectPath, m);
+    if ('reason' in judged) throw new HttpException({ error: `${m.label} is not offered for ${projectPath}: ${judged.reason}` }, 409);
+    return judged;
   }
 
   /**
@@ -1140,7 +1260,7 @@ export class AgentsService {
    */
   private remoteOrchestrateLocks(project: string, m: Machine, key: string, intervals: ReadonlyMap<string, SyncInterval>): void {
     // The reservation (#719) is `markProject` not yet written, keyed per machine as it is — so it blocks a second launch to THIS machine and nothing else.
-    if (this.remoteStarting.projectBlock(project, m.id, Date.now()) !== null || this.orchestrateSpawning.has(key)) {
+    if (this.remoteStarting.projectBlock(project, m.id, Date.now()) !== null || this.remoteOrchestrateSpawning.has(key)) {
       throw new HttpException({ error: `${project} is already starting on ${m.label}` }, 409);
     }
     const live = this.remoteRuns.listFrom(intervals).find((r) => r.project === project && r.host === m.host && r.status === 'running');
@@ -1172,8 +1292,10 @@ export class AgentsService {
     // with what the run should contain, not with whether it may start, so
     // the coded RUN_IN_PROGRESS_CODE 409 must still win over it.
     const questionMode = this.orchestrateArgs.resolveQuestionMode(req.questionMode);
-    // Beside the other two resolvers and after the lock, for the identical
-    // reason both comments above give: a base naming no branch is a problem
+    // Same place, same reason: a malformed limit is about what the run should contain, so the coded 409 wins over its 400.
+    const fixLoopLimit = this.orchestrateArgs.resolveFixLoopLimit(req.fixLoopLimit);
+    // Beside the other resolvers and after the lock, for the identical
+    // reason the comments above give: a base naming no branch is a problem
     // with what the run should contain, not with whether it may start, so the
     // coded RUN_IN_PROGRESS_CODE 409 must still win over it.
     const base = await this.orchestrateArgs.resolveBase(req.base, req.project);
@@ -1185,10 +1307,10 @@ export class AgentsService {
       // The composition, and the whole of what a caller can influence: a
       // bare constant for a full-queue, merge-mode, main-based run, that same
       // constant followed by ids that have each been proved to name an open
-      // bug or task in THIS project, and then up to four flag groups (the first of them one of two merge-mode literals, the last the review flags), each
+      // bug or task in THIS project, and then up to five flag groups (the first of them one of two merge-mode literals, the last the review flags), each
       // appended only off its own guard and each default appending nothing.
       // Nothing a caller sends is ever concatenated in unchecked — see
-      // resolveIds, resolveMergeMode, resolveBase, and ORCHESTRATE_PROMPT's
+      // resolveIds, resolveMergeMode, resolveFixLoopLimit, resolveBase, and ORCHESTRATE_PROMPT's
       // own comment for why a `prompt` field remains unreadable rather than
       // merely validated.
       //
@@ -1204,7 +1326,7 @@ export class AgentsService {
         // unreviewed. `merge` appends nothing — the default.
         ...(mergeMode === 'branch' ? ['--merge-mode', 'branch'] : []),
         ...(mergeMode === 'pr' ? ['--merge-mode', 'pr'] : []),
-        // Last of the three, and `park` appends nothing at all — which is
+        // `park` appends nothing at all — which is
         // what keeps every prompt this endpoint composed before task-19 a
         // byte-exact PREFIX of what it composes now. The silent value is
         // inverted from merge mode's (`merge` there, `park` here) because
@@ -1213,7 +1335,10 @@ export class AgentsService {
         // compile-time literals selected by a guard, so no caller-supplied
         // character reaches the prompt through this channel either.
         ...(questionMode === 'decide' ? ['--question-mode', 'decide'] : []),
-        // The third, and the ONE place caller-supplied text reaches
+        // The default appends nothing, and that is load-bearing beyond byte-identity: a skill installed before this flag existed reads a bare number as an
+        // issue number, so only a launch that raised or lowered the limit may carry one. The number is the server's own print of a value it checked.
+        ...(fixLoopLimit === FIX_LOOP_LIMIT_DEFAULT ? [] : ['--fix-loops', String(fixLoopLimit)]),
+        // After the modes, and the ONE place caller-supplied text reaches
         // this prompt. `resolveBase` has already proved it is a legal ref
         // name AND an existing local branch in this project, which is why it
         // can be appended at all; `'main'` appends nothing, so a request
@@ -1375,14 +1500,7 @@ export class AgentsService {
     // — a stopped run is over, and its work is a new run's — so it must not
     // be swallowed.
     if (run.stopRequested) {
-      throw new HttpException(
-        {
-          error:
-            `run ${run.runId} has a stop request on file — nothing resumes a stopped run. ` +
-            'Let it end, and start a new run for the work that is left.'
-        },
-        409
-      );
+      throw stoppedRun(run.runId);
     }
     if (run.fresh) {
       // `run.fresh` is the one and only freshness number this app computes
@@ -1489,15 +1607,15 @@ export class AgentsService {
     try {
       return await this.spawnResume(readAgentsConfig(), project, run, origin, status, driver);
     } catch (e) {
-      // Cleared, not kept: a spawn that threw started no session, and holding
-      // the lock through a dashboard that was briefly down would silence the
-      // board's only resume control for a full RUN_STALE_MS. Only OUR stamp is
-      // cleared — a later caller that took the lock in the meantime (possible
-      // once this method has awaited) owns a live session this one knows
-      // nothing about. This is the same success-versus-attempt split the
-      // watchdog's own cap already makes; grace covers the failure case and is
-      // untouched.
-      if (entry.resumeSpawnAt === stamp) entry.resumeSpawnAt = null;
+      // Cleared, not kept, when the spawn started no session: holding the lock
+      // through a dashboard that was briefly down would silence the board's
+      // only resume control for a full RUN_STALE_MS. Kept when nobody can say
+      // (#877): a call that timed out may well have started the driver, and a
+      // second one beside it is the double merge this lock exists for. Only OUR
+      // stamp is cleared — a later caller that took the lock in the meantime
+      // (possible once this method has awaited) owns a live session this one
+      // knows nothing about.
+      if (entry.resumeSpawnAt === stamp && !spawnOutcomeUnknown(e)) entry.resumeSpawnAt = null;
       throw e;
     }
   }
@@ -1512,7 +1630,7 @@ export class AgentsService {
   private async spawnResume(
     cfg: AgentsConfig,
     project: string,
-    run: Pick<OrchestratorRun, 'runId' | 'status' | 'driver'>,
+    run: Pick<OrchestratorRun, 'runId' | 'status' | 'driver' | 'startedAt' | 'unpausedAt'>,
     origin: 'watchdog' | 'board',
     status: AgentsStatus,
     driver?: DriverAccount
@@ -1527,6 +1645,12 @@ export class AgentsService {
       throw new HttpException({ error: 'the dashboard cannot see this project' }, 409);
     }
     const account = await this.resumeAccount(cfg, run, driver);
+
+    // The control file as it stands right before the spawn goes out (#877), for two reasons. The stop check at the top of `resume()` ran several dashboard
+    // calls ago, and a Stop written since is somebody asking for this run to END: refused here in the same words. And the request read here is the only one
+    // the clean-up below may remove. No `await` sits between this read and the request leaving.
+    const request = readPauseRequest(project);
+    if (stopRequestEffective(request, run)) throw stoppedRun(run.runId);
 
     const result = await this.spawn(cfg, {
       project: dirName,
@@ -1585,9 +1709,14 @@ export class AgentsService {
     // before that session gets there. Swallowed, therefore: a failure to
     // delete a file must not turn a successful resume into an error the
     // caller sees, when the thing that matters has already happened.
-    if (run.status === 'paused') {
+    //
+    // **Only the request read before the spawn** (#877). One file holds both
+    // kinds, and the spawn takes up to ten seconds: a Stop written meanwhile
+    // overwrote the pause, and an unconditional delete threw that Stop away,
+    // so the run somebody had just ended went on draining.
+    if (run.status === 'paused' && request !== null) {
       try {
-        clearPauseRequest(project);
+        clearPauseRequest(project, undefined, request);
       } catch {
         /* see above — the unpause is the real retirement */
       }
@@ -1732,12 +1861,16 @@ export class AgentsService {
    *
    * **Never-claimed is `claim === undefined`.** An item with a claim has had
    * its label swapped for `in-progress` by the claim itself (§3.3), and one
-   * that is being worked right now is not this sweep's to write to.
+   * that is being worked right now is not this sweep's to write to. The swap
+   * does not check its own removal (`GithubSource.claim`), so a claimed item
+   * can still carry the label, and this sweep neither clears nor lists it.
    *
    * **Through the item writer, never `GithubClient`.** The per-item lock and
    * the refusal mapping live in the source, and a second route to GitHub from
    * this module would be a second copy of both. A `files` project has no writer
-   * and no label, so it returns before anything is asked.
+   * and no label, so it returns before anything is asked. A tracker project that
+   * is no longer registered, or whose marker cannot be used, has no writer
+   * either, and its labels stay where they are without being listed (#883).
    *
    * Sequential, not parallel: every removal lands on its own item's chain
    * anyway, and one request at a time is the kinder shape against a rate limit
@@ -1867,7 +2000,11 @@ export class AgentsService {
   /**
    * `spawn` with the dashboard's whole answer: a headless launch's id, or `{ surface: 'desktop' }` for a body that asked for the desktop app and was
    * answered that way. Only `launchInProject` calls it directly; every other launch goes through `spawn`, whose `headless` turns a desktop answer it never
-   * asked for into the 502 a missing id always was.
+   * asked for into the unknown outcome a missing id is.
+   *
+   * It is also the one place that says whether a FAILED spawn may have started a session (#877), because every caller holds a reservation it must either drop
+   * or keep on that answer. A non-2xx and a connection never made started nothing and throw a plain `HttpException`; everything else — a timeout, a connection
+   * that dropped, a 2xx with no id — throws `SpawnOutcomeUnknown`. Both are the 502 they always were (a 4xx keeps its status).
    */
   private async launch(cfg: AgentsConfig, spawnBody: Record<string, unknown>): Promise<ItemDispatchResult> {
     const desktop = spawnBody.surface === 'desktop';
@@ -1895,7 +2032,8 @@ export class AgentsService {
     } catch (e) {
       // 502 for the reason the `!res.ok` branch below already gives: nothing
       // came back, so this is an upstream fault this app cannot vouch for.
-      throw new HttpException({ error: dashboardError(e, 'the dashboard spawn call', SPAWN_TIMEOUT_MS) }, 502);
+      const reason = dashboardError(e, 'the dashboard spawn call', SPAWN_TIMEOUT_MS);
+      throw neverConnected(e) ? new HttpException({ error: reason }, 502) : new SpawnOutcomeUnknown(reason);
     }
 
     const body = (await res.json().catch(() => null)) as { sessionId?: unknown; surface?: unknown; error?: unknown } | null;
@@ -1924,7 +2062,7 @@ export class AgentsService {
     // bare `{ sessionId }` — a headless session really did start, so it is reported as one (and recorded by dispatch), not dressed up as a desktop launch.
     if (desktop && body?.surface === 'desktop' && typeof body.sessionId !== 'string') return { surface: 'desktop' };
     if (typeof body?.sessionId !== 'string') {
-      throw new HttpException({ error: 'spawn returned no session id' }, 502);
+      throw new SpawnOutcomeUnknown('spawn returned no session id');
     }
     return { sessionId: body.sessionId };
   }

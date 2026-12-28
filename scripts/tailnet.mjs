@@ -130,8 +130,9 @@ export const shownCli = (cli = 'tailscale') => (cli.includes(' ') ? `"${cli}"` :
 // Is anything actually behind the port? serve registers happily against a dead
 // target and the failure surfaces on the phone as a bare 502, so it is worth
 // one connect attempt and a warning here. A refused connection is the answer,
-// not an error — hence the promise resolving either way.
-function listening(port, timeout = 400) {
+// not an error — hence the promise resolving either way. Exported for the suite,
+// which probes a port of its own.
+export function listening(port, timeout = 400) {
   return new Promise((resolvePromise) => {
     const socket = connect({ host: '127.0.0.1', port });
     const done = (result) => {
@@ -149,8 +150,8 @@ function listening(port, timeout = 400) {
 // the phone rather than leaving you to reconstruct it. Best-effort: MagicDNS
 // can be off, in which case the tailnet IP is the honest answer, and if even
 // that is unavailable the caller falls back to a placeholder.
-function tailnetHost(cli) {
-  const { status, stdout } = spawnSync(cli, ['status', '--json'], { encoding: 'utf8' });
+function tailnetHost(cli, run) {
+  const { status, stdout } = run(cli, ['status', '--json'], { encoding: 'utf8' });
   if (status !== 0) return undefined;
   try {
     const self = JSON.parse(stdout).Self ?? {};
@@ -173,9 +174,11 @@ function tailnetHost(cli) {
 // operator advice below is then the wrong fix — there is no tailnet identity
 // for a serve to hang off yet, so no amount of permission helps. `up` needs
 // root as well, so the two remedies are ordered: claim the operator flag once,
-// then log in without sudo forever after.
-function reportServeFailure(port) {
-  process.stderr.write(
+// then log in without sudo forever after. The remedies are the whole value of
+// this path, and the wrong one costs a real debugging detour, so the suite pins
+// them in the text printed here.
+function reportServeFailure(port, stderr) {
+  stderr.write(
     [
       '',
       `tailscale refused to serve port ${port}.`,
@@ -195,62 +198,64 @@ function reportServeFailure(port) {
   );
 }
 
-// Exported for the suite alone: the remedies are the whole value of the
-// failure path, and the wrong one costs a real debugging detour — this node
-// answered `Logged out.` and the operator flag was not the fix.
-export const serveFailureRemedies = () => ['tailscale status', 'sudo tailscale set --operator=$USER', 'tailscale up'];
-
-async function up(port, cli, dryRun) {
+async function up(port, cli, dryRun, { run, isListening, stdout, stderr }) {
   if (dryRun) {
-    process.stdout.write(`${shownCli(cli)} ${serveArgs(port).join(' ')}\n`);
+    stdout.write(`${shownCli(cli)} ${serveArgs(port).join(' ')}\n`);
     return 0;
   }
 
-  if (!(await listening(port))) {
+  if (!(await isListening(port))) {
     // Not fatal: registering before the stack is up is a reasonable order to
     // work in, and the registration persists. Worth saying out loud, though,
     // because the symptom on the phone gives no hint of the cause.
-    process.stdout.write(`warning: nothing is listening on 127.0.0.1:${port} — start the stack with \`pnpm run docker:up\`\n`);
+    stdout.write(`warning: nothing is listening on 127.0.0.1:${port} — start the stack with \`pnpm run docker:up\`\n`);
   }
 
-  const { status } = spawnSync(cli, serveArgs(port), { stdio: 'inherit' });
+  const { status } = run(cli, serveArgs(port), { stdio: 'inherit' });
   if (status !== 0) {
-    reportServeFailure(port);
+    reportServeFailure(port, stderr);
     return status ?? 1;
   }
 
-  const host = tailnetHost(cli) ?? '<this-machine>.<your-tailnet>.ts.net';
-  process.stdout.write(`\nserving http://${host}:${port} to your tailnet\n`);
+  const host = tailnetHost(cli, run) ?? '<this-machine>.<your-tailnet>.ts.net';
+  stdout.write(`\nserving http://${host}:${port} to your tailnet\n`);
   // This machine being awake is the actual day-to-day failure mode, and no
   // amount of correct configuration survives it.
-  process.stdout.write('reachable from anywhere you are logged into the tailnet, while this machine is awake\n');
+  stdout.write('reachable from anywhere you are logged into the tailnet, while this machine is awake\n');
   return 0;
 }
 
-function down(port, cli, dryRun) {
+function down(port, cli, dryRun, { run, stdout, stderr }) {
   if (dryRun) {
-    process.stdout.write(`${shownCli(cli)} ${offArgs(port).join(' ')}\n`);
+    stdout.write(`${shownCli(cli)} ${offArgs(port).join(' ')}\n`);
     return 0;
   }
-  const { status } = spawnSync(cli, offArgs(port), { stdio: 'inherit' });
-  if (status !== 0) reportServeFailure(port);
+  const { status } = run(cli, offArgs(port), { stdio: 'inherit' });
+  if (status !== 0) reportServeFailure(port, stderr);
   return status ?? 1;
 }
 
-async function status(port, cli, dryRun) {
+async function status(port, cli, dryRun, { run, isListening, stdout }) {
   if (dryRun) {
-    process.stdout.write(`${shownCli(cli)} serve status\n`);
+    stdout.write(`${shownCli(cli)} serve status\n`);
     return 0;
   }
-  spawnSync(cli, ['serve', 'status'], { stdio: 'inherit' });
-  const alive = await listening(port);
-  process.stdout.write(`\n127.0.0.1:${port}: ${alive ? 'listening' : 'nothing there'}\n`);
+  run(cli, ['serve', 'status'], { stdio: 'inherit' });
+  const alive = await isListening(port);
+  stdout.write(`\n127.0.0.1:${port}: ${alive ? 'listening' : 'nothing there'}\n`);
   return 0;
 }
 
 const COMMANDS = { up, down, status };
 
-export async function main(argv) {
+// Every outside effect main() has — finding the CLI, spawning it, probing the port, the two streams and the environment — is a parameter with the real one as
+// its default, as in sync-plugin.mjs: the real `up`, `down` and `status` paths reconfigure this machine's tailnet, so without it no test could run them at all.
+// The CLI comes in as a finder and not as a path, because `undefined` has to stay sayable: it is the answer on a machine without Tailscale, and a defaulted
+// `cli` parameter would replace it with whatever this machine has installed.
+export async function main(
+  argv,
+  { find = findCli, run = spawnSync, isListening = listening, stdout = process.stdout, stderr = process.stderr, env = process.env } = {}
+) {
   // A bare `--` is dropped, not treated as the command: `pnpm run tailnet --
   // --dry-run` is how pnpm forwards flags, and the separator arrives here as
   // its own argv entry.
@@ -259,28 +264,28 @@ export async function main(argv) {
   const command = args[0] ?? 'up';
 
   if (!Object.hasOwn(COMMANDS, command)) {
-    process.stderr.write(`unknown command: ${command}\nusage: tailnet [up|down|status] [--dry-run]\n`);
+    stderr.write(`unknown command: ${command}\nusage: tailnet [up|down|status] [--dry-run]\n`);
     return 2;
   }
 
   let port;
   try {
-    port = resolveWebPort();
+    port = resolveWebPort(env);
   } catch (error) {
-    process.stderr.write(`${error.message}\n`);
+    stderr.write(`${error.message}\n`);
     return 2;
   }
 
   // Resolved after the port so that --dry-run works on a machine without
   // Tailscale at all: the command it would run is a fact about this repo's
   // configuration, not about what happens to be installed.
-  const cli = findCli();
+  const cli = find();
   if (!cli && !dryRun) {
-    process.stderr.write(`tailscale CLI not found. Looked in:\n${CLI_CANDIDATES.map((p) => `  ${p}`).join('\n')}\n`);
+    stderr.write(`tailscale CLI not found. Looked in:\n${CLI_CANDIDATES.map((p) => `  ${p}`).join('\n')}\n`);
     return 2;
   }
 
-  return COMMANDS[command](port, cli, dryRun);
+  return COMMANDS[command](port, cli, dryRun, { run, isListening, stdout, stderr });
 }
 
 // Twin of `isMain` in `skills/backlog/tools/backlog.mjs`, which carries the reasoning; `scripts/run-as-main.test.mjs` pins every copy.

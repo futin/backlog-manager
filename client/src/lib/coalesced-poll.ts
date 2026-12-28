@@ -29,7 +29,7 @@
  * Why every flight has a deadline (#758). Because the chain re-arms only when a request settles, a request that NEVER settles — a dropped Tailnet link, a
  * half-open socket, a proxy holding the response — would stop the poll for good, and every trigger after it would queue behind the hung flight forever. So
  * each flight gets `deadline(timeoutMs)` from `lib/http.ts` (default `POLL_FETCH_TIMEOUT_MS`): the task is handed its `signal`, and the flight is a race
- * between the task's promise and the deadline. The abort is what releases the connection for a task that passes the signal to `fetch` (its own failure
+ * between the task's promise and the deadline. The abort is what releases the connection for a task that hands the signal to its fetcher (its own failure
  * branch then runs, as for any failed read); the race is what guarantees the flight ends even for a task that ignores it. Either way the existing settle
  * path runs, so the timer re-arms and a queued follow-up runs — no new scheduling rule. The race gates the SCHEDULING only: a trigger's caller still gets the
  * task's own promise, so no hook's contract about what its trigger resolves to changes. `stop()` does not abort: a flight in the air still finishes into
@@ -129,7 +129,7 @@ export function createCoalescedPoll<T>(task: (signal: AbortSignal) => Promise<T>
     // What the scheduling waits on: the task, or its deadline when that fires first — so a task that ignores `signal` still ends the flight (see the
     // header). Only the scheduling: the caller is handed the task's OWN promise, so the settle a caller sees is always the task's — a hook whose task
     // swallows its own failures (`useGitlab`'s never-rejecting `refresh`, `useAgents`' resolving `reload`) keeps that contract, and a mount or focus
-    // trigger that discards its promise never meets an unhandled timeout rejection. A task that passes `signal` to `fetch` settles itself on the abort.
+    // trigger that discards its promise never meets an unhandled timeout rejection. A task that hands `signal` to its fetcher settles itself on the abort.
     let gate: Promise<T> = p;
     if (limit !== null) {
       const expired = new Promise<never>((_, reject) => {

@@ -6,13 +6,14 @@ import { useAgents } from '../../hooks/useAgents';
 import { useDashboards } from '../../hooks/useDashboards';
 import { useMachines } from '../../hooks/useMachines';
 import { useMountedRef } from '../../hooks/useMountedRef';
-import { deleteEntry, HOME_MACHINE, machineIds, pickSelected, saveEntry, saveHome, saveSuggestion, statusFor } from '../../lib/dashboards';
+import { deleteEntry, HOME_MACHINE, machineIds, pickSelected, saveEntry, saveHome, saveSuggestion, setEntryEnabled, statusFor } from '../../lib/dashboards';
 import { dispatchDotTone } from '../../../../shared/agent';
 import { DASHBOARD_MAX_REMOTES, type DashboardsView } from '../../../../shared/types';
 import { Chip } from '../ui/Chip';
 import { Confirm } from '../ui/Confirm';
 import { Sheet } from '../ui/Sheet';
 import { SettingsErrorRow, SettingsGroup, SettingsRow } from '../ui/SettingsRow';
+import { Switch } from '../ui/Switch';
 import { DashboardDetail } from './DashboardDetail';
 import { DashboardSheet } from './DashboardSheet';
 import { DashboardsList, type ListMachine } from './DashboardsList';
@@ -43,6 +44,11 @@ import { SuggestCard } from './SuggestCard';
  * (`statusFor`) and its own order is ignored — the list is `machineIds(view)`, always — so a machine the view lacks is never drawn and one the answer lacks
  * reads as not answered yet. The browser still never talks to a dashboard: the server makes every one of those calls.
  *
+ * **Each remote has a switch, and "off" is read from the view, never from the machines read.** Off, the server neither asks the machine anything nor offers
+ * it, so one that is down stops costing every launch sheet a timeout; what is stored on it, its place in the order included, stays. `answerFor` is the one
+ * place the two reads meet: it hands out no answer for a machine that is off, so an answer taken just before the switch cannot draw a health or a usage the
+ * page no longer asks for. Home has no switch — `BM_AGENTS` is Home's, and it turns the whole feature off.
+ *
  * **Selection is page state, never stored.** `wanted` is the id the person last picked (or moved, or saved through the sheet); `pickSelected` draws it while
  * it is listed and the first machine otherwise, so a reorder keeps the selection on the machine rather than on the position, a rename through Edit follows
  * the new name, an Add selects the new machine once the server's answer contains it, and a Remove falls back with nothing to do.
@@ -66,7 +72,7 @@ import { SuggestCard } from './SuggestCard';
  * sheet, `list` under the detail head, `suggest` in the Suggest card — and changes nothing locally. One write is in flight at a time — the guard is a ref
  * and `busy` is the rendering, both `useAction`'s (bug-19, #822), so a double click cannot send an add twice.
  *
- * **The threshold's commit-on-blur and its re-seed after a refusal** are the Suggest card's paragraph now — `SuggestCard.tsx`'s header, beside the field.
+ * **The threshold's commit-on-blur and its re-seed after a refusal** are the field's own (`ui/NumberField.tsx`); `SuggestCard.tsx`'s header says so.
  *
  * The view is read as the card read it — `useDashboards` once on mount, deliberately no focus trigger, plus each write's answer — so another tab's edit
  * shows on the next reload.
@@ -89,8 +95,6 @@ export function DashboardsPage() {
   const [editing, setEditing] = useState<Editing>(null);
   const [asking, setAsking] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ scope: Scope; message: string } | null>(null);
-  // Bumped when a threshold is refused, to re-mount the field so it shows the stored value rather than the refused one.
-  const [thresholdNonce, setThresholdNonce] = useState(0);
   // The machine the person last picked; `null` until they pick one, and `pickSelected` falls back to the first while it is not listed.
   const [wanted, setWanted] = useState<string | null>(null);
 
@@ -121,10 +125,10 @@ export function DashboardsPage() {
   const locked = busy;
 
   /**
-   * One write at a time. `landed` runs when the server stored it and the page is still mounted; the sentence for a refusal goes where `scope` says, and
-   * `refused` runs after it. A write while one is out sends nothing and leaves the notice on screen as it is.
+   * One write at a time. `landed` runs when the server stored it and the page is still mounted; the sentence for a refusal goes where `scope` says.
+   * A write while one is out sends nothing and leaves the notice on screen as it is.
    */
-  function write(scope: Scope, send: () => Promise<DashboardsView>, on: { landed?: () => void; refused?: () => void } = {}): void {
+  function write(scope: Scope, send: () => Promise<DashboardsView>, on: { landed?: () => void } = {}): void {
     run(
       () => {
         setNotice(null);
@@ -140,10 +144,7 @@ export function DashboardsPage() {
           void reloadMachines();
         },
         onError: (e) => {
-          if (mounted.current) {
-            setNotice({ scope, message: e instanceof Error ? e.message : 'the dashboards were not saved' });
-            on.refused?.();
-          }
+          if (mounted.current) setNotice({ scope, message: e instanceof Error ? e.message : 'the dashboards were not saved' });
           return true;
         }
       }
@@ -153,11 +154,13 @@ export function DashboardsPage() {
   const remotes = new Map(view.dashboards.map((d) => [d.name, d]));
   const ids = machineIds(view);
   const selected = pickSelected(ids, wanted);
+  const isOff = (id: string): boolean => remotes.get(id)?.enabled === false;
+  const answerFor = (id: string) => (isOff(id) ? null : statusFor(machines, id));
 
   // One row per id, every value picked by name. Home's health is `useAgents`' status — the one its status line reads; a remote's is the machines read's.
   const rows: ListMachine[] = ids.map((id, at) => {
     const remote = id === HOME_MACHINE ? null : (remotes.get(id) as Remote);
-    const health = remote === null ? status : statusFor(machines, id);
+    const health = remote === null ? status : answerFor(id);
     return {
       id,
       label: remote === null ? view.home.label : remote.name,
@@ -165,8 +168,9 @@ export function DashboardsPage() {
       // A second entry of this machine wears Home's `this machine` pill: the list says where a machine is, and it is here.
       home: remote === null || remote.local,
       account: remote === null ? view.home.account : (remote.account ?? null),
+      off: isOff(id),
       tone: dispatchDotTone(health) ?? undefined,
-      usage: statusFor(machines, id)?.usage ?? null
+      usage: answerFor(id)?.usage ?? null
     };
   });
 
@@ -220,6 +224,16 @@ export function DashboardsPage() {
     }
     return (
       <>
+        {id !== HOME_MACHINE && (
+          // Keyed by machine: one element reused across them would slide its thumb on a mere selection, as if it had been pressed.
+          <Switch
+            key={id}
+            label={`Use ${label}`}
+            checked={!isOff(id)}
+            disabled={locked}
+            onChange={(on) => write('list', () => setEntryEnabled(id, on))}
+          />
+        )}
         <Chip size={28} variant="flat" aria-label={`Move ${label} up`} disabled={locked || at === 0} onClick={() => move(id, -1)}>
           ↑
         </Chip>
@@ -261,9 +275,8 @@ export function DashboardsPage() {
         strategy={view.strategy}
         threshold={view.threshold}
         locked={locked}
-        thresholdKey={thresholdNonce}
         onStrategy={(s) => write('suggest', () => saveSuggestion({ strategy: s }))}
-        onThreshold={(v) => write('suggest', () => saveSuggestion({ threshold: v }), { refused: () => setThresholdNonce((n) => n + 1) })}
+        onThreshold={(v) => write('suggest', () => saveSuggestion({ threshold: v }))}
         notice={noticeFor('suggest')}
       />
 
@@ -292,7 +305,7 @@ export function DashboardsPage() {
           home={view.home}
           remote={currentRemote}
           agents={status}
-          status={statusFor(machines, selected)}
+          status={answerFor(selected)}
           controls={controlsFor(selected, current.label)}
           notice={noticeFor('list')}
         />

@@ -17,7 +17,7 @@ import { Pill } from '../ui/Pill';
  *
  * **`MachineIdentity` is shared with the detail's head** so the two cannot come to draw one machine two ways: the order box, the health `Dot`, the name, the
  * `this machine` pill on Home, and the account `Pill` or a muted `no account set` — muted text rather than an empty or `—` pill, because a pill states a fact
- * and "none" is not one.
+ * and "none" is not one. A machine that is switched off wears an `off` pill beside the account's, on its row only: in the detail the switch itself says it.
  *
  * Every value arrives as a named prop the page picked from the view; nothing here spreads an entry, so a field a future payload grows cannot reach the DOM.
  */
@@ -29,6 +29,8 @@ export type ListMachine = {
   order: number;
   home: boolean;
   account: string | null;
+  /** Switched off on this page — read from the view, so it holds before the machines read lands. The page then passes no `tone` and no `usage`. */
+  off: boolean;
   /** `dispatchDotTone`'s answer, already decided by the page; `undefined` draws the quiet dot. */
   tone: 'live' | 'paused' | 'crashed' | undefined;
   /** This machine's figure from the machines read, or `null` (none yet, none fresh, or unreachable) — then the row draws no meters at all. */
@@ -39,8 +41,8 @@ export function MachineIdentity({
   machine,
   account = true
 }: {
-  machine: Pick<ListMachine, 'label' | 'order' | 'home' | 'account' | 'tone'>;
-  /** The detail passes `false`: there the account is one of its facts (Task 10), so the head does not say it twice. */
+  machine: Pick<ListMachine, 'label' | 'order' | 'home' | 'account' | 'off' | 'tone'>;
+  /** The detail passes `false`: there the account is one of its facts (Task 10) and off is what its switch shows, so the head does not say either twice. */
   account?: boolean;
 }) {
   return (
@@ -52,6 +54,7 @@ export function MachineIdentity({
       {account && (
         <span className="dash-page-account">
           {machine.account ? <Pill>{machine.account}</Pill> : <span className="dash-page-muted">no account set</span>}
+          {machine.off && <Pill>off</Pill>}
         </span>
       )}
     </span>

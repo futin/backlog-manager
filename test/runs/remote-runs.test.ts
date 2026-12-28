@@ -2,8 +2,11 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 
 import { runUsageTotals } from '../../client/src/lib/run-stats';
-import { ATTENTION_LINE, deriveRemoteRuns, parseAttention, readClaimState } from '../../server/src/orchestrator/remote-runs.util';
-import { renderClaim, type WriterLookup } from '../../server/src/tracker/claim';
+import { deriveRemoteRuns } from '../../server/src/orchestrator/remote-runs.util';
+import { ATTENTION_LINE, parseAttention } from '../../server/src/tracker/attention';
+import { renderClaim } from '../../server/src/tracker/claim';
+import { readClaimState } from '../../server/src/tracker/claim-state';
+import type { WriterLookup } from '../../server/src/tracker/trust.util';
 import type { GithubComment } from '../../server/src/tracker/github.client';
 import { CLAIM_MARKER } from '../../shared/types';
 import type { ClaimRecord, ClaimRun } from '../../shared/types';
@@ -121,6 +124,15 @@ describe('deriveRemoteRuns', () => {
     const T = ago(2);
     const runs = derive([claimComment(3, { heartbeat: ago(1.99), state: { stage: 'needs-answers' }, finished: { at: T, status: 'paused' } })]);
     expect(runs[0].status).toBe('paused');
+  });
+
+  it('R-3: a stop published on another claim just before the stamp leaves the run finished', () => {
+    // What `finish` does to a run with an open question: beat the `needs-answers` claim, release it, then stamp the claim touched last.
+    const stopped = { released: { at: ago(2.05), reason: 'finished', by: 'd' }, state: { stage: 'needs-answers' } };
+    const last = { heartbeat: ago(9), released: { at: ago(9), reason: 'merged', by: 'd' }, finished: { at: ago(2), status: 'done' } } as const;
+    expect(derive([claimComment(3, { heartbeat: ago(2.1), ...stopped }), claimComment(5, last)])[0].status).toBe('done');
+    // The reading that makes the order matter: the same stop a moment after the stamp is a run somebody resumed.
+    expect(derive([claimComment(3, { heartbeat: ago(1.9), ...stopped }), claimComment(5, last)])[0].status).toBe('running');
   });
 
   it('R-4: a paused stamp followed by a later heartbeat reads as running again', () => {
@@ -252,6 +264,36 @@ describe('deriveRemoteRuns and the pr merge mode', () => {
     const [pr] = derive([claimComment(3, { run: { ...RUN, mergeMode: 'pr' } })]);
     expect(pr.mergeMode).toBe('pr');
     expect(pr.mergeModeEffective).toBe('pr');
+  });
+});
+
+/** The run's whole queue length, which its claims publish because the items it has not reached have no comment to be counted by. */
+describe('deriveRemoteRuns and the queue total', () => {
+  const withTotal = (queueTotal: unknown): ClaimRun => ({ ...RUN, queueTotal }) as ClaimRun;
+
+  it('R-18: a run of ten with two claims says ten', () => {
+    const [run] = derive([claimComment(3, { run: withTotal(10) }), claimComment(5, { run: withTotal(10) })]);
+    expect(run.queue).toHaveLength(2);
+    expect(run.queueTotal).toBe(10);
+  });
+
+  it('R-18: no claim carries a total — null, never the claimed count', () => {
+    const [run] = derive([claimComment(3), claimComment(5)]);
+    expect(run.queueTotal).toBeNull();
+  });
+
+  it('R-18: a driver upgraded or downgraded mid-run — the claim that names a total is read, whichever is newest', () => {
+    expect(derive([claimComment(3, {}, 3001), claimComment(5, { run: withTotal(4) }, 3002)])[0].queueTotal).toBe(4);
+    expect(derive([claimComment(3, { run: withTotal(4) }, 3003), claimComment(5, {}, 3004)])[0].queueTotal).toBe(4);
+  });
+
+  it('R-18: a total smaller than the claims seen is raised to them, so no row reads 2 of 1', () => {
+    const [run] = derive([claimComment(3, { run: withTotal(1) }), claimComment(5, { run: withTotal(1) })]);
+    expect(run.queueTotal).toBe(2);
+  });
+
+  it.each(['ten', 0, -3, 2.5, null])('R-18: a hand-edited total of %p reads as none', (bad) => {
+    expect(derive([claimComment(3, { run: withTotal(bad) })])[0].queueTotal).toBeNull();
   });
 });
 

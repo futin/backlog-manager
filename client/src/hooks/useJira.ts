@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+import { sendGet } from '../lib/http';
 import { isJiraStatusPayload } from '../lib/jira-api';
 import { soonestBoard } from '../lib/jira-boards';
 import { SYNC_INTERVALS, JIRA_MENTIONS_POLL_MS, JIRA_POLL_MS, type JiraStatusPayload } from '../../../shared/types';
@@ -76,11 +77,14 @@ export function useJira(): JiraState {
   // is the read, its guard, the state it writes and where the next timer is aimed.
   const { reload } = useNewestReadPoll(
     (signal) =>
-      fetch('/api/jira', { signal })
-        .then((res) => {
+      sendGet<unknown>(
+        '/api/jira',
+        (res) => {
           if (!res.ok) throw new Error(String(res.status));
-          return res.json() as Promise<unknown>;
-        })
+          return res.json();
+        },
+        signal
+      )
         .then((data) => {
           // Checked here rather than trusted in the readers: they map over the collections, so a wrong-shaped 200 would throw inside a render and take
           // the page down with it. A malformed body lands on the same `error` path an unreachable API does.

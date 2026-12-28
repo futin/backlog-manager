@@ -1,18 +1,11 @@
 import { RUN_STALE_MS } from '../../../shared/types';
-import type {
-  ClaimFinished,
-  ClaimRecord,
-  ClaimState,
-  RemoteRun,
-  RunAttention,
-  RunQueueItem,
-  RunSessionUsage,
-  RunStage,
-  RunVerification
-} from '../../../shared/types';
-import { claimsByIssue, trustedAssociation, type WriterLookup } from '../tracker/claim';
+import type { ClaimFinished, RemoteRun, RunAttention, RunQueueItem, RunVerification } from '../../../shared/types';
+import { parseAttention } from '../tracker/attention';
+import { claimsByIssue, isQueueTotal } from '../tracker/claim';
 import type { ParsedClaim } from '../tracker/claim';
+import { isString, ms, readClaimState, stageAtOf, stageOf } from '../tracker/claim-state';
 import type { GithubComment } from '../tracker/github.client';
+import type { WriterLookup } from '../tracker/trust.util';
 
 /**
  * remote-runs.util.ts — a run another machine drove, assembled from the claim
@@ -24,178 +17,18 @@ import type { GithubComment } from '../tracker/github.client';
  *
  * ## Why a run can be rebuilt from its claims at all
  *
- * Every claim a run takes carries the same `run` object (`ClaimRun`, the six
- * run facts, redundantly on purpose) and — through every `heartbeat` — the
+ * Every claim a run takes carries the same `run` object (`ClaimRun`, the run
+ * facts, redundantly on purpose) and — through every `heartbeat` — the
  * item's `state`. Group the repo's claims by `run.runId` and the group IS the
  * run, as far as another machine can know it: one queue item per issue, the
  * run's modes off any member, and `finished` on whichever claim `finish`
  * stamped. Nothing here asks a file, because the file is on the other machine.
  *
  * What it cannot rebuild is the part of the queue the run has not claimed yet:
- * no claim, no comment, nothing to read. The Runs page says so rather than
- * pretending the queue is complete.
+ * no claim, no comment, nothing to read. It can say how MANY there are — every
+ * claim publishes the queue's length (`ClaimRun.queueTotal`) — but not which.
+ * The Runs page says so rather than pretending the queue is complete.
  */
-
-/* =========================================================================
- * The tolerant read of `ClaimRecord.state`
- * ========================================================================= */
-
-/**
- * Every `RunStage`, as a `Record` so adding a member to the union is a compile
- * error here until it is classified — the same forcing `agents-shared.test.ts`
- * uses. Kept local because nothing else needs to ask "is this string a stage".
- */
-const RUN_STAGE_SET: Record<RunStage, true> = {
-  pending: true,
-  preflight: true,
-  dispatched: true,
-  inspecting: true,
-  reviewing: true,
-  fixing: true,
-  verifying: true,
-  merging: true,
-  merged: true,
-  branched: true,
-  failed: true,
-  skipped: true,
-  'needs-answers': true,
-  ungroomed: true,
-  parked: true
-};
-
-function isRunStage(value: unknown): value is RunStage {
-  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(RUN_STAGE_SET, value);
-}
-
-const isString = (v: unknown): v is string => typeof v === 'string';
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-/** `Number.isFinite`, not `typeof`, so a hand-edited `NaN` or `Infinity` cannot reach `foldUsage`'s sums either. */
-const isFiniteOrNull = (v: unknown): boolean => v === null || (typeof v === 'number' && Number.isFinite(v));
-
-/**
- * The shape `orchestrate.mjs verify` writes. `cmd` is rendered as text by the run detail sheet, so an object there is a React crash, not a blank cell.
- * Exported for `orchestrator.service.ts`'s `sanitizeQueue`, which holds a local run file's rows to the same rule (#349) — one predicate, not two copies.
- */
-export function isRunVerification(v: unknown): v is RunVerification {
-  return isObject(v) && isString(v.cmd) && typeof v.ok === 'boolean' && isString(v.tail);
-}
-
-// A runtime copy of `RunSessionUsage['kind']`, which the type annotation checks member by member but not for completeness — a kind missing here
-// drops every entry of that kind from a remote run, and the compiler stays green (#628 added `limit`).
-const USAGE_KINDS: ReadonlySet<unknown> = new Set<RunSessionUsage['kind']>(['execute', 'retry', 'fix', 'limit']);
-const USAGE_NUMBERS = ['costUsd', 'turns', 'inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheCreationTokens', 'durationMs'] as const;
-
-/**
- * The shape `orchestrate.mjs usage` writes. Every number field must be PRESENT — a finite number or `null` — because `foldUsage` tells "not measured" from
- * "measured" by `!== null`, so an absent `costUsd` (`undefined`) slipped past that test and turned the whole run's cost into `NaN` (#342).
- */
-function isRunSessionUsage(v: unknown): v is RunSessionUsage {
-  if (!isObject(v)) return false;
-  if (!USAGE_KINDS.has(v.kind)) return false;
-  if (v.sessionId !== null && !isString(v.sessionId)) return false;
-  if (v.model !== null && !isString(v.model)) return false;
-  if (!isString(v.endedAt)) return false;
-  if (!USAGE_NUMBERS.every((key) => isFiniteOrNull(v[key]))) return false;
-  if (v.loop !== undefined && !(typeof v.loop === 'number' && Number.isInteger(v.loop) && v.loop >= 0)) return false;
-  if (v.peakContextTokens !== undefined && !isFiniteOrNull(v.peakContextTokens)) return false;
-  return true;
-}
-
-/**
- * `ClaimRecord.state` → the `ClaimState` fields that have the right shape, and
- * nothing else. Never throws.
- *
- * TOLERANT rather than validated, and that is the contract rather than a
- * shortcut. `state` is a published comment on somebody's issue, written by
- * whatever build of `orchestrate.mjs` the other machine has installed and
- * editable by hand by anyone with write access. A reader that refused the
- * whole claim over one odd field would make a run disappear from every other
- * machine over a detail; this one keeps what it can read and lets the drawn
- * item say less. Array members are checked against their declared shape and a
- * member that fails is dropped alone: the Runs page renders `cmd` as text and
- * folds `costUsd`/`turns` as numbers, and a member that was merely "an object"
- * crashed the one and NaN'd the other (#342). Unknown keys pass through.
- */
-export function readClaimState(raw: unknown): ClaimState {
-  if (!isObject(raw)) return {};
-  const out: ClaimState = {};
-  if (isRunStage(raw.stage)) out.stage = raw.stage;
-  if (isObject(raw.stageAt)) {
-    const stageAt: Partial<Record<RunStage, string>> = {};
-    for (const [key, value] of Object.entries(raw.stageAt)) {
-      if (isRunStage(key) && isString(value)) stageAt[key] = value;
-    }
-    out.stageAt = stageAt;
-  }
-  for (const key of ['worktree', 'branch', 'sessionId', 'note'] as const) {
-    const value = raw[key];
-    if (value === null || isString(value)) out[key] = value;
-  }
-  if (typeof raw.fixLoops === 'number' && Number.isInteger(raw.fixLoops) && raw.fixLoops >= 0) out.fixLoops = raw.fixLoops;
-  if (Array.isArray(raw.verification)) out.verification = raw.verification.filter(isRunVerification);
-  if (Array.isArray(raw.usage)) out.usage = raw.usage.filter(isRunSessionUsage);
-  if (Array.isArray(raw.assumptions)) {
-    out.assumptions = raw.assumptions.filter((a): a is { question: string; answer: string } => isObject(a) && isString(a.question) && isString(a.answer));
-  }
-  return out;
-}
-
-/* =========================================================================
- * Attention comments
- * ========================================================================= */
-
-/**
- * The start of `ATTENTION_LINE`, as a plain string: what the tracker poller keeps a cached comment's body for (`keepsBody`, #712), so an attention entry's
- * text survives the cache dropping every other conversation comment's. A test pins `ATTENTION_LINE` to begin with it.
- */
-export const ATTENTION_PREFIX = '<!-- bm:attention';
-
-/**
- * The attention marker, line 1 of an attention comment:
- * `<!-- bm:attention kind=<kind> run=<runId> -->`.
- *
- * Written by `orchestrate.mjs attention` (its `ATTENTION_MARKER`), which cannot
- * import this file — a plugin skill's `tools/` stands alone — so the two agree
- * through a SOURCE-READING guard (`test/runs/remote-runs.test.ts`, G-1), the way
- * `labels.ts` and `connect`'s issue forms do, and never through an import.
- *
- * Strict on purpose: the kinds are `RunAttention['kind']`'s three and nothing
- * else, and the run id is `init`'s `run-YYYYMMDD-HHMMSS` shape. A comment that
- * merely mentions the marker, or carries a kind this build does not know, is an
- * ordinary comment — the same "not a claim" posture `parseClaim` takes.
- */
-export const ATTENTION_LINE = /^<!-- bm:attention kind=(needs-answers|parked|fix-exhausted) run=(run-\d{8}-\d{6}) -->$/;
-
-export interface ParsedAttention {
-  kind: RunAttention['kind'];
-  runId: string;
-  detail: string;
-}
-
-/**
- * One comment → the attention entry in it, or `null`.
- *
- * The marker must be LINE 1 — a quote of it further down a conversation
- * comment is not an attention entry. The detail is everything after it with
- * the leading `@login ` mention removed: the mention exists to make a phone
- * buzz, and the Runs page already knows who it is talking to.
- *
- * Its author must pass `trustedAssociation`, the rule `parseClaim` applies (#266) — over the author's login and `writers` since #595, so a read-only org member
- * is as outside as a stranger: `attention` posts through a token of ours, so a marker in an outsider's
- * comment is an imitation — on a public tracker repo anyone can comment, and without this one forged line would hang a "needs answers" banner with text of
- * the outsider's choosing on a real remote run.
- */
-export function parseAttention(comment: Pick<GithubComment, 'body' | 'author_association' | 'user'>, writers: WriterLookup): ParsedAttention | null {
-  if (!trustedAssociation(comment.author_association, comment.user?.login, writers)) return null;
-  const body = comment.body ?? '';
-  const newline = body.indexOf('\n');
-  const first = (newline === -1 ? body : body.slice(0, newline)).replace(/\r$/, '');
-  const match = ATTENTION_LINE.exec(first);
-  if (match === null) return null;
-  const rest = newline === -1 ? '' : body.slice(newline + 1);
-  const detail = rest.trim().replace(/^@[A-Za-z0-9-]+\s*/, '');
-  return { kind: match[1] as RunAttention['kind'], runId: match[2], detail };
-}
 
 /* =========================================================================
  * The derivation
@@ -219,51 +52,6 @@ export interface DeriveRemoteRunsInput {
 }
 
 const ISSUE_TAIL = /\/issues\/(\d+)$/;
-
-/** The ms value of an ISO stamp, or `null` when it does not parse. */
-function ms(stamp: unknown): number | null {
-  if (!isString(stamp)) return null;
-  const t = Date.parse(stamp);
-  return Number.isNaN(t) ? null : t;
-}
-
-/**
- * The item's stage as another machine can know it.
- *
- * A RELEASED claim whose `reason` is a stage says that stage: the driver
- * releases at a terminal stage WITHOUT a final state heartbeat, passing the
- * stage as the release reason (`stage <n> merged` → `release … merged`), so
- * the claim's `state.stage` is still the stage before it — `merging`, for a
- * merged item. A release for any other reason (`resumed`, `stale`) is not a
- * stage and falls through to `state`. No state at all reads as `preflight`,
- * the stage at which a run claims.
- */
-function stageOf(record: ClaimRecord, state: ClaimState): RunStage {
-  if (record.released !== undefined && isRunStage(record.released.reason)) return record.released.reason;
-  return state.stage ?? 'preflight';
-}
-
-/**
- * The item's `stageAt`, plus the arrival `stageOf` read off a terminal release.
- *
- * The same missing heartbeat `stageOf` works around leaves `state.stageAt` one
- * stage short: it stops at `merging` on an item `stageOf` calls `merged`. Every
- * reader of `stageAt` takes a key's presence as "the item arrived here"
- * (`stepperDots`) and the next key's stamp as the end of the previous stage's
- * span (`itemStageSpans`), so without this a remote merged item drew `merged`
- * hollow and `merging` with no duration while its row said `merged`.
- * `released.at` is when the driver let go at that stage — the closest instant
- * another machine can know. A stamp the state already carries wins: it is the
- * driver's own clock, and a newer build may publish the final heartbeat.
- */
-function stageAtOf(record: ClaimRecord, state: ClaimState): Partial<Record<RunStage, string>> {
-  const stageAt = { ...(state.stageAt ?? {}) };
-  const released = record.released;
-  if (released !== undefined && isRunStage(released.reason) && !(released.reason in stageAt) && ms(released.at) !== null) {
-    stageAt[released.reason] = released.at;
-  }
-  return stageAt;
-}
 
 /** A queue item from an issue's newest claim in the group, defaulted the way
  *  `makeQueueItem` defaults a fresh one. */
@@ -418,7 +206,7 @@ export function deriveRemoteRuns(input: DeriveRemoteRunsInput): RemoteRun[] {
     newest.sort((a, b) => (ms(a.claim.record.at) ?? 0) - (ms(b.claim.record.at) ?? 0) || a.claim.commentId - b.claim.commentId);
 
     // The run facts off the newest claim in the group — every claim carries all
-    // six, so any would do, and the newest is the one least likely to predate
+    // of them, so any would do, and the newest is the one least likely to predate
     // a mode change (`mergeMode` is the EFFECTIVE mode, which can degrade).
     const lead = all.reduce((a, b) => (b.commentId > a.commentId ? b : a));
     const run = lead.record.run!;
@@ -432,6 +220,18 @@ export function deriveRemoteRuns(input: DeriveRemoteRunsInput): RemoteRun[] {
       if (isString(record.host) && record.host !== '' && commentId > hostOn) {
         host = record.host;
         hostOn = commentId;
+      }
+    }
+
+    // The whole queue's length, off the newest claim that PUBLISHES one, for the reason `host` above is read that way: a driver replaced mid-run by an older
+    // build writes none. Raised to the claims seen, so a hand-edited number can never draw `3 of 2`.
+    let queueTotal: number | null = null;
+    let queueTotalOn = -1;
+    for (const { commentId, record } of all) {
+      const total: unknown = record.run?.queueTotal;
+      if (isQueueTotal(total) && commentId > queueTotalOn) {
+        queueTotal = Math.max(total, newest.length);
+        queueTotalOn = commentId;
       }
     }
 
@@ -479,7 +279,8 @@ export function deriveRemoteRuns(input: DeriveRemoteRunsInput): RemoteRun[] {
       fresh,
       remote: true,
       repo,
-      host
+      host,
+      queueTotal
     });
   }
   // Newest run first, the order every other run list on the page uses.

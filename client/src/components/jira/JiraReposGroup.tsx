@@ -8,6 +8,7 @@ import { useMountedRef } from '../../hooks/useMountedRef';
 import { displayPath, repoWorktrees, treeLiveKey } from '../../lib/jira-branch-choice';
 import { fetchJiraRefs, fetchJiraWorktrees, saveJiraRepos, saveRepoDefaults } from '../../lib/jira-api';
 import { unmappedProjects } from '../../lib/jira-boards';
+import type { JiraFacts } from '../../lib/jira-config';
 import { liveTicketKeys } from '../../lib/jira-sessions';
 import { defaultBaseProblem, patternProblem } from '../../../../shared/jira-branch';
 import type { JiraRepoDefaults, JiraStatusPayload, JiraWorktree, JiraWorktreesPayload } from '../../../../shared/types';
@@ -16,7 +17,11 @@ import { Pill } from '../ui/Pill';
 import { Select } from '../ui/Select';
 import { SettingsErrorRow, SettingsGroup, SettingsRow } from '../ui/SettingsRow';
 import type { JiraProjectList } from './JiraBoardSheet';
+import { JiraConfigRow } from './JiraConfigRow';
 import { WorktreeRow } from './JiraWorktreeRow';
+
+/** The card's subtitle, drawn with its list and with `JiraConfigRow` alike. */
+const SCOPE = "this machine · which local checkouts a Jira project's tickets are worked in · set up front, before any ticket is on a board";
 
 /**
  * Jira › Setup › Repositories (Jira phase 2, spec §6.4; DESIGN.md §8.9.3, and §8.6 for the card language) — which local checkouts a Jira project's tickets
@@ -65,9 +70,11 @@ import { WorktreeRow } from './JiraWorktreeRow';
  * failed status read, so a dead reload cannot lock the card for good — unless the status was ALREADY unreadable when the write landed, in which case the
  * error is not the reload's and the hold lasts until a read succeeds (`useJira`'s floor retry or a focus). A path's defaults `Save` is not held: it posts
  * that one path's two values, never a derived list, so it has nothing stale to send.
+ *
+ * **While the settings are loading or could not be read** the card is `JiraConfigRow` alone (#916): no rows, no warning per project, no add row.
  */
 export function JiraReposGroup({ projects }: { projects: JiraProjectList }) {
-  const { data, error: unreadable, reload } = useJiraContext();
+  const { data, config, error: unreadable, reload } = useJiraContext();
   const { data: sessions } = useJiraSessionsContext();
   const mounted = useMountedRef();
   const [project, setProject] = useState('');
@@ -79,23 +86,26 @@ export function JiraReposGroup({ projects }: { projects: JiraProjectList }) {
   // latest render's, read when the POST answers rather than when it was sent, so a poll that landed mid-write does not end the hold before the reload it
   // triggers has answered. A failed read ends the hold only when the status was readable at landing: `useJira` keeps `error` set until a read succeeds, so
   // an error that PREDATES the write is not the reload failing, and letting it through would leave the race open exactly while the status is flaky.
-  const [wroteAgainst, setWroteAgainst] = useState<{ data: JiraStatusPayload | null; readable: boolean } | null>(null);
+  const [wroteAgainst, setWroteAgainst] = useState<{ data: JiraFacts | null; readable: boolean } | null>(null);
   const latest = useRef({ data, readable: !unreadable });
   latest.current = { data, readable: !unreadable };
   const held = wroteAgainst !== null && data === wroteAgainst.data && !(unreadable && wroteAgainst.readable);
 
-  const repos = data?.repos ?? {};
-  const names = new Map((data?.projects ?? []).map((p) => [p.key, p.name]));
+  // `null` until the stored mapping was read. The values under it are only for the hooks below, which run in every state; the card itself returns before it
+  // draws any of them (#916).
+  const stored = config.state === 'ready' ? config : null;
+  const repos = stored?.repos ?? {};
+  const names = new Map((stored?.projects ?? []).map((p) => [p.key, p.name]));
   const mapped = Object.keys(repos)
     .sort()
     .map((key) => ({ key, paths: listOf(repos, key) }));
-  const unmapped = data === null ? [] : unmappedProjects(data);
+  const unmapped = stored === null ? [] : unmappedProjects(stored);
   const home = data?.home ?? null;
   const shownDefaults = new Set<string>();
 
   const distinctPaths = [...new Set(mapped.flatMap((m) => m.paths))].sort().join('\n');
   const liveKeys = liveTicketKeys(sessions, data?.live ?? {});
-  const trees = useFetched(data === null ? null : () => fetchJiraWorktrees(), [distinctPaths, liveKeys.join(',')]);
+  const trees = useFetched(stored === null ? null : (signal) => fetchJiraWorktrees(signal), [distinctPaths, liveKeys.join(',')]);
   const keptTrees = useRef<JiraWorktreesPayload | null>(null);
   if (trees.status === 'ok' && trees.value !== null) keptTrees.current = trees.value;
   else if (trees.status === 'failed') keptTrees.current = null;
@@ -141,11 +151,16 @@ export function JiraReposGroup({ projects }: { projects: JiraProjectList }) {
 
   const options = [{ value: '', label: 'project…' }, ...(projects.list ?? []).map((p) => ({ value: p.key, label: `${p.key} · ${p.name}` }))];
 
+  if (config.state !== 'ready') {
+    return (
+      <SettingsGroup title="Repositories" scope={SCOPE}>
+        <JiraConfigRow config={config} />
+      </SettingsGroup>
+    );
+  }
+
   return (
-    <SettingsGroup
-      title="Repositories"
-      scope="this machine · which local checkouts a Jira project's tickets are worked in · set up front, before any ticket is on a board"
-    >
+    <SettingsGroup title="Repositories" scope={SCOPE}>
       {mapped.flatMap(({ key, paths }) =>
         paths.map((p) => {
           // The defaults and the worktrees belong to the PATH: only its first appearance, in project-key order, draws them (and the toggle that opens them).
@@ -163,7 +178,7 @@ export function JiraReposGroup({ projects }: { projects: JiraProjectList }) {
               onRemove={() => {
                 if (!held) write(key, paths.filter((q) => q !== p));
               }}
-              own={first ? { trees: kept === null ? [] : repoWorktrees(p, kept), liveKeys, stored: data?.repoDefaults?.[p], onSave: saveDefaults } : null}
+              own={first ? { trees: kept === null ? [] : repoWorktrees(p, kept), liveKeys, stored: config.repoDefaults?.[p], onSave: saveDefaults } : null}
             />
           );
         })
@@ -322,14 +337,14 @@ function RepoDefaults({
   const [patternDraft, setPatternDraft] = useState<string | null>(null);
   // What the last landed save sent, standing in for `stored` while the context still holds the `data` object that was on screen when it landed (the group's
   // #587 test: a new object is a new answer).
-  const [sent, setSent] = useState<{ against: JiraStatusPayload | null; base: string | null; namePattern: string | null } | null>(null);
+  const [sent, setSent] = useState<{ against: JiraFacts | null; base: string | null; namePattern: string | null } | null>(null);
   const current = sent !== null && sent.against === data ? sent : { base: stored?.base ?? null, namePattern: stored?.namePattern ?? null };
   const base = baseDraft ?? current.base ?? '';
   const pattern = patternDraft ?? current.namePattern ?? '';
   // Typed back to what is stored is untouched again, so the field goes on following it.
   const touch = (typed: string, storedValue: string | null): string | null => (typed === (storedValue ?? '') ? null : typed);
   // The refs are read ONCE per mount of this row (deps: the path), so a status reload — a save, a focus, the poll — never costs the host a git call.
-  const refs = useFetched(() => fetchJiraRefs(path, null), [path]);
+  const refs = useFetched((signal) => fetchJiraRefs(path, null, signal), [path]);
   const listed = refs.status === 'ok' && refs.value !== null && refs.value.available ? refs.value : null;
   const unavailable =
     refs.status === 'failed'

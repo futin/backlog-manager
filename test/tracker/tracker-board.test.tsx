@@ -11,8 +11,9 @@ import { queuedStripFor, type LiveBar } from '../../client/src/lib/live-bar';
 import { daysAgoDate, daysAgoStamp } from '../helpers/dates';
 import { pickProject, pickStatus } from '../helpers/filter-bar';
 import { BOARD_TRACKER_POLL_MS } from '../../client/src/hooks/useBoard';
+import { SLOW_CLOCK_MS } from '../../client/src/hooks/useNow';
 import { TRACKER_POLL_MS } from '../../shared/types';
-import type { AgentsStatus, BacklogItem, ItemsIndex, OrchestratorRunsPayload, ProjectSummary, RunQueueItem, RunStage } from '../../shared/types';
+import type { AgentsStatus, BacklogItem, DashboardsView, ItemHold, ItemsIndex, OrchestratorRunsPayload, ProjectSummary, RunQueueItem, RunStage } from '../../shared/types';
 import { OrchestratorRunsProvider } from '../../client/src/hooks/OrchestratorRunsContext';
 import { settle } from '../helpers/settle';
 
@@ -128,6 +129,31 @@ const AGENTS_STATUS: AgentsStatus = {
   projectPaths: [FILES_PATH, TRACKER_PATH]
 };
 
+/** One remote, `linux_secondary`, whose claims carry the host `linux2`. */
+const DASHBOARDS: DashboardsView = {
+  source: 'file',
+  file: '/home/me/.backlog-manager/settings/dashboards.json',
+  home: { label: 'Home', machine: null, url: 'http://127.0.0.1:4310', account: null, accountId: null, models: [], efforts: [], tokenVar: 'BM_AGENTS_TOKEN', tokenSet: false },
+  dashboards: [
+    {
+      name: 'linux_secondary',
+      url: 'http://linux2.local:4310',
+      bmUrl: 'http://linux2.local:4322',
+      host: 'linux2',
+      tokenVar: 'BM_AGENTS_TOKEN_LINUX_SECONDARY',
+      tokenSet: true,
+      enabled: true,
+      local: false,
+      accountId: null,
+      models: [],
+      efforts: []
+    }
+  ],
+  order: ['home', 'linux_secondary'],
+  strategy: 'prefer',
+  threshold: 80
+};
+
 const NO_RUNS: OrchestratorRunsPayload = { runs: [], starting: [], remote: [], remoteStarting: [], usageHold: null };
 
 let bodyCalls: string[];
@@ -146,7 +172,9 @@ function stubFetch(items: BacklogItem[], summaries: ProjectSummary[], runs: Orch
         ? runs
         : url.includes('/api/projects')
           ? summaries
-          : ({ items, errors: [] } as ItemsIndex);
+          : url.includes('/api/dashboards')
+            ? DASHBOARDS
+            : ({ items, errors: [] } as ItemsIndex);
     return Promise.resolve({ ok: true, json: () => Promise.resolve(payload) } as Response);
   }) as jest.Mock;
 }
@@ -335,7 +363,7 @@ describe('the orchestrator:queued strip', () => {
     // `queuedReading` the REMOTE runs too, or every other machine's live queue
     // reads stale here.
     const local = trackerRun({});
-    const remote = { ...local.runs[0], repo: 'futin/x', remote: true as const, host: null };
+    const remote = { ...local.runs[0], repo: 'futin/x', remote: true as const, host: null, queueTotal: null };
     await renderBoard([issueItem({ queued: true })], projects(), { runs: [], starting: [], remote: [remote], remoteStarting: [], usageHold: null });
     await waitFor(() => expect(strip('an issue')).toHaveAttribute('data-state', 'live'));
   });
@@ -381,28 +409,124 @@ describe('the orchestrator:queued strip', () => {
   });
 });
 
+describe('the held band', () => {
+  const HOUR = 60 * 60_000;
+  const hold = (over: Partial<ItemHold> = {}): ItemHold => ({
+    kind: 'parked',
+    at: new Date(Date.now() - 2 * HOUR - 60_000).toISOString(),
+    commentId: 7,
+    run: 'run-1',
+    host: 'linux2',
+    reason: 'the merge conflicts with main',
+    ...over
+  });
+  const band = (title: string): HTMLElement | null => card(title).querySelector('.board-card-held');
+  const live = (title: string): HTMLElement | null => card(title).querySelector('.board-card-live');
+  const queued = (title: string): HTMLElement | null => card(title).querySelector('.board-card-queued');
+
+  /** A live run of the tracker project with the card's item at `stage`. */
+  function runAt(stage: RunStage): OrchestratorRunsPayload {
+    const now = new Date().toISOString();
+    const entry = { id: '31', title: 'an issue', stage, stageAt: { [stage]: now } } as unknown as RunQueueItem;
+    const run = { runId: 'run-1', project: TRACKER_PATH, base: 'main', startedAt: now, updatedAt: now, status: 'running', queue: [entry], fresh: true, pastRuns: 0 };
+    return { ...NO_RUNS, runs: [{ ...run, pauseRequested: false, stopRequested: false } as unknown as OrchestratorRunsPayload['runs'][number]] };
+  }
+
+  it('says who stopped it, when and where, titled with the reason', async () => {
+    await renderBoard([issueItem({ hold: hold() })]);
+    await waitFor(() => expect(band('an issue')).toHaveTextContent(/^needs you · parked 2h ago · linux_secondary$/));
+    expect(band('an issue')).toHaveAttribute('title', 'the merge conflicts with main');
+    // The hatch is a class of its own, so the stylesheet suite cannot see a held band that wears it.
+    expect(band('an issue')).not.toHaveClass('hatch');
+    expect(live('an issue')).toBeNull();
+  });
+
+  it.each([
+    ['a host no configured machine owns', { host: 'some-laptop' }],
+    ['no recorded host', { host: undefined }]
+  ])('names no machine for %s', async (_label, over) => {
+    // The second card is the settle: once ITS machine is drawn, the dashboards answer has landed and the first one's silence means something.
+    await renderBoard([issueItem({ hold: hold(over) }), issueItem({ id: '#32', title: 'the other', path: 'gh:futin/x#32', hold: hold() })]);
+    await waitFor(() => expect(band('the other')).toHaveTextContent('linux_secondary'));
+    expect(band('an issue')).toHaveTextContent(/^needs you · parked 2h ago$/);
+  });
+
+  it('gives way to a live run’s own stage, so nothing is said twice', async () => {
+    await renderBoard([issueItem({ hold: hold() })], projects(), runAt('parked'));
+    await waitFor(() => expect(live('an issue')).toHaveTextContent('parked'));
+    expect(band('an issue')).toBeNull();
+  });
+
+  it('gives way to a stale claim', async () => {
+    const holder = { session: 's1', heartbeat: daysAgoStamp(3) };
+    await renderBoard([issueItem({ hold: hold(), started: daysAgoStamp(3), phase: 'execute', holder })]);
+    await waitFor(() => expect(live('an issue')).toHaveAttribute('data-tone', 'stale'));
+    expect(band('an issue')).toBeNull();
+  });
+
+  it('takes the band from the queued label', async () => {
+    await renderBoard([issueItem({ hold: hold(), queued: true })]);
+    await waitFor(() => expect(band('an issue')).not.toBeNull());
+    expect(queued('an issue')).toBeNull();
+  });
+
+  it('floats above an item somebody is working, but is not In progress', async () => {
+    const holder = { session: 's1', heartbeat: daysAgoStamp(0) };
+    await renderBoard([
+      issueItem({ id: '#32', title: 'working issue', path: 'gh:futin/x#32', created: daysAgoDate(1), started: daysAgoStamp(0), phase: 'execute', holder }),
+      issueItem({ hold: hold(), created: daysAgoDate(9) })
+    ]);
+    await waitFor(() => expect(band('an issue')).not.toBeNull());
+    expect(card('an issue').compareDocumentPosition(card('working issue')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await pickStatus('In progress');
+    await waitFor(() => expect(screen.queryByText('an issue')).toBeNull());
+    expect(screen.getByText('working issue')).toBeInTheDocument();
+  });
+
+  it('stays on the Board however old it is', async () => {
+    const old = { created: daysAgoDate(90), updated: daysAgoStamp(90) };
+    await renderBoard([issueItem({ ...old, hold: hold() }), issueItem({ ...old, id: '#32', title: 'neglected', path: 'gh:futin/x#32' })]);
+    await waitFor(() => expect(band('an issue')).not.toBeNull());
+    expect(screen.queryByText('neglected')).toBeNull();
+  });
+
+  it.each([
+    ['only held items keeps the slow clock', { hold: hold() }, SLOW_CLOCK_MS],
+    // The half that proves the first one looks at the right timer.
+    ['one started item runs the minute clock', { started: daysAgoStamp(0) }, 60_000]
+  ] as [string, Partial<BacklogItem>, number][])('a board with %s', async (_label, over, period) => {
+    // The Files page: a registered tracker holds a five-second clock of its own, which would hide the difference.
+    const timers = jest.spyOn(window, 'setInterval');
+    await renderBoard([item(over)], projects().slice(0, 1), NO_RUNS, 'files');
+    await settle();
+    const periods = timers.mock.calls.map(([, ms]) => ms).filter((ms) => ms === SLOW_CLOCK_MS || ms === 60_000);
+    expect(periods.at(-1)).toBe(period);
+  });
+});
+
 describe('queuedStripFor', () => {
   const bar: LiveBar = { label: 'executing', tone: 'human', anchor: null, title: 'in progress since x' };
 
   it('reads `queued` for a live label', () => {
-    expect(queuedStripFor('live', null)).toEqual({ word: 'queued', state: 'live' });
+    expect(queuedStripFor('live', null, null)).toEqual({ word: 'queued', state: 'live' });
   });
 
   it('reads `queued · stale` for a stale label, titled with the way out', () => {
-    const got = queuedStripFor('stale', null);
+    const got = queuedStripFor('stale', null, null);
     expect(got).toMatchObject({ word: 'queued · stale', state: 'stale' });
     expect(got?.title).toContain('no live run holds it');
     expect(got?.title).toContain('GitHub');
   });
 
   it('draws nothing without a label', () => {
-    expect(queuedStripFor(null, null)).toBeNull();
-    expect(queuedStripFor(undefined, null)).toBeNull();
+    expect(queuedStripFor(null, null, null)).toBeNull();
+    expect(queuedStripFor(undefined, null, null)).toBeNull();
   });
 
   it('draws nothing under a live bar, whichever reading the label has', () => {
-    expect(queuedStripFor('live', bar)).toBeNull();
-    expect(queuedStripFor('stale', bar)).toBeNull();
+    expect(queuedStripFor('live', bar, null)).toBeNull();
+    expect(queuedStripFor('stale', bar, null)).toBeNull();
   });
 });
 

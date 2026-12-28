@@ -28,7 +28,7 @@ const VIEW: DashboardsView = {
   file: '/x/dashboards.json',
   home: { label: 'Home', machine: null, url: 'http://127.0.0.1:4310', account: null, accountId: null, models: [], efforts: [], tokenVar: 'BM_AGENTS_TOKEN', tokenSet: false },
   dashboards: [
-    { name: 'Pro', url: 'http://pro:4310', bmUrl: 'http://pro:4322', host: 'pro-mac', tokenVar: 'BM_AGENTS_TOKEN_PRO', tokenSet: true, local: false, accountId: null, models: [], efforts: [] }
+    { name: 'Pro', url: 'http://pro:4310', bmUrl: 'http://pro:4322', host: 'pro-mac', tokenVar: 'BM_AGENTS_TOKEN_PRO', tokenSet: true, enabled: true, local: false, accountId: null, models: [], efforts: [] }
   ],
   order: ['home', 'Pro'],
   strategy: 'prefer',
@@ -140,7 +140,7 @@ describe('the card says which machine holds it', () => {
     ]);
     await renderBoard();
     // The dashboards view has landed once any card could have drawn the badge; wait on the view's own fetch, then assert the absence.
-    await waitFor(() => expect(global.fetch).toHaveBeenCalledWith('/api/dashboards'));
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledWith('/api/dashboards', { signal: expect.any(AbortSignal) }));
     await screen.findByText('elsewhere');
     expect(screen.queryByText(/running on/)).toBeNull();
   });

@@ -74,6 +74,27 @@ test('retro.mjs rejects an unknown command', (t) => {
   assert.ok(r.stderr.includes('unknown command: bogus'), r.stderr);
 });
 
+// A mistyped flag that was silently dropped would sweep the whole machine and report it as the one project asked for; a value flag with nothing after it, or
+// with another flag after it, is the same mistake.
+test('retro.mjs refuses an unknown option and a value flag with no value, on every command', (t) => {
+  const fx = retroFixture(t);
+  const cases = [
+    [['sweep', '--porject', '/x'], 'unknown option: --porject'],
+    [['record', '--swep', 's.json'], 'unknown option: --swep'],
+    [['last', '--json'], 'unknown option: --json'],
+    [['sweep', '--project'], '--project needs a value'],
+    [['sweep', '--project', '--text'], '--project needs a value'],
+    [['record', '--sweep'], '--sweep needs a value'],
+    [['last', '--home'], '--home needs a value']
+  ];
+  for (const [args, needle] of cases) {
+    const r = run(fx, ...args);
+    assert.equal(r.status, 1, `${args.join(' ')}: ${r.stderr}`);
+    assert.ok(r.stderr.includes(needle), `${args.join(' ')}: ${r.stderr}`);
+    assert.equal(r.stdout, '', args.join(' '));
+  }
+});
+
 // --- Task 2: run files ---------------------------------------------------
 
 // Writes a run file exactly where orchestrate.mjs would: `run.json` for the
@@ -688,7 +709,8 @@ test('with enough measured sessions the sweep fits rates and prices the driver',
   // pre-bug-19 runs are the majority and would drown every other note.
   const noLease = sweep.caveats.filter((c) => c.kind === 'no-lease');
   assert.equal(noLease.length, 1);
-  assert.ok(noLease[0].detail.includes('1'), noLease[0].detail);
+  // Anchored: the sentence's fixed text ("bug-19") holds a `1` of its own.
+  assert.match(noLease[0].detail, /^1 run\(s\) recorded no driver lease/);
 });
 
 test('too few measured sessions leave every derived dollar null, with a caveat saying so', (t) => {
@@ -714,7 +736,189 @@ test('a session whose context crossed the long-context tier is named in a caveat
   assert.ok(long[0].detail.includes('bug-4.jsonl'), long[0].detail);
 });
 
+// The count is the fact and the names are the lead: five names at most, then how many were left out. Exactly five leaves nothing to add.
+test('the long-context caveat names five sessions and counts the rest', (t) => {
+  for (const [sessions, tail] of [[5, null], [7, ', and 2 more']]) {
+    const fx = totalsFixture(t);
+    for (let n = 1; n <= sessions; n++) seedLog(fx, PROJECT_A, `big-${n}.jsonl`, { sessionId: `s-big-${n}`, contexts: [250000], result: okResult(1) });
+    const { detail } = sweepJson(fx).caveats.find((c) => c.kind === 'long-context');
+    assert.ok(detail.startsWith(`${sessions} session(s) peaked above 200000 tokens`), detail);
+    assert.equal(detail.match(/big-\d+\.jsonl/g).length, 5, detail);
+    if (tail === null) assert.doesNotMatch(detail, /more$/);
+    else assert.ok(detail.endsWith(tail), detail);
+  }
+});
+
 // --- Task 6: --text, --project and deltas end to end ---------------------
+
+// --- story points: what each score cost ----------------------------------
+
+// Eight items over the scores a run file can hold. `task-5` has no `points` key at all, the way every run file written before the field reads.
+function seedPoints(fx) {
+  const at = { pending: '2026-09-01T10:00:00Z', dispatched: '2026-09-01T10:05:00Z' };
+  const item = (id, points, fixLoops, stageAt = at) => queueItem(id, { points, fixLoops, stageAt });
+  const older = item('task-5', null, 1);
+  delete older.points;
+  seedRun(fx, PROJECT_A, {
+    runId: 'R1',
+    startedAt: '2026-09-01T09:59:00Z',
+    queue: [
+      item('task-1', 2, 0),
+      item('task-2', 2, 1),
+      item('task-3', 5, 2),
+      item('task-4', 5, 0),
+      older,
+      item('task-6', null, 1),
+      item('task-7', 8, 0, { pending: '2026-09-01T10:00:00Z' }),
+      item('task-8', 2, 0)
+    ]
+  });
+  for (const [name, cost] of [
+    ['task-1', 1],
+    ['task-1-retry-1', 0.5],
+    ['task-2', 2.5],
+    ['task-3', 4],
+    ['task-5', 7],
+    ['task-6', 5],
+    ['task-8', 9]
+  ]) {
+    seedLog(fx, PROJECT_A, `${name}.jsonl`, { sessionId: `s-${name}`, result: okResult(cost) });
+  }
+  // Killed before its result event: a session, and no recorded cost.
+  seedLog(fx, PROJECT_A, 'task-4.jsonl', { sessionId: 's-task-4' });
+}
+
+test('totals fold dispatched items by points: count, median cost and the share that needed a fix loop', (t) => {
+  const fx = retroFixture(t);
+  seedPoints(fx);
+  assert.deepEqual(sweepJson(fx).totals.byPoints, [
+    { points: 2, items: 3, costed: 3, medianCostUsd: 2.5, fixLoopShare: 1 / 3 },
+    { points: 5, items: 2, costed: 1, medianCostUsd: 4, fixLoopShare: 0.5 },
+    { points: null, items: 2, costed: 2, medianCostUsd: 6, fixLoopShare: 1 }
+  ]);
+});
+
+// #1007. One 8-point item per entry of `items`, each `{ usage, logs }`: `logs` maps a sidecar name's suffix (`''` is the execute session) to its result event,
+// `undefined` for a session killed before it wrote one. Returns the one row they share.
+function eightPointRow(fx, items) {
+  const queue = items.map(({ usage }, i) => queueItem(`${i + 1}`, { points: 8, fixLoops: 0, ...(usage ? { usage } : {}) }));
+  seedRun(fx, PROJECT_A, { runId: 'R1', startedAt: '2026-09-01T09:59:00Z', queue });
+  items.forEach(({ logs }, i) => {
+    for (const [suffix, result] of Object.entries(logs)) seedLog(fx, PROJECT_A, `${i + 1}${suffix}.jsonl`, { contexts: [1000], result });
+  });
+  const rows = sweepJson(fx).totals.byPoints;
+  assert.equal(rows.length, 1, JSON.stringify(rows));
+  return rows[0];
+}
+
+// The item the bug was reported on: $3.57 is what its other three sessions cost, not what the item cost.
+const KILLED_EXECUTE = { logs: { '': undefined, '-retry-1': okResult(1.46), '-fix-1': okResult(0.86), '-fix-2': okResult(1.25) } };
+
+test('a killed execute session keeps its item out of the median, and the row says so', (t) => {
+  assert.deepEqual(eightPointRow(retroFixture(t), [KILLED_EXECUTE]), { points: 8, items: 1, costed: 0, medianCostUsd: null, fixLoopShare: 0 });
+});
+
+test('a fully recorded item keeps its row a median beside a partly measured one', (t) => {
+  assert.deepEqual(eightPointRow(retroFixture(t), [KILLED_EXECUTE, { logs: { '': okResult(7) } }]), {
+    points: 8,
+    items: 2,
+    costed: 1,
+    medianCostUsd: 7,
+    fixLoopShare: 0
+  });
+});
+
+test('a result event with no total_cost_usd leaves its item not costed', (t) => {
+  const row = eightPointRow(retroFixture(t), [{ logs: { '': okResult(undefined), '-retry-1': okResult(2) } }]);
+  assert.deepEqual([row.costed, row.medianCostUsd], [0, null]);
+});
+
+test('a usage entry with no transcript leaves its item not costed, and both transcripts make it costed', (t) => {
+  // The `null` entry is a damaged run file's: `attachSessions` skips it, and so must this.
+  const usage = [{ sessionId: 's', kind: 'execute', costUsd: 4, turns: 10 }, null, { sessionId: 's', kind: 'fix', loop: 1, costUsd: 2, turns: 10 }];
+  const short = eightPointRow(retroFixture(t), [{ usage, logs: { '': okResult(4) } }]);
+  assert.deepEqual([short.costed, short.medianCostUsd], [0, null]);
+  const whole = eightPointRow(retroFixture(t), [{ usage, logs: { '': okResult(4), '-fix-1': okResult(2) } }]);
+  assert.deepEqual([whole.costed, whole.medianCostUsd], [1, 6]);
+});
+
+// The session a usage limit cut off goes on under `<id>-limit-<n>.jsonl`, and what it spent there is as much the item's as the rest.
+test('a killed usage-limit continuation keeps its item out of the median, and a finished one counts', (t) => {
+  const cut = okResult(3, 10, { is_error: true, result: 'usage limit reached' });
+  const killed = eightPointRow(retroFixture(t), [{ logs: { '': cut, '-limit-1': undefined, '-retry-1': okResult(2) } }]);
+  assert.deepEqual([killed.costed, killed.medianCostUsd], [0, null]);
+  const usage = [
+    { sessionId: 's', kind: 'execute', costUsd: 3, turns: 10 },
+    { sessionId: 's', kind: 'limit', loop: 1, costUsd: 2, turns: 10 }
+  ];
+  const finished = eightPointRow(retroFixture(t), [{ usage, logs: { '': cut, '-limit-1': okResult(2) } }]);
+  assert.deepEqual([finished.costed, finished.medianCostUsd], [1, 5]);
+});
+
+test('a recorded cost of exactly 0 is a measurement', (t) => {
+  const row = eightPointRow(retroFixture(t), [{ logs: { '': okResult(0) } }]);
+  assert.deepEqual([row.costed, row.medianCostUsd], [1, 0]);
+});
+
+test('--text prints the points table, "not scored" last and a dash for a value with no recorded cost', (t) => {
+  const fx = retroFixture(t);
+  seedPoints(fx);
+  // A second project whose one 13 has no transcript at all.
+  seedRun(fx, PROJECT_B, { runId: 'R9', queue: [queueItem('task-1', { points: 13, fixLoops: 0 })] });
+  const lines = run(fx, 'sweep', '--text').stdout.split('\n');
+  const head = lines.findIndex((l) => l.startsWith('WHAT EACH SCORE COST'));
+  assert.notEqual(head, -1, lines.join('\n'));
+  assert.deepEqual(
+    lines.slice(head + 1, head + 6).map((l) => l.trim().split(/\s{2,}/)),
+    [
+      ['points', 'items', 'costed', 'median cost', 'fix loops'],
+      ['2', '3', '3', '$2.50', '33%'],
+      ['5', '2', '1', '$4.00', '50%'],
+      ['13', '1', '0', '—', '0%'],
+      ['not scored', '2', '2', '$6.00', '100%']
+    ]
+  );
+  assert.equal(lines[head + 6], '');
+});
+
+test('an empty sweep has no points rows and prints no points table', (t) => {
+  const fx = retroFixture(t);
+  assert.deepEqual(sweepJson(fx).totals.byPoints, []);
+  assert.ok(!run(fx, 'sweep', '--text').stdout.includes('WHAT EACH SCORE COST'));
+});
+
+test('a points value off the scale in a run file reads as not scored', (t) => {
+  const fx = retroFixture(t);
+  seedRun(fx, PROJECT_A, { runId: 'R1', queue: ['x', 4, 0, '5'].map((points, i) => queueItem(`task-${i + 1}`, { points })) });
+  const sweep = sweepJson(fx);
+  assert.deepEqual(
+    sweep.items.map((i) => i.points),
+    [null, null, null, null]
+  );
+  assert.deepEqual(
+    sweep.totals.byPoints.map((r) => [r.points, r.items]),
+    [[null, 4]]
+  );
+});
+
+test('one id in two runs and two projects keeps its own cost under its own score', (t) => {
+  const fx = retroFixture(t);
+  const row = (points) => [queueItem('task-1', { points, fixLoops: 0 })];
+  seedRun(fx, PROJECT_A, { runId: 'R1', startedAt: '2026-09-01T10:00:00Z', queue: row(1) }, { archived: true });
+  seedRun(fx, PROJECT_A, { runId: 'R2', startedAt: '2026-09-02T10:00:00Z', queue: row(3) });
+  seedRun(fx, PROJECT_B, { runId: 'R3', startedAt: '2026-09-02T10:00:00Z', queue: row(8) });
+  seedLog(fx, PROJECT_A, 'task-1.jsonl', { sessionId: 's-1', result: okResult(1), under: path.join('runs', 'R1') });
+  seedLog(fx, PROJECT_A, 'task-1.jsonl', { sessionId: 's-2', result: okResult(3) });
+  seedLog(fx, PROJECT_B, 'task-1.jsonl', { sessionId: 's-3', result: okResult(8) });
+  assert.deepEqual(
+    sweepJson(fx).totals.byPoints.map((r) => [r.points, r.items, r.medianCostUsd]),
+    [
+      [1, 1, 1],
+      [3, 1, 3],
+      [8, 1, 8]
+    ]
+  );
+});
 
 test('--text renders the headline, the stage table and a first-record note', (t) => {
   const fx = totalsFixture(t);
@@ -781,15 +985,28 @@ test('--text marks the driver figure as estimated once there is a fit', (t) => {
 test('--project scopes the sweep, and refuses a path with no run state', (t) => {
   const fx = totalsFixture(t);
   seedRun(fx, PROJECT_B, { runId: 'RB', status: 'done', queue: [queueItem('task-9')] });
+  // The other project has a session, its cost and a review of its own, so a sweep that reads past its scope shows it.
+  seedLog(fx, PROJECT_B, 'task-9.jsonl', { sessionId: 's-other', contexts: [30000], result: okResult(100) });
+  const otherReviews = path.join(fx.home, encodeURIComponent(PROJECT_B), 'reviews');
+  fs.mkdirSync(otherReviews, { recursive: true });
+  fs.writeFileSync(path.join(otherReviews, 'task-9-1.md'), '# Review\n\nverdict: approve\n');
 
   const all = sweepJson(fx);
   assert.equal(all.projects.length, 2);
+  assert.equal(all.sessions.filter((s) => s.project === PROJECT_B).length, 1);
+  assert.equal(all.reviews.filter((r) => r.project === PROJECT_B).length, 1);
+  assert.equal(all.totals.costUsd.measured, 115);
 
   const scoped = sweepJson(fx, '--project', PROJECT_A);
   assert.equal(scoped.projects.length, 1);
   assert.ok(scoped.runs.every((r) => r.project === PROJECT_A));
   assert.ok(scoped.items.every((i) => i.project === PROJECT_A));
   assert.equal(scoped.scope, PROJECT_A);
+  assert.equal(scoped.sessions.length, all.sessions.length - 1);
+  assert.ok(scoped.sessions.every((s) => s.project === PROJECT_A));
+  assert.equal(scoped.reviews.length, all.reviews.length - 1);
+  assert.ok(scoped.reviews.every((r) => r.project === PROJECT_A));
+  assert.equal(scoped.totals.costUsd.measured, 15);
 
   const missing = run(fx, 'sweep', '--project', '/nowhere');
   assert.equal(missing.status, 1);
@@ -950,6 +1167,19 @@ test('record writes the record and the report beside it', (t) => {
   assert.equal(printed.report, mdPath);
 });
 
+// The accepting half of validation: every status and kind SKILL.md tells a session to write goes through, and lands in the record as written.
+test('record accepts declined and deferred statuses and task and idea kinds', (t) => {
+  const fx = retroFixture(t);
+  const candidate = (kind, status) => ({ title: `${kind} ${status}`, kind, project: 'P', status });
+  const labels = { reviews: {}, candidates: [candidate('task', 'declined'), candidate('idea', 'deferred'), candidate('bug', 'filed')] };
+  const inputs = recordInputs(t, { labels });
+
+  const r = runWith(fx, {}, 'record', '--sweep', inputs.sweep, '--labels', inputs.labels, '--report', inputs.report);
+
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fx.retro, `${STEM}.json`), 'utf8')).labels, labels);
+});
+
 test('record without a session id in the environment says so rather than guessing', (t) => {
   const fx = retroFixture(t);
   const inputs = recordInputs(t);
@@ -1004,8 +1234,7 @@ test('record refuses a candidate whose kind is outside the three', (t) => {
     labels: { reviews: {}, candidates: [{ title: 'x', kind: 'refactor', project: 'P', status: 'filed' }] }
   });
   const r = runWith(fx, {}, 'record', '--sweep', inputs.sweep, '--labels', inputs.labels, '--report', inputs.report);
-  assert.equal(r.status, 1);
-  assert.ok(r.stderr.includes('refactor'), r.stderr);
+  assertRecordRefused(fx, r, 'refactor', 'a kind outside the three');
   assert.deepEqual(fs.readdirSync(fx.retro), []);
 });
 
@@ -1088,6 +1317,31 @@ test('last prints the newest record, and exits 3 when there is none', (t) => {
   // Two records: the later stem wins, by lexical order of the stamp.
   fs.writeFileSync(path.join(fx.retro, '2026-09-07T09-00-00-000Z.json'), JSON.stringify({ sweep: {}, labels: {}, recordedBy: 'x' }));
   assert.equal(run(fx, 'last').stdout.trim(), path.join(fx.retro, '2026-09-07T09-00-00-000Z.json'));
+});
+
+// `--home` names the directory for one call and beats the environment, which here (as on a real machine) names a different one. A `record` that ignored it would
+// write into the real history, so the environment's own home is checked to have stayed empty. The named home does not exist yet: `record` makes it.
+test('record and last use the --home they are given, not the environment’s', (t) => {
+  const fx = retroFixture(t);
+  const inputs = recordInputs(t);
+  const named = path.join(inputs.dir, 'elsewhere');
+  const r = run(fx, 'record', '--sweep', inputs.sweep, '--labels', inputs.labels, '--report', inputs.report, '--home', named);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(fs.readdirSync(named).sort(), [`${STEM}.json`, `${STEM}.md`]);
+  assert.deepEqual(fs.readdirSync(fx.retro), []);
+
+  const last = run(fx, 'last', '--home', named);
+  assert.equal(last.status, 0, last.stderr);
+  assert.equal(last.stdout.trim(), path.join(named, `${STEM}.json`));
+  assert.equal(run(fx, 'last').status, 3);
+});
+
+test('sweep --home reads the run state it is given, not the environment’s', (t) => {
+  const fx = retroFixture(t);
+  const copy = retroFixture(t);
+  seedRun(fx, PROJECT_A, { runId: 'R-env', queue: [] });
+  seedRun(copy, PROJECT_B, { runId: 'R-named', queue: [] });
+  assert.deepEqual(sweepJson(fx, '--home', copy.home).runs.map((r) => r.runId), ['R-named']);
 });
 
 // --- the two rules a weaker fixture would have left unpinned --------------

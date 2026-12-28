@@ -1,12 +1,16 @@
 /**
  * @jest-environment jsdom
  */
-import { readFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { act, render, screen, waitFor, within, type RenderResult } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
+import { DAMAGED_RUNS } from '../helpers/damaged-runs';
+import { settle } from '../helpers/settle';
+import { writeRunFile } from '../helpers/store';
 
 import {
   fetchAgentsStatus,
@@ -22,6 +26,7 @@ import { RANGE_BUTTON, RUN_RANGES } from '../../client/src/lib/run-range';
 import type { RunRange } from '../../client/src/lib/run-range';
 import { RUNS_MODE_KEY } from '../../client/src/lib/runs-mode';
 import { setRunsMode } from '../../client/src/hooks/useRunsMode';
+import { STAGE_TONE } from '../../client/src/lib/run-stage';
 import { MACHINE_STAGES, dayKey, dayLabel } from '../../client/src/lib/run-stats';
 import { TimeZoneProvider } from '../../client/src/hooks/TimeZoneContext';
 import { fetchTimeZone } from '../../client/src/lib/settings-api';
@@ -33,6 +38,9 @@ import type {
   OrchestratorArchiveRun,
   OrchestratorRun,
   OrchestratorRunsPayload,
+  ResolveParkedPayload,
+  ResolveParkedRun,
+  TicksPayload,
   RemoteStarting,
   RunQueueItem,
   RunSessionUsage,
@@ -46,6 +54,9 @@ import type {
 import { DEFAULT_WATCHDOG_CONFIG } from '../../shared/types';
 import { OrchestratorRunsProvider } from '../../client/src/hooks/OrchestratorRunsContext';
 import { usageHoldChipText } from '../../client/src/lib/usage-hold';
+import { OrchestratorService } from '../../server/src/orchestrator/orchestrator.service';
+import { StartingRunsService } from '../../server/src/orchestrator/starting-runs.service';
+import { WatchdogStateService } from '../../server/src/orchestrator/watchdog-state.service';
 
 /**
  * The zone every reading below is taken in (#241) — the global `TZ` pin (`test/helpers/global-setup.ts`), so the expected values written before the zone
@@ -100,6 +111,13 @@ jest.mock('../../client/src/lib/agents', () => ({
 }));
 
 /*
+  #883: the Ticks page's read, for the one case that opens it. `lib/ticks` unwraps through the mocked `lib/agents` module above (`unwrap` is `undefined` here),
+  so the fetcher is replaced and the module's derivations stay real. It rejects by default, which is what every pre-existing case already saw.
+*/
+const mockTicks = jest.fn<Promise<TicksPayload>, []>(() => Promise.reject(new Error('no ticks in this suite')));
+jest.mock('../../client/src/lib/ticks', () => ({ ...jest.requireActual('../../client/src/lib/ticks'), fetchTicks: () => mockTicks() }));
+
+/*
   Multi-dashboard task 10: `RunsView` reads the dashboards view for the machine labels. The real hook reaches `fetch` through the mocked `lib/agents` module above
   (`unwrap` is `undefined` here), so it is replaced by a holder a case fills — `null` is the view-less state every pre-existing case already ran in.
 */
@@ -119,6 +137,18 @@ jest.mock('../../client/src/lib/settings-api', () => ({
 jest.mock('../../client/src/hooks/useDashboards', () => ({
   __esModule: true,
   useDashboards: () => ({ view: mockDashboardsView.current, error: null, refresh: () => Promise.resolve() })
+}));
+
+/*
+  The parked block's read and press, held by the case that wants them. An empty answer is what every other case ran in before the feature existed: no block, no
+  marker, no request of its own to settle.
+*/
+const mockParked = jest.fn<Promise<ResolveParkedPayload>, [AbortSignal?]>();
+const mockResolveParked = jest.fn<Promise<unknown>, [unknown]>();
+jest.mock('../../client/src/lib/resolve-parked-api', () => ({
+  __esModule: true,
+  fetchResolveParked: (signal?: AbortSignal) => mockParked(signal),
+  dispatchResolveParked: (req: unknown) => mockResolveParked(req)
 }));
 
 const mockArchive = fetchOrchestratorArchive as jest.Mock;
@@ -534,6 +564,7 @@ beforeEach(() => {
   localStorage.clear();
   // Inert default for every case that does not care about the monitor: idle,
   // nothing watched, no events.
+  mockParked.mockResolvedValue({ runs: [] });
   mockWatchdog.mockResolvedValue(watchdogStatus());
   // A safe, inert default for every test in this file that does not care
   // about the detail pane's own fetch: RunDetail (Task 7) now mounts behind
@@ -849,7 +880,7 @@ describe('RunsView', () => {
     await userEvent.click(screen.getByTestId(`runs-row-${RUN_DONE_BETA.runId}`));
 
     await waitFor(() => {
-      expect(mockFetchArchivedRun).toHaveBeenCalledWith(RUN_DONE_BETA.project, RUN_DONE_BETA.runId);
+      expect(mockFetchArchivedRun).toHaveBeenCalledWith(RUN_DONE_BETA.project, RUN_DONE_BETA.runId, expect.any(AbortSignal));
     });
   });
 
@@ -1920,6 +1951,26 @@ describe('RunsView history paging (task-16)', () => {
     expect(onOpenWatchdogSettings).toHaveBeenCalledTimes(1);
   });
 
+  // #883: the Ticks page's chip needs nothing from App — both pages are this component's own, so it switches its mode.
+  it('opens Runs › Settings from the Ticks page’s policy chip', async () => {
+    localStorage.setItem(RUNS_MODE_KEY, JSON.stringify('ticks'));
+    mockArchive.mockResolvedValue({ runs: ARCHIVE_RUNS } satisfies OrchestratorArchivePayload);
+    mockRuns.mockResolvedValue({ runs: LIVE_RUNS, starting: [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload);
+    const ticks: TicksPayload = {
+      config: { haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, maxPoints: null, source: 'default' },
+      projects: []
+    };
+    // Once for the page and once for the Settings card behind the click; the default takes over again for the next case.
+    mockTicks.mockResolvedValueOnce(ticks).mockResolvedValueOnce(ticks);
+    render(<OrchestratorRunsProvider><RunsView /></OrchestratorRunsProvider>);
+
+    await userEvent.click(await screen.findByTestId('tick-policy-link'));
+
+    expect(await screen.findByTestId('runs-settings')).toHaveTextContent('Backlog tick');
+    expect(screen.queryByTestId('tick-monitor')).toBeNull();
+    await settle();
+  });
+
   // settings-by-product task 2: the fourth page. A band titled Settings, four cards each naming its own scope, and nothing of the run list on it.
   it('draws Runs › Settings: the band, the four cards and no run count or filter', async () => {
     localStorage.setItem(RUNS_MODE_KEY, JSON.stringify('settings'));
@@ -2638,6 +2689,54 @@ describe('RunsView · shape D (task-38)', () => {
     expect(screen.getByTestId(`runs-row-${RUN_LIVE.runId}`)).toHaveTextContent('crashed');
   });
 
+  // #883: the polls after the first one FAIL, so nothing but the page's own clock can re-render the row. Without it the attempt keeps reading as today's after
+  // midnight for as long as the API is down.
+  it('dates a crashed run’s last resume attempt once midnight passes, with every later poll failing', async () => {
+    jest.useFakeTimers();
+    try {
+      // 23:59 on Wednesday in New York.
+      jest.setSystemTime(new Date('2026-09-03T03:59:00Z'));
+      const crashed: OrchestratorRunsPayload['runs'][number] = {
+        ...LIVE_RUNS[0],
+        fresh: false,
+        watchdog: {
+          enabled: true,
+          attempts: 1,
+          maxAttempts: 2,
+          lastSpawnAt: '2026-09-03T03:40:00Z',
+          lastSessionId: 'sess-1',
+          lastError: null,
+          exhausted: false,
+          failures: 0,
+          failing: false
+        }
+      };
+      mockArchive.mockResolvedValue({ runs: ARCHIVE_RUNS } satisfies OrchestratorArchivePayload);
+      mockRuns.mockRejectedValue(new Error('API down'));
+      mockRuns.mockResolvedValueOnce({ runs: [crashed], starting: [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload);
+      (fetchTimeZone as jest.Mock).mockResolvedValue({ timeZone: ZONE });
+
+      render(
+        <TimeZoneProvider>
+          <OrchestratorRunsProvider><RunsView /></OrchestratorRunsProvider>
+        </TimeZoneProvider>
+      );
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      const line = () => screen.getByTestId(`runs-live-crashed-${crashed.runId}`).textContent ?? '';
+      expect(line()).toContain('watchdog: attempt 1/2 spawned 23:40');
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(2 * 60_000);
+      });
+      expect(mockRuns.mock.calls.length).toBeGreaterThan(1);
+      expect(line()).toContain('watchdog: attempt 1/2 spawned Wed 23:40');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   /**
    * The History row's status WORD. A dot alone cannot tell `done`, `aborted`
    * and `failed` apart, and three colours of the same dot is the encoding §5
@@ -2814,7 +2913,8 @@ describe('RunsView · a remote run (task-48)', () => {
       fresh,
       remote: true,
       repo: 'futin/x',
-      host: null
+      host: null,
+      queueTotal: null
     };
   }
 
@@ -2830,6 +2930,21 @@ describe('RunsView · a remote run (task-48)', () => {
     expect(screen.getByTestId('run-detail-remote-queue')).toHaveTextContent('Items this run has not claimed yet are not visible from here.');
     expect(document.querySelector('[data-testid^="run-controls-"]')).toBeNull();
     expect(mockFetchArchivedRun).not.toHaveBeenCalled();
+  });
+
+  it('U-1b: a running remote run counts over the total it published, and the Items tile agrees', async () => {
+    const remote = { ...remoteRun('running', true), queueTotal: 10 };
+    await renderRunsView([], [], [], [remote]);
+    expect(screen.getByTestId(`runs-row-${remote.runId}`)).toHaveTextContent(`of 10 items`);
+    expect(screen.getByText(/^\d+\/10$/)).toBeInTheDocument();
+  });
+
+  it('U-1c: a remote run with no published total says its count is of claimed items', async () => {
+    const remote = { ...remoteRun('running', true), queueTotal: null };
+    await renderRunsView([], [], [], [remote]);
+    const row = screen.getByTestId(`runs-row-${remote.runId}`);
+    expect(row).toHaveTextContent(`of ${remote.queue.length} claimed`);
+    expect(row).not.toHaveTextContent('items');
   });
 
   it('U-2: a finished remote run is a tagged History row', async () => {
@@ -2851,7 +2966,7 @@ describe('RunsView · a remote run (task-48)', () => {
     file: '/x/dashboards.json',
     home: { label: 'Home', machine: null, url: 'http://127.0.0.1:4310', account: null, accountId: null, models: [], efforts: [], tokenVar: 'BM_AGENTS_TOKEN', tokenSet: false },
     dashboards: [
-      { name: 'Pro', url: 'http://pro:4310', bmUrl: 'http://pro:4322', host: 'pro-mac', tokenVar: 'BM_AGENTS_TOKEN_PRO', tokenSet: true, local: false, accountId: null, models: [], efforts: [] }
+      { name: 'Pro', url: 'http://pro:4310', bmUrl: 'http://pro:4322', host: 'pro-mac', tokenVar: 'BM_AGENTS_TOKEN_PRO', tokenSet: true, enabled: true, local: false, accountId: null, models: [], efforts: [] }
     ],
     order: ['home', 'Pro'],
     strategy: 'prefer',
@@ -2965,7 +3080,7 @@ describe('RunsView · a remote run (task-48)', () => {
       global.fetch = jest.fn(() => Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) } as Response)) as jest.Mock;
       await renderRunsView(ARCHIVE_RUNS, LIVE_RUNS);
       await userEvent.click(screen.getByTestId(`runs-row-${LIVE_RUNS[0].runId}`));
-      await waitFor(() => expect(global.fetch).toHaveBeenCalledWith('/api/projects'));
+      await waitFor(() => expect(global.fetch).toHaveBeenCalledWith('/api/projects', { signal: expect.any(AbortSignal) }));
       await act(async () => {});
       expect(screen.getByTestId(`runs-row-${LIVE_RUNS[0].runId}`)).toBeInTheDocument();
       expect(screen.queryByTestId('run-detail-invisible')).toBeNull();
@@ -2980,6 +3095,100 @@ describe('RunsView · a remote run (task-48)', () => {
  * The run is three days old rather than a literal date — the convention for a jsdom fixture (`test/helpers/dates.ts`) — and the expected headings are
  * spelled off the stamp's UTC date by hand rather than through `dayLabel`, so the case does not grade the function with itself.
  */
+/*
+  The parked block and its marker (.claude/DESIGN.md §8.4.1). The words are `resolve-parked.test.ts`'s; these are about which run they land on.
+*/
+describe('RunsView · parked items', () => {
+  const parked = (run: OrchestratorArchiveRun, over: Partial<ResolveParkedRun> = {}): ResolveParkedRun => ({
+    project: run.project,
+    runId: run.runId,
+    live: null,
+    questions: 0,
+    items: ['851', '852'].map((id) => ({
+      id,
+      title: `Issue ${id}`,
+      reason: null,
+      hint: 'will look into it',
+      issue: 'open',
+      pr: null,
+      counts: true,
+      state: null,
+      note: null,
+      loop: null,
+      loops: null
+    })),
+    ...over
+  });
+  const row = (run: { runId: string }): HTMLElement => screen.getByTestId(`runs-row-${run.runId}`);
+
+  it('marks the one row it is about, as text inside the row’s own button', async () => {
+    mockParked.mockResolvedValue({ runs: [parked(RUN_DONE_ALPHA)] });
+    const { container } = await renderRunsView(ARCHIVE_RUNS, LIVE_RUNS);
+
+    expect(await within(row(RUN_DONE_ALPHA)).findByText('2 parked · worktrees kept')).toBeInTheDocument();
+    expect(container.querySelectorAll('.runs-row-parked')).toHaveLength(1);
+    // The row is a button already, so a second control inside it would be one no keyboard can reach.
+    expect(row(RUN_DONE_ALPHA).querySelector('button, a')).toBeNull();
+  });
+
+  it('counts a live session’s progress on the row', async () => {
+    const value = parked(RUN_DONE_ALPHA, { live: { sessionId: 's-1' } });
+    value.items[0] = { ...value.items[0], state: 'closed', counts: false };
+    value.items[1] = { ...value.items[1], state: 'working' };
+    mockParked.mockResolvedValue({ runs: [value] });
+    await renderRunsView(ARCHIVE_RUNS, LIVE_RUNS);
+    expect(await within(row(RUN_DONE_ALPHA)).findByText('Resolving · 1 of 2 done')).toBeInTheDocument();
+  });
+
+  it('draws the block in the selected run’s detail only, over one read for the whole page', async () => {
+    mockParked.mockResolvedValue({ runs: [parked(RUN_DONE_ALPHA)] });
+    await renderRunsView(ARCHIVE_RUNS, LIVE_RUNS);
+    await within(row(RUN_DONE_ALPHA)).findByText('2 parked · worktrees kept');
+    expect(screen.queryByTestId('resolve-parked')).toBeNull();
+
+    await userEvent.click(row(RUN_DONE_ALPHA));
+    expect(screen.getByTestId('resolve-parked')).toHaveTextContent('Issue 851');
+    await userEvent.click(row(RUN_DONE_BETA));
+    expect(screen.queryByTestId('resolve-parked')).toBeNull();
+    expect(mockParked).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends the selected run on a press, under the page’s own dispatch gate', async () => {
+    mockParked.mockResolvedValue({ runs: [parked(RUN_DONE_ALPHA)] });
+    mockResolveParked.mockResolvedValue({ sessionId: 's-1' });
+    await renderRunsView(ARCHIVE_RUNS, LIVE_RUNS);
+    await userEvent.click(row(RUN_DONE_ALPHA));
+    await userEvent.click(await screen.findByRole('button', { name: 'Resolve parked' }));
+    expect(mockResolveParked.mock.calls).toEqual([[{ project: RUN_DONE_ALPHA.project, runId: RUN_DONE_ALPHA.runId }]]);
+  });
+
+  it('says nothing on a run that is still going, or on another machine’s run of the same id', async () => {
+    const remote: OrchestratorRunsPayload['remote'][number] = {
+      ...LIVE_RUNS[0],
+      runId: 'run-20260919-110000',
+      project: '/abs/gamma',
+      status: 'done',
+      driver: null,
+      queue: [{ ...liveQueueItem('3', 'parked'), claim: { commentId: 501 } }],
+      fresh: false,
+      remote: true,
+      repo: 'futin/x',
+      host: null,
+      queueTotal: null
+    };
+    mockParked.mockResolvedValue({ runs: [parked(RUN_LIVE), parked({ ...RUN_LIVE, runId: remote.runId, project: remote.project })] });
+    const { container } = await renderRunsView(ARCHIVE_RUNS, LIVE_RUNS, [], [remote]);
+    await settle();
+    expect(mockParked).toHaveBeenCalled();
+    expect(row(remote)).toBeInTheDocument();
+    expect(container.querySelector('.runs-row-parked')).toBeNull();
+    for (const each of [RUN_LIVE, remote]) {
+      await userEvent.click(row(each));
+      expect(screen.queryByTestId('resolve-parked')).toBeNull();
+    }
+  });
+});
+
 describe('RunsView · the shared time zone (#241)', () => {
   const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
   const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
@@ -3143,5 +3352,133 @@ describe('RunsView · the usage-limit hold (#628)', () => {
     // The detail head draws `RunControls` for the selected run; give it the agents answer it waits on before asserting an absence.
     await waitFor(() => expect(fetchAgentsStatus).toHaveBeenCalled());
     expect(screen.queryByTestId('run-controls-resume')).toBeNull();
+  });
+});
+
+/**
+ * #885 — one run file short of a field used to take the whole section with it: the list folds every run it was handed, so the healthy ones left the page too.
+ * The payload here is the server's own answer over files on disk, never a hand-written repaired one: the repair lives there, and a fixture that already had it
+ * would draw whatever the server did.
+ */
+describe('a damaged run file, read through the server', () => {
+  let orchHome: string;
+  const env = { ...process.env };
+
+  beforeEach(() => {
+    orchHome = mkdtempSync(join(tmpdir(), 'bm-runs-view-damaged-'));
+    process.env.BM_ORCH_HOME = orchHome;
+  });
+
+  afterEach(() => {
+    process.env = { ...env };
+    rmSync(orchHome, { recursive: true, force: true });
+  });
+
+  const HEALTHY: OrchestratorRun = {
+    ...RUN_DONE_ALPHA,
+    queue: [
+      liveQueueItem('bug-1', 'parked', { stageAt: { pending: '2026-08-31T07:00:00.000Z', parked: '2026-08-31T07:05:00.000Z' } }),
+      liveQueueItem('a-4', 'merged', { fixLoops: 2 })
+    ],
+    // Names the item every case damages: the detail reads an item's `questions` only under its attention entry.
+    attention: [{ id: 'bug-1', kind: 'parked', detail: 'needs a look' }]
+  };
+  const DAMAGED: OrchestratorRun = { ...HEALTHY, runId: 'run-20260831-090000', project: '/abs/damaged' };
+  const CASES = [
+    ...DAMAGED_RUNS,
+    // Kept rather than dropped, so what a newer driver's stage does to the page is this suite's to prove. The page always drew it; the case holds it to that.
+    {
+      name: 'an item at a stage this build does not know',
+      damage: (r: OrchestratorRun) => ({ ...r, queue: r.queue.map((q) => ({ ...q, stage: 'teleporting' })) }),
+      repaired: (r: OrchestratorRun) => r
+    },
+    {
+      name: 'a run at a status this build does not know',
+      damage: (r: OrchestratorRun) => ({ ...r, status: 'teleporting' }),
+      repaired: (r: OrchestratorRun) => r
+    }
+  ];
+
+  it.each(CASES)('$name: every run is listed and the damaged one opens as its repaired self', async ({ damage, repaired }) => {
+    writeRunFile(orchHome, HEALTHY.project, HEALTHY);
+    writeRunFile(orchHome, RUN_DONE_BETA.project, RUN_DONE_BETA);
+    writeRunFile(orchHome, DAMAGED.project, damage(DAMAGED));
+    const service = new OrchestratorService(new WatchdogStateService(), new StartingRunsService());
+    const { runs } = await service.archive();
+    mockFetchArchivedRun.mockImplementation((project: string, runId: string) => Promise.resolve(service.archivedRun(project, runId)));
+
+    await renderRunsView(runs);
+    for (const { runId } of [HEALTHY, RUN_DONE_BETA, DAMAGED]) expect(screen.getByTestId(`runs-row-${runId}`)).toBeInTheDocument();
+    await userEvent.click(screen.getByTestId(`runs-row-${DAMAGED.runId}`));
+    await waitFor(() => expect(mockFetchArchivedRun).toHaveBeenCalledWith(DAMAGED.project, DAMAGED.runId, expect.any(AbortSignal)));
+    await settle();
+    expect(screen.getByTestId('run-detail-facts')).toBeInTheDocument();
+
+    const want = repaired(DAMAGED);
+    const rows = [...screen.getByTestId('run-detail-items').children];
+    expect(rows.map((row) => row.getAttribute('data-testid'))).toEqual(want.queue.map((q) => `run-detail-item-${q.id}`));
+    rows.forEach((row, i) => expect(row.querySelector('.run-drawer-item-title')).toHaveTextContent(want.queue[i].title));
+    expect(screen.getByTestId('run-detail-chip-fixloops')).toHaveTextContent(`${want.queue.reduce((n, q) => n + q.fixLoops, 0)} fix loops`);
+    const notes = screen.queryAllByTestId('run-detail-attention-bug-1');
+    expect(notes.map((note) => note.querySelector('.run-drawer-attn-detail')?.textContent)).toEqual(want.attention.map((a) => a.detail));
+    // A cost folded over a malformed entry throws nowhere: it prints.
+    expect(document.body.textContent).not.toMatch(/NaN|\[object/);
+  });
+
+  /**
+   * The other half of the question: a field that is PRESENT and is not what the type says. One value at a time is put in every field of a run, of an item at
+   * every stage and of an attention entry, so a field no case above thought of is covered too, and one a later build adds is once `EVERY_…_FIELD` names it —
+   * which `Record<keyof …>` makes the compiler ask for. The fields left out are the ones a file is refused without (`isPlausibleRun`) and an item's own `id`
+   * and `stage`: those must be text, and a value that is not text there removes the run or the item before any page sees it.
+   *
+   * Read through all three doors a local run has: the History list and its opened sheet (the archive routes), the Live sheet, and the Watchdog mode.
+   */
+  const EVERY_ITEM_FIELD: Record<Exclude<keyof RunQueueItem, 'id' | 'stage'>, true> = {
+    title: true, sessionId: true, worktree: true, branch: true, cutCommit: true, pid: true, permissionMode: true, fixLoops: true, stageAt: true,
+    verification: true, questions: true, note: true, assumptions: true, usage: true, claim: true, claimBilled: true, points: true
+  };
+  const EVERY_RUN_FIELD: Record<Exclude<keyof OrchestratorRun, 'runId' | 'project' | 'status' | 'updatedAt' | 'queue'>, true> = {
+    startedAt: true, unpausedAt: true, maxItems: true, base: true, baseTree: true, mergeMode: true, mergeModeEffective: true, mergeModeNote: true,
+    prTarget: true, prUrl: true, questionMode: true, fixLoopLimit: true, driver: true, reviewConfig: true, attention: true
+  };
+  const allSetTo = (fields: object, value: unknown): Record<string, unknown> => Object.fromEntries(Object.keys(fields).map((key) => [key, value]));
+  // `{ toString: 1 }` is the hard one: React refuses it as a child like any object, and `Date.parse`, a template literal or `join` throws on it as well.
+  const VALUES: unknown[] = [null, 7, true, 'x', {}, { toString: 1 }, [], [null], ['x'], [{}], [{ toString: 1 }]];
+  const MALFORMED = VALUES.map((value) => [JSON.stringify(value), value] as const);
+  const STAGES = Object.keys(STAGE_TONE) as RunStage[];
+
+  it.each(MALFORMED)('every field set to %s: the page still draws the list, the opened run, the Live sheet and the Watchdog mode', async (_name, value) => {
+    const bad = {
+      ...allSetTo(EVERY_RUN_FIELD, value),
+      runId: DAMAGED.runId,
+      project: DAMAGED.project,
+      status: 'done',
+      updatedAt: DAMAGED.updatedAt,
+      queue: [value, ...STAGES.map((stage) => ({ ...allSetTo(EVERY_ITEM_FIELD, value), id: `bug-${stage}`, stage }))]
+    };
+    const entry = { id: 'bug-parked', kind: 'parked', detail: 'd' };
+    const entries = [value, { ...entry, detail: value }, { ...entry, id: value }, { ...entry, kind: value }];
+    // Two files of one shape: a finished run whose `attention` is the value itself, and a crashed one whose entries hold it.
+    writeRunFile(orchHome, DAMAGED.project, bad);
+    writeRunFile(orchHome, '/abs/crashed', { ...bad, runId: 'run-20260831-093000', project: '/abs/crashed', status: 'running', attention: entries });
+    writeRunFile(orchHome, HEALTHY.project, HEALTHY);
+    const service = new OrchestratorService(new WatchdogStateService(), new StartingRunsService());
+    mockFetchArchivedRun.mockImplementation((project: string, runId: string) => Promise.resolve(service.archivedRun(project, runId)));
+    // Through JSON, as the browser gets it.
+    const live = JSON.parse(JSON.stringify(service.runs(DEFAULT_WATCHDOG_CONFIG))) as OrchestratorRunsPayload;
+    const { runs } = await service.archive();
+
+    await renderRunsView(runs, live.runs);
+    for (const runId of [HEALTHY.runId, DAMAGED.runId, 'run-20260831-093000']) {
+      await userEvent.click(screen.getByTestId(`runs-row-${runId}`));
+      await settle();
+      expect(screen.getByTestId('run-detail-facts')).toBeInTheDocument();
+      expect(document.body.textContent).not.toMatch(/NaN|\[object/);
+    }
+    for (const stage of STAGES) expect(screen.getByTestId(`run-detail-item-bug-${stage}`)).toBeInTheDocument();
+    expect(screen.getByTestId('run-detail-branch-bug-branched')).toHaveTextContent('git merge --no-ff');
+    act(() => setRunsMode('watchdog'));
+    await settle();
+    expect(document.querySelectorAll('.watchdog-row')).toHaveLength(1);
   });
 });

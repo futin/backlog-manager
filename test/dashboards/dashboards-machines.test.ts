@@ -83,7 +83,7 @@ describe('GET /api/dashboards/machines', () => {
   let app: INestApplication | undefined;
   const env = { ...process.env };
 
-  async function start(remotes: { name: string; url: string }[] | null, extra: Record<string, unknown> = {}): Promise<void> {
+  async function start(remotes: { name: string; url: string; enabled?: false }[] | null, extra: Record<string, unknown> = {}): Promise<void> {
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).overrideProvider(REGISTRY_FILE).useValue(makeRegistry([])).compile();
     app = moduleRef.createNestApplication();
     await app.init();
@@ -91,7 +91,7 @@ describe('GET /api/dashboards/machines', () => {
     await readyStore(
       app,
       'dashboards',
-      remotes === null ? undefined : { dashboards: remotes.map((d) => ({ name: d.name, url: d.url, bmUrl: d.url, host: `${d.name}-mac` })), ...extra }
+      remotes === null ? undefined : { dashboards: remotes.map((d) => ({ ...d, bmUrl: d.url, host: `${d.name}-mac` })), ...extra }
     );
   }
   const get = () => request(app!.getHttpServer()).get('/api/dashboards/machines').expect(200);
@@ -186,6 +186,25 @@ describe('GET /api/dashboards/machines', () => {
     expect(pro.usageAgeMs).toBeNull();
     expect(byId(all, 'Linux').usage?.fiveHour.pct).toBe(64);
     expect(byId(all, 'home').reachable).toBe(true);
+  });
+
+  it('leaves out an entry that is switched off and never asks it, while the others answer as before', async () => {
+    const home = await dashboard(12, 30);
+    const linux = await dashboard(64, 81);
+    const pro = await dashboard(5, 5);
+    process.env.BM_AGENTS_URL = home.url;
+    await start([
+      { name: 'Linux', url: linux.url, enabled: false },
+      { name: 'Pro', url: pro.url }
+    ]);
+    const all = await machines();
+    // `enabled` here is BM_AGENTS, not the switch: the machines still listed keep saying true.
+    expect(all.map((m) => [m.machine, m.enabled, m.reachable])).toEqual([
+      ['home', true, true],
+      ['Pro', true, true]
+    ]);
+    expect(byId(all, 'Pro').usage?.fiveHour.pct).toBe(5);
+    expect(linux.seen).toEqual([]);
   });
 
   it('does not read the usage of a machine whose health failed', async () => {

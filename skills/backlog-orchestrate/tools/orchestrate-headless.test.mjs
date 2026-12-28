@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-import { SCRIPT, orchFixture, addWorktree } from './orchestrate-test-lib.mjs';
+import { SCRIPT, orchFixture, addWorktree, assertRefused } from './orchestrate-test-lib.mjs';
 
 const INVENTORY = [
   { id: 'backlog-manager@bm', scope: 'user', enabled: true },
@@ -192,7 +192,7 @@ test('10. run from a linked worktree it refuses, like every verb but init', (t) 
   fs.writeFileSync(path.join(f.project, 'README.md'), 'seed\n'); // git worktree add needs a commit, and an empty repo has nothing to commit
   const wt = addWorktree(f.project, 'task-7', 'backlog/task-7');
   const r = runVerb(f, { cwd: wt });
-  assert.equal(r.status, 1);
+  assertRefused(r, 1, /linked git worktree/);
   assert.equal(r.stdout, '');
   assert.match(r.stderr, /linked git worktree/);
 });
@@ -208,11 +208,76 @@ test('11. an unparseable settings.local.json still gets the deny map, with one s
   assert.equal(stderrLines(r).length, 1, r.stderr);
 });
 
+// These parse, so only the shape check stops them. An array is the quiet one: `enabledPlugins` set on it is dropped by `JSON.stringify`, and the session
+// would be handed a settings file of `[]` with the deny map lost.
+test('11b. a settings.local.json that parses but is not an object still gets the deny map, with one stderr line', (t) => {
+  for (const text of ['[]', 'null', '"all"']) {
+    const f = fixture(t);
+    writeLocal(f.project, text);
+    const r = runVerb(f);
+    assert.equal(r.status, 0, `${text}: ${r.stderr}`);
+    assert.deepEqual(
+      JSON.parse(fs.readFileSync(r.stdout.trim(), 'utf8')),
+      { enabledPlugins: { 'caveman@caveman': false, 'timify-jira@inline': false, 'timify-core@synced': false } },
+      text
+    );
+    const lines = stderrLines(r);
+    assert.equal(lines.length, 1, `${text}: ${r.stderr}`);
+    assert.match(lines[0], /settings\.local\.json is not a JSON object — writing the plugin list alone/, text);
+  }
+});
+
+test('11c. a settings.local.json that exists but cannot be read still gets the deny map, with one stderr line saying so', (t) => {
+  const f = fixture(t);
+  // A directory at the file's path fails the read with EISDIR for every user; a chmod would not stop a root one.
+  fs.mkdirSync(path.join(f.project, '.claude', 'settings.local.json'), { recursive: true });
+  const r = runVerb(f);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(JSON.parse(fs.readFileSync(r.stdout.trim(), 'utf8')), {
+    enabledPlugins: { 'caveman@caveman': false, 'timify-jira@inline': false, 'timify-core@synced': false }
+  });
+  const lines = stderrLines(r);
+  assert.equal(lines.length, 1, r.stderr);
+  assert.match(lines[0], /settings\.local\.json could not be read \(EISDIR\) — writing the plugin list alone/);
+});
+
+test('12. a local enabledPlugins that is not an object is replaced by the deny map, its other keys kept, with one stderr line', (t) => {
+  for (const enabledPlugins of [['caveman@caveman'], 'all', null]) {
+    const f = fixture(t);
+    writeLocal(f.project, { permissions: { allow: ['Bash(x:*)'] }, enabledPlugins });
+    const r = runVerb(f);
+    assert.equal(r.status, 0, r.stderr);
+    const written = JSON.parse(fs.readFileSync(r.stdout.trim(), 'utf8'));
+    assert.deepEqual(written, {
+      permissions: { allow: ['Bash(x:*)'] },
+      enabledPlugins: { 'caveman@caveman': false, 'timify-jira@inline': false, 'timify-core@synced': false }
+    });
+    const lines = stderrLines(r);
+    assert.equal(lines.length, 1, r.stderr);
+    assert.match(lines[0], /enabledPlugins that is not an object/);
+  }
+});
+
+// The launcher passes whatever this prints as `--settings`, so a path to a file that was never written is worse than trimming nothing.
+test('13. a settings file that cannot be written prints nothing, exits 0 and leaves no temp file', (t) => {
+  const f = fixture(t);
+  // A directory where the file goes: the temp file is written and the rename over the target fails.
+  const target = expectedPath(f.home, f.project);
+  fs.mkdirSync(target, { recursive: true });
+  const r = runVerb(f);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, '');
+  const lines = stderrLines(r);
+  assert.equal(lines.length, 1, r.stderr);
+  assert.ok(lines[0].includes(`could not write ${target}`), lines[0]);
+  assert.deepEqual(fs.readdirSync(path.dirname(target)), [path.basename(target)], 'the temp file was left behind');
+});
+
 test('a malformed item id is a usage error, nothing written', (t) => {
   const f = fixture(t);
   for (const id of ['../x', '-x', 'a/b']) {
     const r = runVerb(f, { id });
-    assert.equal(r.status, 1, id);
+    assertRefused(r, 1, /^usage: orchestrate\.mjs headless-settings <itemId>/m, id);
     assert.equal(r.stdout, '');
   }
   assert.ok(!fs.existsSync(path.join(f.home, encodeURIComponent(f.project), 'headless')));

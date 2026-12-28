@@ -26,14 +26,15 @@ Two things make this skill different from its three siblings, and both are worth
   rather than block, never `reset --hard` — is there because the failure it prevents would otherwise happen silently, hours after anyone could have caught it.
 
 The trigger carries the whole invocation surface:
-`/backlog-orchestrate [ids…] [--max N] [--base <ref>] [--merge-mode branch|pr] [--question-mode decide] [--review-mode same|split --review-… <value>…] [--resume] [--abort]`.
+`/backlog-orchestrate [ids…] [--max N] [--base <ref>] [--merge-mode branch|pr] [--question-mode decide] [--fix-loops <n>] [--review-mode same|split --review-… <value>…] [--resume] [--abort]`.
 Ids and `--max` shape the queue (section 1); `--base` names the branch this run gates at, cuts worktrees from and merges into, defaulting to `main`
 (section 2); `--merge-mode` decides whether a verified item is merged into that base or stops at its reviewed branch (section 2), and `pr` merges it into a
 run branch cut from that base and opens one pull request at the end (sections 2 and 10);
 `--question-mode` decides what happens to an item whose open questions nobody is there to answer — `park` (the default: record them, skip the item, keep
-draining) or `decide` (answer them yourself, write the answers into the item, record what you assumed, and execute it), section 3; the review flags —
-`--review-mode` and the `--review-…` model, effort and line-limit flags beside it, spelled as `review.mjs config` takes them — pick the models and efforts §7's
-reviewers run on, recorded once at `init` (section 2); `--resume` takes over a run
+draining) or `decide` (answer them yourself, write the answers into the item, record what you assumed, and execute it), section 3;
+`--fix-loops` is how many fix loops an item gets before it is handed to a human, 1 to 6, 2 when absent (section 7); the review flags —
+`--review-mode` and the `--review-…` model, effort, line-limit and reviewer-cap flags beside it, spelled as `review.mjs config` takes them — pick §7's
+reviewers: their models, efforts and number, recorded once at `init` (section 2); `--resume` takes over a run
 that was interrupted and `--abort` ends one (section 10). With none of them, the run is every ready item in the project's backlog, in the board's own order,
 merged into `main`, parking anything it cannot get an answer for.
 
@@ -161,6 +162,19 @@ not spent on an item execute would refuse in its first minute:
   `feature/x` reads `ready` in a default preview and `ungroomed` in the run that follows. This is the one place in this file where forgetting a flag produces a
   wrong answer rather than an error.
 
+  **An item somebody is already grooming or executing is gated too, and it is a wait, not a groom job**: `a session is already working this item (…)`, or `the
+  board's own session … holds this item`. It is read from the item file in the working copy, or from the issue's claim in a tracker project, and it clears when
+  that session stops. **A leftover does not clear by itself**: when nobody is behind the stamp or claim any more, a person ends it — with
+  `backlog.mjs stop <id> --abandon` in a files project, the two commands in `references/tracker.md` §3 in a tracker project, Stop & release on the board for
+  the board's own session. You cannot tell a leftover from a live session, so never clear one yourself.
+
+  **An item on hold is gated too, and it waits for a person**: `a run stopped this item for a person — clear the hold first` (tracker projects only). A person
+  clears it, with `Clear hold` in the item on the board or `backlog.mjs unhold <n>`; name both in the summary. One left on `needs-answers` is also freed by a
+  groom that rewrites its plan; a `parked` one is freed by no groom.
+
+  **`the comments on this issue have not been read yet — try again in a moment` is a wait as well**, never a groom job: the server cannot tell yet whether the
+  item is held or taken. Say so in the summary; the next run picks it up.
+
 - **`needs-answers`** — the gate passed, but the item still carries an open question (a `TBD`, a question line in the plan, a `## Done when` naming a command
   this project cannot resolve). Still a candidate; see pre-flight.
 
@@ -270,8 +284,8 @@ is proven is a human act, not this run's; and `branch` mode is unaffected, since
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-review/tools/review.mjs" config --review-mode split --review-big-model opus
 ```
 
-With no review flags it prints the machine's Settings config, or the defaults. The line is the tool's own JSON — closed-list values and one integer, never
-prose — so it rides a command line single-quoted. `init` records it as `reviewConfig`, and `status --json` carries it, which is where §7 and a resumed session
+With no review flags it prints the machine's Settings config, or the defaults. The line is the tool's own JSON — closed-list values and one or two integers,
+never prose — so it rides a command line single-quoted. `init` records it as `reviewConfig`, and `status --json` carries it, which is where §7 and a resumed session
 read it.
 
 ### Merge mode, and the probe before item 1
@@ -283,6 +297,9 @@ When the trigger carries `--question-mode decide`, add that flag to the `init` a
 behaviour byte for byte. Kept as its own sentence rather than merged into the one above deliberately: a run reading this on turn 300 skims, and a compound
 sentence about two flags is where one of them gets dropped. The mode is run-level — set at `init`, applied to the whole queue, and only ever moved one way
 afterwards (`merge` or `pr` → `branch`, below). `status --json` carries it as `mergeModeEffective`, which is where a resumed session reads it.
+
+When the trigger carries `--fix-loops <n>`, add `--fix-loops <n>` to `init` above as well, and change nothing else. Absent, an item gets two — today's
+behaviour byte for byte. Its own sentence for the reason just given. `init` records the number as `fixLoopLimit`, and §7 reads it from there.
 
 - **`merge`** — each verified item is merged into the run's base, then its worktree and branch are cleaned up (§9).
 - **`branch`** — each verified item stops at its reviewed `backlog/<id>` branch and the base is never written. Review and verification are unchanged: the mode
@@ -380,7 +397,8 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" pl
   ```
 
   `stage`, not `attention`: the attention list takes exactly three kinds — `needs-answers`, `parked`, `fix-exhausted` — and anything else exits `1`. An
-  ungroomed item is not something that went wrong in this run, it is work waiting on `/backlog-groom`, and the drawer reads it off the stage.
+  ungroomed item is not something that went wrong in this run, it is work waiting on what its reason names — usually `/backlog-groom` — and the drawer reads it
+  off the stage.
 
 - **exit `1`, "unknown item id"** → the item is no longer open (somebody archived or rejected it since `init`). Not an error worth stopping for:
   `stage <id> skipped --note "no longer open"` and continue.
@@ -430,7 +448,7 @@ and then record it. The Write tool rather than a shell line for §4's reason: a 
 a question is prose.
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" attention <id> --kind needs-answers --detail "asked, no channel — skipped" --questions-json "<dir>/questions/<id>.json"
+node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" attention <id> --kind needs-answers --detail "<the decision that is open, your words>" --questions-json "<dir>/questions/<id>.json"
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" stage <id> needs-answers
 ```
 
@@ -438,8 +456,12 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" st
 flag and validate it, then ignore its content. Both lines: the `attention` entry is what the run drawer surfaces to the user, the `stage` is what stops this
 item being treated as still in flight. Then continue with the next item; a `needs-answers` item is not a failed run.
 
+`--detail` is the reason a person reads, on the board and on the issue, while the item waits for them — so it names what has to be decided, never that nobody
+answered.
+
 Tracker: every `attention` call also comments on the issue, so `--detail` is published text — your own words, never a quote (`references/tracker.md` §3,
-_`attention` becomes a comment_).
+_`attention` becomes a comment_). `stage <id> needs-answers` and `stage <id> parked` also claim an issue this run has not claimed yet, or whose
+claim it handed over, so either can print `"stage":"skipped"` like `preflight` does (_A stop claims too_, same section).
 
 **Not answered, `questionMode: decide`** → decide everything a follow-up commit can undo, park only for the five stop reasons in `references/questions.md`,
 and record what you decided. When a question goes unanswered under `decide`, read
@@ -550,6 +572,9 @@ For `none` and `reattach`, create it:
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" worktree <id>
 ```
 
+**Make this call, and §9's `merge-check` and `cleanup`, with the Bash tool's `timeout: 600000`.** Each may wait 300 s on one `git worktree` command before it
+stops it, and the default cuts the call off at 120 s: no verdict, nothing parked, nobody told which tree stalled.
+
 It re-runs the probe itself and refuses (exit `1`, nothing changed) on any other verdict. Otherwise it creates `.worktrees/<id>` — on a new `backlog/<id>` cut
 from the run's base branch (§2, `main` unless the run was started with `--base`) for `none`, on the existing branch for `reattach` — and prints `{ worktree,
 branch, created }`: `worktree` is absolute, and `created` is `"new"` or `"reattached"`. The main working tree is never touched by this, and a dirty main tree
@@ -573,11 +598,13 @@ What it printed decides the next step:
 - **`created: "new"`** — carry on below.
 - **`created: "reattached"`** — record it with the `stage <id> dispatched --worktree … --branch …` line below, then go to **Inspect** (§5), _not_ to dispatch:
   the branch may already carry commits.
-- **`verdict: "park"`**, exit `0` — the item is not present in the worktree checked out from `<base>`. The tool has already recorded the attention entry and
-  staged the item `parked`, and kept the worktree and the branch exactly as every other park path in this file does: delete nothing, `prune` nothing, `-D`
+- **`verdict: "park"`**, exit `0` — either the item is not present in the worktree checked out from `<base>`, or `backlog.mjs show` hit its limit and nobody
+  knows whether it is. `detail` says which: never report the second as a missing item. The tool has already recorded the attention entry and staged the item
+  `parked`, and kept the worktree and the branch exactly as every other park path in this file does: delete nothing, `prune` nothing, `-D`
   nothing. Move on to the next item.
-- **exit `1`** — nothing was recorded. Either a leftover appeared since `leftover` ran (act on that verdict above), or `git worktree add` itself failed or
-  ran past its 300 s bound, and stderr says which — a timed-out one may leave a partial tree, which is kept like every park keeps its tree: park it,
+- **exit `1`** — nothing was recorded, and stderr says which: a leftover appeared since `leftover` ran (act on that verdict above); a git read of the probe
+  `did not finish within <limit>`, which says nothing about whether a branch or a tree exists; or `git worktree add` itself failed or ran past its 300 s bound —
+  a timed-out one may leave a partial tree, which is kept like every park keeps its tree. For the last two, park it:
   `attention <id> --kind parked --detail "worktree creation failed — <what happened, your words>"`, then `stage <id> parked`.
 
 Now write any pre-flight answer into the worktree's copy of the item file (see above), and record the worktree on the run:
@@ -825,7 +852,14 @@ list is what keeps that scaffolding out of this `add -A`. A run that adds a new 
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" stage <id> reviewing
+mkdir -p "<dir>/logs"
+nohup env BM_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT}" BM_RUN_DIR="<dir>" sh -c 'exec node "$BM_PLUGIN_ROOT/skills/backlog-orchestrate/tools/orchestrate.mjs" keepalive <id> > "$BM_RUN_DIR/logs/<id>.keepalive.out" 2>&1' > /dev/null 2>&1 &
 ```
+
+**All three commands in one Bash call, before every review, a re-review included.** `keepalive` stamps the run once a minute while the reviewers run in this
+session's foreground, and one start covers the whole review: every group, the coverage retry and the finding checkers.
+Nothing waits for it, stops it or records its pid — it ends itself once the item leaves `reviewing`, and `<dir>/logs/<id>.pid` stays the item's session's
+(`references/rationale.md`, §7).
 
 **Review through `skills/backlog-review/references/procedure.md`, and never describe the dispatch yourself** — read that file in full before this run's
 first review (a reference file, so replace `${CLAUDE_PLUGIN_ROOT}` in its commands as above), and follow it with these parameters:
@@ -863,11 +897,11 @@ report path. That stdout is the review's whole result in this session: never rea
   node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" fix-mode <id>
   ```
 
-  `--fix-loop` is the only valueless flag on `stage`; it increments this item's `fixLoops` and echoes the new value back, so the line prints
-  `{"id":"<id>","stage":"fixing","fixLoops":1}`. The second line, on the same invocation so it costs no turn, decides how this loop is spent and prints
-  `{"id":"<id>","mode":"resume"|"fresh","from":…,"loop":…,"sessionId":…,"peak":…,"threshold":150000}`. Copy its `mode` and `sessionId`; never compare the
-  numbers yourself. It reads the item's last recorded session (the last entry `usage` wrote — execute, retry or an earlier fix loop) and answers `fresh` when
-  that session peaked at or above the threshold or has no id to resume, `resume` otherwise, including when no peak was recorded.
+  `--fix-loop` is the only valueless flag on `stage`; it increments this item's `fixLoops` and echoes the new value back beside the run's limit, so the line
+  prints `{"id":"<id>","stage":"fixing","fixLoops":1,"fixLoopLimit":2}`. The second line, on the same invocation so it costs no turn, decides how this loop is
+  spent and prints `{"id":"<id>","mode":"resume"|"fresh","from":…,"loop":…,"sessionId":…,"peak":…,"threshold":150000}`. Copy its `mode` and `sessionId`; never
+  compare the numbers yourself. It reads the item's last recorded session (the last entry `usage` wrote — execute, retry or an earlier fix loop) and answers
+  `fresh` when that session peaked at or above the threshold or has no id to resume, `resume` otherwise, including when no peak was recorded.
 
   `fix-mode` decides fresh or resume, and the decision is the tool's so that a `--resume`d driver reaches the answer the crashed one would have, from the run file
   alone (`references/rationale.md`, §7).
@@ -907,7 +941,8 @@ report path. That stdout is the review's whole result in this session: never rea
   session id with the fixer's — which is what the next loop's `fix-mode`, and `references/recovery.md`'s `resume-session`, then resume.
 
   **Both modes continue identically.** `watch` it out as in step 4, **check that transcript for denials before committing anything**, commit again (step 6), in
-  a tracker project re-run §5's `snapshot <n>`, and review again with the next `<k>` through the procedure's re-review branch:
+  a tracker project re-run §5's `snapshot <n>`, run the three commands at the top of this section again, and review with the next `<k>` through the procedure's
+  re-review branch:
   `scope --previous <the latest manifest>` (`<dir>/reviews/<id>-<k-1>.manifest.json`), dispatch only the groups it marks `rerun`, and pass the others' latest
   reports to `merge` as `--carried`.
 
@@ -927,19 +962,22 @@ report path. That stdout is the review's whole result in this session: never rea
   **This is the same gate step 5 runs, and it is not optional here.** A fix loop is a headless session under `--permission-mode auto` exactly like the first
   one, so it can be refused a call exactly like the first one — and this path reaches Commit without passing through step 5, so nothing else on it would ever
   look. A refused fix session is the worst-placed denial in the whole loop: it has already been told what is wrong, so whatever it produced instead of the
-  refused command looks like a response to the review, and the next reviewer reads a diff that was shaped by a command that never ran. `blocking` above zero means
-  **do not commit this loop's work** — treat it as the fix loop failing, and take it to the exhausted-loop path in `references/check-failures.md` rather than spending the second loop on a
-  session that was not actually able to work. `blocking` at `0`, whatever `count` says, commits and re-reviews as usual, with `refusedFile` as the re-review's
-  `refused calls file` when it is not `null`.
+  refused command looks like a response to the review, and the next reviewer reads a diff that was shaped by a command that never ran. `blocking` above zero
+  means **do not commit this loop's work** — treat it as the fix loop failing, and take it to the exhausted-loop path in `references/check-failures.md` rather
+  than spending another loop on a session that could not work. `blocking` at `0`, whatever `count` says, commits and re-reviews as usual, with `refusedFile` as
+  the re-review's `refused calls file` when it is not `null`.
 
-**At most two fix loops per item, counted in the run file — not in your own head.** `fixLoops` is what `--fix-loop` maintains, and reading the ceiling off it
-(from the echoed value, or from `status --json`) is what makes it survive the thing most likely to break it: a crash and a `--resume`, after which the session
-that was counting is gone and a fresh one takes over an item that has already burned both its loops. A ceiling held in a session's memory silently resets there;
-one held in the run file does not. It is also the number the run drawer renders, so an item that took two loops says so afterwards.
+**At most <limit> fix loops per item, counted in the run file — not in your own head.** `<limit>` is the run file's `fixLoopLimit`: read it from the line
+`stage --fix-loop` echoes, or from `status --json` whenever you have not seen that line, before the first loop or after a `--resume`;
+a run file without `fixLoopLimit` reads as `2`. Never take it from the trigger you remember, because a resumed driver never saw one. `fixLoops` is what
+`--fix-loop` maintains, and reading both numbers off the run file is what makes the ceiling survive the thing most likely to break it: a crash and a `--resume`,
+after which the session that was counting is gone and a fresh one takes over an item that has already burned some of its loops. A ceiling held in a session's
+memory silently resets there; one held in the run file does not. The run drawer renders the same two numbers, so an item says afterwards how many loops it took
+and how many it had.
 
-When a review says `fix` with `fixLoops` already at `2`, stop looping and read `references/check-failures.md` in full: the item is handed to a human, never
-merged silently because the loop ran out — "merge anyway" is a decision a person makes, not a default — and that menu belongs to an unresolved review verdict
-and to nothing else.
+When a review says `fix` with `fixLoops` at or past the run's `fixLoopLimit`, stop looping and read `references/check-failures.md` in full: the item is handed
+to a human, never merged silently because the loop ran out — "merge anyway" is a decision a person makes, not a default — and that menu belongs to an unresolved
+review verdict and to nothing else.
 
 ## 8. Verify
 
@@ -1016,7 +1054,7 @@ call as the launch.
   the run file exactly as it found it and a fresh attempt simply appends a fresh set of rows — the merge gate never sees a half-written verification, only a
   complete one or none. **The gate is the exit code of the last attempt that produced one**, and no `.status` means there is none.
 - **exit `0`** — every command passed. Merge.
-- **exit `1` or `5`** — when `verify` exits non-zero, read `references/check-failures.md` in full. Red rows feed a fix loop that shares §7's two-loop ceiling;
+- **exit `1` or `5`** — when `verify` exits non-zero, read `references/check-failures.md` in full. Red rows feed a fix loop that shares §7's ceiling;
   when the ceiling runs out with verification still red the item parks, with a channel or without one; exit `5` (nothing to verify with) parks at once. **Never
   merge red** — nothing green-lights a merge except the commands passing.
 - **exit `11`** — a tracker item's `## Done when` names a command no allowlist approves and `stage <id> preflight` did not record (added since, or no record — `--body-hash`, §3):
@@ -1030,6 +1068,8 @@ call as the launch.
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" stage <id> branched
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" cleanup <id>
 ```
+
+(`cleanup` with `timeout: 600000`, §4.)
 
 **In a tracker project, one command comes first** — the branch is pushed before the worktree that holds it is removed:
 
@@ -1063,6 +1103,8 @@ into a branch nobody asked for.
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" merge-check <id>
 ```
+
+(`timeout: 600000`, §4.)
 
 It stages the item `merging`, finds the tree that has `<base>` checked out (creating `.worktrees/_base-<sanitised base>` when none does), tests both
 preconditions there, and prints `{ verdict, baseTree, created, paths?, detail? }` with exit `0` for every verdict. **`<base tree>` below is that `baseTree`.** A
@@ -1120,6 +1162,8 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" st
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" cleanup <id>
 ```
 
+(`cleanup` with `timeout: 600000`, §4.)
+
 **In a tracker project the push comes between the merge and the stage, and the order is not negotiable** — as its own Bash call, never chained onto the
 merge (above):
 
@@ -1138,8 +1182,8 @@ Tracker: `references/tracker.md` §9, _the push and its three outcomes_, has eac
 `cleanup <id>` runs after the stage (and, in a tracker project, after the push) in both modes. It removes the item's worktree with a plain `git worktree remove`
 — **never `--force`**: the one state `--force` would work in, a tree holding something never committed, is the one state it must never be used in — and on the
 merge path only it then deletes `backlog/<id>` with `branch -d` from the base tree and reads the merge commit there for the runner-fix pickup below. It prints
-`{ removed, branchDeleted, branchMergedIntoBase?, runnerFix }`. A non-zero exit is no result: `1` says the item is not `merged` or `branched`, or that no
-`merge-check` recorded a base tree, and nothing was changed.
+`{ removed, branchDeleted, branchMergedIntoBase?, branchError?, runnerFix }`. A non-zero exit is no result: `1` says the item is not `merged` or `branched`,
+or that no `merge-check` recorded a base tree, and nothing was changed.
 
 **The item stays `merged` whatever `removed` says.** The `stage` above landed and was true — the branch is in the base — so never re-stage it to `parked`:
 `removed` only says whether a human is paged.
@@ -1152,7 +1196,8 @@ merge path only it then deletes `backlog/<id>` with `branch -d` from the base tr
 
 `branch -d` runs in the base tree, never `$PWD`: a refusal says something only about the tree it ran in. When `branchDeleted` is `false` and `branchMergedIntoBase`
 is present, `false` means the merge you think happened did not — stop and understand that before the next item builds on a base you may have misread — and
-`true` means the merge is real and the refusal had another cause — `cleanup` asked `git branch --merged <base>` (`references/rationale.md`, §9). The general
+`true` means the merge is real and the refusal had another cause — `cleanup` asked `git branch --merged <base>` (`references/rationale.md`, §9). When it is
+absent beside a `branchError` ending `did not finish within <limit>`, git gave no answer: that is no evidence about the merge, so carry on. The general
 rule: every cleanup command that follows a merge belongs in the tree that merge happened in.
 
 Then the next item starts from the updated `<base>`, so later items build on earlier ones. On a `--base` run that is the whole point: item by item, a phased
@@ -1226,8 +1271,11 @@ is no PR, and `finish` itself deletes the empty run branch or keeps it with one 
 `--status` takes `done`, `aborted`, `failed` or `paused`; anything else exits `1`. Tracker: `finish` also stamps that status on the last-touched claim and the tool
 keeps `orchestrator:queued` by itself — best-effort, nothing to run (`references/tracker.md` §10). Then summarise for the user from `status --json`: what merged or branched,
 what parked and why, what was skipped as `ungroomed` or `needs-answers` and therefore wants a groom pass before the next run — a plan-stale item among them,
-with its marker line. A clean item — no fix loops, no
-retries, green first try — should have produced no ping at all along the way; the summary is where it finally gets mentioned.
+with its marker line — and, apart from those, what was skipped because a session was already working it: give the reason with its `since` time, and say it is
+ready again once that session stops, or once a person clears a leftover (the gate reasons above name the command). Tracker: list every item on hold, the ones
+this run just stopped included, as waiting for a person: a `parked` one to be cleared, never as a groom job, and a `needs-answers` one to be cleared or
+groomed again with its question answered. A clean item — no fix loops, no retries,
+green first try — should have produced no ping at all along the way; the summary is where it finally gets mentioned.
 
 **Any item that finished `branched` owes the user a merge list.** Name those branches in queue order — each was verified against the base its predecessor
 started from, and one carried over from an earlier run (§3's own recognition step) against that run's — with the literal command per branch, and say which
@@ -1254,8 +1302,8 @@ merge and was refused, the work is green, and those branches are what it produce
 still finishes `--status done`; nothing about it failed.
 
 Long steps in between deserve a heartbeat. `watch` stamps one every interval — through the dispatched session in step 4 and through the detached verification in
-step 8, which is precisely why neither of those two can make a healthy run read as stale any more — but review and merge still can outlast the fifteen-minute
-freshness threshold on their own, and a run whose heartbeat goes stale reads to the board (and to a later `init`) as crashed:
+step 8 — and `keepalive` does the same through a review, which is precisely why none of those three can make a healthy run read as stale any more. A long merge
+still can outlast the fifteen-minute freshness threshold on its own, and a run whose heartbeat goes stale reads to the board (and to a later `init`) as crashed:
 
 ```bash
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" heartbeat
@@ -1330,5 +1378,7 @@ Two rules stay here, because a reader who stops at this line still has to know t
 `/backlog` shows the board with every merged item archived — but a `branched` item still reads as open there, because its archive move is committed on
 `backlog/<id>` and lands only when that branch is merged. **Merge those branches before the next run**: until you do, those items stay open and the next run
 queues them again (it recognises the shape and passes them through untouched, §3 — but that is a re-report, not progress). Items left as `ungroomed` or
-`needs-answers` are a `/backlog-groom` pass away from being ready for the next run; parked items are a human decision, and their branches are still there.
+`needs-answers` are a `/backlog-groom` pass away from being ready for the next run, save one a session was already working, which is ready again once that
+session stops or a person clears its leftover stamp or claim; parked items are a human decision, and their branches are still there. In a tracker project a
+parked item, and a `needs-answers` one no groom has rewritten, stays out of every later run until a person clears its hold.
 Anything the work surfaced along the way — a new bug, a follow-on idea — is a `/backlog-capture`, not an edit to an item this run already merged.

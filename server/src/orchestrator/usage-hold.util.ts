@@ -36,7 +36,9 @@ const HOLD_FILE = /^usage-hold(-[A-Za-z0-9-]{1,64})?\.json$/;
 
 /**
  * The hold the files put on one account: the later of its own and the one that names no account, which counts for all of them. `null` asks for no account in
- * particular, and then every file counts. A directory that cannot be listed is no hold, as a file that cannot be read is.
+ * particular, and then every file counts. A directory that cannot be listed is no hold, as a file that cannot be read is. The tick's `readUsageHoldTwin`
+ * (`skills/backlog-tick/tools/tick-hold.mjs`) is the same rule; `test/guards/usage-hold-twin.test.ts` runs the two, and orchestrate.mjs's reader,
+ * over one table.
  */
 export function readHoldFiles(accountId: string | null, nowMs: number): UsageHold | null {
   let files = [usageHoldFile(), usageHoldFile(accountId)];

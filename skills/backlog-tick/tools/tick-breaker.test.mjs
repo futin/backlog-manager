@@ -78,7 +78,7 @@ function withFile(t, text) {
 
 test('readTickSettings — an absent file is the default', (t) => {
   const file = path.join(fixture(t), 'nope.json');
-  assert.deepEqual(readTickSettings(file), { ok: true, haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, resetAt: {}, source: 'default' });
+  assert.deepEqual(readTickSettings(file), { ok: true, haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, maxPoints: null, resetAt: {}, source: 'default' });
 });
 
 test('readTickSettings — a file is read, haltAfter clamped and non-integers read as 3', (t) => {
@@ -89,6 +89,7 @@ test('readTickSettings — a file is read, haltAfter clamped and non-integers re
     maxPrs: 2,
     lowRiskAutoMerge: false,
     maxUsage: null,
+    maxPoints: null,
     resetAt: {},
     source: 'file',
   });
@@ -97,7 +98,7 @@ test('readTickSettings — a file is read, haltAfter clamped and non-integers re
   assert.equal(readTickSettings(withFile(t, { haltAfter: '7' })).haltAfter, 3);
   assert.equal(readTickSettings(withFile(t, { haltAfter: 2.5 })).haltAfter, 3);
   // a file with no haltAfter at all is still a file
-  assert.deepEqual(readTickSettings(withFile(t, {})), { ok: true, haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, resetAt: {}, source: 'file' });
+  assert.deepEqual(readTickSettings(withFile(t, {})), { ok: true, haltAfter: 3, maxPlans: 3, maxPrs: 2, lowRiskAutoMerge: false, maxUsage: null, maxPoints: null, resetAt: {}, source: 'file' });
 });
 
 // PINNED: `test/tick/tick-breaker.test.ts` carries the same rows for the server's `readTickFile`, so the two readers cannot disagree about a hand-edited cap.
@@ -136,6 +137,39 @@ test('readTickSettings — maxUsage: the range and the pinned clamp table', (t) 
     assert.equal(r.maxUsage, want, `maxUsage ${String(raw)}`);
   }
   assert.equal(readTickSettings(path.join(fixture(t), 'nope.json')).maxUsage, null);
+});
+
+// PINNED: the same rows as `POINTS_CAP_CLAMP` in `test/tick/tick-breaker.test.ts` (the server's `readPointsCap`). A whole number between two scores reads as the
+// lower one; anything that is not a whole number reads as null (no limit).
+const POINTS_CAP_CLAMP = [
+  [1, 1],
+  [2, 2],
+  [3, 3],
+  [4, 3],
+  [5, 5],
+  [6, 5],
+  [7, 5],
+  [8, 8],
+  [12, 8],
+  [13, 13],
+  [14, 13],
+  [99, 13],
+  [0, 1],
+  [-5, 1],
+  [2.5, null],
+  ['5', null],
+  [true, null],
+  [null, null],
+  [[5], null],
+  [undefined, null]
+];
+
+test('readTickSettings — maxPoints: the pinned clamp table, and null from a missing file', (t) => {
+  for (const [raw, want] of POINTS_CAP_CLAMP) {
+    const r = readTickSettings(withFile(t, raw === undefined ? {} : { maxPoints: raw }));
+    assert.equal(r.maxPoints, want, `maxPoints ${JSON.stringify(raw)}`);
+  }
+  assert.equal(readTickSettings(path.join(fixture(t), 'nope.json')).maxPoints, null);
 });
 
 test('readTickSettings — the two caps: defaults, file values and the pinned clamp table', (t) => {

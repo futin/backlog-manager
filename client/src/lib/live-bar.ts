@@ -1,6 +1,6 @@
 /**
- * The card's live band, and its one home: which bar a card wears (`liveBarFor`), the queued strip that paints in the same band when no bar does
- * (`queuedStripFor`), and the classification both the bar and the column rank read (`liveKind`).
+ * The card's live band, and its one home: which bar a card wears (`liveBarFor`), the two strips that paint in the same band when no bar does — a run's stop
+ * waiting for a person (`heldStripFor`), then the queued label (`queuedStripFor`) — and the classification both the bar and the column rank read (`liveKind`).
  *
  * It left ItemCard.tsx in #376 for two reasons. A derivation inside a component can only be pinned through a render. And `liveRank` (lib/board-sort.ts)
  * restated `liveBarFor`'s stage checks by hand, under a doc comment claiming the two drew the same set of cards — untrue since #227 drew a bar for a stale
@@ -13,7 +13,7 @@ import { isInProgress, progressLabel } from './item-progress';
 import { ACTIVE_RUN_STAGES } from './run-stage';
 import { claimReading } from './tracker';
 import { ATTENTION_RUN_STAGES } from '../../../shared/types';
-import type { BacklogItem, RunQueueItem, RunStage } from '../../../shared/types';
+import type { BacklogItem, ItemHold, RunQueueItem, RunStage } from '../../../shared/types';
 
 /*
  * `ATTENTION_RUN_STAGES` — the two stages that mean the run has STOPPED and
@@ -172,6 +172,38 @@ export function liveBarFor(item: BacklogItem, run: RunCardState | undefined, now
   return null;
 }
 
+/** What the held strip prints. No `state` and no mark: there is one kind of paint, and its age is part of the sentence. */
+export type HeldStrip = {
+  word: string;
+  /** The run's own reason, or `NO_REASON`. A touch reader has no title, so the item modal prints the same text. */
+  title: string;
+};
+
+/** Said wherever a hold's reason is drawn and the run left none, so the card and the modal cannot word it two ways. */
+export const NO_REASON = 'the run recorded no reason';
+
+/**
+ * The strip of an item an orchestrator run stopped for a person (`BacklogItem.hold`), or null for none. A sibling of `liveBarFor`, not a row of its precedence,
+ * for `queuedStripFor`'s reason: `liveKind` answers "is somebody on this", and a held item is exactly the one nobody may take. It stays out of the In progress
+ * filter and starts no clock; what it does get is the top of its column, which is `sortRank`'s (lib/board-sort.ts).
+ *
+ * Any live bar wins. While the run that stopped the item is still live its own `parked` strip says so, and saying it twice would read as two facts.
+ *
+ * `machine` is a label the caller has already looked up (`machineLabelByHost`), or null for this machine, an unknown host and none recorded: the card names a
+ * machine as its other badges do or not at all. `at` is another machine's text, so an age that does not parse is left out and the words stand without it.
+ */
+export function heldStripFor(hold: ItemHold | undefined, machine: string | null, bar: LiveBar | null, now: number): HeldStrip | null {
+  if (hold === undefined || bar !== null) return null;
+  const age = elapsedSince(hold.at, now);
+  // `now` and `today` are words of their own; every other reading is a length of time.
+  const when = age === null ? null : age === 'now' ? 'just now' : age === 'today' ? age : `${age} ago`;
+  const stopped = hold.kind === 'parked' ? [when === null ? 'parked' : `parked ${when}`] : ['has questions', when];
+  return {
+    word: ['needs you', ...stopped, machine].filter((part) => part !== null).join(' · '),
+    title: hold.reason ?? NO_REASON
+  };
+}
+
 /** What the queued strip prints, in a shape a test can assert directly — `LiveBar`'s sibling, minus the stamp, because the label carries none. */
 export type QueuedStrip = {
   word: string;
@@ -191,10 +223,12 @@ export type QueuedStrip = {
  * for a run that has moved the item past `pending`. `pending` itself draws no live bar (`ACTIVE_RUN_STAGES` leaves it out), so a queued item a run has not
  * reached yet keeps this strip — which is exactly what the label means.
  *
+ * A held item keeps the band too, through `held`: both can be true of one item, and being stopped for a person is the fact to act on.
+ *
  * No elapsed reading on the right: the label has no timestamp to age, and the band stays empty there rather than inventing one.
  */
-export function queuedStripFor(queued: 'live' | 'stale' | null | undefined, bar: LiveBar | null): QueuedStrip | null {
-  if (bar !== null) return null;
+export function queuedStripFor(queued: 'live' | 'stale' | null | undefined, bar: LiveBar | null, held: HeldStrip | null): QueuedStrip | null {
+  if (bar !== null || held !== null) return null;
   if (queued === 'live') return { word: 'queued', state: 'live' };
   if (queued === 'stale')
     return {

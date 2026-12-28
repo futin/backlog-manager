@@ -75,7 +75,8 @@ export function useAction(): Action {
           if (mounted.current) setError(errorMessage(err));
         }
       )
-      // Both halves cleared on BOTH settle paths — a spawn that threw started no session, and the server's own lock is likewise cleared there.
+      // Both halves cleared on BOTH settle paths. This guard only stops the second click of one press; a failed spawn that may still have started a session
+      // (#877) is the server's to hold, and its own lock answers the next click with a 409.
       .finally(() => {
         busyRef.current = false;
         if (mounted.current) setBusy(false);

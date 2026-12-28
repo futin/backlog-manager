@@ -531,6 +531,29 @@ describe('LaunchSheet', () => {
         expect(screen.getByRole('button', { name: 'launch' })).toBeEnabled();
       });
 
+      // Two fields report validity through one callback, so the sheet must wait on both: the second one parsing again may not clear the first one's red.
+      it('stays locked while either number field is red, and sends the cap once both parse', async () => {
+        const { calls, section, limit } = await openPrReviewer();
+        const max = within(section).getByRole('textbox', { name: 'Max reviewers' });
+        const launch = () => screen.getByRole('button', { name: 'launch' });
+        await userEvent.type(max, '0');
+        expect(launch()).toBeDisabled();
+        await userEvent.clear(limit);
+        await userEvent.type(limit, '0');
+        await userEvent.clear(limit);
+        await userEvent.type(limit, '300');
+        expect(launch()).toBeDisabled();
+        // The limit field unmounting reports itself valid; the cap is still red.
+        await userEvent.click(within(section).getByRole('button', { name: 'Same for all groups' }));
+        expect(launch()).toBeDisabled();
+        await userEvent.click(within(section).getByRole('button', { name: 'Big and small groups' }));
+        await userEvent.clear(max);
+        expect(launch()).toBeEnabled();
+        await userEvent.type(max, '4');
+        const body = await launchNow(calls);
+        expect(body.review).toEqual({ ...DEFAULT_REVIEW_CONFIG, maxGroups: 4 });
+      });
+
       it('unlocks launch when Finish goes to In place, and the request carries no review key', async () => {
         const { calls, limit } = await openPrReviewer();
         await userEvent.clear(limit);
@@ -1067,6 +1090,36 @@ describe('LaunchSheet', () => {
       expect((screen.getByLabelText('Effort') as HTMLSelectElement).value).toBe('medium');
       const body = await launchBody(calls, 'Start on Pro');
       expect(body).toMatchObject({ model: 'sonnet', effort: 'medium' });
+    });
+
+    // #884: the ceiling is the machine's own. Home runs up to bypassPermissions here and Pro only to acceptEdits, so Home's list on Pro would offer two modes
+    // Pro's dashboard clamps, and the seed (`auto`) would be sent above what the sheet can honour.
+    it("offers a remote machine's own permission modes and sends one it can run, giving Home its own back", async () => {
+      const calls = stub({
+        offers: { ...proSuggested(), machines: [homeOffer({ maxPermission: 'bypassPermissions' }), proOffer({ maxPermission: 'acceptEdits' })] },
+        plan: { ...PLAN, allowedModes: ['plan', 'acceptEdits', 'auto', 'bypassPermissions'], defaultMode: 'auto' }
+      });
+      renderSheet({ item: ITEM, onClose: () => {} });
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Start on Pro' })).toBeEnabled());
+      expect(options('Permission mode')).toEqual(['plan', 'acceptEdits']);
+      expect(screen.getByLabelText('Permission mode')).toHaveValue('acceptEdits');
+
+      await userEvent.click(screen.getByRole('button', { name: /^Home\b/ }));
+      expect(options('Permission mode')).toEqual(['plan', 'acceptEdits', 'auto', 'bypassPermissions']);
+      expect(screen.getByLabelText('Permission mode')).toHaveValue('auto');
+
+      await userEvent.click(screen.getByRole('button', { name: /^Pro\b/ }));
+      const body = await launchBody(calls, 'Start on Pro');
+      expect(body).toMatchObject({ machine: 'Pro', permissionMode: 'acceptEdits' });
+    });
+
+    it("offers a remote machine's higher modes when its ceiling is above Home's", async () => {
+      const calls = stub({ offers: proSuggested() });
+      renderSheet({ item: ITEM, onClose: () => {} });
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Start on Pro' })).toBeEnabled());
+      expect(options('Permission mode')).toEqual(['plan', 'acceptEdits', 'auto']);
+      await userEvent.selectOptions(screen.getByLabelText('Permission mode'), 'auto');
+      expect(await launchBody(calls, 'Start on Pro')).toMatchObject({ machine: 'Pro', permissionMode: 'auto' });
     });
 
     // Final-review I4: the state under a narrowed select is the Settings default, so home gets back `opus`/`max` — not Pro's first-listed sonnet/medium.

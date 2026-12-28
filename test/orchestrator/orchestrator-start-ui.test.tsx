@@ -10,13 +10,22 @@ import { OrchestrateSheet } from '../../client/src/components/board/OrchestrateS
 import { SettingsProvider } from '../../client/src/hooks/useSettings';
 import type { SourceSection } from '../../client/src/lib/sources';
 import rawFixture from '../fixtures/orchestrator-run.json';
-import { daysAgoDate } from '../helpers/dates';
+import { daysAgoDate, daysAgoStamp } from '../helpers/dates';
 import { pickProject } from '../helpers/filter-bar';
 import { homeOffer, homeOnly, proOffer, proSuggested } from '../helpers/offers';
 import { NO_MACHINE_TEXT } from '../../client/src/lib/dashboards';
 import { DEFAULT_REVIEW_CONFIG } from '../../shared/agent';
 import { RUN_IN_PROGRESS_CODE } from '../../shared/types';
-import type { AgentsStatus, BacklogItem, OrchestratorRun, OrchestratorRunsPayload, ProjectOffers, ProjectSummary } from '../../shared/types';
+import type {
+  AgentsStatus,
+  BacklogItem,
+  MergeCheckResult,
+  OrchestratorRun,
+  OrchestratorRunsPayload,
+  ProjectOffers,
+  ProjectSummary,
+  StartOrchestrateRequest
+} from '../../shared/types';
 import { OrchestratorRunsProvider } from '../../client/src/hooks/OrchestratorRunsContext';
 import { settle } from '../helpers/settle';
 
@@ -62,6 +71,13 @@ const READY: AgentsStatus = {
   spawnAvailable: true,
   spawnMaxPermission: 'acceptEdits',
   projectPaths: ['/abs/alpha']
+};
+
+/** A merge-check answer for a project whose settings files grant neither merge command. */
+const UNCOVERED: MergeCheckResult = {
+  covered: false,
+  source: null,
+  missing: ['Bash(git merge --no-ff *)', 'Bash(git -C "/abs/alpha" merge --no-ff *)']
 };
 
 const PROJECTS: ProjectSummary[] = [
@@ -168,7 +184,7 @@ describe('toolbar Orchestrate button', () => {
         : url.includes('/api/orchestrator/runs')
           ? ({ runs, starting: [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload)
           : url.includes('/api/agents/merge-check')
-            ? { covered: true, source: null }
+            ? { covered: true, source: null, missing: [] }
             : // task-32: the sheet fires this on mount, unconditionally (unlike
               // merge-check, no mode gates it). Its own branch rather than the
               // `/api/items` catch-all below for exactly the reason merge-check's
@@ -287,6 +303,32 @@ describe('toolbar Orchestrate button', () => {
 
     const picker = (await screen.findByLabelText('Merge mode')) as HTMLSelectElement;
     expect([...picker.options].map((o) => o.textContent)).toEqual(labels);
+  });
+
+  // The clock's own path, board to sheet to hook: a hand claim is only abandoned measured against a real `now`. With any hop handing over a wrong clock the
+  // claim never ages, the card offers the item and the sheet hides it.
+  it('offers an item whose hand claim went silent 16 minutes ago, and not one that is still beating', async () => {
+    const claimed = (n: number, minutes: number): BacklogItem => {
+      const beat = new Date(Date.now() - minutes * 60_000).toISOString();
+      return fakeItem({
+        section: 'bugs',
+        id: `#${n}`,
+        title: `claimed ${n}`,
+        projectPath: PROJECTS[0].path,
+        path: `gh:futin/x#${n}`,
+        source: 'github',
+        started: beat,
+        phase: 'execute',
+        holder: { session: `session-${n}`, heartbeat: beat }
+      });
+    };
+    stub({ projects: [{ ...PROJECTS[0], source: 'github' }], items: [claimed(15, 16), claimed(16, 1)] });
+    await renderNarrowed('github');
+    await userEvent.click(await screen.findByRole('button', { name: 'Orchestrate' }));
+
+    expect(await screen.findByRole('checkbox', { name: 'select #15' })).toBeChecked();
+    expect(screen.queryByRole('checkbox', { name: 'select #16' })).not.toBeInTheDocument();
+    expect(screen.getByText('1 hidden: 1 in progress')).toBeInTheDocument();
   });
 
   // --- bug-16: the click may re-ask a stale project-visibility block -----
@@ -561,6 +603,7 @@ describe('OrchestrateSheet', () => {
           source="github"
           items={[]}
           spawnMaxPermission="acceptEdits"
+          now={Date.now()}
           onClose={onClose}
           refresh={refresh}
           {...props}
@@ -614,7 +657,7 @@ describe('OrchestrateSheet', () => {
    */
   function stubOrchestrate(
     res: { ok: boolean; status: number; body: unknown },
-    mergeCheck: { covered: boolean; source: string | null } | 'fail' = { covered: true, source: null },
+    mergeCheck: MergeCheckResult | 'fail' = { covered: true, source: null, missing: [] },
     // task-44. Defaulted to 'ok' so every case above is untouched; 'fail'
     // is what lets one case prove a failed branch read still launches.
     // 'nomain' (#285) answers a list without `main`, for the union-in-front case.
@@ -814,7 +857,7 @@ describe('OrchestrateSheet', () => {
       effort: 'high',
       permissionMode: 'plan',
       mergeMode: 'merge',
-      questionMode: 'park', base: 'main'
+      questionMode: 'park', fixLoopLimit: 2, base: 'main'
     });
     expect(onClose).toHaveBeenCalled();
   });
@@ -868,7 +911,9 @@ describe('OrchestrateSheet', () => {
     await toModes();
     await userEvent.click(screen.getByRole('button', { name: 'start' }));
     await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].body).toEqual({ project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', base: 'main' });
+    expect(calls[0].body).toEqual({
+      project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', fixLoopLimit: 2, base: 'main'
+    });
   });
 
   // --- Test case 7 ---------------------------------------------------
@@ -1021,7 +1066,9 @@ describe('OrchestrateSheet', () => {
     await userEvent.click(screen.getByRole('button', { name: 'start' }));
 
     await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].body).toEqual({ project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', base: 'main' });
+    expect(calls[0].body).toEqual({
+      project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', fixLoopLimit: 2, base: 'main'
+    });
   });
 
   it('sends exactly the still-checked ids, in board order, once one is unchecked', async () => {
@@ -1038,6 +1085,7 @@ describe('OrchestrateSheet', () => {
       permissionMode: 'acceptEdits',
       mergeMode: 'merge',
       questionMode: 'park',
+      fixLoopLimit: 2,
       base: 'main',
       ids: ['bug-1', 'task-2']
     });
@@ -1066,6 +1114,16 @@ describe('OrchestrateSheet', () => {
     expect(screen.queryByRole('button', { name: 'start' })).not.toBeInTheDocument();
   });
 
+  // The points limit's own refusal holds `next` back the same way: nothing here is scored, so nothing is under any limit.
+  it('disables next, with a reason, when the points limit hides every row, and "any" lifts it', async () => {
+    await renderSheet({ items: THREE });
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'max points' }), '5');
+    expect(screen.getByRole('button', { name: 'next' })).toBeDisabled();
+    expect(screen.getByText('nothing in this queue is scored 5 or below. Raise the limit, or pick any.')).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'max points' }), 'any');
+    expect(screen.getByRole('button', { name: 'next' })).toBeEnabled();
+  });
+
   it('re-enables next as soon as one row is checked again', async () => {
     const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
     await renderSheet({ items: THREE });
@@ -1082,6 +1140,7 @@ describe('OrchestrateSheet', () => {
       permissionMode: 'acceptEdits',
       mergeMode: 'merge',
       questionMode: 'park',
+      fixLoopLimit: 2,
       base: 'main',
       ids: ['task-2']
     });
@@ -1104,7 +1163,9 @@ describe('OrchestrateSheet', () => {
     await userEvent.click(screen.getByRole('button', { name: 'start' }));
 
     await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].body).toEqual({ project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', base: 'main' });
+    expect(calls[0].body).toEqual({
+      project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', fixLoopLimit: 2, base: 'main'
+    });
   });
 
   /* An ungroomed item is a legal pick. The run really will queue it, gate
@@ -1139,9 +1200,108 @@ describe('OrchestrateSheet', () => {
       permissionMode: 'acceptEdits',
       mergeMode: 'merge',
       questionMode: 'park',
+      fixLoopLimit: 2,
       base: 'main',
       ids: ['bug-2']
     });
+  });
+
+  // --- Items somebody is already working on -------------------------------
+  // The queue leaves them out, but the ticks still speak about them: `selected` covers every open row, so an item that is picked up and put down again while
+  // the sheet is open comes back exactly as the person left it, and their untick can never be lost into a whole-queue request.
+
+  /** `item` with a session's stamp on it, as the board's next poll would hand it over. */
+  const stamped = (item: BacklogItem): BacklogItem => ({ ...item, started: daysAgoStamp(0), phase: 'execute' });
+  const [BUG_1, TASK_1, TASK_2] = THREE;
+  /** From step 1 to a posted request; answers its body. */
+  async function launch(calls: { url: string; body: unknown }[]): Promise<StartOrchestrateRequest> {
+    await toModes();
+    await userEvent.click(screen.getByRole('button', { name: 'start' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    return calls[0].body as StartOrchestrateRequest;
+  }
+
+  it('offers no checkbox for an item in progress, and an untouched launch still sends no ids', async () => {
+    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
+    await renderSheet({ items: [BUG_1, stamped(TASK_1)] });
+    expect(boxFor('bug-1')).toBeChecked();
+    expect(screen.queryByRole('checkbox', { name: 'select task-1' })).not.toBeInTheDocument();
+    expect('ids' in (await launch(calls))).toBe(false);
+  });
+
+  it('refuses next when every item is in progress', async () => {
+    await renderSheet({ items: THREE.map(stamped) });
+    expect(screen.getByRole('button', { name: 'next' })).toBeDisabled();
+    expect(screen.getByText('every open bug and task here is already being worked on.')).toBeInTheDocument();
+  });
+
+  it('refuses next once the only ticked item goes in progress, and starts nothing', async () => {
+    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
+    const { rerender } = await renderSheet({ items: THREE });
+    await userEvent.click(screen.getByRole('button', { name: 'select none' }));
+    await userEvent.click(boxFor('task-1'));
+    expect(screen.getByRole('button', { name: 'next' })).toBeEnabled();
+
+    rerender({ items: [BUG_1, stamped(TASK_1), TASK_2] });
+
+    expect(screen.getByRole('button', { name: 'next' })).toBeDisabled();
+    expect(screen.getByText('pick at least one item, or select all to drain the queue.')).toBeInTheDocument();
+    expect(calls).toHaveLength(0);
+  });
+
+  it('refuses start when the only ticked item goes in progress on step 3', async () => {
+    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
+    const { rerender } = await renderSheet({ items: THREE });
+    await userEvent.click(screen.getByRole('button', { name: 'select none' }));
+    await userEvent.click(boxFor('task-1'));
+    await toModes();
+
+    rerender({ items: [BUG_1, stamped(TASK_1), TASK_2] });
+
+    expect(screen.getByRole('button', { name: 'start' })).toBeDisabled();
+    expect(screen.getByText('pick at least one item, or select all to drain the queue.')).toBeInTheDocument();
+    expect(calls).toHaveLength(0);
+  });
+
+  it('sends the ids of the rest when an unticked item goes in progress, never the whole queue', async () => {
+    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
+    const { rerender } = await renderSheet({ items: [BUG_1, TASK_1] });
+    await userEvent.click(boxFor('task-1'));
+    rerender({ items: [BUG_1, stamped(TASK_1)] });
+    expect((await launch(calls)).ids).toEqual(['bug-1']);
+  });
+
+  it('brings a released item back the way the person left it: unticked, or ticked when nothing was touched', async () => {
+    const { rerender } = await renderSheet({ items: [BUG_1, TASK_1] });
+    rerender({ items: [BUG_1, stamped(TASK_1)] });
+    expect(screen.queryByRole('checkbox', { name: 'select task-1' })).not.toBeInTheDocument();
+    rerender({ items: [BUG_1, TASK_1] });
+    expect(boxFor('task-1')).toBeChecked();
+
+    await userEvent.click(boxFor('task-1'));
+    rerender({ items: [BUG_1, stamped(TASK_1)] });
+    rerender({ items: [BUG_1, TASK_1] });
+    expect(boxFor('task-1')).not.toBeChecked();
+  });
+
+  it('is the whole-queue request again after an untick and a re-tick, whatever is in progress', async () => {
+    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
+    const { rerender } = await renderSheet({ items: [BUG_1, TASK_1, stamped(TASK_2)] });
+    await userEvent.click(boxFor('task-1'));
+    await userEvent.click(boxFor('task-1'));
+    // The first untick wrote the whole queue out as a list. Had that list left the held row out, it would come back unticked here.
+    rerender({ items: THREE });
+    expect(boxFor('task-2')).toBeChecked();
+    rerender({ items: [BUG_1, TASK_1, stamped(TASK_2)] });
+    expect('ids' in (await launch(calls))).toBe(false);
+  });
+
+  it('is the whole-queue request again after select none and select all, whatever is in progress', async () => {
+    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
+    await renderSheet({ items: [BUG_1, TASK_1, stamped(TASK_2)] });
+    await userEvent.click(screen.getByRole('button', { name: 'select none' }));
+    await userEvent.click(screen.getByRole('button', { name: 'select all' }));
+    expect('ids' in (await launch(calls))).toBe(false);
   });
 
   /* The existing disclaimer promises the run may re-gate an item to a
@@ -1190,7 +1350,9 @@ describe('OrchestrateSheet', () => {
     await userEvent.click(screen.getByRole('button', { name: 'start' }));
 
     await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].body).toEqual({ project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', base: 'main' });
+    expect(calls[0].body).toEqual({
+      project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', fixLoopLimit: 2, base: 'main'
+    });
   });
 
   // =====================================================================
@@ -1251,7 +1413,9 @@ describe('OrchestrateSheet', () => {
     await userEvent.click(screen.getByRole('button', { name: 'start' }));
 
     await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].body).toEqual({ project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'pr', questionMode: 'park', base: 'main' });
+    expect(calls[0].body).toEqual({
+      project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'pr', questionMode: 'park', fixLoopLimit: 2, base: 'main'
+    });
   });
 
   // A files project, one with no `backlog/`, and one whose marker the build cannot read all have a source that is not `github`, and the server refuses `pr`
@@ -1272,7 +1436,9 @@ describe('OrchestrateSheet', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'start' }));
     await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].body).toEqual({ project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', base: 'main' });
+    expect(calls[0].body).toEqual({
+      project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', fixLoopLimit: 2, base: 'main'
+    });
   });
 
   // A stored `branch` default is valid for every source and must survive the fallback untouched.
@@ -1299,7 +1465,9 @@ describe('OrchestrateSheet', () => {
     await userEvent.click(screen.getByRole('button', { name: 'start' }));
 
     await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].body).toEqual({ project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', base: 'main' });
+    expect(calls[0].body).toEqual({
+      project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', fixLoopLimit: 2, base: 'main'
+    });
   });
 
   // --- Test case 3 -----------------------------------------------------
@@ -1316,12 +1484,14 @@ describe('OrchestrateSheet', () => {
     await userEvent.click(screen.getByRole('button', { name: 'start' }));
 
     await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].body).toEqual({ project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', base: 'main' });
+    expect(calls[0].body).toEqual({
+      project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', fixLoopLimit: 2, base: 'main'
+    });
   });
 
   // --- Test case 4 -----------------------------------------------------
   it('shows the setup hint, naming the file and the JSON to paste, when merge-check reports no coverage', async () => {
-    stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: false, source: null });
+    stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, UNCOVERED);
     await renderSheet();
     await toModes();
 
@@ -1331,16 +1501,34 @@ describe('OrchestrateSheet', () => {
     // — case 5 below is the mirror case (waiting for something to stay
     // ABSENT), which `findBy` cannot prove and is handled differently.
     expect(await screen.findByText(/settings\.local\.json/)).toBeInTheDocument();
+    // #884: the check reads three files and answers `covered: false` only when all three TOGETHER miss a command, so the hint states that — never that one
+    // file has no rule, which is untrue of a settings.local.json holding a narrower one — and names the per-user file only as the place to add the rule.
+    const hint = document.querySelector('.orchestrate-merge-hint p')?.textContent ?? '';
+    expect(hint).toContain('Your settings files, taken together, do not allow every git merge command this run uses.');
+    expect(hint).toContain('Add this to /abs/alpha/.claude/settings.local.json, creating it');
+    expect(hint).not.toMatch(/has no git merge allow rule/);
     expect(screen.getByText('git merge')).toBeInTheDocument();
     // Both rules of the pair (#269): the -C one, naming this project's own path, covers a real merge; the other the -C-less probe.
     const json = document.querySelector('.orchestrate-merge-hint-json')?.textContent ?? '';
     expect(JSON.parse(json)).toEqual({ permissions: { allow: ['Bash(git merge --no-ff *)', 'Bash(git -C "/abs/alpha" merge --no-ff *)'] } });
   });
 
+  // The rules another settings file already grants are left out: listed anyway, the hint reads as if that file had never been checked.
+  it('lists only the rules merge-check reports missing', async () => {
+    const mergeRule = 'Bash(git -C "/abs/alpha" merge --no-ff *)';
+    stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: false, source: null, missing: [mergeRule] });
+    await renderSheet();
+    await toModes();
+
+    expect(await screen.findByText(/settings\.local\.json/)).toBeInTheDocument();
+    const json = document.querySelector('.orchestrate-merge-hint-json')?.textContent ?? '';
+    expect(JSON.parse(json)).toEqual({ permissions: { allow: [mergeRule] } });
+  });
+
   // A pr run asks the classifier for the same `git merge` at every item, so the no-allow-rule hint applies to it exactly as it does to merge (spec §5).
   it('shows the setup hint for pr mode as it does for merge mode', async () => {
     localStorage.setItem('backlog-manager.settings', JSON.stringify({ orchestrateDefaultMergeMode: 'pr' }));
-    stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: false, source: null });
+    stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, UNCOVERED);
     await renderSheet({ source: 'github' });
     await toModes();
 
@@ -1349,7 +1537,7 @@ describe('OrchestrateSheet', () => {
 
   it('shows no setup hint for branch mode even when merge-check reports no coverage', async () => {
     localStorage.setItem('backlog-manager.settings', JSON.stringify({ orchestrateDefaultMergeMode: 'branch' }));
-    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: false, source: null });
+    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, UNCOVERED);
     await renderSheet({ source: 'github' });
     await toModes();
 
@@ -1445,7 +1633,7 @@ describe('OrchestrateSheet', () => {
       settle({
         ok: true,
         status: 200,
-        json: () => Promise.resolve({ covered: true, source: '/abs/alpha/.claude/settings.json' })
+        json: () => Promise.resolve({ covered: true, source: '/abs/alpha/.claude/settings.json', missing: [] })
       } as Response);
     });
 
@@ -1601,8 +1789,8 @@ describe('OrchestrateSheet', () => {
     expect(screen.queryByRole('button', { name: 'back' })).not.toBeInTheDocument();
   });
 
-  it('puts all five pickers on step 3 and none of them before it', async () => {
-    const labels = ['Permission mode', 'Model', 'Effort', 'Merge mode', 'Question mode'];
+  it('puts all six pickers on step 3 and none of them before it', async () => {
+    const labels = ['Permission mode', 'Model', 'Effort', 'Merge mode', 'Question mode', 'Fix loops per item'];
     await renderSheet({ items: THREE });
 
     for (const label of labels) expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
@@ -1691,8 +1879,55 @@ describe('OrchestrateSheet', () => {
       project: '/abs/alpha',
       permissionMode: 'acceptEdits',
       mergeMode: 'merge',
-      questionMode: 'decide', base: 'main'
+      questionMode: 'decide', fixLoopLimit: 2, base: 'main'
     });
+  });
+
+  // --- The fix-loop stepper ---
+
+  const fixLoops = (): string | null => screen.getByLabelText('Fix loops per item').textContent;
+
+  it('seeds the fix loops from Settings and posts them untouched', async () => {
+    localStorage.setItem('backlog-manager.settings', JSON.stringify({ orchestrateDefaultFixLoops: 4 }));
+    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
+    await renderSheet();
+    await toModes();
+    expect(fixLoops()).toBe('4');
+
+    await userEvent.click(screen.getByRole('button', { name: 'start' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect((calls[0].body as StartOrchestrateRequest).fixLoopLimit).toBe(4);
+  });
+
+  // One launch's pick, never a new default: the sheet does not write Settings.
+  it('posts the stepped fix loops and leaves the stored setting alone', async () => {
+    localStorage.setItem('backlog-manager.settings', JSON.stringify({ orchestrateDefaultFixLoops: 4 }));
+    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
+    await renderSheet();
+    await toModes();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Increase Fix loops per item' }));
+    expect(fixLoops()).toBe('5');
+    await userEvent.click(screen.getByRole('button', { name: 'start' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect((calls[0].body as StartOrchestrateRequest).fixLoopLimit).toBe(5);
+    expect(JSON.parse(localStorage.getItem('backlog-manager.settings') ?? '{}').orchestrateDefaultFixLoops).toBe(4);
+  });
+
+  // A hand-edited figure off the scale would be a 400 from the server. What the stepper shows is what is sent, and both are on the scale.
+  it.each([
+    [99, 6],
+    ['abc', 2]
+  ])('shows and posts a stored fix-loop setting of %p as %i', async (stored, expected) => {
+    localStorage.setItem('backlog-manager.settings', JSON.stringify({ orchestrateDefaultFixLoops: stored }));
+    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
+    await renderSheet();
+    await toModes();
+    expect(fixLoops()).toBe(String(expected));
+
+    await userEvent.click(screen.getByRole('button', { name: 'start' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect((calls[0].body as StartOrchestrateRequest).fixLoopLimit).toBe(expected);
   });
 
   // =====================================================================
@@ -1752,6 +1987,7 @@ describe('OrchestrateSheet', () => {
       permissionMode: 'acceptEdits',
       mergeMode: 'merge',
       questionMode: 'park',
+      fixLoopLimit: 2,
       base: 'main',
       ids: ['task-1', 'bug-1', 'task-2']
     });
@@ -1780,7 +2016,7 @@ describe('OrchestrateSheet', () => {
       project: '/abs/alpha',
       permissionMode: 'acceptEdits',
       mergeMode: 'merge',
-      questionMode: 'park', base: 'main'
+      questionMode: 'park', fixLoopLimit: 2, base: 'main'
     });
   });
 
@@ -1814,6 +2050,7 @@ describe('OrchestrateSheet', () => {
       permissionMode: 'acceptEdits',
       mergeMode: 'merge',
       questionMode: 'park',
+      fixLoopLimit: 2,
       base: 'main',
       ids: ['bug-1', 'task-2', 'task-3']
     });
@@ -1885,7 +2122,7 @@ describe('OrchestrateSheet', () => {
     // offer alternatives to the default, so losing it must cost only the
     // alternatives — a sheet that refused to start here would fail every
     // ordinary run over a feature that run never used.
-    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: true, source: null }, 'fail');
+    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: true, source: null, missing: [] }, 'fail');
     await renderSheet();
     await toModes();
 
@@ -1897,7 +2134,7 @@ describe('OrchestrateSheet', () => {
 
   // #285: the branch list is a `useFetched` read — anything but `ok` reads as `['main']`, and an `ok` lacking `main` gets it unioned in front.
   it('offers exactly one base, main, when the branch read fails', async () => {
-    stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: true, source: null }, 'fail');
+    stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: true, source: null, missing: [] }, 'fail');
     await renderSheet();
     await toModes();
     const options = [...(screen.getByLabelText('Base branch') as HTMLSelectElement).options].map((o) => o.value);
@@ -1905,7 +2142,7 @@ describe('OrchestrateSheet', () => {
   });
 
   it('puts main first when the branch read lacks it', async () => {
-    stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: true, source: null }, 'nomain');
+    stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } }, { covered: true, source: null, missing: [] }, 'nomain');
     await renderSheet();
     await toModes();
     await waitFor(() => expect((screen.getByLabelText('Base branch') as HTMLSelectElement).options).toHaveLength(3));
@@ -1932,7 +2169,7 @@ describe('OrchestrateSheet', () => {
   // Merge mode back as the person had it (Review Focus 5) and leaves a narrowed-away model on the Settings default.
   describe('run on', () => {
     const OK = { ok: true, status: 201, body: { sessionId: 'sess-9' } };
-    const covered = { covered: true, source: null };
+    const covered = { covered: true, source: null, missing: [] };
     const options = (label: string): string[] => [...(screen.getByLabelText(label) as HTMLSelectElement).options].map((o) => o.value);
 
     it('draws no group for home-only offers and sends the body it always sent, with no machine key', async () => {
@@ -1943,7 +2180,9 @@ describe('OrchestrateSheet', () => {
       await waitFor(() => expect(screen.getByRole('button', { name: 'start' })).toBeEnabled());
       await userEvent.click(screen.getByRole('button', { name: 'start' }));
       await waitFor(() => expect(calls).toHaveLength(1));
-      expect(calls[0].body).toEqual({ project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', base: 'main' });
+      expect(calls[0].body).toEqual({
+        project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', fixLoopLimit: 2, base: 'main'
+      });
       expect(calls[0].body).not.toHaveProperty('machine');
     });
 
@@ -1974,9 +2213,51 @@ describe('OrchestrateSheet', () => {
         permissionMode: 'acceptEdits',
         mergeMode: 'pr',
         questionMode: 'park',
+        fixLoopLimit: 2,
         base: 'main',
         machine: 'Pro'
       });
+    });
+
+    // #884: Home's ceiling says nothing about Pro's. The seed (`auto`) and the pick stay the person's; what the select shows and Start sends is what Pro can run.
+    it("offers a remote machine's own permission modes and sends one it can run, giving Home its own back", async () => {
+      const machines = [homeOffer({ maxPermission: 'bypassPermissions' }), proOffer({ maxPermission: 'acceptEdits' })];
+      const calls = stubOrchestrate(OK, covered, 'ok', { ...proSuggested(), machines });
+      await renderSheet({ spawnMaxPermission: 'bypassPermissions' });
+      await toModes();
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Start on Pro' })).toBeEnabled());
+      expect(options('Permission mode')).toEqual(['plan', 'acceptEdits']);
+      expect(screen.getByLabelText('Permission mode')).toHaveValue('acceptEdits');
+
+      await userEvent.click(screen.getByRole('button', { name: /^Home\b/ }));
+      expect(options('Permission mode')).toEqual(['plan', 'acceptEdits', 'auto', 'bypassPermissions']);
+      expect(screen.getByLabelText('Permission mode')).toHaveValue('auto');
+
+      await userEvent.click(screen.getByRole('button', { name: /^Pro\b/ }));
+      await userEvent.click(screen.getByRole('button', { name: 'Start on Pro' }));
+      await waitFor(() => expect(calls).toHaveLength(1));
+      expect(calls[0].body).toMatchObject({ machine: 'Pro', permissionMode: 'acceptEdits' });
+    });
+
+    // The sheet already holds Home's ceiling, from the agents status it is redrawn on; the offer's copy is as old as the offers read.
+    it('takes Home’s ceiling from the sheet and never from Home’s own offer', async () => {
+      stubOrchestrate(OK, covered, 'ok', { ...proSuggested(), machines: [homeOffer({ maxPermission: 'plan' }), proOffer()] });
+      await renderSheet({ spawnMaxPermission: 'bypassPermissions' });
+      await toModes();
+      await userEvent.click(await screen.findByRole('button', { name: /^Home\b/ }));
+      expect(options('Permission mode')).toEqual(['plan', 'acceptEdits', 'auto', 'bypassPermissions']);
+    });
+
+    it('offers a mode above Home’s ceiling on a machine that runs it', async () => {
+      const calls = stubOrchestrate(OK, covered, 'ok', proSuggested());
+      await renderSheet({ spawnMaxPermission: 'acceptEdits' });
+      await toModes();
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Start on Pro' })).toBeEnabled());
+      expect(options('Permission mode')).toEqual(['plan', 'acceptEdits', 'auto']);
+      await userEvent.selectOptions(screen.getByLabelText('Permission mode'), 'auto');
+      await userEvent.click(screen.getByRole('button', { name: 'Start on Pro' }));
+      await waitFor(() => expect(calls).toHaveLength(1));
+      expect(calls[0].body).toMatchObject({ machine: 'Pro', permissionMode: 'auto' });
     });
 
     it('puts the group above every other field of the step', async () => {
@@ -2035,7 +2316,7 @@ describe('OrchestrateSheet', () => {
     });
 
     it('does not ask for the local merge-check while a remote machine is picked', async () => {
-      const calls = stubOrchestrate(OK, { covered: false, source: null }, 'ok', proSuggested());
+      const calls = stubOrchestrate(OK, UNCOVERED, 'ok', proSuggested());
       await renderSheet();
       await toModes();
       await waitFor(() => expect(screen.getByRole('button', { name: 'Start on Pro' })).toBeEnabled());

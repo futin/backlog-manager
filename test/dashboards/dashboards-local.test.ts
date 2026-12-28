@@ -36,8 +36,8 @@ describe('a dashboard entry at Home’s address', () => {
     expect((await svc.machine('S', DOCKER_ENV))?.id).toBe('S');
     expect((await svc.machine('home', DOCKER_ENV))?.id).toBe('home');
     expect((await svc.machine(undefined, DOCKER_ENV))?.id).toBe('home');
-    expect(await svc.byHost('S', DOCKER_ENV)).toBeNull();
-    expect((await svc.byHost('linux', DOCKER_ENV))?.id).toBe('Linux');
+    expect(await svc.byHost('S', DOCKER_ENV)).toEqual([]);
+    expect((await svc.byHost('linux', DOCKER_ENV)).map((m) => m.id)).toEqual(['Linux']);
   });
 
   it('is marked local in the view, with its pick and Home’s token var', async () => {

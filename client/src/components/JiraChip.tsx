@@ -13,21 +13,24 @@ import { useNow } from '../hooks/useNow';
 import { useSweep } from '../hooks/useSweep';
 import { useTimeZone } from '../hooks/TimeZoneContext';
 import { JIRA_BOARD_KEY, accessPhrase, boardsByName, pickBoard } from '../lib/jira-boards';
+import { jiraUnreadLine, type JiraConfig, type JiraFacts } from '../lib/jira-config';
 import { failurePhrase } from '../lib/jira-copy';
 import { initialsOf } from '../lib/jira';
-import { TONE_WORD, fastestInterval, jiraDown, newestAge, serviceTone } from '../lib/service-status';
+import { fastestInterval, jiraDown, jiraUnread, newestAge, serviceTone, serviceWord } from '../lib/service-status';
 import { checkedAge, mentionsCheckGate } from '../lib/jira-mentions';
 import { sweepJiraMentions } from '../lib/jira-api';
 import { pollAge, polledPhrase } from '../lib/tracker';
 import type { JiraPage } from '../lib/jira-page';
 import type { Section } from '../lib/sections';
-import { JIRA_MENTIONS_ISSUE_CAP, JIRA_MENTIONS_POLL_MS, type JiraBoardStatus, type JiraStatusPayload } from '../../../shared/types';
+import { JIRA_MENTIONS_ISSUE_CAP, JIRA_MENTIONS_POLL_MS, type JiraBoardStatus } from '../../../shared/types';
 
 /**
  * The Jira status pill (Shell mock, top right; spec §4.9) — `TrackerChip`'s sibling: a 28 px `StatusPill` (dot, `Jira`, the newest board's poll age) in a
- * button that names it `Jira: <on time|late|down>` (no age: it ticks every second under a minute, and a changing name is re-announced, #230), and a popover whose head is `ServiceHead` (the same head, so the two cannot disagree about
- * where focus lands or what `Sync now` does). It wears `TrackerChip`'s classes (`.tracker-chip*`, `.tracker-av`, `.tracker-pop-*`, `.tracker-row*`): the look
- * is one look. What differs is the testid, `.jira-setup-failure` for red copy (the Setup page's own class) and `.jira-chip-board`/`-line`, the board row.
+ * button that names it `Jira: <on time|late|down>` or, on a grey pill, `sync off`, `nothing connected`, `settings unreadable` or `not polled yet`
+ * (`serviceWord`; no age: it ticks every second under a minute, and a changing name is re-announced, #230), and a popover whose head is `ServiceHead` (the same
+ * head, so the two cannot disagree about where focus lands or what `Sync now` does). It wears `TrackerChip`'s classes (`.tracker-chip*`, `.tracker-av`,
+ * `.tracker-pop-*`, `.tracker-row*`): the look is one look. What differs is the testid, `.jira-setup-failure` for red copy (the Setup page's own class) and
+ * `.jira-chip-board`/`-line`, the board row.
  *
  * **In the shell, from the shell's one `useJira`.** A configured Jira site is a property of the machine, as the GitHub token is, so `App` renders this once
  * beside `TrackerChip` — in the strip at desktop width, in the rail bar's `chipSlot` below 700 px, never both and never one hidden by CSS (two mounted chips
@@ -47,7 +50,7 @@ import { JIRA_MENTIONS_ISSUE_CAP, JIRA_MENTIONS_POLL_MS, type JiraBoardStatus, t
  * singling out one row for good. Read when the popover mounts, which is every open, so a pick made since is the one marked.
  */
 export function JiraChip({ section, onOpenSetup }: { section: Section; onOpenSetup?: (page: JiraPage) => void }) {
-  const { data, reload } = useJiraContext();
+  const { data, config, reload } = useJiraContext();
   const visible = data !== null && data.configured;
   // A one-second tick is what a seconds readout needs, and it runs only while Jira is configured.
   const now = useNow(visible, 1_000);
@@ -101,8 +104,10 @@ export function JiraChip({ section, onOpenSetup }: { section: Section; onOpenSet
 
   if (!visible) return null;
 
-  const tone = serviceTone({ down: jiraDown(data.access), rows: data.boards, limited: data.access === 'rate-limited' }, now);
-  const age = newestAge(data.boards, now);
+  // Empty while unread, which `serviceTone` reads as grey; the WORD for that grey is `jiraUnread`'s, so no count of none is drawn from it.
+  const boards = config.state === 'ready' ? config.boards : [];
+  const tone = serviceTone({ down: jiraDown(data.access), rows: boards, limited: data.access === 'rate-limited' }, now);
+  const age = newestAge(boards, now);
   const pressRefusal = mentionsRefused !== null && mentionsRefused.polledAt === (data.mentions?.polledAt ?? null) ? mentionsRefused : null;
 
   return (
@@ -114,7 +119,7 @@ export function JiraChip({ section, onOpenSetup }: { section: Section; onOpenSet
         data-testid="jira-chip"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`Jira: ${TONE_WORD[tone]}`}
+        aria-label={`Jira: ${serviceWord(tone, boards, jiraUnread(config))}`}
         onClick={() => setOpen((o) => !o)}
       >
         <StatusPill tone={tone} word="Jira" age={age} />
@@ -122,6 +127,8 @@ export function JiraChip({ section, onOpenSetup }: { section: Section; onOpenSet
       {open && (
         <JiraPopover
           data={data}
+          config={config}
+          boards={boards}
           tone={tone}
           now={now}
           anchor={button}
@@ -162,6 +169,8 @@ interface MentionsRefusal {
  */
 function JiraPopover({
   data,
+  config,
+  boards,
   tone,
   now,
   anchor,
@@ -176,7 +185,10 @@ function JiraPopover({
   onOpenSetup,
   onClose
 }: {
-  data: JiraStatusPayload;
+  data: JiraFacts;
+  config: JiraConfig;
+  /** The boards as the chip read them: empty while `config` is not `ready`. */
+  boards: readonly JiraBoardStatus[];
   tone: ReturnType<typeof serviceTone>;
   now: number;
   anchor: RefObject<HTMLElement>;
@@ -194,12 +206,15 @@ function JiraPopover({
 }) {
   const name = data.me?.name.trim() ?? '';
   const access = accessPhrase(data.access);
-  const last = newestAge(data.boards, now);
-  const every = fastestInterval(data.boards);
+  const last = newestAge(boards, now);
+  const every = fastestInterval(boards);
+  // With the settings unreadable the board list is empty whatever it holds, so an age or an interval read off it would say `not yet · sync off` of boards that
+  // may have been polled a minute ago. The figure says what is wrong instead, and the note under the head gives the server's reason, in the Jira pages' words.
+  const unread = jiraUnread(config);
   const last429 = pollAge(data.calls.last429At, now);
   const { zone } = useTimeZone();
   const [storedBoard] = usePersistedState<unknown>(JIRA_BOARD_KEY, null);
-  const hereBoard = here === 'board' || here === 'sessions' ? (pickBoard(storedBoard, data.boards)?.id ?? null) : null;
+  const hereBoard = here === 'board' || here === 'sessions' ? (pickBoard(storedBoard, boards)?.id ?? null) : null;
   // The Mentions row reads the status payload's own summary (`null` while unconfigured, so no row; absent from a body older than mentions, read the same)
   // and never `useJiraMentions`, whose GET poller the app-wide chip must not arm. Red text, in the order a person can act on it: the wait still ahead, Jira's
   // own detail, then a refused press. The icon is gated by `mentionsCheckGate`, the page's Sync now chip's own rule, so the two controls are off together —
@@ -221,7 +236,7 @@ function JiraPopover({
         notice={site.notice}
         onSync={() => site.run()}
         figures={[
-          { label: 'Last sweep', value: `${last === null ? 'not yet' : `${last} ago`} · ${!data.armed ? 'idle' : every === 'off' ? 'sync off' : `every ${every}`}` },
+          { label: 'Last sweep', value: unread ?? `${last === null ? 'not yet' : `${last} ago`} · ${!data.armed ? 'idle' : every === 'off' ? 'sync off' : `every ${every}`}` },
           { label: 'Calls', value: `${data.calls.sweep} · ${last429 === null ? 'no 429 since start' : `last 429 ${last429} ago`}` }
         ]}
       />
@@ -232,7 +247,12 @@ function JiraPopover({
           {data.detail ? ` · ${data.detail}` : ''}
         </p>
       )}
-      {boardsByName(data.boards).map((board) => {
+      {config.state === 'unreadable' && (
+        <p className="tracker-pop-note">
+          <span className="jira-setup-failure">{jiraUnreadLine(config.reason)}</span>
+        </p>
+      )}
+      {boardsByName(boards).map((board) => {
         const off = board.interval === 'off';
         const failure = failurePhrase(board.failures);
         const refusal = refused.get(board.id) ?? null;

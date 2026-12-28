@@ -8,9 +8,28 @@ import { StartingRunsService } from '../orchestrator/starting-runs.service';
 import { RemoteStartingService } from '../orchestrator/remote-starting.service';
 import { readAgentsConfig } from './config.util';
 import { dashboardSessionDetail } from './dashboard-sessions.util';
+import { spawnOutcomeUnknown } from './spawn-outcome.util';
 import { isSessionId } from '../jira/session-id.util';
 import { isAgentAction } from '../../../shared/agent';
-import type { AgentBranchesPayload, AgentDispatchRequest, AgentDispatchResult, AgentPlan, ItemDispatchResult, AgentsStatus, MergeCheckResult, PauseResult, StopResult, SubagentDetail, WatchdogConfig, WatchdogStatus } from '../../../shared/types';
+import type {
+  AgentBranchesPayload,
+  AgentDispatchRequest,
+  AgentDispatchResult,
+  AgentPlan,
+  AgentPlanRequest,
+  AgentsStatus,
+  ItemDispatchResult,
+  MergeCheckResult,
+  PauseResult,
+  RunPauseRequest,
+  RunResumeRequest,
+  RunStopRequest,
+  StopResult,
+  SubagentDetail,
+  Unchecked,
+  WatchdogConfig,
+  WatchdogStatus
+} from '../../../shared/types';
 
 /**
  * Under /api like every other controller — test/guards/vite-proxy.test.ts asserts it
@@ -50,7 +69,7 @@ export class AgentsController {
    */
   @UseGuards(SameOriginPostGuard)
   @Post('plan')
-  plan(@Body() body: { itemPath?: unknown } | undefined): Promise<AgentPlan> {
+  plan(@Body() body: Unchecked<AgentPlanRequest> | undefined): Promise<AgentPlan> {
     const itemPath = typeof body?.itemPath === 'string' ? body.itemPath.trim() : '';
     if (itemPath === '') throw new HttpException({ error: 'itemPath is required' }, 400);
     return this.agents.plan(itemPath);
@@ -160,13 +179,17 @@ export class AgentsController {
    * starting entry is home's lock and a row on home's Runs page, and a remote run never retires one (bug-57), so it would block home's own drain for its full
    * age-out window. Instead `remoteStarting.markProject` — "starting on <machine>" until the remote's first claim lands — for the same layering reason
    * `mark()` lives here. Both branches act on the machine the service judged and returned, never on a second resolution of `body.machine`.
+   *
+   * #877 — a spawn whose outcome is unknown (`SpawnOutcomeUnknown`: a timeout, a dropped connection, an answer with no session id) takes the same side effects
+   * as one that succeeded, and is then passed on as the 502 it is. Its driver may well be up, and a project left unmarked invites the second one; a mark for a
+   * session that never was retires itself after `RUN_STALE_MS`, exactly as the mark of a session that died before `init` does.
    */
   @UseGuards(SameOriginPostGuard)
   @Post('orchestrate')
   async orchestrate(@Body() body: Partial<AgentOrchestrateRequest> | undefined): Promise<AgentDispatchResult> {
     const project = typeof body?.project === 'string' ? body.project.trim() : '';
     if (project === '') throw new HttpException({ error: 'project is required' }, 400);
-    const { result, machine } = await this.agents.orchestrate({
+    const launch = this.agents.orchestrate({
       project,
       // Unvalidated here, as dispatch leaves it: `DashboardsService.machine` (in the service) is the one place a name becomes a machine or a 400.
       machine: body?.machine,
@@ -202,7 +225,9 @@ export class AgentsController {
       // typo quietly resolving to the default would put a claim there that
       // nobody made.
       questionMode: body?.questionMode,
-      // Same posture again, and this one has the sharpest reason of the three
+      // The same posture once more: absent is the default of 2, present and off the 1-to-6 scale is a 400, and `resolveFixLoopLimit` alone tells them apart.
+      fixLoopLimit: body?.fixLoopLimit,
+      // Same posture again, and this one has the sharpest reason of them all
       // to be judged in the service rather than here: `resolveBase` needs the
       // PROJECT to judge the value at all — a base is proved against the
       // branches that exist in that one repository, not against a compiled-in
@@ -224,34 +249,37 @@ export class AgentsController {
       // 400 naming the bad member otherwise), and what reaches the prompt is `reviewFlags` of that, never this value.
       review: body?.review
     });
-    if (!machine.home) {
-      // AFTER the await for the reason `mark()` below gives: a refused spawn throws out of the call above and never reaches here.
-      this.remoteStarting.markProject(project, machine);
+    // Awaited apart from the call only so the `catch` below covers the launch and nothing of the field-by-field rebuild above it.
+    try {
+      const { result, machine } = await launch;
+      this.markStarting(project, machine);
       return result;
+    } catch (e) {
+      // A refusal and a connection never made started nothing, and must leave no ghost card: only the unknown outcome marks. The service puts the machine it
+      // judged on that error; without one there is no launch to mark.
+      if (spawnOutcomeUnknown(e) && e.launchedOn !== null) this.markStarting(project, e.launchedOn);
+      throw e;
     }
-    // See this method's own doc comment above (RULING R3) for why this
-    // call lives here rather than inside AgentsService, and why it is
-    // fire-and-forget with no accompanying tick().
+  }
+
+  /**
+   * What a started orchestrator session, or one that may have started, leaves behind (`orchestrate`'s doc comment has each effect's reasons). Always AFTER
+   * the spawn has settled, never before: a dashboard that is down or answers a refusal must leave no ghost card.
+   *
+   * `project` is the controller's own validated value — the same trimmed string handed to the service, and the same absolute registry path
+   * `OrchestratorRun.project` carries — which is what keeps the eviction match in StartingRunsService a plain string compare with no second identity to
+   * keep in step.
+   */
+  private markStarting(project: string, machine: { id: string; label: string; host: string | null; home: boolean }): void {
+    if (!machine.home) {
+      this.remoteStarting.markProject(project, machine);
+      return;
+    }
+    // See `orchestrate`'s own doc comment (RULING R3) for why this call lives here rather than inside AgentsService, and why it is fire-and-forget with no
+    // accompanying tick(). Order relative to `mark` is immaterial, unlike `noteBoardResume`'s deliberately-before-`arm()` placement in `resume` below: the
+    // sweeper never reads starting entries at all.
     this.watchdog.arm();
-    // task-14. AFTER the await, never before, and that is the whole
-    // mechanism keeping a failed spawn from leaving a ghost card: a
-    // dashboard that is down, answers 4xx, or returns no session id throws
-    // out of `orchestrate()` above, so this line is simply never reached —
-    // no `catch`, no compensating delete, nothing to keep in step.
-    //
-    // Order relative to `arm()` is immaterial here, unlike
-    // `noteBoardResume`'s deliberately-before-`arm()` placement in `resume`
-    // below: the sweeper never reads starting entries at all, so no tick
-    // `arm()` might kick can observe this stamp either way. Placed second
-    // only because `arm()` was here first.
-    //
-    // `project` is this controller's own validated local — the same trimmed
-    // string handed to the service, and the same absolute registry path
-    // `OrchestratorRun.project` carries — which is what keeps the eviction
-    // match in StartingRunsService a plain string compare with no second
-    // identity to keep in step.
     this.starting.mark(project);
-    return result;
   }
 
   /**
@@ -285,7 +313,7 @@ export class AgentsController {
    */
   @UseGuards(SameOriginPostGuard)
   @Post('resume')
-  async resume(@Body() body: { project?: unknown } | undefined): Promise<AgentDispatchResult> {
+  async resume(@Body() body: Unchecked<RunResumeRequest> | undefined): Promise<AgentDispatchResult> {
     const project = typeof body?.project === 'string' ? body.project.trim() : '';
     if (project === '') throw new HttpException({ error: 'project is required' }, 400);
     const result = await this.agents.resume(project, 'board');
@@ -338,7 +366,7 @@ export class AgentsController {
   @UseGuards(SameOriginPostGuard)
   @Post('pause')
   @HttpCode(200)
-  pause(@Body() body: { project?: unknown; cancel?: unknown } | undefined): PauseResult {
+  pause(@Body() body: Unchecked<RunPauseRequest> | undefined): PauseResult {
     const project = typeof body?.project === 'string' ? body.project.trim() : '';
     if (project === '') throw new HttpException({ error: 'project is required' }, 400);
     return this.agents.pause(project, body?.cancel === true);
@@ -378,7 +406,7 @@ export class AgentsController {
   @UseGuards(SameOriginPostGuard)
   @Post('stop')
   @HttpCode(200)
-  async stop(@Body() body: { project?: unknown; cancel?: unknown } | undefined): Promise<StopResult> {
+  async stop(@Body() body: Unchecked<RunStopRequest> | undefined): Promise<StopResult> {
     const project = typeof body?.project === 'string' ? body.project.trim() : '';
     if (project === '') throw new HttpException({ error: 'project is required' }, 400);
     if (body?.cancel === true) {
@@ -470,7 +498,7 @@ export class AgentsController {
     if (typeof body !== 'object' || body === null || Array.isArray(body)) {
       throw new HttpException({ error: 'bad body' }, 400);
     }
-    const b = body as Partial<Record<keyof WatchdogConfig, unknown>>;
+    const b = body as Unchecked<WatchdogConfig>;
     const patch: Partial<WatchdogConfig> = {};
     if (b.enabled !== undefined) patch.enabled = b.enabled as WatchdogConfig['enabled'];
     if (b.tickMs !== undefined) patch.tickMs = b.tickMs as WatchdogConfig['tickMs'];

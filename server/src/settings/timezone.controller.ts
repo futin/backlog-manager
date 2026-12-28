@@ -3,7 +3,7 @@ import { Body, Controller, Get, HttpCode, HttpException, Post, UseGuards } from 
 import { SameOriginPostGuard } from '../origin.guard';
 import { canonicalTimeZone } from './timezone-config.util';
 import { TimeZoneRepository } from './timezone.repository';
-import type { TimeZoneSetting } from '../../../shared/types';
+import type { TimeZoneSetting, Unchecked } from '../../../shared/types';
 
 /**
  * `GET` and `POST /api/settings/timezone` (#241) — the board's one shared time zone, read and written on the API host so every device draws the same
@@ -28,7 +28,7 @@ export class TimeZoneController {
   @Post('timezone')
   @HttpCode(200)
   async set(@Body() body: unknown): Promise<TimeZoneSetting> {
-    const b = body !== null && typeof body === 'object' && !Array.isArray(body) ? (body as { timeZone?: unknown }) : null;
+    const b = body !== null && typeof body === 'object' && !Array.isArray(body) ? (body as Unchecked<TimeZoneSetting>) : null;
     // `null` is a value here — "unset" — so it is told apart from a missing key (`{}`), which is a malformed body like any other.
     const zone = b?.timeZone === null ? null : canonicalTimeZone(b?.timeZone);
     if (zone === null && b?.timeZone !== null) throw new HttpException({ error: 'timeZone must be an IANA time zone id or null' }, 400);

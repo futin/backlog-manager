@@ -6,8 +6,8 @@ import '@testing-library/jest-dom';
 
 import { fetchArchivedRun } from '../../client/src/lib/agents';
 import { RunDetail } from '../../client/src/components/runs/RunDetail';
-import { formatClock, formatSpanCompact } from '../../client/src/lib/run-time';
-import type { ArchiveQueueItem, OrchestratorArchiveRun, OrchestratorRun, RunQueueItem, RunStage, VerificationSummary } from '../../shared/types';
+import { formatClock, formatDatedClock, formatSpanCompact } from '../../client/src/lib/run-time';
+import type { ArchiveQueueItem, OrchestratorArchiveRun, OrchestratorRun, ResolveParkedRun, RunQueueItem, RunStage, VerificationSummary } from '../../shared/types';
 
 /**
  * The zone every reading below is taken in (#241) — the global `TZ` pin (`test/helpers/global-setup.ts`), so the expected values written before the zone
@@ -306,7 +306,7 @@ describe('RunDetail', () => {
     render(<RunDetail summary={primarySummary()} live={null} {...CONTROL_PROPS} />);
 
     expect(await screen.findByText('FETCHED_TAIL')).toBeInTheDocument();
-    expect(mockFetchArchivedRun).toHaveBeenCalledWith(PROJECT, RUN_ID);
+    expect(mockFetchArchivedRun).toHaveBeenCalledWith(PROJECT, RUN_ID, expect.any(AbortSignal));
   });
 
   it('failed verification seeds its details open; passing stays closed', () => {
@@ -481,6 +481,31 @@ describe('RunDetail', () => {
     expect(screen.queryByText('STALE_TAIL')).not.toBeInTheDocument();
   });
 
+  // #915: each row a person clicked past used to leave its read running, one of the browser's few connections apiece.
+  it('selecting three archived runs quickly aborts the first two reads and draws the third, with no error', async () => {
+    const reads: { runId: string; signal: AbortSignal; land: (run: OrchestratorRun) => void }[] = [];
+    mockFetchArchivedRun.mockImplementation(
+      (_project: string, runId: string, signal: AbortSignal) =>
+        new Promise<OrchestratorRun>((resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason));
+          reads.push({ runId, signal, land: resolve });
+        })
+    );
+    const [first, second, third] = ['run-20260901-080000', 'run-20260901-083000', RUN_ID].map((runId) => ({ ...primarySummary(), runId }));
+    const { rerender } = render(<RunDetail summary={first} live={null} {...CONTROL_PROPS} />);
+    rerender(<RunDetail summary={second} live={null} {...CONTROL_PROPS} />);
+    rerender(<RunDetail summary={third} live={null} {...CONTROL_PROPS} />);
+
+    expect(reads.map((r) => [r.runId, r.signal.aborted])).toEqual([
+      [first.runId, true],
+      [second.runId, true],
+      [third.runId, false]
+    ]);
+    await act(async () => reads[2].land(primaryFull({ a2: 'THIRD_TAIL' })));
+    expect(screen.getByText('THIRD_TAIL')).toBeInTheDocument();
+    expect(screen.queryByTestId('run-detail-error')).not.toBeInTheDocument();
+  });
+
   it('fetch failure shows the inline error and keeps rows', async () => {
     mockFetchArchivedRun.mockRejectedValue(new Error('network down'));
 
@@ -642,10 +667,10 @@ describe('RunDetail', () => {
     expect(screen.getAllByTestId('run-detail-machine')).toHaveLength(1);
   });
 
-  // The one case in this suite that fakes timers, because it is the one
-  // case actually testing the clock: `useNow(live !== null, 1_000)` has to
-  // both tick while a selection is live-backed AND install nothing at all
-  // once it is archived. `jest.advanceTimersByTimeAsync(0)` (rather than a
+  // This case fakes timers, because it is the one
+  // case testing the one-second clock: `useNow` has to both tick while a
+  // selection is live-backed and fresh AND install nothing at all once it is
+  // archived (a crashed run's minute clock is `RunDetail · crashed marker`'s). `jest.advanceTimersByTimeAsync(0)` (rather than a
   // bare `await Promise.resolve()`) is runs-view.test.tsx's own technique
   // for draining a fetch's microtask under fake timers without letting any
   // fake time actually elapse.
@@ -709,7 +734,7 @@ describe('RunDetail', () => {
 
     // `live` is `null` for this whole instance's life, so `fetchedRun`
     // landing must not have started a timer anyway — pinning that `useNow`
-    // reads `live !== null`, never `source !== null` or similar, which
+    // reads the `live` entry, never `source !== null` or similar, which
     // would incorrectly re-enable ticking the moment a fetch resolves.
     expect(jest.getTimerCount()).toBe(0);
   });
@@ -770,6 +795,18 @@ describe('RunDetail', () => {
     // stopped days ago.
     expect(screen.getByTestId('run-detail-time')).toHaveTextContent('7m');
     expect(screen.getByTestId('run-detail-time').parentElement).toHaveTextContent('wall');
+  });
+
+  it("reads an item's fix loops against the run's own limit, and leaves the header chip the run's total", () => {
+    mockFetchArchivedRun.mockImplementation(() => new Promise(() => {}));
+    const summary = primarySummary();
+    summary.fixLoopLimit = 4;
+    summary.queue[0].fixLoops = 2;
+
+    render(<RunDetail summary={summary} live={null} {...CONTROL_PROPS} />);
+
+    expect(screen.getByTestId('run-track-a-1-loops').textContent).toBe('2 of 4');
+    expect(screen.getByTestId('run-detail-chip-fixloops')).toHaveTextContent('2 fix loops');
   });
 
   it('fix loops show as a badge, not a line', () => {
@@ -1117,14 +1154,87 @@ describe('RunDetail · crashed marker', () => {
   }
 
   it('names the last heartbeat as a clock time, not a ticking age', () => {
-    // A clock stamp rather than "no heartbeat for 46m" on purpose: an age has
-    // to tick, and this pane installs no interval for a crashed run (`useNow`
-    // is gated on freshness) precisely because every other reading on it
-    // freezes itself on a dead heartbeat.
+    // A clock stamp rather than "no heartbeat for 46m" on purpose: the Live
+    // row carries the age, and every other reading on this pane is frozen at
+    // the dead heartbeat. The stamp names its day (#883): a run that died
+    // yesterday must not read as one that beat this morning.
     render(<RunDetail summary={primarySummary()} live={crashedLive()} {...CONTROL_PROPS} />);
 
-    expect(screen.getByTestId('run-detail-crashed')).toHaveTextContent(`last heartbeat ${formatClock('2026-09-01T09:30:00.000Z', ZONE)}`);
+    expect(screen.getByTestId('run-detail-crashed')).toHaveTextContent(`last heartbeat ${formatDatedClock('2026-09-01T09:30:00.000Z', Date.now(), ZONE)}`);
     expect(screen.getByTestId('run-detail-crashed')).toHaveTextContent('every stage below is last reported, not current');
+  });
+
+  describe('left open past midnight (#883)', () => {
+    const MIN = 60_000;
+    // 23:55 on Thursday 22 Oct in the pinned New York zone (UTC-4).
+    const LATE = Date.parse('2026-10-23T03:55:00.000Z');
+    const stamp = (ms: number): string => new Date(ms).toISOString();
+
+    /** A run whose one item is mid-stage, so every duration on the pane has an open span that a moving clock could stretch. */
+    function midStage(updatedAt: number, over: Partial<LiveRun> = {}): LiveRun {
+      const stageAt = { dispatched: stamp(updatedAt - 20 * MIN), fixing: stamp(updatedAt - 10 * MIN) };
+      return crashedLive({ startedAt: stamp(updatedAt - 30 * MIN), updatedAt: stamp(updatedAt), queue: [liveItem('f-1', 'fixing', { stageAt })], ...over });
+    }
+    const note = (): HTMLElement => screen.getByTestId('run-detail-crashed');
+    const durations = (): (string | null)[] =>
+      ['run-detail-time', 'run-detail-item-time-f-1', 'run-track-f-1-fixing-val', 'run-detail-machine-fixing'].map((id) => screen.getByTestId(id).textContent);
+
+    beforeEach(() => {
+      jest.useFakeTimers({ now: LATE });
+    });
+
+    it('names the day of the last heartbeat once midnight passes, with no new payload', () => {
+      render(<RunDetail summary={primarySummary()} live={midStage(LATE - 25 * MIN)} {...CONTROL_PROPS} />);
+      expect(note()).toHaveTextContent('last heartbeat 23:30 ·');
+
+      act(() => {
+        jest.advanceTimersByTime(6 * MIN);
+      });
+
+      expect(note()).toHaveTextContent('last heartbeat Thu 23:30 ·');
+    });
+
+    it('does the same for a run that crashed while the sheet was open', () => {
+      const beat = LATE - 5 * MIN;
+      const { rerender } = render(<RunDetail summary={primarySummary()} live={midStage(beat, { fresh: true })} {...CONTROL_PROPS} />);
+      rerender(<RunDetail summary={primarySummary()} live={midStage(beat)} {...CONTROL_PROPS} />);
+      expect(note()).toHaveTextContent('last heartbeat 23:50 ·');
+
+      act(() => {
+        jest.advanceTimersByTime(6 * MIN);
+      });
+
+      expect(note()).toHaveTextContent('last heartbeat Thu 23:50 ·');
+    });
+
+    // The heartbeat is 5 minutes old by this clock and past the 15-minute line by the server's: a browser that runs behind the API host. Only `fresh`
+    // knows the run is dead, so a reading that asked this clock alone would count on until it reached the line, then jump back.
+    it.each([
+      ['a browser clock in step with the server', 25 * MIN],
+      ['a browser clock behind the server’s', 5 * MIN]
+    ])('holds every duration at the heartbeat while the clock ticks: %s', (_label, age) => {
+      render(<RunDetail summary={primarySummary()} live={midStage(LATE - age)} {...CONTROL_PROPS} />);
+      const before = durations();
+      expect(before[0]).toBe('30m');
+      expect(before[2]).toContain('10m');
+
+      for (let minute = 0; minute < 20; minute += 1) {
+        act(() => {
+          jest.advanceTimersByTime(MIN);
+        });
+        expect(durations()).toEqual(before);
+      }
+    });
+
+    it('ticks once a minute, not once a second', () => {
+      const interval = jest.spyOn(global, 'setInterval');
+      try {
+        render(<RunDetail summary={primarySummary()} live={midStage(LATE - 25 * MIN)} {...CONTROL_PROPS} />);
+        expect(interval.mock.calls.map((call) => call[1])).toEqual([MIN]);
+      } finally {
+        interval.mockRestore();
+      }
+    });
   });
 
   it('still carries the qualifier when the heartbeat stamp will not parse', () => {
@@ -1179,6 +1289,48 @@ describe('RunDetail · body order (2026-09-17)', () => {
     render(<RunDetail summary={summary} live={null} {...CONTROL_PROPS} />);
 
     expect(headings()).toEqual(['Branches to merge', 'Items', 'Machine time by stage', 'Attention']);
+  });
+
+  it('puts the parked block between the branch list and the items, and leaves attention last', () => {
+    mockFetchArchivedRun.mockImplementation(() => new Promise(() => {}));
+    const summary: OrchestratorArchiveRun = {
+      ...primarySummary(),
+      mergeMode: 'branch',
+      mergeModeEffective: 'branch',
+      queue: [archiveItem('h-1', 'branched', { branch: 'backlog/h-1' }), archiveItem('h-2', 'parked', { branch: 'backlog/h-2' })]
+    };
+    const parked: ResolveParkedRun = {
+      project: summary.project,
+      runId: summary.runId,
+      live: null,
+      questions: 0,
+      items: [
+        {
+          id: 'h-2',
+          title: 'h-2 title',
+          reason: 'one finding left',
+          hint: 'will look into it',
+          issue: 'open',
+          pr: null,
+          counts: true,
+          state: null,
+          note: null,
+          loop: null,
+          loops: null
+        }
+      ]
+    };
+    const { rerender } = render(<RunDetail summary={summary} live={null} parked={{ run: parked, onResolve: () => Promise.resolve() }} {...CONTROL_PROPS} />);
+
+    const block = screen.getByTestId('resolve-parked');
+    const [branches, items] = ['Branches to merge', 'Items'].map((name) => screen.getByText(name));
+    expect(precedes(branches, block)).toBe(true);
+    expect(precedes(block, items)).toBe(true);
+    // The block is a card with a head of its own, not another section of the sheet: the section labels are what they were.
+    expect(headings()).toEqual(['Branches to merge', 'Items', 'Machine time by stage', 'Attention']);
+
+    rerender(<RunDetail summary={summary} live={null} {...CONTROL_PROPS} />);
+    expect(screen.queryByTestId('resolve-parked')).toBeNull();
   });
 
   it('keeps the empty attention state at the foot', () => {

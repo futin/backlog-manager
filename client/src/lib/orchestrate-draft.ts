@@ -1,8 +1,9 @@
-import { deriveAction, type AgentAction } from '../../../shared/agent';
+import { deriveAction, holdBlock, type AgentAction } from '../../../shared/agent';
 import type {
   BacklogItem,
   MergeMode,
   PermissionMode,
+  Points,
   ProjectSummary,
   QuestionMode,
   ReviewConfig,
@@ -10,6 +11,7 @@ import type {
   UncommittedItems
 } from '../../../shared/types';
 import { modelEffortFlags, reviewOverride } from './agents';
+import { progressBlock } from './item-progress';
 
 /**
  * orchestrate-draft.ts — the Orchestrate sheet's derivations, pure (#306). Every value here used to be computed inline in `OrchestrateSheet`'s render body;
@@ -66,15 +68,148 @@ export function orchestrateQueue(items: BacklogItem[]): QueueRow[] {
     .filter((row): row is QueueRow => row.action !== null);
 }
 
+export interface ProgressSplit {
+  /** The rows the sheet offers. */
+  free: QueueRow[];
+  inProgress: QueueRow[];
+}
+
+/**
+ * The open rows, split by whether a session is already grooming or executing the item.
+ *
+ * The rule is the card's own (`progressBlock`), so the sheet cannot offer an item whose card refuses to start it. A row in progress is left out rather than
+ * greyed out, because this is a list made for picking, and it is counted (`hiddenText`) so a shorter list explains itself. The run asks the same question
+ * again through its own copy of the rule (`progressBlock` in orchestrate.mjs): an untouched sheet sends no ids, so without that check the item would come
+ * straight back in.
+ */
+export function splitInProgress(rows: QueueRow[], now: number): ProgressSplit {
+  const held = (row: QueueRow): boolean => progressBlock(row.item, now) !== null;
+  return { free: rows.filter((row) => !held(row)), inProgress: rows.filter(held) };
+}
+
+export interface HoldSplit {
+  /** The rows a run can take. */
+  queue: QueueRow[];
+  /** The rows a run stopped for a person, and refuses until somebody clears the hold. */
+  held: QueueRow[];
+}
+
+/**
+ * The rows nobody is working on, split by whether an earlier run stopped the item for a person.
+ *
+ * The rule is the card's own (`holdBlock`), as `splitInProgress`'s is. Unlike a row in progress, a held one stays on screen, because it waits for the reader
+ * and leaving it out would say nothing about why. It is only not part of `queue`, so no count, total or limit has to know about it. An ungroomed held item
+ * is an ordinary row: the run reports it as ungroomed and does nothing else with it.
+ */
+export function splitHeld(rows: QueueRow[]): HoldSplit {
+  const held = (row: QueueRow): boolean => holdBlock(row.item) !== null;
+  return { queue: rows.filter((row) => !held(row)), held: rows.filter(held) };
+}
+
+/** One item's points in words: the row's accessible name and the summary's total. `undefined` is an item nobody scored, which is never 0. */
+export function pointsText(points: number | undefined): string {
+  return points === undefined ? 'not scored' : points === 1 ? '1 point' : `${points} points`;
+}
+
+/**
+ * Whether an item fits a points limit, the limit itself included; `null` is "any" and lets everything through.
+ *
+ * An item nobody scored fits no limit, `13` included: whoever set one asked for items of at most N points, and nothing says this is one. One home because the
+ * Orchestrate sheet (`splitByPoints`) and the Board's `Max points` filter ask the same question, and must not come to answer it differently.
+ */
+export function withinPoints(item: BacklogItem, max: Points | null): boolean {
+  return max === null || (item.points !== undefined && item.points <= max);
+}
+
+export interface PointsSplit {
+  /** The rows the sheet shows, and the only ones the run can get. */
+  visible: QueueRow[];
+  above: number;
+  unscored: number;
+}
+
+/**
+ * The queue under a `max points` limit, by `withinPoints`; `null` is "any" and hides nothing.
+ *
+ * A row nobody scored is hidden by every limit, ungroomed ones among them. The two reasons a row is hidden are counted apart because they call for different
+ * acts — raise the limit, or score the item.
+ */
+export function splitByPoints(queue: QueueRow[], max: Points | null): PointsSplit {
+  if (max === null) return { visible: queue, above: 0, unscored: 0 };
+  const visible = queue.filter(({ item }) => withinPoints(item, max));
+  const unscored = queue.filter(({ item }) => item.points === undefined).length;
+  return { visible, above: queue.length - visible.length - unscored, unscored };
+}
+
+/**
+ * What follows "2 of 3 selected": the ticked rows' total, left out when none of them is scored. Under "any" the ticked rows without a score are counted
+ * too, since the total is then smaller than the run; under a limit no such row can be ticked and visible, so there is nothing to say.
+ */
+export function pointsSummary(ticked: QueueRow[], max: Points | null): string {
+  const scores = ticked.flatMap(({ item }) => (item.points === undefined ? [] : [item.points as number]));
+  const unscored = ticked.length - scores.length;
+  const total = scores.length > 0 ? ` · ${pointsText(scores.reduce((sum, n) => sum + n, 0))}` : '';
+  return `${total}${max === null && unscored > 0 ? ` · ${unscored} not scored` : ''}`;
+}
+
+/**
+ * The line that says rows are hidden, and why; `null` when none is. A zero part is left out. Items in progress come first and need no limit to be hidden;
+ * `above` and `unscored` are counted over the rows that are left, so no row is counted twice.
+ */
+export function hiddenText(inProgress: number, above: number, unscored: number, max: Points | null): string | null {
+  const parts = [
+    ...(inProgress > 0 ? [`${inProgress} in progress`] : []),
+    ...(above > 0 ? [`${above} above ${max}`] : []),
+    ...(unscored > 0 ? [`${unscored} not scored`] : [])
+  ];
+  return parts.length === 0 ? null : `${inProgress + above + unscored} hidden: ${parts.join(', ')}`;
+}
+
+/** The refusal when the queue is empty only because sessions hold everything in it. One constant because the Items step draws it as its empty state. */
+export const ALL_IN_PROGRESS = 'every open bug and task here is already being worked on.';
+
+/** The refusal when every item a run could take is on hold. The Items step draws it under the held rows, which each say the same of themselves. */
+export const ALL_ON_HOLD = 'every item in this queue is on hold. Clear a hold first.';
+
+/**
+ * Why this selection cannot start, or `null` when it can.
+ *
+ * Under "any" an EMPTY QUEUE is not a refusal: there is nothing to narrow, so the sheet starts a plain whole-queue run. Refusing there would be the board
+ * overruling the orchestrator's own gate on the strength of a preview that says outright it is not authoritative.
+ *
+ * Under a limit it IS one, whether the queue is empty or merely all hidden: the request always carries ids then (`buildStartRequest`), the server refuses an
+ * empty list, and leaving the list out instead would drain everything, above the limit included.
+ *
+ * A queue that is empty because every item is in progress is a refusal either way, and speaks before the limit does: raising the limit would show nothing.
+ * So is one where the only items left are on hold, and it speaks first of all: a hold is the one of these the reader can lift. "Left" counts the ungroomed
+ * rows, which stay in the queue held or not: a queue of those alone may be started, with or without a held item beside it, and the run then reports each one.
+ */
+export function selectionRefusal(
+  queueLength: number,
+  visibleLength: number,
+  tickedLength: number,
+  max: Points | null,
+  inProgress: number,
+  held: number
+): string | null {
+  if (queueLength === 0 && held > 0) return ALL_ON_HOLD;
+  if (queueLength === 0 && inProgress > 0) return ALL_IN_PROGRESS;
+  if (max !== null) {
+    if (visibleLength === 0) return `nothing in this queue is scored ${max} or below. Raise the limit, or pick any.`;
+    return tickedLength === 0 ? 'pick at least one item.' : null;
+  }
+  return queueLength > 0 && tickedLength === 0 ? 'pick at least one item, or select all to drain the queue.' : null;
+}
+
 export interface Selection {
   selectedIds: string[];
   narrowed: boolean;
-  emptySelection: boolean;
   isSelected: (id: string) => boolean;
 }
 
 /**
- * The selection, resolved against the queue as it stands right now.
+ * The selection, resolved against the queue as it stands right now — the VISIBLE queue, so under a points limit a hidden row is neither selected nor what
+ * makes the selection narrowed, whatever its tick says.
  *
  * Everything below is derived rather than stored, which is what keeps
  * `selected` from drifting out of step with `queue`: an id that has left
@@ -90,7 +225,7 @@ export interface Selection {
  * comment (hooks/useOrchestrateDraft.ts) describes.
  *
  * `narrowed` is no longer the whole request condition, though — `buildStartRequest`
- * below sends `ids` for `narrowed || order !== null` (§7.3). A hand order
+ * below sends `ids` for `narrowed || order !== null || limited` (§7.3). A hand order
  * forces an explicit list even when nothing is deselected, which
  * reintroduces exactly the snapshot this test was built to avoid: an item
  * groomed between opening the sheet and pressing Start will not be in the
@@ -99,18 +234,16 @@ export interface Selection {
  * this sequence, plus anything else that shows up" — so the cost is paid
  * deliberately and step 2 states it on screen rather than leaving it to be
  * discovered afterwards. The reset control is what gives it back.
+ *
+ * `leftOutIds` are the rows no run can take now: in progress, or on hold. They are never selected, but an unticked one still narrows: once it leaves the
+ * queue every row that remains may be ticked, and without this the request would drop its `ids`, become the whole queue, and run the unticked item if it
+ * were released, or its hold cleared, before its turn.
  */
-export function resolveSelection(queueIds: string[], selected: Set<string> | null): Selection {
+export function resolveSelection(queueIds: string[], selected: Set<string> | null, leftOutIds: string[]): Selection {
   const isSelected = (id: string): boolean => selected === null || selected.has(id);
   const selectedIds = queueIds.filter(isSelected);
-  const narrowed = selectedIds.length < queueIds.length;
-  /** Nothing ticked, with rows to tick — refused below. An EMPTY QUEUE is
-   *  not this state: there is nothing to narrow, so the sheet keeps its
-   *  pre-selector behaviour and starts a plain whole-queue run. Refusing
-   *  there would be the board overruling the orchestrator's own gate on the
-   *  strength of a preview that says outright it is not authoritative. */
-  const emptySelection = queueIds.length > 0 && selectedIds.length === 0;
-  return { selectedIds, narrowed, emptySelection, isSelected };
+  const narrowed = selectedIds.length < queueIds.length || !leftOutIds.every(isSelected);
+  return { selectedIds, narrowed, isSelected };
 }
 
 /**
@@ -162,6 +295,18 @@ export function withoutIds(prev: Set<string> | null, queueIds: string[], ids: st
   const next = new Set(prev ?? queueIds);
   for (const id of ids) next.delete(id);
   return next;
+}
+
+/**
+ * `setSelected`'s updater for `select all`: the visible rows join the ticked set, and a hidden row keeps the tick it had.
+ *
+ * It collapses to `null` once the whole queue is ticked, because `null` is the only value that means "the whole queue" to the request (`selected`'s own
+ * comment, hooks/useOrchestrateDraft.ts) — so with nothing hidden this always answers `null`, which is all `select all` ever did before the limit existed.
+ */
+export function selectVisible(prev: Set<string> | null, queueIds: string[], visibleIds: string[]): Set<string> | null {
+  if (prev === null) return null;
+  const next = new Set([...prev, ...visibleIds]);
+  return queueIds.every((id) => next.has(id)) ? null : next;
 }
 
 export type Fate = 'absent' | 'stale';
@@ -260,8 +405,11 @@ export interface StartInputs {
   /** `RunOnState.request` — `{ machine }` for any pick but Home (a remote, or a second entry of this machine), `{}` on Home. */
   machine: { machine?: string };
   questionMode: QuestionMode;
+  fixLoopLimit: number;
   base: string;
   narrowed: boolean;
+  /** Whether a `max points` limit is set. */
+  limited: boolean;
   order: string[] | null;
   arranged: string[];
   mode: PermissionMode;
@@ -273,7 +421,7 @@ export interface StartInputs {
 
 /** The body `start` (hooks/useOrchestrateDraft.ts) posts to `POST /api/agents/orchestrate`. */
 export function buildStartRequest(input: StartInputs): StartOrchestrateRequest {
-  const { project, model, effort, mergeMode, machine, questionMode, base, narrowed, order, arranged, mode, reviewSeed, review } = input;
+  const { project, model, effort, mergeMode, machine, questionMode, fixLoopLimit, base, narrowed, limited, order, arranged, mode, reviewSeed, review } = input;
   return {
     project,
     // Absent-not-empty, the convention every launch sheet shares — see `modelEffortFlags`.
@@ -296,7 +444,9 @@ export function buildStartRequest(input: StartInputs): StartOrchestrateRequest {
     // different claim from "nobody said". The sheet always knows which of
     // the two it is, so it always says.
     questionMode,
-    // Unconditional for the same reason as its two neighbours above, with
+    // Unconditional for `questionMode`'s reason: the figure ends up in `run.json`, where "the run was told 2" and "nobody said" are different facts.
+    fixLoopLimit,
+    // Unconditional for the same reason as its three neighbours above, with
     // one extra consequence of its own: which branch a run wrote to is not
     // recoverable from anything afterwards, so a launch that stayed silent
     // about it would leave the archive unable to answer where that work
@@ -312,7 +462,7 @@ export function buildStartRequest(input: StartInputs): StartOrchestrateRequest {
     // `narrowed` above), and an EMPTY list is refused outright by the
     // server — `parseIdsArg` in orchestrate.mjs keeps "no flag" and "an
     // explicit empty selection" apart precisely so that `--ids ''` cannot
-    // silently mean "everything", and `emptySelection` above is what stops
+    // silently mean "everything", and `selectionRefusal` above is what stops
     // this sheet from ever posing that question.
     //
     // `|| order !== null` is task-20's one wire-visible change, and
@@ -323,7 +473,10 @@ export function buildStartRequest(input: StartInputs): StartOrchestrateRequest {
     // sequence is the point — `resolveIds` and `buildGatedQueue` both run
     // `--ids` in the order given, which is why this step needed no server,
     // tool or wire change at all.
-    ...(narrowed || order !== null ? { ids: arranged } : {}),
+    //
+    // `|| limited`: a points limit sends its list even when every row passes it. Left out, the request would be the whole queue, and an item groomed a
+    // minute later could join the run above the limit the person set.
+    ...(narrowed || order !== null || limited ? { ids: arranged } : {}),
     permissionMode: mode
   };
 }

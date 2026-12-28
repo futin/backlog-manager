@@ -5,7 +5,7 @@ import { rowsFromArchive, rowsFromLive, runDetailModel } from '../../client/src/
 import type { RunDetailLive } from '../../client/src/lib/run-detail';
 import { mergeModeLabel } from '../../client/src/lib/run-stage';
 import { formatTurns, formatUsd } from '../../client/src/lib/run-stats';
-import { formatClock, runClockMs } from '../../client/src/lib/run-time';
+import { formatClock, formatDatedClock, runClockMs } from '../../client/src/lib/run-time';
 import { DEFAULT_REVIEW_CONFIG, reviewerLabel } from '../../shared/agent';
 import type { ArchiveQueueItem, OrchestratorArchiveRun, OrchestratorRun, RunQueueItem, RunSessionUsage, RunStage } from '../../shared/types';
 
@@ -163,6 +163,16 @@ describe('runDetailModel — the chip row', () => {
     expect(m.statusNote).toBeNull();
   });
 
+  // #883: a crashed run waits for a person, so its last heartbeat is often from another day, and a bare clock under today's date reads as minutes ago.
+  it('5b. a crashed run’s last heartbeat names its day once it is not today’s', () => {
+    const DAY = 24 * 60 * MIN;
+    const beat = (ms: number): string | null =>
+      runDetailModel({ summary: summary(sixArchive()), live: live(sixLive(), { fresh: false, updatedAt: ago(ms) }), fetchedRun: null }, NOW, ZONE).lastHeartbeat;
+    expect(beat(3 * DAY)).toBe(formatDatedClock(ago(3 * DAY), NOW, ZONE));
+    expect(beat(3 * DAY)).toMatch(/^(Sun|Mon|Tue|Wed|Thu|Fri|Sat) \d{2}:\d{2}$/);
+    expect(beat(21 * DAY)).toMatch(/^\d{1,2} [a-z]{3} \d{2}:\d{2}$/);
+  });
+
   it('6. an archived selection is never crashed and has nothing active', () => {
     const m = runDetailModel({ summary: summary(sixArchive(), { status: 'done' }), live: null, fetchedRun: null }, NOW, ZONE);
     expect(m.crashed).toBe(false);
@@ -205,6 +215,9 @@ describe('runDetailModel — the head and the facts strip', () => {
     ).toBe('paused after task-3');
     expect(note({ summary: summary([archiveItem('task-1', 'merged')], { status: 'paused' }), live: null, fetchedRun: null })).toBe('paused at a boundary');
     expect(note({ summary: summary([]), live: live(inFlight()), fetchedRun: null })).toBe('heartbeat live');
+    // A crashed run finishes nothing, so a pause request still on file says nothing here: the crashed line is the run's one sentence.
+    const stale = { pauseRequested: true, fresh: false, updatedAt: ago(46 * MIN) };
+    expect(note({ summary: summary([]), live: live(inFlight(), stale), fetchedRun: null })).toBeNull();
   });
 
   it('9. the mode note appears only for a downgraded run, and the label only off merge mode', () => {

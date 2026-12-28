@@ -1,19 +1,22 @@
 import { unwrap } from './agents';
-import { sendJson } from './http';
+import { sendGet, sendJson } from './http';
 import { formatSpanCompact } from './run-time';
 import { zonedDayClock } from './time-zone';
 import { USAGE_FRESH_MS } from '../../../shared/agent';
 import type {
+  DashboardEnabledWrite,
   DashboardEntryInput,
+  DashboardEntryWrite,
+  DashboardHomePatch,
+  DashboardNameRequest,
+  DashboardSettingsPatch,
   DashboardsView,
   HomeAccounts,
-  HomeEntry,
   MachineOffer,
   MachinesStatus,
   MachineStatus,
   MachineUsage,
-  ProjectOffers,
-  SuggestStrategy
+  ProjectOffers
 } from '../../../shared/types';
 
 /**
@@ -71,6 +74,8 @@ function isProjectOffers(data: unknown): data is ProjectOffers {
       typeof m.offered === 'boolean' &&
       Array.isArray(m.models) &&
       Array.isArray(m.efforts) &&
+      // Checked rather than defaulted: a missing ceiling read as `null` would offer a remote `plan` alone, as if its dashboard had said so.
+      (m.maxPermission === null || typeof m.maxPermission === 'string') &&
       (m.usage === null || (typeof m.usage === 'object' && isWindow(m.usage.fiveHour) && isWindow(m.usage.week)))
   );
 }
@@ -97,8 +102,8 @@ function isMachinesStatus(data: unknown): data is MachinesStatus {
 }
 
 /** Health and usage for every machine the Dashboards page lists, home first then the remotes (the order is NOT the prefer order — `machineIds` is). */
-export async function fetchMachines(): Promise<MachinesStatus> {
-  const data = await unwrap<MachinesStatus>(await fetch('/api/dashboards/machines'));
+export async function fetchMachines(signal?: AbortSignal): Promise<MachinesStatus> {
+  const data = await sendGet('/api/dashboards/machines', unwrap<MachinesStatus>, signal);
   if (!isMachinesStatus(data)) throw new Error('unexpected /api/dashboards/machines response');
   return data;
 }
@@ -126,14 +131,14 @@ function isHomeAccounts(data: unknown): data is HomeAccounts {
 }
 
 /** The Claude accounts Home's dashboard lists, for the Home sheet's select; `accounts: null` when there is no list to read. */
-export async function fetchHomeAccounts(): Promise<HomeAccounts> {
-  const data = await unwrap<HomeAccounts>(await fetch('/api/dashboards/accounts'));
+export async function fetchHomeAccounts(signal?: AbortSignal): Promise<HomeAccounts> {
+  const data = await sendGet('/api/dashboards/accounts', unwrap<HomeAccounts>, signal);
   if (!isHomeAccounts(data)) throw new Error('unexpected /api/dashboards/accounts response');
   return data;
 }
 
-export async function fetchDashboards(): Promise<DashboardsView> {
-  const data = await unwrap<DashboardsView>(await fetch('/api/dashboards'));
+export async function fetchDashboards(signal?: AbortSignal): Promise<DashboardsView> {
+  const data = await sendGet('/api/dashboards', unwrap<DashboardsView>, signal);
   if (!isDashboardsView(data)) throw new Error('unexpected /api/dashboards response');
   return data;
 }
@@ -142,14 +147,14 @@ export async function fetchDashboards(): Promise<DashboardsView> {
  * `project` is an absolute path on someone's disk, so it rides URL-encoded in the query like every other project read here (`fetchBranches`,
  * `fetchMergeCheck`).
  */
-export async function fetchOffers(project: string): Promise<ProjectOffers> {
-  const data = await unwrap<ProjectOffers>(await fetch(`/api/dashboards/offers?project=${encodeURIComponent(project)}`));
+export async function fetchOffers(project: string, signal?: AbortSignal): Promise<ProjectOffers> {
+  const data = await sendGet(`/api/dashboards/offers?project=${encodeURIComponent(project)}`, unwrap<ProjectOffers>, signal);
   if (!isProjectOffers(data)) throw new Error('unexpected /api/dashboards/offers response');
   return data;
 }
 
 /**
- * The four writes share one posture: a JSON POST (the server's `SameOriginPostGuard` wants the content-type), answering the fresh whole view so the card draws
+ * The five writes share one posture: a JSON POST (the server's `SameOriginPostGuard` wants the content-type), answering the fresh whole view so the card draws
  * the server's value.
  */
 async function post(path: string, body: unknown): Promise<DashboardsView> {
@@ -162,20 +167,28 @@ async function post(path: string, body: unknown): Promise<DashboardsView> {
 
 /** Upsert one remote. `replaces` is the existing entry's name when this is a rename — the server keeps its position in the prefer order. */
 export function saveEntry(entry: DashboardEntryInput, replaces?: string): Promise<DashboardsView> {
-  return post('entries', replaces === undefined ? { entry } : { entry, replaces });
+  return post(
+    'entries',
+    replaces === undefined ? ({ entry } satisfies DashboardEntryWrite) : ({ entry, replaces } satisfies DashboardEntryWrite)
+  );
 }
 
 export function deleteEntry(name: string): Promise<DashboardsView> {
-  return post('entries/delete', { name });
+  return post('entries/delete', { name } satisfies DashboardNameRequest);
+}
+
+/** Switches one remote on or off. Its own route rather than a key of `saveEntry`, so saving the edit sheet can never turn a machine back on. */
+export function setEntryEnabled(name: string, enabled: boolean): Promise<DashboardsView> {
+  return post('entries/enabled', { name, enabled } satisfies DashboardEnabledWrite);
 }
 
 /** Home's presentation as a patch: an omitted key keeps what is stored, `null` clears it back to its default (the server's `setHome`). */
-export function saveHome(patch: { [K in keyof HomeEntry]?: HomeEntry[K] | null }): Promise<DashboardsView> {
+export function saveHome(patch: DashboardHomePatch): Promise<DashboardsView> {
   return post('home', patch);
 }
 
 /** Strategy, threshold and prefer order — named for what they decide, the suggestion, though the route is `/settings`. */
-export function saveSuggestion(patch: { strategy?: SuggestStrategy; threshold?: number; order?: string[] }): Promise<DashboardsView> {
+export function saveSuggestion(patch: DashboardSettingsPatch): Promise<DashboardsView> {
   return post('settings', patch);
 }
 

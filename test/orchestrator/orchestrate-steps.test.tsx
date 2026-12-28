@@ -11,9 +11,21 @@ import type { OrchestrateDraft } from '../../client/src/hooks/useOrchestrateDraf
 import type { RunOnState } from '../../client/src/hooks/useRunOn';
 import { EFFORT_OPTIONS, MODEL_OPTIONS } from '../../client/src/lib/agents';
 import { mergeModeOptionLabels } from '../../client/src/lib/merge-mode';
-import { arrangeOrder, orchestrateQueue, resolveSelection, uncommittedFates } from '../../client/src/lib/orchestrate-draft';
-import { daysAgoDate } from '../helpers/dates';
-import type { BacklogItem, UncommittedItems } from '../../shared/types';
+import {
+  ALL_IN_PROGRESS,
+  ALL_ON_HOLD,
+  arrangeOrder,
+  orchestrateQueue,
+  resolveSelection,
+  selectionRefusal,
+  splitByPoints,
+  splitHeld,
+  splitInProgress,
+  uncommittedFates
+} from '../../client/src/lib/orchestrate-draft';
+import { HOLD_REASON } from '../../shared/agent';
+import { daysAgoDate, daysAgoStamp } from '../helpers/dates';
+import type { BacklogItem, ItemHold, Points, UncommittedItems } from '../../shared/types';
 
 /**
  * #306 — each Orchestrate step rendered ALONE, from a hand-built `OrchestrateDraft`: the capability the split exists to buy. No `SettingsProvider`, no fetch
@@ -53,6 +65,15 @@ function item(over: Partial<BacklogItem>): BacklogItem {
 const A = item({ id: 'task-a', title: 'first', path: '/abs/alpha/backlog/tasks/open/task-a.md' });
 const B = item({ id: 'task-b', title: 'second', path: '/abs/alpha/backlog/tasks/open/task-b.md' });
 
+/** The story-points fixture: `#1` 3, `#2` 5, `#3` 2, `#4` 8, `#5` 13 and `#6` not scored, in queue order. */
+const scored = (n: number, points?: Points): BacklogItem =>
+  item({ id: `#${n}`, title: `item ${n}`, path: `gh:futin/alpha#${n}`, ...(points === undefined ? {} : { points }) });
+const SIX = [scored(1, 3), scored(2, 5), scored(3, 2), scored(4, 8), scored(5, 13), scored(6)];
+
+/** Being worked on by a session: a files stamp, which blocks at any age. */
+const held = (over: Partial<BacklogItem>): BacklogItem => item({ started: daysAgoStamp(0), phase: 'execute', ...over });
+const HELD_B = held({ id: 'task-b', title: 'second', path: B.path });
+
 const homeRunOn: RunOnState = {
   offers: null,
   machine: 'home',
@@ -61,6 +82,7 @@ const homeRunOn: RunOnState = {
   label: null,
   linkBase: null,
   lock: { prOnly: false, models: [], efforts: [] },
+  ceiling: 'acceptEdits',
   model: '',
   setModel: () => {},
   effort: '',
@@ -78,13 +100,27 @@ const homeRunOn: RunOnState = {
  * could never produce. Every action is an inert `jest.fn()` the case can assert on.
  */
 function makeDraft(
-  over: Partial<OrchestrateDraft> & { items?: BacklogItem[]; uncommitted?: UncommittedItems | null; order?: string[] | null } = {}
+  over: Partial<OrchestrateDraft> & {
+    items?: BacklogItem[];
+    uncommitted?: UncommittedItems | null;
+    order?: string[] | null;
+    maxPoints?: Points | null;
+    selected?: Set<string> | null;
+  } = {}
 ): OrchestrateDraft {
-  const { items = [A, B], uncommitted = null, order = null, ...rest } = over;
-  const queue = orchestrateQueue(items);
-  const queueIds = queue.map(({ item: i }) => i.id);
-  const selection = resolveSelection(queueIds, null);
-  const fates = uncommittedFates(queue, uncommitted);
+  const { items = [A, B], uncommitted = null, order = null, maxPoints = null, selected = null, ...rest } = over;
+  const rows = orchestrateQueue(items);
+  const { free, inProgress } = splitInProgress(rows, Date.now());
+  const { queue, held: onHold } = splitHeld(free);
+  const queueIds = rows.map(({ item: i }) => i.id);
+  const { visible } = splitByPoints(queue, maxPoints);
+  const selection = resolveSelection(
+    visible.map(({ item: i }) => i.id),
+    selected,
+    splitByPoints([...inProgress, ...onHold], maxPoints).visible.map(({ item: i }) => i.id)
+  );
+  const fates = uncommittedFates(visible, uncommitted);
+  const refusal = selectionRefusal(queue.length, visible.length, selection.selectedIds.length, maxPoints, inProgress.length, onHold.length);
   return {
     project: '/abs/alpha',
     allowedModes: ['plan', 'acceptEdits'],
@@ -97,12 +133,21 @@ function makeDraft(
     mergeModeLabels: mergeModeOptionLabels('main'),
     questionMode: 'park',
     setQuestionMode: jest.fn(),
+    fixLoopLimit: 2,
+    setFixLoopLimit: jest.fn(),
     base: 'main',
     setBase: jest.fn(),
     branches: ['main'],
     mergeCoverage: null,
     queue,
     queueIds,
+    inProgress: inProgress.length,
+    maxPoints,
+    setMaxPoints: jest.fn(),
+    visible,
+    listed: rows.filter((row) => onHold.includes(row) || visible.includes(row)),
+    refusal,
+    emptySelection: refusal !== null,
     ...selection,
     ...fates,
     uncommittedSelected: fates.uncommittedIds.filter(selection.isSelected),
@@ -141,6 +186,137 @@ describe('ItemsStep', () => {
     render(<ItemsStep draft={makeDraft({ uncommitted: null })} />);
     expect(screen.queryByTestId('orchestrate-uncommitted-note')).not.toBeInTheDocument();
   });
+
+  const picker = () => screen.queryByRole('combobox', { name: 'max points' }) as HTMLSelectElement | null;
+  const boxes = () => within(screen.getByTestId('orchestrate-queue')).getAllByRole('checkbox');
+
+  it('offers any and the whole scale as max points, and hands the pick on', () => {
+    const draft = makeDraft({ items: SIX });
+    render(<ItemsStep draft={draft} />);
+    expect(Array.from(picker()!.options).map((o) => o.textContent)).toEqual(['any', '1', '2', '3', '5', '8', '13']);
+    expect(picker()).toHaveDisplayValue('any');
+    fireEvent.change(picker()!, { target: { value: '5' } });
+    expect(draft.setMaxPoints).toHaveBeenLastCalledWith(5);
+    fireEvent.change(picker()!, { target: { value: 'any' } });
+    expect(draft.setMaxPoints).toHaveBeenLastCalledWith(null);
+  });
+
+  it('draws no max points over an empty queue, unless a limit is there to lift', () => {
+    const { unmount } = render(<ItemsStep draft={makeDraft({ items: [] })} />);
+    expect(picker()).toBeNull();
+    unmount();
+    render(<ItemsStep draft={makeDraft({ items: [], maxPoints: 5 })} />);
+    expect(picker()).toHaveDisplayValue('5');
+    expect(screen.getByText('nothing in this queue is scored 5 or below. Raise the limit, or pick any.')).toBeInTheDocument();
+  });
+
+  it('draws every row’s points, or a dash, with a name a screen reader can read', () => {
+    render(<ItemsStep draft={makeDraft({ items: [scored(1, 3), scored(2, 1), scored(3)] })} />);
+    expect(screen.getByLabelText('3 points')).toHaveTextContent(/^3$/);
+    expect(screen.getByLabelText('1 point')).toHaveTextContent(/^1$/);
+    expect(screen.getByLabelText('not scored')).toHaveTextContent(/^—$/);
+  });
+
+  it('counts the visible rows, sums the ticked ones and says what is hidden', () => {
+    render(<ItemsStep draft={makeDraft({ items: SIX, maxPoints: 5, selected: new Set(['#1', '#2', '#4', '#5', '#6']) })} />);
+    expect(screen.getByText('2 of 3 selected · 8 points')).toBeInTheDocument();
+    expect(screen.getByText('3 hidden: 2 above 5, 1 not scored')).toBeInTheDocument();
+    expect(boxes()).toHaveLength(3);
+  });
+
+  it('says only the selected items run under a limit, even with every visible row ticked', () => {
+    const { unmount } = render(<ItemsStep draft={makeDraft({ items: SIX })} />);
+    expect(screen.queryByText(/only the/)).not.toBeInTheDocument();
+    unmount();
+    render(<ItemsStep draft={makeDraft({ items: SIX, maxPoints: 5 })} />);
+    expect(screen.getByText(/only the 3 selected items will run\./)).toBeInTheDocument();
+  });
+
+  it('enables select all for an unticked visible row, and not for a hidden one', () => {
+    const { unmount } = render(<ItemsStep draft={makeDraft({ items: SIX, maxPoints: 5, selected: new Set(['#1', '#3', '#4']) })} />);
+    expect(screen.getByRole('button', { name: 'select all' })).toBeEnabled();
+    unmount();
+    render(<ItemsStep draft={makeDraft({ items: SIX, maxPoints: 5, selected: new Set(['#1', '#2', '#3']) })} />);
+    expect(screen.getByRole('button', { name: 'select all' })).toBeDisabled();
+  });
+
+  it('asks for one item, without offering the whole queue, when no visible row is ticked', () => {
+    render(<ItemsStep draft={makeDraft({ items: SIX, maxPoints: 5, selected: new Set(['#4']) })} />);
+    expect(screen.getByText('pick at least one item.')).toBeInTheDocument();
+  });
+
+  it('leaves out an item in progress and says so, with no limit set', () => {
+    render(<ItemsStep draft={makeDraft({ items: [A, HELD_B] })} />);
+    expect(boxes()).toHaveLength(1);
+    expect(screen.queryByRole('checkbox', { name: 'select task-b' })).not.toBeInTheDocument();
+    expect(screen.getByText('1 hidden: 1 in progress')).toBeInTheDocument();
+  });
+
+  it('counts an item both in progress and hidden by the limit once, as in progress', () => {
+    const items = [scored(1, 3), held({ ...scored(4, 8), started: daysAgoStamp(0) }), held({ ...scored(6), started: daysAgoStamp(0) }), scored(5, 13)];
+    render(<ItemsStep draft={makeDraft({ items, maxPoints: 5 })} />);
+    expect(screen.getByText('3 hidden: 2 in progress, 1 above 5')).toBeInTheDocument();
+  });
+
+  it.each([null, 5] as (Points | null)[])('says once that everything is being worked on, under a limit of %s', (maxPoints) => {
+    render(<ItemsStep draft={makeDraft({ items: [held({ id: 'task-a', path: A.path }), HELD_B], maxPoints })} />);
+    expect(screen.getAllByText(ALL_IN_PROGRESS)).toHaveLength(1);
+    expect(screen.queryByText('nothing groomed and open in this project')).not.toBeInTheDocument();
+    expect(screen.queryByText(/hidden:/)).not.toBeInTheDocument();
+  });
+
+  describe('an item on hold', () => {
+    const HOLD: ItemHold = { kind: 'parked', at: daysAgoStamp(1), commentId: 9001, run: 'run-1' };
+    const onHold = (n: number, points: Points): BacklogItem => ({ ...scored(n, points), hold: HOLD });
+    const FOUR = [scored(1, 2), onHold(2, 3), scored(3, 8), { ...onHold(4, 1), groomed: false }];
+    const box = (id: string) => screen.getByRole('checkbox', { name: `select ${id}` });
+
+    it('is listed in its place, cannot be ticked, and says why on the row and to a screen reader', () => {
+      render(<ItemsStep draft={makeDraft({ items: FOUR })} />);
+      expect(boxes().map((b) => b.getAttribute('aria-label'))).toEqual(['select #1', 'select #2', 'select #3', 'select #4']);
+      expect(box('#2')).toBeDisabled();
+      expect(box('#2')).not.toBeChecked();
+      expect(box('#2')).toHaveAccessibleDescription(HOLD_REASON);
+      expect(screen.getAllByText(HOLD_REASON)).toHaveLength(1);
+      // In the title's own column: beside the row's head it began under the checkbox instead of under the title it is about.
+      expect(screen.getByText(HOLD_REASON).closest('.run-drawer-item-title')).toHaveTextContent(/^item 2/);
+      for (const id of ['#1', '#3', '#4']) {
+        expect(box(id)).toBeEnabled();
+        expect(box(id)).toBeChecked();
+        expect(box(id)).not.toHaveAttribute('aria-describedby');
+      }
+      expect(screen.getByText('3 of 3 selected · 11 points')).toBeInTheDocument();
+      expect(screen.queryByText(/hidden:/)).not.toBeInTheDocument();
+    });
+
+    it('stays listed under a limit, and out of the counts', () => {
+      render(<ItemsStep draft={makeDraft({ items: FOUR, maxPoints: 5 })} />);
+      expect(box('#2')).toBeInTheDocument();
+      expect(screen.getByText('2 of 2 selected · 3 points')).toBeInTheDocument();
+      expect(screen.getByText('1 hidden: 1 above 5')).toBeInTheDocument();
+    });
+
+    it.each([null, 5] as (Points | null)[])('is shown with the refusal when nothing else is left, under a limit of %s', (maxPoints) => {
+      render(<ItemsStep draft={makeDraft({ items: [onHold(2, 3)], maxPoints })} />);
+      expect(box('#2')).toBeDisabled();
+      expect(screen.getAllByText(ALL_ON_HOLD)).toHaveLength(1);
+      expect(screen.queryByText('nothing groomed and open in this project')).not.toBeInTheDocument();
+    });
+
+    it('is still listed beside an item in progress, and the refusal is the hold’s', () => {
+      render(<ItemsStep draft={makeDraft({ items: [onHold(2, 3), held({ ...scored(5, 1), started: daysAgoStamp(0) })] })} />);
+      expect(boxes()).toHaveLength(1);
+      expect(screen.getByText('1 hidden: 1 in progress')).toBeInTheDocument();
+      expect(screen.getByText(ALL_ON_HOLD)).toBeInTheDocument();
+      expect(screen.queryByText(ALL_IN_PROGRESS)).not.toBeInTheDocument();
+    });
+  });
+
+  it('still says nothing is groomed and open when there is nothing at all', () => {
+    render(<ItemsStep draft={makeDraft({ items: [] })} />);
+    expect(screen.getByText('nothing groomed and open in this project')).toBeInTheDocument();
+    expect(screen.queryByText(ALL_IN_PROGRESS)).not.toBeInTheDocument();
+  });
 });
 
 describe('OrderStep', () => {
@@ -153,6 +329,45 @@ describe('OrderStep', () => {
     expect(draft.move).toHaveBeenCalledWith(1, -1);
     expect(screen.getByRole('button', { name: 'move task-a up' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'move task-b down' })).toBeDisabled();
+  });
+
+  const note = () => screen.getByTestId('orchestrate-step-order').querySelector('.sheet-note')?.textContent;
+
+  it('says what an order costs under "any"', () => {
+    render(<OrderStep draft={makeDraft({ items: SIX })} />);
+    expect(note()).toBe(
+      'arranging the queue pins this run to these items — anything groomed after now will not join it. Reset to leave the run draining whatever the gate finds.'
+    );
+  });
+
+  // Reset cannot leave the run draining whatever the gate finds while a limit is set: the limit sends the ids by itself.
+  it('says the limit already pins the run, and what reset is left to do', () => {
+    render(<OrderStep draft={makeDraft({ items: SIX, maxPoints: 5 })} />);
+    expect(note()).toBe("the points limit already pins this run to these items. Reset only restores the queue's own order.");
+    expect(screen.getAllByTestId('orchestrate-order-row').map((r) => r.getAttribute('data-id'))).toEqual(['#1', '#2', '#3']);
+  });
+
+  // The queue is polled, so it can empty while this step is open; the run is then refused, and must not be described as one that will drain.
+  it('gives the refusal, not a promise to drain, when a limit leaves nothing to arrange', () => {
+    render(<OrderStep draft={makeDraft({ items: [], maxPoints: 5 })} />);
+    expect(screen.queryByText(/will drain whatever the gate finds/)).not.toBeInTheDocument();
+    expect(screen.getByText('nothing in this queue is scored 5 or below. Raise the limit, or pick any.')).toBeInTheDocument();
+  });
+
+  // Start is refused in both states, so a promise that the run will drain would be false under "any" too.
+  it('gives the refusal under "any" too: everything in progress, or nothing ticked', () => {
+    const { unmount } = render(<OrderStep draft={makeDraft({ items: [HELD_B] })} />);
+    expect(screen.getByText(ALL_IN_PROGRESS)).toBeInTheDocument();
+    expect(screen.queryByText(/will drain whatever the gate finds/)).not.toBeInTheDocument();
+    unmount();
+    render(<OrderStep draft={makeDraft({ selected: new Set() })} />);
+    expect(screen.getByText('pick at least one item, or select all to drain the queue.')).toBeInTheDocument();
+    expect(screen.queryByText(/will drain whatever the gate finds/)).not.toBeInTheDocument();
+  });
+
+  it('still promises to drain over a queue with nothing in it at all', () => {
+    render(<OrderStep draft={makeDraft({ items: [] })} />);
+    expect(screen.getByText('nothing to arrange — this run will drain whatever the gate finds')).toBeInTheDocument();
   });
 });
 
@@ -169,13 +384,42 @@ describe('ModesStep', () => {
   });
 
   it('draws the setup hint for an uncovered merge run, and not under branch mode', () => {
-    const uncovered = { covered: false, source: null };
+    const uncovered = { covered: false, source: null, missing: ['Bash(git merge --no-ff *)', 'Bash(git -C "/abs/alpha" merge --no-ff *)'] };
     const { unmount } = render(<ModesStep draft={makeDraft({ mergeCoverage: uncovered, mergeMode: 'merge' })} />);
     expect(screen.getByText('/abs/alpha/.claude/settings.local.json')).toBeInTheDocument();
     expect(screen.getByText(/Bash\(git merge --no-ff \*\)/)).toBeInTheDocument();
     unmount();
     render(<ModesStep draft={makeDraft({ mergeCoverage: uncovered, mergeMode: 'branch' })} />);
     expect(screen.queryByText('/abs/alpha/.claude/settings.local.json')).not.toBeInTheDocument();
+  });
+
+  it('steps the draft’s fix-loop limit', () => {
+    const draft = makeDraft({ fixLoopLimit: 4 });
+    render(<ModesStep draft={draft} />);
+    expect(screen.getByLabelText('Fix loops per item')).toHaveTextContent(/^4$/);
+    fireEvent.click(screen.getByRole('button', { name: 'Increase Fix loops per item' }));
+    expect(draft.setFixLoopLimit).toHaveBeenCalledTimes(1);
+    expect(draft.setFixLoopLimit).toHaveBeenCalledWith(5);
+  });
+
+  // Every other field here is a `<label>`, and a label passes a click on its words to the first control inside it. Around a stepper that control is `−`, so
+  // reading the field's name with a finger would take a loop away.
+  it('changes nothing when the words "Fix loops per item" are clicked', () => {
+    const draft = makeDraft({ fixLoopLimit: 4 });
+    render(<ModesStep draft={draft} />);
+    fireEvent.click(screen.getByText('Fix loops per item'));
+    expect(draft.setFixLoopLimit).not.toHaveBeenCalled();
+  });
+
+  // Step 1 is where a refusal is normally met, but the queue is polled: the last ticked item can be picked up by a session while this step is open, and a
+  // `start` that greys out with no word looks broken.
+  it('says why start is refused, and nothing when it is not', () => {
+    const { unmount } = render(<ModesStep draft={makeDraft({ items: [HELD_B] })} />);
+    expect(screen.getByText(ALL_IN_PROGRESS)).toBeInTheDocument();
+    unmount();
+    render(<ModesStep draft={makeDraft()} />);
+    expect(screen.queryByText(ALL_IN_PROGRESS)).not.toBeInTheDocument();
+    expect(screen.queryByText(/pick at least one item/)).not.toBeInTheDocument();
   });
 
   it('shows start’s error', () => {

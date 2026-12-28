@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
+  canOverrideChecks,
   checkTally,
   applyUpdateOutcome,
   defaultMethod,
@@ -181,19 +182,26 @@ describe('the write blocks', () => {
     expect(autoMergeBlock(pr(), repo({ syncOff: SYNC_OFF, autoMergeAllowed: false }))).toBe('sync off');
   });
 
-  it('autoMergeBlock, unarmed: the same order as mergeBlock — sync off, draft, conflicts, checks failing — then the repo setting', () => {
-    // One fixture that is at once draft, conflicting and failing, on a repo with the setting off and under sync off; peel one condition per line.
+  it('autoMergeBlock, unarmed: the same order as mergeBlock — sync off, draft, conflicts, checks failing, no merge method — then the repo setting', () => {
+    // One fixture that is at once draft, conflicting and failing, on a repo with no method, the setting off and under sync off; peel one condition per line.
     const everything = pr({ number: 41, headSha: '4'.repeat(40), draft: true, mergeable: 'conflicting', checks: 'failure' });
-    const off = repo({ repo: 'futin/auto-a', syncOff: SYNC_OFF, autoMergeAllowed: false });
+    const off = repo({ repo: 'futin/auto-a', syncOff: SYNC_OFF, methods: [], autoMergeAllowed: false });
     expect(autoMergeBlock(everything, off)).toBe('sync off');
     expect(autoMergeBlock(everything, { ...off, syncOff: null })).toBe('draft');
     expect(autoMergeBlock({ ...everything, draft: false }, { ...off, syncOff: null })).toBe('conflicts');
     expect(autoMergeBlock({ ...everything, draft: false, mergeable: 'mergeable' }, { ...off, syncOff: null })).toBe('checks failing');
-    expect(autoMergeBlock({ ...everything, draft: false, mergeable: 'mergeable', checks: 'none' }, { ...off, syncOff: null })).toBe(
-      'auto-merge not enabled on the repo'
-    );
-    const allowed = { ...off, syncOff: null, autoMergeAllowed: true };
-    expect(autoMergeBlock({ ...everything, draft: false, mergeable: 'mergeable', checks: 'none' }, allowed)).toBeNull();
+    const mergeablePr = { ...everything, draft: false, mergeable: 'mergeable' as const, checks: 'none' as const };
+    expect(autoMergeBlock(mergeablePr, { ...off, syncOff: null })).toBe('no merge method allowed');
+    expect(autoMergeBlock(mergeablePr, { ...off, syncOff: null, methods: ['squash'] })).toBe('auto-merge not enabled on the repo');
+    expect(autoMergeBlock(mergeablePr, { ...off, syncOff: null, methods: ['squash'], autoMergeAllowed: true })).toBeNull();
+  });
+
+  // #884: the server refuses to arm without a method, so a repo without a merge method must never offer the key; disarming needs none.
+  it('autoMergeBlock on a repo without a merge method: arming is blocked in the words mergeBlock uses, disarming is not', () => {
+    const bare = repo({ repo: 'futin/auto-c', methods: [], autoMergeAllowed: true });
+    expect(autoMergeBlock(pr(), bare)).toBe('no merge method allowed');
+    expect(autoMergeBlock(pr(), bare)).toBe(mergeBlock(pr(), bare));
+    expect(autoMergeBlock(pr({ autoMerge: { method: 'squash', enabledAt: '2026-10-29T09:00:00Z' } }), bare)).toBeNull();
   });
 
   it('autoMergeBlock, armed: only sync off blocks — a failing, conflicting draft on a repo with the setting off can still be disarmed', () => {
@@ -207,6 +215,37 @@ describe('the write blocks', () => {
     });
     expect(autoMergeBlock(armed, repo({ repo: 'futin/auto-b', autoMergeAllowed: false }))).toBeNull();
     expect(autoMergeBlock(armed, repo({ repo: 'futin/auto-b', autoMergeAllowed: false, syncOff: SYNC_OFF }))).toBe('sync off');
+  });
+});
+
+describe('canOverrideChecks', () => {
+  // ixray#490, 2026-12-27: one failing check nothing requires. GitHub said `MERGEABLE` / `UNSTABLE` and would have merged it; only the page refused.
+  const red = { checks: 'failure', mergeState: 'unstable' } as const;
+
+  it('is true on a red PR GitHub calls unstable, while mergeBlock still answers checks failing', () => {
+    expect(canOverrideChecks(pr(red), repo())).toBe(true);
+    expect(mergeBlock(pr(red), repo())).toBe('checks failing');
+  });
+
+  it.each(['blocked', 'behind', 'clean', 'unknown', 'dirty', 'has_hooks'] as const)('is false when GitHub says %s instead of unstable', (mergeState) => {
+    expect(canOverrideChecks(pr({ ...red, mergeState }), repo())).toBe(false);
+  });
+
+  it.each(['success', 'pending', 'unknown', 'none'] as const)('is false when the checks are %s: there is no failure to override', (checks) => {
+    expect(canOverrideChecks(pr({ ...red, checks }), repo())).toBe(false);
+  });
+
+  it.each([
+    ['a draft', { draft: true }, {}],
+    ['a conflicting PR', { mergeable: 'conflicting' }, {}],
+    ['a repo whose sync is off', {}, { syncOff: SYNC_OFF }],
+    ['a repo that allows no merge method', {}, { methods: [] }]
+  ] as const)('is false for %s: another block stands beside the checks', (_n, over, r) => {
+    expect(canOverrideChecks(pr({ ...red, ...over }), repo(r as Partial<PrRepoView>))).toBe(false);
+  });
+
+  it('stays true on an armed PR: GitHub waiting for the checks does not stop a merge now', () => {
+    expect(canOverrideChecks(pr({ ...red, autoMerge: { method: 'squash', enabledAt: '2026-10-29T09:00:00Z' } }), repo())).toBe(true);
   });
 });
 
@@ -237,19 +276,18 @@ describe('whyLine', () => {
     ]);
   });
 
-  it('a repo with no merge method and no auto-merge says both, merge first', () => {
+  it('a repo with no merge method and no auto-merge says the missing method once: both keys stop on it', () => {
     const bare = repo({ repo: 'futin/why-c', methods: [], autoMergeAllowed: false });
     const line = whyLine(pr({ number: 53, headSha: '8'.repeat(40) }), bare, false, undefined);
-    expect(line).toEqual(['no merge method allowed', 'auto-merge not enabled on the repo']);
+    expect(line).toEqual(['no merge method allowed']);
   });
 
-  it('keeps the three blocks in order — merge, auto-merge, update — across a repo that fails all of them', () => {
+  // No row shows Merge's repo reason and auto-merge's together any more: a repo without a method stops both keys on that one reason.
+  it('keeps the blocks in order — merge, auto-merge, update', () => {
     const fork = pr({ number: 54, headSha: '9'.repeat(40), crossRepository: true, maintainerCanModify: false });
-    expect(whyLine(fork, repo({ repo: 'futin/why-d', methods: [], autoMergeAllowed: false }), false, undefined)).toEqual([
-      'no merge method allowed',
-      'auto-merge not enabled on the repo',
-      'fork does not allow edits'
-    ]);
+    const line = (over: Partial<PrRepoView>): string[] => whyLine(fork, repo({ repo: 'futin/why-d', autoMergeAllowed: false, ...over }), false, undefined);
+    expect(line({ methods: [] })).toEqual(['no merge method allowed', 'fork does not allow edits']);
+    expect(line({})).toEqual(['auto-merge not enabled on the repo', 'fork does not allow edits']);
   });
 
   it('a fork whose maintainers cannot edit it says so', () => {

@@ -20,6 +20,7 @@ import {
   SCRIPT,
   TEST_SESSION_ID,
   apiItem,
+  assertRefused,
   basedFixture,
   claimRoutes,
   commitEverything,
@@ -34,11 +35,13 @@ import {
   orchFixture,
   plan,
   planGitFixture,
+  posts,
   projStateDir,
   queueItem,
   readRunJson,
   run,
   runApi,
+  runAs,
   runFile,
   runsDir,
   seedReadyTask,
@@ -139,21 +142,7 @@ function handPrRun(t, { id = 'task-1', items = [{ id, title: 'Some task' }] } = 
   return { ...fx, runBranch, file };
 }
 
-// 3.1
-test('pr 3.1: the tool’s MERGE_MODES copy equals shared/types.ts’s, read from both sources', () => {
-  const listOf = (source, pattern) => {
-    const m = pattern.exec(source);
-    assert.ok(m, `no MERGE_MODES declaration matching ${pattern}`);
-    return JSON.parse(m[1].replace(/'/g, '"'));
-  };
-  const tool = listOf(fs.readFileSync(SCRIPT, 'utf8'), /^const MERGE_MODES = (\[[^\]]*\]);$/m);
-  const types = listOf(
-    fs.readFileSync(path.join(path.dirname(SCRIPT), '..', '..', '..', 'shared', 'types.ts'), 'utf8'),
-    /^export const MERGE_MODES: readonly MergeMode\[\] = (\[[^\]]*\]);$/m
-  );
-  assert.deepEqual(tool, types);
-  assert.deepEqual(tool, ['merge', 'branch', 'pr']);
-});
+// 3.1, the MERGE_MODES copy against shared/types.ts's, is test/guards/run-vocabulary-twin.test.ts's, beside the stages and the question modes.
 
 // 3.2
 test('pr 3.2: init --merge-mode pr mints backlog/run-<today>-1 at main and records base, prTarget and a null prUrl', async (t) => {
@@ -258,8 +247,7 @@ test('pr 3.5: init --merge-mode pr on a files project exits 1 naming the tracker
 
   const out = run(project, home, 'init', '--project', project, '--merge-mode', 'pr');
 
-  assert.equal(out.status, 1, out.stdout);
-  assert.match(out.stderr, /tracker/);
+  assertRefused(out, 1, /--merge-mode pr needs a tracker project/);
   assert.deepEqual(runBranches(project), []);
   assert.equal(fs.readFileSync(runFile(home, project), 'utf8'), before, 'the done run must be neither archived nor replaced');
   assert.equal(fs.existsSync(runsDir(home, project)), false);
@@ -270,7 +258,7 @@ test('pr 3.5: on a project with no run yet, the files refusal leaves no run file
 
   const out = run(project, home, 'init', '--project', project, '--merge-mode', 'pr');
 
-  assert.equal(out.status, 1);
+  assertRefused(out, 1, /--merge-mode pr needs a tracker project/);
   assert.deepEqual(fs.readdirSync(home), []);
 });
 
@@ -326,6 +314,46 @@ test('pr 3.7: the mint’s ls-remote spawn carries a timeout, and asks for the d
   const { args, options } = orch.runBranchLsRemote('/some/root', '2026-10-15');
   assert.deepEqual(args, ['-C', '/some/root', 'ls-remote', '--heads', 'origin', 'backlog/run-2026-10-15-*']);
   assert.ok(Number.isFinite(options.timeout) && options.timeout > 0, `timeout must be a positive number, got ${options.timeout}`);
+  // An origin that wants credentials would otherwise prompt on the terminal of a hand-run `init`.
+  assert.equal(options.env?.GIT_TERMINAL_PROMPT, '0');
+});
+
+test('pr 3.7: the run branch gets no upstream under branch.autoSetupMerge=always', async (t) => {
+  const fx = prFixture(t);
+  // With `always`, a local start point becomes the new branch's upstream unless the mint passes `--no-track`.
+  gitOk(fx.project, 'config', 'branch.autoSetupMerge', 'always');
+
+  const out = await initPr(fx);
+
+  assert.equal(out.status, 0, out.stderr);
+  const [runBranch] = runBranches(fx.project);
+  assert.equal(gitOk(fx.project, 'for-each-ref', '--format=%(upstream)', `refs/heads/${runBranch}`).trim(), '');
+});
+
+test('pr 3.7: a tag sharing the target’s name is not what the run branch is cut from', async (t) => {
+  const fx = prFixture(t);
+  // git resolves a bare `feature/x` to the tag before the branch, so only `refs/heads/feature/x` names the branch.
+  gitOk(fx.project, 'tag', 'feature/x');
+  fs.writeFileSync(path.join(fx.project, 'later.txt'), 'later\n');
+  commitEverything(fx.project, 'later on main');
+  gitOk(fx.project, 'branch', 'feature/x');
+
+  const out = await initPr(fx, ['--base', 'feature/x']);
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(tipOf(fx.project, readRunJson(fx).base), tipOf(fx.project, 'refs/heads/feature/x'));
+});
+
+test('pr 3.7: git refusing to create the run branch is exit 1, and no run file is written', async (t) => {
+  const fx = prFixture(t);
+  // A branch named plain `backlog` occupies the ref path, so git cannot create `refs/heads/backlog/run-…`.
+  gitOk(fx.project, 'branch', 'backlog', 'main');
+
+  const out = await initPr(fx);
+
+  assertRefused(out, 1, /could not create the run branch/);
+  assert.match(out.stderr, /Nothing was written/);
+  assert.equal(fs.existsSync(runFile(fx.home, fx.project)), false);
 });
 
 // 3.8
@@ -374,7 +402,7 @@ test('pr 3.10: merge-mode branch on a pr run degrades the effective mode only, a
 
   const again = run(fx.project, fx.home, 'merge-mode', 'branch', '--note', 'y');
 
-  assert.equal(again.status, 1);
+  assertRefused(again, 1, /merge mode cannot move from 'branch' to 'branch'/);
   assert.ok(before.equals(fs.readFileSync(runFile(fx.home, fx.project))));
 });
 
@@ -385,7 +413,7 @@ test('pr 3.10: merge-mode pr is never a target — the only move is to branch', 
 
   const out = run(fx.project, fx.home, 'merge-mode', 'pr', '--note', 'x');
 
-  assert.equal(out.status, 1);
+  assertRefused(out, 1, /merge mode cannot move from 'pr' to 'pr'/);
   assert.ok(before.equals(fs.readFileSync(runFile(fx.home, fx.project))));
 });
 
@@ -475,6 +503,15 @@ function setQueue(fx, stages, fields = {}) {
   fs.writeFileSync(fx.file, `${JSON.stringify(written, null, 2)}\n`);
 }
 
+/** Moves a `pr` run to branch mode through the command a real run uses. The run-file assertions keep the fixture honest: a case about a degraded run
+ *  proves nothing unless the requested mode (`mergeMode`) and the effective one really differ. */
+function degradeToBranch(fx) {
+  const out = run(fx.project, fx.home, 'merge-mode', 'branch', '--note', 'x');
+  assert.equal(out.status, 0, out.stderr);
+  const { mergeMode, mergeModeEffective } = readRunJson(fx);
+  assert.deepEqual({ mergeMode, mergeModeEffective }, { mergeMode: 'pr', mergeModeEffective: 'branch' });
+}
+
 function prDir(fx) {
   return path.join(path.dirname(fx.file), 'pr');
 }
@@ -521,6 +558,24 @@ test('pr 4.1: pr-draft reads each item’s type from its real merge commit, and 
     head: fx.runBranch,
     target: 'main'
   });
+});
+
+// `task-1` is a prefix of `task-12`, and `log` lists newest first: matching on the bare id would read the later merge's subject for both items.
+test('pr 4.1: pr-draft picks each item’s own merge commit when one id is a prefix of the other', (t) => {
+  const fx = handPrRun(t, {
+    items: [
+      { id: 'task-1', title: 'First thing' },
+      { id: 'task-12', title: 'Twelfth thing' }
+    ]
+  });
+  landItem(fx, 'task-1', 'First thing', ['feat(a): x']);
+  landItem(fx, 'task-12', 'Twelfth thing', ['chore(b): y']);
+  setQueue(fx, { 'task-1': 'merged', 'task-12': 'merged' });
+
+  const { out, draft } = prDraft(fx);
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(draft.title, 'feat(backlog): 2 items');
 });
 
 // 4.2
@@ -687,6 +742,31 @@ test('pr 4.6: branched items add one line naming their branches, to merge only a
   assert.doesNotMatch(body.split('## Run')[0], /task-2|task-3/, 'a branched item is not something this PR ships');
 });
 
+// The finish is keyed on the REQUESTED mode: what merged before the run degraded still needs its PR.
+test('pr 4.6: pr-draft on a run degraded to branch mode still drafts the PR for what merged, naming the branched item', (t) => {
+  const fx = handPrRun(t, {
+    items: [
+      { id: 'task-1', title: 'Merged one' },
+      { id: 'task-2', title: 'Branched one' }
+    ]
+  });
+  landItem(fx, 'task-1', 'Merged one', ['fix(a): x']);
+  setQueue(fx, { 'task-1': 'merged', 'task-2': 'branched' }, { 'task-2': { branch: 'backlog/task-2' } });
+  degradeToBranch(fx);
+
+  const { out, draft, body } = prDraft(fx);
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(draft.head, fx.runBranch);
+  assert.equal(draft.target, 'main');
+  assert.match(body, /^- Merged one \(#task-1\)$/m);
+  // The origin stamp closes every body the CLI writes, so the branches line is the last one before it.
+  const lines = body.split('\n').filter((line) => line !== '');
+  assert.ok(lines.at(-1).startsWith('<!-- backlog-manager:origin '), body);
+  assert.ok(lines.at(-2).startsWith('Left as branches, not in this PR:'), body);
+  assert.ok(lines.at(-2).includes('`backlog/task-2`'), body);
+});
+
 // 4.7
 test('pr 4.7: pr-draft refuses a non-pr run, a run with nothing merged, and a run whose PR exists — exit 1, nothing written', (t) => {
   const patchRun = (fx, fields) => {
@@ -700,26 +780,51 @@ test('pr 4.7: pr-draft refuses a non-pr run, a run with nothing merged, and a ru
       (fx) => {
         patchRun(fx, { mergeMode: 'merge', mergeModeEffective: 'merge', base: 'main', prTarget: null });
         setQueue(fx, { 'task-1': 'merged' });
-      }
+      },
+      /pr-draft is for a pr-mode run/
     ],
-    ['nothing merged', (fx) => setQueue(fx, { 'task-1': 'branched' })],
+    ['nothing merged', (fx) => setQueue(fx, { 'task-1': 'branched' }), /no item in this run is merged/],
     [
       'prUrl set',
       (fx) => {
         setQueue(fx, { 'task-1': 'merged' });
         patchRun(fx, { prUrl: 'https://github.com/futin/backlog-manager/pull/275' });
-      }
+      },
+      /this run's PR already exists/
     ]
   ];
-  for (const [name, arrange] of cases) {
+  for (const [name, arrange, reason] of cases) {
     const fx = handPrRun(t);
     arrange(fx);
     const before = fs.readFileSync(fx.file);
 
     const out = run(fx.project, fx.home, 'pr-draft');
 
-    assert.equal(out.status, 1, `${name}: ${out.stdout}`);
+    assertRefused(out, 1, reason, name);
     assert.equal(out.stdout, '', name);
+    assert.equal(fs.existsSync(prDir(fx)), false, `${name}: nothing may be written under <dir>/pr/`);
+    assert.ok(before.equals(fs.readFileSync(fx.file)), `${name}: the run file must be unchanged`);
+  }
+});
+
+// Past every check on the run file, git itself has the last word: a title composed over a range that does not resolve would be a guess, and the head or
+// target printed beside it would name a branch `gh pr create` cannot find.
+test('pr 4.7: pr-draft refuses when the run branch or the target branch is gone — exit 1 naming the range, nothing written', (t) => {
+  const cases = [
+    ['run branch deleted', (fx) => gitOk(fx.project, 'branch', '-D', fx.runBranch)],
+    ['target branch renamed', (fx) => gitOk(fx.project, 'branch', '-m', 'main', 'trunk')]
+  ];
+  for (const [name, breakRange] of cases) {
+    const fx = handPrRun(t);
+    setQueue(fx, { 'task-1': 'merged' });
+    breakRange(fx);
+    const before = fs.readFileSync(fx.file);
+
+    const out = run(fx.project, fx.home, 'pr-draft');
+
+    assertRefused(out, 1, /Nothing was written/, name);
+    assert.equal(out.stdout, '', name);
+    assert.ok(out.stderr.includes(`git log refs/heads/main..refs/heads/${fx.runBranch} failed in `), `${name}: ${out.stderr}`);
     assert.equal(fs.existsSync(prDir(fx)), false, `${name}: nothing may be written under <dir>/pr/`);
     assert.ok(before.equals(fs.readFileSync(fx.file)), `${name}: the run file must be unchanged`);
   }
@@ -739,11 +844,11 @@ test('pr 4.8: pr --url records a GitHub pull request URL, and refuses anything e
   ];
   for (const url of bad) {
     const out = run(fx.project, fx.home, 'pr', '--url', url);
-    assert.equal(out.status, 1, `${JSON.stringify(url)}: ${out.stdout}`);
+    assertRefused(out, 1, /--url must be a GitHub pull request URL/, JSON.stringify(url));
     assert.ok(before.equals(fs.readFileSync(fx.file)), `${JSON.stringify(url)}: the run file must be unchanged`);
   }
   const missing = run(fx.project, fx.home, 'pr');
-  assert.equal(missing.status, 1);
+  assertRefused(missing, 1, /^usage: orchestrate\.mjs pr --url/m);
   assert.ok(before.equals(fs.readFileSync(fx.file)));
 
   const out = run(fx.project, fx.home, 'pr', '--url', 'https://github.com/futin/backlog-manager/pull/275');
@@ -762,8 +867,42 @@ test('pr 4.8: pr --url on a run that is not in pr mode exits 1 and writes nothin
 
   const out = run(project, home, 'pr', '--url', 'https://github.com/futin/backlog-manager/pull/275');
 
-  assert.equal(out.status, 1, out.stdout);
+  assertRefused(out, 1, /pr --url is for a pr-mode run — this one's merge mode is 'merge'/);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
+});
+
+test('pr 4.8: pr --url on a run degraded to branch mode still records the URL', (t) => {
+  const fx = handPrRun(t);
+  setQueue(fx, { 'task-1': 'merged' });
+  degradeToBranch(fx);
+
+  const out = run(fx.project, fx.home, 'pr', '--url', 'https://github.com/o/r/pull/7');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(readRunJson(fx).prUrl, 'https://github.com/o/r/pull/7');
+});
+
+// The driver lease over the two PR commands: `pr --url` writes the run file so it is leased; `pr-draft` writes only `<dir>/pr/body.md`, and an aborted
+// run's summary runs it from whichever session did the abort.
+test('pr 4.8: pr --url refuses a session that is not the driver with exit 7, and writes nothing', (t) => {
+  const fx = handPrRun(t);
+  const before = fs.readFileSync(fx.file);
+
+  const out = runAs('sess-other', fx.project, fx.home, 'pr', '--url', 'https://github.com/o/r/pull/7');
+
+  assert.equal(out.status, 7, out.stderr);
+  assert.match(out.stderr, new RegExp(TEST_SESSION_ID));
+  assert.ok(before.equals(fs.readFileSync(fx.file)), 'the run file must be unchanged');
+});
+
+test('pr 4.8: pr-draft drafts for a session that is not the driver', (t) => {
+  const fx = handPrRun(t);
+  setQueue(fx, { 'task-1': 'merged' });
+
+  const out = runAs('sess-other', fx.project, fx.home, 'pr-draft');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.ok(fs.existsSync(path.join(prDir(fx), 'body.md')));
 });
 
 // 4.9
@@ -854,6 +993,81 @@ test('pr 5.3: a _base- worktree still holding the run branch keeps it, with one 
   assert.ok(lines[0].includes(fx.runBranch), lines[0]);
 });
 
+// The other three ways git can answer badly. Each is housekeeping after the status write, so each says so once and `finish` still exits 0.
+const RUN_BRANCH_FAILURES = [
+  [
+    'a run branch that cannot be read',
+    (fx) => gitOk(fx.project, 'update-ref', '-d', `refs/heads/${fx.runBranch}`),
+    /was not removed: it could not be read/,
+    false
+  ],
+  [
+    'a range that cannot be counted',
+    (fx) => {
+      const written = JSON.parse(fs.readFileSync(fx.file, 'utf8'));
+      written.prTarget = 'no-such-target';
+      fs.writeFileSync(fx.file, `${JSON.stringify(written, null, 2)}\n`);
+    },
+    /was kept: its commits beyond no-such-target could not be counted/,
+    true
+  ],
+  [
+    'an update-ref git refuses',
+    // A held ref lock: every read still works and only the delete fails.
+    (fx) => fs.writeFileSync(path.join(fx.project, '.git', 'refs', 'heads', `${fx.runBranch}.lock`), ''),
+    /was kept: git refused to delete it/,
+    true
+  ]
+];
+
+for (const [what, arrange, line, branchKept] of RUN_BRANCH_FAILURES) {
+  test(`pr 5.3: ${what} is reported once, naming the branch, and finish still exits 0`, (t) => {
+    const fx = handPrRun(t);
+    arrange(fx);
+
+    const out = run(fx.project, fx.home, 'finish', '--status', 'done');
+
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(readRunJson(fx).status, 'done');
+    assert.deepEqual(runBranches(fx.project), branchKept ? [fx.runBranch] : []);
+    // Not a line count: git's own words follow in the same message and run over several lines.
+    const said = stderrLines(out).filter((l) => l.startsWith(`run branch ${fx.runBranch} `));
+    assert.equal(said.length, 1, out.stderr);
+    assert.match(said[0], line);
+  });
+}
+
+// The claims come after the run branch in `cmdFinish`, so an arm that left early would exit 0 with the line above printed and still hold them (#240).
+for (const [what, arrange, line] of RUN_BRANCH_FAILURES) {
+  test(`pr 5.3: ${what} does not stop a tracker run's finish from releasing its claims`, async (t) => {
+    const fx = prFixture(t);
+    const gate = gateRoutes([apiItem(fx.project, 5)], { 5: GROOMED_TASK_BODY });
+    const init = await withApi(gate, (port) =>
+      runApi(fx.project, fx.home, port, 'init', '--project', fx.project, '--merge-mode', 'pr')
+    );
+    assert.equal(init.out.status, 0, init.out.stderr);
+    const file = runFile(fx.home, fx.project);
+    const written = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.deepEqual(written.queue.map((q) => q.id), ['5']);
+    // `needs-answers` is the stage whose claim outlives its item, so it is what an ordinary finish still has to give back.
+    Object.assign(written.queue[0], { stage: 'needs-answers', claim: { commentId: 505 } });
+    fs.writeFileSync(file, `${JSON.stringify(written, null, 2)}\n`);
+    arrange({ ...fx, file, runBranch: written.base });
+
+    const { out, requests } = await withApi(claimRoutes(fx.project), (port) =>
+      runApi(fx.project, fx.home, port, 'finish', '--status', 'done')
+    );
+
+    assert.equal(out.status, 0, out.stderr);
+    assert.match(out.stderr, line);
+    assert.deepEqual(
+      posts(requests, 'release').map((r) => [r.body.id, r.body.commentId, r.body.reason]),
+      [['#5', 505, 'finished']]
+    );
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).status, 'done');
+  });
+}
+
 // 5.4
 test('pr 5.4: paused never deletes; done, failed and aborted (directly and through abort) do', (t) => {
   const paused = handPrRun(t);
@@ -887,6 +1101,51 @@ test('pr 5.5: a pr run with an item merged keeps the run branch whatever the sta
     assert.equal(out.status, 0, `${status}: ${out.stderr}`);
     assert.deepEqual(runBranches(fx.project), [fx.runBranch], status);
   }
+});
+
+// 5.5, degraded: `finish` reads the requested mode too, so the same three rules hold once the effective mode is `branch`.
+test('pr 5.5: finish --status done on a degraded run with both items branched deletes the empty run branch', (t) => {
+  const fx = handPrRun(t, {
+    items: [
+      { id: 'task-1', title: 'Branched one' },
+      { id: 'task-2', title: 'Branched two' }
+    ]
+  });
+  setQueue(fx, { 'task-1': 'branched', 'task-2': 'branched' });
+  degradeToBranch(fx);
+  assert.equal(tipOf(fx.project, fx.runBranch), tipOf(fx.project, 'main'));
+
+  const out = run(fx.project, fx.home, 'finish', '--status', 'done');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(runBranches(fx.project), []);
+});
+
+test('pr 5.5: finish --status done on a degraded run with an item merged keeps the run branch at the same commit', (t) => {
+  const fx = handPrRun(t);
+  landAndDropTree(fx);
+  setQueue(fx, { 'task-1': 'merged' });
+  degradeToBranch(fx);
+  const tip = tipOf(fx.project, fx.runBranch);
+
+  const out = run(fx.project, fx.home, 'finish', '--status', 'done');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(runBranches(fx.project), [fx.runBranch]);
+  assert.equal(tipOf(fx.project, fx.runBranch), tip);
+  // Silence is what shows the merged item kept it: the cleanup would have kept this branch as well, but with a line saying so (5.2).
+  assert.deepEqual(stderrLines(out), []);
+});
+
+test('pr 5.5: finish --status paused on a degraded run with nothing merged keeps the run branch', (t) => {
+  const fx = handPrRun(t);
+  setQueue(fx, { 'task-1': 'branched' });
+  degradeToBranch(fx);
+
+  const out = run(fx.project, fx.home, 'finish', '--status', 'paused');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(runBranches(fx.project), [fx.runBranch]);
 });
 
 // 5.6
@@ -993,18 +1252,15 @@ test('#322 stage 16: --plan-stale on any stage but ungroomed, with a --note, or 
 
   // No Outcome yet: there is no marker for the tool to read, so there is no mark to file.
   const noMarker = markStale(fx);
-  assert.equal(noMarker.status, 1);
-  assert.match(noMarker.stderr, /does not open with a `Plan no longer holds:` line/);
+  assertRefused(noMarker, 1, /does not open with a `Plan no longer holds:` line/);
 
   writeStaleOutcome(fx, 'Plan no longer holds: X');
   const merged = run(fx.project, fx.home, 'stage', STALE_ID, 'merged', '--plan-stale');
-  assert.equal(merged.status, 1);
-  assert.match(merged.stderr, /--plan-stale is only for `stage <id> ungroomed`/);
+  assertRefused(merged, 1, /--plan-stale is only for `stage <id> ungroomed`/);
 
   // The marker is the session's prose, which never rides a command line: the tool reads it, and refuses to be handed it.
   const withNote = run(fx.project, fx.home, 'stage', STALE_ID, 'ungroomed', '--plan-stale', '--note', 'Plan no longer holds: X');
-  assert.equal(withNote.status, 1);
-  assert.match(withNote.stderr, /--plan-stale takes no --note/);
+  assertRefused(withNote, 1, /--plan-stale takes no --note/);
 
   assert.equal(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'), before);
   assert.equal(fs.existsSync(staleMarks(fx.home, fx.project)), false);
@@ -1019,8 +1275,7 @@ test('#322 stage 16b: --plan-stale for an item with no file in the project is ex
   const before = fs.readFileSync(runFile(fx.home, fx.project), 'utf8');
 
   const out = markStale(fx);
-  assert.equal(out.status, 1, out.stderr);
-  assert.match(out.stderr, new RegExp(`--plan-stale: no item file for ${STALE_ID} under .* to hash the plan of`));
+  assertRefused(out, 1, new RegExp(`--plan-stale: no item file for ${STALE_ID} under .* to hash the plan of`));
   assert.equal(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'), before);
   assert.equal(fs.existsSync(staleMarks(fx.home, fx.project)), false);
 });
@@ -1049,6 +1304,26 @@ test('#322 stage 17 + plan 18: the mark is the plan hash AT BASE, and plan then 
   assert.equal(item.gate, 'ungroomed');
   assert.match(item.reasons[0], new RegExp(`^plan no longer holds \\(run ${fx.runId}, \\d{4}-\\d{2}-\\d{2}\\): `));
   assert.ok(item.reasons[0].endsWith("): the handler's `$(gone)` was deleted — re-groom it"), item.reasons[0]);
+});
+
+// The other verdict that would let the item through: answering the question would still dispatch a plan its last session reported broken, so the mark has
+// to win over `needs-answers` too, and the question goes with it — there is nothing left to answer until the plan is re-groomed.
+test('#322 plan 18b: a mark on a plan with an open question turns needs-answers into ungroomed, the question dropped', (t) => {
+  const question = 'Should the old route stay?';
+  const fx = staleRun(t, `Edit the handler and add a case for it, in enough detail to count as groomed.\n\n${question}\n`);
+  const before = planJson(fx);
+  assert.equal(before.gate, 'needs-answers');
+  assert.deepEqual(before.questions, [question]);
+
+  writeStaleOutcome(fx, 'Plan no longer holds: X');
+  const out = markStale(fx);
+  assert.equal(out.status, 0, out.stderr);
+
+  const marked = planJson(fx);
+  assert.equal(marked.gate, 'ungroomed');
+  assert.equal(marked.reasons.length, 1);
+  assert.match(marked.reasons[0], /^plan no longer holds \(run .*\): X — re-groom it$/);
+  assert.deepEqual(marked.questions, []);
 });
 
 test('#322 plan 19: a re-groom that changes the plan clears the mark; a CRLF-to-LF rewrite of the same words does not', (t) => {
@@ -1181,8 +1456,7 @@ test('#322 tracker: --plan-stale for an item gone from the cache, or whose body 
     // The issue was closed under the run: the cache holds no open item 3.
     routes['/api/items'] = { body: { items: [apiItem(project, 3, { status: 'done' })], errors: [] } };
     const gone = await runApi(project, home, port, 'stage', '3', 'ungroomed', '--plan-stale');
-    assert.equal(gone.status, 1, gone.stderr);
-    assert.match(gone.stderr, /--plan-stale: no open item 3 in the tracker cache to hash the plan of/);
+    assertRefused(gone, 1, /--plan-stale: no open item 3 in the tracker cache to hash the plan of/);
     unwritten('closed');
 
     // The item is there, but the API refuses its body.

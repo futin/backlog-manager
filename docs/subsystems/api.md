@@ -16,7 +16,7 @@ mentions' reply comment) are calls, not files.
 `GET /api/items` — the whole index, every registered project scanned fresh on each request (each item file re-read only when its stat moved, #747; a status directory that cannot be listed is one path-prefixed scan error and the scan moves on, never a 500 for every project, #736); every row carries a `source` naming the adapter that produced it.
 `GET /api/projects` — one row per registered project, with open-item counts, a `missing` flag for a project whose `backlog/` disappeared, and that project's
 `source`. `GET /api/items/body?path=` — one item's Markdown body, resolved through an allowlist built from the registry, so a path outside every registered
-project's `backlog/` 404s. `GET /api/items/uncommitted?project=&base=` — which of one project's item files differ from `base` (an existing local branch, proved by
+project's `backlog/` 404s; its `x-bm-body-hash` header is the sha256 of the text served, so an approval can say which plan was read (#884). `GET /api/items/uncommitted?project=&base=` — which of one project's item files differ from `base` (an existing local branch, proved by
 `resolveBaseBranch` as the orchestrate route proves its own; absent, blank or `main` all mean `main`, anything else unproven is a 400 — #254; `main` below
 reads as that base), so the Orchestrate sheet can flag the
 rows whose bytes on disk are not the bytes a run will read: `{ paths, absent, known }`, where `absent` is the subset of `paths` that `main` does not hold at all
@@ -54,7 +54,7 @@ connected to answers `null`, so the route 404s.
 
 #### The write side (task-46, spec §6.2)
 
-Ten POST routes under `/api/items/`, in `items-write.controller.ts`, each a thin pass-through to one `ItemWriter` method:
+Twelve POST routes under `/api/items/`, in `items-write.controller.ts`, each a thin pass-through to one `ItemWriter` method:
 
 | Route       | Body                                                      | Does                                                                                                                                                 | Answers                                        |
 | ----------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
@@ -67,7 +67,9 @@ Ten POST routes under `/api/items/`, in `items-write.controller.ts`, each a thin
 | `comment`   | `project, id, body`                                       | appends a comment                                                                                                                                    | 201 `{ commentId, url }`                       |
 | `queue`     | `project, id, queued`                                     | adds (`true`) or removes (`false`) `orchestrator:queued` (task-52); `queued` must be a literal boolean or a 400, and a removal's GitHub 404 is SUCCESS — every `false` caller is a sweep | 201 `{ id, queued }`                           |
 | `review`    | `project, id, inReview`                                   | adds (`true`) or removes (`false`) `in-review` (execute `pr` mode, decision 9); `queue`'s twin — a literal boolean or a 400, a removal's 404 is SUCCESS | 201 `{ id, inReview }` |
-| `plan-review` | `project, id, planReview`                               | adds (`true`) or removes (`false`) `plan-review` (backlog-tick); `review`'s twin — a literal boolean or a 400, a removal's 404 is SUCCESS. `create` and `body` carry the same mark as an optional `planReview`, so it lands in the same write as the plan | 201 `{ id, planReview }` |
+| `plan-review` | `project, id, planReview, ifBodyHash?`                  | adds (`true`) or removes (`false`) `plan-review` (backlog-tick); `review`'s twin — a literal boolean or a 400, a removal's 404 is SUCCESS. `create` and `body` carry the same mark as an optional `planReview`, so it lands in the same write as the plan. `ifBodyHash` (#884) is the hash of the body the caller read (`GET /api/items/body`'s `x-bm-body-hash`): the issue is read fresh first, and another body is a 409 with no label touched; absent checks nothing (the CLI's request; the board always sends it), blank or a non-string is a 400 | 201 `{ id, planReview }` / 409 `{ updatedAt }` |
+| `points`    | `project, id, points`                                     | sets (`1, 2, 3, 5, 8, 13`) or clears (`null`) the item's story points: reads the issue fresh, adds the `points:<n>` label, then removes any other one, in that order, so a call that half lands leaves two scores (read as the higher, and reported) and never none. Any other value, an absent key included, is a 400; setting one on an item that is not a bug or a task is a 409. `create` takes an optional `points` in the same vocabulary | 201 `{ id, points }` |
+| `unhold`    | `project, id, commentId, session?`                        | ends the hold a run's stop put on the item, by stamping `cleared` on the claim comment `commentId` names; no label moves. Decided over a fresh read: a repeat writes nothing and succeeds, an item a run is on again, one stopped again since (`#<n> was stopped again since — reload and read the new reason`) and one that is not on hold are 409s. `commentId` is a positive integer or a 400 | 201 `{ id }` / 409 |
 
 Every one carries `@UseGuards(SameOriginPostGuard)`, imported from `server/src/origin.guard.ts` — these create and close issues with a credential
 the browser never sees, which is
@@ -91,11 +93,16 @@ it on a skip, at `finish` and at `--abort`, while two server paths remove it on 
 claimed, and `POST /api/agents/stop` sweeps the run's never-claimed items (below). Nothing on this side reads the label as exclusion: the claim is still the
 only lock.
 
-`review` is one of the eleven item writes, and its label IS read as exclusion, unlike `queue`'s: `backlog.mjs review <id> on|off` is its one caller, run by
+`review` is one of the thirteen item writes, and its label IS read as exclusion, unlike `queue`'s. It has two callers: the item modal's Lift review
+(`ReviewLift.tsx`, off only), and `backlog.mjs review <id> on|off`, run by
 `backlog-execute` in `pr` mode right after it pushes an item's branch (the claim is released then, and the issue stays open until the PR merges) and by a person
-when a PR closes unmerged. `plan`/`dispatch` refuse a mapped `inReview` item with `a PR is open for this item` (`inReviewBlock`, `shared/agent.ts`) — or, when
-the mapper found no open PR referencing it (`inReviewNoPr`, `TrackerPollerService.reviewPullOpen`), `in review, but no open PR references this item`
-(`IN_REVIEW_NO_PR_REASON`) — and the orchestrator gate turns it `ungroomed` with the first sentence, which reads the label alone. A landed `review` REMOVAL
+when a PR closes unmerged. `plan`/`dispatch` refuse a mapped `inReview` item that is open (a rejected one's capture is not refused) with
+`a PR is open for this item` (`inReviewBlock`, `shared/agent.ts`) — or, when the mapper found no open PR referencing it (`inReviewNoPr`,
+`TrackerPollerService.reviewPullOpen`), `in review, but no open PR references this item`
+(`IN_REVIEW_NO_PR_REASON`), ended by where the work was last seen when that is known (#995, `BacklogItem.reviewWork`): `— its branch execute/742 is on origin`,
+`— execute/742 is not on origin, last executed on aj_macbook`, `— execute/742 is not on origin, and no machine is recorded for it`, or, with origin not read,
+`— last executed on aj_macbook`. The machine is the newest execute claim's `host` (`newestExecuteClaim`), the branch the poller's `executeOnOrigin` — and the
+orchestrator gate turns it `ungroomed` with the first sentence, which reads the label alone. A landed `review` REMOVAL
 re-reads the issue into the cache (an add absorbs nothing), so the item modal's Lift review enables the dispatch control on the next board read. The label is LIFTED by derivation, never by a write (#411): the mapper drops `inReview` while
 `TrackerPollerService.reviewLifted` says no PR referencing the issue (`Closes`/`Fixes`/`Resolves`/`Refs #<n>`) is still open and the most recently closed one
 merged into the default branch — the case a `Refs #<n>` PR leaves behind, since it closes nothing. The latest decides, never any: groom's plan PR is an older
@@ -108,24 +115,35 @@ worktree already holds this item` (`executeHeldBlock`, an uncoded 409 from
 
 `plan-review` is the label a tick's unattended groom leaves on the plan it writes, and it is read as exclusion exactly as `in-review` is: `plan`/`dispatch`
 refuse a mapped `planReview` item with `this plan awaits review`, always AFTER `inReviewBlock` in `itemLadderBlock`, and the orchestrator gate turns it
-`ungroomed` with the same sentence. `backlog.mjs plan-review <id> on|off` is the one caller of the route, and `off` is how a person approves.
+`ungroomed` with the same sentence. The route has two callers, `backlog.mjs plan-review <id> on|off` and the item modal's `Approve plan` (`PlanApprove.tsx`,
+off only), and a person approves with either: `off` is the approval.
 
-`unvetted` (#341) is the one rung between those two, and it is no label: `mapIssue` derives `BacklogItem.unvetted` for a bug or task whose issue author is untrusted
-(`trustedAssociation`, `tracker/claim.ts`; #595) and whose body does not hash to the newest well-formed `pin` a parsed claim carries. `unvettedBlock` refuses it with
+`hold` reads between those two as well, and it is no label either: `mapIssue` derives `BacklogItem.hold` (`deriveHold`, `tracker/hold.ts`) for an open item
+whose newest run claim ended at `parked` or `needs-answers` and was not cleared, from the comments the poller keeps. `holdBlock` refuses a groomed one with `a
+run stopped this item for a person — clear the hold first`, after `inReviewBlock` and the execute-held rung. Right after it, and before
+`unvettedBlock`, `commentsUnreadBlock` refuses a groomed item carrying `commentsUnread` with `the comments on this issue have not been read yet — try again in a
+moment`: `GithubSource` sets that flag while it has not read the repo's comments, or does not know whether a claimant on the issue may write.
+The `unhold` route has
+two callers, the item modal's `Clear hold` (`HoldClear.tsx`) and `backlog.mjs unhold <id>`, both a person's act; no run, tick or skill calls it
+([invariants.md](invariants.md#an-item-a-run-stopped-for-a-person-is-held-until-the-user-clears-it)).
+
+`unvetted` (#341) is the last rung before `planReviewBlock`, and it is no label: `mapIssue` derives `BacklogItem.unvetted` for a bug or task whose issue author
+is untrusted
+(`trustedAssociation`, `tracker/trust.util.ts`; #595) and whose body does not hash to the newest well-formed `pin` a parsed claim carries. `unvettedBlock` refuses it with
 `filed from outside the repo — groom it to vet the plan`, AFTER `inReviewBlock` and BEFORE `planReviewBlock`, and the orchestrator gate turns it `ungroomed` with the same
 sentence. Removing `plan-review` does not lift it; only a `body` write by a session holding a live claim does, because that is what writes the pin
 ([invariants.md](invariants.md#an-outsiders-tracker-issue-is-executable-only-while-its-body-matches-a-pin-a-groom-of-ours-wrote)). The rungs' sentences and the client
 side are in [board.md](board.md#a-connected-tracker).
 
-The eleventh write route, `POST /api/items/abort` (#225, body `project, id`), is not in this file: it calls the dashboard, so it lives in
+The one item write route outside this file is `POST /api/items/abort` (#225, body `project, id`): it calls the dashboard, so it lives in
 `agents/items-abort.controller.ts` and gates and maps through the same `writable`, `required` (`items/write-gate.util.ts`) and `answer`
 (`items/write-answer.util.ts`) these routes use. It releases a live, non-run claim with `reason: 'aborted'` and `authority: 'board'` (a field `release`
 never parses) once one proof holds — the holder is a session this server dispatched, which it stops through the
 dashboard first (`POST /api/sessions/:id/stop`; a 200 or the `no live session` 404 proceeds, anything else is a 502 and the claim is untouched), or the claim's
-`host` equals `BM_MACHINE_NAME` and `GET /api/sessions` reports the holder neither `working` nor `question`. A claim on a configured remote's `host` has its own
-rung ([Launching on another machine](#launching-on-another-machine)). Every other case is a 409 naming what failed.
+`host` equals `BM_MACHINE_NAME` and `GET /api/sessions/:id/row` reports the holder neither `working` nor `question`. A claim on a configured remote's `host` has
+its own rung ([Launching on another machine](#launching-on-another-machine)). Every other case is a 409 naming what failed.
 A STALE non-run claim this server did not dispatch (#227) is released with `reason: 'stale'` and no `authority`, answering `stopped: false`, unless the claim was
-taken on this machine and `GET /api/sessions` reports the holder `working` or `question` — every unknown, agents off included, proceeds. `POST
+taken on this machine and `GET /api/sessions/:id/row` reports the holder `working` or `question` — every unknown, agents off included, proceeds. `POST
 /api/agents/dispatch` re-checks a tracker item's claim with the same probe: a run's claim, a live one, or one held by a session this server dispatched is a 409.
 Answers `{ id, released: true, stopped }`. The dispatch record is `DispatchRecordsService` (`items/`, in memory, 24 h / 200 entries), written by
 `AgentsService.dispatch` and read by `GithubSource.list` to set `BacklogItem.holder.dispatched` — the mapper fills the rest of `holder` from the live claim.
@@ -146,11 +164,12 @@ cached, <pages> page(s)`, and no later sync logs anything (#332). That cold read
 (#712, #761): a page cap would shorten the Done column and seed a claim's counters from the wrong prior claim, and concurrent repos risk a secondary rate limit, which
 sleeps all of them. The one way out left is a cache that survives a restart. A merged PR whose base this process does not know yet costs one `GET /pulls/<n>`,
 once; a limit stops that asking for the tick, and any other failure is that one PR's alone, which leaves the repo's `access` as it read, and that PR
-is asked again five minutes later (#441, #867). Every absorbed issue — polled or taken off a write — also records the sha256 of its body under its `updated_at`
-(32 stamps per issue, a stamp seen
-with two bodies poisoned), which is what lets `body` forgive a stamp a poll has moved past (bug #234). The eleven labels in `labels.ts` are created on a repo's
-first successful sync if any is missing — the module's one write to GitHub; a refused label request is not repeated for five minutes (#867).
-`GET /api/trackers` is read-only and carries the platform's `hasToken`/`login`, its
+is asked again five minutes later (#441, #867). While any open issue is `in-review`, not lifted and with no open PR, a sync also makes one conditional `GET /git/matching-refs/heads/execute/`
+(#995), so its sentence can say whether `execute/<n>` is on origin; with none it sends nothing. A failed read answers "not read", never "not on origin", and so
+does a sync that ends before this one or an issue flagged since it; a failed one is asked again five minutes later (#867). Every absorbed issue — polled or taken off a write — also records the sha256 of its body
+under its `updated_at` (32 stamps per issue, a stamp seen
+with two bodies poisoned), which is what lets `body` forgive a stamp a poll has moved past (bug #234). The seventeen labels in `labels.ts` are created on a repo's
+first successful sync if any is missing — the module's one write to GitHub; a refused label request is not repeated for five minutes (#867). `GET /api/trackers` is read-only and carries the platform's `hasToken`/`login`, its
 rate limit, and one row per registered project — **never the token**, which is read per call from the environment and leaves this process in no payload, log
 line or URL.
 
@@ -169,13 +188,14 @@ nothing for an `off` repo. Both
 `POST /api/trackers/sync` (`{ repo, interval }`) is `orchestrator/tracker-sync.controller.ts`, in `OrchestratorModule` rather than beside `GET /api/trackers`
 because its 409 needs the run files and the starting entries and `TrackerModule` hosting it would be a module cycle. Guarded like the agents POSTs; 400 for a
 repo that fails `isRepo` or an interval outside the four; 404 for a repo no registered project is connected to; 409 for `off` while a run file on any project
-of that repo reads `running` or `paused`, or a starting entry exists for one; otherwise write, `arm()`, and 200 with the repo's `summary()`. It calls nothing
-outbound. The write answers one more refusal, for any interval (#270): a `tracker-sync.json` that exists but does not parse is never imported as empty, so every
-write answers 503 `<file> cannot be imported: <reason> — fix the file and restart; nothing was written` until it is fixed, because importing it as empty would drop
-every other repo's setting back to `15s`; with the database unreachable the write answers 503 `database unavailable`.
+of that repo reads `running` or `paused`, or a starting entry or an orchestrate still waiting for its spawn exists for one; otherwise write, `arm()`, and 200
+with the repo's `summary()`. It calls nothing outbound. The write answers one more refusal, for any interval (#270): a `tracker-sync.json` that exists but does
+not parse is never imported as empty, so every write answers 503 `<file> cannot be imported: <reason> — fix the file and restart; nothing was written` until it
+is fixed, because importing it as empty would drop every other repo's setting back to `15s`; with the database unreachable the write answers 503 `database
+unavailable`.
 
 While a repo is `off`, every write path refuses with 409 `{ error: <the sentence> }` (503 `database unavailable` when the sync setting cannot be read, since the
-repo is not known to be off) before any request to GitHub or the dashboard — the ten `GithubSource` writes, `dispatch`, `orchestrate` and `resume`, and
+repo is not known to be off) before any request to GitHub or the dashboard — the twelve `GithubSource` writes, `dispatch`, `orchestrate` and `resume`, and
 `ItemsAbortService.abort` before its dashboard stop; `plan()` names the same sentence as its `blocked`. The list and the order are in
 [tracker.md](../../.claude/rules/tracker.md) (the sync-off rule). `backlog.mjs` prints the `error` verbatim and exits `1` through its generic non-2xx path — not
 `5`: the stack is up, the setting is the refusal.
@@ -276,8 +296,11 @@ them reads of git, never writes ([invariants](invariants.md#the-server-never-wri
 - `GET /api/jira/sessions` — every ticket–session link, live and ended, as `JiraSessionsPayload` (`{ links, reachable, rowsAt }`): each link is a `JiraLink`
   plus its derived `state` (`sessionState`, `shared/jira-sessions.ts`), the dashboard's `row` for a live one it lists (`null` for an ended one or one it does
   not list) and `stateSince`, the first time
-  THIS server saw it in that state. Memory only — the links and the rows the reconciler last read live in `JiraLiveService`; nothing here calls Jira or the
-  dashboard, so an unconfigured server answers it too (empty, `reachable: true`, no 503). `?open=1` records that a Jira page is on screen, which quickens the
+  THIS server saw it in that state, and `folders`, `{ repo, row }`: every folder a live link's session counts for, by the folder it
+  was linked with and by its row's (`sessionFolders`: the folder, those above it in the same repository, and a linked worktree's main checkout; `null` for an
+  ended link), which the review gate compares with the MR's candidate repos. The links and the rows the
+  reconciler last read live in `JiraLiveService`, and the one thing read beside them is each live link's `.git` files; nothing here calls Jira or the dashboard, so an
+  unconfigured server answers it too (empty, `reachable: true`, no 503). `?open=1` records that a Jira page is on screen, which quickens the
   reconciler to ~15 s; the rail badge's read omits it. → [jira.md](jira.md#the-link-store)
 - `POST /api/jira/repo-defaults` — `{ path, base, namePattern }`, `null` meaning unset and both `null` deleting the path's document in `jiraRepoDefaults`.
   Guard → validate (400) → configured (503) → readable (503 `database unavailable`) → mapped (400 `<path> is not mapped`) → write; no re-aim, since no sweep reads it.
@@ -367,8 +390,10 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
   `ItemsService` rather than against a directory scan, accepts `#31` / the URN / a bare `31`, and **emits bare digits alone**, so the prompt never carries a
   `#`. A URN must name the project's own repository, compared case-insensitively, or the id is a 400 (#270) — the digits after the `#` are never read alone.
   `mergeMode: 'pr'` is accepted only for a project whose source resolves to `github`; any other project is a 400. From the lock check until the spawn answers, the
-  (machine, project) pair is reserved in memory (`orchestrateSpawning`, #736), so a second orchestrate in that window meets the same refusal a starting entry gives;
-  the reservation is released on every exit, and the controller's starting entry takes over from it.
+  (machine, project) pair is reserved in memory (#736: home's in `StartingRunsService`, a remote's in `remoteOrchestrateSpawning`), so a second orchestrate in
+  that window meets the same refusal a starting entry gives; the reservation is released on every exit, and the controller's starting entry takes over from it —
+  after a spawn whose outcome is unknown too ([invariants.md](invariants.md#a-spawn-whose-outcome-is-unknown-keeps-its-reservation)). The sync setting is read
+  again once the reservation stands, since `POST /api/trackers/sync` looks at it.
 - `POST /api/agents/resume` — re-spawns a run that crashed or was paused.
 - `POST /api/agents/pause` — writes the pause request a live run reads back at its dispatch gates.
 - `POST /api/agents/stop` — writes a STOP request to the same one control file (`kind: 'stop'`) and then attempts one `/backlog-orchestrate --abort` spawn.
@@ -377,9 +402,10 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
   is a 409 (bug-53): a stop cannot be withdrawn — the spawn has already
   been awaited by the time one could arrive — and ignoring the flag instead would read an old client's `Cancel stop` as a second stop. On a tracker project
   it also sweeps `orchestrator:queued` off every never-claimed queue item, after the stop is on file and before the spawn; a refused removal is listed in an
-  optional `unqueueFailed` (ids as `run.json` spells them) and never fails the stop — the spawned `--abort` repeats the sweep. The sweep is held to a 5 s
-  budget (`UNQUEUE_BUDGET_MS`), so the spawn waits at most that long whatever the queue's length; an id not confirmed in time is reported in `unqueueFailed`
-  like a refused one.
+  optional `unqueueFailed` (ids as `run.json` spells them) and never fails the stop — the spawned `--abort` repeats the sweep, and when `abortRefused` says none
+  was spawned the board names those ids instead (#883). The sweep is held to a 5 s budget (`UNQUEUE_BUDGET_MS`), so the spawn waits at most that long whatever
+  the queue's length; an id not confirmed in time is reported in `unqueueFailed` like a refused one. An absent `unqueueFailed` is not proof that every label is
+  gone: a claimed item is never asked about, and neither is anything in a project the server has no item writer for.
 - `POST /api/agents/dispatch-jira` — a Jira ticket's Run (`jira-agents.controller.ts` → `JiraDispatchService.dispatch`): reserve the key in the link store,
   optionally assign and transition in Jira, then spawn a session in the mapped repository. The action is a pick from the body, never derived (`execute`,
   `context`, `review`, `reply` or `{ skill: <id> }`); the prompt is composed server-side unless the body carries the launch sheet's edited `prompt` (at most 4
@@ -403,14 +429,34 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
   synchronous reservation in the in-memory live map (409 `a resolve of <repo>#<n> is already running`); then the lock file — none is the plain trigger, a
   lock whose owner the dashboard still reports `processLive` (or younger than the 120 s grace, or an unreachable dashboard) is that same 409, a dead owner
   adds `--reclaim <id>`, a lock with no session id refuses for 3 hours. It spawns at the repo's FIRST registered project, default model and effort, and answers
-  201 `{ sessionId }`; every refusal after the reservation, and a failed spawn, drops it first.
+  201 `{ sessionId }`; every refusal after the reservation, and a spawn that started nothing, drops it first; one whose outcome is unknown keeps it for
+  15 minutes.
 - `GET /api/agents/pr-resolve` — `{ resolves: PrResolveState[] }`: every PR with a live entry (memory only, lost on restart on purpose) or an outcome file
   under `~/.backlog-manager/pr-resolve/` (the skill's tool is its one writer; `$BM_PR_RESOLVE_HOME` overrides the home). An entry is dropped when an outcome
   file carries its session id, and past the 120 s grace when the dashboard's one-session row says it is not live; a lookup that throws counts as live. The
   lookups run in parallel, and a file that is not a key or fails validation is skipped. The client joins this to `GET /api/prs` by `repo#number` and head SHA.
+- `POST /api/agents/dispatch-resolve-parked` `{ project, runId }` — the board's Resolve parked on an ended run (`resolve-parked.controller.ts` →
+  `ResolveParkedService.dispatch`), behind `SameOriginPostGuard`. Nothing else is read: the trigger `/backlog-manager:backlog-resolve --run <runId>` is composed
+  from the run file and the project's lock. The ladder, each refusal an `{ error }`: 400 malformed body; 404 `no run <runId> for this project` (an unregistered
+  project gets the same sentence); 409 a run that has not ended, a project that is not GitHub-backed, sync off, a run live or starting in the project; the
+  dashboard gate's own sentence (409, or 502 when dispatch is on and the dashboard is unreachable); 409 `no parked item is left in this run`; then one
+  synchronous reservation per PROJECT (409 `parked items of this project are already being resolved`); then the lock, as for `dispatch-pr-resolve`: a live owner
+  is that same 409, a dead one adds `--reclaim <id>`, one that names no session refuses for 3 hours. 503 when the registry or the database cannot answer. It
+  spawns in the project's main checkout with `permissionMode: auto`, remote control ON (the session asks its questions in one round) and the default model and
+  effort, and answers 201 `{ sessionId }`. A spawn that started nothing drops the reservation; one whose outcome is unknown keeps it for 15 minutes, or takes
+  the session id from the lock the session wrote.
+- `GET /api/agents/resolve-parked` — `{ runs: ResolveParkedRun[] }`, always a 200: every ended run on this machine, archived ones included, of a registered
+  GitHub-backed project that has a parked item no later run took over. Each item carries its reason (from the newest run that recorded a branch for it), a
+  `hint` of what a session would do first, and what became of it: `counts` is false once its issue is closed or a pull request for it is open, read from the
+  tracker poller's cache, and an item that cache does not know counts. A pull request the session recorded for the item is asked about by its own number too
+  (`pullOpen`): the run's own names no issue. `live` is the session working on the run, `null` when none is; its `sessionId` is `null`
+  while it starts. `state`, `note`, `loop` and `loops` come from the skill's progress file under `~/.backlog-manager/resolve-parked/`
+  (`$BM_RESOLVE_PARKED_HOME`), which this server only reads. A registry that cannot be read hides no run.
 - `GET /api/agents/watchdog`, `POST /api/agents/watchdog/config` — the run watchdog's live state, read out of this process's own memory and the `watchdog` settings document it
   owns, plus the four server-side knobs behind it.
-- `GET /api/agents/merge-check` — a local, read-only look at whether a project's main tree is in a state that can receive a merge.
+- `GET /api/agents/merge-check` — a local, read-only look at whether a project's Claude Code settings allow every `git merge` command a run issues, judged over
+  the union of `settings.local.json`, `settings.json` and `~/.claude/settings.json`, as Claude Code itself reads them. `missing` names the recommended
+  rules none of them grants yet.
 - `GET /api/agents/branches?project=` — that project's local branch names, for the Orchestrate sheet's base picker. Read per request, cached nowhere, and
   deliberately not annotated with which tree holds which branch: the sheet needs names, and where a branch is checked out is a question the run answers at merge
   time. Only names matching `BASE_BRANCH_SHAPE` (letters, digits, `.` `_` `/` `-`) are listed — every route that proves a base 400s anything else before git
@@ -419,8 +465,8 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
 #### `agents/dashboards/` — the machine list and where a launch goes
 
 `GET /api/dashboards` answers the `DashboardsView`: home's presentation and every remote (`name`, `url`, `bmUrl`, `host`, optional `account`, `models`,
-`efforts`), the prefer `order`, the `strategy` and `threshold`, a `source` of `file` or `default` (no document), and per machine
-`tokenSet` and `tokenVar` — never a token; `home.machine` is this server's `BM_MACHINE_NAME` (trimmed, `null` when blank), which the PRs page matches a PR's origin stamp against; the read answers 503 while the database is unavailable. Four POSTs edit it, each behind `SameOriginPostGuard`, each answering the fresh view, and each a `503` while the database is unavailable (and a `409` when a lost race repeats): `/api/dashboards/entries` (add or replace an entry), `/entries/delete`, `/home` (home's label, account, models and efforts) and
+`efforts`, and `enabled`), the prefer `order`, the `strategy` and `threshold`, a `source` of `file` or `default` (no document), and per machine
+`tokenSet` and `tokenVar` — never a token; `home.machine` is this server's `BM_MACHINE_NAME` (trimmed, `null` when blank), which the PRs page matches a PR's origin stamp against; the read answers 503 while the database is unavailable. Five POSTs edit it, each behind `SameOriginPostGuard`, each answering the fresh view, and each a `503` while the database is unavailable (and a `409` when a lost race repeats): `/api/dashboards/entries` (add or replace an entry), `/entries/delete`, `/entries/enabled` (switch an entry off or on), `/home` (home's label, account, models and efforts) and
 `/settings` (order, strategy, threshold). An entry may leave `bmUrl` and `host` blank, and the server stores their defaults — `http://<url's host>:5177`
 (`defaultBoardUrl`, `shared/agent.ts`) and the entry's name. A malformed body is a `400`, an unknown entry to delete a `404`. Each entry is marked `local`
 when its `url` is Home's own dashboard (`isThisMachine`, `shared/local-dashboard.ts`), and carries `accountId`, its pick, `null` for none and always for a
@@ -428,6 +474,13 @@ remote. A local entry is this machine with another account: it launches by Home'
 is Home's, and `/entries` takes `accountId` on it by `/home`'s rules below, plus `400 a dashboard on this machine picks its account; it takes no account text`;
 `accountId` on any other entry is `400 accountId is only for an entry on this machine's dashboard`. The file's rules are in
 [invariants.md](invariants.md#the-dashboards-setting-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced).
+
+`POST /api/dashboards/entries/enabled` with `{ name, enabled }` switches one entry off or on and makes no outbound call. An entry that is off is never contacted
+by the offers, the machines read or a launch, so a machine that is down costs none of them its timeout; it keeps everything stored on it, its place in the order
+and its slot under the cap. Writing the state it already has is a `200`. The refusals: `400 bad body`, `400 name must be a string`, `400 enabled must be true or
+false`, `404 no dashboard named "<name>"`. It is the only way to change the state: `/entries` ignores an `enabled` it is sent and keeps the stored one, so saving
+an edit never switches a machine back on. A launch that names a machine that is off is a `409 <label> is turned off in Settings › Dashboards`; stopping and
+releasing work already running there goes through as before. Home has no such switch — `BM_AGENTS` is Home's.
 
 `GET /api/dashboards/accounts` answers `HomeAccounts { accounts, defaultId }` — the Claude accounts the home dashboard knows, for the Home sheet's select, each
 `{ id, name, plan, signedIn, fiveHourPct, weekPct }` and nothing else the dashboard sends: no e-mail, no folder, no URL. Read-only, unguarded, held to 5 s,
@@ -441,8 +494,9 @@ no `accountId` asks the dashboard nothing, so a label or model edit saves while 
 the id as `account`, and one the dashboard refuses for that account is a `409 <name>: <the dashboard's sentence>`, never retried without it. A dashboard from
 before accounts ignores the key and runs the launch on its own login.
 
-`GET /api/dashboards/offers?project=<abs path>` answers which machines can run that project, in prefer order, each with `offered` (and, when not, the one
-reason), its usage, what it can run and its `url` — a remote's dashboard address, for the link to a session launched there; `null` for home and every local
+`GET /api/dashboards/offers?project=<abs path>` answers which machines can run that project — of those that are switched on — in prefer order, each with `offered` (and, when not, the one
+reason), its usage, what it can run — the models, the efforts and `maxPermission`, the highest permission mode its dashboard allows, `null` when it is not
+offered or named none — and its `url` — a remote's dashboard address, for the link to a session launched there; `null` for home and every local
 entry, whose link is the browser's own `linkBase` — plus the `suggestion` among the offered ones. It is a `200` once the query is well formed — a
 machine that cannot be reached is an answer, never an error — except that it answers 503 while the dashboards store is unavailable (or a refused import's copy). A setup with no other entry gets home alone with no usage fetched; a files project gets home and every local entry, with usage read once there are two. Otherwise every machine is judged at
 once, and a remote is offered only if its dashboard answers, its board (`GET <bmUrl>/api/projects`, no `Authorization`) lists the same GitHub repo — identity is
@@ -458,7 +512,7 @@ the dashboard's list is `null`; a dashboard with no account list has one account
 
 `GET /api/dashboards/machines` answers `MachinesStatus { machines: MachineStatus[] }` — each machine's health (`enabled`, `reachable`, `remoteAnswer`,
 `spawnAvailable`, `spawnMaxPermission`, and `error` when the probe failed) plus its `usage` and `usageAgeMs` — for Settings › Dashboards, which has no project
-to ask the offers about. Home first, then the remotes in stored order; read-only and unguarded, and a `200` because an
+to ask the offers about. Home first, then the entries that are on in stored order — one that is off is not asked and is not in the answer; read-only and unguarded, and a `200` because an
 unreachable machine is `reachable: false` with its error, never an error — but it answers 503 while the dashboards store is unavailable (or a refused import's copy). It carries no URL and no token: a `MachineStatus` is built field by field. Each
 machine is asked `GET /api/health` only (never `/api/configs`, so a remote's dot never depends on a project) within home's 4 s budget or a remote's 5 s, and its
 usage — the same 60 s cache the offers share, 5 s budget — only when that answer says `enabled && reachable`, so `BM_AGENTS` off makes no outbound call at all,
@@ -470,29 +524,33 @@ read under a `default` source as well, since the page draws home's meters either
 A remote launch is for a GitHub tracker project only (a files project is a `400`) and goes to the dashboard of the machine named in `machine`: an id the file no
 longer holds is a `400` (`unknown machine`), `finish` and `mergeMode` are held to `pr` (absent means `pr`, another value is a `400`), `model` and `effort` must
 be on that machine's list (else `400`; no model sent means `DEFAULT_MODEL` if it is listed, else the first listed), the offer is judged again at launch time,
-and the session starts at the project's path on THAT machine, read from its board. The `409`s, in the order a launch meets them: `<id> is already starting on
-<label>`, `<project> is already starting on <label>`, `a run of <repo> is live on <label>` and `<label> is not offered for <project>: <reason>`. A remote run
-never blocks a local one, and a live remote run blocks only a second orchestrate to the same machine. A launch is remembered in `RemoteStartingService` (see
-`orchestrator/`) until that machine shows it landed: a card dispatch, once a claim by its host newer than the launch is on the item, released or not (a capture
-is never remembered); an orchestrate, once a run on its host shows.
+and the session starts at the project's path on THAT machine, read from its board (`OffersService.judge`, which asks that machine alone and never for its
+usage). The `409`s, in the order a launch meets them: `<id> is already starting on <label>`, `<project> is already starting on <label>`, `a run of <repo> is
+live on <label>` and `<label> is not offered for <project>: <reason>`; and, on any machine, `<id> is already starting` for a second launch of an item whose
+first still waits for its spawn. A remote run never blocks a local one, and a live remote run blocks only a second orchestrate to the same machine. A launch is
+remembered in `RemoteStartingService` (see `orchestrator/`) until that machine shows it landed: a card dispatch, once a claim by its host newer than the launch
+is on the item, released or not (a capture is never remembered); an orchestrate, once a run on its host shows.
 
 `POST /api/items/abort` routes by where the work is: a dispatch record names its machine and the stop goes to that dashboard; with no record, a claim whose
 `host` equals a configured remote's `host` stops there; otherwise the stop is today's, checked against `BM_MACHINE_NAME`. Either way the release follows the
 stop — save that without a record a remote's `no live session` 404 is not enough (#862), because its dashboard answers the same for a session somebody started at
-that machine's terminal: its `GET /api/sessions` must then list the holder as neither `working` nor `question`, or the abort is a `409` naming the machine (a
-`502` when the list cannot be read) and the claim stays. A record whose machine has since left the file is a `409`
-(`<id> was dispatched to <machine>, which is no longer configured`). `resume`, `pause` and
+that machine's terminal: its `GET /api/sessions/:id/row` must then report the holder as neither `working` nor `question`, or the abort is a `409` naming the
+machine (a `502` when the row cannot be read) and the claim stays. When several dashboards carry that `host` — Home among them when it is this server's own
+`BM_MACHINE_NAME` — every one is asked to stop the session, and the claim is released only once one stopped it or every one reports it not running (#877). A
+record whose machine has since left the file is a `409` (`<id> was dispatched to <machine>, which is no longer configured`). `resume`, `pause` and
 the run `stop` stay home-only: they act on a run file, and a remote run has none here — the board draws a remote run read-only.
 
 Every new outbound read — the offers' dashboard and board reads, usage, home's account list, and a remote's status — is held to 5 s. Home keeps its 4 s health
 and 15 s management
 reads, and every spawn and stop keeps 10 s.
 
-`BM_AGENTS` off turns away `dispatch`, `dispatch-jira`, `dispatch-pr-resolve`, `orchestrate` and `resume` — the five that spawn something (`jira-stop`,
+`BM_AGENTS` off turns away `dispatch`, `dispatch-jira`, `dispatch-pr-resolve`, `dispatch-resolve-parked`, `orchestrate` and `resume` — the six that spawn
+something (`jira-stop`,
 `jira-link` and `jira-open-desktop` answer 409 with the same sentence, `sessions/:id/subagents` a 409 `agents are off`; `jira-unlink` calls nothing and is
 not gated). `status` exists to report that gate, so it answers either
-way, and `pause`, `watchdog`, `watchdog/config` and `merge-check` never call the dashboard at all: two read this process's own state, one writes its own
-settings file, one looks at local git. `pause` being independent of the switch is deliberate rather than incidental — a pause is a fact on this machine's own
+way, and `pause`, `watchdog`, `watchdog/config` and `merge-check` never call the dashboard at all: two read this process's own state, one writes the
+`watchdog` settings document in MongoDB (503 while the database is down), one looks at local git. `pause` being independent of the switch is deliberate rather
+than incidental — a pause is a fact on this machine's own
 disk about a run that is already going, so gating it would mean a run started while dispatch was on could never be stopped after somebody turned it off.
 
 The run watchdog lives here too (`watchdog.service.ts`), armed only while some `run.json` says `running`.
@@ -514,14 +572,30 @@ A read-only view of the orchestrator's run-state directory:
   request, each archived `runs/*.json` parsed once per `(mtimeMs, size)` and `stat`ed per request (#761).
   Project dirs under `orchHome()` are found by directory type (`projectDirNames`), so the `usage-hold*.json` files beside them and their temp files are never
   read as a project.
-- `GET /api/orchestrator/archive/run` — one run file verbatim, gated by an id pattern and an allowlist built the same way item bodies are.
+- `GET /api/orchestrator/archive/run` — one run file, tails included, gated by an id pattern and an allowlist built the same way item bodies are.
+
+A damaged entry never gets a plausible run refused: these routes hand every local run on through `sanitizeRun` (#349, #885). Plausible means valid JSON with a
+text `runId`, `project`, `status` and `updatedAt` and a `queue` array (`isPlausibleRun`); a file short of that is skipped, logged once (#934), and `/archive/run`
+answers 404 for it. In a plausible run:
+
+- a queue item without a text `id` and `stage` is dropped;
+- `title`, `stageAt`, `fixLoops`, `verification`, `questions` and the run's `attention` get a default when absent or malformed, and a malformed member of one
+  is dropped alone;
+- `usage` and `assumptions` lose their malformed members, and those two, `branch`, `sessionId`, `startedAt` and `unpausedAt` are left out when the value itself
+  is malformed. Absent, they stay absent, because absent means "not recorded" and an empty list would mean "recorded, empty";
+- an `attention` entry without a text `id` and `kind` is dropped. One short only of its `detail` stays and says `no readable detail in the run file`, because
+  the entry can be the only sign on the page that a person is wanted;
+- the merge fields, `base`, `prTarget`, `prUrl`, `fixLoopLimit` and `reviewConfig` are resolved by `sanitizeMergeFields`; a run without a usable `fixLoopLimit`
+  reads as 2, the two loops every run had before the limit could be picked.
+
+The other fields pass through unchecked, because no page prints or walks them. So a damaged entry costs itself, and not the other runs on the page.
 
 `orchestrate.mjs` is that directory's only writer; this module never writes it, and caches nothing in it but `archive()`'s parse memo of archived run files. Beside those endpoints sit three pieces of state this module
 owns: `watchdog-state.service.ts` (in memory — what the watchdog did, annotated onto `/api/orchestrator/runs` as `watchdog` on crashed runs only),
 `remote-starting.service.ts` (in memory — a launch sent to a remote machine's dashboard — a card dispatch keyed by (project, item), blocking that item on every
 machine, a remote orchestrate keyed by (project, machine), blocking only a second one to that machine — surfaced as `remoteStarting` and NEVER in `starting`,
 because `starting` blocks home's own lock and a remote launch must block none of it; it clears on a claim by the host above the floor recorded at mark time
-(live or released), on a remote run of that project on
+and made since the launch was sent (live or released), on a remote run of that project on
 that host starting at or after `requestedAt`, or past `RUN_STALE_MS`, and is swept whenever the payload is read), `remote-runs.service.ts` with its pure half
 `remote-runs.util.ts` (no state at all — other machines' runs, re-derived per request from the poller's cached
 claim comments into the payload's separate `remote` array, each item's verification keeping only its last entry's `tail`, `lastTailOnly`, #761), `starting-runs.service.ts` (in memory — a spawn this server itself requested, surfaced as the payload's separate `starting` array so a board-started run is
@@ -585,14 +659,16 @@ first; `lastDecide` (#367) is `last-decide.json`'s `{ at, verdict, caps: { openP
 the file is missing or any field is the wrong shape — it rides on an errored row too, since it is a separate file; `error` is set, with `recent` empty, when
 `state.json` exists and cannot be read. `streak`, `halted` and `haltedSince` come from `streakOf` in
 `tick-breaker.util.ts`, the server's copy of the rule `tick.mjs decide` applies, and `config` is
-`{ haltAfter, maxPlans, maxPrs, lowRiskAutoMerge, maxUsage, source: 'file' | 'default' | 'unreadable', error? }` — `maxUsage` is an integer 1–100 or `null`
-(off); `unreadable` reports `haltAfter` 3, the caps 3 and 2, `lowRiskAutoMerge` false and `maxUsage` `null` for display only. `tick/` is not an
+`{ haltAfter, maxPlans, maxPrs, lowRiskAutoMerge, maxUsage, maxPoints, source: 'file' | 'default' | 'unreadable', error? }` — `maxUsage` is an integer 1–100
+or `null` (off) and `maxPoints` one of `1, 2, 3, 5, 8, 13` or `null` (off); `unreadable` reports `haltAfter` 3, the caps 3 and 2, `lowRiskAutoMerge` false, and
+`maxUsage` and `maxPoints` `null` for display only. `tick/` is not an
 outbound-calling module: files only, no network.
 
 Two POSTs, both behind `SameOriginPostGuard` (content-type and origin, like every agents POST) and the only writes this module makes. `POST /api/ticks/config`
-takes any non-empty subset of `{ haltAfter, maxPlans, maxPrs, lowRiskAutoMerge, maxUsage }` — a bad value is a `400` naming the key, a body naming none of them
-is `400 nothing to set`, unknown keys are ignored, the three integers clamp to `TICK_HALT_LIMITS` / `TICK_CAP_LIMITS` (1–10) and `maxUsage` (an integer 1–100 or
-`null`) never does — leaves the keys it was not sent as they are on file, and answers the new `TicksPayload`. `POST /api/ticks/reset` `{ project }` is a `400`
+takes any non-empty subset of `{ haltAfter, maxPlans, maxPrs, lowRiskAutoMerge, maxUsage, maxPoints }` — a bad value is a `400` naming the key, a body naming
+none of them is `400 nothing to set`, unknown keys are ignored, the three integers clamp to `TICK_HALT_LIMITS` / `TICK_CAP_LIMITS` (1–10) and neither `maxUsage`
+(an integer 1–100 or `null`) nor `maxPoints` (a score on the scale or `null`) ever does — leaves the keys it was not sent as they are on file, and answers the
+new `TicksPayload`. `POST /api/ticks/reset` `{ project }` is a `400`
 for anything but an absolute-path string, a `404` when the tick home has no directory for it, and otherwise stamps `resetAt[project] = max(now, the newest
 parseable at in its recent)` into `settings/tick.json` and answers the new payload; it is allowed in every state and touches no lock. Both are a `409` naming
 the file when `tick.json` exists and cannot be read — `TickFileUnreadable`, thrown before any write, so the file is left byte-identical. The write itself goes
@@ -628,7 +704,8 @@ stored value, so the server never second-guesses it beyond "is it an object".
 
 `GET /api/settings/review` answers the `ReviewConfig` in force (`shared/types.ts`'s `ReviewSetting`): which model and effort review a change — `mode` `same`
 (one pair for every group) or `split` (groups above `smallMaxLines` changed lines to the `big` pair, the rest to `small`), all three pairs always stored so a
-mode switch loses nothing. It reads `~/.backlog-manager/settings/review.json` (`$BM_REVIEW_FILE` to override) fresh on every call through `readReview`, which
+mode switch loses nothing, and, optionally, `maxGroups`: the most group reviewers one review may run, in either mode. It reads
+`~/.backlog-manager/settings/review.json` (`$BM_REVIEW_FILE` to override) fresh on every call through `readReview`, which
 never throws: a missing file is the defaults (`DEFAULT_REVIEW_CONFIG`, `shared/agent.ts`), and a file that exists but cannot be read, does not parse or fails
 `parseReviewConfig` is the defaults plus `fileError: true`, so the Settings card can say the file is being ignored. The server is not the file's only reader:
 `skills/backlog-review/tools/review.mjs` reads the same path, honouring the same `$BM_REVIEW_FILE`, whenever a `scope` is handed no `--review-*` flag and no
@@ -638,7 +715,9 @@ never throws: a missing file is the defaults (`DEFAULT_REVIEW_CONFIG`, `shared/a
 file's one writer (`writeReview`, through `writeJsonAtomic`); `review.mjs` only reads it. The body is checked by `parseReviewConfig`, the one validator the
 client's pickers, the launch routes' `review` override and this route share: exactly the five top-level keys and exactly `model`/`effort` in each pair, `mode`
 `same` or `split`, a model from `REVIEW_MODELS` and an effort from `REVIEW_EFFORTS` or `null` (the agent's own default), and `smallMaxLines` an integer
-1–10000 — a number sent as a string is refused, not coerced. Anything else is a `400` `{ error: "invalid review config: <member>" }` naming the first member
+1–10000 — a number sent as a string is refused, not coerced. `maxGroups` is the one optional key, an integer 1–50: absent or `null` is no cap, and the config
+is then written without the key, because an installed `review.mjs` older than the cap refuses a `review.json` that carries it and would review on the defaults.
+Anything else is a `400` `{ error: "invalid review config: <member>" }` naming the first member
 that failed, file untouched. Unlike the Jira settings, the write replaces the whole value, so a file that cannot be read is replaced by the next write (`review.json` stays a file and is never imported). The review STATE `review.mjs` keeps per branch is a different directory, `~/.backlog-manager/reviews/` (`$BM_REVIEW_HOME`), which the server neither
 reads nor writes. Not an outbound-calling module.
 
@@ -646,7 +725,7 @@ reads nor writes. Not an outbound-calling module.
 
 `GET /api/settings/headless` answers the plugin allowlist an orchestrator run's per-item sessions are launched with (#625; `shared/types.ts`'s
 `HeadlessSetting`): `config: { enabled, plugins }` plus `source` — `file`, `default` (no file: `DEFAULT_HEADLESS_PLUGINS`, `backlog-manager` and `superpowers`,
-switched on) or `unreadable` (the file exists but does not parse or fails `parseHeadlessConfig`; the defaults are shown, and runs trim nothing). It reads
+switched on) or `unreadable` (the file exists but does not parse or fails `parseHeadlessConfig`; the defaults are shown, and runs trim nothing), and `error`: `<file>: <reason>` for an unreadable file, else `null`. It reads
 `~/.backlog-manager/settings/headless.json` (`$BM_HEADLESS_FILE` to override) fresh on every call through `readHeadless`, which never throws. The server is
 not the file's only reader: `orchestrate.mjs headless-settings <id>` reads the same path, honouring the same variable, at every per-item launch, and writes the
 one settings file that session is handed (`skills/backlog-orchestrate/references/rationale.md`, "Why a per-item session loads only an allowlist of plugins").
@@ -659,7 +738,7 @@ untouched. Unlike `review.json`, a file that exists but cannot be read is NOT re
 by hand — the tool reads such a file as "trim nothing", and a board write over it would silently turn trimming back on with a list nobody chose. Not an
 outbound-calling module.
 
-### `health/`, `static.ts`, `security.ts`, `allowed-hosts.ts`
+### `health/`, `static.ts`, `security.ts`, `allowed-hosts.ts`, `atomic-write.util.ts`, `outbound.util.ts`
 
 `GET /api/health` is liveness plus a `bootedAt` boot stamp, which `tick.mjs` compares by identity to tell a restarted API from a live one, plus `db: 'connected' |
 'unavailable'` (always 200 — a stopped Mongo is a state the board shows, not a failed probe). `static.ts` serves
@@ -675,6 +754,16 @@ to `agents/` because the read routes are exposed to the same page ([security.md]
 `origin.guard.ts` is that origin guard, `SameOriginPostGuard`: at the server root because every module with a POST names it in `@UseGuards`, and listed in no
 module's `providers:`. What it checks and why is in [invariants.md](invariants.md#every-agents-post-is-guarded-by-content-type-and-origin).
 
+`atomic-write.util.ts`'s `writeJsonAtomic` is the one way this server replaces a JSON file it owns: `tick.json`, `review.json`, `headless.json` and the
+per-project control files. It writes a temp file beside the target and renames it, so a reader sees the old file or the new one and never half of either; a
+failed write removes the temp file and rethrows its own error. It never reads the target, so refusing an unreadable file, and merging, are the caller's. A
+`renameSync` anywhere else in `server/src` fails `test/server/atomic-write.test.ts`, but for the first-boot import's rename to `.migrated-<ISO>`.
+
+`outbound.util.ts` holds the request helpers the GitHub, Jira and GitLab clients and pollers share, with the reads `agents/` makes of a dashboard or a remote
+board. They have one home because each client's own copy drifted, and a fix reached only the copy somebody had open (#643): the header read that never answers a
+negative `retry-after`, the transport message that names its cause, the bounded wait on a sweep route, the request deadline (#705) and the release of a body
+nobody reads, which would otherwise hold its socket. It has no `fetch` of its own, so it is not a fifth outbound-calling module.
+
 ### `database/` — the state store
 
 Not an outbound-calling module: it connects to the one MongoDB the compose stack runs (or a host `mongod`) and nothing else. Mongoose through `@nestjs/mongoose`; one
@@ -689,12 +778,32 @@ disconnected fails at once instead of waiting ten seconds — `serverSelectionTi
 once, fails on a Mongo-down boot and never retries; `MigrationService` builds every store's collections and indexes itself, on bootstrap and on each `connected`
 event. The connection is `lazyConnection`, so the app boots with Mongo down: `DbStateService` notices a failed first attempt and reopens every two seconds until it
 lands (the driver reconnects by itself once it has been up), and `GET /api/health` reports `db: 'connected' | 'unavailable'`.
+The tests connect with the same options plus one, `runtimeAdapters: { os }`, set in `test/helpers/env.ts`: jest refuses the dynamic `import('os')` the driver makes
+since 7.9, and `mongod` rejects the handshake sent without it. The server needs none of that, so the option stays out of `MONGO_CONNECT_OPTIONS`.
+
+**How long an operation may take.** The driver has no limit for a whole operation (its `timeoutMS` does nothing since 7.8), so `MONGO_CONNECT_OPTIONS` bounds
+each wait: `socketTimeoutMS: 3000` for an answer, then, for the one retry on a new connection, `waitQueueTimeoutMS: 2000` and `connectTimeoutMS: 2000`. A Mongo
+that is connected but answers nothing therefore costs a request five seconds and then the 503, not the 42 measured without them (#879); an operation that alone
+is slow, on a server that still accepts connections, costs six, because both attempts run in full. A write that ran out of time may have landed, as after any
+lost connection. `connectTimeoutMS` also bounds the driver's heartbeat, so a Mongo that stalls for longer than that is marked down sooner than with the default
+30 seconds, and comes back by itself.
+
+`MigrationService`'s long work gets `MIGRATION_TIMEOUT_MS` (60 s) instead, through `withOperationLimit`: each index build and each bulk write of a tier-1
+resend, which gets it through `resync(timeoutMS)`. Mongoose drops a limit handed to `createIndexes`, so that one rides on every index's own options.
+`createCollection` cannot carry one (the driver would send it to the server, which refuses it) and keeps the connection's; a pass that failed on it is retried.
+
+A transaction goes through `boundedTransaction` (`bounded-transaction.util.ts`), never `connection.transaction`: the driver repeats one whose operation timed
+out for up to 120 seconds. Its limit stops new attempts, 60 s for the import and `REQUEST_TRANSACTION_LIMIT_MS` (5 s) for `writeSkillOrder`; the attempt under
+way still ends by the connection's limits, so the reorder's 503 can take a few seconds more. A transaction here writes one document per call, so each write has
+a limit of its own.
 
 **503 and 409.** `DatabaseUnavailableError` is raised by every repository when the driver cannot reach the server, and also while a store's first-boot import has not
 settled; a store whose file was refused carries the import-refusal copy as its message, and one whose import failed while Mongo stayed up carries `database
 unavailable — the <store> import failed (<step>) and is retried on its own; the server log has the cause` — the step that failed, never the raw error or a path.
 A server state-change refusal (`NotWritablePrimary`, `PrimarySteppedDown`, `InterruptedAtShutdown`, `ShutdownInProgress` and their kin, by code) counts as
-unavailable too, never a 500. `DatabaseUnavailableFilter` (`APP_FILTER`, so every app that imports the module carries it) maps it to 503 `{ error: 'database
+unavailable too, never a 500, and so does an operation that ran out of time (`MongoNetworkTimeoutError` or
+`MongoWaitQueueTimeoutError`, on its own or inside the `MongoBulkWriteError` a bulk write wraps it in).
+`DatabaseUnavailableFilter` (`APP_FILTER`, so every app that imports the module carries it) maps it to 503 `{ error: 'database
 unavailable' }` — or the refusal copy — and `SettingsConflictError` to 409 `{ error: 'settings changed while saving —
 try again; nothing was written' }`. A route never catches either. A read that gates a write, a spawn or an outbound call fails closed with that 503; a read that only
 decorates a display degrades to the value a missing file gave (the runs route's sync display, the items list's sync and interval fields); `POST /api/agents/stop` and `jira-stop` work through an outage; the abort's and release's
@@ -722,9 +831,12 @@ retry re-reads the file. A refused store arms none. **A connected pass also repa
 its data while the server ran (a volume removed under a live container), and `connected` alone never re-imports a store that already settled (#757). A tier-2
 store goes un-ready before the pass rebuilds any index (#807), so nothing reads or writes the empty database meanwhile, and is imported again through steps
 2–4 above; after the index build, a tier-1 store's memory is the truth, so its `resync()` re-sends the whole of it through the
-store's write-through and the row is recorded `status: 'restored'`. A failed resend keeps the store ready (memory still answers), logs once, and arms the same
-retry pass. A store that registers `load` without `resync` is refused at `register`. A pass whose read of `migrations` fails skips the repair for that pass. The import never deletes a file, and `review.json`, `tick.json`, `headless.json`, `orchestrator-control/`,
-`registry.json` and every `backlog/` stay files. The `BM_*_FILE` variables remain as the import's source seam only.
+store's write-through, together with any remove the write-through still owes (a document can reach the new volume before the resend and be dropped from memory
+with its remove failing), and the row is recorded `status: 'restored'`. A failed resend keeps the store ready (memory still answers), logs once, and arms the
+same retry pass. A store that registers `load` without `resync` is refused at `register`. A pass whose read of `migrations` fails touches no store, whatever the
+error, and arms that same retry pass, which reads them again (#879); so does an index build that failed with every store ready. The import never deletes a file,
+and `review.json`, `tick.json`, `headless.json`, `orchestrator-control/`, `registry.json` and every `backlog/` stay files. The `BM_*_FILE` variables remain as
+the import's source seam only.
 
 **The stores.**
 
@@ -772,7 +884,12 @@ changes nothing and answers 503. The reply's `uncertain` mark is persisted befor
 - **The tick home** — `~/.backlog-manager/tick/`, read fresh per request by `tick/` and never written by this server; its only writer is `tick.mjs`. The one
   file this server writes for the breaker is `~/.backlog-manager/settings/tick.json` (`BM_TICK_FILE` overrides it), and it stays a file because `tick.mjs`
   reads it; the watchdog config that once sat beside it is the `watchdog` document of the Mongo `settings` collection now (#749).
-- **The client** — same-origin `fetch` against these routes, plus the built bundle when `static.ts` finds one.
+- **The client** — same-origin `fetch` against these routes, plus the built bundle when `static.ts` finds one. Every body it posts is named by one request type in
+  `shared/`: the client's literal ends in `satisfies <Type>`, or its variable is declared as one, and the route's read is tied to that type — normally through
+  `Unchecked<Type>`, one type per read — so a field renamed there fails the typecheck on both sides. `test/guards/wire-types.test.ts` parses both trees for it:
+  every call of the two senders in `lib/http.ts`, every `@Body()` parameter, and every cast, typed copy and untyped field read of a `body` or `raw` (a field read
+  off `raw` in controllers only). A server read in any other shape or under any other name is the reviewer's to catch. What it lets through is a closed list with
+  a reason each — mostly routes only a skill's tool calls, since a tool imports nothing from `shared/`, and reads that are not of a request body.
 - **A Lookout hub** — polls `/api/hub/widgets` server-side over the tailnet, read-only; the existing `.ts.net` Host allowance is what admits it.
 
 ## Invariants

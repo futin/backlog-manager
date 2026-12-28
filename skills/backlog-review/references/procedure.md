@@ -56,6 +56,11 @@ node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
 The first line is the pair every reviewer diffs, the mode and the resolved reviewer config; each group line after it carries `n`, `label`, `files`,
 `model`, `effort`, `rerun` and `earlier` (the earlier findings handed to it).
 
+`scope` decides how many groups there are; never join, split or drop one here. It folds neighbouring groups while the result stays within 10 files and 800
+changed lines, then, when the config sets `maxGroups` (`--review-max-groups`), joins the smallest neighbours until that many are left. The cap wins over both
+limits: a group past them is expected, and every reviewed file is still in exactly one group. In `split` mode the model is picked after the joining, so small
+neighbours that together pass `smallMaxLines` go to the big pair, with or without a cap.
+
 ## 2. Dispatch every group in one message
 
 Dispatch one `backlog-manager:backlog-reviewer` per group whose `rerun` is not `false`, **all of them in one message** — one assistant turn holding every
@@ -80,6 +85,24 @@ once without the refused field, and step 3 adds `--fallback <n>:model` or `--fal
 what.
 
 Read only each reviewer's returned verdict line, never a report file: `merge` reads the reports.
+
+**When the dispatches come back as launched, not finished, hold the turn with short waits.** Where an Agent call blocks until its agent is done, this turn
+already waited: skip this. Some hosts (the desktop app) start every agent in the background whatever the call says, and then wake the session once per finished
+agent, each time at the price of the whole context. So never end the turn on a launched agent. In the next message send this Bash command 24 times, as 24
+separate foreground calls, and nothing else in that message:
+
+```bash
+i=0; while n=$(grep -liE '^verdict:[[:space:]]*[a-z]' <the dispatched groups' reports> 2>/dev/null | wc -l); [ $n -lt <how many> ] && [ $i -lt 12 ]; do sleep 2; i=$((i+1)); done; echo $n of <how many>
+```
+
+Each call waits at most about 25 seconds, so one message holds the turn for at most 10 minutes; the calls run one after another, and once every file is finished
+the rest return at once. The agents' notices then arrive together with the results. Never make it one long wait instead: a call that runs longer is moved to the
+background soon after an agent reports, and the turn comes back. A report counts only when it holds its `verdict:` line, since a file can exist half-written,
+and the command prints a count and never a line of a report. The reports share a prefix, so `<prefix>.{g1,g2,g3}.md` names them briefly (a single one is
+written out: braces around one name do not expand).
+
+When the last call still counts too few, look at which agents have not sent their notice. None: go on to `merge`, which reports a missing report as `uncovered`.
+Some still running: send the same message once more, then go on to `merge` whatever the count.
 
 ## 3. Merge — `review.mjs merge`
 
@@ -115,17 +138,19 @@ with `report path` set to `<report>` with `.md` replaced by `.retry.md`, `group`
 missing), `manifest path`, and the big pair's model and effort (the manifest's `config.big`, or `config.same` when its `mode` is `same`) as the Agent tool's
 parameters. No earlier findings: those stayed with their groups. When `itemChecks` is `missing`, and only then, the dispatch also carries what group 1's did:
 `item file path` — `<item>`, `item checks: yes`, `outcome: none` when `outcome` is `none`, and `refused calls file` when the caller set it.
+A retry that comes back as launched is waited for as in §2, on its own report.
 Then run `merge` again with exactly the arguments of step 3 plus `--retry <report with .retry.md>`, and `--retry-item-checks` when the retry carried
 `item checks: yes` — the report does not show that it did, so a forgotten flag leaves the review `incomplete`. Its stdout replaces the first one. Still
 `incomplete` after that is the result — there is no second retry; the caller says so with the uncovered files, and with the missing item checks.
 
+`maxGroups` caps group reviewers only. This retry, and §4b's checkers, are dispatched whatever the cap says.
+
 ## 4b. Check each new finding and each clean claim
 
-A reviewer judges its own findings, and one wrong Critical or Important costs a whole fix loop — or parks a correct item after two. It judges its own clean
-claims too, and a wrong one about a risk path ships the defect with a note saying somebody looked. So before the verdict stands, each new finding and each
-`[risk]` claim gets a second, cheaper look. Run this after the last `merge` of §3/§4 when `check` or `claims` is non-empty and the verdict is not
-`incomplete` — `approve` included, since an approve is exactly the verdict a wrong clean claim hides behind. Skip it only for `incomplete`, and when both
-lists are empty.
+A reviewer judges its own findings, and one wrong Critical or Important costs a whole fix loop — or parks a correct item after its last one. It judges its own
+clean claims too, and a wrong one about a risk path ships the defect with a note saying somebody looked. So before the verdict stands, each new finding and each
+`[risk]` claim gets a second, cheaper look. Run this after the last `merge` of §3/§4 when `check` or `claims` is non-empty and the verdict is not `incomplete` —
+`approve` included, since an approve is exactly the verdict a wrong clean claim hides behind. Skip it only for `incomplete`, and when both lists are empty.
 
 Read the findings to check out of the findings file `merge` wrote beside the manifest, and the claims out of the claims file beside it — only those ids, never
 the report. Skip the line whose id list is empty:
@@ -136,7 +161,8 @@ node -e 'const ids=new Set(process.argv[2].split(","));for(const c of JSON.parse
 ```
 
 Dispatch one `backlog-manager:backlog-finding-checker` per id, findings and claims together, **all of them in one message**, never in the background — the same
-rule as §2, and wait for every one inside this turn. Each dispatch carries `worktree` — `<tree>`; `from` and `to` — the manifest's; `finding id` — the id;
+rule as §2, and wait for every one inside this turn. Dispatches that come back as launched are waited for with §2's short waits, on the check paths and with
+`^check:` in place of `^verdict:`; a check still missing after them is `merge`'s `unchecked`. Each dispatch carries `worktree` — `<tree>`; `from` and `to` — the manifest's; `finding id` — the id;
 `finding` — the finding as `<path>:<line> — <severity>: <text>`, exactly as `merge` printed it; `anchor` — its `anchor`, or `none`; and `check path` —
 `<report>` with `.md` replaced by `.check-F<n>.md`, `F<n>` being the id. A claim's dispatch is the same with four differences: `kind: claim`, written so;
 `finding id` — its `C<n>`; `finding` — the claim as `<path>:<line> — Claim: <text>`; and `check path` ending `.check-C<n>.md`. Without `kind: claim` the agent
@@ -167,6 +193,10 @@ deleted is dropped, every other one is carried as it was), and marks each group 
 Then §2 for the `rerun` groups only (group 1 is always one, so a `refused calls file` the caller set for this round has a reader), and §3 with the other
 groups' latest reports passed as `--carried <report>` — they count for coverage, while their findings come back through the re-run groups as earlier findings —
 and §4 if anything is uncovered or `itemChecks` is `missing`, and §4b.
+
+A `maxGroups` cap does not re-cut the groups here, even when `<config>` now carries a lower one: joining kept groups would renumber them, and a `--carried`
+report would then count for files its reviewer never read. The number cannot grow in a fix loop, so a review that began under a cap stays under it. The one
+exception is a previous round with no groups, which has nothing to keep: this round is then partitioned afresh, under the cap.
 
 ## Result
 

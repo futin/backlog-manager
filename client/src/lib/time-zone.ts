@@ -160,6 +160,17 @@ export function formatZonedClock(ms: number, zone: string): string {
 export const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
 /**
+ * The month names the board's short dates print, January first (`ZonedParts.month - 1`). Hardcoded rather than `toLocaleString('en', { month: 'short' })`: the
+ * board is a shared view of shared files, and a date that renders `aug` on one machine and `ago` on another (Catalan, same abbreviation slot) is a date two
+ * people cannot talk about. Lowercase to sit with the mono meta line it prints into rather than shouting over it.
+ *
+ * Moved here from `item-age.ts` (#883), beside the weekday names, because `zonedDatedClock` below needs it and that file reads this one. `item-age.ts`'s card
+ * dates, `item-month.ts`'s Archive subheaders, `jira-list.ts`'s Started column and `run-stats.ts`'s day headings read it from here, so the locale decision
+ * above is stated once.
+ */
+export const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'] as const;
+
+/**
  * `at` as a wall clock in `zone`, named by weekday once it is not on `now`'s day: `09:00` when `at` falls on `now`'s calendar day in `zone`, else
  * `Sat 03:10`. "Today" is the zone's calendar day, not UTC's: an instant at 23:30 UTC is already the next day in Berlin, and a person reads the clock on their
  * wall. The one home of the today-or-weekday split (#822) the usage meter's reset, the Runs head's hold pill and the Jira Sessions' Started column each
@@ -170,6 +181,31 @@ export function zonedDayClock(at: number, now: number, zone: string): string {
   const then = zonedParts(at, zone);
   const today = zonedParts(now, zone);
   return then.year === today.year && then.month === today.month && then.day === today.day ? clock : `${WEEKDAYS[then.weekday]} ${clock}`;
+}
+
+/**
+ * Whether `at` is recent enough for a weekday to name its day without doubt: on `now`'s zoned day or one of the six before it. The seventh day back carries
+ * today's own weekday name, so from there a reading needs the date. The one boundary `zonedDatedClock` and the Jira Sessions' Started column (`startedLabel`)
+ * share; a stamp later than `now` (clock skew) is inside it.
+ *
+ * The six days are calendar days, stepped as `zonedDayStart` says to. Six times 24 h back from midnight lands an hour off when a DST change sits between: in
+ * spring it let in the last hour of the seventh day, which then read as today's weekday, and in autumn it left out the first hour of the sixth.
+ */
+export function withinZonedWeek(at: number, now: number, zone: string): boolean {
+  const today = zonedParts(now, zone);
+  const sixth = new Date(Date.UTC(today.year, today.month - 1, today.day - 6));
+  return at >= zonedDayStart(sixth.getUTCFullYear(), sixth.getUTCMonth() + 1, sixth.getUTCDate(), zone);
+}
+
+/**
+ * `at` as a wall clock that also says which day it means: `09:12` today, `Mon 09:12` within the last six days, `12 oct 09:12` before that. For a stamp that
+ * may be days old where nothing beside it carries a date (#883) — a tick, a halt, a watchdog event, a crashed run's last heartbeat — since a bare `09:12`
+ * reads as this morning's. A clock inside something that already names its day keeps `formatClock`; `test/guards/one-home.test.ts` lists those.
+ */
+export function zonedDatedClock(at: number, now: number, zone: string): string {
+  if (withinZonedWeek(at, now, zone)) return zonedDayClock(at, now, zone);
+  const p = zonedParts(at, zone);
+  return `${p.day} ${MONTHS[p.month - 1]} ${formatZonedClock(at, zone)}`;
 }
 
 /**

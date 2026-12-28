@@ -52,6 +52,10 @@ trigger and refused an unknown or doubled `--finish`; this section settles `<bas
 
 ## 2. Pick the tree
 
+**With `--continue-from <branch>`, read `${CLAUDE_PLUGIN_ROOT}/skills/backlog-execute/references/continue-from.md` in full now** and pick the tree by it: it
+replaces both paths below, the reuse one included, and measures against the fetched `origin/<base>` instead of local `<base>`. "Set the new tree up", the
+cleanup rule and "Every command runs in that tree" hold there too. Without the flag, never read that file.
+
 Before `show`, because `show` resolves the item from the cwd's tree and the item has to be read from the tree the work happens in. With no id in the trigger,
 choose one first with `board` from the starting tree — a read — then pick the tree; `show` and everything after it run in that tree.
 
@@ -95,7 +99,8 @@ git -C <root> worktree add <root>/.worktrees/execute-<id> -b execute/<id> <base>
 ```
 
 - **The branch `execute/<id>` or the path `.worktrees/execute-<id>` already exists → stop and say so. Never reuse it from here and never delete it** — it may
-  hold an earlier session's work. (A person who wants that tree worked can start a session inside it; the reuse rule above then decides.)
+  hold an earlier session's work. (A person who wants that tree worked can start a session inside it; the reuse rule above then decides.) Only
+  `--continue-from execute/<id>` lifts this, and only for that branch.
 - The names are chosen so they never collide with the orchestrator's `.worktrees/<id>` / `backlog/<id>`, whose leftover probe parks an item that has either.
 - `<tree>` is `<root>/.worktrees/execute-<id>`.
 
@@ -166,6 +171,9 @@ item next (the dead one's claim went stale and `start` retired it) continues fro
 redoing work another machine had already done. Run this right after `start <id>` succeeds and before dispatch, and only when the project is a tracker AND the
 tree is a **new** tree §2 cut on `execute/<id>`. A reused tree is never taken over: its branch has another name, so no other machine could have pushed to it,
 and there is nothing on the remote to find.
+
+**With `--continue-from` this whole check is skipped**, steps 1 to 3 and their fail-closed stops alike: the caller already chose the branch to continue, and
+`references/continue-from.md` reads the remote itself. That file sends the session back to step 4 below.
 
 1. Read the remote for the branch (make `<tmp>` first, the way §5 does — every failure below writes its reason there):
 
@@ -241,12 +249,15 @@ before §6 the work sits uncommitted in `<tree>`, after it the work is committed
 
 The reviewer dispatch in §7 is one message of parallel reviewer calls — one per group, the review as long as its slowest group — plus at most one coverage
 retry message after `merge`, and no heartbeat lands while either runs. That is accepted: the claim only goes stale (contestable), it is never
-released, and the reviewer is bounded — the same race the orchestrator already accepts. Do not split the dispatch to squeeze one in.
+released, and the reviewer is bounded. Do not split the dispatch to squeeze one in.
 
 ## 4. Verification fails
 
 SKILL.md's failure path, nothing more: **no commit, no push, no PR.** The tree is left exactly as it is for the person to look at, and the final message names
 the worktree path and the branch.
+
+With `--fix-rounds <n>` and a round left, a red check is a fix round instead (§7), and this section is where the session lands once none is left. A commit
+`--continue-from` made before the checks ran stays on the local branch; it is not pushed.
 
 ## 5. Verification passes — archive (files) or hold (tracker)
 
@@ -342,9 +353,21 @@ round, the same `Execute-Base: <base>` line as §6). On a tracker project push t
 upstream §6 set), a rejected or denied push handled as §6 says; a files project's fix commits stay local until §8. Then review again with the next `<k>` through the procedure's re-review branch: `scope --previous <the latest manifest>`
 (`<tmp>/review-<k-1>.manifest.json`), dispatch only the groups it marks `rerun`, and pass the others' latest reports to `merge` as `--carried`.
 
-When verification is red after a fix (commit nothing more), or the review after the second fix round still says `fix` → **open no PR.** Report it the way
-§4 reports a failure: what failed, the findings, the report paths, the tree and the branch, and the §8 commands for the person who decides the findings are
-wrong.
+**With `--fix-rounds <n>` the limit is `<n>` instead of two, and it is one count for red checks and review findings, starting at zero in this session.** The
+item's checks coming out red takes a round when one is left — after a build, after a fix, and on work `--continue-from` brought over, whose first run is already
+one; the first build of an item nothing was brought over for is not. A `fix` verdict takes the next number. Say `fix loop <k> of <n>` as each round starts, fix
+what the checks or the findings show, append the `### Fix loop <k>` record, and run the checks again. Red with no round left opens no PR: before §6's commit
+that is §4, after it the stop below. Never a second count, and never a round beyond `<n>`. Without `--fix-rounds` nothing in this paragraph applies: red before
+the review is §4 at once, and two is the limit.
+
+**With `--open-with-findings`, a `"verdict":"fix"` with every check green goes to §8 instead** of ending here: the person who started this has said yes to a PR
+with known findings and to no more loops, so `--fix-rounds 0` is always beside it. Green means the item's checks passed on the commit that was reviewed. Red
+checks still open nothing, and an incomplete review, or no verdict at all, still opens nothing: the yes was to findings somebody has read, not to a change
+nobody could check.
+
+When verification is red after a fix (commit nothing more), or the review after the last fix round — the second, or `--fix-rounds`' `<n>`th — still says `fix` →
+**open no PR**, `--open-with-findings` aside. Report it the way §4 reports a failure: what failed, the findings, the report paths, the tree and the branch, and
+the §8 commands for the person who decides the findings are wrong.
 
 "Open no PR", in each of the three stops above, means: no `gh pr create`, no `review <id> on`, and no further push. A files project has pushed nothing. A
 tracker project's branch is already on the remote — §6's push and every fix round's — and it stays there for the next session to continue from (§3's
@@ -372,6 +395,11 @@ The PR body, written to `<tmp>/pr.md`:
   release and this section is its release note; a repo whose CI passes release-kit's `require-notes: true` fails `ci / pr-title` while it is missing or
   empty, which would leave an auto-merge PR waiting forever. Where the target repo's `.github/pull_request_template.md` carries its own guide in that
   section's comment, follow it. The section ends at the next `## ` heading, so everything below goes under a `## Outcome` heading;
+- only when `--open-with-findings` let a `fix` verdict through: a `## Open findings` section above `## Outcome`, holding every open Critical and Important line
+  the last `merge` stdout printed, each as `- **<Severity>** <path>:<line> — <text>`. A finding that is not in the list the caller handed over under
+  `Findings already seen:` is marked `new` at the end of its line: the review ran fresh, and the person's yes was to the ones they had read. The same defect
+  on a moved line is the same finding. With no list handed over, every line is marked;
+- with `--continue-from`: the Outcome's first line, `Continued from <branch> at <sha>`, and each conflict the session resolved, the file and how;
 - the Outcome summary — what was done, the verification command and the lines of its output that show it passing, the `Contract sweep:` and `Red proof:`
   lines, the `Sibling sweep:` line when the Outcome carries one, and the `Verify <n>:` lines (or `Verify: none on item`);
 - the review verdict, the number of fix rounds, and the one-line summary of every Critical/Important finding the rounds fixed — never a local report path;
@@ -469,6 +497,8 @@ The worktree stays where it is: the PR may need follow-up fixes there. The final
   whatever else the message carries, because `backlog-tick` records an execute `ok` only when the message ends with it;
 - the PR URL — or the exact `gh pr create` command and why it was not run;
 - the branch and the absolute worktree path;
+- **with `--continue-from`:** `Continued from <branch> at <sha>`, and the conflicts resolved on the way;
+- **with `--open-with-findings`, when it let a `fix` verdict through:** how many open findings the PR carries, and how many of them are marked `new`;
 - **tracker:** that `in-review` is on `#<n>` and comes off by itself when the PR merges and closes the issue; that a PR closed without merging leaves it on an
   open issue, removed with `backlog.mjs review <n> off`; with `Refs #<n>`, that the guard stops blocking by itself once the latest closed referencing PR merged into the
   default branch and none is open (the board derives it; the label stays), and that the issue must still be closed by hand when the work is complete. If the
@@ -509,3 +539,7 @@ the procedure, its bounds and its rulings live in `references/auto-merge.md`, sh
 `--low-risk-auto-merge` comes from `docs/superpowers/specs/2026-11-24-execute-low-risk-auto-merge-design.md`: the same legality as `--auto-merge`
 (only beside `--finish pr`, refused rather than dropped), a classifier verdict in place of the person's tick, and every failure of the classifier
 resolving to a PR left open (§8, last).
+
+`--continue-from`, `--fix-rounds` and `--open-with-findings` are `backlog-resolve`'s ([skills.md](../../../docs/subsystems/skills.md)): legal only beside
+`--finish pr` on a tracker project, refused by name otherwise (SKILL.md's Finish mode), and each loosens one rule of this file for the session that carries it —
+the stop on an existing `execute/<id>` (§2), the two rounds (§7), no PR on a `fix` verdict (§7).

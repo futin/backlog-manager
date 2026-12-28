@@ -8,9 +8,13 @@ import {
   DASHBOARD_HOST_MAX,
   DASHBOARD_LABEL_MAX,
   DASHBOARD_NAME_MAX,
+  dashboardAccountProblem,
   dashboardHostProblem,
+  dashboardLabelProblem,
   dashboardNameProblem,
+  dashboardUrlProblem,
   type DashboardEntryInput,
+  type DashboardHomePatch,
   type DashboardsView
 } from '../../../../shared/types';
 import { useFetched } from '../../hooks/useFetched';
@@ -38,9 +42,10 @@ import { Select } from '../ui/Select';
  * full list would silently stop following `MODELS` the day it grows. None ticked disables Save with the reason — the server would refuse an empty list, and a
  * button that can only fail is the silent no-op this page avoids. A new entry whose name already exists is held here too: the server treats a same-name POST
  * as an UPDATE (that is how Save on an edit works), so without the hold `Add dashboard` would overwrite a row in silence.
- * A name or machine name the server would refuse holds Save as well (#824), with the server's sentence in the footer: `dashboardNameProblem` and
- * `dashboardHostProblem` are the functions `validateEntry` itself calls. Both judge the trimmed value, the one sent, and neither is asked about a blank field:
- * a blank Name is `needs a Name and a Dashboard URL`, and a blank Machine name means "use the name".
+ * A name, URL or machine name the server would refuse holds Save as well (#824, #884), with the server's sentence in the footer: `dashboardNameProblem`,
+ * `dashboardUrlProblem` and `dashboardHostProblem` are the functions `validateEntry` itself calls, asked in its order. All judge the trimmed value, the one
+ * sent, and none is asked about a blank field: a blank Name or Dashboard URL is `needs a Name and a Dashboard URL`, a blank Board URL means the default one,
+ * and a blank Machine name means "use the name".
  *
  * **Home's models and efforts are editable, and narrow nothing.** They are what a remote launch would be limited to if home were one, kept so a home entry
  * reads like the others; home's own launch sheets behave exactly as before, so this sheet puts no hint beside them that suggests otherwise.
@@ -59,9 +64,6 @@ import { Select } from '../ui/Select';
 
 type Remote = DashboardsView['dashboards'][number];
 
-/** `account` is the text field's value, `accountId` the select's pick; at most one of them is sent, and neither while nothing about the account changed. */
-export type HomePatch = { label: string | null; account?: string | null; accountId?: string | null; models: string[] | null; efforts: string[] | null };
-
 type Common = { busy: boolean; error: ReactNode; onClose: () => void };
 
 /** An empty list from a stub or an older server means "no narrowing" — the whole list, ticked. */
@@ -70,20 +72,20 @@ export function ticked(list: string[], all: readonly string[]): string[] {
 }
 
 /**
- * The length rules the server's `/home` and `/entries` validators apply (#778), in the server's own words, so Save is held before the 400 rather than after it.
+ * The length rules the server's `/home` and `/entries` validators apply (#778), by the functions they call (#935), so Save is held before the 400 rather than after it.
  * The inputs' `maxLength` stops typing at the limit; this covers a value that is already longer — a paste (browsers differ on truncating one) or a stored value
- * seeded from a time the limit was higher. Trimmed, because the sheet sends the trimmed value and the server measures what it is sent.
+ * seeded from a time the limit was higher. Trimmed, because the sheet sends the trimmed value and the server measures what it is sent. A blank label is not
+ * asked about: it is sent as `null`, which goes back to the default. `label` is `null` on a remote's sheet, which has none.
  */
 function lengthWhy(label: string | null, account: string): string | null {
-  if (label !== null && label.trim().length > DASHBOARD_LABEL_MAX) return `label must be at most ${DASHBOARD_LABEL_MAX} characters`;
-  if (account.trim().length > DASHBOARD_ACCOUNT_MAX) return `account must be at most ${DASHBOARD_ACCOUNT_MAX} characters`;
-  return null;
+  const shown = label === null ? '' : label.trim();
+  return (shown === '' ? null : dashboardLabelProblem(shown)) ?? dashboardAccountProblem(account.trim());
 }
 
 export function DashboardSheet(
   props: Common &
     (
-      | { kind: 'home'; view: DashboardsView; onSave: (patch: HomePatch) => void }
+      | { kind: 'home'; view: DashboardsView; onSave: (patch: DashboardHomePatch) => void }
       | {
           kind: 'remote';
           /** `null` for `Add dashboard`. */
@@ -99,7 +101,7 @@ export function DashboardSheet(
   return props.kind === 'home' ? <HomeSheet {...props} /> : <RemoteSheet {...props} />;
 }
 
-function HomeSheet({ view, busy, error, onClose, onSave }: Common & { view: DashboardsView; onSave: (patch: HomePatch) => void }) {
+function HomeSheet({ view, busy, error, onClose, onSave }: Common & { view: DashboardsView; onSave: (patch: DashboardHomePatch) => void }) {
   const [label, setLabel] = useState(view.home.label);
   const [account, setAccount] = useState(view.home.account ?? '');
   const [models, setModels] = useState(ticked(view.home.models, MODELS));
@@ -137,6 +139,7 @@ function HomeSheet({ view, busy, error, onClose, onSave }: Common & { view: Dash
           error={error}
           onCancel={onClose}
           onSave={() =>
+            // At most one of `account` (the text field) and `accountId` (the select) is sent, and neither while nothing about the account changed.
             onSave({
               label: label.trim() === '' ? null : label.trim(),
               ...(asText ? { account: account.trim() === '' ? null : account.trim() } : {}),
@@ -215,13 +218,17 @@ function RemoteSheet({
   // a case-only clash with another entry the server refuses itself, with its own sentence, and that sentence is shown.
   const clash = initial === null && taken.some((n) => n === trimmed);
   const machine = host.trim();
+  const dashboard = url.trim();
+  const board = bmUrl.trim();
   const why = clash
     ? `a dashboard named "${trimmed}" already exists`
     : ((trimmed === '' ? null : dashboardNameProblem(trimmed)) ??
+      (dashboard === '' ? null : dashboardUrlProblem('url', dashboard)) ??
+      (local || board === '' ? null : dashboardUrlProblem('bmUrl', board)) ??
       (local || machine === '' ? null : dashboardHostProblem(machine)) ??
       lengthWhy(null, local ? '' : account) ??
       (models.length === 0 ? 'tick at least one model' : efforts.length === 0 ? 'tick at least one effort' : null));
-  const complete = trimmed !== '' && url.trim() !== '';
+  const complete = trimmed !== '' && dashboard !== '';
 
   return (
     <FormSheet

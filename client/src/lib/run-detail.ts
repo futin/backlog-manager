@@ -1,9 +1,9 @@
-import { isPrUrl, parseReviewConfig, reviewerLabel } from '../../../shared/agent';
+import { isNotRun, isPrUrl, parseReviewConfig, reviewerLabel } from '../../../shared/agent';
 import { pickAuthority } from './run-authority';
-import { ACTIVE_RUN_STAGES, mergeModeLabel, runDotTone, runStatusChip, STAGE_TONE } from './run-stage';
+import { ACTIVE_RUN_STAGES, mergeModeLabel, runDotTone, runStatusChip } from './run-stage';
 import { formatTurns, formatUsd, runUsageTotals, runWallMs } from './run-stats';
 import { isCrashed } from './run-watchdog';
-import { formatClock, inFlightItemId, runClockMs, runIsLive } from './run-time';
+import { crashedNow, formatClock, formatDatedClock, inFlightItemId, runClockMs, runIsLive } from './run-time';
 import type { ArchiveQueueItem, OrchestratorArchiveRun, OrchestratorRun, RunQueueItem, RunSessionUsage, RunStage, RunWatchdog } from '../../../shared/types';
 
 /**
@@ -17,8 +17,9 @@ import type { ArchiveQueueItem, OrchestratorArchiveRun, OrchestratorRun, RunQueu
  * `RunControls` decides from. What stays in the component is everything that
  * is not a summary of the run: the fetch effect and its state, the `useNow`
  * interval, the per-row JSX with its own usage line (`itemUsageTotals`), and
- * the machine-time rollup `runStageTotals`, which the JSX calls with the real
- * `now` — never with `clock` — for the reason the `clock` comment below gives.
+ * the machine-time rollup `runStageTotals`, which the JSX calls with this
+ * model's `durationNow` — never with `clock` — for the reason the `clock`
+ * comment below gives.
  *
  * The comments below moved here verbatim from the component's render body,
  * and a "below" or "above" in them that names a piece of markup means the
@@ -64,8 +65,8 @@ export interface DetailRow {
   questions: string[];
   /** What the run decided on its own for this item (task-19). `?? []` at
    *  both mapping sites below, not here: an archived run written before the
-   *  field existed carries no key at all, and the archive endpoints serve
-   *  run files verbatim. */
+   *  field existed carries no key at all, and the server leaves an absent one
+   *  absent. A malformed pair never gets here (`sanitizeRun`, #885). */
   assumptions: { question: string; answer: string }[];
   verify: { cmd: string; ok: boolean; tail: string | null } | null;
   branch: string | null;
@@ -82,14 +83,6 @@ export interface DetailRow {
    *  carries no key at all (`?? null` at both mapping sites, so a missing key never reaches the JSX as `undefined`). The detail sheet hangs the item's
    *  `Subagents` disclosure on it, so an item with no session draws none. */
   sessionId: string | null;
-}
-
-/**
- * True for an item this run let go of without ever working it — the `muted` tone in `STAGE_TONE` (lib/run-stage.ts): `ungroomed` (the preflight gate refused
- * it) and `skipped` (another run held its claim). Reading the tone rather than a second stage list keeps "which stages are never-worked" one decision.
- */
-export function isNotRun(stage: RunStage): boolean {
-  return STAGE_TONE[stage] === 'muted';
 }
 
 /**
@@ -216,14 +209,19 @@ export function runDetailModel(input: RunDetailInput, now: number, zone: string)
   // `running` run (a killed orchestrator's file, frozen at that status
   // forever) fall out without a second rule.
   //
-  // `runStageTotals` below deliberately keeps receiving the real `now`, NOT
-  // this clamped clock: it derives its own freshness internally, and handing
-  // it a pre-clamped instant would make that check trivially true — reaching
-  // the right number by accident rather than by rule. Same for `useNow`'s own
-  // `live?.fresh === true` gate above, which governs whether an interval
-  // exists at all, not what any reading measures against.
-  const runLive = runIsLive(source, now);
-  const clock = runClockMs(source, now);
+  // `runStageTotals` below deliberately receives `durationNow`, NOT this
+  // clamped clock: it derives its own freshness internally, and handing it an
+  // instant clamped to the heartbeat would make that check trivially true —
+  // reaching the right number by accident rather than by rule.
+  //
+  // `durationNow` is `now` for every run but a crashed one. The component's
+  // clock keeps moving for a crashed run (#883, `lastHeartbeat` below), and
+  // these readings must not move with it: `crashedNow` (lib/run-time.ts) holds
+  // them at the heartbeat even in a browser whose clock is behind the server's.
+  const crashed = live !== null && isCrashed(live);
+  const durationNow = crashed ? crashedNow(live.updatedAt, now) : now;
+  const runLive = runIsLive(source, durationNow);
+  const clock = runClockMs(source, durationNow);
 
   // Rows follow the SAME precedence as `source`/`authority` above, restated
   // here (rather than derived from either) only because a live/fetched
@@ -288,7 +286,7 @@ export function runDetailModel(input: RunDetailInput, now: number, zone: string)
   const queued = liveFresh ? live.queue.filter((q) => q.stage === 'pending').length : 0;
 
   const startedClock = formatClock(authority.startedAt, zone);
-  const wall = runWallMs(authority, now);
+  const wall = runWallMs(authority, durationNow);
 
   // `mergeMode`/`mergeModeEffective`/`mergeModeNote` are read off `source`
   // (the full winning object), not the narrower `authority` — the same
@@ -331,16 +329,16 @@ export function runDetailModel(input: RunDetailInput, now: number, zone: string)
   // stages now MOVE for such a run, and a readout that moves must not read as
   // a process anybody is still hearing from.
   const statusChip = runStatusChip(authority.status, live);
-  // The last heartbeat as a CLOCK TIME, deliberately not the strip's own
-  // "no heartbeat for 46m" age: an age has to tick, and this pane installs no
-  // interval for a crashed run (see `useNow`'s gate above — every other
-  // reading here freezes itself on a dead heartbeat, and adding one that does
-  // not would take that saving straight back). A fixed stamp is a fact that
-  // never goes stale, and the Board strip is one click away for the age.
+  // The last heartbeat as a CLOCK TIME, deliberately not the Live row's own
+  // "no heartbeat for 46m" age: every other reading here is frozen at the dead
+  // heartbeat, and the row one click away carries the age.
+  // The clock names its day once that is not `now`'s (#883): a crashed run waits
+  // for a person, often past midnight, and a bare `09:12` reads as this morning.
+  // So this one reading does go stale, at midnight, and it is measured against
+  // the real `now`, which the component moves once a minute for a crashed run.
   // Read off `live`, never `authority`: an archive record carries no `fresh`
   // field, so it has no heartbeat to be judged crashed on.
-  const crashed = live !== null && isCrashed(live);
-  const lastHeartbeat = crashed && live !== null ? formatClock(live.updatedAt, zone) : null;
+  const lastHeartbeat = crashed ? formatDatedClock(live.updatedAt, now, zone) : null;
 
   // task-27. Off `source` — `authority` is the same object narrowed to
   // `RunFields`, which names no queue — so this total comes from the same
@@ -377,23 +375,23 @@ export function runDetailModel(input: RunDetailInput, now: number, zone: string)
    * it, `paused` is the state that request became, and only then does the
    * heartbeat get a word.
    *
-   * `null` for a crashed run deliberately: its sentence is the boxed
+   * `null` for a crashed run deliberately, and before any other rung, since a
+   * crashed run finishes nothing whatever was requested of it: its sentence is the boxed
    * `.run-detail-crashed` line below, which is the one reading on this sheet
    * that must not be skimmed past (bug-29 — the stages below it MOVE), and
    * printing an age here as well would be the same fact twice.
    */
-  const statusNote =
-    live?.pauseRequested === true
+  const statusNote = crashed
+    ? null
+    : live?.pauseRequested === true
       ? `pausing · finishes ${boundaryItem ?? 'the current item'}`
       : authority.status === 'paused'
         ? boundaryItem === null
           ? 'paused at a boundary'
           : `paused after ${boundaryItem}`
-        : crashed
-          ? null
-          : liveFresh
-            ? 'heartbeat live'
-            : null;
+        : liveFresh
+          ? 'heartbeat live'
+          : null;
   /**
    * The headless note under `decide` (§8.4.1), and the reason `questionMode`
    * is read defensively: a run file written before the field existed simply
@@ -456,6 +454,7 @@ export function runDetailModel(input: RunDetailInput, now: number, zone: string)
     rows,
     runLive,
     clock,
+    durationNow,
     liveFresh,
     merged,
     branched,

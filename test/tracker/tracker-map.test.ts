@@ -1,7 +1,8 @@
 import { issueUrn, mapIssue, parseUrn } from '../../server/src/tracker/map-issue';
 import { bodyHash } from '../../server/src/tracker/poller.service';
 import type { GithubIssue } from '../../server/src/tracker/github.client';
-import { claimsFor, renderClaim, type ParsedClaim, type WriterLookup } from '../../server/src/tracker/claim';
+import { claimsFor, renderClaim, type ParsedClaim } from '../../server/src/tracker/claim';
+import type { WriterLookup } from '../../server/src/tracker/trust.util';
 import { CLAIM_STALE_MS } from '../../shared/types';
 import type { BacklogItem, ClaimRecord, RegistryProject, TickOutcomeRecord } from '../../shared/types';
 
@@ -221,6 +222,37 @@ describe('issue → BacklogItem', () => {
     const defaulted = mapIssue(issue(labelled), REPO, project, [], NO_WRITERS, false)?.item;
     expect(defaulted?.inReview).toBe(true);
     expect('inReviewNoPr' in (defaulted ?? {})).toBe(false);
+  });
+
+  /* #995: where the guarded work was last seen, present exactly when `inReviewNoPr` is. */
+  describe('reviewWork', () => {
+    const labelled = { labels: [{ name: 'type:task' }, { name: 'in-review' }] };
+    const mapped = (claims: ParsedClaim[], over: { lifted?: boolean; prOpen?: boolean; onOrigin?: boolean | null; issue?: Partial<GithubIssue> } = {}) =>
+      mapIssue(issue(over.issue ?? labelled), REPO, project, claims, NO_WRITERS, over.lifted ?? false, over.prOpen ?? false, null, over.onOrigin)?.item;
+
+    it('names the execute claim’s host and the origin answer', () => {
+      const claims = [claim({ phase: 'execute', host: 'aj_macbook' }, 10), claim({ phase: 'groom', host: 'linux' }, 20)];
+      expect(mapped(claims, { onOrigin: false })?.reviewWork).toEqual({ host: 'aj_macbook', onOrigin: false });
+      expect(mapped(claims, { onOrigin: true })?.reviewWork).toEqual({ host: 'aj_macbook', onOrigin: true });
+    });
+
+    it.each([
+      ['no claim', []],
+      ['a claim with no host', [claim({ phase: 'execute' })]],
+      ['a claim with a blank host', [claim({ phase: 'execute', host: '  ' })]]
+    ])('has a null host for %s, and a null onOrigin when nobody read origin', (_name, claims) => {
+      expect(mapped(claims)?.reviewWork).toEqual({ host: null, onOrigin: null });
+    });
+
+    it.each([
+      ['a PR is open', { prOpen: true }],
+      ['the review is lifted', { lifted: true }],
+      ['the label is absent', { issue: { labels: [{ name: 'type:task' }] } }]
+    ])('is absent when %s', (_name, over) => {
+      const item = mapped([claim({ phase: 'execute', host: 'aj_macbook' })], { ...over, onOrigin: false });
+      expect(item).toBeDefined();
+      expect('reviewWork' in (item ?? {})).toBe(false);
+    });
   });
 
   /* plan-review (backlog-tick): the same `true | absent` shape as `inReview`, consumed for the same reason. The first case carries BOTH labels so a swapped
@@ -570,6 +602,33 @@ describe('the claim fields', () => {
   });
 });
 
+describe('hold', () => {
+  const RUN = 'run-20261220-090000';
+  const parked = claim(
+    { phase: 'execute', host: 'me@box', run: { runId: RUN } as ClaimRecord['run'], released: { at: '2026-12-20T09:05:00Z', reason: 'parked', by: 'A' } },
+    100
+  );
+  const attention = [{ commentId: 101, kind: 'parked' as const, runId: RUN, detail: 'the worktree is dirty' }];
+  const map = (over: Partial<GithubIssue> = {}, claims = [parked]) =>
+    mapIssue(issue(over), REPO, project, claims, NO_WRITERS, false, true, null, null, attention)?.item as BacklogItem;
+  const hold = { kind: 'parked', at: '2026-12-20T09:05:00Z', commentId: 100, run: RUN, host: 'me@box', reason: 'the worktree is dirty' };
+
+  it('puts the hold on an open issue, takes it off a closed one, and puts it back when the issue is reopened', () => {
+    expect(map()).toEqual({ ...BASE, hold });
+    expect('hold' in map({ state: 'closed', state_reason: 'completed' })).toBe(false);
+    expect('hold' in map({ state: 'closed', state_reason: 'not_planned' })).toBe(false);
+    expect(map({ state_reason: 'reopened' }).hold).toEqual(hold);
+  });
+
+  it('has no hold key when no run stopped the item', () => {
+    expect('hold' in map({}, [])).toBe(false);
+  });
+
+  it('sets it beside inReview: which one speaks is the ladder’s question', () => {
+    expect(map({ labels: [{ name: 'type:bug' }, { name: 'in-review' }] })).toMatchObject({ inReview: true, hold });
+  });
+});
+
 describe('the URN', () => {
   it('round-trips a repo and issue number', () => {
     expect(issueUrn('futin/x', 31)).toBe('gh:futin/x#31');
@@ -619,5 +678,37 @@ describe('tickOutcome', () => {
   it('has no tickOutcome key with no record', () => {
     expect('tickOutcome' in (map()?.item ?? {})).toBe(false);
     expect('tickOutcome' in (mapIssue(issue(), REPO, project, [], NO_WRITERS, false, true, null)?.item ?? {})).toBe(false);
+  });
+});
+
+// Story points: a `points:<n>` label of ours is the score, consumed like every other structural label. Everything else that looks like one stays a tag.
+describe('points', () => {
+  const withLabels = (names: string[], over: Partial<GithubIssue> = {}): ReturnType<typeof mapIssue> => map({ labels: names.map((name) => ({ name })), ...over });
+
+  it.each([
+    { labels: ['type:task', 'points:5', 'ui'], points: 5, tags: ['ui'], errors: [] },
+    { labels: ['type:task', 'ui'], points: undefined, tags: ['ui'], errors: [] },
+    { labels: ['type:task', 'points:8', 'points:3'], points: 8, tags: [], errors: ['gh:futin/x#31: 2 points labels (points:3, points:8) — using points:8'] },
+    // Sorted as text 13 comes before 2, so a text sort would name the wrong label twice over.
+    { labels: ['type:task', 'points:2', 'points:13'], points: 13, tags: [], errors: ['gh:futin/x#31: 2 points labels (points:2, points:13) — using points:13'] },
+    { labels: ['type:task', 'points:4'], points: undefined, tags: ['points:4'], errors: [] },
+    { labels: ['type:task', 'points:4', 'points:2'], points: 2, tags: ['points:4'], errors: [] }
+  ])('reads $labels as $points', ({ labels, points, tags, errors }) => {
+    const mapped = withLabels(labels);
+    expect(mapped?.item.points).toBe(points);
+    // Absent, never an `undefined` key: `'points' in item` has to mean what it says.
+    expect('points' in (mapped?.item ?? {})).toBe(points !== undefined);
+    expect(mapped?.item.tags).toEqual(tags);
+    expect(mapped?.errors).toEqual(errors);
+  });
+
+  it('keeps the score of a finished bug', () => {
+    const mapped = withLabels(['type:bug', 'points:13'], { state: 'closed', state_reason: 'completed' });
+    expect(mapped?.item).toMatchObject({ points: 13, tags: [], section: 'bugs', status: 'done' });
+    expect(mapped?.errors).toEqual([]);
+  });
+
+  it('shows the score of an unlabelled issue too: the reader does not judge the section', () => {
+    expect(withLabels(['points:5'])?.item).toMatchObject({ section: 'ideas', untyped: true, points: 5, tags: [] });
   });
 });

@@ -65,7 +65,7 @@ tasks. Items that were decided against are not on the board at all: out-of-scope
 ### The skills
 
 Each skill's trigger, what it refuses and the CLI beneath it (`backlog.mjs`, `orchestrate.mjs`, `tick.mjs`, `retro.mjs`, `review.mjs`, `jira.mjs`,
-`pr-resolve.mjs`) are in [the skills doc](docs/subsystems/skills.md#the-ten).
+`pr-resolve.mjs`, `resolve.mjs`) are in [the skills doc](docs/subsystems/skills.md#the-eleven).
 
 The plugin also ships two agents, `backlog-manager:backlog-reviewer` and `backlog-manager:backlog-finding-checker`, both read-only ([the
 agents](docs/subsystems/skills.md#agents)). Every review — the orchestrator's before a merge, `/backlog-execute`'s before a `pr`-mode push, a Jira Execute Run's
@@ -91,7 +91,7 @@ pause, resume or stop the run afterwards.
   pause, resume or stop a run, and save its own server-side settings (the files under `~/.backlog-manager/settings/` and the MongoDB collections, listed in
   [the data plane](docs/overview.md#the-data-plane)); every item on screen is rendered from what is already on disk. A project connected to a tracker has no
   item files at all: there the skills' writes reach GitHub through this app's API, which holds the credential — see [Architecture](#architecture).
-- **Its writes outside your disk are a short, closed list.** A tracker project's issues, through eleven guarded `/api/items/*` routes; an open pull request's
+- **Its writes outside your disk are a short, closed list.** A tracker project's issues, through thirteen guarded `/api/items/*` routes; an open pull request's
   merge, auto-merge and update-branch, from GitHub › PRs; a Jira issue's assignee and status; and a reply comment on a ticket that mentions you, posted only by
   your click on Post reply, never by a session. Nothing else is written to GitHub or Jira, GitLab is only ever read, and the server never writes git.
 
@@ -114,7 +114,7 @@ marker first, one issue per item, and deletes the files only once every cross-li
 ### 1. Requirements
 
 - Node 22.13+ (the floor `engines.node` in `package.json` declares; the image ships Node 24)
-- pnpm 12+ (`corepack enable`, then `corepack prepare --activate` in this repo)
+- pnpm 12.10+ (`corepack enable`, then `corepack prepare --activate` in this repo)
 - Docker, if you want the containerized stack rather than running the two Node processes on the host
 - Claude Code, for the skills
 - Optional: [claude-agents-dashboard](https://github.com/futin/claude-agents-dashboard), for starting sessions from the board; Tailscale, for reading the board
@@ -131,7 +131,7 @@ nothing else, never your working tree ([publishing](docs/workflows/publishing.md
 ```
 
 That gives every project `/backlog`, `/backlog-capture`, `/backlog-groom`, `/backlog-execute`, `/backlog-orchestrate`, `/backlog-tick`, `/backlog-retro`,
-`/backlog-review`, `/jira` and `/backlog-manager:pr-resolve`, plus the two read-only agents `backlog-manager:backlog-reviewer` and
+`/backlog-review`, `/jira`, `/backlog-manager:pr-resolve` and `/backlog-manager:backlog-resolve`, plus the two read-only agents `backlog-manager:backlog-reviewer` and
 `backlog-manager:backlog-finding-checker`. (An install carries `agents/` because a marketplace with no `sparsePaths` clones the whole repo; if your own
 declaration in `~/.claude/settings.json` pins that key, it has to list `agents` alongside `skills` or the agents are invisible in the install.)
 
@@ -273,7 +273,7 @@ relays. Nothing outside your tailnet can reach it, which is the whole access con
 `serve` edits the node's configuration, so tailscaled refuses it unless you are root or the declared operator. The script prints the fix rather than running it:
 `sudo tailscale set --operator=$USER`.
 
-`vite.config.ts` allowlists `.ts.net` hosts — without that, Vite 5.4.12+ answers a tailnet name with a 403 rather than the app. One catch when editing that
+`vite.config.ts` allowlists `.ts.net` hosts — without that, Vite answers a tailnet name with a 403 rather than the app. One catch when editing that
 file: Vite's in-place restart comes back bound to localhost inside the container and the published port then refuses connections, so run `docker compose restart
 client` after touching it.
 
@@ -317,7 +317,7 @@ Five sections behind a side rail, each loaded on first visit. A source's section
   tick's caps and the plugins an orchestrator run's sessions keep). While the Claude usage limit is hit, orchestrator runs, the watchdog and
   scheduled ticks hold until it resets, and the page says when the hold ends.
 - **Settings** — General (each card says `this browser` or `this machine`: each source's token status, display, board and dispatch defaults, the time zone and
-  the reviewer's model and effort) and Dashboards (the home dashboard's gates and the other machines this board can launch on).
+  the reviewers' models, efforts and number) and Dashboards (the home dashboard's gates and the other machines this board can launch on).
 
 Two chips sit above the well while a source is connected: the GitHub poller's status pill, and Jira's. A version chip at the foot of the rail opens a
 **What's new** drawer with every release ([releases](docs/subsystems/releases.md)).
@@ -335,14 +335,15 @@ on it, and drop the image at `docs/board.png`._
 Everything lives in `.env`, and `.env.example` documents each key — except the rows marked "Not in `.env.example`" below (`BM_ORCH_HOME`,
 `BM_ORCH_CONTROL_HOME`, `BM_TRACKER_SYNC_FILE`, `BM_GITLAB_SYNC_FILE`, `BM_JIRA_FILE`, `BM_TICK_FILE`, `BM_TICK_HOME`, `BM_DASHBOARDS_FILE`, `BM_TIMEZONE_FILE`,
 `BM_TABLE_COLUMNS_FILE`, `BM_JIRA_LINKS_FILE`, `BM_JIRA_MENTIONS_FILE`, `BM_REVIEW_FILE`, `BM_REVIEW_HOME`, `BM_HEADLESS_FILE`, `BM_PR_RESOLVE_HOME`,
-`BM_GITLAB_REVIEW_BOT`, `BM_RETRO_HOME`, `BM_CLAUDE_PROJECTS` and `BM_AGENTS_TOKEN_<NAME>`), which are read straight from the process environment. The two that
+`BM_RESOLVE_PARKED_HOME`, `BM_GITLAB_REVIEW_BOT`, `BM_RETRO_HOME`, `BM_CLAUDE_PROJECTS` and `BM_AGENTS_TOKEN_<NAME>`), which are read straight from the process environment. The two that
 only `retro.mjs` reads, `BM_RETRO_HOME` and `BM_CLAUDE_PROJECTS`, come from the shell that runs it, not from `.env`. So does `BM_REVIEW_HOME`, which only
 `review.mjs` reads; `BM_REVIEW_FILE` moves the file only for the process it is set in, so the server and the skill's shell each need it, and the same holds
 for `BM_HEADLESS_FILE`, which the server and `orchestrate.mjs` both read. The tables leave
 out, on purpose,
 `BM_IMPORT_PACE_MS` (the pace of `backlog.mjs import`, default 1000 ms, documented in `skills/backlog/SKILL.md`) and the seams that exist for the test suites:
 `BM_RELEASES_ROOT`, `BM_ENV_FILE`, `BM_NODETEST_TMP_ROOT`, `BM_RUN_LOCK_TIMEOUT_MS`, `BM_VERIFY_TIMEOUT_MS`, `BM_JIRA_FETCH_RETRY_MS`,
-`BM_JIRA_FETCH_TIMEOUT_MS`, `BM_API_TIMEOUT_MS`, `BM_API_CALL_TIMEOUT_MS`, `BM_GH_TIMEOUT_MS` and `BM_HEADLESS_LIST_TIMEOUT_MS`.
+`BM_JIRA_FETCH_TIMEOUT_MS`, `BM_API_TIMEOUT_MS`, `BM_API_CALL_TIMEOUT_MS`, `BM_GH_TIMEOUT_MS`, `BM_HEADLESS_LIST_TIMEOUT_MS`, `BM_SPAWN_TIMEOUT_MS`,
+`BM_WORKTREE_TIMEOUT_MS`, `BM_ABORT_BUDGET_MS` and `BM_CLEANUP_BUDGET_MS`.
 
 ### Core
 
@@ -408,7 +409,7 @@ Paths the tools and the server keep their state in, or read another tool's state
 | `BM_TRACKER_SYNC_FILE` | `~/.backlog-manager/settings/tracker-sync.json`     | Import source only: read once at first boot into the `trackerSync` collection, then renamed `.migrated-<ISO>`. The interval is the one control on GitHub › Settings' Sync card. Not in `.env.example` |
 | `BM_GITLAB_SYNC_FILE`  | `~/.backlog-manager/settings/gitlab-sync.json`      | Import source only: read once at first boot into the `gitlab-sync` setting, then renamed `.migrated-<ISO>`. The interval (`15s`, `1m`, `5m` or `off`; `1m` when absent) is the one control on Jira › Setup's GitLab card. Not in `.env.example` |
 | `BM_JIRA_FILE`         | `~/.backlog-manager/settings/jira.json`             | Import source only: the per-machine Jira settings (`{ boards, repos, repoDefaults, skills }`; the built-in run actions' `builtinModels` has no file form and lives only in MongoDB) are read once at first boot into MongoDB, the file renamed `.migrated-<ISO>`; the server then writes them through eight guarded routes ([the Jira doc](docs/subsystems/jira.md)). Not in `.env.example` |
-| `BM_TICK_FILE`         | `~/.backlog-manager/settings/tick.json`             | The tick's settings: how many failed ticks in a row halt a project, and the plan-review and open-PR caps a tick job applies when its prompt carries no `--max-plans` / `--max-prs` flag (Runs › Settings › Backlog tick; a job's flag still wins), and when each project was last Reset (Runs › Ticks). The server writes it through `POST /api/ticks/config` and `/reset`; `tick.mjs` reads it. A file that cannot be read is never replaced. Not in `.env.example` |
+| `BM_TICK_FILE`         | `~/.backlog-manager/settings/tick.json`             | The tick's settings: how many failed ticks in a row halt a project, and the plan-review and open-PR caps, the usage cap and the largest item to execute that a tick job applies when its prompt carries no `--max-plans` / `--max-prs` / `--max-usage` / `--max-points` flag (Runs › Settings › Backlog tick; a job's flag still wins), and when each project was last Reset (Runs › Ticks). The server writes it through `POST /api/ticks/config` and `/reset`; `tick.mjs` reads it. A file that cannot be read is never replaced. Not in `.env.example` |
 | `BM_DASHBOARDS_FILE`   | `~/.backlog-manager/settings/dashboards.json`       | Import source only: the other machines' dashboards this board can start work on, plus the strategy, threshold and prefer order its machine suggestion reads, imported once, at first boot, into MongoDB (Settings › Dashboards writes it there); a file that cannot be imported is never replaced and refuses every write until it is fixed. No machine list means home-only. Not in `.env.example` |
 | `BM_TICK_HOME`         | `~/.backlog-manager/tick/`                          | Where `tick.mjs` keeps each project's `state.json` and lock — its one writer. The server only reads it, per call, for Runs › Ticks and a project's halt; a Reset is written to `tick.json`, never here. Not in `.env.example` |
 | `BM_JIRA_LINKS_FILE`   | `~/.backlog-manager/settings/jira-links.json`       | Import source only: which Jira ticket each agent session is linked to; read once at first boot into MongoDB, then renamed `.migrated-<ISO>`. Not in `.env.example` |
@@ -417,10 +418,11 @@ Paths the tools and the server keep their state in, or read another tool's state
 | `BM_CLAUDE_PROJECTS`   | `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects` | Claude Code's own transcript root, which `retro.mjs` reads, never writes, for a run's driver transcript (same file). Not in `.env.example` |
 | `BM_TIMEZONE_FILE`     | `~/.backlog-manager/settings/timezone.json`         | Import source only: the board's one shared time zone (Settings › General) is read once at first boot into MongoDB, then the file is renamed `.migrated-<ISO>`; `POST /api/settings/timezone` writes it there, and none stored means each browser keeps its own zone. Not in `.env.example` |
 | `BM_TABLE_COLUMNS_FILE` | `~/.backlog-manager/settings/table-columns.json`    | Import source only: the saved column widths of the board's resizable tables (drag a header's right edge) are read once at first boot into MongoDB, then the file is renamed `.migrated-<ISO>`; `POST /api/settings/table-columns` writes it there, and none stored means every table draws its default widths. Not in `.env.example` |
-| `BM_REVIEW_FILE`       | `~/.backlog-manager/settings/review.json`           | Which model and effort review a change (Settings › General › Reviewer). The server is its one writer, through `POST /api/settings/review`; `review.mjs` reads the same path, honouring the same variable, whenever a review is given no `--review-*` flag. No file means the defaults; one that cannot be used means the defaults too, and the card says so. Not in `.env.example` |
+| `BM_REVIEW_FILE`       | `~/.backlog-manager/settings/review.json`           | Which model and effort review a change, and optionally how many reviewers at most (Settings › General › Reviewer). The server is its one writer, through `POST /api/settings/review`; `review.mjs` reads the same path, honouring the same variable, whenever a review is given no `--review-*` flag. No file means the defaults; one that cannot be used means the defaults too, and the card says so. Not in `.env.example` |
 | `BM_REVIEW_HOME`       | `~/.backlog-manager/reviews/`                       | Where `review.mjs` keeps each branch's last review, which an incremental re-review measures from — its one writer and its one reader; the server never touches it. Not in `.env.example` |
 | `BM_HEADLESS_FILE`     | `~/.backlog-manager/settings/headless.json`         | Which plugins an orchestrator run's per-item sessions keep (Runs › Settings › Orchestrator plugins; `backlog-manager` and `superpowers` when absent). The server is its one writer, through `POST /api/settings/headless`, and refuses to replace a file that exists but is not a valid config; `orchestrate.mjs headless-settings` reads the same path, honouring the same variable, and trims nothing when it cannot use it. Not in `.env.example` |
 | `BM_PR_RESOLVE_HOME`   | `~/.backlog-manager/pr-resolve/`                    | One outcome file and one lock per pull request a `pr-resolve` session worked. `pr-resolve.mjs` is its one writer; the server only reads it, to answer the board and derive a dispatch (`server/src/agents/pr-resolve.util.ts`). Comes from the shell that runs the skill as well as the server's process. Not in `.env.example` |
+| `BM_RESOLVE_PARKED_HOME` | `~/.backlog-manager/resolve-parked/`              | One progress file per run and one lock per project a `backlog-resolve` session worked. `resolve.mjs` is its one writer; the server only reads it, to answer the board and derive a dispatch (`server/src/agents/resolve-parked.util.ts`). Comes from the shell that runs the skill as well as the server's process. Not in `.env.example` |
 
 </details>
 
@@ -471,7 +473,7 @@ Releases are nightly rollups: `.github/workflows/release.yml` runs at 04:17 UTC 
 
 - [**The API**](docs/subsystems/api.md) — Nest, every route under `/api`, the GitHub › PRs cache and the guarded writes.
 - [**The board**](docs/subsystems/board.md) — the React SPA: five lazy sections behind a side rail.
-- [**The skills**](docs/subsystems/skills.md) — the ten published skills, their CLIs and the two agents.
+- [**The skills**](docs/subsystems/skills.md) — the eleven published skills, their CLIs and the two agents.
 - [**Jira**](docs/subsystems/jira.md) — the Jira Cloud integration, its read and write routes, the Run half and the `jira` skill.
 - [**GitLab**](docs/subsystems/gitlab.md) — the read-only GitLab connection behind the Jira views' merge requests and CodeRabbit review.
 - [**Releases**](docs/subsystems/releases.md) — the rail's version chip and its What's new drawer.
@@ -483,7 +485,7 @@ Four workflow docs cover the procedures: [running the app](docs/workflows/develo
 ## Repo layout
 
 Each directory (`skills/`, `agents/`, `server/`, `client/`, `shared/`, `backlog/`, `scripts/`, `test/`, `docs/`) has its one-line description in
-[CLAUDE.md's Layout](CLAUDE.md#layout) and in [the overview's seam list](docs/overview.md#every-seam-in-detail). `docs/superpowers/` holds the design specs and
+[CLAUDE.md's Layout](CLAUDE.md#layout). `docs/superpowers/` holds the design specs and
 in-flight plans, `audits/` the dated whole-repo audit reports.
 
 <!-- docs-sync:

@@ -5,6 +5,8 @@ import {
   tokenVar,
   validateEntry
 } from '../../server/src/agents/dashboards/dashboards-file.util';
+import { dashboardAccountProblem, dashboardLabelProblem } from '../../shared/types';
+import { BAD_DASHBOARD_URLS } from '../helpers/bad-dashboard-urls';
 
 const entry = (name: string, extra: Record<string, unknown> = {}) => ({
   name,
@@ -114,6 +116,22 @@ describe('normaliseOrder', () => {
   });
 });
 
+// #935: one rule each for the sheet, the route and the reader of the stored document; every caller trims first.
+describe('dashboardLabelProblem / dashboardAccountProblem', () => {
+  it.each([
+    ['', 'label must be 1–24 characters'],
+    ['a', null],
+    ['a'.repeat(24), null],
+    ['a'.repeat(25), 'label must be 1–24 characters']
+  ])('label %p → %p', (label, want) => expect(dashboardLabelProblem(label)).toBe(want));
+
+  it.each([
+    ['', null],
+    ['a'.repeat(40), null],
+    ['a'.repeat(41), 'account must be at most 40 characters']
+  ])('account %p → %p', (account, want) => expect(dashboardAccountProblem(account)).toBe(want));
+});
+
 describe('validateEntry', () => {
   it('keeps a well-formed accountId, drops a malformed one as a key and keeps the row, and reads null as absent', () => {
     expect(validateEntry({ name: 'S', url: 'http://x:1', accountId: 'd2786c5b-92eb' })).toMatchObject({ name: 'S', accountId: 'd2786c5b-92eb' });
@@ -122,6 +140,16 @@ describe('validateEntry', () => {
     expect(bad).not.toHaveProperty('accountId');
     expect(validateEntry({ name: 'S', url: 'http://x:1', accountId: null })).not.toHaveProperty('accountId');
   });
+  it('keeps enabled: false, the one value that switches an entry off', () => {
+    expect(validateEntry({ name: 'S', url: 'http://x:1', enabled: false })).toMatchObject({ name: 'S', enabled: false });
+  });
+
+  it.each([true, 'false', 0, null])('drops an enabled of %p as a key and keeps the row, so it reads as on', (enabled) => {
+    const row = validateEntry({ name: 'S', url: 'http://x:1', enabled });
+    expect(row).toMatchObject({ name: 'S' });
+    expect(row).not.toHaveProperty('enabled');
+  });
+
   it('accepts a full entry and stores origins', () => {
     expect(
       validateEntry({
@@ -157,6 +185,10 @@ describe('validateEntry', () => {
   });
   it('reserves home in any case', () => {
     expect(validateEntry({ ...entry('Pro'), name: 'HOME' })).toBe('name "home" is reserved');
+  });
+  it.each(BAD_DASHBOARD_URLS)('rejects %p as a url and as a board url, in the sentences the sheet shows', (bad) => {
+    expect(validateEntry({ ...entry('Pro'), url: bad })).toBe('url must be an http(s) origin');
+    expect(validateEntry({ ...entry('Pro'), bmUrl: bad })).toBe('bmUrl must be an http(s) origin');
   });
   it('rejects a non-http(s) url', () => {
     expect(validateEntry({ ...entry('Pro'), url: 'ftp://a' })).toBe('url must be an http(s) origin');

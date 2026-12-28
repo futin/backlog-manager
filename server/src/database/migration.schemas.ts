@@ -56,9 +56,8 @@ export async function recordUnplaced(
 ): Promise<number> {
   if (rows.length === 0) return 0;
   const at = new Date().toISOString();
-  await connection.model<ImportUnplacedDoc>(UNPLACED_MODEL).insertMany(
-    rows.map((r) => ({ store, entry: r.entry, reason: r.reason, at })),
-    { session }
-  );
+  const model = connection.model<ImportUnplacedDoc>(UNPLACED_MODEL);
+  // One at a time, not `insertMany`: each write then has the connection's own limit (`MONGO_CONNECT_OPTIONS`), however many rows there are.
+  for (const r of rows) await model.create([{ store, entry: r.entry, reason: r.reason, at }], { session });
   return rows.length;
 }

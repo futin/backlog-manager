@@ -53,6 +53,15 @@ export function remoteAsArchive(run: RemoteRun): OrchestratorArchiveRun {
 }
 
 /**
+ * How many items a run's queue holds — the denominator of every count on the Runs page, one home so a row and the tile above it cannot disagree. A local run's
+ * `queue` IS the whole queue and it carries no `queueTotal`. A remote run's holds only what it has claimed, so its total is the one its claims publish; where
+ * they publish none (`null`, an older driver) the claimed count is all there is, and `claimedOnly` tells the caller to say so.
+ */
+export function queueTotalOf(run: { queue: readonly unknown[]; queueTotal?: number | null }): { total: number; claimedOnly: boolean } {
+  return { total: run.queueTotal ?? run.queue.length, claimedOnly: run.queueTotal === null };
+}
+
+/**
  * Is this LOCAL run invisible from other machines? True for a run of a
  * TRACKER project in which no queue item carries a claim yet: another machine
  * finds a run only through its claim comments, and a run that has claimed

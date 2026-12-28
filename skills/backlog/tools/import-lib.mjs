@@ -65,7 +65,7 @@ export function splitOutcome(body) {
  * merely mentions an old id is never mistaken for an imported one. `parseImportFooter` still wants BOTH lines, in this order and last in the body, so
  * rewording either one breaks the resume of every import already part way through.
  *
- * `tags=` carries what the tracker has no field for: the label set is a closed ten (`server/src/tracker/labels.ts`), so free-text `tags:` become no label at
+ * `tags=` carries what the tracker has no field for: the label set is a closed seventeen (`server/src/tracker/labels.ts`), so free-text `tags:` become no label at
  * all, and the key is omitted entirely rather than written empty when an item has none.
  */
 export function renderImportFooter({ id, created, tags, relPath }) {

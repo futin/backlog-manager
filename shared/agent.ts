@@ -1,4 +1,13 @@
-import { ATTENTION_RUN_STAGES, CLAIM_STALE_MS, EXECUTE_FINISHES, MERGE_MODES, QUESTION_MODES, RUN_CLAIMED_STAGES } from './types';
+import {
+  ATTENTION_RUN_STAGES,
+  CLAIM_STALE_MS,
+  EXECUTE_FINISHES,
+  FIX_LOOP_LIMIT_MAX,
+  FIX_LOOP_LIMIT_MIN,
+  MERGE_MODES,
+  QUESTION_MODES,
+  RUN_CLAIMED_STAGES
+} from './types';
 import type {
   AgentsStatus,
   BacklogItem,
@@ -109,6 +118,15 @@ export function isPrUrl(value: unknown): value is string {
  */
 export function isQuestionMode(value: unknown): value is QuestionMode {
   return typeof value === 'string' && (QUESTION_MODES as readonly string[]).includes(value);
+}
+
+/**
+ * Is this unvalidated value a fix-loop limit: a whole number on the scale `shared/types.ts` declares? One check for both sides of the route — a launch request's
+ * field, where a no is a 400, and a run file's, where a no reads as the default. `Number.isInteger` answers `false` for every non-number, so `'4'` is refused
+ * here rather than converted: the value ends up in a prompt and in `run.json`, and a caller that sent text has a bug worth hearing about.
+ */
+export function isFixLoopLimit(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= FIX_LOOP_LIMIT_MIN && (value as number) <= FIX_LOOP_LIMIT_MAX;
 }
 
 /**
@@ -528,6 +546,8 @@ export const IN_REVIEW_REASON = 'a PR is open for this item';
  * The in-review guard's sentence while NO open PR references the issue (`BacklogItem.inReviewNoPr`, ixray #214): nothing referenced it, the latest one
  * closed unmerged or merged into a non-default base. The label then guards work no PR carries — unpushed on some machine, or lost — and saying a PR is open
  * sent a person looking for one that did not exist. Board and server only; the skills keep `IN_REVIEW_REASON` (above).
+ *
+ * The first part of the sentence, and the whole of it when nothing more is known: `inReviewBlock` ends it with where the work was last seen (#995).
  */
 export const IN_REVIEW_NO_PR_REASON = 'in review, but no open PR references this item';
 
@@ -537,13 +557,34 @@ export const IN_REVIEW_NO_PR_REASON = 'in review, but no open PR references this
  * merge closes nothing, so the mapper drops the flag itself once such a PR has landed on the default branch (#411) — this rung never sees a stale label. Without this
  * rung that open, unclaimed issue reads ready to every gate, and a click would start a second execution of work already waiting on a reviewer.
  *
+ * Null on anything not open: a closed issue is never executed, but nothing takes its label off, and a rejected one still derives `capture`, which files a NEW
+ * item and repeats no work. Blocking that left the Archive card's capture disabled with no way out, since Lift is drawn on an open item only. It is also why
+ * the poller reads neither PR bases nor `execute/*` branches for a closed issue: no sentence here would use the answer.
+ *
  * Per-item, beside `runClaimBlock`, and the first rung of `itemLadderBlock`, which holds the order and is how the client and the server read this.
  * `dispatchGate`/`dispatchBlock` stay project-level and never learn about it. A files item never carries the
  * flag — its nearest guard is a new tree's execute branch or directory, `EXECUTE_HELD_REASON` below — so this reads the flag alone and does not re-check the source.
  */
 export function inReviewBlock(item: BacklogItem): string | null {
-  if (item.inReview !== true) return null;
-  return item.inReviewNoPr === true ? IN_REVIEW_NO_PR_REASON : IN_REVIEW_REASON;
+  if (item.inReview !== true || item.status !== 'open') return null;
+  if (item.inReviewNoPr !== true) return IN_REVIEW_REASON;
+  const where = reviewWhere(item);
+  return where === null ? IN_REVIEW_NO_PR_REASON : `${IN_REVIEW_NO_PR_REASON} — ${where}`;
+}
+
+/**
+ * Where the work a no-PR review guards was last seen (`BacklogItem.reviewWork`, #995), or null when neither fact is known — an older server's item included.
+ *
+ * It states what was read and never says "unpushed" or "finished": an in-place execute may have left its work uncommitted or on another branch, and a PR
+ * closed unmerged may have had its branch deleted. No server can see another machine's git, so "not on origin, last executed on X" is all there is to say.
+ * An unread origin (`onOrigin: null`) says nothing about the branch at all, because "not on origin" would be a guess.
+ */
+function reviewWhere(item: BacklogItem): string | null {
+  const { host = null, onOrigin = null } = item.reviewWork ?? {};
+  const branch = executeBranchName(item.id.replace(/^#/, ''));
+  if (onOrigin === true) return `its branch ${branch} is on origin`;
+  if (onOrigin === false) return `${branch} is not on origin, ${host === null ? 'and no machine is recorded for it' : `last executed on ${host}`}`;
+  return host === null ? null : `last executed on ${host}`;
 }
 
 /**
@@ -573,7 +614,42 @@ export function executeBranchName(id: string): string {
 export const EXECUTE_HELD_REASON = 'an execute branch or worktree already holds this item';
 
 /**
- * The unvetted guard's one sentence (#341), ONE string everywhere like the two around it: the board's Run button, the server's plan/dispatch ladder, the
+ * The hold's one sentence, ONE string everywhere like its neighbours: the board's Run button, the server's plan/dispatch ladder, the Orchestrate sheet's row,
+ * the orchestrator's gate reason and execute's refusal. `orchestrate.mjs` carries a hand-kept copy and execute's SKILL.md quotes it, both pinned to this
+ * constant by jest twin tests, so a change here is a change in both.
+ */
+export const HOLD_REASON = 'a run stopped this item for a person — clear the hold first';
+
+/**
+ * Why this item cannot be executed because an orchestrator run stopped it for a person and nobody has cleared that, or null. Without this rung the item reads
+ * ready again the moment the run ends, and the next run stops at the same worktree or the same question.
+ *
+ * It speaks only for a GROOMED item. The next step of an ungroomed one is a groom, which is a way to answer what the run stopped on, so a hold must not stand
+ * in its way. A `Pick` rather than a whole item, because the Orchestrate sheet asks it of rows too.
+ */
+export function holdBlock(item: Pick<BacklogItem, 'hold' | 'groomed'>): string | null {
+  return item.hold !== undefined && item.groomed === true ? HOLD_REASON : null;
+}
+
+/**
+ * Said while a hold cannot be ruled out, ONE string everywhere like the ones around it: the board's Run button, the server's plan/dispatch ladder, the
+ * orchestrator's gate reason, `backlog.mjs unhold` and execute's refusal. `orchestrate.mjs` and `backlog.mjs` carry hand-kept copies and execute's SKILL.md
+ * quotes it, all three pinned to this constant by a jest twin test, so a change here is a change in each.
+ */
+export const COMMENTS_UNREAD_REASON = 'the comments on this issue have not been read yet — try again in a moment';
+
+/**
+ * Why this item cannot be executed because the server cannot tell the issue's claims yet — it has not read the comments since it started, or does not know
+ * whether a claimant may write here — or null. A hold is read off a claim comment, so until then "no hold" is a guess, and guessing wrong starts work a run
+ * stopped for a person. It speaks for a groomed item alone, by `holdBlock`'s rule: a groom is never refused by a hold, so it is not refused by the lack of one
+ * either.
+ */
+export function commentsUnreadBlock(item: Pick<BacklogItem, 'commentsUnread' | 'groomed'>): string | null {
+  return item.commentsUnread === true && item.groomed === true ? COMMENTS_UNREAD_REASON : null;
+}
+
+/**
+ * The unvetted guard's one sentence (#341), ONE string everywhere like the ones around it: the board's Run button, the server's plan/dispatch ladder, the
  * orchestrator's gate reason, backlog-tick's skip and execute's refusal. `orchestrate.mjs` carries a hand-kept copy pinned to this constant by a jest twin
  * test, and execute's SKILL.md quotes it, so a change here is a change in both.
  */
@@ -612,12 +688,14 @@ export function planReviewBlock(item: BacklogItem): string | null {
 }
 
 /**
- * The per-item ladder: the first of the four blocks this item carries, or null. The one home of their order (#468) — the client's `DispatchButton` and the
+ * The per-item ladder: the first of the six blocks this item carries, or null. The one home of their order (#468) — the client's `DispatchButton` and the
  * server's `plan` and `dispatch` re-check all read this, so a new rung is added here and reaches all three in the right position, where it used to be written
  * out by hand in each and only comments kept them in step.
  *
  * - **In-review first:** a PR is the strongest fact. The plan was already approved and executed, so an item carrying anything else as well says the PR.
  * - **Execute-held next:** it is in-review's files half — this work has been done on a branch already.
+ * - **The hold next:** it is a decision about work a run already began, and vetting or approving the plan would not make it.
+ * - **Unread comments with it:** they mean the hold is not known, so the reader hears that before a mark on the plan.
  * - **Unvetted before plan-review:** approving a plan does not vet it, so an item carrying both must say the reason the approval would not clear.
  *
  * The rungs outside it each need something the item alone does not carry: `dispatchBlock`/`dispatchGate` the status, `progressBlock` a clock (and it is the
@@ -630,7 +708,7 @@ export function planReviewBlock(item: BacklogItem): string | null {
  * its payload carries no such read and the button must not learn it.
  */
 export function itemLadderBlock(item: BacklogItem, executeHeld: string | null): string | null {
-  return inReviewBlock(item) ?? executeHeld ?? unvettedBlock(item) ?? planReviewBlock(item);
+  return inReviewBlock(item) ?? executeHeld ?? holdBlock(item) ?? commentsUnreadBlock(item) ?? unvettedBlock(item) ?? planReviewBlock(item);
 }
 
 /**
@@ -717,6 +795,21 @@ export function queueItemIs(queueId: string, item: BacklogItem): boolean {
  * `Record<RunStage, true>` literal in any case.
  */
 export const RUN_HELD_STAGES: readonly RunStage[] = [...RUN_CLAIMED_STAGES, ...ATTENTION_RUN_STAGES];
+
+/**
+ * The two stages a run's `not run` readings stand for: an item it let go of with nothing to show for it. Usually nobody worked it — `ungroomed` is the
+ * preflight gate's refusal, `skipped` another run's claim — but the stage alone does not prove that: the driver also stages `ungroomed --plan-stale` after an
+ * execute session found the plan out of date, and `skipped` for an item given up on after its session failed. Those read `not run` too, on every surface, so
+ * a caller that must know whether a session ran reads the item's `sessionId`, never this. The one list, for both sides: the hub tile's progress count, the
+ * Runs detail's receded rows and the row time that is left blank all ask `isNotRun`.
+ * `STAGE_TONE`'s `muted` tone (client/src/lib/run-stage.ts) is how the same two are drawn, and a test holds the two to each other.
+ */
+export const NOT_RUN_STAGES: readonly RunStage[] = ['ungroomed', 'skipped'];
+
+/** Whether this stage is one the board reads as `not run` (`NOT_RUN_STAGES`, which says what that does and does not mean). */
+export function isNotRun(stage: RunStage): boolean {
+  return NOT_RUN_STAGES.includes(stage);
+}
 
 /**
  * Is a fresh orchestrator run holding this item — working it, or stopped on it
@@ -1143,6 +1236,8 @@ export const REVIEW_MODELS = ['opus', 'sonnet', 'haiku', 'fable'] as const satis
 export const REVIEW_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const satisfies readonly ReviewEffort[];
 export const REVIEW_SMALL_MAX_LINES_MIN = 1;
 export const REVIEW_SMALL_MAX_LINES_MAX = 10000;
+export const REVIEW_MAX_GROUPS_MIN = 1;
+export const REVIEW_MAX_GROUPS_MAX = 50;
 
 /** Split: big groups on the agent's default, small ones on Sonnet, "small" meaning 300 changed lines or fewer. `same` is stored so a mode switch keeps it. */
 export const DEFAULT_REVIEW_CONFIG: ReviewConfig = {
@@ -1159,11 +1254,16 @@ const hasExactKeys = (o: Record<string, unknown>, keys: string[]): boolean => Ob
 /**
  * Validates a review.json body or a POSTed config: exactly the five keys, pairs exactly `model` and `effort`, members from the closed lists or `null`, and
  * `smallMaxLines` an integer in range. Strict on purpose — a lenient parser would let the board store what the skill's twin then refuses. `member` names the
- * first failure (`smallMaxLines`, `big.model`, `mode`, a pair's own name for a malformed pair, `review` for the object itself).
+ * first failure (`smallMaxLines`, `maxGroups`, `big.model`, `mode`, a pair's own name for a malformed pair, `review` for the object itself).
+ *
+ * `maxGroups` is the one optional key: a review.json or run file written before the cap existed has none and must keep its models. Absent and `null` both read
+ * as no cap, and the config that comes out then has no key at all, so nothing here can write one an older installed skill would refuse.
  */
 export function parseReviewConfig(value: unknown): { ok: true; config: ReviewConfig } | { ok: false; member: string } {
   const top = ['mode', 'same', 'big', 'small', 'smallMaxLines'];
-  if (!isPlainObject(value) || !hasExactKeys(value, top)) return { ok: false, member: 'review' };
+  if (!isPlainObject(value)) return { ok: false, member: 'review' };
+  const { maxGroups: cap = null, ...five } = value;
+  if (!hasExactKeys(five, top)) return { ok: false, member: 'review' };
   if (value.mode !== 'same' && value.mode !== 'split') return { ok: false, member: 'mode' };
   const pairs: Record<string, ReviewConfig['same']> = {};
   for (const name of ['same', 'big', 'small']) {
@@ -1175,7 +1275,10 @@ export function parseReviewConfig(value: unknown): { ok: true; config: ReviewCon
   }
   const n = value.smallMaxLines;
   if (typeof n !== 'number' || !Number.isInteger(n) || n < REVIEW_SMALL_MAX_LINES_MIN || n > REVIEW_SMALL_MAX_LINES_MAX) return { ok: false, member: 'smallMaxLines' };
-  return { ok: true, config: { mode: value.mode, same: pairs.same, big: pairs.big, small: pairs.small, smallMaxLines: n } };
+  const config: ReviewConfig = { mode: value.mode, same: pairs.same, big: pairs.big, small: pairs.small, smallMaxLines: n };
+  if (cap === null) return { ok: true, config };
+  if (typeof cap !== 'number' || !Number.isInteger(cap) || cap < REVIEW_MAX_GROUPS_MIN || cap > REVIEW_MAX_GROUPS_MAX) return { ok: false, member: 'maxGroups' };
+  return { ok: true, config: { ...config, maxGroups: cap } };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -1219,16 +1322,21 @@ export function parseHeadlessConfig(value: unknown): { ok: true; config: Headles
   return { ok: true, config: { enabled: value.enabled, plugins } };
 }
 
-/** The `--review-*` flags that hand `c` to a skill, in the spelling `review.mjs config` takes; `default` is how a flag says "unset". A `null` config is `default`. */
+/**
+ * The `--review-*` flags that hand `c` to a skill, in the spelling `review.mjs config` takes; `default` is how a flag says "unset". A `null` config is `default`.
+ * The cap comes last and only when set: no flag is how it says "no cap", and an installed skill older than the flag exits 1 on it.
+ */
 export function reviewFlags(c: ReviewConfig | null): string[] {
   if (c === null) return ['default'];
   const v = (x: string | null): string => x ?? 'default';
-  if (c.mode === 'same') return ['--review-mode', 'same', '--review-model', v(c.same.model), '--review-effort', v(c.same.effort)];
+  const cap = c.maxGroups === undefined ? [] : ['--review-max-groups', String(c.maxGroups)];
+  if (c.mode === 'same') return ['--review-mode', 'same', '--review-model', v(c.same.model), '--review-effort', v(c.same.effort), ...cap];
   return [
     '--review-mode', 'split',
     '--review-big-model', v(c.big.model), '--review-big-effort', v(c.big.effort),
     '--review-small-model', v(c.small.model), '--review-small-effort', v(c.small.effort),
-    '--review-small-max-lines', String(c.smallMaxLines)
+    '--review-small-max-lines', String(c.smallMaxLines),
+    ...cap
   ];
 }
 
@@ -1250,8 +1358,9 @@ const pairLabel = (p: ReviewConfig['same']): string =>
 /** One line saying who reviews, for a run row or a PR card. An unset config (a run recorded before the setting existed) is `Reviewer: default`. */
 export function reviewerLabel(c: ReviewConfig | null | undefined): string {
   if (!c) return 'Reviewer: default';
-  if (c.mode === 'same') return `Reviewer: ${pairLabel(c.same)}`;
-  return `Reviewer: big ${pairLabel(c.big)}, small ${pairLabel(c.small)} up to ${c.smallMaxLines} lines`;
+  const cap = c.maxGroups === undefined ? '' : `, at most ${c.maxGroups} reviewer${c.maxGroups === 1 ? '' : 's'}`;
+  if (c.mode === 'same') return `Reviewer: ${pairLabel(c.same)}${cap}`;
+  return `Reviewer: big ${pairLabel(c.big)}, small ${pairLabel(c.small)} up to ${c.smallMaxLines} lines${cap}`;
 }
 
 /** A prompt or argument string that carries a review flag. Lookbehind keeps `--reviewed` (no letter after `--review-`) and `--preview-x` out. */

@@ -8,7 +8,7 @@ import { AppModule } from '../../server/src/app.module';
 import { GithubSource } from '../../server/src/items/sources/github.source';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { GithubClient } from '../../server/src/tracker/github.client';
-import { TrackerPollerService } from '../../server/src/tracker/poller.service';
+import { EXECUTE_REFS_RETRY_MS, TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { FakeGithub, FAKE_REPO, type FakeIssue } from '../helpers/github';
 import { listenLoopback } from '../helpers/app';
@@ -52,8 +52,10 @@ let trackerPath: string;
 /** Every URL the DASHBOARD stub was asked for — a spawn in here is a session
  *  that would have started for real. */
 let spawned: string[];
-/** What the dashboard's session list answers — #227's stale probe is the one dispatch-route caller of it. */
-let sessionList: unknown;
+/** What the dashboard answers for one session's row — #227's stale probe is the one dispatch-route caller of it. `{}` is a row with no status. */
+let sessionRow: Record<string, unknown>;
+/** The body of the dashboard's 2xx to a spawn. One naming no session is an outcome nobody knows (#877). */
+let spawnAnswer: Record<string, unknown>;
 
 function project(name: string, marker?: string, items: Parameters<typeof makeProject>[1] = []): string {
   const root = makeProject(name, items, marker);
@@ -64,7 +66,8 @@ function project(name: string, marker?: string, items: Parameters<typeof makePro
 /** The dashboard, on global `fetch`: health, the project map, and `/api/spawn`. */
 function stubDashboard(): void {
   spawned = [];
-  sessionList = { sessions: [] };
+  sessionRow = {};
+  spawnAnswer = { sessionId: 'sess-1' };
   global.fetch = jest.fn((input: RequestInfo | URL) => {
     const url = String(input);
     spawned.push(url);
@@ -73,8 +76,8 @@ function stubDashboard(): void {
       status: 200,
       json: () =>
         Promise.resolve(
-          url.endsWith('/api/sessions')
-            ? sessionList
+          url.endsWith('/api/sessions/A/row')
+            ? sessionRow
             : url.endsWith('/api/configs')
             ? {
                 projects: [
@@ -83,7 +86,7 @@ function stubDashboard(): void {
                 ]
               }
             : url.endsWith('/api/spawn')
-              ? { sessionId: 'sess-1' }
+              ? spawnAnswer
               : { ok: true, remoteAnswer: true, spawnAvailable: true, spawnMaxPermission: 'auto' }
         )
     } as Response);
@@ -283,6 +286,27 @@ describe('an item whose PR is in review', () => {
     expect(spawned.some((u) => u.endsWith('/api/spawn'))).toBe(false);
   });
 
+  /* #995: origin read, and an execute claim naming its machine. `plan` and `dispatch` both map through `GithubSource.find`. */
+  it('says in both answers that the branch is not on origin and which machine executed it', async () => {
+    const reason = 'in review, but no open PR references this item — execute/31 is not on origin, last executed on linux';
+    const now = new Date().toISOString();
+    gh.executeRefs = [];
+    gh.claim(record({ phase: 'execute', host: 'linux', released: { at: now, reason: 'stopped', by: 'A' } }));
+    // The setup's sync was refused this read, which holds the next one off (#867), so this sync runs once that is over.
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + EXECUTE_REFS_RETRY_MS);
+    await app.get(TrackerPollerService).tick();
+    clock.mockRestore();
+
+    const plan = await request(app.getHttpServer()).post('/api/agents/plan').send({ itemPath: `gh:${FAKE_REPO}#31` }).expect(201);
+    expect(plan.body.blocked).toBe(reason);
+    const res = await request(app.getHttpServer())
+      .post('/api/agents/dispatch')
+      .send({ itemPath: `gh:${FAKE_REPO}#31`, action: 'execute', prompt: 'x', permissionMode: 'acceptEdits' })
+      .expect(409);
+    expect(res.body).toEqual({ error: reason });
+    expect(spawned.some((u) => u.endsWith('/api/spawn'))).toBe(false);
+  });
+
   it('names the open PR once one that says Fixes #31 is listed', async () => {
     gh.issue({
       number: 370,
@@ -337,6 +361,51 @@ describe('an item whose plan awaits review', () => {
       .expect(409);
     expect(res.body).toEqual({ error: 'in review, but no open PR references this item' });
     expect(spawned.some((u) => u.endsWith('/api/spawn'))).toBe(false);
+  });
+});
+
+/**
+ * An item a run stopped for a person, driven through a real claim comment. `plan` and `dispatch` both look the item up through `find`, so these cases also
+ * prove that lookup carries the hold: were it dropped there, the board would show a held item and a dispatch would still start it.
+ */
+describe('an item a run stopped for a person', () => {
+  const SENTENCE = 'a run stopped this item for a person — clear the hold first';
+
+  beforeEach(async () => {
+    gh.claim(
+      record({
+        phase: 'execute',
+        run: { runId: 'run-20261220-090000', startedAt: '2026-12-20T09:00:00.000Z', mergeMode: 'merge', questionMode: 'park', maxItems: null, base: 'main' },
+        released: { at: '2026-12-20T09:05:00.000Z', reason: 'parked', by: 'A' }
+      }),
+      31,
+      100
+    );
+    await app.get(TrackerPollerService).tick();
+  });
+
+  it('is blocked in the plan with the sentence', async () => {
+    const res = await request(app.getHttpServer()).post('/api/agents/plan').send({ itemPath: `gh:${FAKE_REPO}#31` }).expect(201);
+    expect(res.body).toMatchObject({ action: 'execute', blocked: SENTENCE });
+  });
+
+  it('409s dispatch with the sentence, and spawns nothing', async () => {
+    const res = await request(app.getHttpServer())
+      .post('/api/agents/dispatch')
+      .send({ itemPath: `gh:${FAKE_REPO}#31`, action: 'execute', prompt: 'x', permissionMode: 'acceptEdits' })
+      .expect(409);
+    expect(res.body).toEqual({ error: SENTENCE });
+    expect(spawned.some((u) => u.endsWith('/api/spawn'))).toBe(false);
+  });
+
+  it('still dispatches a groom while the item is ungroomed', async () => {
+    gh.issues.get(31)!.body = '## Symptom\n\nx\n';
+    await app.get(TrackerPollerService).tick();
+    await request(app.getHttpServer())
+      .post('/api/agents/dispatch')
+      .send({ itemPath: `gh:${FAKE_REPO}#31`, action: 'groom', prompt: 'x', permissionMode: 'acceptEdits' })
+      .expect(201);
+    expect(spawned.some((u) => u.endsWith('/api/spawn'))).toBe(true);
   });
 });
 
@@ -407,18 +476,18 @@ describe('dispatch over an item claim', () => {
     await claim({ host: 'another-machine', heartbeat: STALE() });
     await send().expect(201);
     expect(spawnedAny()).toBe(true);
-    expect(spawned.some((u) => u.endsWith('/api/sessions'))).toBe(false);
+    expect(spawned.some((u) => u.includes('/api/sessions'))).toBe(false);
   });
 
   it('spawns over a same-host stale claim the dashboard reports idle', async () => {
-    sessionList = { sessions: [{ id: 'A', status: 'idle' }] };
+    sessionRow = { status: 'idle' };
     await claim({ host: HOST, heartbeat: STALE() });
     await send().expect(201);
     expect(spawnedAny()).toBe(true);
   });
 
   it('409s a same-host stale claim the dashboard reports working, and spawns nothing', async () => {
-    sessionList = { sessions: [{ id: 'A', status: 'working' }] };
+    sessionRow = { status: 'working' };
     await claim({ host: HOST, heartbeat: STALE() });
     const res = await send().expect(409);
     expect(res.body.error).toBe('session A is working on this machine — its heartbeat is late, not stopped; stop it before taking its claim');
@@ -448,6 +517,25 @@ describe('dispatch over an item claim', () => {
     const res = await send().expect(409);
     expect(res.body.error).toBe("the board's own session sess-1 holds this item — Stop & release it first");
     expect(spawnedAny()).toBe(false);
+  });
+
+  /* #877 — the floor is read from the cache, and the cache can be behind the issue: right after a boot the comments are not in it yet, so an issue that was
+     claimed and released last week reads as never claimed. That old claim turning up on the next sweep is not the launch landing. */
+  it('a launch nobody can vouch for holds the item past an older claim the cache had not seen, and until a claim of its own', async () => {
+    spawnAnswer = { ok: true };
+    await send().expect(502);
+    spawnAnswer = { sessionId: 'sess-2' };
+
+    const old = new Date(Date.now() - 3_600_000).toISOString();
+    await claim({ session: 'last-week', at: old, heartbeat: old, released: { at: old, reason: 'done', by: 'last-week' } });
+    expect((await send().expect(409)).body).toEqual({ error: '#31 is already starting' });
+    expect(spawnedAny()).toBe(false);
+
+    const now = new Date().toISOString();
+    gh.claim(record({ session: 'sess-1', at: now, released: { at: now, reason: 'done', by: 'sess-1' } }), 31, 200);
+    await app.get(TrackerPollerService).tick();
+    app.get(TrackerPollerService).disarm();
+    await send().expect(201);
   });
 });
 

@@ -35,7 +35,7 @@ describe('skills/ spell the plugin root the way Claude Code substitutes it', () 
     expect(offenders).toEqual([]);
   });
 
-  // Non-vacuity: the guard above passes trivially on a skill that stopped naming the plugin root at all, which would be its own bug — every one of the ten
+  // Non-vacuity: the guard above passes trivially on a skill that stopped naming the plugin root at all, which would be its own bug — every one of the eleven
   // skills calls a tool that lives under the install, and there is no other way for a skill body to reach it. The tool name takes a dash because
   // pr-resolve's tool is `pr-resolve.mjs`; the braced root and the `skills/<name>/tools/` shape are what the pattern pins.
   it.each([
@@ -49,22 +49,23 @@ describe('skills/ spell the plugin root the way Claude Code substitutes it', () 
     'backlog-review',
     'jira',
     'pr-resolve',
+    'backlog-resolve',
   ])('%s/SKILL.md calls its tools through ${CLAUDE_PLUGIN_ROOT}', (skill) => {
     const body = readFileSync(join(SKILLS_ROOT, skill, 'SKILL.md'), 'utf8');
     expect(body).toMatch(/node "\$\{CLAUDE_PLUGIN_ROOT\}\/skills\/[a-z-]+\/tools\/[a-z-]+\.mjs"/);
   });
 
-  // The verify launcher and the three per-item session launchers (execute, retry, fix — each calls `orchestrate.mjs headless-settings` before its `cd`)
-  // hand the root to their child through `env`, inside single quotes the outer shell must not expand (SKILL.md §5, §7, §8). Once the root is substituted
-  // into the text, the assignment is a literal path — which is exactly what it must still read as. The fix line is indented under its list item, hence
-  // the trim.
+  // The verify launcher, the review's keepalive launcher and the three per-item session launchers (execute, retry, fix — each calls `orchestrate.mjs
+  // headless-settings` before its `cd`) hand the root to their child through `env`, inside single quotes the outer shell must not expand (SKILL.md §5, §7, §8).
+  // Once the root is substituted into the text, the assignment is a literal path — which is exactly what it must still read as. The fix line is indented under
+  // its list item, hence the trim.
   it('every launcher that runs a tool assigns BM_PLUGIN_ROOT from the braced root', () => {
     const body = readFileSync(join(SKILLS_ROOT, 'backlog-orchestrate', 'SKILL.md'), 'utf8');
     const launchers = body
       .split('\n')
       .map((line) => line.trim())
       .filter((line) => line.startsWith('nohup env BM_PLUGIN_ROOT='));
-    expect(launchers).toHaveLength(4);
+    expect(launchers).toHaveLength(5);
     for (const launcher of launchers) expect(launcher).toContain('BM_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT}"');
   });
 });

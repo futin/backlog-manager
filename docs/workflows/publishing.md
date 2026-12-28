@@ -40,8 +40,10 @@ The script's own last lines are the verification: `installed v<version> @ <sha>`
 `installed … still differ(s) from the repo` has failed — read the two lines under it, they name the cause.
 
 To confirm a specific skill or agent actually landed, look in the install path the script printed; that directory is what a session loads, and it is the only
-place worth checking. `node --test scripts/sync-plugin.test.mjs` covers the pure halves — the refusal ladder, the digests, the sparse-path hint — and runs as
-part of `pnpm test` (`test:skills`'s glob includes `scripts/*.test.mjs`, which is exactly why that half of the glob must not be lost). It also runs the prune
+place worth checking. `node --test scripts/sync-plugin.test.mjs` covers the helpers — the refusal ladder, the digests, the sparse-path hint — and the whole
+`main()` sequence against a throwaway repository and a fake `claude`, never the real CLI: the refusals before the uninstall, an install that fails after it
+(the message says the plugin is not installed and gives the command), and the drift check at the end. It runs as part of `pnpm test` (`test:skills`'s glob
+includes `scripts/*.test.mjs`, which is exactly why that half of the glob must not be lost). It also runs the prune
 against a temp versions directory and pins its three survivors: the version just installed, one marked `.in_use`, and any entry that is not a directory.
 
 ## Failure modes
@@ -86,5 +88,5 @@ one.
     - scripts/sync-plugin.test.mjs
     - .claude-plugin
   kind: workflow
-  verified: 4e55c09a3603270431e31ebc9d75600c61e5de07
+  verified: 677ee012c2639d9cf57569a3bfa2a3d7a03f7e7c
 -->

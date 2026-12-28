@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import {
   claimantLogins,
   claimsByIssue,
+  issuesWithUnresolvedClaimant,
   claimsFor,
   currentClaim,
   isLive,
@@ -14,16 +15,19 @@ import {
   winner,
   type ParsedClaim
 } from '../../tracker/claim';
+import { clearVerdict } from '../../tracker/hold';
+import { attentionByIssue } from '../../tracker/attention';
 import { GithubClient, isRepo, type GithubComment, type GithubIssue, type GithubResponse } from '../../tracker/github.client';
-import { IN_REVIEW_LABEL, PLAN_REVIEW_LABEL, QUEUED_LABEL } from '../../tracker/labels';
-import { issueNumberFor, issueUrn, mapIssue, parseUrn } from '../../tracker/map-issue';
+import { IN_REVIEW_LABEL, PLAN_REVIEW_LABEL, QUEUED_LABEL, pointsLabel, pointsOnIssue } from '../../tracker/labels';
+import { issueNumberFor, issueUrn, labelNames, mapIssue, parseUrn, sectionOf } from '../../tracker/map-issue';
 import { TrackerPollerService, bodyHash } from '../../tracker/poller.service';
 import { tickOutcomesByIssue } from '../../tracker/tick-outcome';
 import { githubToken } from '../../tracker/token.util';
 import { DispatchRecordsService } from '../dispatch-records.service';
 import { TRACKER_SOURCE_KINDS, resolveSource } from './resolve.util';
 import type { SourceMarker } from './resolve.util';
-import type { CreatedItem, ItemSource, ItemWriter, SourceSummary, WriteOutcome, WriteRefusal } from './source';
+import type { CreatedItem, ItemSource, ItemWriter, SourceContext, SourceSummary, WriteOutcome, WriteRefusal } from './source';
+import { CLAIM_STALE_MS } from '../../../../shared/types';
 import type {
   BacklogItem,
   ClaimCounters,
@@ -38,6 +42,10 @@ import type {
   ItemQueueRequest,
   ItemPlanReviewRequest,
   ItemPlanReviewResult,
+  ItemPointsRequest,
+  ItemPointsResult,
+  ItemUnholdRequest,
+  ItemUnholdResult,
   ItemReviewRequest,
   ItemReviewResult,
   ItemReleaseRequest,
@@ -131,20 +139,28 @@ export class GithubSource implements ItemSource, ItemWriter {
   private readonly chains = new Map<string, Promise<unknown>>();
 
   /**
+   * Arms the poller once per request and keeps the interval map that arm read, so `list` and `summary` answer every project of the request from it (#934):
+   * arming in `list` itself read the whole `trackerSync` collection once per GitHub project. See `arm()`'s own comment for why every caller of it is a signal
+   * rather than a command — a repo connected after boot is polled from the first board read that touches it.
+   */
+  async begin(): Promise<SourceContext> {
+    return { intervals: await this.poller.arm() };
+  }
+
+  /**
    * Every cached issue of this project's repo, mapped. Reaching this method at
    * all means `resolveSource` answered `tracker` for a `github` marker, which
-   * is the cheapest honest signal that something is connected — so this is
-   * also where the poller is armed (see `arm()`'s own comment for why every
-   * caller of it is a signal rather than a command). A repo connected after
-   * boot is therefore polled from the first board read that touches it.
+   * is the cheapest honest signal that something is connected — so the poller
+   * is armed on the way here, by `begin` for a board read and by this method
+   * for a caller that brought no context.
    *
    * A marker with no usable `repo` is one `errors` entry and no items, the
    * same tolerant shape a malformed item file gets: the marker is on disk in
    * somebody's repo, and a board that 500s because one of five projects has a
    * typo is a worse answer than one that renders the other four.
    */
-  async list(project: RegistryProject, marker: SourceMarker | null): Promise<{ items: BacklogItem[]; errors: string[] }> {
-    await this.poller.arm();
+  async list(project: RegistryProject, marker: SourceMarker | null, context?: SourceContext): Promise<{ items: BacklogItem[]; errors: string[] }> {
+    if (context === undefined) await this.poller.arm();
 
     const repo = marker?.repo;
     if (!isRepo(repo)) {
@@ -157,6 +173,9 @@ export class GithubSource implements ItemSource, ItemWriter {
     const claims = claimsByIssue(this.poller.comments(repo), writers);
     // #835 — the same pass's shape for published tick outcomes, so a failure another machine's tick recorded reaches this machine's `decide`.
     const tickOutcomes = tickOutcomesByIssue(this.poller.comments(repo), writers);
+    // The same shape once more, for the reason on an item a run stopped.
+    const attention = attentionByIssue(this.poller.comments(repo), writers);
+    const unresolved = issuesWithUnresolvedClaimant(this.poller.comments(repo), writers);
     const items: BacklogItem[] = [];
     const errors: string[] = [];
     for (const issue of this.poller.issues(repo)) {
@@ -168,7 +187,9 @@ export class GithubSource implements ItemSource, ItemWriter {
         writers,
         this.poller.reviewLifted(repo, issue.number),
         this.poller.reviewPullOpen(repo, issue.number),
-        tickOutcomes.get(issue.number) ?? null
+        tickOutcomes.get(issue.number) ?? null,
+        this.poller.executeOnOrigin(repo, issue.number),
+        attention.get(issue.number)
       );
       // `null` is a pull request, which the issues endpoint returns alongside
       // real issues and which is not an item at all — dropped silently,
@@ -178,7 +199,7 @@ export class GithubSource implements ItemSource, ItemWriter {
       // is pruned and forgotten on a timetable of its own.
       const holder = mapped.item.holder;
       if (holder !== undefined && this.dispatches.get(holder.session) !== null) holder.dispatched = true;
-      items.push(mapped.item);
+      items.push(this.markUnread(repo, mapped.item, unresolved.has(issue.number)));
       errors.push(...mapped.errors);
     }
     return { items, errors };
@@ -232,9 +253,23 @@ export class GithubSource implements ItemSource, ItemWriter {
       this.poller.writerLookup(found.repo),
       this.poller.reviewLifted(found.repo, found.issue.number),
       this.poller.reviewPullOpen(found.repo, found.issue.number),
-      tickOutcomesByIssue(this.poller.comments(found.repo), this.poller.writerLookup(found.repo)).get(found.issue.number) ?? null
+      tickOutcomesByIssue(this.poller.comments(found.repo), this.poller.writerLookup(found.repo)).get(found.issue.number) ?? null,
+      this.poller.executeOnOrigin(found.repo, found.issue.number),
+      attentionByIssue(this.poller.comments(found.repo), this.poller.writerLookup(found.repo)).get(found.issue.number)
     );
-    return mapped === null ? null : mapped.item;
+    if (mapped === null) return null;
+    const unresolved = issuesWithUnresolvedClaimant(this.poller.comments(found.repo), this.poller.writerLookup(found.repo));
+    return this.markUnread(found.repo, mapped.item, unresolved.has(found.issue.number));
+  }
+
+  /**
+   * Says on the item that its claims are not known: the repo's comments were never read, or this issue has a claim by somebody whose permission is not known
+   * yet (`issuesWithUnresolvedClaimant`). The mapper cannot say it: it is handed no claims either way, and "none" and "not known" look the same to it. Both of
+   * its callers come through here, so the board, the dispatch check and the orchestrator's queue see one answer.
+   */
+  private markUnread(repo: string, item: BacklogItem, unresolvedClaimant: boolean): BacklogItem {
+    if (item.status !== 'open') return item;
+    return this.poller.commentsRead(repo) && !unresolvedClaimant ? item : { ...item, commentsUnread: true };
   }
 
   /** The live connection state (spec §5.4), straight off the poller. A marker
@@ -242,10 +277,10 @@ export class GithubSource implements ItemSource, ItemWriter {
    *  `null` — the same answer a files project gives, because "there is nothing
    *  connected here" is the same fact in both cases. The `errors` entry `list`
    *  produced is where the reason lives. */
-  async summary(_project: RegistryProject, marker: SourceMarker | null): Promise<SourceSummary> {
+  async summary(_project: RegistryProject, marker: SourceMarker | null, context?: SourceContext): Promise<SourceSummary> {
     const repo = marker?.repo;
     if (!isRepo(repo)) return { repo: null, polledAt: null, access: null, detail: null, interval: null };
-    return this.poller.summary(repo);
+    return context === undefined ? this.poller.summary(repo) : this.poller.summaryFrom(repo, context.intervals);
   }
 
   /** A repo is the one thing this adapter needs from a marker. Everything it does starts from `owner/name`, and with no valid one there is no issue to read. */
@@ -288,6 +323,8 @@ export class GithubSource implements ItemSource, ItemWriter {
     if (req.runnerFix === true) labels.push('runner-fix');
     // In the create call, not a second request: an issue born unlabelled and then failing its labelling would sit ready to every gate (backlog-tick).
     if (req.planReview === true) labels.push(PLAN_REVIEW_LABEL);
+    // In the create call too, for `import`: its idempotency check skips an issue that exists, so a score left for a second request could never be repaired.
+    if (req.points !== undefined) labels.push(pointsLabel(req.points));
 
     const body = req.from === undefined || req.from === '' ? req.body : `_From ${req.from}._\n\n${req.body}`;
 
@@ -399,7 +436,7 @@ export class GithubSource implements ItemSource, ItemWriter {
    *    start, and a claim comment on a closed issue is litter nobody will
    *    notice to clean up.
    * 2. **List the comments.** Two things come off this list: the counters to
-   *    seed (from the newest prior claim that was not a race loser's, so ONE
+   *    seed (from the newest prior claim not released as `lost`, so ONE
    *    comment is a whole history — see Decision 5 in the item) and the claims already in play.
    * 3. **Post our claim.** Its comment id is our ticket in the race.
    * 4. **Wait `settleMs`, then list again, and take the UNION of both lists.**
@@ -410,7 +447,9 @@ export class GithubSource implements ItemSource, ItemWriter {
    * 5. **Lowest live comment id wins.** Ours → set the assignee, add
    *    `in-progress`, and RELEASE (never delete) every other unreleased claim
    *    whose heartbeat has gone stale. Not ours → delete our own comment and
-   *    refuse with the holder named.
+   *    refuse with the holder named. Second list failed → release our own
+   *    comment as `lost`, or delete it when the release fails, and answer
+   *    that failure — naming the comment when neither landed (#866).
    *
    * The plan for this item wrote step 2 as happening after step 3. It is done
    * before, and the difference is the counters: a seed read from a list made
@@ -471,19 +510,24 @@ export class GithubSource implements ItemSource, ItemWriter {
       await sleep(this.settleMs);
 
       const after = await this.allClaims(repo, number, token);
-      /* The posted comment is deliberately NOT deleted on this path. A failure
-         here is a rate limit or a transport error, not a lost race, and the two
-         want opposite things: a loser knows it lost and cleans up after itself,
-         while this call does not know whether it won. Deleting would throw away
-         a claim that may be the only one, and on a second machine mid-protocol
-         that is the claim somebody is about to rely on.
+      /* This call does not know whether it won, and its caller is told it holds nothing — so the comment it posted must not stay live (#866): it would
+         be the lowest live claim for up to `CLAIM_STALE_MS`, and every session that asked for the item would lose to one that already gave up. Released as
+         `lost` rather than deleted: a rival that listed in between may already have lost to this id, and a released comment is the record of why nobody holds
+         the item, where a deleted one leaves nothing to read. It never did any work, which is what `lost` says and why `newestClaim` skips it. When GitHub
+         does not take the edit the comment is deleted after all, because a missing record costs less than a live claim nobody holds.
 
-         The cost is an issue that reads as claimed by a session whose `start`
-         reported failure, until something contests it — which the protocol
-         handles on its own, because the heartbeat never moves and the next
-         claimant retires it as stale. Self-healing in fifteen minutes beats a
-         delete that can be wrong immediately. */
-      if (!after.ok) return after;
+         When it takes neither — a rate limit refuses both — there is nothing left to send, and the comment DOES stay live: the item is blocked until the
+         heartbeat ages out. That cannot be closed from here, so the refusal says it: which comment, whose session, until when. Only the sentence grows;
+         `refused`, `status` and `resetAt` stay the second read's, which is the failure the caller can act on. */
+      if (!after.ok) {
+        if (await this.releaseAsLost(repo, mine.id, record, token)) return after;
+        if (await this.deleteOwnClaim(repo, mine.id, token)) return after;
+        const until = new Date(Date.parse(record.heartbeat) + CLAIM_STALE_MS).toISOString();
+        const left =
+          `GitHub confirmed neither the release nor the deletion of claim comment ${mine.id}, which this call posted: ` +
+          `#${number} can read as held by session ${req.session} until ${until}, unless that session releases it sooner`;
+        return { ok: false as const, refusal: { ...after.refusal, error: `${after.refusal.error} — and ${left}` } };
+      }
 
       // The union, keyed by comment id, with our own claim included
       // unconditionally: a listing that has not caught up with our own POST
@@ -529,8 +573,8 @@ export class GithubSource implements ItemSource, ItemWriter {
       const held = winner(live.filter((c) => !sameRunIds.has(c.commentId)));
 
       if (held === null || held.commentId !== mine.id) {
-        // Lost. Our comment is deleted — the ONE thing this protocol ever
-        // deletes, and only ever a comment this same call posted seconds ago.
+        // Lost. Our comment is deleted — the only KIND of comment this protocol
+        // ever deletes: one this same call posted seconds ago.
         // The client never throws, so a failed DELETE is a status like any
         // other, and the cache forgets the comment only when it is really gone
         // (a 404 says so too). Anything else leaves a live claim on GitHub, the
@@ -540,14 +584,7 @@ export class GithubSource implements ItemSource, ItemWriter {
         // dead. If that edit fails too the cache keeps the comment, because
         // GitHub does, and it goes stale on its own. The refusal below is the
         // same in every case: the race is lost whatever became of the comment.
-        const deleted = await this.client.deleteComment(repo, mine.id, { token });
-        if ((deleted.status >= 200 && deleted.status < 300) || deleted.status === 404) {
-          this.poller.forgetComment(repo, mine.id);
-        } else {
-          const lost: ClaimRecord = { ...record, released: { at: new Date().toISOString(), reason: LOST_REASON, by: req.session } };
-          const edited = await this.client.updateComment(repo, mine.id, renderClaim(lost), { token });
-          if (edited.status === 200 && edited.data !== null) this.poller.absorbComment(repo, edited.data);
-        }
+        if (!(await this.deleteOwnClaim(repo, mine.id, token))) await this.releaseAsLost(repo, mine.id, record, token);
         // `held === null` cannot normally happen (our own claim was live a
         // moment ago), but a clock that jumped could make it so; refusing with
         // ourselves named is the honest answer rather than a 500.
@@ -1128,6 +1165,11 @@ export class GithubSource implements ItemSource, ItemWriter {
    * Unlike `queue` (and `review`'s add), a landed change is followed by a re-read of the issue into the poller's cache, so the board's Run and `show --json` see the
    * hold (or the approval) at once rather than a poll interval later — the same reason `patchBody` absorbs its own `plan-review` change. A failed
    * re-read is not a refusal: the label write landed, and the next poll catches the cache up.
+   *
+   * With `ifBodyHash` (#884) the issue is read fresh first, inside this same chain, and a body that is not the one the caller read is a 409 with no label
+   * touched — `patchBody`'s refusal and its reason: the board's copy is up to a poll old, and approving it would approve a plan nobody has read. The fresh
+   * copy is absorbed either way, so the board's next read shows the text the refusal is about. A failed read refuses too: a check that could not be made
+   * is not one that passed.
    */
   async planReview(
     project: RegistryProject,
@@ -1142,6 +1184,17 @@ export class GithubSource implements ItemSource, ItemWriter {
     if (number === null) return { ok: false, refusal: { refused: 'not-found', error: `${req.id} does not name an issue in ${repo}` } };
 
     return this.writeChain(project, issueUrn(repo, number), async () => {
+      if (req.ifBodyHash !== undefined) {
+        const fresh = await this.client.issue(repo, number, { token });
+        if (fresh.status !== 200 || fresh.data === null) return { ok: false as const, refusal: refusalFor(fresh) };
+        this.poller.absorbIssue(repo, fresh.data);
+        if (bodyHash(fresh.data.body) !== req.ifBodyHash) {
+          return {
+            ok: false as const,
+            refusal: { refused: 'conflict' as const, error: `#${number} changed since you read it`, updatedAt: fresh.data.updated_at }
+          };
+        }
+      }
       const res = req.planReview
         ? await this.client.addLabels(repo, number, [PLAN_REVIEW_LABEL], { token })
         : await this.client.removeLabel(repo, number, PLAN_REVIEW_LABEL, { token });
@@ -1150,6 +1203,109 @@ export class GithubSource implements ItemSource, ItemWriter {
       const reread = await this.client.issue(repo, number, { token });
       if (reread.status === 200 && reread.data !== null) this.poller.absorbIssue(repo, reread.data);
       return { ok: true as const, value: { id: `#${number}`, planReview: req.planReview } };
+    });
+  }
+
+  /**
+   * Set or clear the item's story points — the twelfth write route. One label out of six, so unlike its three siblings above this is a REPLACE, made of an add
+   * and removals because no request here may send a whole label set: that would race the claim's and the queue's labels.
+   *
+   * The issue is read fresh first, inside the item's chain. That read decides which labels come off and whether the item may be scored at all; the cache can be
+   * a poll old, and a score left beside another one is exactly what this route exists to avoid. It is absorbed whatever the answer, so a refusal and the board
+   * agree on why. `sectionOf` is the mapper's own rule, which makes a rejected bug `out-of-scope` here as it is on the board.
+   *
+   * **The add goes first.** A failure between the two halves then leaves two scores, which the mapper reads as the higher one and reports; the other order
+   * would leave none, and a lost score looks exactly like an item nobody scored. The same request repairs it: the add is skipped because the label is there,
+   * and the removal is tried again. The re-read runs after any label call that may have landed, the half-landed case included, so the cache says what GitHub
+   * has; a re-read that fails is not a refusal, as everywhere here.
+   */
+  async points(project: RegistryProject, marker: SourceMarker, req: ItemPointsRequest): Promise<WriteOutcome<ItemPointsResult>> {
+    const ready = this.ready(marker);
+    if (!ready.ok) return ready;
+    const { repo, token } = ready.value;
+
+    const number = issueNumberFor(req.id, repo);
+    if (number === null) return { ok: false, refusal: { refused: 'not-found', error: `${req.id} does not name an issue in ${repo}` } };
+
+    return this.writeChain(project, issueUrn(repo, number), async () => {
+      const fresh = await this.client.issue(repo, number, { token });
+      if (fresh.status !== 200 || fresh.data === null) return { ok: false as const, refusal: refusalFor(fresh) };
+      this.poller.absorbIssue(repo, fresh.data);
+
+      const { section } = sectionOf(fresh.data);
+      if (req.points !== null && section !== 'bugs' && section !== 'tasks') {
+        return { ok: false as const, refusal: { refused: 'conflict' as const, error: `#${number} is not a bug or a task` } };
+      }
+
+      const carried = pointsOnIssue(labelNames(fresh.data));
+      const stale = carried.filter((p) => p !== req.points);
+      const value: ItemPointsResult = { id: `#${number}`, points: req.points };
+      const missing = req.points !== null && !carried.includes(req.points);
+      if (!missing && stale.length === 0) return { ok: true as const, value };
+
+      if (req.points !== null && missing) {
+        const added = await this.client.addLabels(repo, number, [pointsLabel(req.points)], { token });
+        if (added.status !== 200) return { ok: false as const, refusal: refusalFor(added) };
+      }
+      let refusal: WriteRefusal | null = null;
+      for (const p of stale) {
+        const removed = await this.client.removeLabel(repo, number, pointsLabel(p), { token });
+        if (removed.status === 200 || removed.status === 404) continue;
+        refusal = refusalFor(removed);
+        break;
+      }
+
+      const reread = await this.client.issue(repo, number, { token });
+      if (reread.status === 200 && reread.data !== null) this.poller.absorbIssue(repo, reread.data);
+      return refusal === null ? { ok: true as const, value } : { ok: false as const, refusal };
+    });
+  }
+
+  /**
+   * End the hold a run's stop put on the item — the thirteenth write route, and one comment edit when it writes at all.
+   *
+   * Both facts are read fresh inside the item's chain. The issue, because a closed one is not on hold whatever its comments say; the comments, because the
+   * poller's copy can be a poll old, and a run that claimed the item since, or stopped it again for another reason, is exactly what must not be cleared
+   * unseen. Which of those it is comes from `clearVerdict`. No label moves: the hold is read off the comment, so the edit is the whole of it.
+   */
+  async unhold(project: RegistryProject, marker: SourceMarker, req: ItemUnholdRequest): Promise<WriteOutcome<ItemUnholdResult>> {
+    const ready = this.ready(marker);
+    if (!ready.ok) return ready;
+    const { repo, token } = ready.value;
+
+    const number = issueNumberFor(req.id, repo);
+    if (number === null) return { ok: false, refusal: { refused: 'not-found', error: `${req.id} does not name an issue in ${repo}` } };
+
+    return this.writeChain(project, issueUrn(repo, number), async () => {
+      const fresh = await this.client.issue(repo, number, { token });
+      if (fresh.status !== 200 || fresh.data === null) return { ok: false as const, refusal: refusalFor(fresh) };
+      this.poller.absorbIssue(repo, fresh.data);
+      const claims = await this.allClaims(repo, number, token);
+      if (!claims.ok) return claims;
+
+      const id = `#${number}`;
+      const conflict = (error: string): WriteOutcome<ItemUnholdResult> => ({ ok: false, refusal: { refused: 'conflict', error } });
+      const now = Date.now();
+      const verdict = clearVerdict(claims.value, req.commentId, fresh.data.state === 'open');
+      switch (verdict.kind) {
+        case 'already':
+          return { ok: true as const, value: { id } };
+        case 'held': {
+          const { commentId, record } = verdict.holder;
+          const holder = { session: record.session, host: record.host, heartbeat: record.heartbeat, ageMs: ageMsOf(record.heartbeat, now), commentId };
+          return { ok: false as const, refusal: { refused: 'conflict' as const, error: `${id} is held by session ${record.session}`, holder } };
+        }
+        case 'newer':
+          return conflict(`${id} was stopped again since — reload and read the new reason`);
+        case 'none':
+          return conflict(`${id} is not on hold`);
+        case 'clear': {
+          const { commentId, record } = verdict.claim;
+          const cleared = { at: new Date(now).toISOString(), by: req.session ?? 'board' };
+          const written = await this.writeClaim(repo, commentId, { ...record, cleared }, token);
+          return written.ok ? { ok: true as const, value: { id } } : written;
+        }
+      }
     });
   }
 
@@ -1163,9 +1319,9 @@ export class GithubSource implements ItemSource, ItemWriter {
    * Answering the newest there named the LOSER to every caller: `stop` refused
    * the winner, or later released the loser's comment and orphaned the
    * winner's; `heartbeat` was refused and let the winner's claim go stale.
-   * `claim` leaves the loser's comment behind LIVE on two paths — a failed
-   * `deleteComment` whose fallback release failed as well (#807), and the
-   * after-read failure, which by design never deletes — and on those the window
+   * `claim` leaves its own comment behind LIVE on two paths — a race loser's
+   * failed delete whose fallback release failed as well (#807), and a failed
+   * second read whose release and delete both failed too (#866) — and on those the window
    * is the full `CLAIM_STALE_MS`, not a poll tick.
    * `currentClaim` resolves the holder the way `claim` does.
    *
@@ -1255,6 +1411,26 @@ export class GithubSource implements ItemSource, ItemWriter {
     return { ok: true, value: fetched.data };
   }
 
+  /** Retire a claim this same `claim` call posted and does not hold: a race loser whose DELETE GitHub refused (#807), or a call whose second read failed
+   *  (#866). Answers whether GitHub took the edit. On `false` the claim is still live there, so the cache keeps it as it is, and it blocks the item until it
+   *  goes stale unless the caller finds another way to be rid of it. */
+  private async releaseAsLost(repo: string, commentId: number, record: ClaimRecord, token: string): Promise<boolean> {
+    const lost: ClaimRecord = { ...record, released: { at: new Date().toISOString(), reason: LOST_REASON, by: record.session } };
+    const edited = await this.client.updateComment(repo, commentId, renderClaim(lost), { token });
+    if (edited.status === 200 && edited.data !== null) this.poller.absorbComment(repo, edited.data);
+    // The status alone: a PATCH answered 200 has landed even when its body could not be read.
+    return edited.status === 200;
+  }
+
+  /** Delete a claim this same `claim` call posted, the other way to be rid of one, and answer whether it is gone. A 404 says it is as well as a 2xx does;
+   *  on anything else GitHub still has the comment, so the cache keeps it too. Never for a claim another call posted: those are released. */
+  private async deleteOwnClaim(repo: string, commentId: number, token: string): Promise<boolean> {
+    const deleted = await this.client.deleteComment(repo, commentId, { token });
+    const gone = (deleted.status >= 200 && deleted.status < 300) || deleted.status === 404;
+    if (gone) this.poller.forgetComment(repo, commentId);
+    return gone;
+  }
+
   /** Every claim on one issue, fresh off the network and paginated to the end.
    *  Fresh because the protocol's whole job is to see a comment posted a second
    *  ago, which no cache can promise.
@@ -1285,13 +1461,21 @@ export class GithubSource implements ItemSource, ItemWriter {
   }
 
   /** Every comment on one issue, fresh and paginated to the end, absorbed into the cache — `allClaims`'s read, and `state`'s outcome dedupe (#348), which
-   *  must see a comment a failed close left behind seconds ago. */
+   *  must see a comment a failed close left behind seconds ago.
+   *
+   *  A page that is not a list refuses the whole read (#866). Every caller acts on what is MISSING — `claim` on no rival, `release` and `heartbeat` on no
+   *  claim, the dedupe on no earlier outcome — so an unread page counted as empty is a wrong answer to each of them. The client answers `status: 0` for such
+   *  a page already (#865); the check stands here too, because these are the decisions it protects. */
   private async allComments(repo: string, number: number, token: string): Promise<WriteOutcome<GithubComment[]>> {
     const comments: GithubComment[] = [];
     let page = await this.client.issueComments(repo, number, { token });
     for (;;) {
       if (page.status !== 200) return { ok: false, refusal: refusalFor(page) };
-      if (Array.isArray(page.data)) comments.push(...page.data);
+      if (!Array.isArray(page.data)) {
+        const error = `the comments of #${number} could not be read — GitHub answered ${page.status} without a list, try again shortly`;
+        return { ok: false, refusal: { refused: 'upstream', error } };
+      }
+      comments.push(...page.data);
       if (page.next === null) break;
       page = await this.client.page<GithubComment[]>(page.next, { token });
     }
@@ -1332,12 +1516,18 @@ export class GithubSource implements ItemSource, ItemWriter {
       const decided = decide(existing.record, Date.now(), number);
       if ('refused' in decided) return { ok: false as const, refusal: decided };
 
-      const edited = await this.client.updateComment(repo, commentId, renderClaim(decided), { token });
-      if (edited.status !== 200 || edited.data === null) return { ok: false as const, refusal: refusalFor(edited) };
-      this.poller.absorbComment(repo, edited.data);
-      if (after !== undefined) await after(repo, number, token);
-      return { ok: true as const, value: { commentId, record: decided } };
+      const written = await this.writeClaim(repo, commentId, decided, token);
+      if (written.ok && after !== undefined) await after(repo, number, token);
+      return written;
     });
+  }
+
+  /** Rewrite one claim comment and absorb what GitHub answered — the write half `editClaim` and `unhold` share, run inside the item's chain by both. */
+  private async writeClaim(repo: string, commentId: number, record: ClaimRecord, token: string): Promise<WriteOutcome<ClaimResult>> {
+    const edited = await this.client.updateComment(repo, commentId, renderClaim(record), { token });
+    if (edited.status !== 200 || edited.data === null) return { ok: false, refusal: refusalFor(edited) };
+    this.poller.absorbComment(repo, edited.data);
+    return { ok: true, value: { commentId, record } };
   }
 
   /**

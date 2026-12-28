@@ -4,7 +4,7 @@ import { useNow } from '../../hooks/useNow';
 import { useResizableTable } from '../../hooks/useResizableTable';
 import { useWatchdog } from '../../hooks/useWatchdog';
 import { projectLabel } from '../../lib/project-label';
-import { formatClock, formatSpanCompact, freshnessFraction, lastReportedEntry } from '../../lib/run-time';
+import { formatDatedClock, formatSpanCompact, freshnessFraction, lastReportedEntry } from '../../lib/run-time';
 import { graceRemainingMs, isCrashed, stateLine, stateWord, sweepFraction, watchdogClause, WATCHDOG_KIND_GLYPH, WATCHDOG_KIND_PILL, WATCHDOG_KIND_TONE } from '../../lib/run-watchdog';
 import { RunControls } from '../RunControls';
 import type { RunControlsChange } from '../RunControls';
@@ -196,7 +196,12 @@ export function WatchdogMonitor({
   // next tick came and went. `status` is read before the early return below
   // for exactly this: the phase is a reason to keep a clock even when there
   // is not a single row to age.
-  const now = useNow(running.length > 0 || status?.phase === 'armed', 5_000);
+  //
+  // A third reading, slower than both, is why the clock never stops (#883): the
+  // event log names the day of an event that is not from today, and an idle
+  // sweeper's log is exactly the one left open overnight. A minute is enough
+  // for a day to turn over, so an idle page wakes twelve times less often.
+  const now = useNow(true, running.length > 0 || status?.phase === 'armed' ? 5_000 : 60_000);
 
   // `useWatchdog` never throws, and `status` is null in two states told
   // apart by `error` alone (#808, the reading #644 gave the Settings cards):
@@ -550,7 +555,7 @@ export function WatchdogMonitor({
                 {status.events.map((event, i) => (
                   <tr key={`${event.runId ?? 'none'}-${event.at}-${i}`}>
                     <td>
-                      <time dateTime={event.at}>{formatClock(event.at, zone) ?? '—:—'}</time>
+                      <time dateTime={event.at}>{formatDatedClock(event.at, now, zone) ?? '—:—'}</time>
                     </td>
                     <td>
                       {/* The column the payload always carried and this feed

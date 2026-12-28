@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { sendGet } from '../lib/http';
 import { parseJiraBoardIssues } from '../lib/jira-api';
 import type { JiraBoardIssuesPayload, JiraIssue, SyncInterval } from '../../../shared/types';
 import { useJiraContext } from './JiraContext';
@@ -67,21 +68,27 @@ export function useJiraBoard(id: string | null, interval: SyncInterval | null, n
   const mounted = useMountedRef();
   const idRef = useRef(id);
   idRef.current = id;
-  const { data: status, reload: reloadStatus } = useJiraContext();
+  const { config, reload: reloadStatus } = useJiraContext();
   const reloadStatusRef = useRef(reloadStatus);
   reloadStatusRef.current = reloadStatus;
   // The shell status's stamp for this board — see "A newer sweep in the status asks at once" in the header.
-  const statusPolledAt = id === null ? null : (status?.boards.find((b) => b.id === id)?.polledAt ?? null);
+  const statusPolledAt = id === null || config.state !== 'ready' ? null : (config.boards.find((b) => b.id === id)?.polledAt ?? null);
 
   // `signal` is the poller's deadline (#758): a read that never answers is aborted and lands in the catch, like any other failed read.
   const load = useCallback(async (signal: AbortSignal): Promise<void> => {
     const asked = idRef.current;
     if (asked === null) return;
     try {
-      const res = await fetch(`/api/jira/boards/${encodeURIComponent(asked)}/issues`, { signal });
-      if (res.status === 404 && mounted.current && idRef.current === asked) reloadStatusRef.current();
-      if (!res.ok) throw new Error(String(res.status));
-      const parsed = parseJiraBoardIssues(await res.json());
+      const answer = await sendGet<unknown>(
+        `/api/jira/boards/${encodeURIComponent(asked)}/issues`,
+        (res) => {
+          if (res.status === 404 && mounted.current && idRef.current === asked) reloadStatusRef.current();
+          if (!res.ok) throw new Error(String(res.status));
+          return res.json();
+        },
+        signal
+      );
+      const parsed = parseJiraBoardIssues(answer);
       if (parsed === null) throw new Error('malformed board response');
       if (mounted.current && idRef.current === asked) setHeld({ id: asked, ...parsed, error: false, read: true });
     } catch {

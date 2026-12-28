@@ -15,10 +15,12 @@ import { JiraMentionsRepository } from '../../server/src/jira/mentions.repositor
 import { JIRA_MENTION_DISMISSAL_MODEL, JIRA_MENTION_DRAFT_MODEL, JIRA_MENTION_MARK_MODEL } from '../../server/src/jira/mentions.schemas';
 import { JiraPollerService } from '../../server/src/jira/poller.service';
 import { JiraMentionsStore, PRUNE_GRACE_MS, jiraMentionsFile } from '../../server/src/jira/mentions.store';
+import type { JiraDismissal, JiraDraftEntry } from '../../server/src/jira/mentions.store';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { JIRA_MENTIONS_WINDOW_DAYS } from '../../shared/types';
 import { listenLoopback } from '../helpers/app';
 import { readyStore, testMongoUrl, withMongoDown } from '../helpers/mongo';
+import { mongoProxy, setGeneralLimit } from '../helpers/mongo-proxy';
 import { makeRegistry } from '../helpers/store';
 
 /**
@@ -43,9 +45,9 @@ async function build(raw?: unknown): Promise<{ app: INestApplication; store: Jir
   return { app, store: app.get(JiraMentionsStore), conn: app.get<Connection>(getConnectionToken()) };
 }
 
-const dismissalDocs = (conn: Connection) => conn.model(JIRA_MENTION_DISMISSAL_MODEL).find().lean();
-const draftDocs = (conn: Connection) => conn.model(JIRA_MENTION_DRAFT_MODEL).find().lean();
-const ids = (docs: Array<Record<string, unknown>>) => docs.map((d) => d.commentId as string).sort();
+const dismissalDocs = (conn: Connection) => conn.model<JiraDismissal>(JIRA_MENTION_DISMISSAL_MODEL).find().lean();
+const draftDocs = (conn: Connection) => conn.model<JiraDraftEntry>(JIRA_MENTION_DRAFT_MODEL).find().lean();
+const ids = (docs: JiraDismissal[]) => docs.map((d) => d.commentId).sort();
 /** What a restart loads, from Mongo alone. */
 const reloaded = (app: INestApplication) => app.get(JiraMentionsRepository).loadAll();
 
@@ -345,6 +347,56 @@ describe('JiraMentionsStore after a lost volume (bug #757)', () => {
     jest.spyOn(app0(store), 'writeDismissals').mockRejectedValueOnce(new Error('boom'));
     await expect(app.get(JiraMentionsRepository).resync()).rejects.toBeInstanceOf(DatabaseUnavailableError);
   });
+
+  it('a mark written after the loss and then dropped, whose remove failed, is gone from Mongo after the resend (#879)', async () => {
+    const { app, conn } = await build();
+    const poller = app.get(JiraPollerService) as unknown as { answeredAt: Map<string, string>; syncMarks(): void; marks: { flush(): Promise<void> } };
+    poller.answeredAt.set('ABC-9', iso(0));
+    poller.syncMarks();
+    await poller.marks.flush();
+    expect(await conn.model(JIRA_MENTION_MARK_MODEL).countDocuments()).toBe(1);
+
+    jest.spyOn(app.get(JiraMentionsRepository), 'removeMarks').mockRejectedValueOnce(new Error('boom'));
+    poller.answeredAt.delete('ABC-9');
+    poller.syncMarks();
+    await expect(poller.marks.flush()).rejects.toThrow('boom');
+
+    await app.get(JiraMentionsRepository).resync();
+    expect(await conn.model(JIRA_MENTION_MARK_MODEL).countDocuments()).toBe(0);
+  });
+
+  it('a resend slower than the general limit lands with the limit it is given, and a live save keeps the general one: 503 (#879)', async () => {
+    const saved = process.env.BM_MONGO_URL;
+    const proxy = await mongoProxy(testMongoUrl());
+    const restoreLimit = setGeneralLimit(1_000);
+    process.env.BM_MONGO_URL = proxy.url;
+    try {
+      const { app, store, conn } = await build();
+      await store.dismiss([entry('1')]);
+      await store.setDraft('ABC-1', draft('kept'));
+      const poller = app.get(JiraPollerService) as unknown as { answeredAt: Map<string, string>; syncMarks(): void; marks: { flush(): Promise<void> } };
+      poller.answeredAt.set('ABC-9', iso(0));
+      poller.syncMarks();
+      await poller.marks.flush();
+      await conn.model(JIRA_MENTION_DISMISSAL_MODEL).deleteMany({});
+      await conn.model(JIRA_MENTION_DRAFT_MODEL).deleteMany({});
+      await conn.model(JIRA_MENTION_MARK_MODEL).deleteMany({});
+
+      proxy.slow('update', 1_500);
+      await app.get(JiraMentionsRepository).resync(20_000);
+      const back = await reloaded(app);
+      expect(back.dismissed.map((d) => d.commentId)).toEqual(['1']);
+      expect(back.drafts.map((d) => d.key)).toEqual(['ABC-1']);
+      expect(back.marks.map((m) => m.key)).toEqual(['ABC-9']);
+
+      await expect(store.dismiss([entry('2')])).rejects.toBeInstanceOf(DatabaseUnavailableError);
+    } finally {
+      restoreLimit();
+      process.env.BM_MONGO_URL = saved;
+      await Promise.all(apps.splice(0).map((a) => a.close()));
+      await proxy.close();
+    }
+  }, 30_000);
 });
 
 /** The store's repository, which a case spies on to fail one write. */

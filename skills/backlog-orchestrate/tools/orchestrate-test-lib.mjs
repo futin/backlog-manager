@@ -93,6 +93,16 @@ export function run(cwd, home, ...args) {
   });
 }
 
+// The CLI turned a call down: exit `code`, with the sentence `reason` matches on stderr. The status alone proves nothing, because node exits 1 for an uncaught
+// exception too — a check deleted from the tool, with a TypeError three lines later, kept every bare status assertion green. So a stack trace on stderr fails
+// this whatever else was printed. `orchestrate.test.mjs` has the guard that keeps a bare one from coming back.
+export function assertRefused(out, code, reason, message = 'the call') {
+  const said = `status ${out.status}, stdout: ${out.stdout}\nstderr: ${out.stderr}`;
+  assert.equal(out.status, code, `${message}: expected exit ${code}, got ${said}`);
+  assert.doesNotMatch(out.stderr, /^ {4}at /m, `${message}: exited ${code} on an uncaught exception, not a refusal — ${said}`);
+  assert.match(out.stderr, reason, `${message}: refused for another reason — ${said}`);
+}
+
 // Project keying is encodeURIComponent(<abs path>), reversible with
 // decodeURIComponent — asserted directly against the CLI's own file layout
 // here so every other test in this file can compute where run.json landed
@@ -353,12 +363,13 @@ export function fakeApi(routes) {
   return { server, requests };
 }
 
+/** Runs `fn(port, requests)` against a `fakeApi`. `requests` is live, so a case can read it between two commands and name the one that made a request. */
 export async function withApi(routes, fn) {
   const { server, requests } = fakeApi(routes);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = server.address().port;
   try {
-    return { out: await fn(port), requests };
+    return { out: await fn(port, requests), requests };
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -537,8 +548,10 @@ export function inspectLogs(fx) {
   return path.join(fx.home, encodeURIComponent(fx.project), 'logs');
 }
 
-// The refused calls of a session, one fixture per refuser the sort in `sortDenials` knows by name.
+// The refused calls of a session, at least one fixture per refuser the sort in `sortDenials` knows by name. The permission check has two, because Claude
+// Code words its refusal differently when more than one part of the command needs approval (#967).
 export const STREAM_REFUSED_PERMISSION_CHECK = path.join(path.dirname(STREAM_DENIAL), 'stream-refused-permission-check.jsonl');
+export const STREAM_REFUSED_PERMISSION_CHECK_PARTS = path.join(path.dirname(STREAM_DENIAL), 'stream-refused-permission-check-parts.jsonl');
 export const STREAM_REFUSED_HOOK = path.join(path.dirname(STREAM_DENIAL), 'stream-refused-hook.jsonl');
 export const STREAM_REFUSED_CLASSIFIER = path.join(path.dirname(STREAM_DENIAL), 'stream-refused-classifier.jsonl');
 

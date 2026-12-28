@@ -5,13 +5,49 @@
 // resolved fails the WHOLE module at load, and a run whose every command dies over a drift preview is a far worse failure than a stale copy. So each tool
 // imports the copy beside it, and `drift-lib.test.mjs` asserts the two files are identical and runs every case against both. Edit one, copy it over.
 //
-// Every git call is `spawnSync`, on purpose: these are skill CLIs that exit through `process.exitCode`, and a spawnSync child is reaped before the call
-// returns. The server's "never spawn git synchronously" invariant is about request paths in a long-lived process and does not apply here.
+// Every git call is `spawnSync`, through `runBounded` below, on purpose: these are skill CLIs that exit through `process.exitCode`, and a spawnSync child is
+// reaped before the call returns. The server's "never spawn git synchronously" invariant is about request paths in a long-lived process and does not apply
+// here.
 //
 // Nothing here is stored. `groomed-at` is written by `backlog.mjs` (frontmatter, or the tracker body footer below); drift is derived per call from it.
 
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+
+// 60 s for a local git read (#913): far past any healthy one, and inside the two-minute Bash timeout a session runs these CLIs under, so the session reads the
+// tool's own sentence rather than its Bash call's kill. `BM_SPAWN_TIMEOUT_MS` exists for the tests alone, so a case can prove the bound without waiting for it;
+// it is read per call and ignored unless it is a positive integer. Every skill tool that starts programs reads the same name.
+const SPAWN_TIMEOUT_MS = 60_000
+
+function spawnTimeoutMs() {
+  const raw = Number(process.env.BM_SPAWN_TIMEOUT_MS)
+  return Number.isInteger(raw) && raw > 0 ? raw : SPAWN_TIMEOUT_MS
+}
+
+/** A git call that hit its limit. Neither importer catches it by name except to print it and exit `1`: it means "no answer", so nothing may be derived from it. */
+export class SpawnTimeoutError extends Error {
+  constructor(message) {
+    super(message)
+    this.name = 'SpawnTimeoutError'
+    this.code = 1
+  }
+}
+
+/**
+ * The one place this file starts a program (#913). A call with no positive `timeout` is a programming error and throws before anything starts. A child that
+ * outlives its limit is killed and throws `SpawnTimeoutError`, naming the command and the limit, because `status` is `null` for it exactly as for a git that
+ * could not start, and every caller here turns a non-zero status into an answer — "no such commit", "no drift". Any other result comes back untouched.
+ * `test/guards/skill-spawn-bound.test.ts` fails on a call made anywhere else in the file.
+ */
+export function runBounded(command, args, { timeout, ...options } = {}) {
+  if (!Number.isInteger(timeout) || timeout <= 0) throw new TypeError(`${command} was started without a time limit`)
+  const result = spawnSync(command, args, { ...options, timeout })
+  if (result.error?.code === 'ETIMEDOUT') {
+    const limit = timeout % 1000 === 0 ? `${timeout / 1000} s` : `${timeout} ms`
+    throw new SpawnTimeoutError(`${[command, ...args].join(' ').slice(0, 200)} did not finish within ${limit}`)
+  }
+  return result
+}
 
 // The tracker half of the anchor: an HTML comment on the body's own last line, which the board's markdown renderer draws as nothing. Matched anywhere in
 // the body (multiline), so a footer a hand edit moved up is still found and still replaced rather than duplicated.
@@ -39,9 +75,9 @@ export function stampGroomedAt(body, sha) {
   return `${stripped}${stripped === '' ? '' : '\n\n'}<!-- bm:groomed-at ${sha} -->\n`
 }
 
-/** `git rev-parse HEAD` in `root`, or `null` when git cannot answer (not a repo, or a repo with no commits). Never throws. */
+/** `git rev-parse HEAD` in `root`, or `null` when git cannot answer (not a repo, or a repo with no commits). Throws only when git did not answer in time. */
 export function headSha(root) {
-  const out = spawnSync('git', ['-C', root, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { encoding: 'utf8' })
+  const out = runBounded('git', ['-C', root, 'rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { encoding: 'utf8', timeout: spawnTimeoutMs() })
   if (out.status !== 0) return null
   const sha = out.stdout.trim()
   return /^[0-9a-f]{40,64}$/.test(sha) ? sha : null
@@ -111,7 +147,7 @@ export function pathTokens(text) {
 }
 
 function git(root, args) {
-  return spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  return runBounded('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: spawnTimeoutMs() })
 }
 
 function resolveCommit(root, ref) {
@@ -156,7 +192,8 @@ function unknown(reason, anchor = null, anchorSource = null) {
  * `updated`, a file's last commit) moves after the groom — heartbeats, claim comments, stop stamps — and would miss real drift.
  *
  * Returns `{ status: 'none'|'drifted'|'unknown', anchor, anchorSource: 'groomed-at'|'created'|null, commits, paths: [{ path, commits, missing }], reason }`.
- * `commits` is DISTINCT across all kept paths, never a sum. `reason` is a sentence for `unknown` and `null` otherwise.
+ * `commits` is DISTINCT across all kept paths, never a sum. `reason` is a sentence for `unknown` and `null` otherwise. A git call that hits its limit throws
+ * `SpawnTimeoutError` instead: `unknown` is a fact about the anchor, and a git that never answered has said nothing about it.
  */
 export function planDrift({ projectRoot, body, frontmatter = {}, section, base = 'HEAD' }) {
   const text = planSection(body, section)

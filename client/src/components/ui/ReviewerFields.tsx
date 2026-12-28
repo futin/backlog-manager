@@ -1,13 +1,15 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
-import { REVIEW_EFFORT_OPTIONS, REVIEW_MODE_OPTIONS, REVIEW_MODEL_OPTIONS, parseSmallMaxLines } from '../../lib/agents';
-import { REVIEW_SMALL_MAX_LINES_MAX, REVIEW_SMALL_MAX_LINES_MIN } from '../../../../shared/agent';
+import { REVIEW_EFFORT_OPTIONS, REVIEW_MODE_OPTIONS, REVIEW_MODEL_OPTIONS, parseMaxGroups, parseSmallMaxLines } from '../../lib/agents';
+import { REVIEW_MAX_GROUPS_MAX, REVIEW_MAX_GROUPS_MIN, REVIEW_SMALL_MAX_LINES_MAX, REVIEW_SMALL_MAX_LINES_MIN } from '../../../../shared/agent';
 import type { ReviewConfig, ReviewEffort, ReviewModel, ReviewPair } from '../../../../shared/types';
 import { Segmented } from './Segmented';
 import { Select } from './Select';
 import { SettingsRow } from './SettingsRow';
 
-const LIMIT_HINT = 'Groups with at most this many changed lines use the small pair. The first group always uses the big pair.';
+const LIMIT_HINT =
+  'Groups with at most this many changed lines use the small pair. Small neighbours are joined first, and the first group always uses the big pair.';
+const MAX_GROUPS_HINT = 'Max reviewers is how many group reviewers one review may run: with fewer, each reads more files. Empty means no limit.';
 
 type PairName = 'same' | 'big' | 'small';
 
@@ -19,14 +21,16 @@ type PairName = 'same' | 'big' | 'small';
  *
  * Controlled and stateless about the config: `value` is the whole `ReviewConfig` and every change hands `onChange` a whole new one, so `same` survives a switch
  * to split and back (spec: "stored so a mode switch keeps it") without this component remembering anything. `Same for all groups` draws `Model` and `Effort`;
- * `Big and small groups` draws the two pairs and the limit. The selects' `''` is the unset member, `null` on the wire.
+ * `Big and small groups` draws the two pairs and the limit. `Max reviewers` is drawn last in both, since the cap holds in either mode; empty is no cap, and the
+ * config then has no `maxGroups` key at all (`shared/types.ts` says why). The selects' `''` is the unset member, `null` on the wire.
  *
- * The limit is the one field with a draft of its own (`LimitField`): a number typed half-way — `1` on the way to `150` — must not be sent, and an out-of-range
- * one must say so rather than snap back. So it commits on blur or Enter, only a value `parseSmallMaxLines` accepts, and draws `aria-invalid` otherwise.
+ * The two numbers are the fields with a draft of their own (`LimitField`): a number typed half-way — `1` on the way to `150` — must not be sent, and an out-of-range
+ * one must say so rather than snap back. So it commits on blur or Enter, only a value its parser accepts, and draws `aria-invalid` otherwise.
  *
  * The draft stays local, but whether it parses is reported upward through `onLimitValidChange` (#509): the two launch sheets pass it so Launch / Start wait
  * on a red field instead of sending the last valid pick, which the person is no longer looking at — the screen and the request would disagree. Settings ›
- * General's card passes nothing: it saves on commit and has no launch to block.
+ * General's card passes nothing: it saves on commit and has no launch to block. The callback speaks for both numbers at once: `red` holds which of them is
+ * invalid now, so one field turning valid, or unmounting, cannot unlock a sheet whose other field is still red.
  */
 export function ReviewerFields({
   value,
@@ -37,9 +41,19 @@ export function ReviewerFields({
   value: ReviewConfig;
   onChange: (next: ReviewConfig) => void;
   layout?: 'rows' | 'sheet';
-  /** Told whether the limit field's draft parses — `false` while it is red, `true` once it parses again or the field unmounts. */
+  /** Told whether both number fields' drafts parse — `false` while either is red, `true` once neither is or the red one unmounts. */
   onLimitValidChange?: (valid: boolean) => void;
 }) {
+  const red = useRef(new Set<'limit' | 'max'>());
+  const reportValid = (field: 'limit' | 'max') => (valid: boolean) => {
+    if (valid) red.current.delete(field);
+    else red.current.add(field);
+    onLimitValidChange?.(red.current.size === 0);
+  };
+  const setCap = (cap: number | null) => {
+    const { maxGroups: _maxGroups, ...uncapped } = value;
+    onChange(cap === null ? uncapped : { ...uncapped, maxGroups: cap });
+  };
   const setPair = (name: PairName, pair: ReviewPair) => onChange({ ...value, [name]: pair });
   const modelSelect = (name: PairName, label: string) => (
     <Select<'' | ReviewModel>
@@ -58,15 +72,35 @@ export function ReviewerFields({
     />
   );
   const limit = (
-    <LimitField value={value.smallMaxLines} onCommit={(n) => onChange({ ...value, smallMaxLines: n })} onValidChange={onLimitValidChange} />
+    <LimitField
+      label="Small group limit"
+      value={value.smallMaxLines}
+      min={REVIEW_SMALL_MAX_LINES_MIN}
+      max={REVIEW_SMALL_MAX_LINES_MAX}
+      parse={parseSmallMaxLines}
+      onCommit={(n) => n !== null && onChange({ ...value, smallMaxLines: n })}
+      onValidChange={reportValid('limit')}
+    />
+  );
+  const maxGroups = (
+    <LimitField
+      optional
+      label="Max reviewers"
+      value={value.maxGroups ?? null}
+      min={REVIEW_MAX_GROUPS_MIN}
+      max={REVIEW_MAX_GROUPS_MAX}
+      parse={parseMaxGroups}
+      onCommit={setCap}
+      onValidChange={reportValid('max')}
+    />
   );
   const modes = (
     <Segmented<ReviewConfig['mode']> label="Models" skin="pill" value={value.mode} options={REVIEW_MODE_OPTIONS} onChange={(mode) => onChange({ ...value, mode })} />
   );
 
   // Each entry is one labelled control; the two layouts differ only in the frame they put around it, so the order and the words are written once.
-  const fields: { name: string; control: ReactNode; hint?: string }[] =
-    value.mode === 'same'
+  const fields: { name: string; control: ReactNode; hint?: string }[] = [
+    ...(value.mode === 'same'
       ? [
           { name: 'Model', control: modelSelect('same', 'Model') },
           { name: 'Effort', control: effortSelect('same', 'Effort') }
@@ -77,7 +111,9 @@ export function ReviewerFields({
           { name: 'Small groups — model', control: modelSelect('small', 'Small groups — model') },
           { name: 'Small groups — effort', control: effortSelect('small', 'Small groups — effort') },
           { name: 'Small group limit', control: limit, hint: LIMIT_HINT }
-        ];
+        ]),
+    { name: 'Max reviewers', control: maxGroups, hint: MAX_GROUPS_HINT }
+  ];
 
   if (layout === 'rows') {
     return (
@@ -93,8 +129,7 @@ export function ReviewerFields({
   }
 
   // The sheet frame: a named group, so a sheet that already has its own `Model` and `Effort` selects (both launch sheets do) keeps the two sets apart for a
-  // screen reader and for a test's `within`. The limit's hint goes under the row as a `.sheet-note`, the sheets' own small print.
-  const hint = fields.find((f) => f.hint)?.hint;
+  // screen reader and for a test's `within`. The numbers' hints go under the row, one `.sheet-note` each, the sheets' own small print.
   return (
     <div className="sheet-field reviewer-fields" role="group" aria-label="Reviewer">
       <span className="set-name">Reviewer</span>
@@ -107,60 +142,70 @@ export function ReviewerFields({
           </label>
         ))}
       </div>
-      {hint && <span className="sheet-note">{hint}</span>}
+      {fields.map((f) => f.hint && <span key={f.name} className="sheet-note">{f.hint}</span>)}
     </div>
   );
 }
 
 /**
- * The small-group limit as a 36 px text field (`.set-text`, page CSS for the §8.6 family's text member) holding the string as typed. Not `ui/NumberField`: that
+ * One of the two numbers — the small-group limit or the reviewer cap — as a 36 px text field (`.set-text`, page CSS for the §8.6 family's text member) holding the string as typed. Not `ui/NumberField`: that
  * one commits whatever it is given on blur and re-seeds by key, with no state in which a value is shown but refused. The draft follows `value` when the
  * committed number changes from outside (a save's answer, a seed), adjusted during render so no frame shows the stale text.
  *
+ * `optional` is the cap's half: empty is a valid draft that commits `null`. It is also why that one is `type="text"`: a number input reports `''` for text it
+ * cannot read, so `abc` would look like an emptied field and quietly remove the cap.
+ *
  * `onValidChange` hears the draft's validity from an effect keyed on the boolean — never during render, which would set a parent's state mid-render — and the
- * cleanup reports `true`. The cleanup is load-bearing: the field unmounts when Models goes to `Same for all groups`, when the launch sheet's Finish leaves PR
+ * cleanup reports `true`. The cleanup is load-bearing: the limit field unmounts when Models goes to `Same for all groups`, and both do when the launch sheet's Finish leaves PR
  * and when the Orchestrate sheet steps back from step 3, and an unmounted field's discarded draft is not invalid — a sheet that kept the flag would stay locked.
  * The effect is keyed on validity alone, not on the callback: both sheets pass an inline arrow around a state setter, a new identity every render, so keying on
- * it would re-report on every keystroke. That is safe only because the arrow does nothing but call a stable setter — a caller whose callback closes over
- * changing state would have it read stale here.
+ * it would re-report on every keystroke. That is safe only because the arrow does nothing but call a stable setter, and `reportValid` adds only a ref — a caller
+ * whose callback closes over changing state would have it read stale here.
  */
 function LimitField({
+  label,
   value,
+  min,
+  max,
+  parse,
+  optional = false,
   onCommit,
   onValidChange
 }: {
-  value: number;
-  onCommit: (n: number) => void;
-  onValidChange?: (valid: boolean) => void;
+  label: string;
+  /** `null` is the optional field's empty; a required one never holds it. */
+  value: number | null;
+  min: number;
+  max: number;
+  parse: (text: string) => number | null;
+  optional?: boolean;
+  onCommit: (n: number | null) => void;
+  onValidChange: (valid: boolean) => void;
 }) {
-  const [draft, setDraft] = useState(String(value));
+  const [draft, setDraft] = useState(String(value ?? ''));
   const [shown, setShown] = useState(value);
   if (shown !== value) {
     setShown(value);
-    setDraft(String(value));
+    setDraft(String(value ?? ''));
   }
-  const parsed = parseSmallMaxLines(draft);
-  const valid = parsed !== null;
+  const parsed = parse(draft);
+  const valid = parsed !== null || (optional && draft.trim() === '');
   useEffect(() => {
-    if (onValidChange === undefined) return;
     onValidChange(valid);
     return () => onValidChange(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on validity alone; see the doc comment
   }, [valid]);
   const commit = () => {
-    if (parsed !== null && parsed !== value) onCommit(parsed);
+    if (valid && parsed !== value) onCommit(parsed);
   };
   return (
     <input
       className="set-text reviewer-limit"
-      type="number"
+      {...(optional ? { type: 'text', placeholder: 'No limit' } : { type: 'number', min, max, step: 1 })}
       inputMode="numeric"
-      min={REVIEW_SMALL_MAX_LINES_MIN}
-      max={REVIEW_SMALL_MAX_LINES_MAX}
-      step={1}
-      aria-label="Small group limit"
-      aria-invalid={parsed === null ? true : undefined}
-      title={parsed === null ? `a whole number from ${REVIEW_SMALL_MAX_LINES_MIN} to ${REVIEW_SMALL_MAX_LINES_MAX}` : undefined}
+      aria-label={label}
+      aria-invalid={valid ? undefined : true}
+      title={valid ? undefined : `a whole number from ${min} to ${max}${optional ? ', or empty for no limit' : ''}`}
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}

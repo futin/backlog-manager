@@ -3,9 +3,11 @@ import type { OnModuleInit } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import type { ClientSession, Connection, Model } from 'mongoose';
 
+import { boundedTransaction } from '../database/bounded-transaction.util';
 import { asUnavailable } from '../database/database-unavailable.error';
 import { MigrationService } from '../database/migration.service';
 import { recordUnplaced } from '../database/migration.schemas';
+import { REQUEST_TRANSACTION_LIMIT_MS } from '../database/mongo-url.util';
 import type { ParseResult } from '../database/store-importer';
 import { SettingsRepository } from '../settings/settings.repository';
 import {
@@ -297,7 +299,7 @@ export class JiraConfigRepository implements OnModuleInit {
   async writeSkillOrder(ids: string[]): Promise<void> {
     this.migration.assertReady('jira');
     await asUnavailable(() =>
-      this.connection.transaction(async (session) => {
+      boundedTransaction(this.connection, REQUEST_TRANSACTION_LIMIT_MS, async (session) => {
         const docs = sortEntries(await this.skills.find().session(session).lean<JiraEntryDoc[]>().exec(), SKILLS);
         const accepted: string[] = [];
         const rejected: string[] = [];
@@ -305,10 +307,9 @@ export class JiraConfigRepository implements OnModuleInit {
         if (ids.length !== accepted.length || !ids.every((id) => accepted.includes(id))) throw new JiraSkillOrderStaleError();
         if (ids.every((id, i) => id === accepted[i])) return;
         const placed = [...ids, ...rejected];
-        await this.skills.bulkWrite(
-          placed.map((id, order) => ({ updateOne: { filter: { _id: id }, update: { $set: { order } } } })),
-          { session }
-        );
+        // One update per call, not a `bulkWrite`: each then has the connection's own limit (`MONGO_CONNECT_OPTIONS`). The transaction's is short on purpose, a
+        // request waits on it; the attempt under way when it ends, and its abort, still finish.
+        for (const [order, id] of placed.entries()) await this.skills.updateOne({ _id: id }, { $set: { order } }, { session });
       })
     );
   }

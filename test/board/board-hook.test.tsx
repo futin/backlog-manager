@@ -59,19 +59,17 @@ describe('useBoard', () => {
     jest.useRealTimers();
   });
 
-  it('sends both reads of a pair with the flight’s deadline signal, and an answer before the deadline never aborts it (#758)', async () => {
+  it('sends both reads of a pair with a signal of their own, and an answer before the deadline never aborts either (#758, #915)', async () => {
     const pending = deferredFetch();
     const { result } = renderHook(() => useBoard());
     expect(pending).toHaveLength(2);
-    const signal = pending[0].signal;
-    expect(signal).toBeInstanceOf(AbortSignal);
-    expect(pending[1].signal).toBe(signal);
+    for (const { signal } of pending) expect(signal).toBeInstanceOf(AbortSignal);
     await act(async () => {
       pending[0].resolve(index('a'));
       pending[1].resolve(PROJECTS);
     });
     await waitFor(() => expect(tagOf(result.current.items)).toBe('a'));
-    expect(signal?.aborted).toBe(false);
+    expect(pending.map((p) => p.signal?.aborted)).toEqual([false, false]);
   });
 
   it('aborts a pair with no answer in POLL_FETCH_TIMEOUT_MS and raises error, and the next refetch goes out at once (#758)', async () => {
@@ -82,7 +80,7 @@ describe('useBoard', () => {
     await act(async () => {
       await jest.advanceTimersByTimeAsync(POLL_FETCH_TIMEOUT_MS);
     });
-    expect(pending[0].signal?.aborted).toBe(true);
+    expect(pending.map((p) => p.signal?.aborted)).toEqual([true, true]);
     expect(result.current.error).toBe(true);
     // Before #758 this refetch queued behind the hung pair forever; now the flight is over and it starts a fresh pair.
     act(() => result.current.refetch());

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 
 import { RUN_STALE_MS } from '../../../shared/types';
 import type { RemoteStarting } from '../../../shared/types';
+import { CLAIM_HEARTBEAT_SKEW_MS } from '../tracker/claim';
 
 /**
  * remote-starting.service.ts — the in-memory record of "this server sent a launch to a REMOTE machine's dashboard, and nothing on the tracker shows it yet"
@@ -28,7 +29,9 @@ import type { RemoteStarting } from '../../../shared/types';
  * An entry dies on the first of:
  *   1. an item entry — a claim by that machine's host is on the item whose comment id is above the entry's `floor`, live OR released (`claimsOn`). The
  *      floor is the highest claim comment id the tracker cache held for the issue when the launch was marked, so a claim already there (an earlier
- *      session's) is never read as this launch's landing. Released counts because a release is an edit, not a delete: a groom claims and releases inside
+ *      session's) is never read as this launch's landing. The claim must also have been made since the launch was sent (`sentAt`), because that cache holds
+ *      no comments right after a boot, and an old claim read on the next sweep would be above a floor of `0` (#877). Released counts because a release is an
+ *      edit, not a delete: a groom claims and releases inside
  *      one or two poll intervals, and when retirement needed the claim LIVE a sweep that missed that window left the entry to rule 3, refusing the item's
  *      natural next step (`execute` on the freshly groomed item) for the full `RUN_STALE_MS` (final-review I2). A `capture` is never marked at all: it
  *      files a NEW item and never claims the one it was launched from, so its entry could only ever age out;
@@ -58,13 +61,19 @@ interface Entry {
   itemId: string | null;
   /** An item entry's floor: the highest claim comment id on the issue at mark time, `0` when it had none. A project entry has none (`0`), unread. */
   floor: number;
+  /** An item entry: when its launch was sent, before the spawn's answer was waited for. A project entry has none (`0`), unread. */
+  sentAt: number;
   requestedAt: number;
 }
 
-/** One claim on an item as rule 1 reads it: the comment it lives in, and the host that wrote it (`null` when the claim recorded none). */
+/**
+ * One claim on an item as rule 1 reads it: the comment it lives in, the host that wrote it (`null` when the claim recorded none), and `at`, when it was made
+ * (`ClaimRecord.at`) by that host's clock — which is why rule 1 allows it a skew, and home's own item reservation (`launchLanded`, #877) does not.
+ */
 export interface ItemClaim {
   commentId: number;
   host: string | null;
+  at: string;
 }
 
 export interface RemoteStartingListInput {
@@ -79,9 +88,21 @@ export class RemoteStartingService {
   /** Keyed `item\0<project>\0<itemId>` or `project\0<project>\0<machine>` — one entry per key, so a repeat launch overwrites rather than accumulates. */
   private readonly entries = new Map<string, Entry>();
 
-  /** `floor` is the highest claim comment id on the item at this moment (`RemoteRunsService.claimFloor`) — rule 1 waits for a claim above it. */
-  markItem(project: string, itemId: string, machine: RemoteTarget, floor: number, nowMs: number = Date.now()): void {
-    this.entries.set(itemKey(project, itemId), { kind: 'dispatch', project, machine: machine.id, host: machine.host, itemId, floor, requestedAt: nowMs });
+  /**
+   * `floor` is the highest claim comment id the cache held for the item (`RemoteRunsService.claimFloor`), `sentAt` when the launch was sent: rule 1 waits for a
+   * claim above the one and made since the other. `sentAt` is not `nowMs`, because a session can claim while its spawn's answer is still being waited for.
+   */
+  markItem(project: string, itemId: string, machine: RemoteTarget, floor: number, sentAt: number, nowMs: number = Date.now()): void {
+    this.entries.set(itemKey(project, itemId), {
+      kind: 'dispatch',
+      project,
+      machine: machine.id,
+      host: machine.host,
+      itemId,
+      floor,
+      sentAt,
+      requestedAt: nowMs
+    });
   }
 
   markProject(project: string, machine: RemoteTarget, nowMs: number = Date.now()): void {
@@ -92,6 +113,7 @@ export class RemoteStartingService {
       host: machine.host,
       itemId: null,
       floor: 0,
+      sentAt: 0,
       requestedAt: nowMs
     });
   }
@@ -151,10 +173,15 @@ function retired(entry: Entry, input: RemoteStartingListInput): boolean {
   return input.remoteRuns.some((run) => run.project === entry.project && run.host === entry.host && Date.parse(run.startedAt) >= entry.requestedAt);
 }
 
-/** Rule 1: a claim by the entry's host, newer than its floor, is on the item — live or released. A `null` host on either side matches nothing. */
+/**
+ * Rule 1: a claim by the entry's host, above its floor and made since the launch was sent, is on the item — live or released. A `null` host on either side
+ * matches nothing, and neither does a claim whose `at` cannot be read (NaN compares false). `at` is the other machine's clock, so it may run behind this one
+ * by the skew this server allows a heartbeat; refusing it outright would hold a landed launch for the whole of rule 3.
+ */
 function landed(entry: Entry, claimsOn: RemoteStartingListInput['claimsOn']): boolean {
   if (entry.itemId === null || entry.host === null) return false;
-  return claimsOn(entry.project, entry.itemId).some((c) => c.commentId > entry.floor && c.host === entry.host);
+  const since = entry.sentAt - CLAIM_HEARTBEAT_SKEW_MS;
+  return claimsOn(entry.project, entry.itemId).some((c) => c.commentId > entry.floor && c.host === entry.host && Date.parse(c.at) >= since);
 }
 
 function toPayload(entry: Entry): RemoteStarting {

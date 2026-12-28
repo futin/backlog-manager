@@ -1,5 +1,6 @@
 import { runBlockPhrase, runYields } from '../../../shared/jira-sessions';
 import type { JiraAction, JiraIssue, JiraSessionsPayload, JiraStatusPayload, PermissionMode } from '../../../shared/types';
+import type { JiraConfig } from './jira-config';
 
 /**
  * jira-actions.ts — what a Run on a ticket is: the Run chip's state and its title, the skill a prompt names, and the permission mode
@@ -9,8 +10,20 @@ import type { JiraAction, JiraIssue, JiraSessionsPayload, JiraStatusPayload, Per
  * its own: `now` is a required parameter wherever an age is printed.
  */
 
+/** What the Run chip reads of the status: the project mapping, `null` when the settings holding it are not known, and the live map. */
+export interface RunStatus {
+  repos: JiraStatusPayload['repos'] | null;
+  live: JiraStatusPayload['live'];
+}
+
+/** The two halves put together where a component holds `useJiraContext`'s answer. */
+export const runStatus = (data: Pick<JiraStatusPayload, 'live'>, config: JiraConfig): RunStatus => ({
+  repos: config.state === 'ready' ? config.repos : null,
+  live: data.live
+});
+
 /**
- * The Run chip's three states (spec §6.1, §7), for one issue against the status. Order is the spec's: a project with no mapped path is `no-repo` (dashed, the
+ * The Run chip's states (spec §6.1, §7), for one issue against the status. Order is the spec's: a project with no mapped path is `no-repo` (dashed, the
  * title names Setup › Repositories) however the rest reads, so a `live` session on a project whose mapping was removed afterwards draws the dashed chip too —
  * the live STRIP beside it, which reads `status.live` alone, still carries the session and its Stop. Otherwise `ready`.
  *
@@ -32,12 +45,16 @@ import type { JiraAction, JiraIssue, JiraSessionsPayload, JiraStatusPayload, Per
  * "Mapped" is the status' own `repos`: at least ONE path for the issue's project. An empty list (a hand-edited Jira settings the server kept) is unmapped, which
  * `unmappedProjects` (`jira-boards.ts`) does not say — it asks only whether the key is present, because the Repositories card's warning is about a key nobody has
  * touched, and the chip is about whether Start has a place to run.
+ *
+ * **`unread`** (#916): `repos` is `null` while the Jira settings could not be read, so whether the project is mapped is not known and `no-repo` would be a
+ * guess. A Run that is known to hold the key still reads `live`: `status.live` and the sessions payload do not come from the settings store.
  */
 export function runChipState(
   issue: JiraIssue,
-  status: Pick<JiraStatusPayload, 'repos' | 'live'>,
+  status: RunStatus,
   sessions: JiraSessionsPayload | null = null
-): 'no-repo' | 'live' | 'ready' {
+): 'unread' | 'no-repo' | 'live' | 'ready' {
+  if (status.repos === null) return runHold(issue.key, status, sessions) === null ? 'unread' : 'live';
   const paths: unknown = status.repos[issue.project.key];
   if (!Array.isArray(paths) || paths.length === 0) return 'no-repo';
   return runHold(issue.key, status, sessions) === null ? 'ready' : 'live';
@@ -51,23 +68,44 @@ export function runChipState(
  */
 export function runBlockTitle(
   issue: JiraIssue,
-  status: Pick<JiraStatusPayload, 'repos' | 'live'>,
+  status: RunStatus,
   sessions: JiraSessionsPayload | null
 ): string | null {
   if (runChipState(issue, status, sessions) !== 'live') return null;
-  return `a Run on ${issue.key} is ${runHold(issue.key, status, sessions)}`;
+  return `a Run on ${issue.key} is ${runHold(issue.key, status, sessions)?.phrase}`;
 }
 
-/** Why a Run on `key` would be refused, in `runBlockTitle`'s words, or `null` when nothing holds it. The one body behind both exports above. */
-function runHold(key: string, status: Pick<JiraStatusPayload, 'live'>, sessions: JiraSessionsPayload | null): string | null {
+/**
+ * When the session a `live` chip is held by started, for its `Running · <age>`, or `null` when the chip is not `live`. The same hold `runBlockTitle` puts
+ * into words, so the age and the title always speak of one session (#936): the chip once picked the newest open `run` link for its age, which a quiet Run
+ * started after the working one made a different session from the one the title named.
+ */
+export function runHoldSince(issue: JiraIssue, status: RunStatus, sessions: JiraSessionsPayload | null): string | null {
+  if (runChipState(issue, status, sessions) !== 'live') return null;
+  return runHold(issue.key, status, sessions)?.since ?? null;
+}
+
+/** What holds a key: why a Run there would be refused, in `runBlockTitle`'s words, and when the holding session started. */
+interface RunHold {
+  phrase: string;
+  since: string;
+}
+
+/**
+ * What holds `key`, or `null` when nothing does. The one body behind the exports above. `since` is the holding link's own start, or the live entry's when no
+ * link explains the hold (a reservation, or a confirmed Run the sessions payload has not seen).
+ */
+function runHold(key: string, status: Pick<JiraStatusPayload, 'live'>, sessions: JiraSessionsPayload | null): RunHold | null {
   const entry = status.live[key];
-  if (entry?.starting === true) return 'starting';
-  if (sessions === null) return entry === undefined ? null : 'not quiet yet';
+  if (entry?.starting === true) return { phrase: 'starting', since: entry.startedAt };
+  if (sessions === null) return entry === undefined ? null : { phrase: 'not quiet yet', since: entry.startedAt };
   const runs = sessions.links.filter((l) => l.key === key && l.how === 'run' && l.endedAt === null);
-  if (entry !== undefined && !runs.some((l) => l.sessionId === entry.sessionId)) return 'not quiet yet';
+  if (entry !== undefined && !runs.some((l) => l.sessionId === entry.sessionId)) return { phrase: 'not quiet yet', since: entry.startedAt };
   const newestFirst = [...runs].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
   for (const l of newestFirst) {
-    if (!runYields(l, l.row, sessions.reachable)) return runBlockPhrase(l, l.row, sessions.reachable) ?? 'not quiet yet';
+    if (!runYields(l, l.row, sessions.reachable)) {
+      return { phrase: runBlockPhrase(l, l.row, sessions.reachable) ?? 'not quiet yet', since: l.startedAt };
+    }
   }
   return null;
 }
@@ -83,9 +121,12 @@ export function skillCommand(prompt: string): string | null {
  * write ends its own sentence `— the assign stands` (a transition that failed after the assign) or `— the Jira writes stand` (the re-read, the re-composition
  * or the spawn) — `ASSIGN_STANDS` and `WRITES_STAND` in `jira-dispatch.service.ts`. A refusal before any write (400, 409, 503) carries neither, so the sentence
  * is the only signal the client has that the ticket has changed under a sheet that is still showing a refusal.
+ *
+ * One thing may follow it: a spawn nobody knows the outcome of ends in advice to look for the session (`SPAWN_UNKNOWN_SUFFIX`, #877). The match stays anchored
+ * to the end with that one tail spelled out, so a refusal that merely quotes the phrase is still not taken for it.
  */
 export function jiraWritesStand(message: string): boolean {
-  return /— the (?:assign stands|Jira writes stand)$/.test(message);
+  return /— the (?:assign stands|Jira writes stand)(?: — a session may have started; look for it in the dashboard before you start another)?$/.test(message);
 }
 
 /**

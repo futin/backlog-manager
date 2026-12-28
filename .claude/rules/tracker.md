@@ -5,7 +5,7 @@ paths: ["server/src/tracker/**"]
 # Rules scoped to these paths, mechanism included — CLAUDE.md repeats only the cross-cutting ones' headlines; the reasoning is in docs/subsystems/invariants.md
 
 - **The claim protocol is one comment per session per issue, and the LOWEST live comment id wins.** `server/src/tracker/claim.ts` is the one implementation of
-  what a claim IS (render, parse, `claimsFor`, `isLive`, `newestClaim`, `winner`, `currentClaim`, `heldClaim`);
+  what a claim IS (render, parse, `claimsFor`, `isLive`, `newestClaim`, `newestExecuteClaim`, `winner`, `currentClaim`, `heldClaim`, `pinOf`);
   `GithubSource.claim` is the one implementation of taking one. **`parseClaim` trusts no comment on its say-so** (#266): a comment `trustedAssociation`
   refuses is not a claim — anything but `OWNER`, or a `MEMBER`/`COLLABORATOR` GitHub has confirmed can write (#595; absent is trusted — only a hand-built
   comment lacks it) — nor is a record whose fields lack the shape
@@ -13,7 +13,9 @@ paths: ["server/src/tracker/**"]
   `CLAIM_HEARTBEAT_SKEW_MS` is clamped to that bound; `RemoteRunsService.list` also skips, with a `console.warn`, any one repo whose derivation throws. The sequence
   is list · post · settle (`settleMs`, 1 s) · list · UNION, and the union is what decides — never the second list alone, because GitHub's comment listing is
   eventually consistent. A LOSER deletes its own comment — or, when the DELETE answers neither 2xx nor 404, releases it as `lost`,
-  which `newestClaim` skips (#807); a claim that merely went STALE is released (`released: { reason: 'stale' }`), never deleted, because
+  which `newestClaim` skips (#807); a claimant whose SECOND list failed releases its own as `lost` too — deletes it when that
+  edit fails — and answers the failure, whose sentence names the comment, its session and its stale time when GitHub
+  took neither (#866); a claim that merely went STALE is released (`released: { reason: 'stale' }`), never deleted, because
   it is the permanent record of work somebody did and carries the counters to prove it. **Who may release is a quadruple: the holder always, the RUN that owns
   the claim, the HOST that holds the claim once it can show the session is gone, ANYONE once the claim is dead** (bug-42, bug-48) — the second clause is task-47
   §7.6's same-run takeover, which `claim` enforced and `release` did not, so a board force stop's spawned `--abort` could not release the dead driver's claims.
@@ -56,10 +58,20 @@ paths: ["server/src/tracker/**"]
   release — `--abandon` sends no `counters` key at all, which is not the same as zeros. The mapper reads `started`/`phase` from the LOWEST-id UNRELEASED claim (`heldClaim`, #348) without
   consulting its heartbeat ("any stamp, fresh or stale") and the counters from the newest claim regardless of release, a `lost` one excepted. Why:
   [invariants.md](docs/subsystems/invariants.md#the-claim-protocol-lowest-live-comment-id-wins)
+- **A `bm:` comment marker is read through one reader, and it counts only on line 1 of a repo writer's comment.** `readMarked(comment, writers, marker)`
+  (`server/src/tracker/marker.util.ts`) makes both checks for `parseClaim`, `parseTickOutcome` and `parseAttention`: `trustedAssociation` on the author, and the
+  marker — a fixed line, or a pattern — covering the WHOLE of line 1, with no blank line or space before it and one trailing `\r` ignored. `openingJson` hands the
+  two JSON records their block, which must be the first thing under the marker, blank lines aside. `hasMarkerLine` is the position half alone, for
+  `claimantLogins` and `unresolvedClaimants` (who still has to be asked about) and for the two routes that post free text: `POST /api/items/comment` answers 400
+  to a body with `CLAIM_MARKER` on line 1 — tick outcomes and attention entries go through that route and pass — and `POST /api/items/state` answers 400 to an
+  outcome with ANY `bm:` marker on line 1, before it posts or closes anything. `keepsBody` stays a plain `includes`: it picks what the cache keeps, never what a
+  comment means. `bm:groomed-at` and `bm:imported` are issue-body footers, not comment records, and stay outside. `test/guards/marker-readers.test.ts` holds
+  the table of every file that names a marker and fails on an unlisted one, a stale entry, or a test by hand. Why:
+  [invariants.md](docs/subsystems/invariants.md#a-bm-comment-marker-counts-only-on-line-1-of-a-repo-writers-comment)
 - **An outsider's tracker issue is executable only while its body matches a pin a groom of ours wrote.** `trustedAssociation(assoc, login, writers)`
-  (`server/src/tracker/claim.ts`) is the ONE trust rule over an `author_association`, for an issue, a claim comment and an attention comment alike —
+  (`server/src/tracker/trust.util.ts`) is the ONE trust rule over an `author_association`, for an issue and for every comment a `bm:` marker is read from —
   absent or `OWNER` on their say-so; `MEMBER`/`COLLABORATOR` only when `writers(login)` answers `true` (#595), failing closed on `false`, `undefined` or no
-  login — and `trustedAuthor`, `isUnvetted`, `parseAttention`, `parseTickOutcome` and `mapIssue`'s `filedByUs` call it. `BacklogItem.filedByUs: true` (spread-absent
+  login — and `readMarked` (the marker reader, below), `isUnvetted` and `mapIssue`'s `filedByUs` call it. `BacklogItem.filedByUs: true` (spread-absent
   otherwise, one writer) is the bare authorship fact, set in EVERY section when the issue's author is trusted, changed by no pin, and read by `tick.mjs decide`
   — a groom of an item carrying it skips the `plan-review` mark — and by a resumed `backlog.mjs import`, which refuses a `bm:imported` footer without it
   (#870). `writers` is `TrackerPollerService.writerLookup(repo)`, a synchronous read of the
@@ -69,7 +81,8 @@ paths: ["server/src/tracker/**"]
   `GithubSource.allClaims` resolves the claimants (`claimantLogins`) of the comments it read before deciding a claim, `fresh` — past both hold-offs — and
   refuses (`upstream`, a 502) while `unresolvedClaimants` names a claimant still unresolved. `GithubIssue.author_association` is read off every issue. `mapIssue` sets `BacklogItem.unvetted: true`
   (spread-absent otherwise, `planReview`'s rule, one writer) through `isUnvetted` exactly when the section is `bugs` or `tasks`, the issue's author is
-  untrusted, and the newest PARSED claim whose `pin` is 64 lowercase hex (`PIN_SHAPE`) — released claims included, an outsider's claim comment already dropped
+  untrusted, and the newest PARSED claim whose `pin` is 64 lowercase hex (`pinOf`, `claim.ts`) — released claims included,
+  an outsider's claim comment already dropped
   by `parseClaim` — does not equal `bodyHash(issue.body)` (`poller.service.ts`, the one body hasher), or no such claim exists. `groomed` is untouched: still
   headings only. The pin is `ClaimRecord.pin`, written only by `GithubSource.pinBody` from `patchBody`, inside the same per-URN `writeChain`, straight after the
   PATCH lands and before either label move: when the request's `session` holds a LIVE claim (`liveClaims`, read fresh via `allClaims`), that claim comment is
@@ -81,15 +94,29 @@ paths: ["server/src/tracker/**"]
   a hand copy and `unvettedGate` in `trackerCandidates` (over `planReviewGate`, under `inReviewGate`), `tick.mjs`'s `trackerExecuteCandidate` skips `unvetted`,
   and `backlog-execute` refuses it. Removing `plan-review` does not vet; only a trusted session's `body` write under its own live claim does. Why:
   [invariants.md](docs/subsystems/invariants.md#an-outsiders-tracker-issue-is-executable-only-while-its-body-matches-a-pin-a-groom-of-ours-wrote)
+- **An item a run stopped for a person is held until the user clears it.** `deriveHold` (`server/src/tracker/hold.ts`) decides it; `mapIssue` alone sets
+  `BacklogItem.hold` from it, for an open issue, over the cached comments. In this order: the deciding claim is the newest by COMMENT ID among `execute` claims
+  that name a `run` and were not `lost`; while it is unreleased → none, and a hand or groom claim on the item, live or stale, leaves the hold standing; its
+  stage (`stageOf`) must be `parked` or `needs-answers`; `cleared` (`isCleared`, a half-written one reads as not cleared) → none; a `needs-answers` one is also
+  lifted by a finished groom with a higher id AND a `pin` (it wrote the body), a `parked` one never. `reason` is the run's newest matching attention comment
+  and never decides anything. `ClaimRecord.cleared` has one writer, `GithubSource.unhold`, inside the per-URN `writeChain` over a fresh read, by
+  `clearVerdict`: closed issue → `none`, the deciding run claim unreleased → `held`, this comment already cleared → `already` (no write), no hold → `none`,
+  another comment decides → `newer`, else `clear`. `GithubSource.markUnread` sets `BacklogItem.commentsUnread` on every open item of a repo whose comments this
+  process has not read to the end once (`TrackerPollerService.commentsRead`),
+  and on one open issue with a claim comment by a login that has no write verdict yet
+  (`issuesWithUnresolvedClaimant`, `claim.ts`; released claims count, a verdict of `false` does not). Every execute gate refuses a groomed one: an absent `hold`
+  then means "not known". No label exists for a hold and none may be added. Why:
+  [invariants.md](docs/subsystems/invariants.md#an-item-a-run-stopped-for-a-person-is-held-until-the-user-clears-it)
 - **The GitHub token never leaves the server, and the poller is armed only while something is connected.** `BM_GITHUB_TOKEN` is read by `githubToken()`
   (`server/src/tracker/token.util.ts`) per call and cached nowhere; no route returns it and the browser never talks to `api.github.com` — the credential's
   sibling of "the browser never talks to the dashboard", stated separately because one is about an origin and the other about a secret. `docker-compose.yml`
   passes it through as an interpolation with a default, never a literal (bug-25's rule, higher stakes), pinned by `test/guards/compose-env.test.ts`. Outbound calls go
   to one constant host and `repo` is validated before it is interpolated. `TrackerPollerService` is a `setTimeout` chain in the watchdog's shape, armed only
   while a registered project resolves to `github` AND a token is present, disarmed on the tick that finds either missing; `arm()` is called from the bootstrap
-  hook, from `GithubSource.list` and from `POST /api/trackers/sync`. Since #17 "resolves to `github`" means a repo that is not `off` or is still owed its ONE
+  hook, from `GithubSource.begin` (once per board read, #934; `list` arms only when called without a context) and from `POST /api/trackers/sync`, and answers the
+  interval map it read. Since #17 "resolves to `github`" means a repo that is not `off` or is still owed its ONE
   cold-boot sync (`live`); `sweep` syncs only DUE repos (`due`) — `15s` every tick with no clock check, `1m`/`5m` once the interval has elapsed since
-  `lastSyncAt`, stamped on failure too but not for a sweep that found the repo asleep on a rate limit. The interval is `intervalFor(intervals, repo)`, a pure lookup over the map `TrackerSyncRepository.readAll()` returns, read by the degrading `intervals()` (sweep, `arm()`, Sync now, `summary()`) and by the gating `readAll()` in `syncOffBlock`
+  `lastSyncAt`, stamped on failure too but not for a sweep that found the repo asleep on a rate limit. The interval is `intervalFor(intervals, repo)`, a pure lookup over the map `TrackerSyncRepository.readAll()` returns, read by the degrading `intervals()` (sweep, `arm()`, Sync now, `summary()`, once per `GET /api/trackers`) and by the gating `readAll()` in `syncOffBlock`
   (the `trackerSync` collection, `TrackerSyncRepository`, one document per repo; `settings/tracker-sync.json`, `sync-config.util.ts`, `BM_TRACKER_SYNC_FILE`, is only
   the first-boot import's source), every missing or invalid entry reading `15s`, and the poller's per-sweep `intervals()` read catching any failure and reading every repo as `15s`, so the poller keeps sweeping (a sweep reads GitHub). Why:
   [invariants.md](docs/subsystems/invariants.md#the-github-token-never-leaves-the-server-and-the-poller-is-armed-only-while-something-is-connected)
@@ -122,20 +149,35 @@ paths: ["server/src/tracker/**"]
   Only the repo-wide list read moves a mark; a write's own response never moves either one, cold or warm (#852).
   **Every issue holding an unreleased cached claim is re-read per tick, and that list is the truth for its comments**
   (bug-55) — conditional on a per-issue ETag whose remembered ids a `304` is reconciled against, a comment younger than `RECONCILE_GRACE_MS` kept even when
-  absent, `commentsHwm` never moved by it, a `404` read as an empty list — because the repo-wide `since` read can never see a deletion, and `forgetComment`
-  only ever hears of the loser THIS process deleted. **The PRs the issues read returns are indexed, never cached as rows** (#411): `RepoState.pulls` keeps
+  absent, `commentsHwm` never moved by it, a `404` read as an empty list, a page whose `data` is not an array read as UNREAD: the issue is skipped,
+  nothing is deleted and the remembered ETag stays, and `allComments` refuses the claim routes on the same page (#866,
+  `test/guards/unread-list.test.ts`) — because the repo-wide `since` read can never see a deletion, and `forgetComment`
+  only ever hears of a claim THIS process posted and deleted itself: a race loser's, or one whose second list and release both failed (#866).
+  **The PRs the issues read returns are indexed, never cached as rows** (#411): `RepoState.pulls` keeps
   `open`, `merged_at`, `closed_at` and `pullRefs(body)` per PR, `pullBases` one `GET /pulls/<n>` answer per merged PR for the process (asked only for a
   still-labelled OPEN `in-review` issue's `decidingPull` — the LATEST closed referencing PR, none open — a `404` skipped without touching `access`, and so is
-  every other failed read that is not a limit (#421), that PR alone then held off
-  `PULL_BASE_RETRY_MS` (#867), while a limit is recorded and stops the rest of the sync), and `reviewLifted` is what `mapIssue` drops `inReview` on.
-  Rate limits are values, never exceptions: a sleeping repo gets no request at all, and `detail` names the reset TIME. The eleven labels
+  every other failed read that is not a limit (#421), that PR alone then held off `PULL_BASE_RETRY_MS` (#867), while a limit is recorded and stops the rest
+  of the sync), and
+  `reviewLifted` is what `mapIssue` drops `inReview` on. `openPull` (the newest open one referencing an issue) and `syncedAt` read the same cache for Resolve
+  parked.
+  **`RepoState.executeRefs` is the `execute/<n>` branches on origin** (#995): one conditional `GET /git/matching-refs/heads/execute/` per sync
+  (`learnExecuteRefs`, after `pullBases`), sent only while an open `in-review` issue is neither lifted nor has an open PR — otherwise nothing is sent and the
+  set is dropped. A closed issue never asks, a rejected one included, because `inReviewBlock` is null on anything not open. Paged to the end, its ETag kept
+  only for a one-page answer. Any failure, a page that is not a list included, drops the set, and so does a sync that ends before this read (`sweep`), so
+  `executeOnOrigin` answers `null` (unknown), never `false`; `false` is said only of an issue in `asked`, the ones the read was made for, renewed on a `304`.
+  A limit is also recorded and stops the rest of the sync, any other failure leaves `access` alone and holds the next read off `EXECUTE_REFS_RETRY_MS`
+  (#867).
+  Rate limits are values, never exceptions: a sleeping repo gets no request at all, and `detail` names the reset TIME. The seventeen labels
   live in `server/src/tracker/labels.ts`, are created idempotently on a repo's first successful sync — phase 2's one write to GitHub; the first
   refused label request (list or create) ends the attempt and holds the next off `LABELS_RETRY_MS` without touching `access`, while a limit sleeps the repo
   (#867), and a new request beside the poll's own reads needs such a hold-off (`heldOff`) — and agree with
-  `connect`'s issue forms by a source-reading guard (`test/tracker/tracker-labels.test.ts`), never an import. **The Jira board caches are the second**
+  `connect`'s issue forms by a source-reading guard (`test/tracker/tracker-labels.test.ts`), never an import. Six of them are `points:<n>`, one per value of
+  `POINTS`: `mapIssue` reads the exact names only, so `points:4` stays a plain tag, and two on one issue read as the HIGHER with an `ItemsIndex.errors` entry
+  naming both. **The Jira board caches are the second**
   (`JiraPollerService`, `server/src/jira/poller.service.ts`): in memory, one `JiraBoardCache` per board, lost on restart, replaced whole by a sweep or not at
   all — a whole-board failure keeps the last good list and its `polledAt` — and that `polledAt` rides on every board in `GET /api/jira` and on `GET
-  /api/jira/boards/:id/issues`. The issue detail, the roots search, the project list and the JQL check are fresh reads and never cached. **The PR cache is
+  /api/jira/boards/:id/issues`. The issue detail, the roots search, the project list and the JQL check are fresh reads and never cached, save the prompt
+  preview's minute-old ticket (`jira.md`). **The PR cache is
   the third** (`PullRequestsService`, `server/src/tracker/pulls.service.ts`): in memory, per DISTINCT repo, lost on restart, and ON DEMAND — no timer, interval
   or sweep; a read happens only inside `GET /api/prs` (or the hub's `prs` tile, same `list()`), a write's re-read or `readOne` (the resolve route's one-PR read, spliced like a re-read) — served while younger than `PR_TTL_MS` (60 s), with one in-flight read per repo
   shared by concurrent callers. `polledAt` moves on a successful read only; a failure keeps the last rows and sets `access`/`detail` from `failureVerdict`.
@@ -167,10 +209,11 @@ paths: ["server/src/tracker/**"]
   it delegates to `syncOffBlocks(paths)`, one `readAll` however many paths and none when no path is a tracker, which `PullRequestsService.build` calls once per
   PR list, after the GitHub reads; `syncOffReason` (`client/src/lib/tracker.ts`) is the client's copy, and both are pinned to
   the same literal in a test, never an import. It answers 409
-  `{ error }` from the ten `GithubSource` writes — through `writeChain`, inside the per-item serialisation, after the no-token 503 and the id check, before
+  `{ error }` from the twelve `GithubSource` writes — through `writeChain`, inside the per-item serialisation, after the no-token 503 and the id check, before
   any GitHub request (`create` checks it after `ready()`) — from `AgentsService`'s `dispatch`, `orchestrate` and `resume`, before any spawn, and from `ItemsAbortService.abort` before its dashboard stop; `plan()` puts
   it in `blocked`. `WriteRefusal.refused` is `'sync-off'`. `POST /api/trackers/sync` (`orchestrator/tracker-sync.controller.ts`, guarded) answers 400/404/409
-  in that order — 409 only for `off`, while a run file on any registered project of the repo reads `running` or `paused`, or a starting entry exists — then
+  in that order — 409 only for `off`, while a run file on any registered project of the repo reads `running` or `paused`, or a starting entry or an
+  orchestrate's reservation (`StartingRunsService.isReserved`, #877) exists — then
   writes, `arm()`s and returns `summary(repo)`; the write itself answers 503 for ANY interval while the store is unavailable or its import is refused,
   leaving the store untouched (#270). The sync check answers 503 `database unavailable` — never the 409 `sync is off …` sentence, because the repo is not
   known to be off — on every tracker write path and from `plan()` (the item goes to `blocked` with that reason); the refusal copy below also comes from the sync check on every

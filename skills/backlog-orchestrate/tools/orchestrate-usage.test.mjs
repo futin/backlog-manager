@@ -18,6 +18,7 @@ import {
   STREAM_NO_RESULT,
   STREAM_USAGE,
   STREAM_USAGE_NO_NUMBERS,
+  assertRefused,
   basedFixture,
   commitEverything,
   git,
@@ -146,8 +147,7 @@ test('a limit continuation transcript records kind limit with its loop number, a
 test('a transcript named for no slot is refused, naming all four legal shapes', (t) => {
   const { home, project } = usageRun(t);
   const out = run(project, home, 'usage', 'task-5', '--jsonl', transcriptAs(t, STREAM_USAGE, 'task-5-other.jsonl'));
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /task-5-limit-<n>\.jsonl/);
+  assertRefused(out, 1, /task-5-limit-<n>\.jsonl/);
 });
 
 // recovery.md tells a resumed driver to re-run this for any transcript whose
@@ -164,6 +164,28 @@ test('the same transcript twice leaves exactly one entry for that slot', (t) => 
   const entries = queueItem(home, project, 'task-5').usage;
   assert.equal(entries.length, 1);
   assert.equal(entries[0].costUsd, 2.641441);
+});
+
+// A transcript can gain a later `result` event after it was first recorded, so the second recording has to REPLACE the slot's entry, not skip it:
+// `fix-mode` gates on the recorded peak.
+test('re-recording a slot whose transcript has moved on replaces the entry with the new numbers', (t) => {
+  const { home, project } = usageRun(t);
+  const file = transcriptAs(t, STREAM_USAGE, 'task-5.jsonl');
+  assert.equal(run(project, home, 'usage', 'task-5', '--jsonl', file).status, 0);
+  const first = queueItem(home, project, 'task-5').usage[0];
+  const turn = { type: 'assistant', message: { usage: { input_tokens: 5, cache_read_input_tokens: 900_000, cache_creation_input_tokens: 0 } } };
+  const result = { type: 'result', subtype: 'success', session_id: first.sessionId, total_cost_usd: 9.5, num_turns: 40 };
+  fs.appendFileSync(file, `${JSON.stringify(turn)}\n${JSON.stringify(result)}\n`);
+
+  const out = run(project, home, 'usage', 'task-5', '--jsonl', file);
+
+  assert.equal(out.status, 0, out.stderr);
+  const entries = queueItem(home, project, 'task-5').usage;
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].costUsd, 9.5);
+  assert.equal(entries[0].turns, 40);
+  assert.equal(entries[0].peakContextTokens, 900_005);
+  assert.notEqual(first.peakContextTokens, 900_005, 'the fixture must start from a different peak');
 });
 
 // A killed session. An absent entry is the honest record; a zero-valued one
@@ -188,7 +210,7 @@ test('usage on an unreadable transcript exits 1 and writes nothing', (t) => {
 
   const out = run(project, home, 'usage', 'task-5', '--jsonl', path.join(project, 'task-5.jsonl'));
 
-  assert.equal(out.status, 1);
+  assertRefused(out, 1, /--jsonl .*task-5\.jsonl: could not be read/);
   assert.equal(fs.readFileSync(runFile(home, project), 'utf8'), before);
 });
 
@@ -221,8 +243,7 @@ test('a transcript whose name matches none of the three shapes exits 1 and names
 
   const out = run(project, home, 'usage', 'task-5', '--jsonl', transcriptAs(t, STREAM_USAGE, 'task-6.jsonl'));
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /task-5-fix-<n>\.jsonl/);
+  assertRefused(out, 1, /a transcript for task-5 must be named .*task-5-fix-<n>\.jsonl/);
   assert.equal(fs.readFileSync(runFile(home, project), 'utf8'), before);
 });
 
@@ -231,8 +252,7 @@ test('usage with no --jsonl exits 1 and prints the usage line', (t) => {
 
   const out = run(project, home, 'usage', 'task-5');
 
-  assert.equal(out.status, 1);
-  assert.match(out.stderr, /usage: orchestrate\.mjs usage/);
+  assertRefused(out, 1, /usage: orchestrate\.mjs usage/);
 });
 
 test("usage for an id that is not in this run's queue exits 1", (t) => {
@@ -240,7 +260,7 @@ test("usage for an id that is not in this run's queue exits 1", (t) => {
 
   const out = run(project, home, 'usage', 'nope-9', '--jsonl', transcriptAs(t, STREAM_USAGE, 'nope-9.jsonl'));
 
-  assert.equal(out.status, 1);
+  assertRefused(out, 1, /unknown item id: nope-9/);
 });
 
 // It writes the run file, so it is bound by the lease exactly as `stage` is —
@@ -492,12 +512,10 @@ test('fix-mode refuses an unknown id, a missing id and a missing run', (t) => {
   const { home, project } = fixModeRun(t, {});
 
   const unknown = run(project, home, 'fix-mode', 'nope-9');
-  assert.equal(unknown.status, 1);
-  assert.match(unknown.stderr, /nope-9/);
+  assertRefused(unknown, 1, /unknown item id: nope-9/);
 
   const bare = run(project, home, 'fix-mode');
-  assert.equal(bare.status, 1);
-  assert.match(bare.stderr, /usage: orchestrate\.mjs fix-mode/);
+  assertRefused(bare, 1, /usage: orchestrate\.mjs fix-mode/);
 
   const empty = orchFixture(t);
   assert.equal(run(empty.project, empty.home, 'fix-mode', 'task-5').status, 3);
@@ -531,17 +549,23 @@ test('fix-mode writes nothing and is not refused by another session holding the 
 // need opposite responses — park the first, finish the second — and these
 // cases exist to stop them collapsing back into one.
 
-// Every line inside a ``` fence, trimmed: what a session actually runs, as
-// opposed to prose that mentions a command in order to forbid it.
+// Every line inside a ``` or ~~~ fence, trimmed: what a session actually runs, as
+// opposed to prose that mentions a command in order to forbid it. A fence nested in a
+// list item is indented, so the opener is matched after leading blanks, and it closes
+// only on its own character, at least as long (orchestrate-prompts.test.mjs's
+// `fencedLines` has the cases).
 function fencedLinesOf(text) {
   const out = [];
-  let inFence = false;
+  let open = null;
   for (const line of text.split('\n')) {
-    if (line.startsWith('```')) {
-      inFence = !inFence;
-      continue;
+    const [, marker, rest] = /^\s*(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
+    if (open === null) {
+      if (marker && !(marker[0] === '`' && rest.includes('`'))) open = marker;
+    } else if (marker && marker[0] === open[0] && marker.length >= open.length && rest.trim() === '') {
+      open = null;
+    } else {
+      out.push(line.trim());
     }
-    if (inFence) out.push(line.trim());
   }
   return out;
 }
@@ -556,13 +580,17 @@ test('`worktree remove --force` never enters a fenced block in any skill', () =>
   // it: after `failed to delete` the registration is already gone, so
   // `--force` answers `is not a working tree` and deletes nothing.
   const skills = fs.readdirSync(path.join(path.dirname(SKILL_MD), '..'));
+  // The one legitimate forced remove: pr-resolve's second detached tree, which that session made itself a few lines earlier to re-run a failing check on
+  // the base. It holds no work, only that check's output, which a plain remove would refuse over.
+  const allowed = { 'pr-resolve': ["git -C '<root>' worktree remove --force '<baseTree>'"] };
   let checked = 0;
   for (const name of skills) {
     const file = path.join(path.dirname(SKILL_MD), '..', name, 'SKILL.md');
     if (!fs.existsSync(file)) continue;
     checked += 1;
     const bad = fencedLinesOf(fs.readFileSync(file, 'utf8')).filter((l) => /worktree remove.*--force/.test(l));
-    assert.deepEqual(bad, [], `${name}/SKILL.md runs a forced worktree remove:\n${bad.join('\n')}`);
+    // Equal, not a filter: a second copy of the excepted line fails, and so does a scanner that stops reaching it.
+    assert.deepEqual(bad, allowed[name] ?? [], `${name}/SKILL.md runs a forced worktree remove:\n${bad.join('\n')}`);
   }
   assert.ok(checked >= 6, `expected to have read every skill body, read ${checked}`);
 });
@@ -727,7 +755,7 @@ for (const [label, value, why] of [
 
     const out = run(project, home, 'init', '--project', project, '--base', value);
 
-    assert.equal(out.status, 1, `expected exit 1, got ${out.status}: ${out.stdout}${out.stderr}`);
+    assertRefused(out, 1, /--base must be an existing local branch: /);
     assert.ok(out.stderr.includes(JSON.stringify(value)), `the refusal does not name the offending value: ${out.stderr}`);
     assert.equal(fs.existsSync(runFile(home, project)), false, 'init wrote a run file for a base it refused');
   });
@@ -741,8 +769,7 @@ test('init --base refuses an existing branch whose name a shell would expand —
 
   const out = run(project, home, 'init', '--project', project, '--base', 'feat$(id)');
 
-  assert.equal(out.status, 1, `expected exit 1, got ${out.status}: ${out.stdout}${out.stderr}`);
-  assert.match(out.stderr, /"feat\$\(id\)" is not a valid branch name \(only letters, digits, \. _ \/ - are allowed\)/);
+  assertRefused(out, 1, /"feat\$\(id\)" is not a valid branch name \(only letters, digits, \. _ \/ - are allowed\)/);
   assert.equal(fs.existsSync(runFile(home, project)), false, 'init wrote a run file for a base it refused');
 });
 
@@ -765,7 +792,7 @@ test('init --base refuses a base that is neither a branch nor the branch HEAD is
 
   const out = run(project, home, 'init', '--project', project, '--base', 'feature/x');
 
-  assert.equal(out.status, 1, `expected exit 1, got ${out.status}: ${out.stdout}${out.stderr}`);
+  assertRefused(out, 1, /--base must be an existing local branch: "feature\/x" is not a branch/);
   assert.equal(fs.existsSync(runFile(home, project)), false);
 });
 

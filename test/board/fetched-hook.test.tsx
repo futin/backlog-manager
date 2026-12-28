@@ -135,4 +135,61 @@ describe('useFetched', () => {
     await act(async () => {});
     expect(calls).toHaveBeenCalledTimes(1);
   });
+
+  // #915: the old read used to run on to its end, holding a connection for an answer nobody would read.
+  describe('the signal its load is handed', () => {
+    /** One load per key, each rejecting when its signal aborts, as `sendGet` does. */
+    const keyed = (): { signals: Record<string, AbortSignal>; land: Record<string, (v: string) => void>; load: (key: string) => (s: AbortSignal) => Promise<string> } => {
+      const signals: Record<string, AbortSignal> = {};
+      const land: Record<string, (v: string) => void> = {};
+      const load = (key: string) => (signal: AbortSignal) => {
+        const d = deferred<string>();
+        signals[key] = signal;
+        land[key] = d.resolve;
+        signal.addEventListener('abort', () => d.reject(signal.reason));
+        return d.promise;
+      };
+      return { signals, land, load };
+    };
+
+    it('F7: a key change aborts the previous read, shows no error, and draws the new key’s answer', async () => {
+      const { signals, land, load } = keyed();
+      const seen: Fetched<string>[] = [];
+      const { result, rerender } = renderHook(
+        ({ key }: { key: string }) => {
+          const f = useFetched(load(key), [key]);
+          seen.push(f);
+          return f;
+        },
+        { initialProps: { key: 'a' } }
+      );
+      expect(signals.a.aborted).toBe(false);
+
+      rerender({ key: 'b' });
+      expect(signals.a.aborted).toBe(true);
+      expect(signals.b.aborted).toBe(false);
+      await act(async () => {});
+      await act(async () => land.b('B'));
+      expect(result.current).toMatchObject({ status: 'ok', value: 'B', error: null });
+      expect(seen.some((f) => f.status === 'failed')).toBe(false);
+    });
+
+    it('F8: an unmount aborts the read and logs nothing', async () => {
+      const { signals, load } = keyed();
+      const { unmount } = renderHook(() => useFetched(load('a'), []));
+      unmount();
+      expect(signals.a.aborted).toBe(true);
+      await act(async () => {});
+      expect(consoleError).not.toHaveBeenCalled();
+    });
+
+    it('F9: a rerender under the same key leaves the read alone', () => {
+      const { signals, load } = keyed();
+      const { rerender } = renderHook(() => useFetched(load('a'), ['k']));
+      const { a } = signals;
+      rerender();
+      expect(signals.a).toBe(a);
+      expect(a.aborted).toBe(false);
+    });
+  });
 });

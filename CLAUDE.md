@@ -1,6 +1,6 @@
 # backlog-manager
 
-Claude Code plugin repo: ten skills under `skills/` (eight backlog skills, `jira` and `pr-resolve`) plus a local NestJS + React app that shows every registered
+Claude Code plugin repo: eleven skills under `skills/` (nine backlog skills, `jira` and `pr-resolve`) plus a local NestJS + React app that shows every registered
 project's backlog on one kanban-by-type board. MongoDB holds the server's settings and Jira state; the registry file and each project's `backlog/` directory stay files.
 
 ## Commands
@@ -13,7 +13,7 @@ project's backlog on one kanban-by-type board. MongoDB holds the server's settin
 | API only, on the host                     | `pnpm run dev`                                                     |
 | Client only, on the host                  | `pnpm run dev:web`                                                 |
 | Tests (both runners)                      | `pnpm test` (`scripts/test-all.mjs` — jest, then node)             |
-| Tests, jest only                          | `pnpm run test:jest` (`jest`, a worker per core less one)          |
+| Tests, jest only                          | `pnpm run test:jest` (`jest`, a worker per core less one, max 4)   |
 | Skill tests                               | `pnpm run test:skills` (`scripts/test-tmpdir.mjs` — `node --test`) |
 | Reinstall the plugin from the pushed HEAD | `pnpm run plugin:sync`                                             |
 | Publish the web port to the tailnet       | `pnpm run tailnet` (`up` \| `status` \| `down`)                    |
@@ -34,17 +34,17 @@ inside the compose stack they are fixed. `pnpm run tailnet` reads `BM_WEB_PORT` 
 
 ## Layout
 
-One line per seam; the full description of each is in [docs/overview.md](docs/overview.md#every-seam-in-detail), the mechanism in the subsystem docs linked
-there, and the reasoning behind the rules below in [docs/subsystems/invariants.md](docs/subsystems/invariants.md).
+One line per seam; the mechanism is in the subsystem docs linked there, and the reasoning behind the rules below in
+[docs/subsystems/invariants.md](docs/subsystems/invariants.md).
 
 - `server/src/` — Nest, every route under `/api`, one module per directory: `health/`, `database/`, `items/`, `agents/`, `tracker/`, `jira/`, `gitlab/`, `orchestrator/`,
   `hub/`, `releases/`, `tick/`, `settings/`, `registry/`; plus `static.ts`, `security.ts`, `allowed-hosts.ts`, `origin.guard.ts`, `git-run.util.ts`,
-  `atomic-write.util.ts`, `outbound.util.ts`. → [docs/subsystems/api.md](docs/subsystems/api.md)
+  `atomic-write.util.ts`, `outbound.util.ts`, `poll-chain.util.ts`. → [docs/subsystems/api.md](docs/subsystems/api.md)
 - `client/src/` — React SPA: Files, GitHub, Jira, Runs and Settings behind a side rail. → [docs/subsystems/board.md](docs/subsystems/board.md)
 - [`.claude/DESIGN.md`](.claude/DESIGN.md) — the client's visual language. Not a `.claude/rules/` file.
 - `shared/` — `types.ts` (all shared shapes), `agent.ts` (the predicates both sides must agree on), `theme.css`, `jira-branch.ts`, `jira-sessions.ts`,
-  `review.ts`, `pr-origin.ts`, `local-dashboard.ts`.
-- `skills/` — the ten skills this repo publishes, one directory each, with their CLIs under `tools/`.
+  `review.ts`, `pr-origin.ts`, `local-dashboard.ts`, `table-columns.ts`.
+- `skills/` — the eleven skills this repo publishes, one directory each, with their CLIs under `tools/`.
   → [docs/subsystems/skills.md](docs/subsystems/skills.md)
 - `agents/` — the plugin's own agents, one file each: `backlog-reviewer.md` and `backlog-finding-checker.md`.
 - `.claude/rules/` — the path-scoped mechanism files, listed in the next section.
@@ -91,7 +91,7 @@ happened.
 - **A board-started run is visible before its run file exists, from server memory that is never written to disk.**
   Why: [invariants.md](docs/subsystems/invariants.md#a-board-started-run-is-visible-before-its-run-file-exists)
 - **Item files are read-only to the server and client**; every write goes through the skills, and dispatch writes none — the spawned session runs them.
-  **A TRACKER project's items are what this server writes** (task-46), only through the eleven `/api/items/*` write routes — never a file, on any path — **plus a Jira
+  **A TRACKER project's items are what this server writes** (task-46), only through the thirteen `/api/items/*` write routes — never a file, on any path — **plus a Jira
   issue's assignee and status, through `/api/jira/issue/assign` and `/issue/transition`, a reply comment, through `/api/jira/mentions/reply`, and an open
   PR's merge, auto-merge and update-branch, through `/api/prs/*`.**
 - **The claim protocol is one comment per session per issue, and the LOWEST live comment id wins.**
@@ -156,7 +156,8 @@ happened.
 
 - Comments explain _why_, at length, and the existing density is deliberate — match it rather than stripping it.
 - **A PR title must pass `ci / pr-title`** (it becomes the squash commit — `main` merges squash-only): `feat|fix|perf` (`!` allowed) or
-  `docs|chore|test|refactor|ci|build`, optional lowercase `(scope)`, `: `, a description. `feat`/`fix`/`perf` cut a release (`.github/workflows/release.yml`).
+  `docs|chore|test|refactor|ci|build`, optional lowercase `(scope)`, `: `, a description. `feat`/`fix`/`perf` go into the next nightly release
+  (`.github/workflows/release.yml`).
 - **A PR body is `.github/pull_request_template.md` — read it before `gh pr create` and pass the filled copy with `--body-file`.** `--body` bypasses the
   template, and Claude Code's own `## Summary` / `## Test plan` default is not this repo's shape. A `feat`/`fix`/`perf` body without `## What's new` fails
   `ci / pr-title` (its lines become the release notes, [ci.md](docs/workflows/ci.md#releases)). Why: #448 was the 4th or 5th PR opened with the default

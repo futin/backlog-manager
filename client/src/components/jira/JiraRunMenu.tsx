@@ -5,10 +5,11 @@ import { useJiraContext } from '../../hooks/JiraContext';
 import { useJiraSessionsContext } from '../../hooks/JiraSessionsContext';
 import { useParentRead } from '../../hooks/useParentRead';
 import { useNow } from '../../hooks/useNow';
-import { runBlockTitle, runChipState, skillCommand } from '../../lib/jira-actions';
+import { runBlockTitle, runChipState, runHoldSince, skillCommand, runStatus, type RunStatus } from '../../lib/jira-actions';
+import { jiraUnreadLine } from '../../lib/jira-config';
 import { pollAge } from '../../lib/tracker';
 import { JIRA_BUILTIN_LABELS } from '../../../../shared/types';
-import type { JiraAction, JiraIssue, JiraSessionsPayload, JiraStatusPayload } from '../../../../shared/types';
+import type { JiraAction, JiraIssue, JiraSessionsPayload, JiraSkill } from '../../../../shared/types';
 import { stopCardPress } from '../ui/CardPress';
 import { Glyph, type GlyphName } from '../ui/Glyphs';
 import { Chevron } from '../ui/Chevron';
@@ -30,9 +31,12 @@ import { Popover } from '../ui/Popover';
  * each source adds):
  * - `no-repo` — the primitive's `dashed` look and the button disabled, titled `no repository mapped for <PROJECT> — Jira › Setup › Repositories`: there is
  *   nowhere to run, and the title says where to fix that.
+ * - `unread` (#916) — the same `dashed` look and the button disabled, titled `Jira settings cannot be read — <reason>`: whether the project is mapped is not
+ *   known, so the title does not send anybody to Setup to map it again. Dashed because the ink skin has no `:disabled` look: a disabled ink Run draws like one
+ *   that works, and the title that says otherwise never shows on a phone.
  * - `live` — the button disabled, titled by `runBlockTitle` (`a Run on <KEY> is still working`, `… waiting on you`, `… not quiet yet`, `… not seen by the
- *   dashboard`, `… starting` — the server's 409 ends in the same words), the label reading `Running · <age>` behind a steady green dot. The age is the
- *   status entry's `startedAt` when there is one, else the newest open `run` link's — the same two sources `runChipState` reads. The strip beside it carries
+ *   dashboard`, `… starting` — the server's 409 ends in the same words), the label reading `Running · <age>` behind a steady green dot. The age is
+ *   `runHoldSince`'s: the start of the very session the title speaks of, never the newest one on the key (#936). The strip beside it carries
  *   the session and Detail's Stop. A quiet Run on the key the dashboard still sees no longer makes it `live` (spec 2026-11-17-jira-quiet-run-gate-design.md):
  *   the chip reads `Run` and the next Run starts beside it.
  * - `ready` — the menu: `Built in` (the two built-ins), then `Skills on this machine · N` (omitted at zero), then a footer saying every choice opens the launch
@@ -91,26 +95,27 @@ export function JiraRunMenu({
   onPick: (issue: JiraIssue, action: JiraAction) => void;
   home?: 'card' | 'modal';
 }) {
-  const { data } = useJiraContext();
+  const { data, config } = useJiraContext();
   const { data: sessions } = useJiraSessionsContext();
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const wrapper = useRef<HTMLDivElement>(null);
-  const state = data === null ? null : runChipState(issue, data, sessions);
+  const status = data === null ? null : runStatus(data, config);
+  const state = status === null ? null : runChipState(issue, status, sessions);
   // The age clock ticks (once a minute) only while a Running reading is on screen.
   const now = useNow(state === 'live');
   // The modal's panel, brought into the facts column's view once it is drawn (header). Optional-called: jsdom implements no `scrollIntoView`.
   useEffect(() => {
     if (open && home === 'modal') wrapper.current?.querySelector('[role="dialog"]')?.scrollIntoView?.({ block: 'nearest' });
   }, [open, home]);
-  if (data === null || state === null) return null;
+  if (status === null || state === null) return null;
 
   const title =
-    state === 'no-repo'
-      ? `no repository mapped for ${issue.project.key} — Jira › Setup › Repositories`
-      : state === 'live'
-        ? (runBlockTitle(issue, data, sessions) ?? undefined)
-        : undefined;
+    state === 'ready'
+      ? undefined
+      : state === 'unread' && config.state === 'unreadable'
+        ? jiraUnreadLine(config.reason)
+        : blockTitle(state, issue, status, sessions);
   const pick = (target: JiraIssue, action: JiraAction): void => {
     setOpen(false);
     onPick(target, action);
@@ -118,16 +123,8 @@ export function JiraRunMenu({
     button.current?.focus();
   };
 
-  // The newest open `run` link is the fallback source of the age, the same predicate `runChipState` gates on.
-  const liveSince =
-    data.live[issue.key]?.startedAt ??
-    sessions?.links
-      .filter((l) => l.key === issue.key && l.how === 'run' && l.endedAt === null)
-      .map((l) => l.startedAt)
-      .sort()
-      .pop() ??
-    null;
-  const age = state === 'live' ? pollAge(liveSince, now) : null;
+  // Of the session the title names, never one picked here (`runHoldSince`).
+  const age = state === 'live' ? pollAge(runHoldSince(issue, status, sessions), now) : null;
 
   return (
     <div
@@ -138,7 +135,7 @@ export function JiraRunMenu({
       // opens the ticket page (spec §2.3); click and Enter/Space must not also open Detail.
       {...stopCardPress}
     >
-      <span className={['ui-split', home === 'modal' ? null : 'ui-split-28', state === 'no-repo' ? 'ui-split-dashed' : null].filter(Boolean).join(' ')} title={title}>
+      <span className={['ui-split', home === 'modal' ? null : 'ui-split-28', state === 'no-repo' || state === 'unread' ? 'ui-split-dashed' : null].filter(Boolean).join(' ')} title={title}>
         <button
           type="button"
           ref={button}
@@ -161,22 +158,21 @@ export function JiraRunMenu({
           <Chevron dir={open ? 'up' : 'down'} />
         </button>
       </span>
-      {open && state === 'ready' && (
+      {open && state === 'ready' && config.state === 'ready' && (
         <Popover label="Run menu" width={MENU_WIDTH} anchor={button} onClose={() => setOpen(false)}>
-          <RunPanel issue={issue} status={data} sessions={sessions} onPick={pick} />
+          <RunPanel issue={issue} status={status} stored={config.skills} sessions={sessions} onPick={pick} />
         </Popover>
       )}
     </div>
   );
 }
 
-/** `no-repo` / `live`'s title for an issue — the chip's own words, reused for a parent's rows so the two read alike (a parent's `live` names its own Run). */
-function blockTitle(
-  state: 'no-repo' | 'live',
-  issue: JiraIssue,
-  status: Pick<JiraStatusPayload, 'repos' | 'live'>,
-  sessions: JiraSessionsPayload | null
-): string {
+/**
+ * A blocked chip's title for an issue, reused for a parent's rows so the two read alike (a parent's `live` names its own Run). `unread` here is the title
+ * with no reason to give: the chip itself has one and says it (`jiraUnreadLine`), and an open panel's rows never reach it, since the panel needs the config.
+ */
+function blockTitle(state: 'unread' | 'no-repo' | 'live', issue: JiraIssue, status: RunStatus, sessions: JiraSessionsPayload | null): string {
+  if (state === 'unread') return 'Jira settings have not loaded';
   if (state === 'no-repo') return `no repository mapped for ${issue.project.key} — Jira › Setup › Repositories`;
   return runBlockTitle(issue, status, sessions) ?? `a Run on ${issue.key} is not quiet yet`;
 }
@@ -221,11 +217,14 @@ function useFitSkills(list: RefObject<HTMLDivElement>): void {
 function RunPanel({
   issue,
   status,
+  stored,
   sessions,
   onPick
 }: {
   issue: JiraIssue;
-  status: JiraStatusPayload;
+  status: RunStatus;
+  /** Every stored skill, both groups; the panel lists the run ones. */
+  stored: readonly JiraSkill[];
   sessions: JiraSessionsPayload | null;
   onPick: (target: JiraIssue, action: JiraAction) => void;
 }) {
@@ -255,7 +254,9 @@ function RunPanel({
     { id: 'execute', action: 'execute', label: JIRA_BUILTIN_LABELS.execute, sub: onParent && parentKey !== null ? `Work ${parentKey} end to end` : 'Work the ticket end to end', glyph: 'play' },
     { id: 'context', action: 'context', label: JIRA_BUILTIN_LABELS.context, sub: 'A session, you drive', glyph: 'document' }
   ];
-  const skills: MenuRow[] = status.skills.filter((k) => k.group === 'run').map((k) => ({ id: k.id, action: { skill: k.id }, label: k.name, sub: skillCommand(k.prompt) ?? '', glyph: 'sparkle' }));
+  const skills: MenuRow[] = stored
+    .filter((k) => k.group === 'run')
+    .map((k) => ({ id: k.id, action: { skill: k.id }, label: k.name, sub: skillCommand(k.prompt) ?? '', glyph: 'sparkle' }));
   const row = (r: MenuRow) => {
     return (
       <button

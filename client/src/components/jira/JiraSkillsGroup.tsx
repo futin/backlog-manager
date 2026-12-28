@@ -7,16 +7,17 @@ import { useDialogEscape } from '../../hooks/useDialogEscape';
 import { useMountedRef } from '../../hooks/useMountedRef';
 import { EFFORT_OPTIONS, MODEL_OPTIONS } from '../../lib/agents';
 import { skillCommand } from '../../lib/jira-actions';
+import type { JiraFacts } from '../../lib/jira-config';
 import { knownPair, pairLabel } from '../../lib/jira-model-effort';
 import { JIRA_BUILTIN_LABELS, JIRA_SKILL_NAME_MAX_CHARS, JIRA_SKILL_PROMPT_MAX_CHARS } from '../../../../shared/types';
 import type {
   JiraBuiltinModelKey,
+  JiraBuiltinModelsRequest,
   JiraIdRequest,
   JiraSkill,
   JiraSkillGroup,
   JiraSkillOrderWrite,
-  JiraSkillWrite,
-  JiraStatusPayload
+  JiraSkillWrite
 } from '../../../../shared/types';
 import { Chevron } from '../ui/Chevron';
 import { Chip } from '../ui/Chip';
@@ -27,6 +28,7 @@ import { Segmented } from '../ui/Segmented';
 import { Select } from '../ui/Select';
 import { SettingsErrorRow, SettingsGroup } from '../ui/SettingsRow';
 import { postJiraSkillsWrite, type JiraSkillsWriteBodies } from '../../lib/jira-api';
+import { JiraConfigRow } from './JiraConfigRow';
 
 /**
  * The six names the server substitutes into a template (spec §6.4, and §5.4 for the last three, which carry the branch choice made on Run), in the order the
@@ -94,6 +96,9 @@ const BUILT_INS: { id: 'execute' | 'context'; label: string; sub: string; glyph:
   { id: 'context', label: JIRA_BUILTIN_LABELS.context, sub: 'A session, you drive', glyph: 'document' }
 ];
 
+/** The card's subtitle, drawn with its list and with `JiraConfigRow` alike. */
+const SCOPE = "this machine · the prompts a card's Run menu and an MR's Review menu can start a session with";
+
 /**
  * Jira › Setup › Skills (Jira phase 5, spec §6.4; DESIGN.md §8.9.3, and §8.6 for the card language) — the named prompts a Jira card's `Run ▾` or an MR's
  * `Review ▾` can start a session with, beside the built-ins the board always has. It is the Jira settings' `skills` list, written by the server alone
@@ -106,9 +111,9 @@ const BUILT_INS: { id: 'execute' | 'context'; label: string; sub: string; glyph:
  * - **The Run menu's rows** (restyle spec §4.4): a `GlyphTile` (play and document for the two built-ins, sparkle for a skill), the label over a command
  *   sub-line, then the row's model and effort as quiet text after it (`· opus · high`, `· Settings default`, a missing half `default`) — the pair the launch
  *   sheet preselects. There is no `default` badge or `Make default` chip any more: the pair is what a row says about itself. Under
- *   `Built in` come `Work it end to end` and `Open with the ticket loaded` — from `JIRA_BUILTIN_LABELS`, the one place those names live, so the menu,
- *   the launch sheet and this card cannot disagree on a word; then `Your run skills · N`, the same grouping the menu draws. Review's one
- *   built-in is `Review bot`, the split's left half on an MR. Each of the three built-ins carries an `Edit` chip whose editor is the head and the two selects only
+ *   `Built in` come `Work it end to end` and `Open with the ticket loaded` — from `JIRA_BUILTIN_LABELS`, the one place those names live, so the
+ *   menu and this card cannot disagree on a word (the launch sheet's tiles have shorter ones, `JIRA_BUILTIN_TILE_LABELS`); then `Your run skills · N`, the
+ *   same grouping the menu draws. Review's one built-in is `Review bot`, the split's left half on an MR. Each of the three built-ins carries an `Edit` chip whose editor is the head and the two selects only
  *   (no name, template or group: those are code), saved through `POST /api/jira/builtin-models` — `null` for `Settings default`, both null deleting the entry.
  *   The former default-action setting is no longer read or written here.
  * - **A skill's row** keeps its `×`, which asks through `ui/Confirm` inline in its place — a skill is a name other people's `Run ▾` menus
@@ -148,7 +153,7 @@ const BUILT_INS: { id: 'execute' | 'context'; label: string; sub: string; glyph:
  * no row. A landed write reloads even if this page has gone (`reload` is the shell's, which outlives it), for the reason `JiraBoardSheet`'s save does.
  */
 export function JiraSkillsGroup() {
-  const { data, error: unreadable, reload } = useJiraContext();
+  const { data, config, error: unreadable, reload } = useJiraContext();
   const mounted = useMountedRef();
   const [name, setName] = useState('');
   const [prompt, setPrompt] = useState('');
@@ -165,11 +170,19 @@ export function JiraSkillsGroup() {
   // answers rather than when it was sent, so a `useJira` poll that landed mid-POST does not end the hold before the reload the move triggers has answered.
   // A failed read ends the hold only when the status was readable at landing: `useJira` keeps `error` set until a read succeeds, so an error that PREDATES
   // the move is not the reload failing, and letting it through would reopen the race exactly while the status is flaky. `JiraReposGroup`'s #587 shape.
-  const [movedAgainst, setMovedAgainst] = useState<{ data: JiraStatusPayload | null; readable: boolean } | null>(null);
+  const [movedAgainst, setMovedAgainst] = useState<{ data: JiraFacts | null; readable: boolean } | null>(null);
   const latest = useRef({ data, readable: !unreadable });
   latest.current = { data, readable: !unreadable };
 
-  const skills: JiraSkill[] = data?.skills ?? [];
+  // Unread skills are not no skills (#916): the row alone, with no built-in pair, no count and no add row to save over a list nobody can see.
+  if (config.state !== 'ready') {
+    return (
+      <SettingsGroup title="Skills" scope={SCOPE}>
+        <JiraConfigRow config={config} />
+      </SettingsGroup>
+    );
+  }
+  const { skills, builtinModels } = config;
   const limit = skillLimitWhy(name, prompt);
   const ready = name.trim() !== '' && prompt.trim() !== '' && limit === null;
   const order = [...new Set(skills.map((k) => k.id))];
@@ -223,8 +236,7 @@ export function JiraSkillsGroup() {
   /** A built-in's pair: `Settings default` goes as `null`, and the server deletes the entry when both are. The same `write()` as the skill routes, so a landed
    *  save reloads the status and the sub-line follows what is stored. */
   function saveBuiltin(builtin: JiraBuiltinModelKey, draft: { model: string; effort: string }): void {
-    // `JiraBuiltinModelsWrite` types the pair as optional strings; the route's doc says `null` also means unset, which is what this sends.
-    const body: JiraSkillsWriteBodies['builtin-models'] = {
+    const body: JiraBuiltinModelsRequest = {
       builtin,
       model: draft.model || null,
       effort: draft.effort || null
@@ -315,7 +327,7 @@ export function JiraSkillsGroup() {
   /** The `Edit` chip of a built-in row, or its editor in the row's place. */
   function builtinRow(id: JiraBuiltinModelKey, label: string, sub: string, glyph: GlyphName): ReactNode {
     const editKey = `builtin:${id}`;
-    const pair = data?.builtinModels?.[id] ?? {};
+    const pair = builtinModels[id] ?? {};
     if (editing === editKey) {
       return (
         <ModelEffortEditor
@@ -425,7 +437,7 @@ export function JiraSkillsGroup() {
   });
 
   return (
-    <SettingsGroup title="Skills" scope="this machine · the prompts a card's Run menu and an MR's Review menu can start a session with">
+    <SettingsGroup title="Skills" scope={SCOPE}>
       <div className="set-row">
         <Segmented
           skin="pill"

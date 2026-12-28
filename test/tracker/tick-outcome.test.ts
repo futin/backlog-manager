@@ -1,5 +1,5 @@
 import { parseTickOutcome, tickOutcomesByIssue } from '../../server/src/tracker/tick-outcome';
-import type { WriterLookup } from '../../server/src/tracker/claim';
+import type { WriterLookup } from '../../server/src/tracker/trust.util';
 import type { GithubComment } from '../../server/src/tracker/github.client';
 import { TICK_OUTCOME_MARKER } from '../../shared/types';
 

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { renderClaim } from '../../server/src/tracker/claim';
 import { TRACKER_LABELS } from '../../server/src/tracker/labels';
+import type { GithubComment, GithubResponse } from '../../server/src/tracker/github.client';
 import type { ClaimRecord } from '../../shared/types';
 
 /**
@@ -32,6 +33,37 @@ export const FAKE_REPO = 'futin/x';
 
 /** GitHub's sentence for a field a fine-grained token may not read — the one `refuseChecks` puts on every refused `statusCheckRollup`. */
 export const CHECKS_REFUSED = 'Resource not accessible by personal access token';
+
+/** The three ways a comment list answered `200` can be unreadable (#866), as `failNext` answers — what the wire carries, so the real client sees them. */
+export const UNREADABLE_BODIES: [string, { breaksOff: true } | { raw: string }][] = [
+  ['breaks off mid-body', { breaksOff: true }],
+  ['is not JSON', { raw: '<html>proxy</html>' }],
+  ['is a JSON object in place of the list', { raw: '{"message":"hello"}' }]
+];
+
+/**
+ * The same pages as a caller would see them if the client did NOT answer `status: 0` for them (#865): a `200` carrying no list. The client's own check hides
+ * every such page from its callers, so a case that only fakes the wire stays green with a caller's check gone; answering in the client's place is what
+ * pins the caller's (#866). `null` is a body that broke off or did not parse.
+ */
+export const UNREADABLE_PAGES: [string, GithubResponse<GithubComment[]>][] = (
+  [
+    ['no data', null],
+    ['an object in place of the list', { message: 'hello' }]
+  ] as [string, unknown][]
+).map(([name, data]) => [
+  name,
+  {
+    status: 200,
+    data: data as GithubComment[] | null,
+    etag: '"unreadable"',
+    next: null,
+    retryAfter: null,
+    secondary: false,
+    error: null,
+    rate: { limit: null, remaining: null, reset: null }
+  }
+]);
 
 export interface Call {
   method: string;
@@ -187,6 +219,10 @@ export class FakeGithub {
     repo?: string;
     /** Narrows a `/graphql` match to one operation name. */
     operation?: string;
+    /** The body's text, sent as it is — for a `200` that is not the JSON its endpoint documents (#866). */
+    raw?: string;
+    /** The headers land and the body breaks off: `text()` rejects, as undici's does on a socket that closes mid-body (#866). */
+    breaksOff?: boolean;
   } | null = null;
 
   /**
@@ -227,6 +263,12 @@ export class FakeGithub {
    * still 404s, which is what "the token cannot see it" looks like.
    */
   readonly extraRepos = new Set<string>();
+
+  /**
+   * The numbers whose `execute/<n>` branch is on origin, for the poller's `matching-refs` read (#995). `null` — the default — answers that path 404 as an
+   * unknown one, which the poller reads as "origin not read", so a suite that is not about it sees the sentence without a branch.
+   */
+  executeRefs: number[] | null = null;
 
   /** Rows per page. GitHub's own maximum is 100; a case that wants to prove a
    *  caller follows `Link` lowers this to 1. */
@@ -592,7 +634,12 @@ export class FakeGithub {
           f.graphqlError.type === 'RATE_LIMITED' ? { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Math.floor(Date.now() / 1000) + 3600) } : {};
         return new Response(JSON.stringify({ data: null, errors: [f.graphqlError] }), { status: 200, headers: { ...limited, ...f.headers } });
       }
-      return new Response(JSON.stringify({ message: f.message ?? 'failed on purpose' }), { status: f.status ?? 500, headers: f.headers });
+      if (f.breaksOff) {
+        const status = f.status ?? 200;
+        const text = (): Promise<string> => Promise.reject(new TypeError('terminated'));
+        return { status, ok: status >= 200 && status < 300, headers: new Headers(f.headers), text } as unknown as Response;
+      }
+      return new Response(f.raw ?? JSON.stringify({ message: f.message ?? 'failed on purpose' }), { status: f.status ?? 500, headers: f.headers });
     }
     const routed: { status: number; payload?: unknown; next?: string; etag?: string } =
       target !== undefined ? this.graphqlRoute(target, body) : this.route(method, url, body, headers['if-none-match']);
@@ -739,6 +786,11 @@ export class FakeGithub {
     const extra = this.extraRepoRoute(method, path);
     if (extra !== null) return extra;
     if (path === `/repos/${FAKE_REPO}/labels`) return { status: 200, payload: TRACKER_LABELS.map((l) => ({ name: l.name })) };
+
+    if (path === `/repos/${FAKE_REPO}/git/matching-refs/heads/execute/` && this.executeRefs !== null) {
+      const rows = this.executeRefs.map((n) => ({ ref: `refs/heads/execute/${n}`, object: { sha: this.sha(`execute/${n}`), type: 'commit' } }));
+      return { status: 200, payload: rows };
+    }
 
     // The repository-wide comment read the poller makes.
     if (path === `/repos/${FAKE_REPO}/issues/comments`) return this.page([...this.comments.values()].filter((c) => !this.hideFromRepoStream.has(c.id)), url);

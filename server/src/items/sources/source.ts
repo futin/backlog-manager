@@ -13,14 +13,24 @@ import type {
   ItemReleaseRequest,
   ItemPlanReviewRequest,
   ItemPlanReviewResult,
+  ItemPointsRequest,
+  ItemPointsResult,
+  ItemUnholdRequest,
+  ItemUnholdResult,
   ItemReviewRequest,
   ItemReviewResult,
   ItemStateRequest,
   ProjectSummary,
   Registry,
   RegistryProject,
-  SourceKind
+  SourceKind,
+  SyncInterval
 } from '../../../../shared/types';
+
+/** One request's shared reads, made by `ItemSource.begin` — today every repo's stored sync interval, a repo with no entry reading as the default. */
+export interface SourceContext {
+  readonly intervals: ReadonlyMap<string, SyncInterval>;
+}
 
 /**
  * The item-source seam (task-43, spec §4.1): one implementation per
@@ -41,6 +51,13 @@ export interface ItemSource {
   readonly kind: SourceKind;
 
   /**
+   * What this adapter reads ONCE for a whole request, however many projects it is then asked about (#934). `ItemsService` calls it at most once per request,
+   * before the adapter's first `list` or `summary`, and hands the answer to each of them; it keeps nothing between requests, so this is no cache with an age.
+   * Optional: `files` has nothing to read once. A `list` or `summary` called without a context reads for itself.
+   */
+  begin?(): Promise<SourceContext>;
+
+  /**
    * Every item of one registered project, plus the per-file errors that did
    * not abort the read. Same tolerant contract `scanProject` has: one
    * malformed item is an entry in `errors`, never a thrown request.
@@ -50,7 +67,7 @@ export interface ItemSource {
    * seam's signature does not change when the first tracker arrives — a
    * tracker adapter reads its repo off exactly this object.
    */
-  list(project: RegistryProject, marker: SourceMarker | null): Promise<{ items: BacklogItem[]; errors: string[] }>;
+  list(project: RegistryProject, marker: SourceMarker | null, context?: SourceContext): Promise<{ items: BacklogItem[]; errors: string[] }>;
 
   /**
    * One item's Markdown body, or `null` when this adapter will not serve it.
@@ -81,7 +98,7 @@ export interface ItemSource {
    * nothing to detail, and the fields exist on every summary so the shape
    * stays total (see `ProjectSummary` in shared/types.ts).
    */
-  summary(project: RegistryProject, marker: SourceMarker | null): Promise<SourceSummary>;
+  summary(project: RegistryProject, marker: SourceMarker | null, context?: SourceContext): Promise<SourceSummary>;
 
   /**
    * Whether this adapter can serve a project carrying this marker (#400). `resolveSource` answers `tracker` for any marker whose `kind` is known and never
@@ -123,7 +140,7 @@ export interface ItemSource {
    * than a gap: item files are written by the skills and by nothing else
    * (CLAUDE.md, "Item files are read-only to the server and client"). A files
    * project reaching a write route is a 400 saying so, produced by the ONE
-   * check that reads this field — never by ten routes each remembering to
+   * check that reads this field — never by twelve routes each remembering to
    * ask.
    */
   readonly writer?: ItemWriter;
@@ -249,10 +266,25 @@ export interface ItemWriter {
   review(project: RegistryProject, marker: SourceMarker, req: ItemReviewRequest): Promise<WriteOutcome<ItemReviewResult>>;
 
   /**
-   * Add or remove `plan-review` (the eleventh write route; backlog-tick). `review`'s twin, for the same reasons: it reads nothing first, a closed issue is
-   * not refused, and a removal that 404s is success — the caller's contract is "the label is not there".
+   * Add or remove `plan-review` (the eleventh write route; backlog-tick). `review`'s twin, for the same reasons: a closed issue is not refused, and a
+   * removal that 404s is success — the caller's contract is "the label is not there". It reads nothing first either, unless the caller sends `ifBodyHash`
+   * (#884), which is a question about the issue's body as it is now.
    */
   planReview(project: RegistryProject, marker: SourceMarker, req: ItemPlanReviewRequest): Promise<WriteOutcome<ItemPlanReviewResult>>;
+
+  /**
+   * Set the item's story points, or clear them with `null` (the twelfth write route). Unlike the three label routes above it always reads the issue fresh
+   * first: which labels to take off, and whether the item is a bug or a task at all, are both facts about the issue as it is now. The wanted label goes on
+   * before any other of our six comes off, so a write that stops half way leaves two scores — which the mapper reads as the higher one, with an error — and
+   * never none.
+   */
+  points(project: RegistryProject, marker: SourceMarker, req: ItemPointsRequest): Promise<WriteOutcome<ItemPointsResult>>;
+
+  /**
+   * End the hold a run's stop put on the item (the thirteenth write route), by stamping `cleared` on the claim comment that caused it — the one write it
+   * makes. `req.commentId` names that comment, and a fresh read decides whether it still is the item's hold (`clearVerdict`); a repeat succeeds unwritten.
+   */
+  unhold(project: RegistryProject, marker: SourceMarker, req: ItemUnholdRequest): Promise<WriteOutcome<ItemUnholdResult>>;
 
   /**
    * The claim that holds one item — the lowest live id, the holder `claim`

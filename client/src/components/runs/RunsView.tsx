@@ -9,6 +9,7 @@ import { useNow } from '../../hooks/useNow';
 import { useProjectSources } from '../../hooks/useProjectSources';
 import { machineLabelByHost } from '../../lib/dashboards';
 import { projectLabel } from '../../lib/project-label';
+import { parkedFor, parkedMarker } from '../../lib/resolve-parked';
 import { pickAuthority } from '../../lib/run-authority';
 import { runInvisibleElsewhere } from '../../lib/remote-run';
 import { startingOnText } from '../../lib/remote-starting';
@@ -18,6 +19,7 @@ import { runTone } from '../../lib/tones';
 import type { StateTone } from '../../lib/tones';
 import { RANGE_BUTTON, RANGE_SCOPE, RUN_RANGES } from '../../lib/run-range';
 import { RUN_STATUS_GLYPH, runDotTone, runStatusChip } from '../../lib/run-stage';
+import { useResolveParked } from '../../hooks/useResolveParked';
 import { useRunsMode } from '../../hooks/useRunsMode';
 import { aggregateRuns, formatUsd, runStageTotals, runUsageTotals, runWallMs, sumStageTotals } from '../../lib/run-stats';
 import { formatSpanCompact, lastReportedEntry } from '../../lib/run-time';
@@ -40,7 +42,7 @@ import { RunsSettings } from './RunsSettings';
 import { WatchdogMonitor } from './WatchdogMonitor';
 import type { RunRange } from '../../lib/run-range';
 import { resumeGate } from '../../../../shared/agent';
-import type { DashboardsView, RemoteStarting, StartingRun } from '../../../../shared/types';
+import type { DashboardsView, RemoteStarting, ResolveParkedRun, StartingRun } from '../../../../shared/types';
 import { useTimeZone } from '../../hooks/TimeZoneContext';
 
 /**
@@ -172,7 +174,7 @@ import { useTimeZone } from '../../hooks/TimeZoneContext';
 
 /**
  * `RUN_STATUS_GLYPH`/`RUN_STATUS_CLASS` key on the whole
- * RUN's own `status`, deliberately not `lib/run-stage.ts`'s `stageGlyph`/
+ * RUN's own `status`, deliberately not `lib/run-stage.ts`'s `STAGE_TONE`/
  * `stageChipClass`, which key on one ITEM's `RunStage` — a different union
  * that shares only one spelling (`failed`) and means something different
  * even there. Both pairs now live in `lib/run-stage.ts` itself (fix round 1
@@ -239,7 +241,7 @@ function LiveRow({ row, now, isSelected, onSelect }: { row: MergedRun; now: numb
   // stays derived rather than becoming a sixth `RunStatus`.
   const status = runStatusChip(authority.status, row.live);
   const crashed = row.live !== null && isCrashed(row.live);
-  const { completed, total } = queueCounts(authority);
+  const { completed, total, claimedOnly } = queueCounts(authority);
   const wall = runWallMs(authority, now);
   const attention = authority.attention.length;
   // The crashed row's own second line, composed once. `elapsedSince` is the
@@ -296,8 +298,16 @@ function LiveRow({ row, now, isSelected, onSelect }: { row: MergedRun; now: numb
         <span className="runs-row-wall">{wall === null ? '—' : formatSpanCompact(wall)}</span>
       </span>
       {/* `N of M items` over the 4 px fill. The words ride in the Meter's label slot and its value stays empty: the Meter's head is a space-between flex row, so
-          a label-only head keeps the sentence at the leading edge. A queue of none has nothing to be a fraction of, and draws the empty track. */}
-      <Meter label={`${completed} of ${total} items`} value="" fraction={total === 0 ? null : completed / total} tone={edge === 'grey' ? 'green' : edge} width="fill" height={4} />
+          a label-only head keeps the sentence at the leading edge. A queue of none has nothing to be a fraction of, and draws the empty track.
+          `claimed` for `items` on a remote run whose driver published no total: that count is only what the run has reached, and grows as it goes. */}
+      <Meter
+        label={`${completed} of ${total} ${claimedOnly ? 'claimed' : 'items'}`}
+        value=""
+        fraction={total === 0 ? null : completed / total}
+        tone={edge === 'grey' ? 'green' : edge}
+        width="fill"
+        height={4}
+      />
       {crashed && (
         <span className="runs-row-crashed" data-testid={`runs-live-crashed-${run.runId}`}>
           {[
@@ -373,7 +383,20 @@ function StartingRow({ starting, now }: { starting: StartingRun; now: number }):
  * A row **selects** the run into the detail sheet. Nothing opens: there is no
  * run modal on this page and none anywhere in this redesign.
  */
-function HistoryRow({ row, now, isSelected, onSelect }: { row: MergedRun; now: number; isSelected: boolean; onSelect: () => void }): JSX.Element {
+function HistoryRow({
+  row,
+  now,
+  isSelected,
+  onSelect,
+  parked = null
+}: {
+  row: MergedRun;
+  now: number;
+  isSelected: boolean;
+  onSelect: () => void;
+  /** What this run left parked, or `null` for no marker (`parkedOf` below). Text only: the row is a button, and the press is in the detail it opens. */
+  parked?: ResolveParkedRun | null;
+}): JSX.Element {
   const { run } = row;
   const authority = pickAuthority([row.live], run);
   const status = runStatusChip(authority.status, row.live);
@@ -424,6 +447,7 @@ function HistoryRow({ row, now, isSelected, onSelect }: { row: MergedRun; now: n
           </span>
         )}
       </span>
+      {parked !== null && <span className="runs-row-parked">{parkedMarker(parked)}</span>}
     </button>
   );
 }
@@ -518,8 +542,11 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
   // A clock tick while a usage-limit hold is on (#628), for one job: re-render this view so the hold pill drops once `until` passes. The runs poll is armed
   // only while a run is `running`, and a hold can outlive every running run (the tick and the meter hold too), so without this a pill could keep saying
   // "held until" a time already behind the reader until something else re-rendered the page. The value is unused — the render reads `Date.now()` below, the
-  // one clock every derivation here shares — and with no hold `useNow(false)` installs no interval at all.
-  useNow(usageHold !== null, 15_000);
+  // one clock every derivation here shares — and with neither reason `useNow(false)` installs no interval at all.
+  //
+  // A crashed run is the second reason (#883). Its row says `no heartbeat for <age>` and dates the last resume attempt against that same clock, and the runs
+  // poll re-renders the page only when an answer LANDS: with the API down every poll fails, and both readings would stand still past midnight.
+  useNow(usageHold !== null || liveRuns.some(isCrashed), 15_000);
   // Multi-dashboard task 10: the remotes' names, for a remote row's machine and a remote launch's `Starting on <machine>`. `null` until the first answer, which
   // both read as "no remote owns it" — a raw host or machine id is printed rather than nothing.
   const { view: dashboards } = useDashboards();
@@ -533,6 +560,10 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
   // component that reached for the hook itself would be a second place the
   // gate could be derived.
   const { status: agents } = useAgents();
+  // The parked items of this machine's ended runs, read once for the page: the selected run's block and every row's marker come from the same answer.
+  const { runs: parkedRuns, resolve: resolveParked } = useResolveParked();
+  const parkedOf = (row: MergedRun): ResolveParkedRun | null =>
+    parkedFor(parkedRuns, { project: row.run.project, runId: row.run.runId, remote: row.remote, status: pickAuthority([row.live], row.run).status });
   // Which of the section's two PAGES is showing. Persisted, unlike the two
   // filters below it — see `lib/runs-mode.ts` for why a view is section-like
   // where a filter is not — and read back through `isRunsMode` because
@@ -639,6 +670,7 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
   // Reading order top to bottom, and the selection resolved against it UNWINDOWED — `pickSelected` says why the visible list and not `merged`.
   const orderedRows = [...liveRows, ...history];
   const selectedRow = pickSelected(orderedRows, selected);
+  const selectedParked = selectedRow === undefined ? null : parkedOf(selectedRow);
 
   // Fix round 3: this used to be `filtered.map((m) => m.run)` — the
   // ARCHIVE record for every run, live-backed or not. A re-review caught
@@ -688,7 +720,7 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
   // rows are genuinely different shapes at the same width (§8.4.1) and a
   // single component forking on "am I live" would be one element carrying
   // both designs — the thing this redraw split apart.
-  const renderRows = (rows: readonly MergedRun[], Row: typeof LiveRow): JSX.Element[] =>
+  const renderRows = (rows: readonly MergedRun[], Row: typeof HistoryRow | typeof LiveRow): JSX.Element[] =>
     rows.map((row) => (
       <Row
         key={runKey(row.run.project, row.run.runId)}
@@ -696,6 +728,7 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
         now={now}
         isSelected={selectedRow !== undefined && selectedRow.run.project === row.run.project && selectedRow.run.runId === row.run.runId}
         onSelect={() => setSelected({ project: row.run.project, runId: row.run.runId })}
+        parked={parkedOf(row)}
       />
     ));
 
@@ -715,11 +748,11 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
       .join(' · ') || undefined;
 
   if (mode === 'ticks') {
-    // The third page, and the first that needs nothing from this component: it reads `GET /api/ticks` through its own hook and takes no props, so
-    // switching to it adds one request and hands it no run.
+    // The third page, and the first that needs no run from this component: it reads `GET /api/ticks` through its own hook, so switching to it adds one
+    // request. The one thing handed over is where its policy chip goes — the Settings page below, a mode of this same component (#883).
     return (
       <div className="board runs-board">
-        <TickMonitor />
+        <TickMonitor onOpenTickSettings={() => setStoredMode('settings')} />
       </div>
     );
   }
@@ -1103,6 +1136,7 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
                         projectSources.get(selectedRow.run.project)
                       )}
                       agentsOn={agents !== null && agents.enabled}
+                      parked={selectedParked === null ? null : { run: selectedParked, onResolve: resolveParked }}
                       gate={resumeGate(agents, selectedRow.run.project)}
                       resuming={resuming.has(selectedRow.run.project)}
                       onChanged={(kind) => {

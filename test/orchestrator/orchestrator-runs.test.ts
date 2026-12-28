@@ -19,6 +19,7 @@ import { SettingsRepository } from '../../server/src/settings/settings.repositor
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { listenLoopback } from '../helpers/app';
 import { ACCOUNT_A, ACCOUNT_B, PICKED_B } from '../helpers/accounts';
+import { DAMAGED_RUNS } from '../helpers/damaged-runs';
 import { resetStore, seedStore } from '../helpers/mongo';
 import { makeRegistry, runStateDir, writeRunFile } from '../helpers/store';
 import rawFixture from '../fixtures/orchestrator-run.json';
@@ -143,7 +144,8 @@ describe('GET /api/orchestrator/runs', () => {
   });
 
   it('reports a fresh running fixture with its queue passed through intact', async () => {
-    const run: OrchestratorRun = { ...fixture, updatedAt: new Date().toISOString() };
+    // A limit of 4, not the default the reader gives a file without one: only a value it could not have filled in proves it was read.
+    const run: OrchestratorRun = { ...fixture, fixLoopLimit: 4, updatedAt: new Date().toISOString() };
     writeRun(run);
 
     const res = await request(app.getHttpServer()).get('/api/orchestrator/runs').expect(200);
@@ -250,6 +252,39 @@ describe('GET /api/orchestrator/runs', () => {
 
     const res = await request(app.getHttpServer()).get('/api/orchestrator/runs').expect(200);
     expect(res.body.runs[0].queue[0].verification).toEqual([]);
+  });
+
+  // #885: the same repair for every other field a browser reader dereferences, asked at both routes the Runs page reads. A second project's healthy run sits
+  // beside each damaged one, because the harm was never the one bad item — it was every OTHER run leaving the page with it.
+  it.each(DAMAGED_RUNS)('answers 200 with $name repaired, and the healthy run beside it unchanged byte for byte', async ({ damage, repaired }) => {
+    const healthy = { ...fixture, fixLoopLimit: 4, project: '/abs/healthy', updatedAt: new Date().toISOString() };
+    const run = { ...healthy, project: fixture.project };
+    writeRunFile(orchHome, healthy.project, healthy);
+    writeRunFile(orchHome, run.project, damage(run));
+
+    const live = await request(app.getHttpServer()).get('/api/orchestrator/runs').expect(200);
+    // The entry less the four keys the route adds, so what is compared is the file as the browser gets it.
+    const fileOf = (project: string): unknown => {
+      const { fresh, pastRuns, pauseRequested, stopRequested, ...file } = live.body.runs.find((r: OrchestratorRun) => r.project === project);
+      expect({ fresh, pastRuns, pauseRequested, stopRequested }).toEqual({ fresh: true, pastRuns: 0, pauseRequested: false, stopRequested: false });
+      return file;
+    };
+    expect(fileOf(run.project)).toEqual(repaired(run));
+    expect(JSON.stringify(fileOf(healthy.project))).toBe(JSON.stringify(healthy));
+
+    const archive = await request(app.getHttpServer()).get('/api/orchestrator/archive').expect(200);
+    expect(archive.body.runs.map((r: OrchestratorRun) => r.project).sort()).toEqual([healthy.project, run.project].sort());
+  });
+
+  // #885: the route parses both stamps when a control request for the run is on disk, and `Date.parse` throws on an object that will not convert to text. That
+  // was a 500 for every project's run, and only while somebody was asking one of them to pause.
+  it('answers 200 for a run whose stamps will not convert to text while a pause request for it is on disk', async () => {
+    const updatedAt = new Date().toISOString();
+    writeRunFile(orchHome, fixture.project, { ...fixture, updatedAt, startedAt: { toString: 1 }, unpausedAt: { toString: 1 } });
+    writeControl(fixture.project, { kind: 'pause', project: fixture.project, runId: fixture.runId, requestedAt: updatedAt });
+    const res = await request(app.getHttpServer()).get('/api/orchestrator/runs').expect(200);
+    // With no readable start the request cannot be shown to be newer than it, which is what an absent stamp has always answered.
+    expect(res.body.runs[0]).toMatchObject({ runId: fixture.runId, pauseRequested: false, stopRequested: false });
   });
 
   // spec P4/P5. The two PR fields are read at the same two sites as the merge fields and degrade the same way — a reading of a run that already happened, so
@@ -618,6 +653,7 @@ describe('GET /api/orchestrator/runs', () => {
         fresh: status === 'running',
         remote: true,
         repo: 'owner/repo',
+        queueTotal: null,
         // Multi-dashboard task 6: a remote run now says which machine it is on. A host a configured remote's launch is waiting for changes nothing
         // here — bug-57's rule is that NO remote run retires a local placeholder, whatever host it carries.
         host: 'pro-mac'
@@ -823,6 +859,7 @@ describe('GET /api/orchestrator/runs', () => {
         fresh: true,
         remote: true,
         repo: 'owner/repo',
+        queueTotal: null,
         host: 'pro-mac'
       };
       jest.spyOn(app.get(RemoteRunsService), 'list').mockResolvedValue([remote]);

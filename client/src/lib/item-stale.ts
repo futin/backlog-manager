@@ -73,7 +73,7 @@ function ageInDays(stamp: string, now: number): number | null {
 /**
  * Has this item gone quiet — nobody has touched it inside the window?
  *
- * Three rules, each of which exists to stop an item disappearing for a reason
+ * Four rules, each of which exists to stop an item disappearing for a reason
  * that is not neglect:
  *
  * 1. **`updated ?? lastCommit ?? created`**, the precedence `lastTouched`
@@ -102,8 +102,12 @@ function ageInDays(stamp: string, now: number): number | null {
  *    question is the last card that should leave the human's surface. They
  *    return to Archive when the run exits them at `failed`/`skipped`/
  *    `ungroomed`; a merged one is in `done/` and stale to nobody.
+ * 4. **An item on hold is waiting, not neglected** (`BacklogItem.hold`). It is
+ *    rule 3's `parked`/`needs-answers` case once the run itself is over: the
+ *    stop outlives the run file, and only a person ends it, so the date says
+ *    how long they have been asked rather than how little anyone cares.
  *
- * `status === 'open'` is the fourth condition, and the one that is easy to
+ * `status === 'open'` is the last condition, and the one that is easy to
  * miss: staleness is about work that is waiting and being neglected. A done
  * item is not neglected, it is finished, and a rejected one is closed —
  * neither belongs in Archive's stale half (Archive holds rejections in a
@@ -128,7 +132,7 @@ function ageInDays(stamp: string, now: number): number | null {
  */
 export function isStale(item: BacklogItem, windowDays: number, now: number, runs: OrchestratorRunsPayload['runs']): boolean {
   if (item.status !== 'open') return false;
-  if (isInProgress(item) || runHoldsItem(item, runs)) return false;
+  if (isInProgress(item) || runHoldsItem(item, runs) || item.hold !== undefined) return false;
 
   const stamp = lastTouched(item);
   if (stamp === '') return false;

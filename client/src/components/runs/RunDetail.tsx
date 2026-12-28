@@ -5,11 +5,12 @@ import { useFetched } from '../../hooks/useFetched';
 import { useNow } from '../../hooks/useNow';
 import { fetchArchivedRun } from '../../lib/agents';
 import { projectLabel } from '../../lib/project-label';
-import { isNotRun, runDetailModel } from '../../lib/run-detail';
+import { runDetailModel } from '../../lib/run-detail';
 import type { RunDetailLive } from '../../lib/run-detail';
 import { stagePillTone } from '../../lib/run-stage';
 import { formatTurns, formatUsd, itemStageSpans, itemUsageTotals, runStageTotals } from '../../lib/run-stats';
 import { formatSpan, formatSpanCompact, itemQueueWaitMs } from '../../lib/run-time';
+import { isCrashed } from '../../lib/run-watchdog';
 import { RunControls } from '../RunControls';
 import type { RunControlsChange } from '../RunControls';
 import { Dot } from '../ui/Dot';
@@ -18,10 +19,12 @@ import type { GlyphName } from '../ui/Glyphs';
 import { Pill } from '../ui/Pill';
 import { SheetHead } from '../ui/Sheet';
 import { SubagentDisclosure } from '../ui/SubagentList';
+import { ResolveParkedBlock } from './ResolveParkedBlock';
 import { RowTime } from './RunRowTime';
 import { StageBars } from './StageBars';
 import { StageTrack } from './StageTrack';
-import type { OrchestratorArchiveRun, OrchestratorRun } from '../../../../shared/types';
+import { isNotRun } from '../../../../shared/agent';
+import type { OrchestratorArchiveRun, OrchestratorRun, ResolveParkedRequest, ResolveParkedRun } from '../../../../shared/types';
 import { useTimeZone } from '../../hooks/TimeZoneContext';
 
 /**
@@ -107,6 +110,7 @@ export function RunDetail({
   machine = null,
   invisibleElsewhere = false,
   agentsOn = false,
+  parked = null,
   gate,
   resuming,
   onChanged
@@ -139,6 +143,9 @@ export function RunDetail({
    *  disclosure: with agents off the subagents route answers 409, so the button could only ever open an error. Defaults to `false`, so a caller that
    *  forgets draws nothing rather than a disclosure that fails. */
   agentsOn?: boolean;
+  /** What this run left parked and the press that starts a session on it, or `null` when there is nothing to draw (`parkedFor`, lib/resolve-parked.ts). Decided
+   *  by the caller, which owns the one poll and draws the same entry's marker on the row. */
+  parked?: { run: ResolveParkedRun; onResolve: (req: ResolveParkedRequest) => Promise<void> } | null;
   /** task-17: the resume gate, from the same `resumeGate` call every host of
    *  `RunControls` has made — one host today (this sheet's head), and the
    *  prop stays so the component never reaches for a data source itself. */
@@ -160,7 +167,7 @@ export function RunDetail({
   // liveness actually flips (it goes stale, or finishes) with the same runId still selected. task-48: a remote row always carries its entry as `live`, so
   // that already skips one; `remote` states the rule rather than leaning on it — there is no run file on this machine to ask for.
   const archived = useFetched(
-    live !== null || remote ? null : () => fetchArchivedRun(summary.project, summary.runId),
+    live !== null || remote ? null : (signal) => fetchArchivedRun(summary.project, summary.runId, signal),
     [summary.project, summary.runId, live !== null, remote]
   );
   const fetchedRun: OrchestratorRun | null = archived.value;
@@ -184,12 +191,17 @@ export function RunDetail({
   // already written — so `useNow(false, ...)` installs no interval at all and
   // this render stays a pure function of its props, matching every other
   // archived-row reading on this pane. bug-29 narrowed the gate from presence
-  // to freshness for COST rather than correctness: a stale live entry now
-  // exists where it used to be `null`, and every clock on this pane already
-  // freezes itself on a dead heartbeat (`runWallMs`, `runStageTotals`,
+  // to freshness for COST rather than correctness: every duration on this
+  // pane freezes itself on a dead heartbeat (`runWallMs`, `runStageTotals`,
   // `runClockMs`, all through `runIsLive`), so a 1s interval on a crashed run
   // would only repaint numbers that cannot move.
-  const now = useNow(live?.fresh === true, 1_000);
+  //
+  // A crashed run still gets a clock, once a minute (#883): its "last
+  // heartbeat" line names the day once that is not today, and "today" ends at
+  // midnight with no event. The durations stay still under it — the model
+  // measures them at `durationNow`, which holds a crashed run at its heartbeat.
+  const fresh = live?.fresh === true;
+  const now = useNow(fresh || (live !== null && isCrashed(live)), fresh ? 1_000 : 60_000);
 
   // Every header/summary reading this sheet draws — the three-tier precedence
   // the file header describes, the counts, the facts strip, the notes and the
@@ -202,6 +214,7 @@ export function RunDetail({
     rows,
     runLive,
     clock,
+    durationNow,
     liveFresh,
     merged,
     branched,
@@ -376,8 +389,8 @@ export function RunDetail({
         // narrow cell of a wrapping facts grid is not readable, and the
         // `status` fact says `crashed` in its chip either way, so the box
         // keeps the sentence and the fact keeps the word. The Live row carries
-        // the age; this line carries a fixed stamp, which is a fact that never
-        // goes stale — and no interval is installed for a crashed run.
+        // the age; this line carries a stamp that names its day when that is not
+        // today (#883), which the pane's once-a-minute clock keeps true past midnight.
         <div className="run-detail-crashed" data-testid="run-detail-crashed">
           {/* Null-tolerant, matching the facts above: a run whose `updatedAt`
               will not parse is exactly the run the server already reads as
@@ -519,6 +532,9 @@ export function RunDetail({
         </>
       )}
 
+      {/* Body item 5, above the list it is about: the one thing on this sheet that still wants a person, once the run is over. */}
+      {parked !== null && <ResolveParkedBlock run={parked.run} gate={gate} onResolve={parked.onResolve} />}
+
       <div className="run-detail-heading">Items</div>
       <div className="run-drawer-queue" data-testid="run-detail-items">
         {rows.map((row) => {
@@ -608,7 +624,13 @@ export function RunDetail({
                   is a fact about the RUN this item is in, and `row` (a
                   per-item `DetailRow`) carries no such field — an item
                   cannot say which mode the run around it is running. */}
-              <StageTrack item={row} now={clock} live={runLive} mergeModeEffective={source.mergeModeEffective} />
+              <StageTrack
+                item={row}
+                now={clock}
+                live={runLive}
+                mergeModeEffective={source.mergeModeEffective}
+                fixLoopLimit={source.fixLoopLimit}
+              />
 
               {/* task-27: what this item's sessions cost, printed UNDER the
                   track's own durations rather than folded into the head's
@@ -714,7 +736,7 @@ export function RunDetail({
         <span className="run-detail-sub">queue wait excluded</span>
       </div>
       <div className="run-detail-rollup">
-        <StageBars totals={runStageTotals(source, now)} testId="run-detail-machine" />
+        <StageBars totals={runStageTotals(source, durationNow)} testId="run-detail-machine" />
       </div>
 
       {/* Attention sits LAST — the user's call on 2026-09-17, made while picking the wide layout, and a reversal of task-38's move of this block to the

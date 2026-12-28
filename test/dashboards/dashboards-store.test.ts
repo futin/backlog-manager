@@ -123,7 +123,8 @@ describe('dashboards settings in mongo', () => {
         await post('/home', { label: 'Max' }),
         await post('/settings', { threshold: 70 }),
         await post('/entries', { entry: pro }),
-        await post('/entries/delete', { name: 'Pro' })
+        await post('/entries/delete', { name: 'Pro' }),
+        await post('/entries/enabled', { name: 'Pro', enabled: false })
       ]) {
         expect(res.status).toBe(503);
         expect(res.body).toEqual({ error: 'database unavailable' });
@@ -142,7 +143,8 @@ describe('dashboards settings in mongo', () => {
       ['/home', { label: 'Max' }],
       ['/settings', { threshold: 70 }],
       ['/entries', { entry: pro }],
-      ['/entries/delete', { name: 'Pro' }]
+      ['/entries/delete', { name: 'Pro' }],
+      ['/entries/enabled', { name: 'Pro', enabled: false }]
     ] as const) {
       const res = await post(path, body).expect(503);
       expect(res.body.error).toContain('cannot be imported: does not parse as JSON');

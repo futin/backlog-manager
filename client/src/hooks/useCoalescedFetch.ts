@@ -25,7 +25,7 @@ function pageHidden(): boolean {
  *
  * `task` is read through a ref, so a caller may pass a fresh closure on every render without re-arming anything; the returned `trigger` is stable. It is
  * handed the flight's `AbortSignal`: every flight carries the poller's deadline (`POLL_FETCH_TIMEOUT_MS`, #758), so one request that never answers settles
- * as a failure and re-arms the chain instead of stopping it for good. A task that passes the signal to `fetch` also releases the hung connection; one that
+ * as a failure and re-arms the chain instead of stopping it for good. A task that hands the signal to its fetcher also releases the hung connection; one that
  * ignores it is still unstuck, because the poller races its promise against the deadline.
  *
  * A hidden tab parks the timer chain (`lib/coalesced-poll.ts`'s header has the why): this shell supplies the `document.visibilityState` read the pure
