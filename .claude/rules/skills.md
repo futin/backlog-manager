@@ -155,7 +155,8 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   neither to an issue that already exists. `IMPORT_KEYS` (`import-lib.mjs`) names every frontmatter key as
   carried or dropped, a guard holds it to the keys the readers read, and a key outside it is one stderr line per item, `<id>: not carried over: <keys>`,
   never a refusal. An over-cap body is cut at a
-  `## ` boundary and links the file at HEAD, which is why HEAD must be on an `origin/*` ref and `backlog/` must be clean — except that a resume ignores its own uncommitted marker
+  `## ` boundary outside a code fence (a done item's Outcome is likewise its last unfenced `## Outcome`, #1029) and links the file at HEAD, which is why
+  HEAD must be on an `origin/*` ref and `backlog/` must be clean — except that a resume ignores its own uncommitted marker
   (`?? backlog/source.json` or `A  backlog/source.json`, via `withoutResumeMarker`), which a stopped run always leaves and the link never points at;
   ` M backlog/source.json` still refuses. Every refusal leaves the project byte-identical, a mid-run
   failure deletes nothing, and `import` never commits. Why:

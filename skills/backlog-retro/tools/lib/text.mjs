@@ -72,6 +72,9 @@ function headline(sweep) {
       )
     );
   }
+  // The other half of rework (#1029), on a line of its own because the counts
+  // above are fix rounds only. No line at all when nothing crashed.
+  if (t.retries?.count > 0) lines.push(row('crash retries', `${t.retries.count} session(s), ${money(t.retries.costUsd)}`));
   lines.push(
     row(
       'median item wall',

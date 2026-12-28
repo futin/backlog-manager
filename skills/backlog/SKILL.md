@@ -164,8 +164,9 @@ bug's or task's `groomed-at:` becomes the `bm:groomed-at` line above the footer,
 is given one
 synthetic claim which is released immediately with those counters billed onto it, before the item is closed — a claim cannot be taken on a closed issue. So a
 done item, and a rejected item that started life as a bug, task, idea or refactor, are both created open (the rejected one under its original section, keeping
-its `type:*` label) and closed by a later request; only a born-rejected `oos-N` is created closed. A done item's `## Outcome` becomes its closing comment rather
-than part of the body. Then a second pass rewrites every cross-link (`bug-2` becomes `#5`, `from:` becomes a `_From #4._` line) now that every number is known.
+its `type:*` label) and closed by a later request; only a born-rejected `oos-N` is created closed. A done item's `## Outcome` — the last one outside
+a code fence — becomes its closing comment rather than part of the body. Then a second pass rewrites every cross-link (`bug-2` becomes `#5`, `from:` becomes a
+`_From #4._` line) now that every number is known.
 Only then are the item files deleted, and the files to commit are printed — the marker and the deletions are one change and have to be committed together. It
 never commits and never pushes.
 

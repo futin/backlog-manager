@@ -18,13 +18,6 @@ import { matchUsage } from './sessions.mjs';
 // as having achieved nothing.
 const SUCCESS_STAGES = new Set(['merged', 'branched']);
 
-// The two dispatch slots that are rework. `execute` is the work; a `retry`
-// is the runner going again after a crash and a `fix` is the reviewer
-// sending it back, and both cost money the item was not supposed to need.
-// A `limit` continuation is neither: it is the same work going on after a
-// usage limit, so it counts in `measured` and never as rework.
-const REWORK_KINDS = new Set(['fix', 'retry']);
-
 // ONE convention for a median, used everywhere one appears: the mean of the
 // two middle values on an even-length list, so two 30-minute items and two
 // 60-minute ones report 45 rather than an arbitrary one of them.
@@ -216,11 +209,23 @@ export function computeTotals(sweep) {
 
   const queueWaits = items.map((i) => i.queueWaitMin).filter((v) => Number.isFinite(v));
 
+  // The two dispatch slots that are rework. `execute` is the work; a `retry`
+  // is the runner going again after a crash and a `fix` is the reviewer
+  // sending it back, and both cost money the item was not supposed to need.
+  // A `limit` continuation is neither: it is the same work going on after a
+  // usage limit, so it counts in `measured` and never as rework.
+  //
+  // Two figures and never one (#1029): only a `fix` raises an item's
+  // `fixLoops`, so a retry's cost inside `fixLoops.costUsd` printed as
+  // "0 loop(s), $5.00". Rework as a whole is the two added up.
+  const costOfKind = (kind) => round2(sumCosts(sessions.filter((s) => s.kind === kind).map((s) => s.result?.costUsd)).sum);
+  const retries = { count: sessions.filter((s) => s.kind === 'retry').length, costUsd: costOfKind('retry') };
+
   const withFixLoop = items.filter((i) => i.fixLoops > 0);
   const fixLoops = {
     count: items.reduce((a, i) => a + i.fixLoops, 0),
     itemsAffected: withFixLoop.length,
-    costUsd: round2(sumCosts(sessions.filter((s) => REWORK_KINDS.has(s.kind)).map((s) => s.result?.costUsd)).sum),
+    costUsd: costOfKind('fix'),
     minutes: round2(items.reduce((a, i) => a + (i.stages.fixing ?? 0), 0)),
     byMode: fixLoopsByMode(sessions, reviews)
   };
@@ -323,6 +328,7 @@ export function computeTotals(sweep) {
       p90: p90(queueWaits)
     },
     fixLoops,
+    retries,
     verdicts,
     driftMinors: { total: driftTotal, byProject: driftByProject },
     context: { byProject },

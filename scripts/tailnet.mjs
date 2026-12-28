@@ -75,17 +75,21 @@ const DEFAULT_WEB_PORT = '5177';
 // `5180#web` stays one (unusable) value, as in compose — and a quoted value,
 // which ends at its closing quote whatever follows it. Still nothing else: no
 // escapes, no `${}` interpolation, no `export ` prefix, no multi-line values.
+//
+// A key written twice keeps its LAST line, as compose does (#1029): the first
+// one would register the serve on a port nothing listens on.
 export function readEnvVar(file, name) {
   if (!existsSync(file)) return undefined;
+  let value;
   for (const line of readFileSync(file, 'utf8').split('\n')) {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith('#')) continue;
     const eq = trimmed.indexOf('=');
     if (eq === -1) continue;
     if (trimmed.slice(0, eq).trim() !== name) continue;
-    return envValue(trimmed.slice(eq + 1).trim());
+    value = envValue(trimmed.slice(eq + 1).trim());
   }
-  return undefined;
+  return value;
 }
 
 function envValue(raw) {
@@ -101,11 +105,14 @@ function envValue(raw) {
 
 // The port, resolved the way compose resolves it: an exported variable wins
 // over the file, and the fallback is the default written into the compose
-// mapping. BM_ENV_FILE exists so the suite can point this at a temp file — the
+// mapping. That mapping is `${BM_WEB_PORT:-…}`, whose `:-` replaces an EMPTY
+// value as well as a missing one, so the two steps test different things
+// (#1029): "exported at all" picks the source — exported but empty still beats
+// the file — and "empty" then picks the default. BM_ENV_FILE exists so the suite can point this at a temp file — the
 // same escape hatch backlog.mjs gives with BM_REGISTRY_FILE.
 export function resolveWebPort(env = process.env) {
   const file = env.BM_ENV_FILE || join(REPO_ROOT, '.env');
-  const raw = env.BM_WEB_PORT ?? readEnvVar(file, 'BM_WEB_PORT') ?? DEFAULT_WEB_PORT;
+  const raw = (env.BM_WEB_PORT ?? readEnvVar(file, 'BM_WEB_PORT')) || DEFAULT_WEB_PORT;
   const port = Number(raw);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error(`BM_WEB_PORT is not a usable port: ${JSON.stringify(raw)}`);
