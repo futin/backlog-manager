@@ -6,17 +6,19 @@ import { act, renderHook } from '@testing-library/react';
 import { useAgents } from '../../client/src/hooks/useAgents';
 import { BOARD_TRACKER_POLL_MS, useBoard } from '../../client/src/hooks/useBoard';
 import { GITLAB_CLIENT_POLL_MS, useGitlab } from '../../client/src/hooks/useGitlab';
+import { GROOM_GROUPS_LIVE_POLL_MS, GROOM_GROUPS_POLL_MS, useGroomGroups } from '../../client/src/hooks/useGroomGroups';
 import { useOrchestratorArchive } from '../../client/src/hooks/useOrchestratorArchive';
 import { POLL_MS, useOrchestratorRuns } from '../../client/src/hooks/useOrchestratorRuns';
 import { useRefreshing } from '../../client/src/hooks/useRefreshing';
 import { SUBAGENTS_POLL_MS, useSubagents } from '../../client/src/hooks/useSubagents';
 import { TICKS_POLL_MS, useTicks } from '../../client/src/hooks/useTicks';
 import { useWatchdog, WATCHDOG_IDLE_POLL_MS, WATCHDOG_POLL_MS } from '../../client/src/hooks/useWatchdog';
+import { fetchGroomGroups } from '../../client/src/lib/groom-groups-api';
 import { POLL_FETCH_TIMEOUT_MS } from '../../client/src/lib/http';
 import { fetchSubagents } from '../../client/src/lib/subagents';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import { DEFAULT_WATCHDOG_CONFIG } from '../../shared/types';
-import type { AgentsStatus, GitlabPayload, OrchestratorRun, OrchestratorRunsPayload, ProjectSummary, TicksPayload, WatchdogPhase, WatchdogStatus } from '../../shared/types';
+import type { AgentsStatus, GitlabPayload, GroomGroup, OrchestratorRun, OrchestratorRunsPayload, ProjectSummary, TicksPayload, WatchdogPhase, WatchdogStatus } from '../../shared/types';
 import { expectAbortReachesFetch } from '../helpers/abort-reaches-fetch';
 
 /**
@@ -177,6 +179,15 @@ const SUBJECTS: Subject[] = [
     perRequest: 1,
     mount: () => renderHook(() => useSubagents('s-1')),
     body: () => ({ agents: [], running: 0, finished: 0 })
+  },
+  {
+    // The groom groups, read by `BoardView`. Armed constant `true`, because a group can start from another tab, so a POLLER and not GATED; its answer picks
+    // only the period, pinned in its own describe below. Appended last for the same index reason.
+    name: 'useGroomGroups',
+    periodMs: GROOM_GROUPS_POLL_MS,
+    perRequest: 1,
+    mount: () => renderHook(() => useGroomGroups()),
+    body: () => ({ groups: [] })
   }
 ];
 const POLLERS = SUBJECTS.filter((s) => s.periodMs !== null);
@@ -184,8 +195,10 @@ const POLLERS = SUBJECTS.filter((s) => s.periodMs !== null);
 // idle sweeper re-arms it on `WATCHDOG_IDLE_POLL_MS` instead of clearing the timer — so its case 9 is the period switch in its own describe below. Not
 // `useTicks` either: nothing in its answer can disarm it (it polls while `live`, which is the caller's choice and not the server's), so its case 9 is the
 // `live: false` describe below. Not `useGitlab` either: it is armed constant `true` — the Sources row needs the status whatever GitLab answers — so there is no
-// world in which its answer stops the clock. Nor `useSubagents` (#611), armed constant `true` for the same reason: its mount is the open disclosure.
-const GATED = POLLERS.filter((s) => s.name !== 'useWatchdog' && s.name !== 'useTicks' && s.name !== 'useGitlab' && s.name !== 'useSubagents');
+// world in which its answer stops the clock. Nor `useSubagents` (#611), armed constant `true` for the same reason: its mount is the open disclosure. Nor
+// `useGroomGroups`, whose answer moves the period and never the arming.
+const UNGATED = ['useWatchdog', 'useTicks', 'useGitlab', 'useSubagents', 'useGroomGroups'];
+const GATED = POLLERS.filter((s) => !UNGATED.includes(s.name));
 
 /** A `fetch` whose every call hangs until the test answers it. `answer` settles everything outstanding with the subject's body for `kind`. */
 function controlledFetch(subject: Subject): { fn: jest.Mock; answer: (kind: Kind) => Promise<void>; fail: () => Promise<void> } {
@@ -323,6 +336,44 @@ describe.each(POLLERS)('$name — no overlap on a slow answer (#277 case 7)', (s
 
 it('aborting the signal handed to fetchSubagents aborts its request (#804)', async () => {
   await expectAbortReachesFetch((signal) => fetchSubagents('s-1', signal), '/api/agents/sessions/s-1/subagents');
+});
+
+it('aborting the signal handed to fetchGroomGroups aborts its request (#804)', async () => {
+  await expectAbortReachesFetch((signal) => fetchGroomGroups(signal), '/api/agents/groom-groups');
+});
+
+describe('useGroomGroups — the period follows the groups', () => {
+  const groomGroup = (phase: GroomGroup['phase']): GroomGroup => ({
+    id: 'g1',
+    project: '/abs/tracker',
+    kind: 'group',
+    phase,
+    note: phase === 'unsure' ? 'may-have-started' : null,
+    sessionId: phase === 'unsure' ? null : 's-1',
+    machine: 'home',
+    startedAt: 1,
+    items: [{ id: '#1', title: 'one', state: 'queued' }],
+    stamped: []
+  });
+
+  it.each(['running', 'unsure'] as const)('asks every GROOM_GROUPS_LIVE_POLL_MS while a group is %s, and by the minute once it has ended', async (phase) => {
+    let groups = [groomGroup('ended'), groomGroup(phase)];
+    const f = controlledFetch({ ...(SUBJECTS.find((s) => s.name === 'useGroomGroups') as Subject), body: () => ({ groups }) });
+    renderHook(() => useGroomGroups());
+    await f.answer('live');
+
+    await advance(GROOM_GROUPS_LIVE_POLL_MS - 1);
+    expect(f.fn).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(f.fn).toHaveBeenCalledTimes(2);
+
+    groups = [groomGroup('ended')];
+    await f.answer('live');
+    await advance(GROOM_GROUPS_POLL_MS - 1);
+    expect(f.fn).toHaveBeenCalledTimes(2);
+    await advance(1);
+    expect(f.fn).toHaveBeenCalledTimes(3);
+  });
 });
 
 /** Flips `document.visibilityState` (a getter jsdom pins to `visible`) and fires the event the shell listens for. */

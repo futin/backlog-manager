@@ -5,6 +5,7 @@ import { useBoard } from '../../hooks/useBoard';
 import { useTicks } from '../../hooks/useTicks';
 import { awaitsPlanReview, planReviewTally } from '../../lib/plan-review';
 import { useDashboards } from '../../hooks/useDashboards';
+import { useGroomGroups } from '../../hooks/useGroomGroups';
 import { SLOW_CLOCK_MS, useNow } from '../../hooks/useNow';
 import { machineLabelByHost, remoteHostsOf } from '../../lib/dashboards';
 import { startingOnForItem } from '../../lib/remote-starting';
@@ -19,13 +20,14 @@ import { NATURAL_DIR, liveRank, resolveSortKey, sortItems } from '../../lib/boar
 import type { SortDir, SortKey } from '../../lib/board-sort';
 import { disabledReason } from '../../lib/gate-view';
 import { executeBlock, groomItemBlock } from '../../lib/groom-draft';
+import { liveGroups, queuedBehind } from '../../lib/groom-groups';
 import { withinPoints } from '../../lib/orchestrate-draft';
 import { buildProjectHues } from '../../lib/project-hue';
 import { projectName } from '../../lib/project-label';
 import { narrowToSource, projectsIn } from '../../lib/sources';
 import type { SourceSection } from '../../lib/sources';
 import { projectKey } from '../../lib/view-keys';
-import { projectDispatchGate, queueItemIs } from '../../../../shared/agent';
+import { groomQueuedReason, projectDispatchGate, queueItemIs } from '../../../../shared/agent';
 import { FilterBar, FilterSection, ProjectPicks } from '../FilterBar';
 import type { FilterBarSort } from '../FilterBar';
 import { Band } from '../ui/Band';
@@ -34,6 +36,7 @@ import { GatedChip } from '../ui/GatedChip';
 import { Segmented } from '../ui/Segmented';
 import { BoardColumn } from './BoardColumn';
 import type { BoardColumnSlug } from './BoardColumn';
+import { GroomGroupLines } from './GroomGroupLines';
 import { ItemCard } from './ItemCard';
 import type { RunCardState } from '../../lib/live-bar';
 import { ItemModal } from './ItemModal';
@@ -162,6 +165,8 @@ export default function BoardView({ source }: { source: SourceSection }) {
   // Multi-dashboard task 10: the remotes' names and hosts. `null` until the first answer, which every reader below treats as "no remotes" — a card draws no
   // machine badge and offers no Stop & release for a remote claim for that one fetch, rather than guessing.
   const { view: dashboards } = useDashboards();
+  // The page's one read of the groom groups: its lines, its cards' marks and its launch blocks all come from it.
+  const { groups: groomGroups, refresh: refreshGroomGroups, ...groomPresses } = useGroomGroups();
   /* Separate from `open`: the sheet can be opened from a card (modal closed)
      or from inside the modal (the modal stays open behind it), so one piece of
      state cannot serve both. */
@@ -505,15 +510,18 @@ export default function BoardView({ source }: { source: SourceSection }) {
     return project === undefined ? null : trackerLine(project, now);
   };
 
-  // The run block, then the sync-off one (#17), on one prop — `itemRunBlock` (lib/item-surface.ts) owns the order and why.
-  const runBlockFor = (item: BacklogItem): string | null => itemRunBlock(item, runs, starting, projects);
+  // The run block, then a groom group's, then the sync-off one (#17), on one prop — `itemRunBlock` (lib/item-surface.ts) owns the order and why.
+  const queuedIn = liveGroups(groomGroups);
+  const runBlockFor = (item: BacklogItem): string | null => itemRunBlock(item, runs, starting, queuedIn, projects);
 
   /* The orchestrator:queued reading (spec §4.2). This machine's runs AND the remote ones, through `remoteAsLive` — the label is written by whichever
      machine's driver queued the item, so a board that consulted only its own runs would call every other machine's live queue stale. The full `runs`, not
      `freshRuns`: `queuedReading` does its own freshness, and must see a `paused` run that `fresh` alone would not vouch for. Built once per render rather
      than per card. */
   const queueHolders = [...runs, ...remote.map(remoteAsLive)];
-  const queuedFor = (item: BacklogItem): 'live' | 'stale' | null => queuedReading(item, queueHolders, now);
+  // An item both queues hold wears the orchestrator's band: that label is on the issue for every machine to read, and a groom group is this server's memory.
+  const queuedFor = (item: BacklogItem): 'live' | 'stale' | 'groom' | null =>
+    queuedReading(item, queueHolders, now) ?? (groomQueuedReason(queuedIn, item) === null ? null : 'groom');
 
   /* Multi-dashboard task 10: where a card's work is, when that is another machine. `running on Pro` for a live hand claim a remote's host owns, else
      `Starting on Pro` for a card dispatch sent there that has not claimed yet — the claim, once it lands, replaces the starting entry rather than doubling it.
@@ -708,6 +716,17 @@ export default function BoardView({ source }: { source: SourceSection }) {
         </div>
       )}
 
+      <GroomGroupLines
+        groups={groomGroups}
+        presses={groomPresses}
+        project={projectValue === ALL ? null : projectValue}
+        projects={registered}
+        hues={hues}
+        dashboards={dashboards}
+        linkBase={settings.linkBase}
+        onStopped={refetch}
+      />
+
       {loading ? (
         <div className="board-empty">loading…</div>
       ) : error && all.length === 0 ? (
@@ -783,8 +802,12 @@ export default function BoardView({ source }: { source: SourceSection }) {
              here rather than in the modal because this view owns the clock and
              the project list, exactly as it does for `runBlock` and `now`. */
           trackerLine={trackerLineFor(openItem)}
-          // #225 — a released claim reads on the next payload, not on the next poll tick.
-          onReleased={refetch}
+          // #225 — a released claim reads on the next payload, not on the next poll tick. The groups too: the release may have ended one's session.
+          onReleased={() => {
+            refetch();
+            void refreshGroomGroups();
+          }}
+          queuedBehind={queuedBehind(groomGroups, openItem)}
           // #367 — an approved plan reads on the next payload, and `openItem` hands the modal that fresh copy.
           onApproved={refetch}
           // A lifted in-review label reads on the next payload, the same way.
@@ -848,7 +871,11 @@ export default function BoardView({ source }: { source: SourceSection }) {
           groomBlockFor={groomBlockFor}
           starting={starting.some((s) => s.project === orchestrating)}
           onClose={() => setOrchestrating(null)}
-          refresh={refreshRuns}
+          // Either side's Start: a run shows in the runs, a groom in the groups.
+          refresh={() => {
+            void refreshRuns();
+            void refreshGroomGroups();
+          }}
         />
       )}
     </div>

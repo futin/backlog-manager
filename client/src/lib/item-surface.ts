@@ -1,4 +1,4 @@
-import { runClaimBlock } from '../../../shared/agent';
+import { groomQueuedReason, runClaimBlock } from '../../../shared/agent';
 import type { BacklogItem, ItemsIndex, OrchestratorRunsPayload, ProjectSummary } from '../../../shared/types';
 import { itemSyncOff } from './tracker';
 
@@ -55,9 +55,11 @@ export function surfaceWarnings(registered: readonly Pick<ProjectSummary, 'name'
 }
 
 /**
- * Why a card's dispatch control is disabled by something the card cannot read, or `null`: the run block, then the sync-off one (#17). Both are facts from a
- * payload the card does not hold — the run list, the project list — and both DISABLE, so they ride one prop. The run block first, because a claimed item is
- * the more specific reason and the one whose fix is not a setting.
+ * Why a card's dispatch control is disabled by something the card cannot read, or `null`: the run block, then a groom group that has not reached the item yet,
+ * then the sync-off one (#17). All are facts from a payload the card does not hold — the run list, the groups, the project list — and all DISABLE, so they ride
+ * one prop. The run block first, because a claimed item is the more specific reason and the one whose fix is not a setting.
+ *
+ * `queuedIn` is the LIVE groups (`liveGroups`, lib/groom-groups.ts) and required, so a surface that does not read them says so with an empty list.
  *
  * `starting` is required, never defaulted (bug-21, `.claude/rules/board.md`): a starting entry blocks what a run file blocks, on every surface.
  *
@@ -69,7 +71,8 @@ export function itemRunBlock(
   item: BacklogItem,
   runs: OrchestratorRunsPayload['runs'],
   starting: OrchestratorRunsPayload['starting'],
+  queuedIn: Parameters<typeof groomQueuedReason>[0],
   projects: readonly ProjectSummary[] | null
 ): string | null {
-  return runClaimBlock(item, runs, starting) ?? itemSyncOff(item, projects);
+  return runClaimBlock(item, runs, starting) ?? groomQueuedReason(queuedIn, item) ?? itemSyncOff(item, projects);
 }
