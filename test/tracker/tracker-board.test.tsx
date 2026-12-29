@@ -525,6 +525,15 @@ describe('queuedStripFor', () => {
     expect(queuedStripFor('groom', null, null)).toEqual({ word: 'queued for groom', state: 'live' });
   });
 
+  it('ends the groom band with the machine that will come to the item, when it has a name', () => {
+    expect(queuedStripFor('groom', null, null, 'Pro')).toEqual({ word: 'queued for groom · on Pro', state: 'live' });
+    expect(queuedStripFor('groom', null, null, null)?.word).toBe('queued for groom');
+  });
+
+  it('puts no machine on the orchestrator’s band, which is not that groom’s', () => {
+    expect(queuedStripFor('live', null, null, 'Pro')?.word).toBe('queued');
+  });
+
   it('draws nothing without a label', () => {
     expect(queuedStripFor(null, null, null)).toBeNull();
     expect(queuedStripFor(undefined, null, null)).toBeNull();
@@ -534,12 +543,14 @@ describe('queuedStripFor', () => {
     expect(queuedStripFor('live', bar, null)).toBeNull();
     expect(queuedStripFor('stale', bar, null)).toBeNull();
     expect(queuedStripFor('groom', bar, null)).toBeNull();
+    expect(queuedStripFor('groom', bar, null, 'Pro')).toBeNull();
   });
 });
 
 describe('queuedStripFor under a hold', () => {
   it('draws nothing: being stopped for a person is the fact to act on', () => {
     expect(queuedStripFor('groom', null, { word: 'needs you', title: 'why' })).toBeNull();
+    expect(queuedStripFor('groom', null, { word: 'needs you', title: 'why' }, 'Pro')).toBeNull();
   });
 });
 

@@ -2544,13 +2544,13 @@ const UNREGISTER_USAGE = `usage: backlog.mjs unregister <project path>`
 
 // One constant for both verbs: they are a pair, and someone who mistyped one
 // of them is the person most likely to want the other named right there.
-// `--as` is shown on the start line only, and `--abandon`/`--keep-started`
+// `--as` and `--next` are shown on the start line only, and `--abandon`/`--keep-started`
 // on the stop line only — each flag belongs to exactly one verb (see the CLI
 // block below for why: stop reads phase off the file rather than taking it
 // as a flag, and start has no dead marker of its own to walk away from or
 // preserve), and showing a flag on the wrong line would tell the caller the
 // opposite of what that verb actually accepts.
-const START_STOP_USAGE = `usage: backlog.mjs start <id> [--as groom|execute]
+const START_STOP_USAGE = `usage: backlog.mjs start <id> [--as groom|execute] [--next "<ids>"]
        backlog.mjs stop <id> [--abandon] [--keep-started]`
 
 // `github` is spelled out as a positional rather than accepted implicitly, even though it is the only value this build knows: the marker's `kind` names a
@@ -3170,10 +3170,16 @@ async function runCommand(argv) {
     let sawAsFlag = false
     let sawAbandonFlag = false
     let sawKeepStartedFlag = false
+    let next
+    let sawNextFlag = false
     for (let i = 2; i < argv.length; i++) {
       if (argv[i] === '--as') {
         sawAsFlag = true
         phase = argv[i + 1]
+        i++
+      } else if (argv[i] === '--next') {
+        sawNextFlag = true
+        next = argv[i + 1]
         i++
       } else if (argv[i] === '--abandon') {
         sawAbandonFlag = true
@@ -3203,6 +3209,13 @@ async function runCommand(argv) {
       return 1
     }
     if (sawAsFlag && phase === undefined) {
+      console.error(START_STOP_USAGE)
+      return 1
+    }
+    // `--next` is the rest of a grooming session's list, so it belongs to a groom's start and to nothing else. Refused rather than dropped: whoever passed it
+    // would believe that other machines now show those items as queued. A files project refuses the same shapes and then ignores the list, because only a
+    // claim comment can carry it and one command line has to serve both kinds of project.
+    if (sawNextFlag && (cmd !== 'start' || next === undefined || phase !== 'groom')) {
       console.error(START_STOP_USAGE)
       return 1
     }
@@ -3241,11 +3254,23 @@ async function runCommand(argv) {
             return 1
           }
           const session = sessionIdentity()
+          // Only the ids' shape is decided here. A duplicate, the claimed item itself and a list too long are the route's to refuse, so one place says it.
+          const queued = (next ?? '')
+            .split(/[\s,]+/)
+            .filter((word) => word !== '')
+            .map((word) => Number(trackerId(word, r.mode.repo).slice(1)))
           let claimed
           try {
             // `host` beside the session, never inside it (bug-46): the server must not derive one, because it may be running in the compose stack where
             // `os.hostname()` is a container id rather than the machine anybody is sitting at.
-            claimed = await apiPost('claim', { project, id: wanted, phase, session, host: hostIdentity() })
+            claimed = await apiPost('claim', {
+              project,
+              id: wanted,
+              phase,
+              session,
+              host: hostIdentity(),
+              ...(queued.length === 0 ? {} : { next: queued })
+            })
           } catch (e) {
             /* A lost race is reported with the AGE of the holder's heartbeat, which the server computed on its own clock and put in the payload — the CLI
                must not subtract two clocks to get it. The age is the evidence a reader decides on: fresh means somebody is working it right now, stale past

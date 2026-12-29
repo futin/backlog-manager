@@ -245,7 +245,7 @@ What each verb does differently, and the seven that exist only here:
 | `show`           | prints the URN, a frontmatter-shaped block, `---`, and **the body** — there is no file to read afterwards. `--json` adds `updatedAt` and the claim |
 | `board`          | `GET /api/items`, filtered to this project's open rows, printed by the same code path                                                              |
 | `move`           | `state`; `--outcome <file>` becomes the closing comment (refused in files mode); a bare or repeated `--outcome` or any other token is usage exit `1`, no request |
-| `start` / `stop` | the claim protocol. `--as` REQUIRED on `start`; `stop` rediscovers the claim, bills the counters and releases                                      |
+| `start` / `stop` | the claim protocol. `--as` REQUIRED on `start`; `stop` rediscovers the claim, bills the counters and releases. `--next "<ids>"`, legal only beside `--as groom`, puts the ids a groom of several items has not come to yet on the claim, so every machine shows them as queued; an empty value sends nothing, and a files project checks the flag's shape and ignores the list |
 | `heartbeat`      | new — says this session still holds the item; refused (exit `1`) on another session's claim, naming both sessions and, when the claim recorded one, both machines (bug-45, bug-46). Files mode: exit `1` |
 | `abort`          | new — releases a LIVE claim this machine's own dead session left behind (bug-48): refused unless the claim's `host` equals `hostIdentity()` and Claude Code's session registry (`<configDir>/sessions/*.json`) holds no running entry for the holder — and refused as `cannot tell` when that registry is unreadable, malformed, or has no running entry for the aborting session itself (bug-49); a board-dispatched `claude -p` session between turns has no entry either, and reads as gone; releases with `reason: 'aborted'` and no `counters`. A dead claim exits `0` saying the next `start` retires it. Files mode: exit `1`, naming `stop <id> --abandon` |
 | `comment`        | new — appends a comment. Files mode: exit `1`                                                                                                      |
@@ -380,7 +380,8 @@ reports `record`. The skill never runs by hand and never decides anything itself
 
 **`decide` prints one JSON line.** `execute <id>` (the next ready bug or task, off the working tree, while fewer than `--max-prs` `execute/*` pull requests are
 open), `groom <id>` (an ungroomed bug's fix, or a refactor promoted to a task, while fewer than `--max-plans` items carry `plan-review`), `recover` (a lock
-older than `--lock-ttl` minutes was found and claimed), `busy` (the project is occupied — what counts is in [rules/skills.md](../../.claude/rules/skills.md)) or
+older than `--lock-ttl` minutes was found and claimed), `busy` (the project is occupied — what counts is in [rules/skills.md](../../.claude/rules/skills.md),
+and the reason names it: `live claim on #5`, or `groom queue on #4` for an item a groom of several still has to reach) or
 `idle` (nothing worth starting, or a tracker project whose stack is down — or whose tracker cache the tool cannot trust yet, #332). Execute wins over groom. An
 omitted `--max-prs` / `--max-plans` is `tick.json`'s `maxPrs` / `maxPlans` (Runs › Settings › Backlog tick, 1–10), else 2 / 3 — the flag always wins (#378).
 `tick.json`'s boolean `lowRiskAutoMerge` (default off, no CLI flag: it is a policy, not a cap) makes `decide` append `--low-risk-auto-merge` to an execute's

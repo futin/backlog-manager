@@ -27,7 +27,7 @@ import { projectName } from '../../lib/project-label';
 import { narrowToSource, projectsIn } from '../../lib/sources';
 import type { SourceSection } from '../../lib/sources';
 import { projectKey } from '../../lib/view-keys';
-import { groomQueuedReason, projectDispatchGate, queueItemIs } from '../../../../shared/agent';
+import { groomElsewhereReason, groomQueuedReason, projectDispatchGate, queueItemIs } from '../../../../shared/agent';
 import { FilterBar, FilterSection, ProjectPicks } from '../FilterBar';
 import type { FilterBarSort } from '../FilterBar';
 import { Band } from '../ui/Band';
@@ -511,25 +511,30 @@ export default function BoardView({ source }: { source: SourceSection }) {
     return project === undefined ? null : trackerLine(project, now);
   };
 
-  // The run block, then a groom group's, then the sync-off one (#17), on one prop — `itemRunBlock` (lib/item-surface.ts) owns the order and why.
+  // The run block, then a groom group's, then another machine's groom, then the sync-off one (#17), on one prop — `itemRunBlock`
+  // (lib/item-surface.ts) owns the order and why.
   const queuedIn = liveGroups(groomGroups);
-  const runBlockFor = (item: BacklogItem): string | null => itemRunBlock(item, runs, starting, queuedIn, projects);
+  const machineByHost = (host: string | undefined): string | null => machineLabelByHost(dashboards, host);
+  const runBlockFor = (item: BacklogItem): string | null => itemRunBlock(item, runs, starting, queuedIn, machineByHost, projects);
 
   /* The orchestrator:queued reading (spec §4.2). This machine's runs AND the remote ones, through `remoteAsLive` — the label is written by whichever
      machine's driver queued the item, so a board that consulted only its own runs would call every other machine's live queue stale. The full `runs`, not
      `freshRuns`: `queuedReading` does its own freshness, and must see a `paused` run that `fresh` alone would not vouch for. Built once per render rather
      than per card. */
   const queueHolders = [...runs, ...remote.map(remoteAsLive)];
-  // An item both queues hold wears the orchestrator's band: that label is on the issue for every machine to read, and a groom group is this server's memory.
+  // An item both queues hold wears the orchestrator's band: a run executes what it queued, so that is the plan with more behind it.
+  const inOwnGroup = (item: BacklogItem): boolean => groomQueuedReason(queuedIn, item) !== null;
   const queuedFor = (item: BacklogItem): 'live' | 'stale' | 'groom' | null =>
-    queuedReading(item, queueHolders, now) ?? (groomQueuedReason(queuedIn, item) === null ? null : 'groom');
+    queuedReading(item, queueHolders, now) ?? (inOwnGroup(item) || groomElsewhereReason(item, null) !== null ? 'groom' : null);
+  // This board's own group answers for its items whole, whatever the claims say: the button's reason is that group's, so the band names no other machine.
+  const queuedMachineFor = (item: BacklogItem): string | null => (inOwnGroup(item) ? null : machineByHost(item.queuedGroom?.host));
 
   /* Multi-dashboard task 10: where a card's work is, when that is another machine. `running on Pro` for a live hand claim a remote's host owns, else
      `Starting on Pro` for a card dispatch sent there that has not claimed yet — the claim, once it lands, replaces the starting entry rather than doubling it.
      `remoteHosts` is the same set the item modal's claim control reads, so the badge and Stop & release agree about which claims are remote. */
   const remoteHosts = remoteHostsOf(dashboards);
   const machineFor = (item: BacklogItem): string | null =>
-    remoteBadge(item, (host) => machineLabelByHost(dashboards, host), now) ?? startingOnForItem(item, remoteStarting, dashboards);
+    remoteBadge(item, machineByHost, now) ?? startingOnForItem(item, remoteStarting, dashboards);
 
   // The sheet's Groom side blocks what the item's own card would, by the same readings (`groomItemBlock`, lib/groom-draft.ts).
   const groomBlockFor = (item: BacklogItem): string | null =>
@@ -776,8 +781,9 @@ export default function BoardView({ source }: { source: SourceSection }) {
                     runBlock={runBlockFor(item)}
                     reverify={reverifyAgents}
                     queued={queuedFor(item)}
+                    queuedMachine={queuedMachineFor(item)}
                     machine={machineFor(item)}
-                    holdMachine={machineLabelByHost(dashboards, item.hold?.host)}
+                    holdMachine={machineByHost(item.hold?.host)}
                   />
                 ))}
               </BoardColumn>

@@ -56,7 +56,9 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   from proved ids alone, under `[backlog-group]` or `[backlog-group-finish]`, which `skills/backlog-groom/SKILL.md` matches, and it is measured against
   `JIRA_PROMPT_MAX` before anything is reserved. The reservation takes every item in `itemSpawning` with no `await` between the last check and the last `set`,
   and the group is stored before those entries go. `groomQueuedReason` (`shared/agent.ts`) refuses every item launch of this server while a LIVE group has the
-  item `queued`; each launch asks `GroomProgressService.refreshOpen` first, and `startingBlock` asks it again. States are DERIVED there from the items and the
+  item `queued`; each launch asks `GroomProgressService.refreshOpen` first, and `startingBlock` asks it again. Its other half, `groomElsewhereReason`, comes
+  right after it in `plan` and `itemLaunchBlock` and reads `BacklogItem.queuedGroom`, the list a session publishes on its claim (tracker projects); it ignores an
+  entry with `dispatched`, takes the machine's label from `DashboardsService.byHost`, and `startingBlock` does not ask it. States are DERIVED there from the items and the
   session's row, and a failed read changes nothing; `left` exists only once the group has `ended`. An `unsure` group ends `RUN_STALE_MS` after its last change
   with nothing in progress; a running one whose machine is confirmed gone from Settings turns `unsure`, and back once it is configured again. A `group` is
   one-shot; a `finish` is not, has remote control on, and drops a refused item instead of refusing. A files project takes one group at a time. Stop releases

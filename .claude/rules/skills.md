@@ -55,7 +55,8 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   ONE verdict — `execute`, `groom`, `recover`, `busy` or `idle` — and writes the lock only for the first two; the skill carries that verdict out in its own
   session and ends with `record`, which releases it. Busy is any of: a `running` or `paused` orchestrator run, a board-started run with no run file yet (read
   through the API, so skipped with the stack down), a `started:` marker on any open item in the main checkout or a linked worktree (the orchestrator's
-  `.worktrees/<id>`, execute's `.worktrees/execute-<id>` and a PR-mode groom's `.worktrees/groom-<id>` trees skipped), a live claim, or a remote run
+  `.worktrees/<id>`, execute's `.worktrees/execute-<id>` and a PR-mode groom's `.worktrees/groom-<id>` trees skipped), a live claim, an open tracker item with
+  `queuedGroom`, `dispatched` or not (`groom queue on <id>`, said after any live claim), or a remote run
   that is `running` and `fresh`, or `paused` with an `updatedAt` younger than 15 minutes (the server calls no finished status fresh, #878).
   Execute is capped by the open PRs whose head starts `execute/` (`gh pr list --state open --limit 500`; no `gh`, a failure,
   a `gh` still running after 15 s, unparseable output or 500 results is `cannot count open PRs`) and groom by the items carrying `plan-review`, each cap the
@@ -166,7 +167,8 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   the CLI as an unknown key, passed through verbatim by the API, and badged only for the values `REFACTOR_KINDS` lists. `backlog-execute` refuses the section
   outright. Why: [invariants.md](docs/subsystems/invariants.md#refactors-is-a-peer-section-not-a-facet-on-ideas)
 - **`started:` and `phase:` are the lifecycle keys allowed in frontmatter, and neither is a status** — the `status:` ban stands.
-  `start <id> [--as groom|execute]` writes `started:` (second-precision UTC) and, with `--as`, `phase: groom` / `phase: execute`; `stop <id>` bills
+  `start <id> [--as groom|execute] [--next "<ids>"]` writes `started:` (second-precision UTC) and, with `--as`, `phase: groom` / `phase: execute` (`--next` goes
+  on a tracker claim alone, only beside `--as groom`, and writes nothing here); `stop <id>` bills
   `groom-elapsed:`/`execute-elapsed:` and `groom-tokens:`/`execute-tokens:` — four permanent, accumulating integer counters behind ONE billable gate — then
   removes `phase:` and, unless `--keep-started`, `started:` too. Cache reads are excluded from the token count; attribution is whole-session-within-the-window;
   an unattributable count writes no key, never `0`. `updated:` is stamped by every `start` and every `stop`, never by `move`. Written only by `start`/`stop`,

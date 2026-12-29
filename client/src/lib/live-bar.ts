@@ -225,15 +225,23 @@ export type QueuedStrip = {
  *
  * A held item keeps the band too, through `held`: both can be true of one item, and being stopped for a person is the fact to act on.
  *
- * `groom` is the other plan: a groom group started from the board has not reached the item. Its word is its own because no run is involved, and only one of the
- * two is ever handed in (`BoardView` lets the orchestrator's win).
+ * `groom` is the other plan: a groom session has not reached the item yet, one started from this board or, on a tracker project, anywhere. Its word is its own
+ * because no run is involved, and only one of the two is ever handed in (`BoardView` lets the orchestrator's win).
+ *
+ * `machine` is the label of the machine that session runs on, already looked up (`machineLabelByHost`), for the `groom` reading alone: the orchestrator's label
+ * names no machine, and the one that has a groom queued need not be the one whose run holds the item.
  *
  * No elapsed reading on the right: the label has no timestamp to age, and the band stays empty there rather than inventing one.
  */
-export function queuedStripFor(queued: 'live' | 'stale' | 'groom' | null | undefined, bar: LiveBar | null, held: HeldStrip | null): QueuedStrip | null {
+export function queuedStripFor(
+  queued: 'live' | 'stale' | 'groom' | null | undefined,
+  bar: LiveBar | null,
+  held: HeldStrip | null,
+  machine: string | null = null
+): QueuedStrip | null {
   if (bar !== null || held !== null) return null;
   if (queued === 'live') return { word: 'queued', state: 'live' };
-  if (queued === 'groom') return { word: 'queued for groom', state: 'live' };
+  if (queued === 'groom') return { word: machine === null ? 'queued for groom' : `queued for groom · on ${machine}`, state: 'live' };
   if (queued === 'stale')
     return {
       word: 'queued · stale',

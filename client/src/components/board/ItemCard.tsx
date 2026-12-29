@@ -43,6 +43,7 @@ export function ItemCard({
   runBlock,
   reverify,
   queued,
+  queuedMachine,
   machine,
   holdMachine
 }: {
@@ -119,11 +120,14 @@ export function ItemCard({
   reverify?: () => Promise<AgentsStatus>;
   /**
    * The `orchestrator:queued` reading (`queuedReading`, `lib/tracker.ts`), decided by BoardView and handed down for the same reason `stale` and `run` are:
-   * it needs the run payload and the clock, and this component owns neither; or `groom`, a groom group that has not reached the item yet. Drawn as the card's top band through `queuedStripFor`. Absent and `null`
+   * it needs the run payload and the clock, and this component owns neither; or `groom`, a groom that has not reached the item yet, this board's group or
+   * another machine's session. Drawn as the card's top band through `queuedStripFor`. Absent and `null`
    * both draw nothing — ArchiveView passes nothing, because a
    * card that has left the Board is not in anyone's queue worth reading.
    */
   queued?: 'live' | 'stale' | 'groom' | null;
+  /** The label of the other machine whose groom has the item queued; null for this board's own group or a machine nobody can name. Ends the `groom` band. */
+  queuedMachine?: string | null;
   /**
    * Which remote machine holds or is starting this card (multi-dashboard task 10): `running on Pro` or `Starting on Pro`, decided by BoardView (`remoteBadge`
    * over the dashboards view, else the item's own `remoteStarting` entry) and handed down for the reason `queued` is — it needs the dashboards view, the run
@@ -146,7 +150,7 @@ export function ItemCard({
   const bar = liveBarFor(item, run, at);
   /* One band per card: live, else held, else queued. Each of the two functions is null under what outranks it, so the order is stated there and not here. */
   const heldStrip = heldStripFor(item.hold, holdMachine ?? null, bar, at);
-  const queuedStrip = queuedStripFor(queued, bar, heldStrip);
+  const queuedStrip = queuedStripFor(queued, bar, heldStrip, queuedMachine);
   /* null when the anchor is not a value this can age — a hand-edited `started`
      (the CLI writes a UTC timestamp, and older files a bare date), or a queue
      entry carrying no stamp for the stage it reports. The strip still renders;

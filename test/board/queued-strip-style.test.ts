@@ -33,6 +33,15 @@ describe('queued strip stylesheet rules', () => {
     expect(stale).toMatch(/(^|[^-])color\s*:\s*var\(--ink2\)/);
   });
 
+  // The band names the machine a groom runs on, and a machine's name is as long as its owner made it. Wrapped, it left the 24 px band at both edges.
+  it('cuts a long machine name with an ellipsis on one line', () => {
+    const text = ruleBlock(css, '.board-card-queued > span') as string;
+    expect(text).toMatch(/min-width\s*:\s*0/);
+    expect(text).toMatch(/overflow\s*:\s*hidden/);
+    expect(text).toMatch(/text-overflow\s*:\s*ellipsis/);
+    expect(text).toMatch(/white-space\s*:\s*nowrap/);
+  });
+
   it('has no queued marker rules left', () => {
     expect(ruleBlocks(css, '.ui-marker-queued')).toEqual([]);
     expect(ruleBlocks(css, '.ui-marker-queued-stale')).toEqual([]);

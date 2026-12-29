@@ -311,6 +311,16 @@ describe('ArchiveView', () => {
   });
 
   // The window moves under an open tab: the clock has to be read again with no remount, by its own slow tick and by a focus (#884).
+  /* A groom of another machine that will come to a stale item. Archive reads no dashboards, so the reason never names the machine. */
+  it("disables a card's dispatch control while another machine's groom has it queued", async () => {
+    await renderArchive(ITEMS.map((i) => (i.title === 'stale bug' ? { ...i, queuedGroom: { session: 'far', host: 'pro-mac' } } : i)));
+
+    const card = within(column('Bugs')).getByText('stale bug').closest('.board-card') as HTMLElement;
+    const button = within(card).getByRole('button', { name: 'groom' });
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).toHaveAttribute('title', "bug-1 is queued in another session's groom");
+  });
+
   describe('an item that turns stale while the page is open', () => {
     // Half an hour short of the 30-day window, so it is on the Board at mount and Archive's one hour later.
     const almostStale = (): BacklogItem => fakeItem({ id: 'bug-5', title: 'nearly stale bug', updated: new Date(Date.now() - 30 * 86_400_000 + 1_800_000).toISOString() });

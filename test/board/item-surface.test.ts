@@ -89,25 +89,45 @@ describe('itemRunBlock', () => {
     ]
   };
 
+  /** Settings with one remote, `Pro`. */
+  const byHost = (host: string | undefined): string | null => (host === 'pro-mac' ? 'Pro' : null);
+  const queuedOn = (host: string, over: object = {}): BacklogItem => ({ ...item('/a', '#6'), queuedGroom: { session: 's', host, ...over } });
+
   it('says the run block over the sync-off one when both hold', () => {
-    expect(itemRunBlock(item('/a', 'bug-1'), noRuns, starting('/a'), [queuedGroup], syncOff)).toBe('an orchestrator run is starting for this project');
+    expect(itemRunBlock(item('/a', 'bug-1'), noRuns, starting('/a'), [queuedGroup], byHost, syncOff)).toBe('an orchestrator run is starting for this project');
   });
 
   it('says the groom group’s block after the run’s and before the sync-off one', () => {
-    expect(itemRunBlock(item('/a', 'bug-1'), noRuns, [], [queuedGroup], syncOff)).toBe('bug-1 is queued in a groom of 2 items');
+    expect(itemRunBlock(item('/a', 'bug-1'), noRuns, [], [queuedGroup], byHost, syncOff)).toBe('bug-1 is queued in a groom of 2 items');
   });
 
   it('leaves an item the group already reached, and the same id in another project, alone', () => {
-    expect(itemRunBlock(item('/a', 'bug-2'), noRuns, [], [queuedGroup], null)).toBeNull();
-    expect(itemRunBlock(item('/b', 'bug-1'), noRuns, [], [queuedGroup], null)).toBeNull();
+    expect(itemRunBlock(item('/a', 'bug-2'), noRuns, [], [queuedGroup], byHost, null)).toBeNull();
+    expect(itemRunBlock(item('/b', 'bug-1'), noRuns, [], [queuedGroup], byHost, null)).toBeNull();
   });
 
   it('says the sync-off block alone', () => {
-    expect(itemRunBlock(item('/a', 'bug-1'), noRuns, [], [], syncOff)).toBe('sync is off for o/r — turn it on in GitHub › Settings');
+    expect(itemRunBlock(item('/a', 'bug-1'), noRuns, [], [], byHost, syncOff)).toBe('sync is off for o/r — turn it on in GitHub › Settings');
   });
 
   it('is null with neither, and with no project list yet', () => {
-    expect(itemRunBlock(item('/a', 'bug-1'), noRuns, [], [], [project({ path: '/a' })])).toBeNull();
-    expect(itemRunBlock(item('/a', 'bug-1'), noRuns, [], [], null)).toBeNull();
+    expect(itemRunBlock(item('/a', 'bug-1'), noRuns, [], [], byHost, [project({ path: '/a' })])).toBeNull();
+    expect(itemRunBlock(item('/a', 'bug-1'), noRuns, [], [], byHost, null)).toBeNull();
+  });
+
+  it('names the machine whose groom has the item queued, and says another session for a host Settings does not list', () => {
+    expect(itemRunBlock(queuedOn('pro-mac'), noRuns, [], [], byHost, null)).toBe('#6 is queued in a groom on Pro');
+    expect(itemRunBlock(queuedOn('other-mac'), noRuns, [], [], byHost, null)).toBe("#6 is queued in another session's groom");
+  });
+
+  it('leaves the queue of a session this server started to the groups', () => {
+    expect(itemRunBlock(queuedOn('pro-mac', { dispatched: true }), noRuns, [], [], byHost, null)).toBeNull();
+  });
+
+  it('says another machine’s queue after the run’s and this board’s own group’s, and before the sync-off one', () => {
+    const own = { project: '/a', items: [{ id: '#6', state: 'queued' as const }] };
+    expect(itemRunBlock(queuedOn('pro-mac'), noRuns, starting('/a'), [own], byHost, syncOff)).toBe('an orchestrator run is starting for this project');
+    expect(itemRunBlock(queuedOn('pro-mac'), noRuns, [], [own], byHost, syncOff)).toBe('#6 is queued in a groom of 1 item');
+    expect(itemRunBlock(queuedOn('pro-mac'), noRuns, [], [], byHost, syncOff)).toBe('#6 is queued in a groom on Pro');
   });
 });

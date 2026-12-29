@@ -139,8 +139,9 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   item a run stopped for a person), comments the server has not read yet (`commentsUnreadBlock`, `shared/agent.ts` — `BacklogItem.commentsUnread`, the seconds
   after a restart, or a claimant whose write access is not known), an outsider's issue no groom of ours has pinned (`unvettedBlock`,
   `shared/agent.ts` — `BacklogItem.unvetted`, #341; after
-  the hold and before plan-review), an orchestrator claim (`runClaimBlock`), a groom group that has not reached the item yet (`groomQueuedReason`, `shared/agent.ts`; `itemRunBlock` holds the
-  order, and Archive passes no groups). `itemLadderBlock` (`shared/agent.ts`, #468) is the one home of the order of
+  the hold and before plan-review), an orchestrator claim (`runClaimBlock`), a groom group that has not reached the item yet (`groomQueuedReason`, `shared/agent.ts`), a groom
+  started elsewhere that has not (`groomElsewhereReason`, off `BacklogItem.queuedGroom`; `itemRunBlock` holds the order, and Archive passes no groups and names
+  no machine). `itemLadderBlock` (`shared/agent.ts`, #468) is the one home of the order of
   in-review, execute-held, hold, unread comments, unvetted and
   plan-review, and the button and the server's `plan`/`dispatch` all read it. One more refusal is the server's alone and `DispatchButton` must not learn it:
   `executeHeldBlock`

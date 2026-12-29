@@ -793,3 +793,42 @@ describe('Answer and finish', () => {
     expect(await only()).toMatchObject({ kind: 'finish', phase: 'unsure', note: 'may-have-started' });
   });
 });
+
+describe('a queue published on a claim', () => {
+  /** A group started here whose session got as far as #41, published that #40 is next, and is over. Its claim is still live. */
+  async function endedWithQueue(): Promise<string> {
+    await start(tracker, ['#41', '#40']).expect(201);
+    claimBy('sess-1', 41, { next: [40] });
+    await sync();
+    endSession('sess-1');
+    const group = await only();
+    expect([group.phase, states(group)['#40']]).toEqual(['ended', 'left']);
+    return group.id;
+  }
+
+  it('does not hold back what this server’s own ended group left', async () => {
+    await endedWithQueue();
+    await single(tracker, '#40').expect(201);
+  });
+
+  it('does not after the group is dismissed either', async () => {
+    await verb('dismiss', await endedWithQueue()).expect(200);
+    await single(tracker, '#40').expect(201);
+  });
+
+  it('lets Answer and finish start it', async () => {
+    const res = await verb('finish', await endedWithQueue());
+    expect(res.status).toBe(200);
+    expect(res.body.sessionId).toBe('sess-2');
+    expect(String(spawns[1].body.prompt)).toContain('#40');
+  });
+
+  it('holds an item back for 15 minutes after the last heartbeat of a session started elsewhere', async () => {
+    claimBy('far', 41, { host: 'pro-mac', next: [40] });
+    await sync();
+    later(14 * MINUTE);
+    expect((await single(tracker, '#40')).body).toEqual({ error: '#40 is queued in a groom on Pro' });
+    later(MINUTE);
+    await single(tracker, '#40').expect(201);
+  });
+});

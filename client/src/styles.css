@@ -896,6 +896,8 @@ button.rail-count { cursor: pointer }
   font-size: 11px; font-weight: 500;
 }
 .board-card-queued[data-state="stale"] { background: var(--hairline2); color: var(--ink2) }
+/* One line however long the machine's name is, as in the held band below; the launch button's reason carries the whole name. */
+.board-card-queued > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 /* The held band (DESIGN.md §8.3): a run stopped this item for a person. The queued band's box and `.ui-pill-warn`'s pair, both declared again here rather
    than shared, because a band is not a pill and the two are pinned equal by test/board/queued-strip-style.test.ts. The tint and not `--fill-live`: solid
    amber under the hatch means somebody is on the item now, and this is the item nobody may take. */

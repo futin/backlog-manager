@@ -28,6 +28,7 @@ import {
   isCrashed,
   dispatchBlock,
   FINISH_FLAG,
+  groomElsewhereReason,
   groomQueuedReason,
   isExecuteFinish,
   parseReviewConfig,
@@ -548,6 +549,7 @@ export class AgentsService {
       syncOff = 'database unavailable';
     }
     const executeHeld = await executeHeldBlock(item, action);
+    const queuedElsewhere = await this.queuedElsewhere(item);
     return {
       action,
       prompt: composePrompt(item, action),
@@ -584,6 +586,7 @@ export class AgentsService {
         runClaimBlock(item, runs, starting) ??
         syncOff ??
         groomQueuedReason(this.groomGroups.live(), item) ??
+        queuedElsewhere ??
         undefined,
       // Home's dashboard alone is asked (`status()`), and only an execute or a groom may open in the desktop app — a capture, like every launch that is not
       // an item dispatch, stays headless. Absent unless that dashboard says `desktopAvailable`, so a dashboard from before desktop launches draws no control.
@@ -1047,12 +1050,29 @@ export class AgentsService {
     const queued = groomQueuedReason(this.groomGroups.live(), item);
     if (queued !== null) return queued;
 
+    // The same fact about a groom this server did not start, read off that session's claim. Not asked again at the reservation: a claim changes with the
+    // poller's sweep, not with a spawn of ours that answers in between.
+    const elsewhere = await this.queuedElsewhere(item);
+    if (elsewhere !== null) return elsewhere;
+
     // A remote launch of this item that has not claimed it yet — on ANY machine, home included. Until that session's first claim lands nothing on the
     // tracker says the item is taken, so every claim check above waves a second launch through onto the same issue; this is the one record that it is
     // not free. Uncoded 409, the claim refusals' status. In a home-only setup nothing ever marks it, so home's path is unchanged.
     // `claimsOn` lets the block see a landing the board's runs read has not swept yet — a remote groom that claimed and released since (final-review I2).
     const startingOn = this.remoteStarting.itemBlock(item.projectPath, item.id, Date.now(), (p, id) => this.remoteRuns.claimsOn(p, id));
     return startingOn === null ? null : `${item.id} is already starting on ${startingOn.machine}`;
+  }
+
+  /**
+   * `groomElsewhereReason` with the machine named. Only the name comes from Settings, never the refusal, so an unreadable store costs the name alone
+   * (`homeAloneWhileDown`), and it is not read at all for an item nobody has queued. Two dashboards can share a host; the claim cannot tell them apart, so the
+   * first one's label stands for the machine.
+   */
+  private async queuedElsewhere(item: BacklogItem): Promise<string | null> {
+    const queued = item.queuedGroom;
+    if (queued === undefined || queued.dispatched === true) return null;
+    const [machine] = await this.dashboards.byHost(queued.host, process.env, { homeAloneWhileDown: true });
+    return groomElsewhereReason(item, machine?.label ?? null);
   }
 
   /** Takes `item`'s launch reservation or refuses with `startingBlock`'s 409. Synchronous from the read to the `set`, which is what makes it a lock. */

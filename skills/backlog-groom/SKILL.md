@@ -93,6 +93,15 @@ stop, and say that a `pr` groom takes one item per session.
   that cite the same files next to each other, so the second uses what the first one read.
 - **One claim at a time.** `start` an item when its turn comes, and finish it — its verdict written and its marker released, as its own section below says —
   before the next `start`. A marker taken early locks an item nobody is working on, and on a tracker project it goes stale after 15 minutes.
+- **Say what is still to come.** Every `start` of the session passes the ids not come to yet, in order, as `--next`, also where a verdict's own section shows
+  the command without it:
+
+  ```bash
+  node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" start <id> --as groom --next "<the ids still to come>"
+  ```
+
+  Other machines then show those items as queued for groom and do not start them. Drop an id you left as unclear or skipped, so that it reads as free again.
+  The last item's `start` leaves `--next` out. A files project takes the flag and has nobody to tell.
 - **Every item gets the full procedure of its verdict, and a plan as deep as it would get alone**: the same headings, `file:line` references, exact test cases
   and `## Verify` lines. If the later items would come out thinner, stop after the one in hand and name the ids that are left.
 - **The trigger confirms Promote and Plan the fix for every item it covers, but never a Reject it did not ask for.** Leave an item that you think should be

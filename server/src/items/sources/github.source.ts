@@ -17,6 +17,7 @@ import {
 } from '../../tracker/claim';
 import { clearVerdict } from '../../tracker/hold';
 import { attentionByIssue } from '../../tracker/attention';
+import { groomQueueByIssue } from '../../tracker/groom-queue';
 import { GithubClient, isRepo, type GithubComment, type GithubIssue, type GithubResponse } from '../../tracker/github.client';
 import { IN_REVIEW_LABEL, PLAN_REVIEW_LABEL, QUEUED_LABEL, pointsLabel, pointsOnIssue } from '../../tracker/labels';
 import { issueNumberFor, issueUrn, labelNames, mapIssue, parseUrn, sectionOf } from '../../tracker/map-issue';
@@ -27,6 +28,7 @@ import { DispatchRecordsService } from '../dispatch-records.service';
 import { TRACKER_SOURCE_KINDS, resolveSource } from './resolve.util';
 import type { SourceMarker } from './resolve.util';
 import type { CreatedItem, ItemSource, ItemWriter, SourceContext, SourceSummary, WriteOutcome, WriteRefusal } from './source';
+import { deriveAction } from '../../../../shared/agent';
 import { CLAIM_STALE_MS } from '../../../../shared/types';
 import type {
   BacklogItem,
@@ -50,6 +52,7 @@ import type {
   ItemReviewResult,
   ItemReleaseRequest,
   ItemStateRequest,
+  QueuedGroom,
   Registry,
   RegistryProject,
   Section
@@ -93,7 +96,7 @@ export class GithubSource implements ItemSource, ItemWriter {
   constructor(
     private readonly poller: TrackerPollerService,
     private readonly client: GithubClient,
-    /** #225 — read by `list` alone, to mark a holder this server dispatched. */
+    /** #225 — read by `list` to mark a holder this server dispatched, and by `groomQueue` to mark a queue one of our own sessions published. */
     private readonly dispatches: DispatchRecordsService
   ) {}
 
@@ -171,6 +174,7 @@ export class GithubSource implements ItemSource, ItemWriter {
     // per issue — see `claimsByIssue` for the arithmetic.
     const writers = this.poller.writerLookup(repo);
     const claims = claimsByIssue(this.poller.comments(repo), writers);
+    const queue = this.groomQueue(repo, claims);
     // #835 — the same pass's shape for published tick outcomes, so a failure another machine's tick recorded reaches this machine's `decide`.
     const tickOutcomes = tickOutcomesByIssue(this.poller.comments(repo), writers);
     // The same shape once more, for the reason on an item a run stopped.
@@ -199,7 +203,7 @@ export class GithubSource implements ItemSource, ItemWriter {
       // is pruned and forgotten on a timetable of its own.
       const holder = mapped.item.holder;
       if (holder !== undefined && this.dispatches.get(holder.session) !== null) holder.dispatched = true;
-      items.push(this.markUnread(repo, mapped.item, unresolved.has(issue.number)));
+      items.push(this.markUnread(repo, this.markQueued(mapped.item, queue.get(issue.number)), unresolved.has(issue.number)));
       errors.push(...mapped.errors);
     }
     return { items, errors };
@@ -245,11 +249,13 @@ export class GithubSource implements ItemSource, ItemWriter {
     if (found === null) return null;
     const project = registry.projects.find((p) => this.repoOf(p) === found.repo);
     if (project === undefined) return null;
+    // The whole repo's claims for one item, because the queue this item may be in is published on ANOTHER issue's claim.
+    const claims = claimsByIssue(this.poller.comments(found.repo), this.poller.writerLookup(found.repo));
     const mapped = mapIssue(
       found.issue,
       found.repo,
       project,
-      claimsFor(found.issue.number, this.poller.comments(found.repo), this.poller.writerLookup(found.repo)),
+      claims.get(found.issue.number) ?? [],
       this.poller.writerLookup(found.repo),
       this.poller.reviewLifted(found.repo, found.issue.number),
       this.poller.reviewPullOpen(found.repo, found.issue.number),
@@ -259,7 +265,33 @@ export class GithubSource implements ItemSource, ItemWriter {
     );
     if (mapped === null) return null;
     const unresolved = issuesWithUnresolvedClaimant(this.poller.comments(found.repo), this.poller.writerLookup(found.repo));
-    return this.markUnread(found.repo, mapped.item, unresolved.has(found.issue.number));
+    const queued = this.groomQueue(found.repo, claims).get(found.issue.number);
+    return this.markUnread(found.repo, this.markQueued(mapped.item, queued), unresolved.has(found.issue.number));
+  }
+
+  /**
+   * The repo's published groom queue right now, by issue number, each entry marked `dispatched` when this server started its session.
+   *
+   * This is the one place the list's age is judged, by this server's clock, so every reader of the item asks only whether the field is there. Empty until the
+   * repo's comments were read to the end once: which claim is a session's NEWEST cannot be answered from part of them, and a claim this process posted itself
+   * is in the cache before that first read.
+   */
+  private groomQueue(repo: string, claims: ReadonlyMap<number, readonly ParsedClaim[]>): Map<number, QueuedGroom> {
+    if (!this.poller.commentsRead(repo)) return new Map();
+    const queue = groomQueueByIssue(claims, Date.now());
+    for (const entry of queue.values()) if (this.dispatches.get(entry.session) !== null) entry.dispatched = true;
+    return queue;
+  }
+
+  /**
+   * Puts a queue entry on the item it names, when that says something: the item is open and its next step is a groom. A listed item somebody closed or groomed
+   * in the meantime is not waiting for anything. Both `list` and `find` come through here, so the card and the launch check read one fact.
+   *
+   * A claim on the item does not matter. A stale one lets a launch through, and must not do so for an item a session is on its way to.
+   */
+  private markQueued(item: BacklogItem, queued: QueuedGroom | undefined): BacklogItem {
+    if (queued === undefined || item.status !== 'open' || deriveAction(item) !== 'groom') return item;
+    return { ...item, queuedGroom: queued };
   }
 
   /**
@@ -510,6 +542,8 @@ export class GithubSource implements ItemSource, ItemWriter {
       // machine was not recorded" rather than becoming an empty string a
       // reader has to interpret.
       if (req.host !== undefined) record.host = req.host;
+      // And `next` the same way: the last item of a groom has nothing waiting behind it, and its claim says so by having no key.
+      if (req.next !== undefined) record.next = req.next;
       const posted = await this.client.createComment(repo, number, renderClaim(record), { token });
       if (posted.status !== 201 || posted.data === null) return { ok: false as const, refusal: refusalFor(posted) };
       const mine = posted.data;

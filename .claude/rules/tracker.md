@@ -56,7 +56,11 @@ paths: ["server/src/tracker/**"]
   because naming ours beside their blank invites the reading that a claim nothing local accounts for is litter. The four counters live in the claim (§6.4: never in the body), are SEEDED by the server from the
   newest prior claim and are BILLED by the CLI on
   release — `--abandon` sends no `counters` key at all, which is not the same as zeros. The mapper reads `started`/`phase` from the LOWEST-id UNRELEASED claim (`heldClaim`, #348) without
-  consulting its heartbeat ("any stamp, fresh or stale") and the counters from the newest claim regardless of release, a `lost` one excepted. Why:
+  consulting its heartbeat ("any stamp, fresh or stale") and the counters from the newest claim regardless of release, a `lost` one excepted. **`ClaimRecord.next`
+  is a plan the claim carries, never part of who holds what**: a groom's issue numbers still to come, whose one reader is `groomQueueByIssue`
+  (`tracker/groom-queue.ts`). It takes each session's newest groom claim, counts it until `RUN_STALE_MS` past the heartbeat, or past `released.at` for a
+  `stopped` or `abandoned` release, and ignores a malformed list without refusing the claim. `GithubSource` puts the answer on open, ungroomed items as
+  `queuedGroom`, empty until the repo's comments were read to the end. Why:
   [invariants.md](docs/subsystems/invariants.md#the-claim-protocol-lowest-live-comment-id-wins)
 - **A `bm:` comment marker is read through one reader, and it counts only on line 1 of a repo writer's comment.** `readMarked(comment, writers, marker)`
   (`server/src/tracker/marker.util.ts`) makes both checks for `parseClaim`, `parseTickOutcome` and `parseAttention`: `trustedAssociation` on the author, and the

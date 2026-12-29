@@ -209,7 +209,8 @@ export default function ArchiveView({ source }: { source: SourceSection }) {
   /* Why a run or a sync-off repo forbids dispatching this card, or null — the same block the Board's cards carry, from `itemRunBlock`
      (lib/item-surface.ts), which also says why the run half is still reachable here (an item rejected while a run held it). */
   // No groom groups: the Board holds their one read, and a group is picked from open items the Board draws. The server refuses a queued item's launch anyway.
-  const runBlockFor = (item: BacklogItem): string | null => itemRunBlock(item, runs, starting, [], projects);
+  // Another machine's queue is on the item itself, so that one is said here too, without the machine's name: this surface reads no dashboards.
+  const runBlockFor = (item: BacklogItem): string | null => itemRunBlock(item, runs, starting, [], () => null, projects);
 
   /* The same two overlays the Board has, with the same relationship: the sheet
      may be opened from a card (modal closed) or from inside the modal (the modal
