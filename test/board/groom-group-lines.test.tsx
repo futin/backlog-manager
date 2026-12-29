@@ -150,7 +150,7 @@ const DASHBOARDS: DashboardsView = {
   file: '/home/me/.backlog-manager/settings/dashboards.json',
   home: { label: 'Home', machine: null, url: 'http://127.0.0.1:4310', account: null, accountId: null, models: [], efforts: [], tokenVar: 'BM_AGENTS_TOKEN', tokenSet: false },
   dashboards: [
-    { name: 'Pro', url: 'http://pro.local:4310', bmUrl: 'http://pro.local:4322', host: 'pro', tokenVar: 'T', tokenSet: true, enabled: true, local: false, accountId: null, models: [], efforts: [] },
+    { name: 'Pro', url: 'http://pro.local:4310', bmUrl: 'http://pro.local:4322', host: 'pro-mac', tokenVar: 'T', tokenSet: true, enabled: true, local: false, accountId: null, models: [], efforts: [] },
     { name: 'Second', url: 'http://127.0.0.1:4310', bmUrl: '', host: '', tokenVar: 'T', tokenSet: true, enabled: true, local: true, accountId: null, models: [], efforts: [] }
   ],
   order: ['home', 'Pro', 'Second'],
@@ -557,6 +557,75 @@ describe('a queued item', () => {
     const groom = within(await screen.findByRole('dialog')).getByRole('button', { name: /groom/i });
     expect(groom).toHaveAttribute('aria-disabled', 'true');
     expect(groom).toHaveAttribute('title', REASON);
+  });
+});
+
+describe('an item queued in a groom of another machine', () => {
+  const ON_PRO = '#6 is queued in a groom on Pro';
+  const queuedOn = (host: string, over: Partial<BacklogItem> = {}): BacklogItem => issue(6, { queuedGroom: { session: 'far', host }, ...over });
+  const groomButton = (within_: HTMLElement): HTMLElement => within(within_).getByRole('button', { name: /groom/i });
+
+  it('wears the band with the machine’s name and a disabled groom button with the reason', async () => {
+    world.items = [queuedOn('pro-mac')];
+    await board();
+    expect(band('issue 6')).toHaveTextContent(/^queued for groom · on Pro$/);
+    expect(groomButton(card('issue 6'))).toHaveAttribute('aria-disabled', 'true');
+    expect(groomButton(card('issue 6'))).toHaveAttribute('title', ON_PRO);
+  });
+
+  it('wears the plain band for a host Settings does not list, which is never printed', async () => {
+    world.items = [queuedOn('me@other-mac')];
+    await board();
+    expect(band('issue 6')).toHaveTextContent(/^queued for groom$/);
+    expect(groomButton(card('issue 6'))).toHaveAttribute('title', "#6 is queued in another session's groom");
+    expect(document.documentElement.outerHTML).not.toContain('other-mac');
+  });
+
+  it('is not marked when this server started that session: the groups answer for it', async () => {
+    world.items = [issue(6, { queuedGroom: { session: 'far', host: 'pro-mac', dispatched: true } })];
+    await board();
+    expect(band('issue 6')).toBeNull();
+    expect(groomButton(card('issue 6'))).not.toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it('wears the orchestrator’s band when that queued it too', async () => {
+    const run = { project: ALPHA, status: 'running', updatedAt: new Date().toISOString(), fresh: true, queue: [] } as unknown as OrchestratorRunsPayload['runs'][number];
+    world.runs = { ...NO_RUNS, runs: [run] };
+    world.items = [queuedOn('pro-mac', { queued: true })];
+    await board();
+    expect(band('issue 6')).toHaveTextContent(/^queued$/);
+  });
+
+  it('is this board’s own group’s first, when both have it', async () => {
+    world.groups = [group()];
+    world.items = [queuedOn('pro-mac')];
+    await board();
+    expect(band('issue 6')).toHaveTextContent(/^queued for groom$/);
+    expect(groomButton(card('issue 6'))).toHaveAttribute('title', '#6 is queued in a groom of 11 items');
+  });
+
+  it('has the same block on its modal’s chip', async () => {
+    world.items = [queuedOn('pro-mac')];
+    await board();
+    await userEvent.click(screen.getByText('issue 6'));
+    const groom = groomButton(await screen.findByRole('dialog'));
+    expect(groom).toHaveAttribute('aria-disabled', 'true');
+    expect(groom).toHaveAttribute('title', ON_PRO);
+  });
+
+  it('is listed on the sheet’s Groom side with the reason, and cannot be ticked', async () => {
+    world.items = [queuedOn('pro-mac'), issue(20)];
+    await board();
+    await pickProject('alpha');
+    await userEvent.click(screen.getByRole('button', { name: /orchestrate/i }));
+    await act(async () => {});
+    const sheet = within(screen.getByRole('dialog', { name: /alpha/ }));
+    await userEvent.click(sheet.getByRole('button', { name: 'Groom' }));
+    const row = sheet.getByRole('checkbox', { name: 'select #6' });
+    expect(row).toBeDisabled();
+    expect(row).not.toBeChecked();
+    expect(row).toHaveAccessibleDescription(ON_PRO);
+    expect(sheet.getByRole('checkbox', { name: 'select #20' })).toBeChecked();
   });
 });
 

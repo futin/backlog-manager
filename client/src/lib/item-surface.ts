@@ -1,4 +1,4 @@
-import { groomQueuedReason, runClaimBlock } from '../../../shared/agent';
+import { groomElsewhereReason, groomQueuedReason, runClaimBlock } from '../../../shared/agent';
 import type { BacklogItem, ItemsIndex, OrchestratorRunsPayload, ProjectSummary } from '../../../shared/types';
 import { itemSyncOff } from './tracker';
 
@@ -56,10 +56,13 @@ export function surfaceWarnings(registered: readonly Pick<ProjectSummary, 'name'
 
 /**
  * Why a card's dispatch control is disabled by something the card cannot read, or `null`: the run block, then a groom group that has not reached the item yet,
- * then the sync-off one (#17). All are facts from a payload the card does not hold — the run list, the groups, the project list — and all DISABLE, so they ride
- * one prop. The run block first, because a claimed item is the more specific reason and the one whose fix is not a setting.
+ * then another machine's groom that has not, then the sync-off one (#17). Each needs a payload the card does not hold — the run list, the groups, the
+ * dashboards, the project list — and all DISABLE, so they ride one prop. The run block first, because a claimed item is the more specific reason and the one
+ * whose fix is not a setting. It is the order the server refuses in (`AgentsService.itemLaunchBlock`), sync off apart, which it says before any queue.
  *
  * `queuedIn` is the LIVE groups (`liveGroups`, lib/groom-groups.ts) and required, so a surface that does not read them says so with an empty list.
+ * `machineByHost` (`machineLabelByHost` over the dashboards view) is required for the same reason: a surface that reads no dashboards passes `() => null`, and
+ * the sentence then names no machine.
  *
  * `starting` is required, never defaulted (bug-21, `.claude/rules/board.md`): a starting entry blocks what a run file blocks, on every surface.
  *
@@ -72,7 +75,13 @@ export function itemRunBlock(
   runs: OrchestratorRunsPayload['runs'],
   starting: OrchestratorRunsPayload['starting'],
   queuedIn: Parameters<typeof groomQueuedReason>[0],
+  machineByHost: (host: string | undefined) => string | null,
   projects: readonly ProjectSummary[] | null
 ): string | null {
-  return runClaimBlock(item, runs, starting) ?? groomQueuedReason(queuedIn, item) ?? itemSyncOff(item, projects);
+  return (
+    runClaimBlock(item, runs, starting) ??
+    groomQueuedReason(queuedIn, item) ??
+    groomElsewhereReason(item, machineByHost(item.queuedGroom?.host)) ??
+    itemSyncOff(item, projects)
+  );
 }
