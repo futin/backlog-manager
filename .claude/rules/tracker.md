@@ -150,10 +150,18 @@ paths: ["server/src/tracker/**"]
   **Every issue holding an unreleased cached claim is re-read per tick — but not one cached as closed whose unreleased claims have all lapsed (#1049; "closed"
   alone is not enough, a session may close its issue before it releases) — and that list is the truth for its comments**
   (bug-55) — conditional on a per-issue ETag whose remembered ids a `304` is reconciled against, a comment younger than `RECONCILE_GRACE_MS` kept even when
-  absent, `commentsHwm` never moved by it, a `404` read as an empty list, a page whose `data` is not an array read as UNREAD: the issue is skipped,
+  absent, `commentsHwm` never moved by it, a `404` or `410` read as a gone issue (`forgetIssue`,
+  #1028; one filed or claimed inside the grace is left alone), a page whose `data` is not an array read as UNREAD: the issue is skipped,
   nothing is deleted and the remembered ETag stays, and `allComments` refuses the claim routes on the same page (#866,
   `test/guards/unread-list.test.ts`) — because the repo-wide `since` read can never see a deletion, and `forgetComment`
   only ever hears of a claim THIS process posted and deleted itself: a race loser's, or one whose second list and release both failed (#866).
+  **An issue that is gone is forgotten whole, and only on its own answer (#1028).** `forgetIssue` is the one place that drops an issue: its row and every
+  per-issue record `RepoState` keeps for it, comments included. The reconcile calls it for a claimed issue, `checkPresence` for the open ones nobody claimed:
+  after the reconcile, once per `PRESENCE_CHECK_MS` and once per `Sync now` (`presenceAsked`, which a joined or floored press adds to as well), it lists the
+  open issues to the last page and reads each cached open one that is missing by number, at most `PRESENCE_READS_MAX`. `404`, `410` or a `200` naming another
+  repo forgets, a `200` from this repo is stored, anything else changes nothing, and an unread page ends the check. A renamed repo answers under its new name,
+  so another name counts only once the repo's own is known: from the list's rows, else one `GET /repos/:repo` per check. Only a limit touches `access`.
+  Deleted CLOSED issues stay until a restart.
   **The PRs the issues read returns are indexed, never cached as rows** (#411): `RepoState.pulls` keeps
   `open`, `merged_at`, `closed_at` and `pullRefs(body)` per PR, `pullBases` one `GET /pulls/<n>` answer per merged PR for the process (asked only for a
   still-labelled OPEN `in-review` issue's `decidingPull` — the LATEST closed referencing PR, none open — a `404` skipped without touching `access`, and so is

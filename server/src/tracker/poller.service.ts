@@ -120,6 +120,17 @@ export const IDENTITY_RETRY_MS = 60_000;
 export const RECONCILE_GRACE_MS = 10_000;
 
 /**
+ * How often one repo's open issues are listed whole, to find the ones that are gone (#1028). The incremental reads never mention a deleted or transferred
+ * issue again, so an open one nobody had claimed stayed on the board as work until a restart. An hour costs a repo of up to a hundred open issues 24 requests
+ * a day, and `Sync now` asks at once, so a person who just deleted one does not wait for it.
+ */
+export const PRESENCE_CHECK_MS = 60 * 60_000;
+
+/** How many missing issues one presence check reads by number, the rest waiting for the next. A list that came back short for a reason nobody foresaw then
+ *  costs twenty requests an hour and not one per issue. */
+export const PRESENCE_READS_MAX = 20;
+
+/**
  * How far BEHIND its high-water mark each incremental read asks from.
  *
  * GitHub's issue and comment listings are eventually consistent (the same fact `RECONCILE_GRACE_MS` rests on), so one response can carry an issue edited
@@ -475,10 +486,11 @@ interface RepoState {
    *
    *  Filled by the repository-wide `since` read, which can ADD and EDIT but
    *  never delete: a deleted comment is simply not mentioned by any later
-   *  response. Deletions reach this map two ways — `forgetComment`, for a
+   *  response. Deletions reach this map three ways — `forgetComment`, for a
    *  claim THIS process posted and deleted itself (a race loser's, or one whose
-   *  second list and release both failed, #866), and the per-issue reconcile in
-   *  `syncRepo`, for every other machine's (bug-55). */
+   *  second list and release both failed, #866); the per-issue reconcile in
+   *  `syncRepo`, for every other machine's (bug-55); and `forgetIssue`, for
+   *  every comment on an issue that is itself gone (#1028). */
   comments: Map<number, GithubComment>;
   /**
    * When a write of this server last touched each issue and each comment — a `TrackerPollerService.moment` number, a deleted comment's removal included. What
@@ -535,6 +547,9 @@ interface RepoState {
    * unreleased claim is gone costs neither a request nor an entry.
    */
   issueChecks: Map<number, { etag: string | null; ids: ReadonlySet<number> }>;
+  /** Epoch ms of the last time the repo's open issues were listed whole, or an attempt at it was made: a presence check (#1028), or a full issues read, which
+   *  answers the same question. `null` before the first, which makes the check due. */
+  presenceCheckedAt: number | null;
   polledAt: string | null;
   access: Access;
   detail: string | null;
@@ -598,6 +613,25 @@ interface RepoState {
   writersDeniedAt: number | null;
 }
 
+/** Every cached comment on one issue, by `claimsFor`'s membership rule — the `issue_url` SUFFIX, so #31 never matches #310. A copy: both readers delete as
+ *  they go. */
+function commentsOn(state: RepoState, number: number): GithubComment[] {
+  const suffix = `/issues/${number}`;
+  return [...state.comments.values()].filter((c) => typeof c.issue_url === 'string' && c.issue_url.endsWith(suffix));
+}
+
+/** Created within `RECONCILE_GRACE_MS` of a request sent at `askedAtMs`, so its absence from that answer proves nothing. A missing or unparseable stamp is
+ *  `NaN`, and `NaN` is never young. */
+function isYoung(createdAt: string | undefined, askedAtMs: number): boolean {
+  return Date.parse(createdAt ?? '') > askedAtMs - RECONCILE_GRACE_MS;
+}
+
+/** The `owner/name` an issue row says it is in, lowercased because GitHub's names are case-insensitive, or `null` when it states none. */
+function repoNamed(issue: GithubIssue): string | null {
+  const url: unknown = issue.repository_url;
+  return typeof url === 'string' ? (/\/repos\/([^/]+\/[^/]+)$/.exec(url)?.[1]?.toLowerCase() ?? null) : null;
+}
+
 @Injectable()
 export class TrackerPollerService implements OnApplicationBootstrap, OnApplicationShutdown {
   /**
@@ -623,6 +657,12 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
   private lastSweepEndAt: number | null = null;
   /** Repos a "Sync now" asked to have synced whether or not they are due. Taken (and emptied) by the next sweep before its first await. */
   private readonly forceNow = new Set<string>();
+  /**
+   * Repos whose next sync owes a presence check because a "Sync now" was pressed (#1028), whatever `PRESENCE_CHECK_MS` says. Kept apart from `forceNow`, which
+   * the next sweep empties at its top: a press that joined a running sweep, or met the floor, starts no sweep of its own, and one whose sync failed before the
+   * check was not answered either. An entry stays until a check of that repo was attempted.
+   */
+  private readonly presenceAsked = new Set<string>();
   /**
    * The repos the sweep now running will still sync: every repo it judged due (or was pressed for) at its top, each dropped the moment its own sync
    * settles, and emptied when the sweep ends however it ends. Read by `syncing`, so a popover read mid-sweep can say `syncing…` on a repo the sweep has not
@@ -778,7 +818,8 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * `GITHUB_SWEEP_WAIT_MS`: past it the press answers `done` anyway and the sweep finishes behind it — still stamping `lastSweepEndAt`, clearing `forceNow` and
    * recording `access`/`detail` — so a stalled GitHub holds one press for that long and no longer, where it used to hold the request for every connected repo
    * times the client's deadline (#643, the Jira and GitLab routes' #586 bound). A named press that waits out a running sweep and then its own spends one budget
-   * across both, never one each (#712).
+   * across both, never one each (#712). Every press that gets past the refusals also asks each of its repos for one presence check (`presenceAsked`, #1028),
+   * a joined or floored one included: that check is then made by the next sync that reaches it.
    */
   async sweepNow(repo?: string): Promise<SweepNowResult> {
     // Read first, so everything from here to the `await`s below stays synchronous and two presses still see the same `inFlight`.
@@ -790,6 +831,8 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       const until = this.sleepEnd(repo, now);
       if (until !== null) return { kind: 'wait', retryAt: until };
     }
+    const targets = this.targetsIn(intervals, repo);
+    for (const target of targets) this.presenceAsked.add(target);
     const running = this.chain.running;
     if (running !== null) {
       if (repo === undefined || this.sweepRun?.has(repo) === true) {
@@ -797,7 +840,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         return { kind: 'done' };
       }
       // An `off` repo is not polled (`sweepTargets` drops it), and forcing it here would sync it behind the off switch: join, as before #712.
-      if (this.targetsIn(intervals, repo).length === 0) {
+      if (targets.length === 0) {
         await boundedWait(running, GITHUB_SWEEP_WAIT_MS);
         return { kind: 'done' };
       }
@@ -817,7 +860,6 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       const last = this.repos.get(repo)?.lastSyncAt ?? null;
       if (last !== null && now - last < SWEEP_FLOOR_MS) return { kind: 'done' };
     } else if (this.lastSweepEndAt !== null && now - this.lastSweepEndAt < SWEEP_FLOOR_MS) return { kind: 'done' };
-    const targets = this.targetsIn(intervals, repo);
     if (targets.length === 0) return { kind: 'done' };
     for (const target of targets) this.forceNow.add(target);
     await boundedWait(this.tick(), GITHUB_SWEEP_WAIT_MS);
@@ -1161,6 +1203,25 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
   }
 
   /**
+   * Drop everything this cache holds about one issue that is gone — deleted, transferred, or out of the token's sight (#1028): its row, its body stamps, its
+   * comments, its reconcile memory and the write times of all of them. The one home of "what a gone issue leaves behind", so a per-issue record added to
+   * `RepoState` has one place to be added to. `executeRefs` names issue numbers too, but it is replaced whole by the same sync a few steps later.
+   *
+   * Comments go by `claimsFor`'s membership rule, the `issue_url` SUFFIX, claim or not. No write time is kept for them, unlike `forgetComment`'s: both callers
+   * are inside the repo's sync, after its last list answer was absorbed, so nothing older is still to come.
+   */
+  private forgetIssue(state: RepoState, number: number): void {
+    state.issues.delete(number);
+    state.bodyStamps.delete(number);
+    state.issueWrites.delete(number);
+    state.issueChecks.delete(number);
+    for (const comment of commentsOn(state, number)) {
+      state.comments.delete(comment.id);
+      state.commentWrites.delete(comment.id);
+    }
+  }
+
+  /**
    * The connection fields for one repo (spec §5.4), and since #17 its effective sync interval, read per call through `intervals()` from the `trackerSync` collection (`15s` while the store is down). `access` reads
    * `no-token` whenever there is no token, whatever the last sync said: the
    * credential is read per call (see `token.util.ts`), so removing it from the
@@ -1370,6 +1431,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         issuesEtag: null,
         commentsEtag: null,
         issueChecks: new Map(),
+        presenceCheckedAt: null,
         polledAt: null,
         access: 'ok',
         detail: null,
@@ -1417,6 +1479,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     // seeding #712 protects). The one way out left is a cache that survives a restart — a separate project, with no backlog item filed for it here.
     let sentAt = this.moment();
     let askedAt = Date.now();
+    const whole = state.hwm === null;
     const first = await this.client.issues(repo, { token, since: sinceFor(state.hwm, state.issuesHeld), etag: state.issuesEtag });
     if (this.handleFailure(state, first)) return;
 
@@ -1456,6 +1519,8 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       }
       state.issuesEtag = wholeListEtag(first);
       if (page.next === null) state.issuesHeld = heldMark(state.issuesHeld, state.hwm, askedAt, state.issuesEtag !== null);
+      // A read with no `since` that reached its last page has just listed every open issue, so it is a presence check already made (#1028).
+      if (whole && page.next === null) this.presenceAttempted(repo, state);
       state.polledAt = new Date().toISOString();
       state.access = 'ok';
       state.detail = null;
@@ -1514,6 +1579,9 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     // been recorded as this repo's `access` — and a rate-limited repo must not
     // go on to spend requests on labels either.
     if (!(await this.reconcileClaimedIssues(repo, token, state))) return;
+
+    // After the reconcile, so an issue it forgot is not asked about twice, and before the write times are emptied: a row this reads is upserted against them.
+    if (!(await this.checkPresence(repo, token, state))) return;
 
     // Every list answer of this sync is in, so no copy older than a remembered write can still arrive — see `RepoState.issueWrites`.
     state.issueWrites.clear();
@@ -1579,10 +1647,15 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * Returns `false` on the first failed response — already recorded by
    * `handleFailure` — leaving that issue's cached comments untouched and asking
    * about no further issue this tick: a rate limit must not be hammered by the
-   * remaining issues. A `404` is NOT a failure here: the issue was deleted or
-   * transferred, so its comments are gone too, and it reconciles as an empty
-   * list. (Every other `404` in this file means the REPO is unreadable, which
-   * the repo-wide reads that just succeeded rule out.)
+   * remaining issues. A `404` or a `410` is NOT a failure here: the issue is
+   * out of the token's sight or deleted (GitHub answers `410` for a deleted
+   * one), so its comments are gone too, and `forgetIssue` drops it whole.
+   * (Every other `404` in this file means the REPO is unreadable, which the
+   * repo-wide reads that just succeeded rule out.) Read as the repo's failure,
+   * the `410` kept a repo on `error` for good, with the labels and every later
+   * claimed issue never reached again (#1028). An issue filed or claimed within
+   * `RECONCILE_GRACE_MS` is left alone and asked about again next tick, for the
+   * same replication lag as below.
    *
    * **Unread is not empty (#866).** A page whose `data` is not an array says nothing about which comments exist, so it ends the read like a page that did not
    * answer `200`: the issue is skipped this tick, nothing is deleted, and `issueChecks` keeps the last good read's ETag and ids, so the next tick asks again.
@@ -1615,8 +1688,11 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         // there; the guard is for the type, and skips rather than guesses.
         if (prior === undefined) continue;
         check = prior;
-      } else if (first.status === 404) {
-        check = { etag: null, ids: new Set() };
+      } else if (first.status === 404 || first.status === 410) {
+        const row = state.issues.get(number);
+        const young = isYoung(row?.created_at, askedAtMs) || commentsOn(state, number).some((c) => isYoung(c.created_at, askedAtMs));
+        if (!young) this.forgetIssue(state, number);
+        continue;
       } else {
         if (this.handleFailure(state, first)) return false;
         if (first.status !== 200) continue;
@@ -1645,22 +1721,122 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         check = { etag: wholeListEtag(first), ids: new Set(listed.map((l) => l.comment.id)) };
       }
 
-      // `claimsFor`'s membership rule — the `issue_url` SUFFIX, so #31 never
-      // matches #310 — over every cached comment, claim or not: an attention
-      // comment on a deleted issue is as gone as a claim on it.
-      const suffix = `/issues/${number}`;
-      const young = askedAtMs - RECONCILE_GRACE_MS;
-      for (const comment of [...state.comments.values()]) {
-        if (typeof comment.issue_url !== 'string' || !comment.issue_url.endsWith(suffix)) continue;
-        if (check.ids.has(comment.id)) continue;
-        // An unparseable `created_at` is NaN, and NaN is never young.
-        if (Date.parse(comment.created_at) > young) continue;
+      // Over every cached comment on the issue, claim or not: a deleted attention comment is as gone as a deleted claim.
+      for (const comment of commentsOn(state, number)) {
+        if (check.ids.has(comment.id) || isYoung(comment.created_at, askedAtMs)) continue;
         state.comments.delete(comment.id);
       }
       for (const row of listed) this.storeComment(state, row.comment, row.sentAt);
       state.issueChecks.set(number, check);
     }
     return true;
+  }
+
+  /** A presence check of `repo` was made or tried: the hour starts over, and a press that asked for one has been answered. */
+  private presenceAttempted(repo: string, state: RepoState): void {
+    state.presenceCheckedAt = Date.now();
+    this.presenceAsked.delete(repo);
+  }
+
+  /**
+   * Find the cached OPEN issues that have left the repo, and forget them (#1028).
+   *
+   * The incremental read returns what changed, and a deleted or transferred issue is never mentioned by it again. The reconcile above notices only an issue
+   * somebody has claimed, so an unclaimed one stayed on the board as open work, was offered to every tick and run, and answered an error to whoever took it.
+   * Once every `PRESENCE_CHECK_MS`, and once for each `Sync now`, the open issues are listed to the last page and every cached open one missing from that list
+   * is read by number. **The list only raises the question; the single read answers it**: `404` and `410` mean gone, and so does a `200` naming another repo,
+   * which is where GitHub redirects a transferred issue. A `200` from this repo is stored like any other row — closed since, or a list that lagged. Any other
+   * answer changes nothing, and that issue is missing again at the next check.
+   *
+   * **Another name than the marker's is not yet another repo:** a renamed repo answers under its new name for every issue. The list's rows say what the repo is
+   * called now, and when none does — the list came back empty — the repo itself is asked, once per check. A name it could not learn forgets nothing.
+   *
+   * **Unread is not empty (#866).** A page that did not answer `200`, or whose `data` is not an array, ends the check with nothing asked and nothing forgotten.
+   * An issue younger than `RECONCILE_GRACE_MS` is not asked about, because GitHub's listing lags. At most `PRESENCE_READS_MAX` are read per check, lowest
+   * number first; the forgotten ones leave the cache, so the next check starts at the rest.
+   *
+   * An attempt counts, whatever came of it: retrying a failed list every tick would spend the budget #867 protects. A repo with no open issue cached costs
+   * nothing. As in `learnReviewBases`, only a limit goes through `handleFailure` and returns `false`; any other failure is this check's alone, since the
+   * repo-wide reads that just succeeded prove the repo is readable.
+   *
+   * A deleted CLOSED issue is not looked for: it stays in Done until a restart. Finding it would take a full read of every issue the repo ever had.
+   */
+  private async checkPresence(repo: string, token: string, state: RepoState): Promise<boolean> {
+    const last = state.presenceCheckedAt;
+    if (!this.presenceAsked.has(repo) && last !== null && Date.now() - last < PRESENCE_CHECK_MS) return true;
+    if (![...state.issues.values()].some((i) => i.state === 'open')) return true;
+    this.presenceAttempted(repo, state);
+
+    const askedAtMs = Date.now();
+    const present = new Set<number>();
+    // The names this repo answers under: the marker's, and the one GitHub uses now, which differs once the repo was renamed. The list's own rows state that
+    // one; a list with no row to state it leaves it unknown, and it is asked for below the first time a single read names a repo not in here.
+    const names = new Set<string>([repo.toLowerCase()]);
+    let nameKnown = false;
+    let nameAsked = false;
+    let page = await this.client.openIssues(repo, { token });
+    for (;;) {
+      if (this.limited(state, page)) return false;
+      if (page.status !== 200 || !Array.isArray(page.data)) return true;
+      for (const row of page.data) {
+        if (typeof row?.number !== 'number') continue;
+        present.add(row.number);
+        const name = repoNamed(row);
+        if (name === null) continue;
+        names.add(name);
+        nameKnown = true;
+      }
+      if (page.next === null) break;
+      page = await this.client.page<GithubIssue[]>(page.next, { token });
+    }
+
+    const missing = [...state.issues.values()]
+      .filter((i) => i.state === 'open' && !present.has(i.number) && !isYoung(i.created_at, askedAtMs))
+      .map((i) => i.number)
+      .sort((a, b) => a - b)
+      .slice(0, PRESENCE_READS_MAX);
+    for (const number of missing) {
+      // Closed by a write of this server while the reads before it were out: it is accounted for.
+      const cached = state.issues.get(number);
+      if (cached?.state !== 'open') continue;
+      const sentAt = this.moment();
+      const res = await this.client.issue(repo, number, { token });
+      if (this.limited(state, res)) return false;
+      if (res.status === 404 || res.status === 410) {
+        this.forgetIssue(state, number);
+        continue;
+      }
+      if (res.status !== 200 || typeof res.data?.number !== 'number') continue;
+      // A row that names no repo is this one's: only a stated other name is evidence of a transfer.
+      const name = repoNamed(res.data);
+      if (name !== null && !names.has(name)) {
+        if (!nameKnown && !nameAsked) {
+          nameAsked = true;
+          const own = await this.client.repository(repo, { token });
+          if (this.limited(state, own)) return false;
+          const current: unknown = own.status === 200 ? own.data?.full_name : undefined;
+          if (typeof current === 'string') {
+            names.add(current.toLowerCase());
+            nameKnown = true;
+          }
+        }
+        // Another name proves nothing while this repo's own is unknown: after a rename every issue answers with one.
+        if (!nameKnown) continue;
+        if (!names.has(name)) {
+          this.forgetIssue(state, number);
+          continue;
+        }
+      }
+      if (res.data.number === number) this.storeIssues(state, [res.data], sentAt);
+    }
+    return true;
+  }
+
+  /** Record a limit in `res` as the repo's, and say whether there was one. Every other failure is left to the caller, with `access` as it was. */
+  private limited(state: RepoState, res: GithubResponse<unknown>): boolean {
+    const verdict = failureVerdict(res, Date.now());
+    if (verdict === null || verdict.sleepUntil === null) return false;
+    return this.handleFailure(state, res);
   }
 
   /**

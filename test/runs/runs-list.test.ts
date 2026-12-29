@@ -317,6 +317,20 @@ describe('scopeRuns', () => {
   });
 });
 
+/* #1028 — a remote run belongs to every registered checkout of its repo, so the Project filter offers and matches each of them. */
+describe('scopeRuns with a second registered checkout of a remote run’s repo', () => {
+  const NOW = new Date(2026, 8, 10, 15).getTime();
+  const run = remote({ project: '/p/r', projects: ['/p/r', '/p/r-second'], startedAt: new Date(2026, 8, 10, 9).toISOString() });
+  const merged = mergeRuns([], [], [run]);
+  const scoped = (projectFilter: string) => scopeRuns({ merged, starting: [], remoteStarting: [], range: 'all', projectFilter, now: NOW, zone: ZONE });
+
+  it('offers both checkouts, and lists the run once under either and under all', () => {
+    expect(scoped('all').projects).toEqual(['/p/r', '/p/r-second']);
+    for (const filter of ['all', '/p/r', '/p/r-second']) expect(scoped(filter).filtered.map((m) => m.run.runId)).toEqual(['remote-1']);
+    expect(scoped('/p/other').filtered).toEqual([]);
+  });
+});
+
 describe('windowHistory', () => {
   it('groups only the window and counts the rest as hidden', () => {
     const rows = Array.from({ length: 30 }, (_, i) => row(localIso(1 + Math.floor(i / 5), 23 - (i % 5)))).reverse();

@@ -16,7 +16,7 @@ import { TrackerModule } from '../tracker/tracker.module';
  * `OrchestratorService` still reads no registry — see its own class comment
  * for why: a run's project identity is self-contained in its run.json. The
  * `RegistryModule` import below is `RemoteRunsService`'s (task-48), which maps
- * a tracker repo's claims onto THIS machine's registry path for that repo,
+ * a tracker repo's claims onto THIS machine's registry paths for that repo,
  * because a claim carries no path at all.
  *
  * `WatchdogStateService` is provided and exported alongside

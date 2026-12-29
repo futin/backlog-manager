@@ -20,7 +20,9 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `RemoteRunsService` from the poller's cached claim comments — never from a file, no cache or request of its own. `OrchestratorService.runs()` fills `[]` and
   the controller overwrites it, so the `RUN_IN_PROGRESS_CODE` lock, `runClaimBlock` and the watchdog stay local-only and two machines never block each other.
   A derived run whose `runId` any local run file carries (current or archived, by name through `archivedRunFiles`) is DROPPED, never merged; `project` is this
-  machine's registry path; status is the newest `finished` stamp unless ANOTHER claim heartbeated after it, else `running` — a crashed remote run stays
+  machine's registry path, the first of `projects`, which holds every checkout of the repo registered here: ask `runIsOf(run, project)`
+  (`shared/agent.ts`), never `run.project ===` (#1028, `test/guards/remote-run-project.test.ts`);
+  status is the newest `finished` stamp unless ANOTHER claim heartbeated after it, else `running` — a crashed remote run stays
   crashed. A remote item keeps every verification entry's `cmd` and `ok` but a `tail` on its LAST entry only, every earlier one `''` (`lastTailOnly`, #761);
   a current driver publishes `''` for that one too (#1030, next to `claimStateOf`), and the sheet says `output is on <host>` under a red row without one.
   Its `queue` is only what the run has CLAIMED, so count it over `RemoteRun.queueTotal` (`queueTotalOf`, `client/src/lib/remote-run.ts`), the length its claims
@@ -31,12 +33,13 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `StartingRunsService`'s `starting`, because `runClaimBlock` and the local expiry (bug-21, bug-57) read `starting` and would let a launch on another machine
   block home's own Orchestrate. It rides in the runs payload's `remoteStarting` beside `starting`, as `remote` rides beside `runs`, and is lost on restart; the
   remote session's claim is the durable trace. Two keys: a card dispatch is (project, item) — `markItem`/`itemBlock`, `kind: 'dispatch'` — and blocks a second
-  launch of THAT ITEM to any machine, home included; a remote orchestrate is (project, machine) — `markProject`/`projectBlock`, `kind: 'orchestrate'` — and
-  blocks only a second remote orchestrate of that project to that machine, never home and never another machine. So a remote launch never blocks a local RUN; it
+  launch of THAT ITEM to any machine, home included; a remote orchestrate is (repo, machine) — `markProject`/`projectBlock`, `kind: 'orchestrate'`, keyed by
+  `orchestrateScope` so that a second checkout is the same drain (#1028) — and
+  blocks only a second remote orchestrate of that repo to that machine, never home and never another machine. So a remote launch never blocks a local RUN; it
   does block one ITEM until its claim shows. A launch whose spawn outcome is unknown is marked too (#877). Each entry copies the machine's claim `host` at mark
   time, and an item entry the highest claim comment id on the issue then (its floor); a capture marks none. It dies on the first of: a claim by that host on the
   item, live or released, above the floor and made since the launch was sent (less `CLAIM_HEARTBEAT_SKEW_MS`: the stamp is that machine's clock); a remote run
-  of that project on that host started at or after `requestedAt`; or `RUN_STALE_MS`. Only `list` applies
+  of that repo on that host started at or after `requestedAt`; or `RUN_STALE_MS`. Only `list` applies
   the second and deletes what all three retire; `itemBlock` applies the first and age, `projectBlock` age alone. Why:
   [invariants.md](docs/subsystems/invariants.md#a-launch-sent-to-another-machine-rides-in-remotestarting-never-in-starting)
 - **A run's sidecars are archived beside its run file, under a name derived from the archive path and stored nowhere.** One `archiveStem` names both
