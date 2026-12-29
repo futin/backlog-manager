@@ -1,12 +1,13 @@
 # Groom many items from the board — design
 
-Date: 2026-12-29. Status: draft, waiting for approval. Extends [backlog-manager 969](https://github.com/futin/backlog-manager/issues/969), "Groom several selected
-items from the board in one session".
+Date: 2026-12-29. Status: draft, checked by a builder review, waiting for approval. Extends [backlog-manager
+969](https://github.com/futin/backlog-manager/issues/969), "Groom several selected items from the board in one session".
 
 ## Intent
 
 The board can start work on many groomed items at once (Orchestrate), but it grooms one item at a time: one sheet and one session each. The user asked for the
-groom counterpart: pick whole sections (bugs, refactors, ideas) or individual items, and choose between one session, "automatic", and a maximum number of agents.
+groom counterpart: pick whole sections (bugs, refactors, ideas) or individual items, and choose between one session, "automatic", and a maximum number of
+agents.
 
 Why it matters, from 82 groom sessions between 2026-08-26 and 2026-12-25 (item difficulty was not controlled for):
 
@@ -41,8 +42,8 @@ rebuilding its context was 47% of its bill. So the number of items per session i
 
 ## Decided by the user
 
-1. **Unclear items are skipped and asked about at the end.** The sessions groom everything that is clear, leave the rest untouched, and the questions come in one
-   round. After the answers, those items are groomed.
+1. **Unclear items are skipped and asked about at the end.** The sessions groom everything that is clear, leave the rest untouched, and the questions come in
+   one round. After the answers, those items are groomed.
 2. **Approach A, in two steps.** Step 1: selection and one session. Step 2: automatic and max agents.
 3. **Selection is by section or by individual item, and any maximum number of agents is allowed.**
 
@@ -58,8 +59,8 @@ rebuilding its context was 47% of its bill. So the number of items per session i
 
 - `POST /api/agents/dispatch` takes one `itemPath`. The server derives the action, runs every per-item check, composes the prompt, and starts one session on the
   dashboard. A launch reserves its item in server memory until the spawn has answered.
-- `skills/backlog-groom/SKILL.md` has a section, "Several items in one session": in sequence, no subagents, one claim at a time, and questions in one round at the
-  end. Only a typed prompt reaches it.
+- `skills/backlog-groom/SKILL.md` has a section, "Several items in one session": in sequence, no subagents, one claim at a time, and questions in one round at
+  the end. Only a typed prompt reaches it.
 - A tracker item is claimed by a comment on its issue when its turn comes, never earlier.
 - The Orchestrate button is not drawn while a run is live in the project.
 
@@ -91,8 +92,8 @@ The project's Orchestrate sheet gets a switch at the top, **Execute** or **Groom
   group. A blocked item stays in the list, disabled, with its reason.
 - **Modes** is what a single groom launch offers today: machine, model, effort, permission mode and remote control. There is no finish picker (always in place),
   no desktop launch, and no editable prompt.
-- While an orchestrator run is live, the sheet still opens, on Groom, with Execute disabled and the reason shown. Items that run holds are blocked by the existing
-  run check.
+- While an orchestrator run is live, the sheet still opens, on Groom, with Execute disabled and the reason shown. Items that run holds are blocked by the
+  existing run check. In the few minutes while a run is still starting, that check blocks every item of the project, and the sheet says so in place of the list.
 
 The sketch settles content, not looks. The plan is written against mockups the user has picked.
 
@@ -102,13 +103,15 @@ A new route, `POST /api/agents/dispatch-groom`, takes the project, the item ids 
 
 - **The action is derived for every item, and never accepted from the caller.** If any item would not derive `groom`, or any per-item check that a single launch
   runs refuses it, the whole request is refused with 409, naming each item and its reason, and nothing starts.
-- **All items are reserved together** before the spawn, by the same reservation a single launch uses, and all are let go if the spawn is refused. A spawn with an
-  unknown outcome keeps them, as today.
+- **All items are reserved together** before the spawn, by the same reservation a single launch uses, and all are let go if the spawn is refused.
+- **A spawn nobody can vouch for** (it timed out and may have started) still makes a group. Its line reads `may have started`, with no link and no Stop. The
+  items stay reserved for 15 minutes, today's limit. If one of them is claimed in that time by a session this server did not start, that session becomes the
+  group's, and the link and Stop appear. If none is, the items are let go and the line reads `did not start`. Dismissing the line lets them go at once.
 - **Sections are resolved to ids on the client.** The server only ever sees ids, so an item filed after the sheet opened is never swept in.
 - An empty list, a repeated id, or an id from another project is a 400.
 - The server composes the prompt: it names the groom skill and every id in order, says it is a group started from the board, and ends with the in-place commit
-  rule. Titles are left out, which keeps a large group far below the dashboard's 4,000-character prompt limit. A prompt that would still pass it is a 400 naming
-  the limit.
+  rule. Titles are left out, which keeps a large group far below the dashboard's prompt limit. A prompt that is still too long gets the dashboard's own refusal,
+  relayed as it is today; this server keeps no copy of that number.
 - The session's name says it is a group and how many items it has, for example `groom 11 items 1041 1040 1039`, within the dashboard's 60-character rule.
 
 ### Order
@@ -123,28 +126,47 @@ item bodies it already holds. No model call is made for it. Without shared paths
 - Once the session claims an item, the card shows what it shows today for any groom.
 - The project's board shows one line per group: `Grooming 11 · 4 done · 1 in progress · 6 queued`, with a link to each session and **Stop**.
 - **Done** is read from the items, not reported by the session: a bug or task that is now groomed, or an idea or refactor that was closed.
-- **Stop** ends the group's session and releases the claim it holds, by the same checks as today's Stop & release. Items not reached simply lose their mark. Stop
-  & release on one card of a group ends that whole session, so its confirmation says how many other items that affects.
+- **Stop** ends the group's session, then releases the claim it holds, if any, under the rules Stop & release has today for a session the board started. Between
+  two items a session holds no claim, and today's route refuses that case, so the group needs its own way to stop a session. Items not reached lose their mark.
+- **Stop & release** on one card of a group ends that whole session, so its confirmation says how many other items that affects.
 
 ### Where the group is remembered
 
-In server memory only, like a starting run and like the record of which session the board started. A server restart loses the group line and the queued marks; the
-session goes on, and claims still keep two sessions off one item. This is deliberate: a stored group would be a second record of what the items already say.
+In server memory only, like a starting run and like the record of which session the board started. A server restart loses the group line and the queued marks;
+the session goes on, and claims still keep two sessions off one item. This is deliberate: a stored group would be a second record of what the items already say.
 
-A group ends when its session has ended and every item is done or left. The line stays until the user dismisses it or starts another group with those items.
+A group ends when its session has ended; every item is then done or left. The line stays until the user dismisses it or starts another group with those items.
 
-### Questions
+### Unclear items, and Answer and finish
 
-In step 1 there is one session, so it asks for itself: after its last clear item it asks about all the unclear ones in one round, through the question tool the
-dashboard can answer remotely, and then grooms them with the answers. A question that nobody answers leaves its item ungroomed and unclaimed.
+**A group session never asks.** A question on the dashboard is held for 10 minutes by default, and after one unanswered question the session's later ones are
+refused until the user replies. A group is started to run while the user is away, so its questions would mostly expire. The session leaves an unclear item
+unclaimed, goes on, and names it with its question in its last message.
+
+An item is **unclear** when any of these is true:
+
+- it has an open question whose answers lead to different plans, and neither the item nor the code settles it;
+- the session thinks it should be rejected;
+- it is project-sized, meaning it needs a design document, which the user has to approve before a plan is written.
+
+The groom skill says to take the project route when the size is in doubt. In a group that would leave most refactors behind, so there a doubt is settled the
+other way: only an item that is clearly project-sized is left. A choice with an obvious default is made and written into the plan, not left.
+
+When the session has ended, whatever is still ungroomed is **left**. The group line reads `9 done · 2 left`, with a button, **Answer and finish**. It starts one
+more session with the left items, which looks at them, asks everything in one round before it claims any, and then grooms them with the answers. The user
+presses it, so they are there to answer. It always starts with remote control on, because that is what brings its questions to the user. An item nobody answered
+for stays left, and the button stays. A project-sized item is named as needing a groom of its own and is not worked there.
+
+The list of left items is read from the items themselves. That also covers items never reached because the session was stopped or crashed: the finishing session
+grooms those without asking when they are clear. The cost is one more start-up, about 64k tokens, and only when something was left.
 
 ### Plan depth
 
 Tasks promoted in batches had plans about a quarter as long as those promoted alone. The groom skill already asks for full depth, and nothing checks it.
 
 `backlog.mjs` gets a read-only command, `plan-check <id>`, that prints what a groomed item lacks and exits non-zero when something is missing: a filled plan (or
-cause and fix, for a bug), at least one reference to a file that exists, at least one `## Verify` line, and a `## Points` line. The groom skill runs it before it
-releases **any** item, in a group or alone, and fills the gaps first. It checks presence and not length, because a minimum length would only be padded.
+cause and fix, for a bug), at least one reference to a file that exists, at least one `## Verify` line, and a `## Points` line. The groom skill runs it before
+it releases **any** item, in a group or alone, and fills the gaps first. It checks presence and not length, because a minimum length would only be padded.
 
 ## Step 2: automatic and max agents
 
@@ -158,9 +180,9 @@ The modes step gains one control, **Sessions**: `Auto` (default), `One`, or `Max
 | Auto | `ceil(n / 8)`, at most 5 |
 | Max `m` | `ceil(n / 8)`, at most `m` |
 
-So 11 refactors start 2 sessions, under Auto and under Max 20 alike, and 28 items start 4. `m` is any whole number from 1. It is a ceiling: it never makes sessions
-smaller than the items justify. The sheet shows the result before Start: `28 items → 4 sessions, 7 each`. When the ceiling leaves more than 8 items per session, the
-step 1 warning shows.
+So 11 refactors start 2 sessions, under Auto and under Max 20 alike, and 28 items start 4. `m` is any whole number from 1. It is a ceiling: it never makes
+sessions smaller than the items justify. The sheet shows the result before Start: `28 items → 4 sessions, 7 each`. When the ceiling leaves more than 8 items per
+session, the step 1 warning shows.
 
 "Agents" are separate sessions, never subagents. The table at the top is why.
 
@@ -173,25 +195,20 @@ conflict, even sizes win.
 
 ### File-based projects stay at one session
 
-A file-based project gives a new task its number from the highest one on disk, and the file is written a moment later. Two sessions promoting at the same time can
-take the same number. The Sessions control is therefore fixed at One there, with that reason shown. Projects backed by GitHub issues have no such race.
+A file-based project gives a new task its number from the highest one on disk, and the file is written a moment later. Two sessions promoting at the same time
+can take the same number. The Sessions control is therefore fixed at One there, with that reason shown. Projects backed by GitHub issues have no such race.
 
 ### Starting several sessions
 
-Every item is checked and reserved first, then the sessions are started one after another. If one fails to start, the ones already running go on, its items are let
-go, and the answer names them, so that the sheet can say `3 of 4 sessions started` and offer the rest again.
+Every item is checked and reserved first. The sessions are then started one after another, and the group line shows `starting 3 of 5` meanwhile, so the sheet
+does not wait for all of them. The dashboard refuses a launch while four earlier ones have not shown up yet, about three seconds each, so a refusal for that
+reason is waited out and tried again, for a minute at most. If a session still fails to start, the ones already running go on, its items are let go and count as
+left, and the line says so.
 
 ### Questions, once for the whole group
 
-With several sessions, each asking for itself would be one round per session. So the prompt of a multi-session group tells each session not to ask: it leaves unclear
-items unclaimed and names them in its last message.
-
-When every session has ended, whatever is still ungroomed is **left**, and the group line reads `9 done · 2 left` with a button, **Answer and finish**. It starts one
-more session with the left items, which looks at them, asks everything in one round before it claims any, and then grooms them. The user presses it, so they are there
-to answer.
-
-The list of left items is read from the items themselves. That also covers items a session never reached because it was stopped or crashed: the finishing session
-grooms those without asking when they are clear. The cost is one more start-up, about 64k tokens, and only when something was left.
+Nothing new is needed: no session asks, and **Answer and finish** appears when every session has ended. It is always one session, so there is one round of
+questions however many sessions groomed.
 
 ### Stop
 
@@ -203,15 +220,17 @@ Stop ends every session of the group and releases each claim. A session that can
 - An item is claimed when its turn comes, one at a time per session, and the lowest live claim comment wins.
 - The server writes no item file and makes no git write.
 - A repo whose sync is off refuses a group, as it refuses a single launch.
-- The tick and the orchestrator do not know about groups. If either takes a queued item first, the groom session finds it claimed or groomed, skips it and says so.
+- The tick and the orchestrator do not know about groups. If either takes a queued item first, the groom session finds it claimed or groomed, skips it and says
+  so.
 
 ## Checking it worked
 
-- Step 1, on this repo: groom at least five open refactors from the board in one session. Every one passes `plan-check`, and the group line matches the issues.
-- Step 2, on this repo: a group of more than eight items with at least one unclear idea. Two sessions run at the same time, no item is claimed twice, and the
+- Step 1, on this repo: groom at least five open items from the board in one session, one of them an unclear idea. Every groomed one passes `plan-check`, the
+  group line matches the issues, and Answer and finish asks about the idea and then grooms it.
+- Step 2, on this repo: a group of more than eight items with at least two unclear ideas. Two sessions run at the same time, no item is claimed twice, and the
   questions come in one round.
-- After both: compare tokens per item with the table at the top. The estimate for 11 items is about 540k in one session, 600k in two and 1.18M in eleven. It is a
-  calculation from the medians above (64k start-up, 43k per item) and ignores compaction.
+- After both: compare tokens per item with the table at the top. The estimate for 11 items is about 540k in one session, 600k in two and 1.18M in eleven. It is
+  a calculation from the medians above (64k start-up, 43k per item) and ignores compaction.
 
 ## Left to the builder
 
@@ -222,5 +241,5 @@ Stop ends every session of the group and releases each claim. A session that can
 
 ## Delivery
 
-Two pull requests, each with its own plan. Step 1 is useful alone, and closes 969. Step 2 is planned after step 1 has been used on real items, and its numbers (8 per
-session, 5 at most) are to be checked against that use first. The skill changes take effect only after merge and `pnpm run plugin:sync`.
+Two pull requests, each with its own plan. Step 1 is useful alone, and closes 969. Step 2 is planned after step 1 has been used on real items, and its numbers
+(8 per session, 5 at most) are to be checked against that use first. The skill changes take effect only after merge and `pnpm run plugin:sync`.
