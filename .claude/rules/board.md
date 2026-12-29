@@ -5,7 +5,8 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
 # Rules scoped to these paths, mechanism included — CLAUDE.md repeats only the cross-cutting ones' headlines; the reasoning is in docs/subsystems/invariants.md
 
 - **A starting entry blocks what a run file blocks, on every surface** (bug-21). `runClaimBlock` (`shared/agent.ts`) takes `starting` as a required third
-  parameter, no `[]` default; the block is project-wide and deliberately coarse; the toolbar Orchestrate control hides on it; `POST /api/agents/orchestrate`
+  parameter, no `[]` default; the block is project-wide and deliberately coarse; the toolbar Orchestrate control stays on it, and on a live run, and its sheet opens on Groom with
+  Execute disabled (`executeBlock`, `lib/groom-draft.ts`); `POST /api/agents/orchestrate`
   refuses a starting project with the same `RUN_IN_PROGRESS_CODE`. `runHoldsItem` deliberately does NOT gain the parameter. Why:
   [invariants.md](docs/subsystems/invariants.md#a-starting-entry-blocks-what-a-run-file-blocks-bug-21)
 - **Escape has one owner, and the topmost dialog is the only one that closes.** `hooks/useDialogEscape.ts` is a module-level LIFO stack plus a single `window`
@@ -23,7 +24,7 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   ui-kit's since #298, so the wrapper calls the hook itself
   and passes `closeOnEscape={false}`, and ui-kit's drawer binds no key of its own. One further entry is not a dialog: `ui/Confirm.tsx` (bug-53), the inline confirmation the run's Stop, the
   item modal's claim release (#225) and Lift review (`ReviewLift`) and Clear hold (`HoldClear`), the board sheet's `Delete board`, the Skills card's `×`
-  (`JiraSkillsGroup`), the Jira Detail's session card `Stop` open, joins the stack while it is drawn, so Escape dismisses it and nothing under it
+  (`JiraSkillsGroup`), the Jira Detail's session card `Stop` and a groom group's `stop` (`GroomGroupLines`) open, joins the stack while it is drawn, so Escape dismisses it and nothing under it
   — it paints no scrim and is not counted. The second is `ui/Popover.tsx`, with eleven composers — the tracker's (`components/TrackerChip.tsx`), the band's
   Filters and Sort, the Jira chip's (`components/JiraChip.tsx`), the Jira board picker (`components/jira/JiraBoardPicker.tsx`), the board sheet's roots
   search (`components/jira/JiraBoardSheet.tsx`) `Run ▾`'s panel (`components/jira/JiraRunMenu.tsx`) the Jira Detail's Move-to panel (`components/jira/JiraTicketStrip.tsx`, the Status chip in the ticket body's strip) and `SessionOpen`'s `Session actions` menu (`components/jira/SessionOpen.tsx`, on the deck card and in Detail) and `PrActions`' `Merge menu` (`components/github/PrActions.tsx`, beside every pull request) and the Delivery row's `Review menu` (`components/jira/ReviewMenu.tsx`, the split's `More reviewers` chevron or the ghost `Review ▾`); the Jira board's Filters are `FilterBar`'s own — mounted only while open, which joins the same way and closes
@@ -138,7 +139,8 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   item a run stopped for a person), comments the server has not read yet (`commentsUnreadBlock`, `shared/agent.ts` — `BacklogItem.commentsUnread`, the seconds
   after a restart, or a claimant whose write access is not known), an outsider's issue no groom of ours has pinned (`unvettedBlock`,
   `shared/agent.ts` — `BacklogItem.unvetted`, #341; after
-  the hold and before plan-review), an orchestrator claim (`runClaimBlock`). `itemLadderBlock` (`shared/agent.ts`, #468) is the one home of the order of
+  the hold and before plan-review), an orchestrator claim (`runClaimBlock`), a groom group that has not reached the item yet (`groomQueuedReason`, `shared/agent.ts`; `itemRunBlock` holds the
+  order, and Archive passes no groups). `itemLadderBlock` (`shared/agent.ts`, #468) is the one home of the order of
   in-review, execute-held, hold, unread comments, unvetted and
   plan-review, and the button and the server's `plan`/`dispatch` all read it. One more refusal is the server's alone and `DispatchButton` must not learn it:
   `executeHeldBlock`
@@ -248,7 +250,8 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   and `useGitlab` (30 s, mounted ONCE by the shell's `GitlabProvider` with no enable gate, so its `armed` is constant `true`: the Sources row needs the
   status whatever it says; the Sources row and every delivery surface read its answer through `useGitlabContext`/`useDeliveryIndex`) and `useSubagents` (10 s, #611, mounted only by `SubagentList` inside an
   open `Subagents` disclosure, so its `armed` is constant `true` and closing the disclosure stops it; one instance per open disclosure) and `useResolveParked` (60 s, 5 s while a session is
-  live; one instance, in `RunsView`, `armed` constant `true` because a session can start from another tab) — owning the
+  live; one instance, in `RunsView`, `armed` constant `true` because a session can start from another tab) and `useGroomGroups` (60 s, 5 s while a group is not
+  ended; one instance, in `BoardView`, `armed` constant `true` for the same reason) — owning the
   mount + window-focus triggers once; no board poller is a `setInterval` (`useNow`'s clock tick is a display, not a request;
   the Board and Archive never pass it `enabled: false`, only the hourly `SLOW_CLOCK_MS`, because the staleness split ages with no payload, #884). `trigger()` while idle starts the task; while one is in flight it starts nothing and returns ONE queued follow-up's promise, shared
   by every trigger that arrived meanwhile and run when the flight settles, so its answer was requested after the caller asked. The timer is a `setTimeout`

@@ -452,6 +452,24 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
   (`pullOpen`): the run's own names no issue. `live` is the session working on the run, `null` when none is; its `sessionId` is `null`
   while it starts. `state`, `note`, `loop` and `loops` come from the skill's progress file under `~/.backlog-manager/resolve-parked/`
   (`$BM_RESOLVE_PARKED_HOME`), which this server only reads. A registry that cannot be read hides no run.
+- `POST /api/agents/dispatch-groom` `{ project, ids, permissionMode, model?, effort?, machine?, remoteControl }` — one session that grooms every item in `ids`,
+  one after the other (`groom-groups.controller.ts` → `GroomGroupsService` → `AgentsService.launchGroom`), behind `SameOriginPostGuard`. An action, a prompt or a
+  finish in the body is never read: the next step is derived per item, and the prompt is composed from the ids, which the server first proves against its own
+  items. 400 for a malformed body, a repeated id or an id that is not an item of the project; the single launch's machine and dashboard refusals; then every
+  item goes through the single launch's own checks, and one refused item refuses the group with a 409 `{ error, refused: [{ id, reason }] }` naming all of
+  them. A files project takes one group at a time (409), because its sessions share a working tree. The session works the items in the order `orderByPaths`
+  gives, items citing the same file next to each other, and is sent one-shot. 201 `{ sessionId }`.
+- `GET /api/agents/groom-groups` — `{ groups: GroomGroup[] }`, newest first and always a 200: the groups this server started, from memory, brought level first
+  with their items and with one session row per running group. An item is `done` once its next step is no longer a groom or the project no longer lists it,
+  `in-progress` while a live claim or a `started:` stamp is on it, `queued` until then, and `left` when the session ended without finishing it. What cannot be
+  read stays as it was last known. An ended group with nothing left is dropped.
+- `POST /api/agents/groom-stop`, `groom-dismiss` and `groom-finish`, each `{ groupId }` behind `SameOriginPostGuard`; 404 for a group this server does not have.
+  **Stop** ends the group's session and releases the claim it holds, through `POST /api/items/abort`'s own service and proofs, and answers
+  `{ stopped, released }`; 409 for a group that ended or whose launch was never vouched for, with sync off, with agents off, and for a machine no longer
+  configured. **Dismiss** forgets a group and frees its queued items; 409 while its session runs. **Finish** starts one more session on the items an ended
+  group left, on the group's own machine, permission mode, model and effort, with remote control always on and not one-shot, since its person is there to
+  answer. An item that can no longer be groomed is dropped with its reason instead of refusing the rest: `{ sessionId, dropped }`, `sessionId: null` when none
+  could be.
 - `GET /api/agents/watchdog`, `POST /api/agents/watchdog/config` — the run watchdog's live state, read out of this process's own memory and the `watchdog` settings document it
   owns, plus the four server-side knobs behind it.
 - `GET /api/agents/merge-check` — a local, read-only look at whether a project's Claude Code settings allow every `git merge` command a run issues, judged over
@@ -544,8 +562,8 @@ Every new outbound read — the offers' dashboard and board reads, usage, home's
 and 15 s management
 reads, and every spawn and stop keeps 10 s.
 
-`BM_AGENTS` off turns away `dispatch`, `dispatch-jira`, `dispatch-pr-resolve`, `dispatch-resolve-parked`, `orchestrate` and `resume` — the six that spawn
-something (`jira-stop`,
+`BM_AGENTS` off turns away `dispatch`, `dispatch-jira`, `dispatch-pr-resolve`, `dispatch-resolve-parked`, `dispatch-groom`, `groom-finish`, `orchestrate` and
+`resume` — the routes that spawn something (`groom-stop` answers a 409 of its own, since nothing here can then stop a session; `jira-stop`,
 `jira-link` and `jira-open-desktop` answer 409 with the same sentence, `sessions/:id/subagents` a 409 `agents are off`; `jira-unlink` calls nothing and is
 not gated). `status` exists to report that gate, so it answers either
 way, and `pause`, `watchdog`, `watchdog/config` and `merge-check` never call the dashboard at all: two read this process's own state, one writes the

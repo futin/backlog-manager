@@ -168,7 +168,8 @@ Shared default, never this board's Settings and never the last launch (the Jira 
 branch from the ticket's last linked session, resolved against live state — [jira.md](jira.md)) — and sends its pick as `surface`; a sheet that drew no control
 sends no key. A remote pick hides it, and it waits for `useRunOn`'s `loading` the way a groom's Finish does. Under Desktop, permission mode, model, effort and
 remote control are disabled, not hidden, beside a line saying the app uses its own, and the launch button reads `open in desktop`; the answer carries no session
-id, so the sheet says `Opened in the desktop app` instead of linking to a session. The toolbar Orchestrate control opens `OrchestrateSheet`, three steps inside
+id, so the sheet says `Opened in the desktop app` instead of linking to a session. The toolbar Orchestrate control opens `OrchestrateSheet`, which has two
+sides, `Execute | Groom`. Groom is described under [Groom groups](#groom-groups); what follows is Execute, which it left as it was: three steps inside
 a `FormSheet`, with Start on the last one alone so it never sits under a scroll region whose length is the project's queue. The sheet itself holds only `step`:
 the run's state, its three reads and Start are `hooks/useOrchestrateDraft.ts`'s, the derivations `lib/orchestrate-draft.ts`'s, and each step is a presentational
 view under `board/orchestrate/` over the one `OrchestrateDraft` the hook returns (#306):
@@ -662,8 +663,32 @@ Ticks prints the same caps per project row.
 
 **The toolbar's Orchestrate control is drawn for a tracker project too, since task-47 (phase 4a).** Task-46 kept it off with a fifth condition,
 `projectIsFiles`, because a tracker project could not then be orchestrated at all; phase 4a made it orchestratable, so that predicate is DELETED and
-`showOrchestrate` is back to its four conditions (the server's matching refusal went with it; the two were one rule stated twice). The sheet's `uncommitted`
-column already renders nothing when `GET /api/items/uncommitted` answers `known: false`, which it does for a project whose items are issues.
+`showOrchestrate` lost it again (the server's matching refusal went with it; the two were one rule stated twice). The sheet's `uncommitted`
+column already renders nothing when `GET /api/items/uncommitted` answers `known: false`, which it does for a project whose items are issues. A live or a
+starting run no longer hides the control either, since the sheet has a Groom side: it blocks the sheet's Execute side instead (`executeBlock`,
+`lib/groom-draft.ts`), and the server refuses a second run as before.
+
+### Groom groups
+
+The Orchestrate sheet's **Groom** side starts ONE session on the ungroomed items a person ticks. A group exists because a session's start-up context is most of
+what a single groom costs, so several items in one session cost far less than one session each ([skills.md](skills.md)). The sheet opens on Groom, with Execute
+disabled and its reason in words, while a run is live or starting in the project; the two sides keep their picks when switched.
+
+1. **Items.** A box per section, Bugs, Refactors, Ideas and Tasks, over one row per open item whose next step is a groom. Everything but the ideas opens ticked,
+   because an idea most often needs the user. A blocked item stays listed with the reason its own card would give and cannot be ticked. The ticks are ids: an
+   item filed while the sheet is open joins the list unticked, and one that became blocked leaves the count and the request instead of failing the whole Start.
+   Above 8 items a warning says that later plans tend to get thinner; it never refuses. While a run is starting every item is held, so one sentence stands in
+   for the list.
+2. **Modes.** Run on, permission mode, model, effort and remote control, seeded as a single launch seeds them. No finish picker, since a group always leaves its
+   plans in place, no desktop launch and no prompt. A refused Start names every refused item with its reason.
+
+A line per group stands between the band and the columns (`GroomGroupLines`), on whichever source page holds its project: how many items, then how many are done,
+in progress, queued and left, with `open session`, `stop`, `dismiss` and `Answer and finish` as its phase allows. Stop asks first, and the question says what
+becomes of the items not reached. An ended files group names the command for each item it left stamped, because the server writes no item file. Cards show the
+rest: an item the session has not reached wears the queued band as `queued for groom` and its launch button is disabled with the reason, and the item modal's
+Stop & release says how many more items that session was still to reach. Archive reads no groups, and the server refuses such a launch anyway. The words and the
+readings are `lib/groom-groups.ts`'s, over states the server decides. Why:
+[invariants.md](invariants.md#a-groom-group-is-a-plan-in-memory-never-a-claim).
 
 ## Interfaces
 
@@ -718,6 +743,9 @@ column already renders nothing when `GET /api/items/uncommitted` answers `known:
 - `hooks/useResolveParked.ts` (#251) — the runs page's one read of parked items, for the block and every row's marker. Mount and window focus, plus a 5 s poll
   while a session is live and a 60 s one otherwise, never disarmed: a session can be started from another tab. A press settles only once the page has been read
   again, failed or not, so the button never returns before the answer that would replace it. A failed read keeps the last answer.
+- `hooks/useGroomGroups.ts` — `BoardView`'s one read of the groom groups, for the lines, the cards' marks and the launch blocks. Mount and window focus, plus a
+  5 s poll while a group is not ended and a 60 s one otherwise, never disarmed: a group can be started from another tab. Every press reads the groups again,
+  failed or not, and a failed read keeps the last answer.
 - `hooks/useWatchdog.ts` — mounted by the Watchdog page alone; the runs payload it annotates comes in as a prop. Mount and window focus, plus a 5s poll
   while the sweeper reads `armed` and a 15s one otherwise (#270 — armed-only left an idle page blind to a run starting); Settings' `live: false` polls at
   neither.

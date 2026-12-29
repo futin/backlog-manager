@@ -2299,7 +2299,8 @@ hook rather than the counterexample to it.
 Three differences from the per-item case, each a consequence of the control being project-scoped rather than item-scoped:
 
 - **More of its blocks hide.** `showOrchestrate` _hides_ the button for the environment ladder, for an unfiltered board (`projectValue === ALL` leaves the gate
-  `null`) and for a project with a fresh run. The fresh-run rule must not be re-derived from a status refetch in any case: it comes from
+  `null`). A fresh run hid it too until the sheet gained its Groom side; it now disables Execute inside the sheet (`executeBlock`). That rule must not be
+  re-derived from a status refetch in any case: it comes from
   `useOrchestratorRuns`, which polls every 5s while any run is fresh and which a status payload cannot see at all. A rendered disabled button is blocked on
   project visibility, on sync-off (#17), or both — and until #272 it re-asked whenever visibility spoke, even beside sync-off, for an answer that could never
   open the sheet. It now follows the per-item rule through `gateView`: re-ask only when visibility is the ONLY block.
@@ -2461,8 +2462,11 @@ help, since what a run actually queues is `buildGatedQueue`'s verdict inside the
 wrong block costs a wait bounded by the run file landing. Per-item wording wins over the coarse one where both could apply. The function's NAME was left
 unchanged when `starting` was added: a starting run is a run, and the question it answers — "why does a run forbid dispatching this item" — has not moved.
 
-The toolbar Orchestrate control **hides** on a starting entry rather than disabling — that is what preserves bug-16's `showOrchestrate` reasoning, in which a
-_rendered_ toolbar button is blocked on project visibility alone. And `POST /api/agents/orchestrate` refuses a starting project with the **same**
+The toolbar Orchestrate control stays drawn under a starting entry or a live run, and the block is inside the sheet: it opens on Groom with Execute disabled and
+says why. It used to hide, because the sheet then held nothing but a run to start; grooming is useful exactly while a run executes, so hiding took away the
+half that still works. bug-16's reasoning stands, since a _rendered_ toolbar button is still blocked only by the project (visibility, sync-off) and never by a
+run. While a run is only starting the Groom side lists nothing either, because `runClaimBlock` holds every item of the project until the run file says which
+ones it took. And `POST /api/agents/orchestrate` refuses a starting project with the **same**
 `RUN_IN_PROGRESS_CODE`, beside the `activeRun` throw and therefore still before `resolveIds`: it is the same lock one window earlier, and `OrchestrateSheet`
 already branches on that code to close and hand the screen to the Runs page, whose Live sheet is already drawing the starting entry the second press would have
 duplicated — which is exactly right here. (It was `StartingStrip` until task-37; the source-side half of this sentence lives in `hooks/useOrchestrateDraft.ts`'s own 409
@@ -2751,7 +2755,7 @@ The reply editor makes it ten: `JiraReplyEditor`, `Modal`'s fourth composer, por
 from, so Escape closes the editor and leaves the mention modal open under it. It is the mention modal's draft box opened large, Write beside Preview, and owns
 no reply state of its own, so it too joined the stack without a line of the hook changing.
 
-One entry on the stack is not a dialog, and it is not counted among them. `ui/Confirm.tsx` (bug-53) is the confirmation the run's Stop opens — and, since #225, the item modal's claim release — drawn inline in
+One entry on the stack is not a dialog, and it is not counted among them. `ui/Confirm.tsx` (bug-53) is the confirmation the run's Stop opens — and, since #225, the item modal's claim release, and a groom group's Stop — drawn inline in
 the row the click came from rather than over it — §8.7 of `.claude/DESIGN.md` keeps `Modal` to its four composers and nothing else floating but `Popover`'s
 panels, which hang under their control without a scrim. The Jira board sheet's `Delete board` asks through it too, drawn inside the sheet, as do — since Jira phase 5 — the Skills card's `×` (`JiraSkillsGroup`, in its row) and
 the Detail dialog's session card `Stop` (in place of the button). It calls
@@ -2849,6 +2853,39 @@ look, and the alternative was two sessions.
 The item reservation (`itemSpawning`) is new with the same change. Everything `dispatch()` checks is a record somebody writes later — a run, a claim, a remote's
 starting entry — so two clicks inside one spawn cleared all of it and started two sessions, which the claim protocol then settled only after both had begun
 work.
+
+A groom group keeps its items another way, because it reserves many at once: an unknown outcome is remembered as an `unsure` group, whose items count as queued
+until `RUN_STALE_MS` has passed since one of them last moved. Its line on the board says `may have started`, and a person who has looked can dismiss it.
+
+## A groom group is a plan in memory, never a claim
+
+One session can groom several items, and a person can pick them on the board. Between that press and the session's claim on an item, which can be an hour later
+for the last one, nothing on the item says it is taken. The group fills that gap: a record in `GroomGroupsStore` of which session was asked to groom which items.
+
+**Why it is in memory and never on disk.** The items already record the work. A claim or a `started:` stamp says an item is being groomed, and a filled plan says it
+is done. A stored group would be a second account of the same facts, free to disagree with the first after a crash. A restart forgets the lines and the queued
+marks and loses no work; what it costs is that a second launch of an item the group had not reached is no longer refused here, and the claim protocol then
+settles it.
+
+**Why progress is derived.** The session reports nothing to the server. `GroomProgressService` reads the items and asks the dashboard whether the session's process
+is alive, so a session that crashed, or was ended by hand, leaves a line that is still true: everything it did not finish is `left` and can be groomed again at
+once. A reading that failed is not evidence. An unreadable dashboard ends no group, and an item that cannot be read keeps the state it had, because calling
+either one finished would free items a session is still working through.
+
+**Why `queued` refuses a launch and is still no claim.** `groomQueuedReason` is asked by this server's own launches alone. No label is written, no other machine sees
+it, and the skill never reads it: a session that starts on such an item from a terminal wins the claim as it always did, and the group's session skips it. It is
+the same split `orchestrator:queued` makes, kept one step smaller, because a group lasts minutes to hours and its whole queue is on the screen of the person who
+started it. The launches ask for the progress first, since a group whose session is over must not refuse anything and nobody may have a board open to notice.
+
+**Why a group starts whole or not at all, and a finish does not.** A person picked the group's items one by one, so a refused one means the pick is wrong, and
+naming every refused item lets them fix it in one go. Nobody picked the left items of a finish, so one that can no longer be groomed is dropped with its reason.
+
+**Why Stop is not the item release.** `POST /api/items/abort` starts from an item a session holds, and between two items a group's session holds none. The group
+names the session, so Stop can end it in that gap too. The release itself still goes through that route's service, with its proofs and its authority. The session
+can claim one more item while it is being stopped, so Stop looks once more afterwards.
+
+**Why a files project takes one group at a time.** Its items are files in one working tree. Two sessions writing plans there would each see the other's
+unfinished changes. A tracker project's groups meet only at their items, and each item has its reservation and its claim.
 
 ## Resolving parked items: the session decides, the server only starts it and reads
 
@@ -5033,6 +5070,9 @@ Before #862 the 404 alone released, and the item could be dispatched a second ti
 one has to pass the second proof (#877). A run-held claim, live or
 stale, and a released one are refused before the dashboard is asked anything. The release carries `authority: 'board'`, the release rule's fifth clause, which
 the `release` route never parses — so no HTTP body can reach it, and the one caller that sets it has already made one of those two proofs.
+
+`ItemsAbortService` has a second caller, a groom group's Stop (`POST /api/agents/groom-stop`), which asks it to release the item the group's session holds. It is
+the same service with the same refusals and proofs, so that route adds no write of its own.
 
 **A STALE claim is the abort route's third case (#227), and its default is the opposite of case B's.** Before it, a claim past `CLAIM_STALE_MS` was refused as
 `not claimed` on the reasoning that the protocol retires it at the next `start` — while the board went on showing it held and offered no way to let go of it.
