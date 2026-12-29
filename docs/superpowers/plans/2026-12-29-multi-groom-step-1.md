@@ -83,18 +83,18 @@ test case names a value, that value is the requirement. The implementer writes t
 - Docs: `docs/subsystems/skills.md` (the `backlog.mjs` command list), `.claude/rules/skills.md` (one unlinked bullet)
 
 **Interfaces:**
-- Consumes: `planSection`, `pathTokens` (`drift-lib.mjs`), `deriveGroomed`, `parsePoints`, and the way `drift` reads an item in both kinds of project.
-- Produces: `planGaps({ projectRoot, section, body, points }) → string[]`; CLI `plan-check <id> [--json]`.
+- Consumes: `planSection`, `extractSection`, `pathTokens` (`drift-lib.mjs`), `deriveGroomed`, and the way `drift` reads an item in both kinds of project.
+- Produces: `planGaps({ projectRoot, section, body }) → string[]`; CLI `plan-check <id> [--json]`.
 
 - [ ] **Step 1: Write the failing lib tests.** A temporary directory stands in for the project, holding `src/a.ts`. Cases:
-  - a task with a filled `## Plan` that cites `` `src/a.ts:12` ``, a `## Verify` section with one list line, and points 3 → `[]`;
+  - a task with a filled `## Plan` that cites `` `src/a.ts:12` ``, a `## Verify` section with one list line, and a `## Points` section with one line → `[]`;
   - a bug with `## Cause` and `## Fix` filled, the citation inside Fix, the rest as above → `[]`;
   - empty Plan → one gap naming `## Plan`; a bug whose Fix is `Not decided` → one gap naming `## Cause` and `## Fix`; the other gaps are still listed beside it;
   - a plan citing only `` `src/new.ts` `` (absent, directory exists) → no gap; citing only `` `nowhere/new.ts` `` → a gap with the words `no file reference`;
   - a plan citing only `` `node x/y.mjs drift` `` → the same gap, since that is a command and not a file;
   - a path that climbs out of the project (`` `../other/a.ts` ``) → does not count;
-  - `## Verify` missing, and `## Verify` present but blank → a gap naming `## Verify`; no points → a gap naming `## Points`;
-  - a heading inside a code fence does not count as that section.
+  - `## Verify` missing, and `## Verify` present but blank → a gap naming `## Verify`; the same two
+    for `## Points`. The number in the item's points field or label is not read: the section says why the size is what it is, and that is what is checked.
 - [ ] **Step 2: Run** `node --test skills/backlog/tools/plan-check-lib.test.mjs`. Expected: FAIL, module not found.
 - [ ] **Step 3: Implement `planGaps`.** Order of gaps: plan (or cause and fix), file reference, verify, points. File existence is asked of the working tree.
 - [ ] **Step 4: Run it again.** Expected: PASS.
@@ -329,6 +329,9 @@ test case names a value, that value is the requirement. The implementer writes t
   the branch, then re-run the suites of the files touched.
 
 ## Not in this plan
+
+Section readers take a heading inside a code fence for a real one. That is its own open bug, backlog-manager 1045; `plan-check` uses the shared readers and gets the
+fix with them.
 
 The spec's own check on real items (five or more items, one unclear idea) needs the merged skill, `pnpm run plugin:sync` and a rebuilt board. It is the user's to
 start after the merge.
