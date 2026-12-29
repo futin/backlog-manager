@@ -842,8 +842,11 @@ what the two-gate placement deliberately rules out, and widening it would make e
 ## `backlog-orchestrate` is the only skill that merges into a base; execute and groom commit and push only in `pr` mode, and may arm GitHub auto-merge
 
 Every other skill in this repo edits item files and nothing else, with one opt-in exception below (`pr` mode, execute's and groom's), one skill that exists
-to write git (`pr-resolve`, below), and two that touch git without committing or pushing: `backlog-resolve`'s clean-up removes worktrees and merged branches on
-the person's yes, and `jira.mjs worktree` fetches, adds a tree and fast-forwards a branch. `backlog-orchestrate` was
+to write git (`pr-resolve`, below), one kind of session that commits because its prompt says so (a Jira Run), and two steps that touch git without committing or
+pushing: `backlog-resolve`'s clean-up removes worktrees and merged branches on the person's yes, and `jira.mjs worktree` fetches, adds a tree and fast-forwards
+a branch. The Jira Run's git rules are in its prompt (`server/src/jira/prompt.util.ts`): an Execute Run commits on the branch chosen at Start — once more per
+fix round when its review gate is on (`skills/jira/references/review.md`) — and pushes it and opens a merge request only with Open MR on; a review Run
+pushes its fixes to the open merge request's branch. `backlog-orchestrate` was
 the first one to touch git history, and it is still the only one that merges into a base. It can, because of what it alone controls: `backlog-execute`'s "never
 commits, never pushes" limit exists because an
 execute session — headless inside a run, or by hand in the user's own checkout — runs inside a tree it does not own, and staging there could sweep up work that

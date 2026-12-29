@@ -95,7 +95,7 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   `JiraView`'s `openPage` turns into a key-store write (with the origin), and the Mentions page's `Open ticket page` (a chip on every List row and Card, a Cmd-, Ctrl- or middle-click
   on a row's key, and the mention modal head's `Open full page ↗`, which closes first and does nothing more on that ticket's own page) — and then
   `onOpenJiraPage('ticket')`) are `onOpenJiraPage`, built once in `App` as `setJiraPage(p)` then
-  `change('jira')` and handed down through `JiraView`; the Sources card's `Jira › Setup ↗` link is the same pair, threaded `App` → `SettingsView` → `GeneralPage`
+  `change('jira')` and handed down through `JiraView`; the Sources card's `Jira setup` link is the same pair, threaded `App` → `SettingsView` → `GeneralPage`
   → `SourcesGroup` and drawn only while configured; no page or the chip's popover draws a page switch of its own (its `Sync now` and per-board icons sweep, they do not navigate). Settings' `Opens on` offers `Jira` only while
   configured (`landingOptions`), keeping a stored `jira` pin's option; a `landing: 'jira'` takes the same fall. Why:
   [invariants.md](docs/subsystems/invariants.md#the-jira-sections-five-pages-are-switched-by-the-rails-tree-and-the-section-is-drawn-only-when-configured)
@@ -113,8 +113,9 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   `update` carries the raw value through any patch not naming `landing`, and a source section whose row is gone falls to
   `firstDrawn`; a provisional landing renders `SectionLoading` until it settles. The pages are `FILES_PAGES` (`board | archive`) and `GITHUB_PAGES` (`board |
   prs | archive | settings`), each with its key and guard, held by `useFilesPage`/`useGithubPage` (`hooks/useSourcePage.ts`), two more `persistedStore`s; the
-  Sources card's `GitHub › Settings ↗` link is `onOpenGithubPage` (`setGithubPage(p)` then `change('github')`, built once in `App`), drawn only while
-  `useProjectsContext().drawn?.github` — the rail's answer, never the tracker counts. Board and Archive take a required `source` and cut the index with
+  Sources card's `GitHub page` link is `onOpenGithubPage` (`setGithubPage(p)` then `change('github')`, built once in `App`), drawn only while
+  `useProjectsContext().drawn?.github` — the rail's answer, never the tracker counts — and its Files row's `Open` is `onOpenFilesPage`
+  (`setFilesPage('board')` then `change('files')`), drawn only while `drawn.files`. Board and Archive take a required `source` and cut the index with
   `narrowToSource`, which routes each index error by `errorSource`: a `gh:` issue URN to GitHub, a registered project's path (longest, on a `/` or `:`
   boundary) to that project's source, anything else to Files; an empty cut reads `nothing registered yet` only with no project of that source, else
   `no items yet`. Hues come from the whole registry, and the project filter key is per source (`projectKey`, `lib/view-keys.ts`). Settings' `Opens on` offers

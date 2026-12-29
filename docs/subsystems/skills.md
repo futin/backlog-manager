@@ -38,9 +38,9 @@ run that merged nothing has its empty run branch deleted by `finish`. The mechan
 what an absent flag means — works in the tree it starts in and never commits or pushes. In a tracker project an `in-place` execute never closes the issue
 either: it posts the Outcome as a comment, puts `in-review` on so no gate runs the item again, and releases the claim, and the issue closes when a commit
 carrying `Closes #<n>` reaches the default branch — a board prompt's commit rule makes the session write that line into its own commit. `pr` makes execute one
-of the skills that commit and push outside an orchestrator run (groom's `pr` mode, below, and [`pr-resolve`](#pr-resolve) are the others; `backlog-resolve`'s
-clean-up removes worktrees and branches, and `jira.mjs worktree` fetches, adds a tree and fast-forwards a branch, but neither commits): it works in its own
-worktree
+of the skills that commit and push outside an orchestrator run (groom's `pr` mode, below, and [`pr-resolve`](#pr-resolve) are the others, beside a Jira Run
+whose prompt says to: an Execute one pushes only with Open MR on, a review one pushes its fixes to the open MR; `backlog-resolve`'s clean-up removes worktrees
+and branches, and `jira.mjs worktree` fetches, adds a tree and fast-forwards a branch, but neither commits): it works in its own worktree
 (`.worktrees/execute-<id>` on `execute/<id>`), commits there, has `backlog-reviewer` review the diff (at most two fix rounds), pushes that branch and opens a
 pull request into `base` with `gh pr create` — on a tracker project the branch is pushed after each commit, before the review, so a session that takes over a
 stale claim continues from it (#834). It never merges, never pushes `base`, never force-pushes, and under an `[orchestrator-run` marker ignores the mode
