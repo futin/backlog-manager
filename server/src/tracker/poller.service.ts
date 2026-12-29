@@ -1748,6 +1748,9 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * which is where GitHub redirects a transferred issue. A `200` from this repo is stored like any other row — closed since, or a list that lagged. Any other
    * answer changes nothing, and that issue is missing again at the next check.
    *
+   * **Another name than the marker's is not yet another repo:** a renamed repo answers under its new name for every issue. The list's rows say what the repo is
+   * called now, and when none does — the list came back empty — the repo itself is asked, once per check. A name it could not learn forgets nothing.
+   *
    * **Unread is not empty (#866).** A page that did not answer `200`, or whose `data` is not an array, ends the check with nothing asked and nothing forgotten.
    * An issue younger than `RECONCILE_GRACE_MS` is not asked about, because GitHub's listing lags. At most `PRESENCE_READS_MAX` are read per check, lowest
    * number first; the forgotten ones leave the cache, so the next check starts at the rest.
@@ -1766,8 +1769,11 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
 
     const askedAtMs = Date.now();
     const present = new Set<number>();
-    // The names this repo answers under: the marker's, and whatever the list's own rows say, which differs once the repo was renamed.
+    // The names this repo answers under: the marker's, and the one GitHub uses now, which differs once the repo was renamed. The list's own rows state that
+    // one; a list with no row to state it leaves it unknown, and it is asked for below the first time a single read names a repo not in here.
     const names = new Set<string>([repo.toLowerCase()]);
+    let nameKnown = false;
+    let nameAsked = false;
     let page = await this.client.openIssues(repo, { token });
     for (;;) {
       if (this.limited(state, page)) return false;
@@ -1776,7 +1782,9 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
         if (typeof row?.number !== 'number') continue;
         present.add(row.number);
         const name = repoNamed(row);
-        if (name !== null) names.add(name);
+        if (name === null) continue;
+        names.add(name);
+        nameKnown = true;
       }
       if (page.next === null) break;
       page = await this.client.page<GithubIssue[]>(page.next, { token });
@@ -1801,8 +1809,25 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
       if (res.status !== 200 || typeof res.data?.number !== 'number') continue;
       // A row that names no repo is this one's: only a stated other name is evidence of a transfer.
       const name = repoNamed(res.data);
-      if (name !== null && !names.has(name) && name !== repoNamed(cached)) this.forgetIssue(state, number);
-      else if (res.data.number === number) this.storeIssues(state, [res.data], sentAt);
+      if (name !== null && !names.has(name)) {
+        if (!nameKnown && !nameAsked) {
+          nameAsked = true;
+          const own = await this.client.repository(repo, { token });
+          if (this.limited(state, own)) return false;
+          const current: unknown = own.status === 200 ? own.data?.full_name : undefined;
+          if (typeof current === 'string') {
+            names.add(current.toLowerCase());
+            nameKnown = true;
+          }
+        }
+        // Another name proves nothing while this repo's own is unknown: after a rename every issue answers with one.
+        if (!nameKnown) continue;
+        if (!names.has(name)) {
+          this.forgetIssue(state, number);
+          continue;
+        }
+      }
+      if (res.data.number === number) this.storeIssues(state, [res.data], sentAt);
     }
     return true;
   }

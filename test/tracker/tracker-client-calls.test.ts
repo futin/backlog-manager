@@ -54,6 +54,7 @@ describe('a repo whose owner or name is only dots', () => {
     const answers = [
       await client.issues(repo, { token: TOKEN }),
       await client.openIssues(repo, { token: TOKEN }),
+      await client.repository(repo, { token: TOKEN }),
       await client.comments(repo, { token: TOKEN }),
       await client.labels(repo, { token: TOKEN }),
       await client.executeRefs(repo, { token: TOKEN }),

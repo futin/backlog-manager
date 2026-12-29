@@ -395,7 +395,8 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
   `ItemsService` rather than against a directory scan, accepts `#31` / the URN / a bare `31`, and **emits bare digits alone**, so the prompt never carries a
   `#`. A URN must name the project's own repository, compared case-insensitively, or the id is a 400 (#270) — the digits after the `#` are never read alone.
   `mergeMode: 'pr'` is accepted only for a project whose source resolves to `github`; any other project is a 400. From the lock check until the spawn answers, the
-  (machine, project) pair is reserved in memory (#736: home's in `StartingRunsService`, a remote's in `remoteOrchestrateSpawning`), so a second orchestrate in
+  launch is reserved in memory (#736: home's by project in `StartingRunsService`, a remote's by (machine, repo) in
+  `remoteOrchestrateSpawning`, #1028), so a second orchestrate in
   that window meets the same refusal a starting entry gives; the reservation is released on every exit, and the controller's starting entry takes over from it —
   after a spawn whose outcome is unknown too ([invariants.md](invariants.md#a-spawn-whose-outcome-is-unknown-keeps-its-reservation)). The sync setting is read
   again once the reservation stands, since `POST /api/trackers/sync` looks at it.

@@ -202,6 +202,8 @@ export class FakeGithub {
    * `fetch` sees it once it has followed GitHub's redirect: a `200` whose `repository_url` names the other repo.
    */
   readonly left = new Map<number, 410 | string>();
+  /** What `GET /repos/futin/x` says the repo is called: another name once it was renamed, since GitHub redirects the old one (#1028). */
+  fullName = FAKE_REPO;
 
   /**
    * One answer that pre-empts the router for a matching request, then removes
@@ -795,6 +797,7 @@ export class FakeGithub {
     if (actions !== null) return actions;
     const extra = this.extraRepoRoute(method, path);
     if (extra !== null) return extra;
+    if (path === `/repos/${FAKE_REPO}`) return { status: 200, payload: { full_name: this.fullName } };
     if (path === `/repos/${FAKE_REPO}/labels`) return { status: 200, payload: TRACKER_LABELS.map((l) => ({ name: l.name })) };
 
     if (path === `/repos/${FAKE_REPO}/git/matching-refs/heads/execute/` && this.executeRefs !== null) {

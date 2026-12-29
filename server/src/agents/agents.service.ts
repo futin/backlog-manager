@@ -1449,9 +1449,14 @@ export class AgentsService {
    *
    * 1. Starting on that machine — keyed (repo, machine), so a drain starting on Pro blocks a second one to Pro and nothing else. Until the remote's
    *    first claim lands no other record says a run is coming, which is the bug-21 gap one machine over.
-   * 2. Live on that machine — a remote run of this project's repo, whichever registered checkout is asking (`runIsOf`, #1028), whose host is the machine's own. `status === 'running'`, fresh or not: `orchestrate.mjs init`
-   *    on that machine refuses any `running` run file, crashed included, so a spawn here would only boot a session that dies at `init`. A run on
-   *    another host, or one whose claims carry no host, is not this machine's and does not block.
+   * 2. Live on that machine — a remote run of this project's repo, whichever registered checkout is asking (`runIsOf`, #1028), whose host is the machine's own.
+   *    `status === 'running'`, fresh or not: `orchestrate.mjs init` on that machine refuses any `running` run file of the checkout it starts in, crashed
+   *    included, so a spawn there would only boot a session that dies at `init`. A run on another host, or one whose claims carry no host, is not this
+   *    machine's and does not block.
+   *
+   * What it cannot see: a run is known here by its cached claims alone, so one holding none is not in `listFrom`, and `init` guards one checkout, not the repo.
+   * With two clones over there, a launch into the second can then start beside a run of the first. Accepted: both work one queue, and the claims keep them on
+   * different items, exactly as for two machines draining one repo.
    */
   private remoteOrchestrateLocks(project: string, m: Machine, key: string, intervals: ReadonlyMap<string, SyncInterval>): void {
     // The reservation (#719) is `markProject` not yet written, keyed per machine as it is — so it blocks a second launch to THIS machine and nothing else.

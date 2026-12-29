@@ -527,19 +527,65 @@ describe('the presence check', () => {
     expect(cached(9)).toBeUndefined();
   });
 
-  /** A renamed repo answers under its new name for every issue, so the name on the row it was cached with is this repo's too. */
-  it('keeps an issue whose repository_url is the one it was cached with, spelled unlike the marker', async () => {
-    gh.issue({ number: 9, title: 'renamed repo', updated_at: '2026-09-22T20:00:00Z', repository_url: 'https://api.github.com/repos/futin/new-name' });
-    await sweep();
-    const client = app.get(GithubClient);
-    const list = client.openIssues.bind(client);
-    jest.spyOn(client, 'openIssues').mockImplementationOnce(async (...args) => {
-      const answer = await list(...args);
-      return { ...answer, data: answer.data!.filter((i) => i.number !== 9) };
-    });
+  it('forgets the last open issue when it is transferred, though the empty list names no repo', async () => {
+    await withNine();
+    Object.assign(gh.issues.get(5)!, { state: 'closed', state_reason: 'completed', updated_at: '2026-09-22T21:00:00Z' });
+    gh.left.set(9, 'futin/elsewhere');
     await hourLater();
-    expect(singleReads()).toEqual([9]);
-    expect(cached(9)).toBeDefined();
+    expect(cached(9)).toBeUndefined();
+    expect(cached(5)).toMatchObject({ state: 'closed' });
+  });
+
+  /**
+   * A renamed repo answers under its new name for every issue, those cached before the rename included, so a name unlike the marker's is not a transfer. The
+   * incremental read is stubbed empty, as GitHub's is for issues nobody touched: the fake ignores `since` and would bring the new name before the check ran.
+   */
+  describe('in a repo renamed since its rows were cached, whose open list comes back empty', () => {
+    const renamed = 'https://api.github.com/repos/futin/new-name';
+    const nameReads = () => gh.calls.filter((c) => c.method === 'GET' && c.url.endsWith(`/repos/${FAKE_REPO}`));
+
+    beforeEach(async () => {
+      await withNine();
+      gh.fullName = 'Futin/New-Name';
+      for (const issue of gh.issues.values()) issue.repository_url = renamed;
+      jest.spyOn(app.get(GithubClient), 'issues').mockResolvedValue({ ...EMPTY_LIST });
+      jest.spyOn(app.get(GithubClient), 'openIssues').mockResolvedValue({ ...EMPTY_LIST });
+    });
+
+    it('keeps its issues, asking for the repo’s name once', async () => {
+      await hourLater();
+      expect(singleReads()).toEqual([5, 9]);
+      expect(cached(5)).toMatchObject({ repository_url: renamed });
+      expect(cached(9)).toBeDefined();
+      expect(nameReads()).toHaveLength(1);
+    });
+
+    it('still forgets one that was transferred', async () => {
+      gh.left.set(5, 'futin/elsewhere');
+      await hourLater();
+      expect(cached(5)).toBeUndefined();
+      expect(cached(9)).toBeDefined();
+    });
+
+    it.each<[string, object]>([
+      ['fails', { status: 500, data: null, error: 'boom' }],
+      ['states no name', { data: {} }]
+    ])('changes nothing when the read of the name %s', async (_name, answer) => {
+      const repository = jest.spyOn(app.get(GithubClient), 'repository').mockResolvedValue({ ...EMPTY_LIST, data: null, ...answer });
+      await hourLater();
+      expect(repository).toHaveBeenCalledTimes(1);
+      expect(cached(5)).toBeDefined();
+      expect(cached(5)!.repository_url).toBeUndefined();
+      expect((await poller().summary(FAKE_REPO)).access).toBe('ok');
+    });
+
+    it('stops at a limit on the read of the name, with nothing forgotten', async () => {
+      jest.spyOn(app.get(GithubClient), 'repository').mockResolvedValue({ ...EMPTY_LIST, status: 429, data: null, retryAfter: 60, secondary: true });
+      await hourLater();
+      expect(singleReads()).toEqual([5]);
+      expect(cached(5)).toBeDefined();
+      expect((await poller().summary(FAKE_REPO)).access).toBe('rate-limited');
+    });
   });
 
   it('stores the row of a missing issue that is still here: closed since', async () => {

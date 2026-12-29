@@ -348,6 +348,14 @@ export class GithubClient {
     return this.request<GithubIssue>('PATCH', `${API}/repos/${repo}/issues/${number}`, { ...opts, body: patch });
   }
 
+  /** The repo itself, for the one name GitHub knows it by now (#1028): a renamed repo still answers under the marker's old name, by a redirect `fetch` follows,
+   *  so `full_name` is what tells its own issues from ones transferred away. */
+  async repository(repo: string, opts: { token: string }): Promise<GithubResponse<{ full_name?: string }>> {
+    const bad = refuseRepo<{ full_name?: string }>(repo, this.rate);
+    if (bad !== null) return bad;
+    return this.request<{ full_name?: string }>('GET', `${API}/repos/${repo}`, opts);
+  }
+
   /** One issue, fresh off the network rather than out of the poller's cache —
    *  the `body` route's whole reason for existing. Optimistic concurrency needs
    *  the issue's `updated_at` AS IT IS NOW, and the cache is up to one poll

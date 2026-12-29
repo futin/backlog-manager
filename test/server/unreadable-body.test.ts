@@ -51,6 +51,7 @@ const GITHUB: Row<GithubClient> = {
     viewer: (c) => c.viewer('tok'),
     issues: (c) => c.issues(REPO, TOKEN),
     openIssues: (c) => c.openIssues(REPO, TOKEN),
+    repository: (c) => c.repository(REPO, TOKEN),
     comments: (c) => c.comments(REPO, TOKEN),
     labels: (c) => c.labels(REPO, TOKEN),
     executeRefs: (c) => c.executeRefs(REPO, TOKEN),

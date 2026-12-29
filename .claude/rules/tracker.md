@@ -159,8 +159,9 @@ paths: ["server/src/tracker/**"]
   per-issue record `RepoState` keeps for it, comments included. The reconcile calls it for a claimed issue, `checkPresence` for the open ones nobody claimed:
   after the reconcile, once per `PRESENCE_CHECK_MS` and once per `Sync now` (`presenceAsked`, which a joined or floored press adds to as well), it lists the
   open issues to the last page and reads each cached open one that is missing by number, at most `PRESENCE_READS_MAX`. `404`, `410` or a `200` naming another
-  repo forgets, a `200` from this repo is stored, anything else changes nothing, and an unread page ends the check. Only a limit touches `access`. Deleted
-  CLOSED issues stay until a restart.
+  repo forgets, a `200` from this repo is stored, anything else changes nothing, and an unread page ends the check. A renamed repo answers under its new name,
+  so another name counts only once the repo's own is known: from the list's rows, else one `GET /repos/:repo` per check. Only a limit touches `access`.
+  Deleted CLOSED issues stay until a restart.
   **The PRs the issues read returns are indexed, never cached as rows** (#411): `RepoState.pulls` keeps
   `open`, `merged_at`, `closed_at` and `pullRefs(body)` per PR, `pullBases` one `GET /pulls/<n>` answer per merged PR for the process (asked only for a
   still-labelled OPEN `in-review` issue's `decidingPull` — the LATEST closed referencing PR, none open — a `404` skipped without touching `access`, and so is

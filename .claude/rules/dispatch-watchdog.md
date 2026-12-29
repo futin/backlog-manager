@@ -119,7 +119,8 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
 - **One run per project, checked twice.** `orchestrate.mjs init` refuses outright on any `status: "running"` run file, fresh or stale (exit `4`; recover via
   `--resume`/`--abort`, never overwrite). `POST /api/agents/orchestrate` re-checks before it spawns: a _fresh_ run file (`RUN_STALE_MS`) or a `starting` entry,
   both 409 with `RUN_IN_PROGRESS_CODE` — the only two 409s on this endpoint that carry a code. Keep no count of its 409 reasons anywhere. The starting lock
-  includes a (machine, project) reservation (#719) added with no `await` after the locks and deleted in a `finally`, because the controller marks
+  includes an in-memory reservation (#719), home's keyed by project and a remote's by (machine, repo) (#1028), added with no `await` after
+  the locks and deleted in a `finally`, because the controller marks
   `starting`/`remoteStarting` only once the spawn has settled; a remote launch answers its own uncoded 409. Home's half, which every entry of this machine
   shares, lives in `StartingRunsService` (`reserve`, `unreserve`, `isReserved`, never in the payload), so that `POST /api/trackers/sync` refuses `off` on it
   too, and `orchestrate()` re-reads the sync setting once it holds it (#877); a remote's is `AgentsService.remoteOrchestrateSpawning`. An ITEM has one as

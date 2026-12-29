@@ -2384,7 +2384,8 @@ That starting lock had a gap of its own until #719: the controller writes the `s
 after `orchestrate()` resolves, and `orchestrate()` awaits the dashboard's project map, the id and base proofs and the spawn itself after its locks — a window
 of hundreds of milliseconds to seconds in which two quick clicks, or two tabs, both passed every check and spawned two drivers, the second dying at `init`'s
 exit `4` with a "go to `--resume`" message about a run that never crashed. A reservation closes it with the shape `resumeSpawnAt` and pr-resolve's
-already use: a synchronous (machine, project) entry added straight after the locks with no `await` in between, checked by both lock methods as part of the
+already use: a synchronous entry, keyed by project for home and by (machine, repo) for a remote (#1028), added straight after the locks with
+no `await` in between, checked by both lock methods as part of the
 refusal they already throw, and deleted in a `finally` on every exit, so a refusal never leaves the project blocked — and a spawn whose outcome is unknown
 leaves it to the starting entry instead ([below](#a-spawn-whose-outcome-is-unknown-keeps-its-reservation)).
 
@@ -4568,7 +4569,9 @@ the issue is gone, since the repo-wide reads just succeeded, and `forgetIssue` d
 about at all, so it stayed on the board as open work. `checkPresence` lists the open issues whole, once an hour and once per `Sync now`, and reads by number
 whatever the cache holds open and the list lacks. The list alone forgets nothing, because it lags and can be cut short; the single read is the evidence, a
 `200` naming another repo included, which is where GitHub sends a transferred issue's old number. An hour, and not every tick, because the list is not
-conditional. What is accepted: a deleted CLOSED issue stays in Done until a restart, since finding it would take a read of every issue the repo ever had.
+conditional. A name unlike the marker's is not yet a transfer either: a renamed repo answers under its new name for every issue, so with an open list that came
+back empty, and no row to state that name, the repo itself is asked once before anything is forgotten, and a name it could not learn forgets nothing. What is
+accepted: a deleted CLOSED issue stays in Done until a restart, since finding it would take a read of every issue the repo ever had.
 
 That is also why `readClaim` does not trust a cache MISS. A miss means "this process has not seen it", never "nobody holds it" — a server that started after
 the claim, or a second machine's server, has every right to one — so it falls back to a single fresh per-issue read. The cache stays the fast path and the
