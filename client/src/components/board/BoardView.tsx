@@ -459,9 +459,9 @@ export default function BoardView({ source }: { source: SourceSection }) {
    *     already enforces (agents.service.ts's own activeRun check) — same
    *     "nothing to add" reasoning as DispatchButton returning null for an
    *     item with no next step. A STALE run does not count here: a run that
-   *     has stopped reporting is not a run in progress, and the control has
-   *     to still be there to start a fresh one once the last one has gone
-   *     silent.
+   *     has stopped reporting is not a run in progress, and the server
+   *     answers that press with a sentence saying to resume or stop it on
+   *     Runs first (#1027), which a hidden control would leave unsaid.
    */
   const orchestrateGate = projectValue === ALL || agents === null ? null : projectDispatchGate(agents, projectValue);
   /* bug-21 widened condition 4 to cover the window BEFORE that fresh run

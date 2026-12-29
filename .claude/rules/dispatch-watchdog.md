@@ -106,14 +106,17 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   [invariants.md](docs/subsystems/invariants.md#a-project-the-dashboard-cannot-see-cannot-be-dispatched-to)
 - **One run per project, checked twice.** `orchestrate.mjs init` refuses outright on any `status: "running"` run file, fresh or stale (exit `4`; recover via
   `--resume`/`--abort`, never overwrite). `POST /api/agents/orchestrate` re-checks before it spawns: a _fresh_ run file (`RUN_STALE_MS`) or a `starting` entry,
-  both 409 with `RUN_IN_PROGRESS_CODE` — the only two 409s on this endpoint that carry a code. Keep no count of its 409 reasons anywhere. The starting lock
-  includes a (machine, project) reservation (#719) added with no `await` after the locks and deleted in a `finally`, because the controller marks
-  `starting`/`remoteStarting` only once the spawn has settled; a remote launch answers its own uncoded 409. Home's half, which every entry of this machine
-  shares, lives in `StartingRunsService` (`reserve`, `unreserve`, `isReserved`, never in the payload), so that `POST /api/trackers/sync` refuses `off` on it
-  too, and `orchestrate()` re-reads the sync setting once it holds it (#877); a remote's is `AgentsService.remoteOrchestrateSpawning`. An ITEM has one as
-  well: `dispatch()` takes `itemSpawning`, keyed (project, item), after its last awaiting check but the base proof, for every machine and both surfaces, and
-  a second launch is a 409 `<id> is already starting`; a capture neither takes nor reads it. Why:
-  [invariants.md](docs/subsystems/invariants.md#one-run-per-project-checked-twice)
+  both 409 with `RUN_IN_PROGRESS_CODE` — the only two 409s on this endpoint that carry a code. A _crashed_ run is an uncoded 409 naming it (with a stop on
+  file it names `/backlog-orchestrate --abort`, since Runs then draws no control), and a run file
+  `init` would refuse but `runs()` skips is one naming the file (`damagedRunFile`, #1027). Keep no
+  count of its 409 reasons anywhere. The starting lock includes a (machine, project) reservation (#719) added with no `await` after the locks and deleted in a
+  `finally`, because the controller marks `starting`/`remoteStarting` only once the spawn has settled; a remote launch answers its own uncoded 409. Home's half,
+  which every entry of this machine shares, lives in `StartingRunsService` (`reserve`, `unreserve`, `isReserved`, never in the payload), so that `POST
+  /api/trackers/sync` refuses `off` on it too, and `orchestrate()` re-reads the sync setting once it holds it (#877); a remote's is
+  `AgentsService.remoteOrchestrateSpawning`. An ITEM has one as well: `dispatch()` takes `itemSpawning`, keyed (project, item), after its last awaiting check
+  but the base proof, for every machine and both surfaces, and a second launch is a 409 `<id> is already starting`; a capture neither takes nor reads it. Every
+  other item launch, a remote one included, reads the project's reservation too (`homeRunBlock`, asked again right before it takes `itemSpawning`): 409
+  `an orchestrator run is starting for this project` (#1027). Why: [invariants.md](docs/subsystems/invariants.md#one-run-per-project-checked-twice)
 - **A resume is serialized at three layers, and only the third one can refuse a resume this app never asked for** (bug-19). (1) The board's Resume control has a
   synchronous in-flight guard and its mark ends on `running` **and `fresh`**. (2) `AgentsService.resume()` takes `WatchdogEntry.resumeSpawnAt` synchronously
   before its next `await`, holds it for `RUN_STALE_MS`, clears it when the spawn started nothing, and refuses with a 409 coded `RESUME_LOCKED_CODE` — never
@@ -147,7 +150,8 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   [invariants.md](docs/subsystems/invariants.md#the-watchdog-spawns-it-never-writes-the-run-file)
 - **The watchdog is armed only while some `run.json` says `running`.** No standing interval — a `setTimeout` chain that disarms the tick it finds none. It arms
   on the board's own runs reads, a boot-time scan, a successful `orchestrate`/`resume` spawn (wired in `AgentsController`, never `AgentsService`) and every
-  `POST /api/agents/watchdog/config` save, which calls `arm()` and then an unawaited `tick()`. A run started by typing the trigger with the board never opened
+  `POST /api/agents/watchdog/config` save, which calls `arm()` and then an unawaited `tick()`; a save during a sweep queues one more, and a sweep re-reads the
+  switch and the cap right before a spawn (#1027). A run started by typing the trigger with the board never opened
   is never watched. Why: [invariants.md](docs/subsystems/invariants.md#armed-idle-off)
 - **Any spawn attempt starts the grace clock; a success counts against the attempt cap and a refusal against the refusal ceiling, which is the same number.**
   `exhausted` is decided before grace. A board resume is a spawn attempt too (`WatchdogService.noteBoardResume`, called from the controller BEFORE `arm()`):

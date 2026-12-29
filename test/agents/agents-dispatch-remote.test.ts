@@ -579,6 +579,37 @@ describe('POST /api/agents/dispatch with a machine', () => {
     });
   }
 
+  /* #1027 — the launch resolved `Pro` before the rename and records after it, so the rename finds nothing to move and the record has to follow it. A spawn that
+     answers with no session id leaves only the item mark, through the unknown-outcome path. */
+  describe('a rename while the spawn is in flight', () => {
+    async function launchThenRename(answer: Record<string, unknown>): Promise<number> {
+      const parked: ServerResponse[] = [];
+      const park = (res: ServerResponse): void => void parked.push(res);
+      pro = await stub({ '/api/health': HEALTH, '/api/configs': { projects: [{ dirName: PRO_DIRNAME, path: REMOTE_PATH }] }, '/api/spawn': park });
+      gitInit();
+      await start();
+      const launch = execute({ base: 'main', machine: 'Pro' }).then((r) => r);
+      await waitUntil(() => parked.length === 1);
+      await request(app!.getHttpServer())
+        .post('/api/dashboards/entries')
+        .send({ entry: { name: 'Laptop', url: pro.url, bmUrl: board.url, host: 'pro-mac', models: ['opus', 'sonnet'] }, replaces: 'Pro' })
+        .expect(200);
+      parked[0].writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answer));
+      return (await launch).status;
+    }
+
+    it('records the session and marks the item under the new name', async () => {
+      expect(await launchThenRename({ sessionId: 'sess-pro' })).toBe(201);
+      expect(app!.get(DispatchRecordsService).get('sess-pro')?.machine).toBe('Laptop');
+      expect(app!.get(RemoteStartingService).itemBlock(trackerPath, '#31')?.machine).toBe('Laptop');
+    });
+
+    it('marks the item under the new name when the outcome is unknown', async () => {
+      expect(await launchThenRename({})).toBe(502);
+      expect(app!.get(RemoteStartingService).itemBlock(trackerPath, '#31')?.machine).toBe('Laptop');
+    });
+  });
+
   it('a launch on Pro asks Pro alone, and never for its usage: home and a third machine hear nothing', async () => {
     gitInit();
     const third = await stub({ '/api/health': HEALTH, '/api/configs': { projects: [] }, '/api/account': ACCOUNT, '/api/usage/profile': PROFILE });
@@ -665,6 +696,38 @@ describe('RemoteStartingService', () => {
     expect(s.itemBlock('/p', '#31', T0 + RUN_STALE_MS + 1)).toBeNull();
     expect(s.projectBlock('/p', 'Pro', T0 + RUN_STALE_MS + 1)).toBeNull();
     expect(s.list({ nowMs: T0 + RUN_STALE_MS + 1, ...none })).toEqual([]);
+  });
+
+  // #1027 — a project entry's key holds the machine's name, so an entry whose payload alone changed would be found under neither name.
+  it('a rename moves the item and project entries of that machine, under a key the new name finds, and no other machine’s', () => {
+    const s = new RemoteStartingService();
+    s.markItem('/p', '#31', PRO, 100, T0, T0);
+    s.markProject('/p', PRO, T0);
+    s.markProject('/p', { id: 'Max', host: 'max-mac' }, T0);
+
+    s.renameMachine('Pro', 'Laptop');
+
+    expect(s.projectBlock('/p', 'Pro', T0 + 1)).toBeNull();
+    expect(s.projectBlock('/p', 'Laptop', T0 + 1)?.machine).toBe('Laptop');
+    expect(s.itemBlock('/p', '#31', T0 + 1)?.machine).toBe('Laptop');
+    expect(s.projectBlock('/p', 'Max', T0 + 1)?.machine).toBe('Max');
+    expect(s.list({ nowMs: T0 + 1, ...none }).map((e) => e.machine).sort()).toEqual(['Laptop', 'Laptop', 'Max']);
+    // Still the same launch: the claim host that retires it did not change with the name.
+    expect(s.list({ nowMs: T0 + 1, claimsOn: () => [by('pro-mac', 101)], remoteRuns: [] }).map((e) => e.itemId)).toEqual([null, null]);
+  });
+
+  it('a name read before a rename follows every later one, and a name read after it is left alone', () => {
+    const s = new RemoteStartingService();
+    const before = s.renameMark();
+    s.renameMachine('Pro', 'Laptop');
+    const between = s.renameMark();
+    s.renameMachine('Laptop', 'Desk');
+
+    expect(s.nameSince('Pro', before)).toBe('Desk');
+    expect(s.nameSince('Laptop', between)).toBe('Desk');
+    expect(s.nameSince('Max', before)).toBe('Max');
+    // Another dashboard may take the freed name: a launch that began after the rename means that one.
+    expect(s.nameSince('Pro', between)).toBe('Pro');
   });
 
   it('a project entry: blocks that machine only, and dies when a remote run on its host started at or after it', () => {

@@ -89,6 +89,13 @@ export class RemoteStartingService {
   private readonly entries = new Map<string, Entry>();
 
   /**
+   * Every dashboard rename since boot, oldest first, for the launches one overtakes (#1027): `renameMachine` moves what is already recorded, and a launch still
+   * waiting for its spawn's answer has recorded nothing yet. An order and not a time, so two events in one millisecond cannot be confused. Never pruned: an
+   * entry is one click of a person in Settings.
+   */
+  private readonly renames: { from: string; to: string }[] = [];
+
+  /**
    * `floor` is the highest claim comment id the cache held for the item (`RemoteRunsService.claimFloor`), `sentAt` when the launch was sent: rule 1 waits for a
    * claim above the one and made since the other. `sentAt` is not `nowMs`, because a session can claim while its spawn's answer is still being waited for.
    */
@@ -116,6 +123,35 @@ export class RemoteStartingService {
       sentAt: 0,
       requestedAt: nowMs
     });
+  }
+
+  /**
+   * Moves every entry of the machine `from` to `to`, for a dashboard renamed in Settings (#1027). A project entry is re-keyed, since its key holds the name;
+   * an item entry's does not. Nothing else changes, `host` included: the launch is the same one, retired by the same claim.
+   */
+  renameMachine(from: string, to: string): void {
+    if (from === to) return;
+    this.renames.push({ from, to });
+    for (const [key, entry] of [...this.entries]) {
+      if (entry.machine !== from) continue;
+      entry.machine = to;
+      if (entry.itemId !== null) continue;
+      this.entries.delete(key);
+      this.entries.set(projectKey(entry.project, to), entry);
+    }
+  }
+
+  /** Where the renames stand now. A launch takes it BEFORE it reads the machine list, so a rename landing during that read counts as after it. */
+  renameMark(): number {
+    return this.renames.length;
+  }
+
+  /**
+   * What the machine called `name` at `mark` is called now. Asked right before a record is written, with no `await` in between; `renameMachine` moves it from
+   * there on. A rename before `mark` is not applied, because its old name may be another dashboard's by now.
+   */
+  nameSince(name: string, mark: number): string {
+    return this.renames.slice(mark).reduce((now, r) => (r.from === now ? r.to : now), name);
   }
 
   /** The launch of `itemId` still starting on some machine, or `null`. Rule 3, and rule 1 when `claimsOn` is given — see the class comment for why. */

@@ -14,6 +14,7 @@ import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { TrackerSyncRepository } from '../../server/src/tracker/tracker-sync.repository';
 import { parseClaim } from '../../server/src/tracker/claim';
 import { DispatchRecordsService } from '../../server/src/items/dispatch-records.service';
+import { RemoteStartingService } from '../../server/src/orchestrator/remote-starting.service';
 import { DashboardsRepository } from '../../server/src/agents/dashboards/dashboards.repository';
 import { DatabaseUnavailableError } from '../../server/src/database/database-unavailable.error';
 import { FakeGithub, FAKE_REPO } from '../helpers/github';
@@ -603,6 +604,77 @@ describe('stop routed to the machine', () => {
     expect(dashCalls).toEqual([]);
     expect(commentPatches()).toEqual([]);
     expect(claimIn(100)?.released).toBeUndefined();
+  });
+
+  /* #1027 — a record names its machine by the entry's name, and the name is what a rename changes. Left behind, it made the 409 above of a dashboard that is
+     still configured. */
+  describe('after the dashboard was renamed', () => {
+    const LAPTOP = 'Laptop';
+
+    function rename(from: string, to: string): request.Test {
+      return request(app.getHttpServer())
+        .post('/api/dashboards/entries')
+        .send({ entry: { ...pro, name: to }, replaces: from });
+    }
+
+    beforeEach(async () => {
+      process.env.BM_AGENTS_TOKEN_LAPTOP = 'laptop-token';
+      await seed({ session: 'sess-pro', host: 'pro-mac' });
+      recordFor('sess-pro', 'Pro');
+    });
+
+    it('stops the session on the renamed dashboard, with the new name’s token, and releases the claim', async () => {
+      await rename('Pro', LAPTOP).expect(200);
+
+      const res = await abort().expect(201);
+
+      expect(res.body).toEqual({ id: '#31', released: true, stopped: true });
+      expect(stopCalls()).toEqual([{ method: 'POST', url: `${PRO}/api/sessions/sess-pro/stop` }]);
+      expect(dashAuth.get(`${PRO}/api/sessions/sess-pro/stop`)).toBe('Bearer laptop-token');
+      expect(claimIn(100)?.released).toMatchObject({ reason: 'aborted', by: 'board' });
+    });
+
+    it('works for a rename that only changes the case', async () => {
+      await rename('Pro', 'PRO').expect(200);
+
+      expect((await abort().expect(201)).body).toEqual({ id: '#31', released: true, stopped: true });
+      expect(app.get(DispatchRecordsService).get('sess-pro')).toBeNull();
+    });
+
+    it('moves a launch still starting there as well, and leaves every other machine’s alone', async () => {
+      const starting = app.get(RemoteStartingService);
+      starting.markProject(trackerPath, { id: 'Pro', host: 'pro-mac' });
+      recordFor('sess-home', 'home');
+
+      await rename('Pro', LAPTOP).expect(200);
+
+      expect(starting.projectBlock(trackerPath, LAPTOP)?.machine).toBe(LAPTOP);
+      expect(starting.projectBlock(trackerPath, 'Pro')).toBeNull();
+      expect(app.get(DispatchRecordsService).get('sess-home')?.machine).toBe('home');
+    });
+
+    it.each([
+      ['refused (400, the name is taken)', async () => void (await rename('Pro', 'Mini').expect(400))],
+      ['not written (503, the database is down)', async () => void (await withMongoDown(app, () => rename('Pro', LAPTOP).expect(503)))]
+    ])('changes no record when the rename was %s', async (_label, failedRename) => {
+      await writeDashboards([pro, { name: 'Mini', url: 'http://mini.test:4173', bmUrl: 'http://mini.test:4322', host: 'mini-mac' }]);
+      app.get(RemoteStartingService).markProject(trackerPath, { id: 'Pro', host: 'pro-mac' });
+
+      await failedRename();
+
+      expect(app.get(DispatchRecordsService).get('sess-pro')?.machine).toBe('Pro');
+      expect(app.get(RemoteStartingService).projectBlock(trackerPath, 'Pro')?.machine).toBe('Pro');
+    });
+
+    it('keeps the record’s name when the entry is saved under its own name, or deleted', async () => {
+      await request(app.getHttpServer())
+        .post('/api/dashboards/entries')
+        .send({ entry: { ...pro, bmUrl: 'http://pro.test:5177' }, replaces: 'Pro' })
+        .expect(200);
+      await request(app.getHttpServer()).post('/api/dashboards/entries/delete').send({ name: 'Pro' }).expect(200);
+
+      expect((await abort().expect(409)).body).toEqual({ error: '#31 was dispatched to Pro, which is no longer configured' });
+    });
   });
 
   /* #877 — two dashboards on one computer carry one `host`, and `byHost` used to answer the first. Its 404 `no live session` then released the claim of a

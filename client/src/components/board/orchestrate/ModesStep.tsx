@@ -1,3 +1,5 @@
+import { Fragment } from 'react';
+
 import { MERGE_MODES, QUESTION_MODES } from '../../../../../shared/types';
 import type { MergeMode, PermissionMode, QuestionMode } from '../../../../../shared/types';
 import { prRequiredText } from '../../../lib/dashboards';
@@ -189,7 +191,32 @@ export function ModesStep({ draft }: StepProps) {
           permission grant in a file the whole team commits, and
           `settings.json` is named as the deliberate opposite choice
           for a reader who wants that instead. */}
-      {mergeMode !== 'branch' && mergeCoverage !== null && !mergeCoverage.covered && (
+      {/* A deny or an ask rule beats every allow rule, so with one in the way the snippet below would be advice that does nothing (#1027). The rules are
+          named as written and nothing is offered: which file each is in, and whether it may go, is the reader's to say. */}
+      {mergeMode !== 'branch' && mergeCoverage !== null && !mergeCoverage.covered && mergeCoverage.blocked !== null && mergeCoverage.blocked.length > 0 && (
+        <div className="sheet-note orchestrate-merge-hint">
+          <p>
+            These rules in your settings stop <code>git merge</code>:{' '}
+            {mergeCoverage.blocked.map((rule, i) => (
+              <Fragment key={rule}>
+                {i > 0 && ', '}
+                <code>{rule}</code>
+              </Fragment>
+            ))}
+            . A deny or ask rule wins over every allow rule, so adding one does not help — the run is unlikely to merge until they are removed or narrowed.
+          </p>
+        </div>
+      )}
+      {/* `null` is a server older than this page: it read the allow rules only, so even its `covered: true` can stand beside a deny rule that stops the merge
+          (#1027). Said whatever `covered` is, and above the snippet, which such a rule would make useless. */}
+      {mergeMode !== 'branch' && mergeCoverage !== null && mergeCoverage.blocked === null && (
+        <div className="sheet-note">
+          The backlog-manager server is older than this page and did not look for <code>deny</code> or <code>ask</code> rules. One that matches{' '}
+          <code>git merge</code> wins over every allow rule and would stop the run from merging. Update and restart the server to have them checked, or look in
+          your settings files yourself.
+        </div>
+      )}
+      {mergeMode !== 'branch' && mergeCoverage !== null && !mergeCoverage.covered && (mergeCoverage.blocked === null || mergeCoverage.blocked.length === 0) && (
         <div className="sheet-note orchestrate-merge-hint">
           <p>
             Your settings files, taken together, do not allow every <code>git merge</code> command this run uses. The run may still merge, but not

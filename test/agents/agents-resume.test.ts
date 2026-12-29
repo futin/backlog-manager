@@ -444,7 +444,7 @@ describe('POST /api/agents/resume', () => {
   it('clears the pause request after a successful resume', async () => {
     stubDashboard({ ok: true }, 'auto');
     writeRun({ ...fixture, project: projectPath, status: 'paused', updatedAt: new Date().toISOString() });
-    writePauseRequest(projectPath, fixture.runId, new Date(), controlRoot);
+    writePauseRequest(projectPath, fixture, new Date(), controlRoot);
 
     await post({ project: projectPath }).expect(201);
 
@@ -462,7 +462,7 @@ describe('POST /api/agents/resume', () => {
       global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
         if (!done && String(input).endsWith(at)) {
           done = true;
-          writePauseRequest(projectPath, fixture.runId, new Date(), controlRoot, 'stop');
+          writePauseRequest(projectPath, fixture, new Date(), controlRoot, 'stop');
         }
         return answering(input, init);
       }) as jest.Mock;
@@ -470,7 +470,7 @@ describe('POST /api/agents/resume', () => {
     }
     beforeEach(() => {
       writeRun({ ...fixture, project: projectPath, status: 'paused', updatedAt: new Date().toISOString() });
-      writePauseRequest(projectPath, fixture.runId, new Date(Date.now() - 60_000), controlRoot);
+      writePauseRequest(projectPath, fixture, new Date(Date.now() - 60_000), controlRoot);
     });
 
     it('survives in the control file when it lands during the spawn, still effective', async () => {
@@ -525,7 +525,7 @@ describe('POST /api/agents/resume', () => {
       status: 'running',
       updatedAt: new Date(Date.now() - 20 * 60 * 1000).toISOString()
     });
-    writePauseRequest(projectPath, fixture.runId, new Date(), controlRoot);
+    writePauseRequest(projectPath, fixture, new Date(), controlRoot);
 
     await post({ project: projectPath }).expect(201);
 
@@ -545,7 +545,7 @@ describe('POST /api/agents/resume', () => {
   it('leaves the pause request in place when the spawn fails', async () => {
     stubDashboard({ ok: false, status: 429, body: { error: 'busy' } }, 'auto');
     writeRun({ ...fixture, project: projectPath, status: 'paused', updatedAt: new Date().toISOString() });
-    writePauseRequest(projectPath, fixture.runId, new Date(), controlRoot);
+    writePauseRequest(projectPath, fixture, new Date(), controlRoot);
 
     await post({ project: projectPath }).expect(429);
 

@@ -114,7 +114,7 @@ function mintStderr(out) {
 
 /** Every local `backlog/run-*` branch, sorted. */
 function runBranches(project) {
-  return gitOk(project, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/backlog/')
+  return gitOk(project, 'for-each-ref', '--format=%(refname:lstrip=2)', 'refs/heads/backlog/')
     .split('\n')
     .filter((name) => name.startsWith('backlog/run-'))
     .sort();

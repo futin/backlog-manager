@@ -21,6 +21,7 @@ import { FakeGithub, FAKE_REPO } from '../helpers/github';
 import { listenLoopback } from '../helpers/app';
 import { readyStore } from '../helpers/mongo';
 import { makeProject, makeRegistry, writeRunFile } from '../helpers/store';
+import { waitUntil } from '../helpers/wait-until';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import homeSpawnFixture from '../fixtures/orchestrate-home-spawn.json';
 
@@ -383,6 +384,41 @@ describe('POST /api/agents/orchestrate with a machine', () => {
 
     release!();
     expect((await first).status).toBe(201);
+  });
+
+  /* #1027 — the launch began as `Pro`, and its reservation and its mark are both keyed by the name. A rename inside the spawn must not free the machine for a
+     second drain under the new one, before the answer or after it. */
+  it.each<[string, Record<string, unknown>, number]>([
+    ['answers', { sessionId: 'sess-pro' }, 201],
+    ['has an unknown outcome', {}, 502]
+  ])('a rename while the spawn is in flight blocks a second one under the new name, and the mark carries it, when the spawn %s', async (_label, answer, status) => {
+    process.env.BM_AGENTS_TOKEN_LAPTOP = PRO_TOKEN;
+    const parked: ServerResponse[] = [];
+    // Only the first spawn is parked: a second one, which must not happen, answers at once and fails the case on its 201 instead of on a timeout.
+    const spawn = (res: ServerResponse): void => {
+      if (parked.push(res) > 1) res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ sessionId: 'sess-second' }));
+    };
+    pro = await stub({
+      '/api/health': HEALTH,
+      '/api/configs': { projects: [{ dirName: PRO_DIRNAME, path: REMOTE_PATH }] },
+      '/api/spawn': spawn
+    });
+    await start();
+    const first = post({ project: trackerPath, machine: 'Pro' }).then((r) => r);
+    await waitUntil(() => parked.length === 1);
+    await request(app!.getHttpServer())
+      .post('/api/dashboards/entries')
+      .send({ entry: { name: 'Laptop', url: pro.url, bmUrl: board.url, host: 'pro-mac', models: ['opus', 'sonnet'] }, replaces: 'Pro' })
+      .expect(200);
+    const refused = { error: `${trackerPath} is already starting on Laptop` };
+    await post({ project: trackerPath, machine: 'Laptop' }).expect(409, refused);
+
+    parked[0].writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answer));
+    expect((await first).status).toBe(status);
+
+    expect((await runs()).body.remoteStarting).toMatchObject([{ kind: 'orchestrate', machine: 'Laptop' }]);
+    await post({ project: trackerPath, machine: 'Laptop' }).expect(409, refused);
+    expect(spawnsOf(pro)).toHaveLength(1);
   });
 
   it("a live remote run on Pro's host 409s a Pro orchestrate, and does not block home", async () => {

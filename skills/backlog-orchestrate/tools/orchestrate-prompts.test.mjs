@@ -280,7 +280,7 @@ test('step 9 documents resolving on the branch side before parking', () => {
   // against a branch it is not merging into — the exact hole this recovery
   // exists to close, reopened.
   const text = skillText();
-  assert.ok(text.includes('.worktrees/<id>" merge --no-edit <base>'), 'step 9 lost the worktree-side merge of the base');
+  assert.ok(text.includes('.worktrees/<id>" merge --no-edit refs/heads/<base>'), 'step 9 lost the worktree-side merge of the base');
   assert.ok(/re-run \*\*all of step 8\*\*/.test(text), 'step 9 no longer requires re-verification after the worktree-side merge');
 });
 
@@ -1257,7 +1257,7 @@ test('the body no longer carries the rare-path prose, and the four references ho
       'rm -rf "$PWD/.worktrees/<id>"',
       'an abort whose worktree removal fails with "failed to delete" finishes the delete by hand on the literal path — cleanup refuses an aborted item'
     ],
-    ['merge-failures.md', 'merge --no-edit <base>', 'the worktree-side resolve'],
+    ['merge-failures.md', 'merge --no-edit refs/heads/<base>', 'the worktree-side resolve'],
     ['merge-failures.md', 'runner fix — the remainder of this run follows the repo copy', 'the runner-fix switch'],
     // The item's own count first: a refused fix session lands here on its first loop, and an item a person sent back is past the limit, so the limit alone
     // would report loops nobody ran.
@@ -1335,7 +1335,7 @@ test('merge-failures.md aborts the worktree-side merge in the worktree before pa
   assert.equal(fenced.filter((l) => l.includes('-C "$PWD/.worktrees/<id>"')).length, 1, `expected exactly 1 worktree-side merge --abort: ${fenced.join(' | ')}`);
   assert.equal(fenced.length, 2, `an unexpected extra executable merge --abort: ${fenced.join(' | ')}`);
   // Ordered: the worktree abort comes after the worktree-side merge that can conflict and before the park that follows it.
-  const resolveAt = text.indexOf('merge --no-edit <base>');
+  const resolveAt = text.indexOf('merge --no-edit refs/heads/<base>');
   const worktreeAbortAt = text.indexOf('-C "$PWD/.worktrees/<id>" merge --abort');
   assert.ok(resolveAt !== -1 && worktreeAbortAt > resolveAt, 'the worktree-side abort does not follow the worktree-side merge');
   const parkAfter = text.indexOf('attention', worktreeAbortAt);
@@ -2568,8 +2568,8 @@ function projectRootOffenders(text) {
     // HEAD. The range is part of the allowlisted shape, not incidental to
     // it: `git -C "$PWD" diff --name-only` with the range dropped would be
     // HEAD-relative and must fail this guard.
-    { why: 'diff over an explicit <base>...branch range', re: /^diff --name-only <base>\.\.\.backlog\/<id>(?=\s|$)/ },
-    { why: 'log over an explicit <base>..branch range', re: /^log --oneline <base>\.\.backlog\/<id>(?=\s|$)/ },
+    { why: 'diff over an explicit <base>...branch range', re: /^diff --name-only refs\/heads\/<base>\.\.\.backlog\/<id>(?=\s|$)/ },
+    { why: 'log over an explicit <base>..branch range', re: /^log --oneline refs\/heads\/<base>\.\.backlog\/<id>(?=\s|$)/ },
   ];
 
   // A bare `git …` runs in the project root too: the driver never leaves it. It is held to the same list, and to these besides — bare forms only.
@@ -2646,8 +2646,8 @@ function pushesWithParagraph(text) {
 test('SKILL.md carries the tracker push and pull, and leaves the files merge line alone', () => {
   const text = fs.readFileSync(SKILL_MD, 'utf8');
   for (const [rule, needle] of [
-    ['the per-item pull', 'pull --ff-only origin <base>'],
-    ['the push after a merge', 'push origin <base>'],
+    ['the per-item pull', 'pull --ff-only origin refs/heads/<base>'],
+    ['the push after a merge', 'push origin refs/heads/<base>'],
     ['the branch-mode push', 'push -u origin backlog/<n>'],
     ['the merge commit names the issue', 'Fixes #<n>'],
     ['the close rides the stage', 'stage <n> merged --outcome'],
@@ -2662,7 +2662,7 @@ test('SKILL.md carries the tracker push and pull, and leaves the files merge lin
   const pushes = pushesWithParagraph(text);
   assert.deepEqual(
     pushes.map((p) => p.command),
-    ['git -C "$PWD/.worktrees/<n>" push -u origin backlog/<n>', 'git -C "<base tree>" push origin <base>'],
+    ['git -C "$PWD/.worktrees/<n>" push -u origin backlog/<n>', 'git -C "<base tree>" push origin refs/heads/<base>'],
     'a files-path push appeared in SKILL.md'
   );
   // And each is under a paragraph that says whose it is. A push moved below a files paragraph keeps the list above intact.
@@ -2672,6 +2672,19 @@ test('SKILL.md carries the tracker push and pull, and leaves the files merge lin
   assert.doesNotMatch(filesMerge[0], /\bpush\b/, 'the files merge block pushes');
 });
 
+// Beside a tag of the base's name git reads the short name as the tag, or refuses it as ambiguous (#1027), so no command the driver runs or hands on may carry
+// it bare. `gh --base <base>` is a GitHub branch name and never a git revision, and an `origin/<base>` cannot be read as a tag of that name.
+test('no git command in the skill text hands git the short base name', () => {
+  const refs = path.join(path.dirname(SKILL_MD), 'references');
+  const files = [SKILL_MD, ...fs.readdirSync(refs).filter((f) => f.endsWith('.md')).map((f) => path.join(refs, f))];
+  const bare = files.flatMap((file) =>
+    [...fs.readFileSync(file, 'utf8').matchAll(/(?:pull --ff-only origin|push origin|merge --no-edit|git diff|diff --name-only|log --oneline) <base>/g)].map(
+      (m) => `${path.basename(file)}: ${m[0]}`
+    )
+  );
+  assert.deepEqual(bare, []);
+});
+
 test('SKILL.md says a classifier-denied PUSH parks, in the push paragraph itself', () => {
   // The one place the classifier-denial rule does NOT apply, and it has to be
   // stated beside the push rather than somewhere in the file: a denied MERGE
@@ -2679,7 +2692,7 @@ test('SKILL.md says a classifier-denied PUSH parks, in the push paragraph itself
   // PUSH follows a merge that HAS landed, so `branched` would be a falsehood
   // written into the run file and into the summary a person reads afterwards.
   const flat = fs.readFileSync(SKILL_MD, 'utf8').replace(/\s*\n\s*/g, ' ');
-  const at = flat.indexOf('push origin <base>');
+  const at = flat.indexOf('push origin refs/heads/<base>');
   assert.ok(at !== -1, 'the push command is gone');
   const paragraph = flat.slice(at, at + 1600);
   assert.match(paragraph, /denied by the auto-mode classifier/i);

@@ -284,20 +284,21 @@ describe('POST /api/agents/stop', () => {
   });
 
   /**
-   * One control fact per project is ONE FILE, and last write wins in both
-   * directions. Two files would be two facts to reconcile ("stopped but also
-   * paused") and the reconciliation would be a third rule nobody reads.
+   * One control fact per project is ONE FILE, and a stop is the last one a
+   * run gets: it replaces a pause, and no pause replaces it. Two files would
+   * be two facts to reconcile ("stopped but also paused") and the
+   * reconciliation would be a third rule nobody reads.
    */
-  it('overwrites a pause with a stop, and a stop with a pause', async () => {
+  it('overwrites a pause with a stop, and never a stop with a pause', async () => {
     writeRun(runningRun());
-    writePauseRequest(projectPath, fixture.runId, new Date(), controlRoot);
+    writePauseRequest(projectPath, fixture, new Date(), controlRoot);
     expect(readPauseRequest(projectPath, controlRoot)?.kind).toBe('pause');
 
     await post({ project: projectPath }).expect(200);
     expect(readPauseRequest(projectPath, controlRoot)?.kind).toBe('stop');
 
-    await request(app.getHttpServer()).post('/api/agents/pause').send({ project: projectPath }).expect(200);
-    expect(readPauseRequest(projectPath, controlRoot)?.kind).toBe('pause');
+    await request(app.getHttpServer()).post('/api/agents/pause').send({ project: projectPath }).expect(409);
+    expect(readPauseRequest(projectPath, controlRoot)?.kind).toBe('stop');
   });
 
   /**

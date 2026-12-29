@@ -744,6 +744,14 @@ function writeManifest(out, manifest) {
   fs.renameSync(temp, target);
 }
 
+// The revision to hand git for `--base`: the branch's full ref when a local branch has that name, else the value as given (a tag, a commit, `origin/<branch>`).
+// For a short name git reads `refs/tags/` before `refs/heads/`, so beside an older tag of the same name the review would cover everything the branch gained since
+// the tag as if this change wrote it (#1027). The manifest and the state keep the name as given, which is what the mode check and every message compare or print.
+function baseRevision(top, base) {
+  const ref = `refs/heads/${base}`;
+  return gitOk(top, ['show-ref', '--verify', '--quiet', ref]) ? ref : base;
+}
+
 // `--mode full` is full with no reason. An omitted `--mode` and `--mode incremental` are the same request — incremental when the branch's state allows it,
 // else full with the reason (spec §3). `--previous` is always full: a fix-loop gate re-reads each touched group's whole files, not the fix commit's lines.
 function scopeCommand(args) {
@@ -762,7 +770,7 @@ function scopeCommand(args) {
   const head = git(top, ['rev-parse', '--verify', 'HEAD^{commit}']).trim();
   let mergeBase;
   try {
-    mergeBase = git(top, ['merge-base', base, head]).trim();
+    mergeBase = git(top, ['merge-base', baseRevision(top, base), head]).trim();
   } catch (error) {
     // `merge-base` exits 1 with no output when the histories share nothing; a bad ref says so on stderr itself.
     throw error.stderr || error instanceof NoAnswerError ? error : new Error(`${base} and HEAD have no merge base`);

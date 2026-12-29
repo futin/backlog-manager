@@ -1,8 +1,9 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
+  EffectiveStopError,
   clearPauseRequest,
   controlFile,
   controlHome,
@@ -175,11 +176,13 @@ describe('stopRequestEffective', () => {
 });
 
 describe('writePauseRequest / clearPauseRequest', () => {
+  const RUN = fakeRun({ runId: 'run-1' });
+
   it('creates the directory and the file, and returns what it wrote', () => {
     const root = join(tempRoot(), 'nested');
     const now = new Date('2026-09-05T11:00:00.000Z');
 
-    const result = writePauseRequest('/a/b', 'run-1', now, root);
+    const result = writePauseRequest('/a/b', RUN, now, root);
 
     // `kind` is written even for a pause (bug-39): the absent-means-pause
     // default exists to READ files written before that key, not to go on
@@ -193,14 +196,14 @@ describe('writePauseRequest / clearPauseRequest', () => {
   // was written and never swapped in, and the tool would read the old one.
   it('leaves no temp file behind', () => {
     const root = tempRoot();
-    writePauseRequest('/a/b', 'run-1', new Date(), root);
+    writePauseRequest('/a/b', RUN, new Date(), root);
     expect(readdirSync(root).filter((name) => name.includes('tmp'))).toEqual([]);
   });
 
   it('replaces an existing request rather than appending a second one', () => {
     const root = tempRoot();
-    writePauseRequest('/a/b', 'run-1', new Date('2026-09-05T11:00:00.000Z'), root);
-    writePauseRequest('/a/b', 'run-1', new Date('2026-09-05T11:05:00.000Z'), root);
+    writePauseRequest('/a/b', RUN, new Date('2026-09-05T11:00:00.000Z'), root);
+    writePauseRequest('/a/b', RUN, new Date('2026-09-05T11:05:00.000Z'), root);
 
     expect(readdirSync(root)).toHaveLength(1);
     expect(readPauseRequest('/a/b', root)?.requestedAt).toBe('2026-09-05T11:05:00.000Z');
@@ -208,28 +211,58 @@ describe('writePauseRequest / clearPauseRequest', () => {
 
   it('removes the file, and is a no-op when there is nothing to remove', () => {
     const root = tempRoot();
-    writePauseRequest('/a/b', 'run-1', new Date(), root);
+    writePauseRequest('/a/b', RUN, new Date(), root);
 
-    clearPauseRequest('/a/b', root);
+    clearPauseRequest('/a/b', RUN, root);
     expect(existsSync(controlFile('/a/b', root))).toBe(false);
-    expect(() => clearPauseRequest('/a/b', root)).not.toThrow();
+    expect(() => clearPauseRequest('/a/b', RUN, root)).not.toThrow();
   });
 
   // #877 — a resume removes the request it read, after a spawn that took seconds. The file has room for one, so whatever was written meanwhile replaced it.
   it('given a request, removes the file only while it still holds that one', () => {
     const root = tempRoot();
-    const read = writePauseRequest('/a/b', 'run-1', new Date('2026-09-05T11:00:00.000Z'), root);
+    const read = writePauseRequest('/a/b', RUN, new Date('2026-09-05T11:00:00.000Z'), root);
 
-    const stop = writePauseRequest('/a/b', 'run-1', new Date('2026-09-05T11:00:00.000Z'), root, 'stop');
-    clearPauseRequest('/a/b', root, read);
+    const stop = writePauseRequest('/a/b', RUN, new Date('2026-09-05T11:00:00.000Z'), root, 'stop');
+    clearPauseRequest('/a/b', RUN, root, read);
     expect(readPauseRequest('/a/b', root)).toEqual(stop);
+    rmSync(controlFile('/a/b', root));
 
-    const later = writePauseRequest('/a/b', 'run-1', new Date('2026-09-05T11:00:05.000Z'), root);
-    clearPauseRequest('/a/b', root, read);
+    const later = writePauseRequest('/a/b', RUN, new Date('2026-09-05T11:00:05.000Z'), root);
+    clearPauseRequest('/a/b', RUN, root, read);
     expect(readPauseRequest('/a/b', root)).toEqual(later);
 
-    clearPauseRequest('/a/b', root, later);
+    clearPauseRequest('/a/b', RUN, root, later);
     expect(existsSync(controlFile('/a/b', root))).toBe(false);
-    expect(() => clearPauseRequest('/a/b', root, later)).not.toThrow();
+    expect(() => clearPauseRequest('/a/b', RUN, root, later)).not.toThrow();
+  });
+
+  // The rule lives in the writers, not in the route that first needed it: a later caller cannot un-end a run by not knowing about it.
+  it('refuses to write a pause over, or clear, a stop this run must act on — and lets the stop route write', () => {
+    const root = tempRoot();
+    const stop = writePauseRequest('/a/b', RUN, new Date('2026-09-05T11:00:00.000Z'), root, 'stop');
+
+    expect(() => writePauseRequest('/a/b', RUN, new Date('2026-09-05T11:05:00.000Z'), root)).toThrow(EffectiveStopError);
+    expect(() => clearPauseRequest('/a/b', RUN, root)).toThrow(EffectiveStopError);
+    expect(readPauseRequest('/a/b', root)).toEqual(stop);
+
+    const again = writePauseRequest('/a/b', RUN, new Date('2026-09-05T11:06:00.000Z'), root, 'stop');
+    expect(readPauseRequest('/a/b', root)).toEqual(again);
+  });
+
+  it.each([
+    ['an older run left', fakeRun({ runId: 'run-2' })],
+    ['the run has since been resumed past', fakeRun({ runId: 'run-1', unpausedAt: '2026-09-05T12:00:00.000Z' })]
+  ])('writes over, and clears, a stop %s', (_label, run) => {
+    const root = tempRoot();
+    const stop = () => writePauseRequest('/a/b', RUN, new Date('2026-09-05T11:00:00.000Z'), root, 'stop');
+
+    stop();
+    writePauseRequest('/a/b', run, new Date('2026-09-05T13:00:00.000Z'), root);
+    expect(readPauseRequest('/a/b', root)).toMatchObject({ runId: run.runId, kind: 'pause' });
+
+    stop();
+    clearPauseRequest('/a/b', run, root);
+    expect(existsSync(controlFile('/a/b', root))).toBe(false);
   });
 });

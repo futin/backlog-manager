@@ -254,6 +254,16 @@ describe('POST /api/agents/orchestrate — base', () => {
     expect(res.body.branches.sort()).toEqual(['feature/x', 'main']);
   });
 
+  // #1027 — `%(refname:short)` answers the shortest UNAMBIGUOUS name, so beside a tag of the same name a branch was offered as `heads/release`: a name the
+  // launch's own check then refused, on the one branch the person had picked.
+  it('offers a branch that shares its name with a tag under its plain name, which the launch accepts', async () => {
+    execFileSync('git', ['-C', projectPath, 'branch', 'release']);
+    execFileSync('git', ['-C', projectPath, 'tag', 'release']);
+    const res = await request(app.getHttpServer()).get(`/api/agents/branches?project=${encodeURIComponent(projectPath)}`).expect(200);
+    expect(res.body.branches.sort()).toEqual(['feature/x', 'main', 'release']);
+    for (const branch of res.body.branches) await expect(proveBaseBranch(branch, projectPath)).resolves.toBe(branch);
+  });
+
   it('400s on a blank project and 404s on an unregistered one — told apart deliberately', async () => {
     await request(app.getHttpServer()).get('/api/agents/branches?project=').expect(400);
     await request(app.getHttpServer()).get('/api/agents/branches?project=%2Fnot%2Fregistered').expect(404);

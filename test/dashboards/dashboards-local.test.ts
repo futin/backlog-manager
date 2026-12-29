@@ -1,6 +1,8 @@
 import { DashboardsService } from '../../server/src/agents/dashboards/dashboards.service';
 import type { DashboardsRepository } from '../../server/src/agents/dashboards/dashboards.repository';
 import type { HomeAccountsService } from '../../server/src/agents/dashboards/home-accounts.service';
+import { DispatchRecordsService } from '../../server/src/items/dispatch-records.service';
+import { RemoteStartingService } from '../../server/src/orchestrator/remote-starting.service';
 import { normaliseDashboards } from '../../server/src/agents/dashboards/dashboards-file.util';
 
 /**
@@ -16,7 +18,7 @@ const local = { name: 'S', url: 'http://localhost:4173', accountId: 'acc-s', acc
 
 function service(rows: unknown[]): DashboardsService {
   const repo = { read: async () => ({ source: 'stored' as const, value: normaliseDashboards({ dashboards: rows }) }) } as unknown as DashboardsRepository;
-  return new DashboardsService(repo, {} as HomeAccountsService);
+  return new DashboardsService(repo, {} as HomeAccountsService, new DispatchRecordsService(), new RemoteStartingService());
 }
 
 describe('a dashboard entry at Home’s address', () => {

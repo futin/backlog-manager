@@ -395,7 +395,8 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
   after a spawn whose outcome is unknown too ([invariants.md](invariants.md#a-spawn-whose-outcome-is-unknown-keeps-its-reservation)). The sync setting is read
   again once the reservation stands, since `POST /api/trackers/sync` looks at it.
 - `POST /api/agents/resume` — re-spawns a run that crashed or was paused.
-- `POST /api/agents/pause` — writes the pause request a live run reads back at its dispatch gates.
+- `POST /api/agents/pause` — writes the pause request a live run reads back at its dispatch gates; `cancel: true` removes it. Either is a 409 once a stop of
+  that run is on file, since a stop is final (#1027).
 - `POST /api/agents/stop` — writes a STOP request to the same one control file (`kind: 'stop'`) and then attempts one `/backlog-orchestrate --abort` spawn.
   Accepts a `running` run fresh or stale alike, and a `paused` one (#305) — a paused run still holds what an abort clears; the body says what landed
   (`stopRequested`) and, separately, what became of the spawn (`abortSession` / `abortRefused`), because only the first of the two is guaranteed. `cancel: true`
@@ -456,7 +457,8 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
   owns, plus the four server-side knobs behind it.
 - `GET /api/agents/merge-check` — a local, read-only look at whether a project's Claude Code settings allow every `git merge` command a run issues, judged over
   the union of `settings.local.json`, `settings.json` and `~/.claude/settings.json`, as Claude Code itself reads them. `missing` names the recommended
-  rules none of them grants yet.
+  rules none of them grants yet, and `blocked` the `deny` and `ask` rules that match one of those commands: either beats every allow rule, so one is enough for
+  `covered: false` (#1027). An answer with no `blocked` key is a server from before that, which read the allow rules alone; the client carries it as `null`.
 - `GET /api/agents/branches?project=` — that project's local branch names, for the Orchestrate sheet's base picker. Read per request, cached nowhere, and
   deliberately not annotated with which tree holds which branch: the sheet needs names, and where a branch is checked out is a question the run answers at merge
   time. Only names matching `BASE_BRANCH_SHAPE` (letters, digits, `.` `_` `/` `-`) are listed — every route that proves a base 400s anything else before git

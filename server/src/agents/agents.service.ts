@@ -22,6 +22,7 @@ import { neverConnected, SpawnOutcomeUnknown, spawnOutcomeUnknown } from './spaw
 import {
   clampMode,
   deriveAction,
+  isCrashed,
   dispatchBlock,
   FINISH_FLAG,
   isExecuteFinish,
@@ -38,7 +39,16 @@ import {
   DEFAULT_MODEL
 } from '../../../shared/agent';
 import { appendFinishClause, composePrompt, orchestrateSessionName, resumeSessionName, sessionName, stopSessionName } from './prompt.util';
-import { clearPauseRequest, controlHome, pauseRequestEffective, readPauseRequest, stopRequestEffective, writePauseRequest } from '../orchestrator/pause-control.util';
+import {
+  EffectiveStopError,
+  STOP_IS_FINAL,
+  clearPauseRequest,
+  controlHome,
+  pauseRequestEffective,
+  readPauseRequest,
+  stopRequestEffective,
+  writePauseRequest
+} from '../orchestrator/pause-control.util';
 import { WatchdogStateService } from '../orchestrator/watchdog-state.service';
 import { RemoteStartingService } from '../orchestrator/remote-starting.service';
 import { StartingRunsService } from '../orchestrator/starting-runs.service';
@@ -313,11 +323,14 @@ interface LaunchOpts {
 }
 
 /**
- * `remoteOrchestrateSpawning`'s key: the machine id and the project path, NUL-joined because neither can contain one. Never asked for a `home: true` machine:
- * Home and each local entry reserve the project itself (`StartingRunsService.reserve`), since they are one checkout and one `orchestrate.mjs init`.
+ * One remote orchestrate between its locks and its spawn's answer. `machine` is the name the launch resolved and `since` the `renameMark` it took first, so
+ * the lock check can ask what that machine is called now (#1027). Never made for a `home: true` machine: Home and each local entry reserve the project itself
+ * (`StartingRunsService.reserve`), since they are one checkout and one `orchestrate.mjs init`.
  */
-function spawningKey(project: string, m: Machine): string {
-  return `${m.id}\u0000${project}`;
+interface RemoteOrchestrateSpawning {
+  project: string;
+  machine: string;
+  since: number;
 }
 
 /** The 409 of a run somebody asked to end, said by `resume()` and again by `spawnResume` right before the spawn goes out. */
@@ -365,13 +378,13 @@ export class AgentsService {
   unqueueBudgetMs = UNQUEUE_BUDGET_MS;
 
   /**
-   * REMOTE orchestrates between their locks and their spawn's answer (#719), keyed by `spawningKey` — (machine, project), the key
+   * REMOTE orchestrates between their locks and their spawn's answer (#719), matched on (machine, project), the key
    * `remoteStarting.projectBlock` uses, so each remote's reservations are as independent as their starting records. Home's half, which every local entry
    * shares, lives in `StartingRunsService` (#877), beside the starting entries it hands over to, because `POST /api/trackers/sync` has to read
    * it and `orchestrator/` cannot import this module. Memory only, like `starting`: a restart mid-spawn loses nothing worth keeping, since the request that
    * held it dies with the process. See `orchestrate()` for why the add and the check never straddle an `await`.
    */
-  private readonly remoteOrchestrateSpawning = new Set<string>();
+  private readonly remoteOrchestrateSpawning = new Set<RemoteOrchestrateSpawning>();
 
   /**
    * Item launches between `dispatch()`'s last awaiting check and their spawn's answer, keyed by `itemSpawningKey` (#877). Every check above the spawn reads a
@@ -442,7 +455,10 @@ export class AgentsService {
     private readonly remoteRuns: RemoteRunsService,
     /** The dashboard's account list, for one thing: the name of the account a refused launch was on when it is not the picked one (`accountName`). */
     private readonly homeAccounts: HomeAccountsService,
-    /** Home's orchestrate reservation alone (`reserve`, `unreserve`, `isReserved`). The starting ENTRY is the controller's to mark, never this service's. */
+    /**
+     * Home's orchestrate reservation alone (`reserve`, `unreserve`, `isReserved`), read by the orchestrate locks and by an item dispatch (`homeRunBlock`). The
+     * starting ENTRY is the controller's to mark, never this service's.
+     */
     private readonly starting: StartingRunsService
   ) {}
 
@@ -564,6 +580,8 @@ export class AgentsService {
     // Multi-dashboard task 5 — the machine, resolved ahead of every other rule because the finish below depends on it. Absent (the client omits it for home)
     // and `home` in any case are this machine, which is the whole of the home-only promise: such a body walks exactly the path it walked before, gate for
     // gate, to a byte-identical spawn. Anything that names no machine is a 400 — `resolveMachine`, shared with orchestrate, says why.
+    // `since` goes with it: this call waits on a spawn before it records the machine's name, and a rename in between must not leave the old one (#1027).
+    const since = this.remoteStarting.renameMark();
     const m = await this.resolveMachine(req.machine);
 
     // Work sent to a remote machine always comes back as a PR (spec, Goals): a remote execute's finish IS `pr`, whatever the body says — and a body that
@@ -755,11 +773,8 @@ export class AgentsService {
     // — this is the layer that actually stops a double execution, so it is
     // the one gate of the four that must not be blind for the window before
     // `init` writes the run file.
-    const { runs, starting } = this.orchestrator.runs();
-    const claimed = runClaimBlock(item, runs, starting);
-    if (claimed !== null) {
-      throw new HttpException({ error: claimed }, 409);
-    }
+    const claimed = this.homeRunBlock(item, action);
+    if (claimed !== null) throw new HttpException({ error: claimed }, 409);
 
     // #17 — after the run-claim check (a reader told a run holds the item learns more than "sync is off"), before anything spawns. Uncoded 409, the
     // sentence `syncOffBlock`'s: the session this would start writes through the item routes, and every one of them refuses while the repo is off.
@@ -782,6 +797,11 @@ export class AgentsService {
     // `claimsOn` lets the block see a landing the board's runs read has not swept yet — a remote groom that claimed and released since (final-review I2).
     const startingOn = this.remoteStarting.itemBlock(item.projectPath, item.id, Date.now(), (p, id) => this.remoteRuns.claimsOn(p, id));
     if (startingOn !== null) throw new HttpException({ error: `${item.id} is already starting on ${startingOn.machine}` }, 409);
+
+    // Asked a second time, at the last point before this launch takes its own reservation: the reads above await, and an orchestrate that reserved the project
+    // meanwhile would otherwise get an item of its queue launched beside it. No `await` from here to `reserveItem`.
+    const claimedSince = this.homeRunBlock(item, action);
+    if (claimedSince !== null) throw new HttpException({ error: claimedSince }, 409);
 
     // #877 — the item's own reservation, taken with no `await` between the check inside `reserveItem` and its `set`, so of two launches that both cleared
     // everything above exactly one spawns. Every machine and both surfaces, because the item is what must not be worked twice. A capture neither takes nor
@@ -819,13 +839,15 @@ export class AgentsService {
       // `machine` is which dashboard holds the session — `home` for this machine's, a local entry included (its session runs on Home's dashboard, and a
       // record naming it would make Stop 409 "no longer configured" once the entry is deleted) — so Stop & release can be sent where the session actually
       // runs.
-      this.dispatches.record(spawned.sessionId, { projectPath: item.projectPath, itemPath: item.path, action, machine: m.home ? HOME_ID : m.id, at: Date.now() });
+      const machine = m.home ? HOME_ID : this.remoteStarting.nameSince(m.id, since);
+      this.dispatches.record(spawned.sessionId, { projectPath: item.projectPath, itemPath: item.path, action, machine, at: Date.now() });
       // Marked only after the spawn came back with an id, as `StartingRunsService` is: a refused spawn started nothing to wait for. Remote only — a home
       // session is this machine's, and its claim is visible to the gates above the moment it lands. Never for a capture (final-review I2): it files a NEW
       // item and never claims this one, so nothing could retire the entry but age, and the card would read "Starting on" for the full RUN_STALE_MS. The
       // floor is the newest claim already on the issue, so only a claim this launch's session writes retires the entry (see `RemoteStartingService`).
       if (!m.home && reserved !== null) {
-        this.remoteStarting.markItem(item.projectPath, item.id, m, this.remoteRuns.claimFloor(item.projectPath, item.id), reserved.takenAt);
+        const floor = this.remoteRuns.claimFloor(item.projectPath, item.id);
+        this.remoteStarting.markItem(item.projectPath, item.id, { id: machine, host: m.host }, floor, reserved.takenAt);
       }
       return spawned;
     } catch (e) {
@@ -834,7 +856,10 @@ export class AgentsService {
       // did start can have claimed while this call was timing out, and that claim is what must be able to retire the entry.
       if (reserved !== null && spawnOutcomeUnknown(e)) {
         if (m.home) reserved.keptAt = Date.now();
-        else this.remoteStarting.markItem(item.projectPath, item.id, m, reserved.floor, reserved.takenAt);
+        else {
+          const target = { id: this.remoteStarting.nameSince(m.id, since), host: m.host };
+          this.remoteStarting.markItem(item.projectPath, item.id, target, reserved.floor, reserved.takenAt);
+        }
       }
       throw e;
     } finally {
@@ -956,6 +981,8 @@ export class AgentsService {
     // The machine first, through dispatch's own `resolveMachine` (multi-dashboard task 5) and for the same reason: every rule below depends on it. Absent and `home` in any
     // case are this machine, and from here on a home body walks exactly the path it walked before this field existed, to a byte-identical spawn — the
     // `m.home` branches below are the whole of the difference, and each one's home arm is the line that stood there before.
+    // `since` is dispatch's, for the same rename (#1027): the reservation, the locks and the mark all go by the machine's name.
+    const since = this.remoteStarting.renameMark();
     const m = await this.resolveMachine(req.machine);
 
     // A remote drain always ends in a PR (spec, Goals) — the remote's merge would land on a clone this machine never sees, and a branch would leave work
@@ -1077,9 +1104,8 @@ export class AgentsService {
       syncOffError = err;
     }
     const remoteIntervals = m.home ? null : await this.remoteRuns.syncIntervals();
-    const key = spawningKey(req.project, m);
     if (m.home) this.homeOrchestrateLocks(req.project);
-    else this.remoteOrchestrateLocks(req.project, m, key, remoteIntervals ?? new Map());
+    else this.remoteOrchestrateLocks(req.project, m, since, remoteIntervals ?? new Map());
 
     // #17 — after both run-in-progress locks, before the spawn. A drain on a repo whose sync is off would park at its first claim.
     if (syncOffError !== undefined) throw syncOffError;
@@ -1094,8 +1120,11 @@ export class AgentsService {
     // where a new request's lock check starts, can run between this `finally` and that mark — so the reservation hands straight over to the starting entry.
     // An unknown outcome hands over the same way (#877): it is thrown with the machine on it, and the controller marks before passing it on.
     // `resumeSpawnAt`, pr-resolve's reservation and `itemSpawning` are the same shape.
+    const reservation: RemoteOrchestrateSpawning = { project: req.project, machine: m.id, since };
     if (m.home) this.starting.reserve(req.project);
-    else this.remoteOrchestrateSpawning.add(key);
+    else this.remoteOrchestrateSpawning.add(reservation);
+    // The machine's name for the controller's mark, asked once the spawn has settled.
+    const nameNow = (): string => (m.home ? m.id : this.remoteStarting.nameSince(m.id, since));
     try {
       // The sync setting once more, now that the reservation stands (#877). `POST /api/trackers/sync` refuses `off` while a home reservation exists and looks
       // both before and after its write, so whichever of the two came first, one of them sees the other: an `off` that landed before the reservation is read
@@ -1115,15 +1144,16 @@ export class AgentsService {
         // a dirName from the path, for the reason named above.
         throw new HttpException({ error: 'the dashboard cannot see this project' }, 409);
       }
-      return { result: await this.spawnOrchestrate(req, m, status, cfg, dirName), machine: m };
+      const result = await this.spawnOrchestrate(req, m, status, cfg, dirName);
+      return { result, machine: { ...m, id: nameNow() } };
     } catch (e) {
       // The controller owns the mark and must act on the machine THIS call judged, the reason a success returns `machine` — so a failure that may have
       // started a run carries it too, as the four fields a mark needs and never the config beside them.
-      if (spawnOutcomeUnknown(e)) throw new SpawnOutcomeUnknown(e.reason, { id: m.id, label: m.label, host: m.host, home: m.home });
+      if (spawnOutcomeUnknown(e)) throw new SpawnOutcomeUnknown(e.reason, { id: nameNow(), label: m.label, host: m.host, home: m.home });
       throw e;
     } finally {
       if (m.home) this.starting.unreserve(req.project);
-      else this.remoteOrchestrateSpawning.delete(key);
+      else this.remoteOrchestrateSpawning.delete(reservation);
     }
   }
 
@@ -1139,7 +1169,20 @@ export class AgentsService {
     return starting.some((s) => s.project === project) || this.starting.isReserved(project) ? 'starting' : null;
   }
 
-  /** `orchestrate`'s two home locks, unchanged since bug-21 — extracted only so the remote's pair can sit beside them under one `m.home` branch. */
+  /**
+   * Why an orchestrator run on this machine keeps `item` from being launched now, or `null`: `runClaimBlock`, plus the window it cannot see. An orchestrate
+   * reserves its project before its spawn goes out and becomes a `starting` entry only once the spawn has answered, up to ten seconds later. Said in
+   * `runClaimBlock`'s own sentence, because it is the same fact one step earlier. A capture is exempt from the reservation, as it is from `reserveItem`: it
+   * files a NEW item and works on nothing the run could hold.
+   */
+  private homeRunBlock(item: BacklogItem, action: AgentAction): string | null {
+    const { runs, starting } = this.orchestrator.runs();
+    const claimed = runClaimBlock(item, runs, starting);
+    if (claimed !== null || action === 'capture') return claimed;
+    return this.starting.isReserved(item.projectPath) ? 'an orchestrator run is starting for this project' : null;
+  }
+
+  /** `orchestrate`'s home locks — the two bug-21 left, the crashed run and the damaged run file — extracted so the remote's pair can sit beside them under one `m.home` branch. */
   private homeOrchestrateLocks(project: string): void {
     const activeRun = this.homeRunLock(project);
     if (activeRun !== null && activeRun !== 'starting') {
@@ -1203,6 +1246,36 @@ export class AgentsService {
     if (activeRun === 'starting') {
       throw new HttpException({ error: 'a run is already starting for this project', code: RUN_IN_PROGRESS_CODE }, 409);
     }
+
+    // A crashed run: `running` on file with an old heartbeat, which `homeRunLock` reads as no run on purpose (its other callers ask "is one working now").
+    // `orchestrate.mjs init` refuses ANY `running` run file with exit 4, so a session spawned here could only boot, read its skill and stop, while the board
+    // said a run was starting. Uncoded: `RUN_IN_PROGRESS_CODE` means "alive right now" and makes the sheet close itself, and this sentence has to be read.
+    const crashed = this.orchestrator.runs().runs.find((r) => r.project === project && isCrashed(r));
+    if (crashed !== undefined && crashed.stopRequested) {
+      // Stopped, and no abort session ended it. Runs draws neither Resume nor Stop for it (`RunControls`) and `resume()` refuses it, so what is left is the
+      // command the stop itself answers with when it could not spawn that session.
+      throw new HttpException(
+        {
+          error:
+            `run ${crashed.runId} of this project was stopped but has not ended (last heartbeat ${crashed.updatedAt}) — ` +
+            `run \`${STOP_PROMPT}\` at the project root to end it first`
+        },
+        409
+      );
+    }
+    if (crashed !== undefined) {
+      throw new HttpException(
+        { error: `run ${crashed.runId} of this project looks crashed (last heartbeat ${crashed.updatedAt}) — resume or stop it on Runs first` },
+        409
+      );
+    }
+
+    // A run file `runs()` skipped, so neither check above saw it, and that `init` refuses all the same. There is no run on the board to resume or stop, so the
+    // sentence names the file.
+    const damaged = this.orchestrator.damagedRunFile(project);
+    if (damaged !== null) {
+      throw new HttpException({ error: `the run file of this project is damaged (${damaged}) — resolve or remove it by hand first` }, 409);
+    }
   }
 
   /**
@@ -1258,9 +1331,12 @@ export class AgentsService {
    *    on that machine refuses any `running` run file, crashed included, so a spawn here would only boot a session that dies at `init`. A run on
    *    another host, or one whose claims carry no host, is not this machine's and does not block.
    */
-  private remoteOrchestrateLocks(project: string, m: Machine, key: string, intervals: ReadonlyMap<string, SyncInterval>): void {
-    // The reservation (#719) is `markProject` not yet written, keyed per machine as it is — so it blocks a second launch to THIS machine and nothing else.
-    if (this.remoteStarting.projectBlock(project, m.id, Date.now()) !== null || this.remoteOrchestrateSpawning.has(key)) {
+  private remoteOrchestrateLocks(project: string, m: Machine, since: number, intervals: ReadonlyMap<string, SyncInterval>): void {
+    // The reservation (#719) is `markProject` not yet written, matched per machine as it is — so it blocks a second launch to THIS machine and nothing else.
+    // Both sides by the name of now (#1027): a rename may have landed since either launch read the machine list.
+    const name = this.remoteStarting.nameSince(m.id, since);
+    const spawning = [...this.remoteOrchestrateSpawning].some((s) => s.project === project && this.remoteStarting.nameSince(s.machine, s.since) === name);
+    if (spawning || this.remoteStarting.projectBlock(project, name, Date.now()) !== null) {
       throw new HttpException({ error: `${project} is already starting on ${m.label}` }, 409);
     }
     const live = this.remoteRuns.listFrom(intervals).find((r) => r.project === project && r.host === m.host && r.status === 'running');
@@ -1716,7 +1792,7 @@ export class AgentsService {
     // so the run somebody had just ended went on draining.
     if (run.status === 'paused' && request !== null) {
       try {
-        clearPauseRequest(project, undefined, request);
+        clearPauseRequest(project, run, controlHome(), request);
       } catch {
         /* see above — the unpause is the real retirement */
       }
@@ -1752,6 +1828,13 @@ export class AgentsService {
    * acknowledgement. It is the same predicate the runs payload uses, so a
    * request the predicate would refuse for any reason answers `false` here
    * rather than claiming a pause the run will never see.
+   *
+   * **A stop is final, in both directions here.** Over a stop this run must
+   * act on, a pause and a cancel are both a 409 and the file stays as it is:
+   * the request that wrote the stop has already spawned the abort session,
+   * and a pause pressed in another tab must not make an ended run read as
+   * running. The rule itself is the two writers' (`EffectiveStopError`), so
+   * a stop an older run left behind blocks nothing.
    */
   pause(project: string, cancel: boolean): PauseResult {
     // Read fresh, the same never-cache-a-run-file posture `resume()` above
@@ -1769,10 +1852,12 @@ export class AgentsService {
       throw new HttpException({ error: 'no running run to pause for this project' }, 409);
     }
 
-    if (cancel) {
-      clearPauseRequest(project);
-    } else {
-      writePauseRequest(project, run.runId);
+    try {
+      if (cancel) clearPauseRequest(project, run);
+      else writePauseRequest(project, run);
+    } catch (e) {
+      if (e instanceof EffectiveStopError) throw new HttpException({ error: STOP_IS_FINAL }, 409);
+      throw e;
     }
     return { pauseRequested: pauseRequestEffective(readPauseRequest(project), run) };
   }
@@ -1831,7 +1916,7 @@ export class AgentsService {
       throw new HttpException({ error: 'no running or paused run to stop for this project' }, 409);
     }
 
-    writePauseRequest(project, run.runId, new Date(), controlHome(), 'stop');
+    writePauseRequest(project, run, new Date(), controlHome(), 'stop');
     // RE-DERIVED from what landed on disk, never echoed back from the
     // request — the confirmation-not-acknowledgement rule `pause()` follows.
     const stopRequested = stopRequestEffective(readPauseRequest(project), run);

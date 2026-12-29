@@ -2225,11 +2225,16 @@ export interface StartOrchestrateRequest {
 export interface MergeCheckResult {
   covered: boolean;
   /** Absolute path of the settings file whose `permissions.allow` list covers the merge by itself, or `null` when none does — which includes `covered: true`
-   *  from rules split across files, so read `covered` for the answer and never `source !== null`. Display-only data for the sheet's setup hint —
+   *  from rules split across files, and is always the answer while a `blocked` rule is in the way, so read `covered` for the answer and never `source !== null`. Display-only data for the sheet's setup hint —
    *  the client only ever reads it, never writes it (the design's own non-goal: the sheet must never offer to write the file for the user). */
   source: string | null;
-  /** The `mergeAllowRules` entries whose commands no settings file allows yet — what the setup hint lists. Empty exactly when `covered` is true. */
+  /** The `mergeAllowRules` entries whose commands no settings file allows yet — what the setup hint lists. Empty whenever `covered` is true, and also under
+   *  `covered: false` when the allow rules are complete and only a `blocked` rule is in the way. */
   missing: string[];
+  /** The deny and ask rules, from any of the three files, that match a merge command of the run: each beats every allow rule, so one is enough for
+   *  `covered: false`, and the hint names these instead of a rule to paste. The server always sends a list. One from before #1027 sends no such key, which the
+   *  client reads as `null`: nobody looked, so `covered` speaks for the allow rules alone and the sheet says that. */
+  blocked: string[] | null;
 }
 
 /**

@@ -106,6 +106,9 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
    *  to a second caller — see `tick()`. */
   private inFlight: Promise<void> | null = null;
 
+  /** A Settings save landed while a sweep was running, so that sweep's settings are old. Read and cleared once, when it ends — see `tick()`. */
+  private outOfDate = false;
+
   /**
    * Set once, by `onApplicationShutdown`, and never cleared. A tick that was
    * already in flight when the process began shutting down must not schedule
@@ -216,6 +219,13 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
    * sweep already running is the honest answer to that. Refusing (returning
    * an immediately-resolved promise) would be a lie: the caller would
    * continue before the spawn it triggered had happened.
+   *
+   * The one thing that answer cannot cover is a Settings save: the running
+   * sweep read its settings before it. `configure()` marks such a sweep out
+   * of date, and one more starts the moment it ends rather than a `tickMs`
+   * later. One mark, so any number of saves during a sweep is one extra
+   * sweep, which reads whatever was saved last and clears the timer the old
+   * one left.
    */
   tick(): Promise<void> {
     if (this.inFlight !== null) return this.inFlight;
@@ -229,6 +239,9 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
       })
       .finally(() => {
         this.inFlight = null;
+        if (!this.outOfDate) return;
+        this.outOfDate = false;
+        if (!this.stopped) void this.tick();
       });
     this.inFlight = running;
     return running;
@@ -285,9 +298,13 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
    * THIRD process, the dashboard) would turn a settings save into a request
    * with the latency profile of a dispatch, for no benefit the response body
    * would show anyway.
+   *
+   * A sweep already running when the save lands is marked out of date first,
+   * since the kick then only returns that sweep's own promise (`tick()`).
    */
   async configure(patch: Partial<WatchdogConfig>): Promise<WatchdogStatus> {
     await this.config.write(patch);
+    if (this.inFlight !== null) this.outOfDate = true;
     this.arm();
     void this.tick();
     return this.status();
@@ -327,6 +344,26 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     }
   }
 
+  /** The stored settings, or `null` when they could not be read, which every caller answers by spawning nothing. Logged once per outage. */
+  private async readSettings(): Promise<WatchdogConfig | null> {
+    try {
+      const config = await this.config.read();
+      this.settingsFailureLogged = null;
+      return config;
+    } catch (e) {
+      const failure = e instanceof DatabaseUnavailableError ? 'database unavailable' : ((e as Error)?.message ?? String(e));
+      if (this.settingsFailureLogged !== failure) {
+        this.settingsFailureLogged = failure;
+        console.warn(
+          e instanceof DatabaseUnavailableError
+            ? 'watchdog: settings unavailable (database unavailable) — no spawns this sweep'
+            : `watchdog: settings unreadable (${failure}) — no spawns this sweep`
+        );
+      }
+      return null;
+    }
+  }
+
   /**
    * The sweep body. Every read it makes — the config, the runs payload — is
    * fresh, the same no-cache posture `OrchestratorService.runs()` and
@@ -362,23 +399,11 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     // a hand-edited document used to be rethrown here, AFTER `clearTimer()` above: the chain was gone, and every caller is `void this.tick()`, so the
     // rejection escaped as an unhandled one, which Node 22 turns into a process exit. A non-database failure is logged with its message, since it is the
     // one a person must act on; a database outage keeps its familiar line.
-    let config: WatchdogConfig;
-    try {
-      config = await this.config.read();
-    } catch (e) {
-      const failure = e instanceof DatabaseUnavailableError ? 'database unavailable' : ((e as Error)?.message ?? String(e));
-      if (this.settingsFailureLogged !== failure) {
-        this.settingsFailureLogged = failure;
-        console.warn(
-          e instanceof DatabaseUnavailableError
-            ? 'watchdog: settings unavailable (database unavailable) — no spawns this sweep'
-            : `watchdog: settings unreadable (${failure}) — no spawns this sweep`
-        );
-      }
+    const config = await this.readSettings();
+    if (config === null) {
       this.armDefault();
       return;
     }
-    this.settingsFailureLogged = null;
     const payload: OrchestratorRunsPayload = this.orchestrator.runs(config);
     const running = payload.runs.filter((run) => run.status === 'running');
     this.watching = running.map((run) => run.runId);
@@ -577,50 +602,7 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     //    anything. One cap, two counters (see `WatchdogEntry` for why the
     //    counters cannot be one), and so one re-entry: raising the field
     //    revives a stalled run exactly as it revives an exhausted one.
-    const enabled = this.state.spawningEnabled(config);
-    const exhausted = watchdogExhausted(entry.attempts, config.maxAttempts);
-    const failing = watchdogFailing(entry.consecutiveFailures, config.maxAttempts);
-    if (watchdogStoodDown({ enabled, exhausted, failing })) {
-      // WHICH of the two it is decides only which line gets logged, never
-      // whether this returns. `off` is reported ahead of `exhausted` when
-      // both hold, preserving the order the two separate steps had: an
-      // operator who has just switched the sweeper off is owed the fact they
-      // can act on. (`watchdogClause` ranks them the other way round for the
-      // strip's one-line SUMMARY, which is a different question — what is
-      // the most permanent fact about this run — and both orderings are
-      // deliberate.)
-      //
-      // Each line is logged once per CONDITION, not once per tick: the log
-      // is a ring buffer, so it cannot answer "did I already say this" once
-      // fifty other events have pushed the line out, and only a flag living
-      // as long as the entry can.
-      if (!enabled) {
-        if (!entry.disabledLogged) {
-          entry.disabledLogged = true;
-          this.push(run, 'disabled', 'watchdog off — resume by hand');
-        }
-      } else if (exhausted) {
-        if (!entry.exhaustedLogged) {
-          entry.exhaustedLogged = true;
-          this.push(run, 'exhausted', `exhausted after ${entry.attempts} attempts — resume by hand`);
-        }
-      } else if (!entry.stalledLogged) {
-        // bug-35's rung, ranked LAST of the three for the same reason `off`
-        // is ranked first: it is the weakest claim of the three, and the
-        // other two are each a fact a person can act on directly. It is a
-        // rung of its own rather than a reuse of `exhausted` because the
-        // sentence differs where it matters — "exhausted after 0 attempts"
-        // is what `exhausted`'s line would say here, which is both true and
-        // useless, and says nothing about the refusal that is the actual
-        // reason nobody is coming. The last error is carried into the line
-        // because it is the only thing in the ring buffer that will still be
-        // there in an hour: the `failed` events this run of refusals wrote
-        // are exactly what the next fifty events push out.
-        entry.stalledLogged = true;
-        this.push(run, 'stalled', `resume refused ${entry.consecutiveFailures}× in a row — resume by hand (last: ${entry.lastError})`);
-      }
-      return;
-    }
+    if (this.standDown(run, entry, config)) return;
 
     // Past both, so this run is NOT exhausted as of this tick's config read —
     // which a run that was exhausted a minute ago can now be, and only by one
@@ -669,7 +651,65 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     //    difference a caller can make is the `origin`, which reaches the
     //    dashboard only as the session's NAME, so the session list can say
     //    who asked.
-    await this.spawn(run, entry, config.maxAttempts, driver);
+    //
+    //    The switch and the cap are read once more first. This sweep read them before it waited on the dashboard for a hold and a driver row, seconds at
+    //    least, and a person who switched the watchdog off meanwhile was already told it is off. Settings that cannot be read now spawn nothing, like the read
+    //    at the top. Only those two: grace was judged a moment ago, and a new `graceMs` or `tickMs` is the next sweep's, which that save has already asked for.
+    const current = await this.readSettings();
+    if (current === null || this.standDown(run, entry, current)) return;
+    await this.spawn(run, entry, current.maxAttempts, driver);
+  }
+
+  /**
+   * Whether this sweeper stands down for a crashed run under `config` — the branch steps 2 and 3 of `visit()` describe — logging which of the three it is, once
+   * per condition. One method because `visit()` asks twice, at the top and again right before the spawn, and the two must not come to differ.
+   */
+  private standDown(run: OrchestratorRunsPayload['runs'][number], entry: WatchdogEntry, config: WatchdogConfig): boolean {
+    const enabled = this.state.spawningEnabled(config);
+    const exhausted = watchdogExhausted(entry.attempts, config.maxAttempts);
+    const failing = watchdogFailing(entry.consecutiveFailures, config.maxAttempts);
+    if (watchdogStoodDown({ enabled, exhausted, failing })) {
+      // WHICH of the two it is decides only which line gets logged, never
+      // whether this returns. `off` is reported ahead of `exhausted` when
+      // both hold, preserving the order the two separate steps had: an
+      // operator who has just switched the sweeper off is owed the fact they
+      // can act on. (`watchdogClause` ranks them the other way round for the
+      // strip's one-line SUMMARY, which is a different question — what is
+      // the most permanent fact about this run — and both orderings are
+      // deliberate.)
+      //
+      // Each line is logged once per CONDITION, not once per tick: the log
+      // is a ring buffer, so it cannot answer "did I already say this" once
+      // fifty other events have pushed the line out, and only a flag living
+      // as long as the entry can.
+      if (!enabled) {
+        if (!entry.disabledLogged) {
+          entry.disabledLogged = true;
+          this.push(run, 'disabled', 'watchdog off — resume by hand');
+        }
+      } else if (exhausted) {
+        if (!entry.exhaustedLogged) {
+          entry.exhaustedLogged = true;
+          this.push(run, 'exhausted', `exhausted after ${entry.attempts} attempts — resume by hand`);
+        }
+      } else if (!entry.stalledLogged) {
+        // bug-35's rung, ranked LAST of the three for the same reason `off`
+        // is ranked first: it is the weakest claim of the three, and the
+        // other two are each a fact a person can act on directly. It is a
+        // rung of its own rather than a reuse of `exhausted` because the
+        // sentence differs where it matters — "exhausted after 0 attempts"
+        // is what `exhausted`'s line would say here, which is both true and
+        // useless, and says nothing about the refusal that is the actual
+        // reason nobody is coming. The last error is carried into the line
+        // because it is the only thing in the ring buffer that will still be
+        // there in an hour: the `failed` events this run of refusals wrote
+        // are exactly what the next fifty events push out.
+        entry.stalledLogged = true;
+        this.push(run, 'stalled', `resume refused ${entry.consecutiveFailures}× in a row — resume by hand (last: ${entry.lastError})`);
+      }
+      return true;
+    }
+    return false;
   }
 
   /**

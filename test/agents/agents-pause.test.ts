@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Test } from '@nestjs/testing';
@@ -6,7 +6,7 @@ import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 
 import { AppModule } from '../../server/src/app.module';
-import { readPauseRequest, writePauseRequest } from '../../server/src/orchestrator/pause-control.util';
+import { controlFile, readPauseRequest, writePauseRequest } from '../../server/src/orchestrator/pause-control.util';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { listenLoopback } from '../helpers/app';
 import { makeProject, makeRegistry, writeRunFile } from '../helpers/store';
@@ -158,7 +158,7 @@ describe('POST /api/agents/pause', () => {
 
   it('deletes the request on cancel, and is a no-op when there is nothing to cancel', async () => {
     writeRun(runningRun());
-    writePauseRequest(projectPath, fixture.runId, new Date(), controlRoot);
+    writePauseRequest(projectPath, fixture, new Date(), controlRoot);
 
     const first = await post({ project: projectPath, cancel: true }).expect(200);
     expect(first.body).toEqual({ pauseRequested: false });
@@ -166,6 +166,32 @@ describe('POST /api/agents/pause', () => {
 
     const second = await post({ project: projectPath, cancel: true }).expect(200);
     expect(second.body).toEqual({ pauseRequested: false });
+  });
+
+  /* A stop is final: the request that wrote it has already spawned the abort session. A pause pressed in another tab used to overwrite it, or `cancel` delete
+     it, and the run somebody had ended read as running again. */
+  it('409s a pause and a cancel over a stop of this run (stop is final), leaving the file byte for byte', async () => {
+    const run = runningRun();
+    writeRun(run);
+    writePauseRequest(projectPath, run, new Date(), controlRoot, 'stop');
+    const before = readFileSync(controlFile(projectPath, controlRoot));
+
+    for (const body of [{ project: projectPath }, { project: projectPath, cancel: true }]) {
+      const res = await post(body).expect(409);
+      expect(res.body).toEqual({ error: 'a stop cannot be withdrawn — the run is already being ended' });
+      expect(readFileSync(controlFile(projectPath, controlRoot)).equals(before)).toBe(true);
+    }
+  });
+
+  it('writes the pause over a stop an older run left behind', async () => {
+    const run = runningRun();
+    writeRun(run);
+    writePauseRequest(projectPath, { ...run, runId: 'run-20200101-000000' }, new Date(), controlRoot, 'stop');
+
+    const res = await post({ project: projectPath }).expect(200);
+
+    expect(res.body).toEqual({ pauseRequested: true });
+    expect(readPauseRequest(projectPath, controlRoot)).toMatchObject({ runId: run.runId, kind: 'pause' });
   });
 
   // `cancel` selects the direction that throws work away, so only the strict

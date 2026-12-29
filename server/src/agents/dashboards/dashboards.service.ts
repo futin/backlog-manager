@@ -37,6 +37,8 @@ import {
 } from './dashboards-file.util';
 import { isAccountId } from '../../settings/home-account.util';
 import { isThisMachine } from '../../../../shared/local-dashboard';
+import { DispatchRecordsService } from '../../items/dispatch-records.service';
+import { RemoteStartingService } from '../../orchestrator/remote-starting.service';
 import { DashboardsRepository } from './dashboards.repository';
 import { HomeAccountsService } from './home-accounts.service';
 
@@ -104,7 +106,10 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null &
 export class DashboardsService {
   constructor(
     private readonly repo: DashboardsRepository,
-    private readonly homeAccounts: HomeAccountsService
+    private readonly homeAccounts: HomeAccountsService,
+    /** The two in-memory maps that remember a launch by its machine's name, for `upsertEntry`'s rename and nothing else. */
+    private readonly dispatches: DispatchRecordsService,
+    private readonly remoteStarting: RemoteStartingService
   ) {}
 
   /** The stored view, or the 503 an unavailable store is (the refusal copy for a refused one). */
@@ -257,6 +262,10 @@ export class DashboardsService {
    * becomes the new name). A name that matches an existing entry in another case — or, on a rename, a DIFFERENT entry in any case — is a 400: names are machine
    * ids and, uppercased, token env vars, so two that differ only in case would share a token and be indistinguishable on the wire. An update or a rename
    * holds `deleteEntry`'s rule (#420) for the old name: every other raw row of it, in any case, leaves the file with the kept row (#588).
+   *
+   * A rename also moves what this server remembers of launches sent there (#1027): both maps name the machine by its id, and a record left under the old one
+   * made Stop & release answer "no longer configured" for a dashboard that still is. After the write and only then — a refused or failed save renamed nothing —
+   * and outside the mutate, which must stay pure. A delete is not a rename: there is no new name for its records to follow.
    */
   async upsertEntry(body: unknown): Promise<DashboardsView> {
     if (!isPlainObject(body)) throw bad('bad body');
@@ -276,7 +285,7 @@ export class DashboardsService {
     const pick = !local || sent.accountId === undefined ? undefined : sent.accountId === null ? null : await this.checkedAccount(sent.accountId);
     // A sent `enabled` is dropped: the switch's one writer is `setEntryEnabled`, and a sheet opened before the switch moved must not put the old state back.
     const { account: _text, accountId: _id, enabled: _enabled, ...bare } = valid;
-    return this.edit((cur, raw) => {
+    await this.repo.update((cur, raw) => {
       const list = cur.dashboards;
       const target = typeof replaces === 'string' ? replaces : valid.name;
       const at = list.findIndex((d) => d.name === target);
@@ -315,6 +324,11 @@ export class DashboardsService {
         )
       };
     });
+    if (typeof replaces === 'string') {
+      this.dispatches.renameMachine(replaces, valid.name);
+      this.remoteStarting.renameMachine(replaces, valid.name);
+    }
+    return this.view();
   }
 
   /**

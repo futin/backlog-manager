@@ -172,6 +172,19 @@ test('cleanup: a timed-out git branch -d is an error beside a kept branch, never
   assert.equal(stageOf(fx), 'merged');
 });
 
+test('cleanup: a branch -d git refused, then a --merged listing that timed out — both errors reported, and still no reading of the merge', (t) => {
+  const fx = mergedFixture(t);
+  // A held ref lock makes `branch -d` refuse a branch that IS in the base, so a `false` here would stop the run over a real merge.
+  fs.writeFileSync(path.join(fx.project, '.git', 'refs', 'heads', 'backlog', `${MC_ID}.lock`), '');
+
+  const out = jsonOf(runHanging(fx, { patterns: ['branch --merged'] }, 'cleanup', MC_ID));
+
+  assert.equal(out.branchDeleted, false);
+  assert.match(out.branchError, /lock.*; .*branch --merged.* did not finish within 2 s$/, "git's refusal first, then the limit SKILL.md §9 reads off the end");
+  assert.equal('branchMergedIntoBase' in out, false, 'a listing that never answered was read as a merge that did not happen');
+  assert.equal(stageOf(fx), 'merged');
+});
+
 test('abort: a timed-out git worktree remove is named and not listed as removed, and the next item is still torn down', (t) => {
   const fx = dispatchedFixture(t, ['task-1', 'task-2']);
 

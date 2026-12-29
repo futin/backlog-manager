@@ -384,13 +384,27 @@ describe('ModesStep', () => {
   });
 
   it('draws the setup hint for an uncovered merge run, and not under branch mode', () => {
-    const uncovered = { covered: false, source: null, missing: ['Bash(git merge --no-ff *)', 'Bash(git -C "/abs/alpha" merge --no-ff *)'] };
+    const uncovered = { covered: false, source: null, missing: ['Bash(git merge --no-ff *)', 'Bash(git -C "/abs/alpha" merge --no-ff *)'], blocked: [] };
     const { unmount } = render(<ModesStep draft={makeDraft({ mergeCoverage: uncovered, mergeMode: 'merge' })} />);
     expect(screen.getByText('/abs/alpha/.claude/settings.local.json')).toBeInTheDocument();
     expect(screen.getByText(/Bash\(git merge --no-ff \*\)/)).toBeInTheDocument();
     unmount();
     render(<ModesStep draft={makeDraft({ mergeCoverage: uncovered, mergeMode: 'branch' })} />);
     expect(screen.queryByText('/abs/alpha/.claude/settings.local.json')).not.toBeInTheDocument();
+  });
+
+  // #1027: pasting an allow rule does nothing under a deny or an ask rule, so the snippet would be the wrong thing to tell the reader.
+  it('names the rules that stop git merge instead of the snippet, one of them or several', () => {
+    const blocked = { covered: false, source: null, missing: ['Bash(git merge --no-ff *)'], blocked: ['Bash(git merge *)', 'Bash(git -C *)'] };
+    const { container, unmount } = render(<ModesStep draft={makeDraft({ mergeCoverage: blocked, mergeMode: 'merge' })} />);
+    expect(container.querySelector('.orchestrate-merge-hint')).toHaveTextContent(
+      'These rules in your settings stop git merge: Bash(git merge *), Bash(git -C *).'
+    );
+    expect(screen.queryByText('/abs/alpha/.claude/settings.local.json')).not.toBeInTheDocument();
+    expect(container.querySelector('.orchestrate-merge-hint-json')).toBeNull();
+    unmount();
+    const branch = render(<ModesStep draft={makeDraft({ mergeCoverage: blocked, mergeMode: 'branch' })} />);
+    expect(branch.container.querySelector('.orchestrate-merge-hint')).toBeNull();
   });
 
   it('steps the draft’s fix-loop limit', () => {

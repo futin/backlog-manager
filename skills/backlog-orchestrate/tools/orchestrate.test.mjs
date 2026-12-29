@@ -219,6 +219,24 @@ test('a run.json that does not parse is refused and left byte for byte: init exi
   assert.equal(fs.existsSync(runsDir(home, project)), false, 'nothing is archived either');
 });
 
+// A run.json that parses and is no run has no `runId` to archive it under: `init` used to die on a TypeError there, or start over on top of it. It is the same
+// damaged file as the one above, so it gets the same exit 1 and stays where it is (#1027).
+for (const text of ['{}', '[]', 'null', '"done"', '{"status":"done"}', '{"runId":7,"status":"done"}', '{"runId":"","status":"done"}']) {
+  test(`init refuses a run.json that parses and is no run, and leaves it byte for byte: ${text}`, (t) => {
+    const { home, project } = orchFixture(t);
+    const file = runFile(home, project);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+
+    const out = run(project, home, 'init', '--project', project);
+
+    assertRefused(out, 1, /is not a run/);
+    assert.ok(out.stderr.includes(file), out.stderr);
+    assert.equal(fs.readFileSync(file, 'utf8'), text);
+    assert.equal(fs.existsSync(runsDir(home, project)), false, 'nothing is archived');
+  });
+}
+
 // --- Test case 2: a fresh running lock refuses a second init, untouched ----
 
 test('init twice in a row: the second call exits 4 while the first is still fresh, and the first file is byte-identical after', (t) => {
@@ -2492,6 +2510,45 @@ test('plan --base gates against the named ref: an item committed on trunk alone 
   assert.equal(onTrunk.status, 0, onTrunk.stderr);
   assert.equal(JSON.parse(onMain.stdout)[0].gate, 'ungroomed');
   assert.equal(JSON.parse(onTrunk.stdout)[0].gate, 'ready');
+});
+
+// Case 4b: the base is the BRANCH of that name (#1027). Beside a tag `v1.2` git resolves the short name to the tag, so an item committed on the branch since
+// was reported as not committed, and one changed since was judged on its old text.
+test('plan --base with a branch and a tag of one name gates against the branch: an item newer than the tag is ready, a changed one is read as it is now', (t) => {
+  const { home, project } = planGitFixture(t);
+  assert.equal(git(project, 'tag', 'v1.2').status, 0);
+  assert.equal(git(project, 'checkout', '-q', '-b', 'v1.2').status, 0);
+  writeTask9(project);
+  const bug = path.join(project, 'backlog', 'bugs', 'open', 'bug-2-settings-hue-swatch-preview-lags-one-theme-change-behind.md');
+  fs.writeFileSync(bug, fs.readFileSync(bug, 'utf8').replace(/## Cause\n\nunknown/, '## Cause\n\nA stale read.').replace(/## Fix\n\nunknown/, '## Fix\n\nSubscribe the swatch to the store.'));
+  commitEverything(project, 'after the tag');
+
+  const out = plan(project, home, '--ids', 'task-9,bug-2', '--base', 'v1.2', '--json');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(
+    JSON.parse(out.stdout).map((q) => [q.id, q.gate, q.reasons]),
+    [
+      ['task-9', 'ready', []],
+      ['bug-2', 'ready', []]
+    ]
+  );
+  // The groom-drift hint is measured to the same commit as the gate: the one commit since the tag is what it has to see.
+  const [item] = JSON.parse(plan(project, home, '--ids', 'task-9', '--base', 'v1.2', '--json').stdout);
+  const same = JSON.parse(plan(project, home, '--ids', 'task-9', '--base', 'refs/heads/v1.2', '--json').stdout)[0];
+  assert.deepEqual(item.drift, same.drift);
+});
+
+// `plan` takes any ref, not only a branch: a name no branch has is still read as typed.
+test('plan --base with a tag no branch shares still gates against the tag', (t) => {
+  const { home, project } = planGitFixture(t);
+  assert.equal(git(project, 'tag', 'v0').status, 0);
+  writeTask9(project);
+  commitEverything(project, 'after the tag');
+
+  const [item] = JSON.parse(plan(project, home, '--ids', 'task-9', '--base', 'v0', '--json').stdout);
+
+  assert.match(item.reasons[0], /^not committed on v0 /);
 });
 
 // Case 5: init queues by membership exactly as before, and the knock-on the

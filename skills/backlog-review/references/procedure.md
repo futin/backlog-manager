@@ -18,7 +18,7 @@ The caller fills these in; every `<name>` below is one of them.
 | parameter | what it is |
 | --- | --- |
 | `tree` | absolute path of the tree under review — every git read and every reviewer is scoped to it |
-| `base` | the branch the change is measured against (a local branch; the caller has already checked it resolves) |
+| `base` | the branch the change is measured against (a local branch; the caller has already checked it resolves). Its short name: `scope` reads the branch, never a tag of the same name |
 | `item` | absolute path of the item file, or of a snapshot of it; absent for a review with no item |
 | `mode` | `full`, or absent — absent lets `scope` review incrementally from this branch's last complete review when it can |
 | `report` | absolute path of the merged report, ending `.md`, outside the repo |

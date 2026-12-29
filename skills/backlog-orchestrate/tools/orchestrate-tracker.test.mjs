@@ -945,7 +945,7 @@ test('a files queue preview says nothing about a tracker cache', async (t) => {
 
 test('#586: the init pull carries a timeout and never prompts for credentials', () => {
   const { args, options } = pullBaseArgs('/some/tree', 'main');
-  assert.deepEqual(args, ['-C', '/some/tree', 'pull', '--ff-only', 'origin', 'main']);
+  assert.deepEqual(args, ['-C', '/some/tree', 'pull', '--ff-only', 'origin', 'refs/heads/main']);
   assert.ok(Number.isFinite(options.timeout) && options.timeout > 0, `timeout must be a positive number, got ${options.timeout}`);
   assert.equal(options.env.GIT_TERMINAL_PROMPT, '0');
 });
@@ -1048,6 +1048,27 @@ test('init pulls nothing when origin is ahead of a base no tree holds', async (t
   assert.equal(out.status, 0, out.stderr);
   assert.equal(branchTip(project, 'feature/x'), before);
   assert.notEqual(git(project, 'cat-file', '-e', tip).status, 0, 'origin’s commit was fetched, so something pulled');
+});
+
+// A fetch reads a short name on the remote as `refs/tags/` before `refs/heads/` (#1027). With the tag on the commit the project already has, the short name
+// answers "Already up to date" and exit 0, and the run starts from the stale branch without a word.
+test('init fast-forwards a base that shares its name with a tag on origin to the branch, not the tag', async (t) => {
+  const { home, project } = trackerFixture(t);
+  commitEverything(project, 'seed');
+  gitOk(project, 'tag', 'v1.2');
+  gitOk(project, 'checkout', '-q', '-b', 'v1.2');
+  gitOk(project, 'commit', '-q', '--allow-empty', '-m', 'work after the tag');
+  gitOk(project, 'branch', 'seed-v1.2', 'refs/heads/v1.2');
+  const tip = remoteAhead(t, project, { base: 'seed-v1.2' });
+  const remote = gitOk(project, 'remote', 'get-url', 'origin').trim();
+  gitOk(remote, 'update-ref', 'refs/heads/v1.2', tip);
+  assert.notEqual(branchTip(project, 'v1.2'), tip);
+  assert.notEqual(gitOk(remote, 'rev-parse', 'refs/tags/v1.2').trim(), tip, 'the tag must not be on the commit the pull is after');
+
+  const out = await initTracker(project, home, '--base', 'v1.2');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(branchTip(project, 'v1.2'), tip);
 });
 
 test('init leaves a base that already equals origin where it is', async (t) => {

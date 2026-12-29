@@ -16,6 +16,8 @@ import { waitUntil } from '../helpers/wait-until';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import homeSpawnFixture from '../fixtures/dispatch-home-spawn.json';
 import { DispatchRecordsService } from '../../server/src/items/dispatch-records.service';
+import { StartingRunsService } from '../../server/src/orchestrator/starting-runs.service';
+import { TrackerPollerService } from '../../server/src/tracker/poller.service';
 import type { BacklogItem, OrchestratorRun, ReviewConfig, RunStage } from '../../shared/types';
 import { COMMIT_RULE, DEFAULT_MODEL, DEFAULT_REVIEW_CONFIG, REVIEW_FLAG, finishClause } from '../../shared/agent';
 import { composePrompt } from '../../server/src/agents/prompt.util';
@@ -665,6 +667,63 @@ describe('POST /api/agents/dispatch', () => {
       prompt: 'Use the backlog-manager:backlog-groom skill on bug-1.'
     }).expect(409);
     expect(res.body.error).toBe('an orchestrator run is starting for this project');
+  });
+
+  /* The window before that one. An orchestrate takes its reservation before its spawn goes out and becomes a `starting` entry only once the spawn has answered,
+     up to ten seconds later: a card launched in between read nothing at all and was worked twice. The reservation is taken here by hand, because what is under
+     test is a dispatch that meets one, not how an orchestrate takes it. */
+  describe('a project an orchestrate has reserved', () => {
+    const starting = () => app.get(StartingRunsService, { strict: false });
+    const spawns = (sent: Sent[]) => sent.filter((c) => c.url.endsWith('/api/spawn')).length;
+
+    it('409s with the starting sentence while the project is reserved and not yet marked, and spawns nothing', async () => {
+      const sent = stubDashboard();
+      starting().reserve(projectPath);
+
+      const res = await post({ ...good, itemPath: bugPath('bug-2-a-known-bug.md') }).expect(409);
+
+      expect(res.body).toEqual({ error: 'an orchestrator run is starting for this project' });
+      expect(spawns(sent)).toBe(0);
+      starting().unreserve(projectPath);
+      await post({ ...good, itemPath: bugPath('bug-2-a-known-bug.md') }).expect(201);
+    });
+
+    it.each([
+      ['the reservation', () => starting().reserve(projectPath), 'an orchestrator run is starting for this project'],
+      ['a run file claiming the item', () => writeRun('dispatched'), 'an orchestrator run is working this item (dispatched)']
+    ])('409s when %s lands while the sync setting is being read, after the first look found nothing', async (_label, land, sentence) => {
+      const sent = stubDashboard();
+      const poller = app.get(TrackerPollerService, { strict: false });
+      const read = jest.spyOn(poller, 'syncOffBlock').mockImplementation(async () => {
+        land();
+        return null;
+      });
+
+      const res = await post({ ...good, itemPath: bugPath('bug-2-a-known-bug.md') }).expect(409);
+
+      expect(read).toHaveBeenCalled();
+      expect(res.body).toEqual({ error: sentence });
+      expect(spawns(sent)).toBe(0);
+    });
+
+    it('still spawns a capture: it files a new item and works on nothing the run could hold', async () => {
+      const sent = stubDashboard();
+      starting().reserve(projectPath);
+      await post({
+        ...good,
+        itemPath: join(projectPath, 'backlog', 'out-of-scope', 'oos-1-declined.md'),
+        action: 'capture',
+        prompt: 'Capture from oos-1.'
+      }).expect(201);
+      expect(spawns(sent)).toBe(1);
+    });
+
+    it("is not blocked by another project's reservation", async () => {
+      const sent = stubDashboard();
+      starting().reserve(`${projectPath}-other`);
+      await post({ ...good, itemPath: bugPath('bug-2-a-known-bug.md') }).expect(201);
+      expect(spawns(sent)).toBe(1);
+    });
   });
 
   /* Precedence. `dispatchBlock` runs first, so an item that is BOTH claimed by
