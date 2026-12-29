@@ -40,7 +40,9 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   time, and an item entry the highest claim comment id on the issue then (its floor); a capture marks none. It dies on the first of: a claim by that host on the
   item, live or released, above the floor and made since the launch was sent (less `CLAIM_HEARTBEAT_SKEW_MS`: the stamp is that machine's clock); a remote run
   of that repo on that host started at or after `requestedAt`; or `RUN_STALE_MS`. Only `list` applies
-  the second and deletes what all three retire; `itemBlock` applies the first and age, `projectBlock` age alone. Why:
+  the second and deletes what all three retire; `itemBlock` applies the first and age, `projectBlock` age alone. A dashboard's rename moves its marks and its
+  dispatch records to the new name (`renameMachine`, called by `upsertEntry` after the write, #1027), and a launch in flight across one records the
+  new name (`renameMark` before the machine is read, `nameSince` at every write or check by name). Why:
   [invariants.md](docs/subsystems/invariants.md#a-launch-sent-to-another-machine-rides-in-remotestarting-never-in-starting)
 - **A run's sidecars are archived beside its run file, under a name derived from the archive path and stored nowhere.** One `archiveStem` names both
   `runs/<stem>.json` and `runs/<stem>/`; there is no `sidecarDir` field. The mover is a denylist of three (`run.json`, `runs/`, `stale-plans.json` —
@@ -88,13 +90,13 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `mergeStateStatus` of `BLOCKED` or `BEHIND`, elsewhere only once every check has concluded green, since gh merges an already-mergeable PR at once. GitHub
   performs the merge into the base, behind its own branch protection; the `--fix` loop's `git merge origin/<base>` is a merge into the PR's own branch, never
   into a base. The orchestrator's push half is task-47's
-  and is exactly three commands, none of them ever run for a files project: `pull --ff-only origin <base>` in the base tree before each item's worktree (and
-  once at `init`, bounded at 60 s with terminal prompts off),
-  `push origin <base>` after each merge and
+  and is exactly three commands, none of them ever run for a files project: `pull --ff-only origin refs/heads/<base>` in the base tree before each item's
+  worktree (and once at `init`, bounded at 60 s with terminal prompts off),
+  `push origin refs/heads/<base>` after each merge and
   before `stage <n> merged`, and `push -u origin backlog/<n>` from the item worktree under branch mode. **A rejected or classifier-denied push PARKS, never
   degrades** — the merge has already landed, so `branched` would be false — which is the one exception to the classifier-denial rule. PR mode pushes its run
-  branch through that same `push origin <base>` and adds no fourth git command; its one extra remote write is the finish's `gh pr create`, run by the driver
-  in a Bash call of its own, never by the tool. Why:
+  branch through that same `push origin refs/heads/<base>` and adds no fourth git command; its one extra remote write is the finish's `gh pr create`, run by the
+  driver in a Bash call of its own, never by the tool. Why:
   [invariants.md](docs/subsystems/invariants.md#backlog-orchestrate-is-the-only-skill-that-merges-into-a-base-execute-and-groom-commit-and-push-only-in-pr-mode-and-may-arm-github-auto-merge)
 - **On a tracker project the DRIVER owns each item's claim, and the execute session never touches the issue** (task-47). The run claims at
   `stage <n> preflight` — before the worktree exists — and again on a `stage` out of `parked` to a non-release stage (#250), and at a `parked` or
@@ -149,7 +151,10 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   base picker (`OrchestrateArgsService.branches`) lists only names matching that shape. The ordering is for what the value does NEXT, not
   for the existence check — `refs/heads/<base>` can never start with a `-`, and membership alone refuses every value the name check does; the base is
   substituted for `<base>` in SKILL.md's shell commands, which is where a leading `-` or whitespace would bite. Neither check alone is the rule:
-  `check-ref-format --branch` accepts `origin/main`, a SHA and any unknown name. A missing branch is a refusal, never a create. Why:
+  `check-ref-format --branch` accepts `origin/main`, a SHA and any unknown name. A missing branch is a refusal, never a create. The tool and
+  the skill text hand git `refs/heads/<base>` (`branchRef`, `baseRevision`; the pull, push, merge and diff in SKILL.md and its references), since a tag of the
+  base's name wins over the short one or makes it ambiguous, on the remote too; merge-check's `worktree add <path> <base>` stays short, or HEAD would be
+  detached, and §7 hands the review the short name, which `review.mjs scope` resolves to the branch itself (`baseRevision`) (#1027). Why:
   [invariants.md](docs/subsystems/invariants.md#the-merge-happens-in-whichever-tree-holds-the-base-and-the-run-removes-only-the-tree-it-made)
 - **Merge mode is run-scoped: chosen per launch, defaulted from Settings, and carried spawn → prompt → `init` → run file.** `MergeMode` (`shared/types.ts`) is
   `merge | branch | pr`, `isMergeMode` its one guard, and `orchestrate.mjs` keeps its own `MERGE_MODES` copy in the same order, pinned equal by
@@ -234,7 +239,9 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   left with task-37 and landed in task-38 on `RunControls`, drawn in the Runs detail sheet's head and in the Watchdog page's Watching rows. Why:
   [invariants.md](docs/subsystems/invariants.md#a-pause-request-is-a-file-the-server-writes-and-the-tool-reads)
 - **A stop is the control file's SECOND `kind`, and nothing resumes a stopped run** (bug-39). `PauseRequest.kind` is `'pause' | 'stop'` and **absent means
-  `'pause'`**; one control fact per project stays one file (a stop overwrites a pause and back, pause's `cancel` deletes either); the two predicates are DISJOINT on
+  `'pause'`**; one control fact per project stays one file, and a stop is final (#1027): it overwrites a pause, and `writePauseRequest`/`clearPauseRequest`
+  throw `EffectiveStopError` over an effective stop, so a pause and its `cancel` are a 409 there, and `ControlFileUnreadableError` (503) over a file
+  that is there and cannot be read; the two predicates are DISJOINT on
   both sides (`test/guards/control-request-twin.test.ts` runs both), `stopRequestEffective` being the pause predicate's two clauses plus
   `kind === 'stop'`. `POST /api/agents/stop` is `pause`'s sibling — guarded,
   `cancel: true` refused 409 before the run lookup (bug-53: a stop cannot be withdrawn), independent of `BM_AGENTS`, `running` fresh **or stale**,

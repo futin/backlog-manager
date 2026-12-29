@@ -1979,6 +1979,19 @@ const BASE_REF_DEFAULT = 'main';
 // gate still reads all of it.
 const GIT_BLOB_MAX_BUFFER = 16 * 1024 * 1024;
 
+// The revision to hand git for a base that is a branch: the full ref. For a short name git reads `refs/tags/` before `refs/heads/`, so beside a tag of the same
+// name `<base>` means the tag: the gate judged that tree, and `worktree add -b` refused the name as ambiguous (#1027). Messages and the run file keep the short
+// name.
+function branchRef(branch) {
+  return `refs/heads/${branch}`;
+}
+
+// The same for a base nobody has proved to be a branch: `plan` takes any ref, so a name no branch has is passed on as typed. A branch HEAD is on without a commit
+// yet counts as a branch, so a tag of its name cannot stand in for it.
+function baseRevision(projectRoot, base) {
+  return branchExists(projectRoot, base) || isUnbornHead(projectRoot, base) ? branchRef(base) : base;
+}
+
 // Returns a `(repo-relative path) => string | null` reader for `<base>`, or
 // null when this projectRoot has no usable git view to read from at all — in
 // which case buildGatedQueue falls back to the working copy exactly as it
@@ -2011,10 +2024,11 @@ function blobReaderAt(projectRoot, base) {
     return null;
   }
   if (toplevel !== root) return null;
-  const resolved = runBounded('git', ['-C', projectRoot, 'rev-parse', '--verify', '--quiet', `${base}^{commit}`], { encoding: 'utf8', timeout: spawnTimeoutMs() });
+  const revision = baseRevision(projectRoot, base);
+  const resolved = runBounded('git', ['-C', projectRoot, 'rev-parse', '--verify', '--quiet', `${revision}^{commit}`], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   if (resolved.status !== 0) return null;
   return (relPath) => {
-    const shown = runBounded('git', ['-C', projectRoot, 'show', `${base}:${relPath}`], { encoding: 'utf8', maxBuffer: GIT_BLOB_MAX_BUFFER, timeout: spawnTimeoutMs() });
+    const shown = runBounded('git', ['-C', projectRoot, 'show', `${revision}:${relPath}`], { encoding: 'utf8', maxBuffer: GIT_BLOB_MAX_BUFFER, timeout: spawnTimeoutMs() });
     return shown.status === 0 ? shown.stdout : null;
   };
 }
@@ -2110,7 +2124,7 @@ function buildGatedQueue(projectRoot, { ids, maxItems = null, base = BASE_REF_DE
   // about commits by design (its own case pins it).
   const planFacts = (entry, body, frontmatter) => ({
     planHash: planHash(planSection(body, entry.section) ?? ''),
-    ...(drift && readBlob !== null ? { drift: planDrift({ projectRoot, body, frontmatter, section: entry.section, base }) } : {})
+    ...(drift && readBlob !== null ? { drift: planDrift({ projectRoot, body, frontmatter, section: entry.section, base: baseRevision(projectRoot, base) }) } : {})
   });
   const gateEntry = (entry) => {
     if (readBlob === null) {
@@ -2481,7 +2495,7 @@ function trackerCandidates(projectRoot, { ids, drift = false, base = BASE_REF_DE
       ),
       planHash: planHash(planSection(text, item.section) ?? ''),
       // `plan`'s two extras. `bodyHash` (#887) says which body this verdict is about, for `stage <id> preflight --body-hash` (`recordGateDoneWhen`).
-      ...(drift ? { bodyHash: bodyHash(text), drift: planDrift({ projectRoot, body: text, frontmatter, section: item.section, base }) } : {})
+      ...(drift ? { bodyHash: bodyHash(text), drift: planDrift({ projectRoot, body: text, frontmatter, section: item.section, base: baseRevision(projectRoot, base) }) } : {})
     };
   });
 }
@@ -3606,7 +3620,7 @@ function treeHoldingBranch(projectRoot, branch) {
  *     when it needs one, and SKILL.md §8's per-item pull runs in whatever tree
  *     that resolution settled on — which is where the miss is caught.
  *
- * `origin <base>` explicitly rather than a bare `pull`: a bare one needs
+ * `origin refs/heads/<base>` explicitly rather than a bare `pull`: a bare one needs
  * upstream tracking configured, which a fresh clone of somebody else's branch
  * does not necessarily have, and would otherwise fail with a message about
  * tracking information that has nothing to do with what went wrong.
@@ -3628,11 +3642,13 @@ const PULL_TIMEOUT_MS = 60_000;
 
 /**
  * The init pull as `spawnSync` arguments — split out, as `runBranchLsRemote` is, so a unit case can pin the `timeout` and the prompt switch without a
- * network. `GIT_TERMINAL_PROMPT=0` makes an `origin` that wants credentials fail at once instead of prompting a terminal no one is at.
+ * network. `GIT_TERMINAL_PROMPT=0` makes an `origin` that wants credentials fail at once instead of prompting a terminal no one is at. The base goes as its
+ * full ref: a fetch looks a short name up on the remote as a tag before a branch, and an older tag of that name answers "Already up to date" for a stale base
+ * (#1027).
  */
 export function pullBaseArgs(tree, base) {
   return {
-    args: ['-C', tree, 'pull', '--ff-only', 'origin', base],
+    args: ['-C', tree, 'pull', '--ff-only', 'origin', branchRef(base)],
     options: { encoding: 'utf8', timeout: PULL_TIMEOUT_MS, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }
   };
 }
@@ -3669,14 +3685,14 @@ export function worktreeAddTimedOut(result) {
 export function pullFailure(tree, base, result) {
   if (result.error?.code === 'ETIMEDOUT' || result.signal) {
     return new OrchestrateError(
-      `git pull --ff-only origin ${base} in ${tree} did not finish within ${PULL_TIMEOUT_MS / 1000} s — the network or origin is stalled. ` +
+      `git pull --ff-only origin ${branchRef(base)} in ${tree} did not finish within ${PULL_TIMEOUT_MS / 1000} s — the network or origin is stalled. ` +
         'Nothing was written; run init again once origin answers.',
       1
     );
   }
   if (result.status === 0) return null;
   return new OrchestrateError(
-    `git pull --ff-only origin ${base} failed in ${tree} — another machine has pushed something this tree cannot fast-forward onto. ` +
+    `git pull --ff-only origin ${branchRef(base)} failed in ${tree} — another machine has pushed something this tree cannot fast-forward onto. ` +
       `Nothing was written. git said: ${(result.stderr || result.stdout || '').trim()}`,
     1
   );
@@ -4031,7 +4047,8 @@ function cmdInit(argv) {
 
   const file = runFilePath(dir);
   let existing = null;
-  if (fs.existsSync(file)) {
+  const fileExists = fs.existsSync(file);
+  if (fileExists) {
     try {
       existing = JSON.parse(fs.readFileSync(file, 'utf8'));
     } catch (e) {
@@ -4091,6 +4108,14 @@ function cmdInit(argv) {
       ? `a run is already in progress for this project (last heartbeat ${existing.updatedAt})`
       : `this project's run.json is still marked "running" but its last heartbeat (${existing.updatedAt}) is stale — this looks like a crashed run, not an active lock`;
     throw new OrchestrateError(`${reason}. Use \`orchestrate.mjs status\` to inspect it, then --resume or --abort (never plain init) to take it over.`, 4);
+  }
+
+  // A file that parses and is no run: `{}`, `[]`, `null`, a run with its `runId` gone. The archive below files a run under its `runId`, so there is nothing to
+  // archive it as, and starting over on top of it would destroy what a person could still read in it. The same refusal as a file that does not parse, after the
+  // lock so a `running` one keeps its exit 4, and before the mint so nothing is left behind. `OrchestratorService.damagedRunFile` asks the same question before
+  // a board launch spawns anything (#1027).
+  if (fileExists && !(typeof existing?.runId === 'string' && existing.runId !== '')) {
+    throw new OrchestrateError(`${file} is not a run (it has no runId) — resolve or remove it by hand before running init again`, 1);
   }
 
   // Spec §2 step 4: under `pr` the run's base is a branch minted HERE — after the queue gate above (which read `base`, the
@@ -5038,6 +5063,7 @@ function cmdMergeCheck(argv) {
         false
       );
     }
+    // The one short name left on purpose: `worktree add <path> <name>` looks for a BRANCH of that name itself, tag or no tag, and the full ref would detach HEAD.
     const { args: addArgv, options: addOptions } = worktreeAddArgs(root, ['worktree', 'add', target, base]);
     const added = runBounded('git', addArgv, addOptions, { timeoutAsResult: true });
     if (worktreeAddTimedOut(added)) {
@@ -5087,7 +5113,7 @@ function cmdMergeCheck(argv) {
   // does not get to demand a clean one — but only while the dirt sits where the branch does not. Both halves run in the
   // BASE tree: the dirt that can refuse this merge is the dirt in the tree being written to. `--cached` is not optional:
   // a staged change refuses a merge exactly as an unstaged one does.
-  const branchSide = changedPaths(tree, [`${base}...${branch}`]);
+  const branchSide = changedPaths(tree, [`${branchRef(base)}...${branchRef(branch)}`]);
   const unstaged = changedPaths(tree, []);
   const staged = changedPaths(tree, ['--cached']);
   const failed = [branchSide, unstaged, staged].find((side) => side.error !== undefined);
@@ -5180,7 +5206,7 @@ function probeLeftover(root, itemId, base) {
 
   let archived = null;
   if (branch && !worktree && !dir) {
-    const diff = changedPaths(root, [`${base}...${branchName}`]);
+    const diff = changedPaths(root, [`${branchRef(base)}...${branchRef(branchName)}`]);
     if (diff.error !== undefined) {
       return {
         branch,
@@ -5283,7 +5309,7 @@ function cmdWorktree(argv) {
 
   const target = path.join(root, '.worktrees', itemId);
   const created = probe.verdict === 'none' ? 'new' : 'reattached';
-  const addArgs = created === 'new' ? ['worktree', 'add', target, '-b', branch, base] : ['worktree', 'add', target, branch];
+  const addArgs = created === 'new' ? ['worktree', 'add', target, '-b', branch, branchRef(base)] : ['worktree', 'add', target, branch];
   const { args: addArgv, options: addOptions } = worktreeAddArgs(root, addArgs);
   const added = runBounded('git', addArgv, addOptions, { timeoutAsResult: true });
   if (worktreeAddTimedOut(added)) {
@@ -5394,9 +5420,10 @@ export function finishFailedDelete(target) {
 
 // Whether `branch` is reachable from `base`, asked of `tree`. Used only to read a `branch -d` refusal: from the base tree it is
 // real evidence of a missing merge, and from anywhere else evidence only of a misaimed command, so the answer is reported and the
-// body's one-line reading decides what it means. `--format` so a `*`/`+` marker never has to be stripped off a line.
+// body's one-line reading decides what it means. `--format` so a `*`/`+` marker never has to be stripped off a line, and `lstrip=2`
+// so the line is the branch's name: `:short` answers `heads/<name>` beside a tag of that name, which equals no branch.
 function branchMergedInto(tree, base, branch) {
-  const listed = runBounded('git', ['-C', tree, 'branch', '--merged', base, '--format=%(refname:short)'], { encoding: 'utf8', timeout: spawnTimeoutMs() });
+  const listed = runBounded('git', ['-C', tree, 'branch', '--merged', branchRef(base), '--format=%(refname:lstrip=2)'], { encoding: 'utf8', timeout: spawnTimeoutMs() });
   return listed.status === 0 && listed.stdout.split('\n').some((line) => line.trim() === branch);
 }
 

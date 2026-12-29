@@ -692,8 +692,12 @@ The missing thing was a per-run fact meaning **a person ended this run** — not
 sweeper's inputs. This is that fact, in the one channel that already travels server → tool.
 
 **`PauseRequest.kind` is `'pause' | 'stop'`, and absent means `'pause'`.** Every control file written before bug-39 lacks the key and means exactly what it
-has always meant. One control fact per project stays ONE FILE: a stop overwrites a pause, a pause overwrites a stop, last write wins in both directions, and
-pause's `cancel` deletes either — `stop` itself has none (bug-53, below). Two files would be two facts to reconcile and the reconciliation would be a third rule nobody reads. An unrecognised `kind` is
+has always meant. One control fact per project stays ONE FILE: a stop overwrites a pause, and nothing overwrites or deletes a stop its run must still act on
+(#1027). A pause and a pause's `cancel` are both a 409 there, `a stop cannot be withdrawn — the run is already being ended`, and the refusal sits in the two
+functions that write and clear the file (`EffectiveStopError`), so a resume's clean-up is held to it too. A control file that is there and
+cannot be read may hold a stop, so both functions refuse over it as well and the route answers a 503: a gate that fails closed. It was last write wins in
+both directions until then, and a second tab's Pause turned a stop into a pause the run then honoured by parking at a boundary. A stop left by an EARLIER run is not effective and blocks
+nothing. Two files would be two facts to reconcile and the reconciliation would be a third rule nobody reads. An unrecognised `kind` is
 DROPPED rather than refusing the file, which makes it read as a pause — the safe direction, since the worst a misread stop can then do is stop at a boundary
 instead of immediately.
 
@@ -852,10 +856,10 @@ checks out a branch in a tree it does not own, either. No branch other than the 
 ever committed to. Force-push and history rewrite stay off the table entirely.
 
 **Push is no longer off the table, and the narrowing is exactly one sentence wide (task-47).** For a TRACKER project — and only for one — this skill pushes its
-run's base: `git -C "<base tree>" pull --ff-only origin <base>` before each item's worktree, `git -C "<base tree>" push origin <base>` after each merge, and
-`git push -u origin backlog/<n>` from the item worktree under branch mode. For a files project the orchestrator pushes nothing and publishing remains the user's
-call, merge commits or otherwise. The only other pushes in this plugin are execute's and groom's `pr` modes, below — each its own branch only, never `<base>`,
-in files and tracker
+run's base: `git -C "<base tree>" pull --ff-only origin refs/heads/<base>` before each item's worktree, `git -C "<base tree>" push origin refs/heads/<base>`
+after each merge, and `git push -u origin backlog/<n>` from the item worktree under branch mode. For a files project the orchestrator pushes nothing and
+publishing remains the user's call, merge commits or otherwise. The only other pushes in this plugin are execute's and groom's `pr` modes, below — each its own
+branch only, never `<base>`, in files and tracker
 projects alike — and `pr-resolve`'s, which merges a PR's base into that PR's head in its own detached worktree and pushes the head, never forced and never to
 the base: the direction `--fix`'s `git merge origin/<base>` already takes, so it is a merge into the PR's own branch, never into a base.
 
@@ -964,9 +968,9 @@ because nothing landed; a denied or rejected PUSH follows a merge that HAS lande
 into the summary a person reads afterwards. See
 [a classifier denial degrades the run](#a-classifier-denial-degrades-the-run-every-other-merge-failure-parks) for the rule this is the exception to.
 
-**PR mode adds no fourth push.** A `pr` run's base is its run branch, so the same `push origin <base>` after each merge pushes that branch, and its per-item
-pull is skipped. What it adds is one remote write that is not a git command: the finish's `gh pr create`, run by the driver in a Bash call of its own, which
-opens the run's one pull request. The run still merges only into its own base, and never into the PR's target — a person merges the PR
+**PR mode adds no fourth push.** A `pr` run's base is its run branch, so the same `push origin refs/heads/<base>` after each merge pushes that branch, and its
+per-item pull is skipped. What it adds is one remote write that is not a git command: the finish's `gh pr create`, run by the driver in a Bash call of its own,
+which opens the run's one pull request. The run still merges only into its own base, and never into the PR's target — a person merges the PR
 ([PR mode drains onto a run branch](#pr-mode-drains-onto-a-run-branch-and-opens-one-pr-per-run)).
 
 ## The merge happens in whichever tree holds the base, and the run removes only the tree it made
@@ -1044,19 +1048,20 @@ Both halves of the base's own validity are checked twice, in the same order, by 
 exists because a terminal is not the endpoint. The order is deliberate, and the honest reason is a downstream one: `git check-ref-format --branch` runs first
 **not** because `git show-ref --verify` would otherwise read the value as an option — it interpolates into `refs/heads/<base>`, which can never begin with a
 `-`, and measuring confirms that check alone refuses every value the name check does — but because a base that survives validation is substituted for `<base>`
-in SKILL.md's own shell commands (`git worktree add … <base>`, `git -C … merge --no-edit <base>`), where a leading `-` or embedded whitespace genuinely would
-be read as an option or split an argument. Proving the string well-formed before anything records or composes it is what keeps that safe; running the check
-first is also what makes a refusal say "that is not a ref name" rather than "no such branch". Neither check alone is the rule: measured,
+in SKILL.md's own shell commands (`git worktree add … <base>`, `git -C … merge --no-edit refs/heads/<base>`), where a leading `-` or embedded whitespace
+genuinely would be read as an option or split an argument. Proving the string well-formed before anything records or composes it is what keeps that safe;
+running the check first is also what makes a refusal say "that is not a ref name" rather than "no such branch". Neither check alone is the rule: measured,
 `check-ref-format --branch` **accepts** `origin/main`, a 40-hex SHA and any unknown name, all three of which only `git show-ref --verify` then refuses. A run merges **into** its base, and only a local branch can move — so a tag, a SHA and a remote-tracking ref are all refused, and a missing branch is a
 refusal rather than an instruction to create one.
 
 A well-formed ref is not a shell-inert string, and since #343 both copies check that too, ahead of `check-ref-format`: the base must match
 `^[A-Za-z0-9._/][A-Za-z0-9._/-]*$` (`BASE_BRANCH_SHAPE` in `base-branch.util.ts`, hand-copied as `BASE_SHAPE` in `orchestrate.mjs` and already held by
 `tick.mjs`'s `REF_SHAPE`). Measured on 2026-10-27, `check-ref-format --branch` accepts `feat$(id)`, `a;b`, a backtick, both quotes, `&`, `|`, `<`, `>`, `!`,
-`#` and `{}`, and the driver pastes `<base>` unquoted into its templates (`pull --ff-only origin <base>`, `push origin <base>`), so a collaborator's branch
-named `feat$(cmd)`, fetched and picked, reached a shell. It is an allowlist rather than a denylist of metacharacters because a denylist is wrong the first time
-it misses one, and the templates stay unquoted because every value that can reach them is now inert there. The Orchestrate sheet's picker filters by the same
-constant, so it never offers a base the launch would refuse. The cost is that a real branch carrying `+`, `@`, `,`, `=` or `%` cannot be a base.
+`#` and `{}`, and the driver pastes `<base>` unquoted into its templates (`pull --ff-only origin refs/heads/<base>`, `push origin refs/heads/<base>`), so a
+collaborator's branch named `feat$(cmd)`, fetched and picked, reached a shell. It is an allowlist rather than a denylist of metacharacters because a denylist is
+wrong the first time it misses one, and the templates stay unquoted because every value that can reach them is now inert there. The Orchestrate sheet's picker
+filters by the same constant, so it never offers a base the launch would refuse. The cost is that a real branch carrying `+`, `@`, `,`, `=` or `%` cannot be a
+base.
 
 ## Undoing an already-completed orchestrator merge is `git revert -m 1`, never `git reset --hard`
 
@@ -1086,7 +1091,12 @@ prefix, so `Bash(git merge:*)` — the very rule the dashboard staged above — 
 (SKILL.md §9; the probe still has none), after which it matched no real merge again (#269). `server/src/agents/merge-check.util.ts` now judges the
 project's and the user's settings files together against both shapes, and the Orchestrate sheet recommends `mergeAllowRules` (`shared/agent.ts`):
 `Bash(git merge --no-ff *)` for the probe and `Bash(git -C "<project>" merge --no-ff *)` for the merges — the project's literal path, because a `*` before
-`merge` would also match git's `-c`. The quote itself is left exactly as these three runs issued it.)_
+`merge` would also match git's `-c`. Since #1027 it reads the `deny` and `ask` lists of the same files too: either beats every allow rule, so one that matches a
+merge command of the run makes the answer not covered, and the sheet names that rule instead of offering one to paste. A server older than the
+page sends no such list, and the sheet then says those rules went unchecked, since that server's "covered" can stand beside a deny rule.
+The same holds for one file the server cannot read, which it names in `unread` and the sheet repeats: under Docker that is always the user's
+`~/.claude/settings.json`, because mounting that directory would put Claude Code's credentials in the container. The quote itself is left exactly as these
+three runs issued it.)_
 
 Two consequences, and together they are the whole feature: merging is a _choice_ (a run that stops at four reviewed branches is a successful run), and a run
 that wanted to merge and was refused _degrades to that outcome_ rather than parking work that is perfectly good.
@@ -2370,8 +2380,14 @@ that crashed mid-item, and silently starting over on top of it would bury that c
 `--abort` by name so the person looking at it is never left to guess. `POST /api/agents/orchestrate` cannot rely on that check alone, because a click on the
 board's own control reaches the dashboard's spawn endpoint directly — the one path into a new run that never calls `orchestrate.mjs init` at all before
 something starts. So `AgentsService.orchestrate()` re-reads the orchestrator's own run list and checks the same project for a run with `fresh === true` (the
-`RUN_STALE_MS` freshness check, not the skill's broader fresh-or-stale one — a stale run here is left for the spawned session's own `init` to catch and diagnose
-properly, since only the skill side knows how to offer `--resume`/`--abort`) before it will spawn anything. This is belt-and-suspenders in the same shape as the
+`RUN_STALE_MS` freshness check, not the skill's broader fresh-or-stale one) before it will spawn anything. A stale one it refuses in words of its own (#1027):
+`run <runId> of this project looks crashed (last heartbeat <updatedAt>) — resume or stop it on Runs first`. It used to be left for the spawned session's `init`
+to catch, and that session could only boot, read the skill and die at exit `4` while the board said a run was starting. The sentence is an uncoded 409, because
+the code makes the sheet close itself and this one has to be read. A crashed run with a stop already on file gets its own sentence, naming
+`/backlog-orchestrate --abort` at the project root: Runs draws neither Resume nor Stop for it, so the first sentence would point at two controls that are not
+there. A run file the runs list skips is refused the same way, naming the file: `init` answers one that does not parse, or that parses with no `runId` to
+archive it under (`{}`, `[]`, `null`), with exit `1`, and one that says `running` over an otherwise broken body with exit `4`, and none is a run the list could
+show (`OrchestratorService.damagedRunFile`). This is belt-and-suspenders in the same shape as the
 registry's single-writer rule: the check that truly matters lives with the writer, and every other path capable of triggering one re-checks it rather than
 trusting that callers will always go through that writer. This 409 carries a `code` (`RUN_IN_PROGRESS_CODE`, `shared/types.ts`) — a prior incident had a client
 guess which 409 it received by matching a substring of the `error` prose, which broke the moment the wording changed, so the fact "a run for this project is
@@ -2394,6 +2410,12 @@ Home's half of it lives in `StartingRunsService` since #877, and a remote's in `
 import, an `off` inside the spawn was accepted and left a run draining a repo whose every write is then refused. The two sides look in opposite orders — the
 sync route checks before and after its write, `orchestrate()` reads the setting again once its reservation stands — so whichever came first, one of them sees
 the other.
+
+An item's `dispatch()` reads it as well (#1027). `runClaimBlock` sees run files and `starting` entries, and neither exists while the orchestrate's own spawn is
+still out, so a card's Run in that window started a second session on an item the run was about to take. `homeRunBlock` asks both, first with the other gates
+and once more right before the item's own reservation, since several awaits lie between. A launch to another machine is
+asked too, as `runClaimBlock` always asked it: the item is in this run's reach either way. A capture is never refused by the reservation. A groom group asks it
+of every item at the same two points, in `itemLaunchBlock` and right before it takes them.
 
 ## A board-started run is visible before its run file exists
 
@@ -2530,6 +2552,15 @@ because it files a new item and never claims the one it was launched from, so no
 can apply the second rule, and it deletes what all three retire, so the map is swept on every runs read. The launch-time `itemBlock` applies the first rule and
 age — once a released claim retires an entry, an unswept one would refuse what no claim gate does — and `projectBlock` age alone, because the launch reads its
 own live-run gate first and an entry the sweep would have retired but no read has yet refuses nothing that gate would not.
+
+**A rename moves the memory with it (#1027).** The marks here and the dispatch records behind Stop & release name a machine by its id, and for a remote the id
+IS the dashboard's name. Renaming one left every record of it pointing at a name nothing answers to: Stop & release said the machine was no longer configured,
+and an orchestrate mark no longer blocked the second one. `DashboardsService.upsertEntry` calls `renameMachine` on both services once the write has landed, so a
+refused or lost write moves nothing, and before it reads the view back, so a failed read cannot skip it. A launch in flight has recorded nothing for that call
+to move: it resolved the old name, waits up to ten seconds for its spawn, and writes afterwards. So `RemoteStartingService` keeps the renames in order, a launch
+takes `renameMark` before it reads the machine list, and what it writes or checks by name goes through `nameSince`: the dispatch record, both marks, and the
+reservation a second orchestrate meets. An order and not a table of old names, because a freed name may be given to another dashboard. A deleted entry's records stay, on purpose: the work
+is still on that machine, and the refusal naming it is true.
 
 ## The dashboards setting has exactly one writer, the server, and a file that cannot be imported is never replaced
 
@@ -3062,7 +3093,9 @@ Three phases, and no standing interval backs any of them:
   persist a setting and report the state that follows from it — waiting for a live resume spawn, which depends on a third process (the dashboard), would give a
   settings save the latency profile of a dispatch for no benefit the response body would show. Firing it unconditionally, even immediately after `arm()` may
   have just started an identical chain, is safe rather than a double-sweep because `tick()`'s own in-flight guard returns the already-running sweep's promise
-  instead of starting a second one.
+  instead of starting a second one. That sweep read its settings before the save, though, so a save during one also marks it out of date (#1027): one more sweep
+  starts the moment it ends, however many saves landed, and a sweep reads the switch and the cap again right before each spawn. Without the second read a
+  person who switched the watchdog off while it waited on the dashboard was told `off` and got a resume all the same.
 - **Idle** — no run file anywhere says `running`; the timer is cleared. A run that finishes normally costs one extra tick, not a lifetime of them.
 - **Off** — `BM_AGENTS` is off (nothing on this server can spawn, so there is nothing to watch for) or `BM_WATCHDOG=off` (the operator's kill switch, below) —
   no timer ever exists.

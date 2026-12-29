@@ -297,6 +297,7 @@ describe('an item that cannot be groomed refuses the whole group', () => {
       }
     ],
     ['a run that is starting', () => alpha, ['bug-1'], 'bug-1', () => app.get(StartingRunsService).mark(alpha)],
+    ['a project an orchestrate has reserved', () => alpha, ['bug-1'], 'bug-1', () => app.get(StartingRunsService).reserve(alpha)],
     ['sync switched off', () => tracker, ['#41'], '#41', () => readyStore(app, 'tracker-sync', { [FAKE_REPO]: 'off' })],
     [
       'an item in review',
@@ -379,6 +380,27 @@ describe('two launches that overlap', () => {
       refused: [{ id: '#40', reason: '#40 is queued in a groom of 2 items' }]
     });
     expect(spawns).toHaveLength(1);
+  });
+
+  it('sees an orchestrate that reserved the project while this group was still being prepared', async () => {
+    const items = app.get(ItemsService);
+    const real = items.body.bind(items);
+    jest.spyOn(items, 'body').mockImplementationOnce((ref) => {
+      app.get(StartingRunsService).reserve(tracker);
+      return real(ref);
+    });
+    const res = await group(tracker, ['#41', '#40']);
+    const reason = 'an orchestrator run is starting for this project';
+    expect({ status: res.status, refused: res.body.refused, spawns }).toEqual({
+      status: 409,
+      refused: [
+        { id: '#41', reason },
+        { id: '#40', reason }
+      ],
+      spawns: []
+    });
+    app.get(StartingRunsService).unreserve(tracker);
+    await single(tracker, '#41').expect(201);
   });
 
   it('a refused spawn is the dashboard’s own status, leaves no group and frees every item', async () => {

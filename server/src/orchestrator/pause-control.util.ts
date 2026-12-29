@@ -68,11 +68,11 @@ export interface PauseRequest {
    * of them means a pause. A reader that treated absence as anything else
    * would re-interpret bytes written before the key existed.
    *
-   * One control fact per project stays ONE FILE. A stop overwrites a pause
-   * and a pause overwrites a stop — last write wins in both directions — and
-   * `cancel` deletes either. Two files would be two facts to reconcile
-   * ("stopped but also paused"), and the reconciliation would be a third
-   * rule nobody reads.
+   * One control fact per project stays ONE FILE. A stop overwrites a pause,
+   * and nothing overwrites or deletes a stop its run must still act on: both
+   * writers below refuse (`EffectiveStopError`). Two files would be two
+   * facts to reconcile ("stopped but also paused"), and the reconciliation
+   * would be a third rule nobody reads.
    *
    * The two predicates below are DISJOINT by construction: a `'stop'` file
    * is never an effective pause, and anything that is not `'stop'` is never
@@ -112,6 +112,8 @@ export function controlFile(project: string, root: string = controlHome()): stri
  * another; a malformed one must never throw out of a request handler, and
  * the tool's own copy of this function takes the identical posture at its
  * dispatch gate, where throwing would wedge a run.
+ *
+ * "Could not be read" is therefore not told apart from "no request" here. The two writers below must tell them apart, and ask `refuseOverStop`.
  */
 export function readPauseRequest(project: string, root: string = controlHome()): PauseRequest | null {
   let text: string;
@@ -120,7 +122,11 @@ export function readPauseRequest(project: string, root: string = controlHome()):
   } catch {
     return null;
   }
+  return parsePauseRequest(text);
+}
 
+/** The request in a control file's text, or `null` for text that is not one. */
+function parsePauseRequest(text: string): PauseRequest | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -203,8 +209,51 @@ function controlRequestTimely(request: PauseRequest, run: Pick<OrchestratorRun, 
   return requestedAt > since;
 }
 
+/** What judging a control request needs of a run — the `Pick` both predicates take, and what both writers below ask for. */
+export type ControlledRun = Pick<OrchestratorRun, 'runId' | 'startedAt' | 'unpausedAt'>;
+
+/** The sentence for a request that would undo a stop. The pause route answers it as it stands; the stop route's `cancel` adds what to do instead. */
+export const STOP_IS_FINAL = 'a stop cannot be withdrawn — the run is already being ended';
+
 /**
- * Records a pause request for `project` against `runId`, returning exactly
+ * Thrown by the two writers below in place of undoing a stop that `run` must act on. The rule sits in the writers rather than in the route that first needed
+ * it, so a later caller cannot bring an ended run back by not knowing about it. A stop pinned to another run, or one this run has been resumed past, is no
+ * longer effective and is written over like any old request.
+ */
+export class EffectiveStopError extends Error {
+  constructor() {
+    super(STOP_IS_FINAL);
+    this.name = 'EffectiveStopError';
+  }
+}
+
+/** Thrown by the same two writers when a control file is there and cannot be read, so whether it holds a stop is unknown. */
+export class ControlFileUnreadableError extends Error {
+  constructor(file: string, reason: string) {
+    super(`could not check whether a stop is on file, so nothing was changed — ${file}: ${reason}`);
+    this.name = 'ControlFileUnreadableError';
+  }
+}
+
+/**
+ * Throws unless the file may be replaced or deleted on `run`'s behalf. It fails closed on a read error: neither the rename that writes the file nor the unlink
+ * that clears it needs to read it, so a stop behind a failed read would be gone without anybody having seen it. A file that reads but holds no valid request
+ * is no such unknown: the driver reads those same bytes as no stop, so there is none to protect.
+ */
+function refuseOverStop(project: string, run: ControlledRun, root: string): void {
+  const file = controlFile(project, root);
+  let text: string;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw new ControlFileUnreadableError(file, (err as Error).message);
+  }
+  if (stopRequestEffective(parsePauseRequest(text), run)) throw new EffectiveStopError();
+}
+
+/**
+ * Records a pause request for `project` against `run`, returning exactly
  * what landed on disk so the caller can re-derive the verdict from the same
  * bytes rather than echo its own request back.
  *
@@ -216,20 +265,25 @@ function controlRequestTimely(request: PauseRequest, run: Pick<OrchestratorRun, 
  * `now` is a parameter for the reason every other clock in this codebase is:
  * a test needs one reading it controls, and the stamp is compared against a
  * run's own timestamps rather than merely displayed.
+ *
+ * `kind: 'stop'` is how a caller says it is the stop route, and is the one
+ * write an effective stop gives way to; a pause over it throws, and so does a
+ * pause over a file that cannot be read.
  */
 export function writePauseRequest(
   project: string,
-  runId: string,
+  run: ControlledRun,
   now: Date = new Date(),
   root: string = controlHome(),
   kind: 'pause' | 'stop' = 'pause'
 ): PauseRequest {
+  if (kind !== 'stop') refuseOverStop(project, run, root);
   // Written even for a `'pause'`, rather than relying on the absent-means-
   // pause default: the default exists to read files this server wrote BEFORE
   // bug-39, not to let it go on writing ambiguous ones. A file whose kind is
   // spelled out says what a person asked for to anyone who opens it, which is
   // the only reason this file is on disk at all.
-  const request: PauseRequest = { runId, requestedAt: now.toISOString(), kind };
+  const request: PauseRequest = { runId: run.runId, requestedAt: now.toISOString(), kind };
   writeJsonAtomic(controlFile(project, root), request);
   return request;
 }
@@ -243,12 +297,14 @@ export function writePauseRequest(
  * **`only` is the resume path's half (#877).** With it, the file is removed only while it still holds THAT request — not a stop, and the same `requestedAt`.
  * One file holds both kinds and the resume's spawn takes seconds, so a Stop pressed meanwhile has overwritten the pause the resume read; deleting whatever is
  * there threw that Stop away. The read and the delete are both synchronous, and this server is the file's only writer, so nothing can land between them.
- * Without `only` whatever is there goes, which is what `pause`'s own `cancel` means.
+ * Without `only` whatever is there goes, which is what `pause`'s own `cancel` means — except a stop `run` must act on, which throws: a stop is final. A file that
+ * cannot be read throws too, since it may hold one.
  */
-export function clearPauseRequest(project: string, root: string = controlHome(), only?: PauseRequest): void {
+export function clearPauseRequest(project: string, run: ControlledRun, root: string = controlHome(), only?: PauseRequest): void {
   if (only !== undefined) {
     const held = readPauseRequest(project, root);
     if (held === null || held.kind === 'stop' || held.requestedAt !== only.requestedAt) return;
   }
+  refuseOverStop(project, run, root);
   rmSync(controlFile(project, root), { force: true });
 }

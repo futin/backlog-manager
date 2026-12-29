@@ -14,7 +14,7 @@ import { AgentsService } from '../../server/src/agents/agents.service';
 import { WatchdogService } from '../../server/src/agents/watchdog.service';
 import { UsageHoldService } from '../../server/src/agents/dashboards/usage-hold.service';
 import { OrchestratorService } from '../../server/src/orchestrator/orchestrator.service';
-import { clearPauseRequest, readPauseRequest, writePauseRequest } from '../../server/src/orchestrator/pause-control.util';
+import { controlFile, readPauseRequest, writePauseRequest } from '../../server/src/orchestrator/pause-control.util';
 import { WatchdogConfigRepository } from '../../server/src/orchestrator/watchdog-config.repository';
 import { WatchdogStateService, type WatchdogEntry } from '../../server/src/orchestrator/watchdog-state.service';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
@@ -22,6 +22,7 @@ import { HomeAccountsService } from '../../server/src/agents/dashboards/home-acc
 import { ACCOUNT_A, ACCOUNT_B, accountA, accountB, accountC, accountsBody, overlayDashboard, PICKED_B } from '../helpers/accounts';
 import { listenLoopback } from '../helpers/app';
 import { resetStore, seedStore, withMongoDown } from '../helpers/mongo';
+import { waitUntil } from '../helpers/wait-until';
 import { makeProject, makeRegistry, writeRunFile } from '../helpers/store';
 import { COUPLING_ROWS, rowWatchdog } from '../helpers/watchdog-coupling';
 import { DEFAULT_MODEL, watchdogStoodDown } from '../../shared/agent';
@@ -317,8 +318,9 @@ describe('watchdog sweeper', () => {
     // a leaked STOP is not the harmless leftover a leaked pause is: the
     // sweeper reads it and would stand down in every case that followed.
     // Cleared unconditionally rather than by the cases that write one, so a
-    // case added later cannot forget.
-    clearPauseRequest(projectPath);
+    // case added later cannot forget. Removed by hand, because no writer of
+    // this server deletes an effective stop.
+    rmSync(controlFile(projectPath), { force: true });
     if (app) {
       // Closed while any fake clock is still installed, so the sweeper's
       // clearTimeout() matches the setTimeout() that made the handle.
@@ -424,7 +426,7 @@ describe('watchdog sweeper', () => {
     // No explicit root: `controlHome()` reads the process-wide
     // `BM_ORCH_CONTROL_HOME` that `test/helpers/env.ts` already points at a
     // temp directory, which is the same path the server under test will read.
-    writePauseRequest(projectPath, fixture.runId);
+    writePauseRequest(projectPath, fixture);
 
     await svc().tick();
 
@@ -873,7 +875,7 @@ describe('watchdog sweeper', () => {
     // Written through the server's own writer, against this run's id and
     // stamped now — the two clauses the predicate checks — so the case cannot
     // pass on a request the tool would have judged ineffective.
-    writePauseRequest(projectPath, run.runId, new Date(), undefined, 'stop');
+    writePauseRequest(projectPath, run, new Date(), undefined, 'stop');
 
     expect(app!.get(OrchestratorService).runs().runs[0].stopRequested).toBe(true);
 
@@ -896,12 +898,12 @@ describe('watchdog sweeper', () => {
    * reason: the event log is a ring buffer and cannot answer "did I already
    * say this" once fifty other events have pushed the line out.
    */
-  it('logs stopped once across several ticks, and spawns again once the request is withdrawn', async () => {
+  it('logs stopped once across several ticks, and spawns again once the control file is gone', async () => {
     const dash = stubDashboard();
     await createApp();
     const run = crashedRun(projectPath);
     writeRun(run);
-    writePauseRequest(projectPath, run.runId, new Date(), undefined, 'stop');
+    writePauseRequest(projectPath, run, new Date(), undefined, 'stop');
 
     await svc().tick();
     await svc().tick();
@@ -911,11 +913,11 @@ describe('watchdog sweeper', () => {
     expect(kinds('stopped')).toHaveLength(1);
     expect(kinds('stopped')[0].detail).toMatch(/stop was requested/);
 
-    // Withdrawn: the control file is the whole of the fact, so deleting it
-    // returns the run to an ordinary crashed one and the very next tick
+    // Removed by hand (the server offers no way to withdraw a stop): the
+    // control file is the whole of the fact, so deleting it returns the run to an ordinary crashed one and the very next tick
     // resumes it. Nothing about the stop is remembered — `stoppedLogged`
     // guards a log line, not a verdict.
-    clearPauseRequest(projectPath);
+    rmSync(controlFile(projectPath), { force: true });
     await svc().tick();
 
     expect(dash.spawns()).toHaveLength(1);
@@ -1571,6 +1573,118 @@ describe('watchdog sweeper', () => {
     await expect(svc().tick()).resolves.toBeUndefined();
     expect(warn.mock.calls.filter((c) => String(c[0]) === 'watchdog sweep failed: run dir vanished')).toHaveLength(1);
     expect(svc().armed).toBe(true);
+  });
+
+  // --- 21d: a Settings save that lands while a sweep is running -------------
+  //
+  // A sweep read its settings once at the top, and between that read and its spawn it waits on the dashboard several times. A person who switched the watchdog
+  // off in those seconds was told it was off and got a session anyway; and since `tick()` hands back the sweep already running, the save's own kick started
+  // nothing, so the new settings waited a whole `tickMs`.
+  describe('a save during a sweep', () => {
+    /** Parks every sweep at its first usage read until `release()`, and counts the sweeps that got as far as reading the runs. */
+    function parkAtUsageRead() {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const usage = jest.spyOn(app!.get(UsageHoldService), 'current').mockImplementation(async () => {
+        await gate;
+        return { hold: null, meter: { hold: null, fetchedAtMs: null } };
+      });
+      // Only a sweep hands `runs()` the settings it read; `resume()`, which reads the runs too, passes nothing.
+      const runs = jest.spyOn(app!.get(OrchestratorService), 'runs');
+      return { release, parked: () => waitUntil(() => usage.mock.calls.length > 0), sweeps: () => runs.mock.calls.filter(([config]) => config !== undefined).length };
+    }
+    /** Every sweep that follows from what was started, the one a save asked for included. */
+    async function settled(): Promise<void> {
+      const inFlight = (): Promise<void> | null => (svc() as unknown as { inFlight: Promise<void> | null }).inFlight;
+      for (let running = inFlight(); running !== null; running = inFlight()) await running;
+    }
+
+    it('spawns nothing when enabled: false is saved while the sweep waits on the usage read, and logs disabled once', async () => {
+      const dash = stubDashboard();
+      await createApp();
+      await settled();
+      writeRun(crashedRun(projectPath));
+      const park = parkAtUsageRead();
+      void svc().tick();
+      await park.parked();
+
+      await svc().configure({ enabled: false });
+      park.release();
+      await settled();
+
+      expect(dash.spawns()).toHaveLength(0);
+      expect(kinds('disabled')).toHaveLength(1);
+      expect(state().entry(fixture.runId)?.lastSpawnAt).toBeNull();
+    });
+
+    it('spawns nothing when the cap is lowered under the attempts already made meanwhile', async () => {
+      const dash = stubDashboard();
+      await createApp();
+      await settled();
+      writeRun(crashedRun(projectPath));
+      state().upsert(fixture.runId, projectPath).attempts = 1;
+      const park = parkAtUsageRead();
+      void svc().tick();
+      await park.parked();
+
+      await svc().configure({ maxAttempts: 1 });
+      park.release();
+      await settled();
+
+      expect(dash.spawns()).toHaveLength(0);
+      expect(kinds('exhausted')).toHaveLength(1);
+    });
+
+    it.each([
+      ['one save', 1],
+      ['two saves', 2]
+    ])('sweeps exactly once more, at once and not on the timer, after %s during a sweep', async (_label, saves) => {
+      stubDashboard();
+      await createApp();
+      await settled();
+      writeRun(freshRun(projectPath));
+      const park = parkAtUsageRead();
+      void svc().tick();
+      await park.parked();
+      expect(park.sweeps()).toBe(1);
+
+      for (let i = 0; i < saves; i += 1) await svc().configure({ tickMs: 120_000 + i * 60_000 });
+      const before = Date.now();
+      park.release();
+      await settled();
+
+      expect(park.sweeps()).toBe(2);
+      // The next link is on the period saved last, not on the one the first sweep read.
+      expect(Date.parse(state().nextTickAt!) - before).toBeGreaterThanOrEqual(120_000 + (saves - 1) * 60_000);
+    });
+
+    it('spawns nothing when the settings cannot be read again right before the spawn', async () => {
+      const dash = stubDashboard();
+      await createApp();
+      await settled();
+      writeRun(crashedRun(projectPath));
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const repo = app!.get(WatchdogConfigRepository);
+      const read = repo.read.bind(repo);
+      let reads = 0;
+      jest.spyOn(repo, 'read').mockImplementation(async () => {
+        reads += 1;
+        if (reads === 2) throw new Error('InterruptedAtShutdown');
+        return read();
+      });
+
+      await svc().tick();
+      expect(reads).toBe(2);
+      expect(dash.spawns()).toHaveLength(0);
+      expect(state().entry(fixture.runId)?.lastSpawnAt).toBeNull();
+      expect(warn.mock.calls.filter((c) => String(c[0]).includes('InterruptedAtShutdown'))).toHaveLength(1);
+      expect(svc().armed).toBe(true);
+
+      await svc().tick();
+      expect(dash.spawns()).toHaveLength(1);
+    });
   });
 
   // --- 22: what GET /api/agents/watchdog will serve -------------------------

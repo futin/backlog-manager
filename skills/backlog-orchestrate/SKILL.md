@@ -502,7 +502,7 @@ Find the tree that has `<base>` checked out, then pull in it — both commands r
 
 ```bash
 git -C "$PWD" worktree list --porcelain | grep -B2 -Fx "branch refs/heads/<base>" | sed -n 's/^worktree //p'
-git -C "<base tree>" pull --ff-only origin <base>
+git -C "<base tree>" pull --ff-only origin refs/heads/<base>
 ```
 
 **Before every item's worktree, not once per run**, with `<base tree>` re-resolved every time and never read back from the run file; never rewrite the scan as
@@ -533,7 +533,7 @@ Act on `verdict`:
 
   ```bash
   git -C "$PWD/.worktrees/<id>" status
-  git -C "$PWD" log --oneline <base>..backlog/<id>
+  git -C "$PWD" log --oneline refs/heads/<base>..backlog/<id>
   ```
 
   — then ask, best-effort, exactly as pre-flight does, and take one of two answers:
@@ -923,9 +923,9 @@ report path. That stdout is the review's whole result in this session: never rea
   `<dir>/prompts/<id>-fix-<n>.txt` with the Write tool, holding, in this order: one sentence saying this is a fix loop dispatched by `backlog-orchestrate` in an
   unattended run, with no user to ask; "Never commit, push or merge."; `merge`'s finding lines, as above; the merged report path (`<dir>/reviews/<id>-<k>.md`,
   the one this verdict came from); the item file path the reviewer read (the worktree item file; Tracker: `<dir>/items/<n>.md`); this run's base
-  branch, with the instruction to read `git diff <base>...HEAD` and the files the findings name before changing anything, and nothing wider; the verification
-  commands to re-run, copied from the item's `## Outcome`; where to append a `### Fix loop <n>` record of what it changed and the command output that proves it
-  (the worktree item file's `## Outcome`; Tracker: `<dir>/outcomes/<n>.md`); "Anything you cannot resolve goes in your final message, not to a
+  branch, with the instruction to read `git diff refs/heads/<base>...HEAD` and the files the findings name before changing anything, and nothing wider; the
+  verification commands to re-run, copied from the item's `## Outcome`; where to append a `### Fix loop <n>` record of what it changed and the command output
+  that proves it (the worktree item file's `## Outcome`; Tracker: `<dir>/outcomes/<n>.md`); "Anything you cannot resolve goes in your final message, not to a
   person."; and last, word for word, "Never run a command in the background, and never end a turn with one still running; run tests, typecheck and build in the foreground. One exception: a dev server for Playwright browser verification, its pid recorded in the call that starts it and killed by that pid, never by pattern, before the turn ends." In those two tracker paths `<n>` is the issue
   number, not this loop's count (`references/tracker.md` §7). Never paste the diff into it — a large diff in the
   prompt is exactly the context this mode exists to avoid, and the findings name `file:line`, which is what a narrow read needs. Then launch:
@@ -1168,7 +1168,7 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" cl
 merge (above):
 
 ```bash
-git -C "<base tree>" push origin <base>
+git -C "<base tree>" push origin refs/heads/<base>
 ```
 
 - **It succeeds** → `stage <n> merged --outcome "<dir>/outcomes/<n>.md"` in place of the plain `stage` above; the flag is required here and is what closes the
@@ -1300,7 +1300,7 @@ is merge-base relative, so it isolates each branch's own changes correctly regar
 `<base>` there as `prTarget`):
 
 ```bash
-git -C "$PWD" diff --name-only <base>...backlog/<id> | sort > "<dir>/verify/<id>.branch-paths"
+git -C "$PWD" diff --name-only refs/heads/<base>...backlog/<id> | sort > "<dir>/verify/<id>.branch-paths"
 comm -12 "<dir>/verify/<a>.branch-paths" "<dir>/verify/<b>.branch-paths"
 ```
 
@@ -1369,9 +1369,9 @@ Two rules stay here, because a reader who stops at this line still has to know t
   stops at worktrees it created itself", not a second rule beside it.
 - **Never force-pushes and never rewrites the base's history.** Merge commits only; undoing one is `git revert -m 1`, never `git reset --hard` (step 9).
 - **Never pushes a files project.** Publishing that is the user's call. **A tracker project is the one exception, and it is exactly three commands** —
-  `pull --ff-only origin <base>` before each item's worktree, `push origin <base>` after each merge, `push -u origin backlog/<n>` under branch mode (why:
-  `references/tracker.md`). A rejected or classifier-denied push **parks**, never degrades: the merge has already landed, so `branched` would be a falsehood.
-  PR mode adds no fourth git command — its `<base>` is the run branch — and exactly one remote write beside the three, §10's `gh pr create`.
+  `pull --ff-only origin refs/heads/<base>` before each item's worktree, `push origin refs/heads/<base>` after each merge, `push -u origin backlog/<n>` under
+  branch mode (why: `references/tracker.md`). A rejected or classifier-denied push **parks**, never degrades: the merge has already landed, so `branched` would
+  be a falsehood. PR mode adds no fourth git command — its `<base>` is the run branch — and exactly one remote write beside the three, §10's `gh pr create`.
 - **Never writes the registry.** `~/.backlog-manager/registry.json` keeps its single writer (`backlog.mjs` `init`/`new`), untouched by anything here.
 - **Item bodies: pre-flight answers only.** Nothing else in the item lifecycle belongs to this skill — `start`, `## Outcome`, and the archive move all belong to
   `backlog-execute`, inside the session, and the plan belongs to `backlog-groom`. The single exception is the dead-marker `backlog.mjs stop` in the resume and

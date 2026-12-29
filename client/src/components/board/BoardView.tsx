@@ -461,7 +461,8 @@ export default function BoardView({ source }: { source: SourceSection }) {
    *     with a reason.
    * A live or starting run used to be a fourth, which hid the control: with nothing on the sheet but a run to start, a second Start could only race the 409 the
    * server already enforces. The sheet's Groom side is useful exactly then, so the control stays and the block moved inside, where it disables Execute alone
-   * (`executeBlock`, lib/groom-draft.ts) — a STALE run still blocks nothing, since the control has to be there to start a fresh one.
+   * (`executeBlock`, lib/groom-draft.ts) — a STALE run does not disable it: a run that has stopped reporting is not a run in progress, and the server answers
+   * that press with a sentence saying to resume or stop it on Runs first (#1027), which a disabled Execute would leave unsaid.
    */
   const orchestrateGate = projectValue === ALL || agents === null ? null : projectDispatchGate(agents, projectValue);
   const orchestrateProject = registered.find((p) => p.path === projectValue);

@@ -23,6 +23,7 @@ const EXCEPTIONS: ReadonlyArray<{ file: string; code: string; why: string }> = [
   { file: 'server/src/agents/agents.service.ts', code: 'runs.find((r) => r.project === project && r.fresh)', why: 'this machine’s own runs' },
   { file: 'server/src/agents/agents.service.ts', code: 'starting.some((s) => s.project === project)', why: 'this machine’s own starting entries' },
   { file: 'server/src/agents/agents.service.ts', code: 'this.orchestrator.runs().runs.find((r) => r.project === project)', why: 'this machine’s own runs' },
+  { file: 'server/src/agents/agents.service.ts', code: 'runs.find((r) => r.project === project && isCrashed(r))', why: 'this machine’s own runs' },
   { file: 'server/src/agents/agents.service.ts', code: 'entry.project === run.project && entry.resumeSpawnAt', why: 'the watchdog’s entry for a local run' },
   { file: 'client/src/lib/runs-list.ts', code: 'starting.filter((s) => s.project === projectFilter)', why: 'this machine’s own starting entries' },
   { file: 'client/src/lib/runs-list.ts', code: "projectFilter === 'all' || e.project === projectFilter", why: 'a launch, drawn under the checkout it was sent from' },
