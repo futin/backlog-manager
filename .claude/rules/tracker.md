@@ -147,7 +147,8 @@ paths: ["server/src/tracker/**"]
   a counter, never a clock; the remembered writes go once a sync's reads all succeed). `test/guards/poller-cache-writes.test.ts` pins both helpers as the only
   homes. PR rows in the issues list move its mark too.
   Only the repo-wide list read moves a mark; a write's own response never moves either one, cold or warm (#852).
-  **Every issue holding an unreleased cached claim is re-read per tick, and that list is the truth for its comments**
+  **Every issue holding an unreleased cached claim is re-read per tick — but not one cached as closed whose unreleased claims have all lapsed (#1049; "closed"
+  alone is not enough, a session may close its issue before it releases) — and that list is the truth for its comments**
   (bug-55) — conditional on a per-issue ETag whose remembered ids a `304` is reconciled against, a comment younger than `RECONCILE_GRACE_MS` kept even when
   absent, `commentsHwm` never moved by it, a `404` read as an empty list, a page whose `data` is not an array read as UNREAD: the issue is skipped,
   nothing is deleted and the remembered ETag stays, and `allComments` refuses the claim routes on the same page (#866,

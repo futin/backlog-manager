@@ -1,4 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { get as httpGet } from 'node:http';
+import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Test } from '@nestjs/testing';
@@ -18,6 +21,7 @@ import { readyStore, withMongoDown } from '../helpers/mongo';
 import { listenLoopback } from '../helpers/app';
 import { FakeJira, makeRawIssue, RUN_META } from '../helpers/jira';
 import { makeRegistry } from '../helpers/store';
+import { waitUntil } from '../helpers/wait-until';
 
 /**
  * Jira phase 1 — the six read routes under `/api/jira` over the real `AppModule` (spec §8 and §12; preflight rulings P3, P8, P9, P10, P11, P14, P18).
@@ -480,6 +484,43 @@ describe('configured, against a healthy Jira', () => {
       const over = await get(`/jql/check?jql=${'a'.repeat(JIRA_JQL_MAX_CHARS + 1)}`).expect(400);
       expect(over.body).toEqual({ error: 'jql is too long (max 2000)' });
       await get(`/jql/check?jql=${'a'.repeat(JIRA_JQL_MAX_CHARS)}`).expect(200);
+    });
+
+    it('a client that went away while Jira parsed costs no count call, and the next check still answers', async () => {
+      const counts = () => fake.calls.filter((c) => c.url.endsWith('/search/approximate-count')).length;
+      const before = counts();
+      const client = app.get(JiraClient);
+      const parseJql = client.parseJql.bind(client);
+      let parsing = false;
+      let release = (): void => undefined;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const parse = jest.spyOn(client, 'parseJql').mockImplementationOnce(async (...args) => {
+        parsing = true;
+        await held;
+        return parseJql(...args);
+      });
+      const check = jest.spyOn(poller, 'checkJql');
+      const server = app.getHttpServer() as Server;
+      let closed = false;
+      server.once('request', (_req: IncomingMessage, res: ServerResponse) => res.once('close', () => (closed = true)));
+      try {
+        const { port } = server.address() as AddressInfo;
+        const req = httpGet({ host: '127.0.0.1', port, path: '/api/jira/jql/check?jql=assignee%20%3D%20currentUser()' });
+        req.on('error', () => undefined);
+        await waitUntil(() => parsing);
+        req.destroy();
+        await waitUntil(() => closed);
+        release();
+        // The route's own answer, so "no count call" is read once the check is over and not merely before it got there.
+        expect(await check.mock.results[0].value).toMatchObject({ ok: false, response: { status: 0 } });
+        expect(counts()).toBe(before);
+      } finally {
+        release();
+        parse.mockRestore();
+        check.mockRestore();
+      }
+      expect((await get('/jql/check?jql=assignee%20%3D%20currentUser()').expect(200)).body).toEqual({ ok: true, count: 875 });
+      expect(counts()).toBe(before + 1);
     });
   });
 

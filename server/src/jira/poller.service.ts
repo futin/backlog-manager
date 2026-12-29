@@ -1073,8 +1073,13 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
    * The board sheet's check line: Jira's strict parse first (an unknown field is an error there, not an empty result), then the approximate count — which
    * is where an unbounded query is refused, since it parses fine (P8). Both of those answers are `ok: true` with a verdict inside; only a failure to ASK is
    * a `JiraResult` failure.
+   *
+   * `signal` says the caller has gone: the sheet drops a check whenever the JQL is edited, and the count it was waiting for would be a Jira call for nobody
+   * (#1049). It is read once, between the two calls. The parse already out is not cancelled — Jira has counted it against the rate limit — and its answer is
+   * handled first, because a 401 or a 429 is a fact about the site whoever asked. The abandoned answer itself says nothing about Jira, so it does not go
+   * through `routeFailed`, which would turn its status 0 into `unreachable`.
    */
-  async checkJql(jql: string): Promise<JiraResult<JiraJqlCheckResult>> {
+  async checkJql(jql: string, signal?: AbortSignal): Promise<JiraResult<JiraJqlCheckResult>> {
     const gate = this.gate();
     if ('refused' in gate) return gate.refused;
     const parsed = await this.client.parseJql(gate.auth, jql);
@@ -1083,6 +1088,7 @@ export class JiraPollerService implements OnApplicationBootstrap, OnApplicationS
     const errors = isObj(first) && Array.isArray(first.errors) ? first.errors.filter((e): e is string => typeof e === 'string' && e !== '') : [];
     if (errors.length > 0) return { ok: true, value: { ok: false, message: errors.join('; ') } };
 
+    if (signal?.aborted) return { ok: false, response: synthetic(0, 'the check was abandoned') };
     const counted = await this.client.approximateCount(gate.auth, jql);
     if (counted.status === 400) return { ok: true, value: { ok: false, message: counted.message ?? 'Jira answered 400' } };
     if (!ok(counted)) return this.routeFailed(counted);

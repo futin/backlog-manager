@@ -203,3 +203,51 @@ describe('documents inserted by hand', () => {
     expect((await db.collection('jiraRepos').findOne({ project: 'NEW' }))?.order).toBe(1);
   });
 });
+
+// Every sweep, route and dispatch reads the settings, so a warning per READ filled the log with one line for as long as the document stayed bad (#1049).
+describe('a bad document is logged once', () => {
+  const BAD_BOARD = { _id: 'b_22222222' as never, name: '', roots: ['AAA-1'], queries: [], interval: '1m', order: 5 };
+  const col = (name: string) => app.get<Connection>(getConnectionToken()).collection(name);
+  const lines = () => warn.mock.calls.map((c) => String(c[0]));
+
+  // The repository remembers the previous read's faults for the life of the app, so each case starts from a read that found none.
+  beforeEach(async () => {
+    await readyStore(app, 'jira', { boards: [board('b_11111111', 'One')], skills: [skill('s_aaaaaaaa', 'A')], repos: { ABC: ['/a'] } });
+    await repo.read();
+    warn.mockClear();
+  });
+
+  it('three reads of one board with an empty name log one line, and every read omits only that board', async () => {
+    await col('jiraBoards').insertOne(BAD_BOARD);
+    for (let i = 0; i < 3; i += 1) expect((await repo.read()).boards.map((b) => b.id)).toEqual(['b_11111111']);
+    expect(lines()).toEqual([expect.stringMatching(/^jiraBoards: .*b_22222222.* dropped — its name is empty$/)]);
+  });
+
+  it('a repaired document that breaks again the same way is logged again', async () => {
+    await col('jiraBoards').insertOne(BAD_BOARD);
+    await repo.read();
+    await col('jiraBoards').updateOne({ _id: BAD_BOARD._id }, { $set: { name: 'Two' } });
+    expect((await repo.read()).boards.map((b) => b.id)).toEqual(['b_11111111', 'b_22222222']);
+    expect(lines()).toHaveLength(1);
+    await col('jiraBoards').updateOne({ _id: BAD_BOARD._id }, { $set: { name: '' } });
+    await repo.read();
+    expect(lines()).toHaveLength(2);
+    expect(lines()[1]).toBe(lines()[0]);
+  });
+
+  it('a second bad document logs its own line only, while the first stays bad', async () => {
+    await col('jiraBoards').insertOne(BAD_BOARD);
+    await repo.read();
+    warn.mockClear();
+    await col('jiraSkills').insertOne({ _id: 's_bbbbbbbb' as never, name: 'B', prompt: '', group: 'run', order: 5 });
+    await repo.read();
+    expect(lines()).toEqual([expect.stringMatching(/^jiraSkills: .*s_bbbbbbbb.* dropped — its prompt is empty$/)]);
+  });
+
+  it('a repos document with no project is logged once over two reads', async () => {
+    await col('jiraRepos').insertOne({ paths: ['/x'] });
+    await repo.read();
+    expect((await repo.read()).repos).toEqual({ ABC: ['/a'] });
+    expect(lines()).toEqual([expect.stringMatching(/^jiraRepos: document .* dropped — it has no usable key$/)]);
+  });
+});
