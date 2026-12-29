@@ -721,67 +721,9 @@ export class AgentsService {
       throw new HttpException({ error: "the desktop app is not available on this machine's dashboard — launch on Dashboard instead" }, 409);
     }
 
-    // The per-item ladder, re-checked for the reason the run claim below is: the sheet's plan was read once, and the item may have changed since. Execute in
-    // `pr` mode may have labelled the issue, an execute started by hand or by a tick may have cut its branch, an outsider may have edited the body, which
-    // un-pins it, and a tick may have written a plan and marked the item. `itemLadderBlock` holds the order.
-    //
-    // Uncoded 409, the run-claim refusal's status — a fact about this item a person can go and resolve, with no upstream to blame: in-review by merging or
-    // closing the PR, or `backlog.mjs review <id> off`; execute-held by merging the PR or deleting the branch and worktree; a hold by clearing it; unvetted by grooming the item,
-    // whose `body` write pins it; plan-review by removing the label (or the `plan-review:` line) once they have read the plan.
-    //
-    // The git read runs ahead of the in-review test, and that costs nothing: `executeHeldBlock` returns at once unless the item is a files item, and only a
-    // tracker item carries `inReview` (`mapIssue`), so no in-review item ever reaches the read.
-    const itemBlock = itemLadderBlock(item, await executeHeldBlock(item, action));
-    if (itemBlock !== null) throw new HttpException({ error: itemBlock }, 409);
-
-    // The run-claim block, re-checked here rather than trusted from `plan()`.
-    // This is the layer that actually holds: LaunchSheet fetches its plan once
-    // on mount, so a sheet left open while a run claims the item still shows an
-    // enabled launch button, and only this call sees the run as it is at click
-    // time. Same reasoning as the orchestrate lock's own re-check below —
-    // "every other path capable of triggering a write re-checks it".
-    //
-    // 409 and no `code`: `RUN_IN_PROGRESS_CODE` (one of the app's two 409
-    // codes, beside #268's `RESUME_LOCKED_CODE`) means "a run for this
-    // project is alive right now" (see its doc comment
-    // in shared/types.ts for the incident that rule exists to prevent a repeat
-    // of, and for why no site here counts where it appears). This refusal is a
-    // different fact — a run has CLAIMED this item — and nothing needs to tell
-    // it apart from dispatch's other 409s programmatically. Deliberately
-    // not 502 either — an orchestrator run is local state, with no upstream to
-    // blame for it.
-    //
-    // bug-21: both halves of the one call, for the reason `plan` above gives
-    // — this is the layer that actually stops a double execution, so it is
-    // the one gate of the four that must not be blind for the window before
-    // `init` writes the run file.
-    const { runs, starting } = this.orchestrator.runs();
-    const claimed = runClaimBlock(item, runs, starting);
-    if (claimed !== null) {
-      throw new HttpException({ error: claimed }, 409);
-    }
-
-    // #17 — after the run-claim check (a reader told a run holds the item learns more than "sync is off"), before anything spawns. Uncoded 409, the
-    // sentence `syncOffBlock`'s: the session this would start writes through the item routes, and every one of them refuses while the repo is off.
-    const syncOff = await this.poller.syncOffBlock(item.projectPath);
-    if (syncOff !== null) throw new HttpException({ error: syncOff }, 409);
-
-    // #227 — the item-claim block, re-checked here for a tracker item the way `runClaimBlock` is above, and for the same reason: the sheet's plan was
-    // read once, and the claim moves under it. The client's `progressBlock` is the offer; this is the refusal that holds. A files item is not re-checked
-    // — its `started:` stamp has no heartbeat to age and no holder to name, and the file's own claim is `start`'s to refuse (see the tracker-dispatch
-    // suite's note on why plan() still offers).
-    const holder = item.source === 'github' ? item.holder : undefined;
-    if (holder !== undefined) {
-      const refusal = await itemClaimBlock(item.id, holder, this.dispatches.get(holder.session) !== null);
-      if (refusal !== null) throw new HttpException({ error: refusal }, 409);
-    }
-
-    // A remote launch of this item that has not claimed it yet — on ANY machine, home included. Until that session's first claim lands nothing on the
-    // tracker says the item is taken, so every claim check above waves a second launch through onto the same issue; this is the one record that it is
-    // not free. Uncoded 409, the claim refusals' status. In a home-only setup nothing ever marks it, so home's path is unchanged.
-    // `claimsOn` lets the block see a landing the board's runs read has not swept yet — a remote groom that claimed and released since (final-review I2).
-    const startingOn = this.remoteStarting.itemBlock(item.projectPath, item.id, Date.now(), (p, id) => this.remoteRuns.claimsOn(p, id));
-    if (startingOn !== null) throw new HttpException({ error: `${item.id} is already starting on ${startingOn.machine}` }, 409);
+    // Everything that can hold THIS item, asked again at click time (`itemLaunchBlock`, which holds the order and each rung's reason). Every one is an uncoded 409.
+    const held = await this.itemLaunchBlock(item, action);
+    if (held !== null) throw new HttpException({ error: held }, 409);
 
     // #877 — the item's own reservation, taken with no `await` between the check inside `reserveItem` and its `set`, so of two launches that both cleared
     // everything above exactly one spawns. Every machine and both surfaces, because the item is what must not be worked twice. A capture neither takes nor
@@ -841,6 +783,73 @@ export class AgentsService {
       // After `markItem` on either path, so a remote launch is covered without a gap.
       if (reserved !== null && reserved.keptAt === null) this.itemSpawning.delete(itemSpawningKey(item));
     }
+  }
+
+  /**
+   * Why `item` cannot be launched right now, or `null`: every check that is about one item rather than about the request, in the one order a reader is told
+   * them. `dispatch()` asks it for its item and a groom group for each of its own, so a card and a group sheet refuse in the same words. A store that cannot be
+   * read throws its 503 through here, as it always did: these reads gate a spawn, so they fail closed.
+   */
+  private async itemLaunchBlock(item: BacklogItem, action: AgentAction): Promise<string | null> {
+    // The per-item ladder, re-checked for the reason the run claim below is: the sheet's plan was read once, and the item may have changed since. Execute in
+    // `pr` mode may have labelled the issue, an execute started by hand or by a tick may have cut its branch, an outsider may have edited the body, which
+    // un-pins it, and a tick may have written a plan and marked the item. `itemLadderBlock` holds the order.
+    //
+    // Uncoded 409, the run-claim refusal's status — a fact about this item a person can go and resolve, with no upstream to blame: in-review by merging or
+    // closing the PR, or `backlog.mjs review <id> off`; execute-held by merging the PR or deleting the branch and worktree; a hold by clearing it; unvetted by grooming the item,
+    // whose `body` write pins it; plan-review by removing the label (or the `plan-review:` line) once they have read the plan.
+    //
+    // The git read runs ahead of the in-review test, and that costs nothing: `executeHeldBlock` returns at once unless the item is a files item, and only a
+    // tracker item carries `inReview` (`mapIssue`), so no in-review item ever reaches the read.
+    const itemBlock = itemLadderBlock(item, await executeHeldBlock(item, action));
+    if (itemBlock !== null) return itemBlock;
+
+    // The run-claim block, re-checked here rather than trusted from `plan()`.
+    // This is the layer that actually holds: LaunchSheet fetches its plan once
+    // on mount, so a sheet left open while a run claims the item still shows an
+    // enabled launch button, and only this call sees the run as it is at click
+    // time. Same reasoning as the orchestrate lock's own re-check below —
+    // "every other path capable of triggering a write re-checks it".
+    //
+    // 409 and no `code`: `RUN_IN_PROGRESS_CODE` (one of the app's two 409
+    // codes, beside #268's `RESUME_LOCKED_CODE`) means "a run for this
+    // project is alive right now" (see its doc comment
+    // in shared/types.ts for the incident that rule exists to prevent a repeat
+    // of, and for why no site here counts where it appears). This refusal is a
+    // different fact — a run has CLAIMED this item — and nothing needs to tell
+    // it apart from dispatch's other 409s programmatically. Deliberately
+    // not 502 either — an orchestrator run is local state, with no upstream to
+    // blame for it.
+    //
+    // bug-21: both halves of the one call, for the reason `plan` above gives
+    // — this is the layer that actually stops a double execution, so it is
+    // the one gate of the four that must not be blind for the window before
+    // `init` writes the run file.
+    const { runs, starting } = this.orchestrator.runs();
+    const claimed = runClaimBlock(item, runs, starting);
+    if (claimed !== null) return claimed;
+
+    // #17 — after the run-claim check (a reader told a run holds the item learns more than "sync is off"), before anything spawns. Uncoded 409, the
+    // sentence `syncOffBlock`'s: the session this would start writes through the item routes, and every one of them refuses while the repo is off.
+    const syncOff = await this.poller.syncOffBlock(item.projectPath);
+    if (syncOff !== null) return syncOff;
+
+    // #227 — the item-claim block, re-checked here for a tracker item the way `runClaimBlock` is above, and for the same reason: the sheet's plan was
+    // read once, and the claim moves under it. The client's `progressBlock` is the offer; this is the refusal that holds. A files item is not re-checked
+    // — its `started:` stamp has no heartbeat to age and no holder to name, and the file's own claim is `start`'s to refuse (see the tracker-dispatch
+    // suite's note on why plan() still offers).
+    const holder = item.source === 'github' ? item.holder : undefined;
+    if (holder !== undefined) {
+      const refusal = await itemClaimBlock(item.id, holder, this.dispatches.get(holder.session) !== null);
+      if (refusal !== null) return refusal;
+    }
+
+    // A remote launch of this item that has not claimed it yet — on ANY machine, home included. Until that session's first claim lands nothing on the
+    // tracker says the item is taken, so every claim check above waves a second launch through onto the same issue; this is the one record that it is
+    // not free. Uncoded 409, the claim refusals' status. In a home-only setup nothing ever marks it, so home's path is unchanged.
+    // `claimsOn` lets the block see a landing the board's runs read has not swept yet — a remote groom that claimed and released since (final-review I2).
+    const startingOn = this.remoteStarting.itemBlock(item.projectPath, item.id, Date.now(), (p, id) => this.remoteRuns.claimsOn(p, id));
+    return startingOn === null ? null : `${item.id} is already starting on ${startingOn.machine}`;
   }
 
   /**
