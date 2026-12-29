@@ -148,8 +148,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  if (TOKEN === undefined) delete process.env[GITHUB_TOKEN_ENV];
-  else process.env[GITHUB_TOKEN_ENV] = TOKEN;
+  process.env[GITHUB_TOKEN_ENV] = TOKEN;
 });
 
 afterAll(() => {
@@ -286,7 +285,7 @@ describe('a tracker project with no token', () => {
   let app: INestApplication;
 
   beforeEach(async () => {
-    delete process.env[GITHUB_TOKEN_ENV];
+    process.env[GITHUB_TOKEN_ENV] = '';
     const tracker = project('tracker-no-token', GITHUB_MARKER);
     app = await build(makeRegistry([{ name: 'tracker', path: tracker }]));
   });

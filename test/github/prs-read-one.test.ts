@@ -25,8 +25,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  if (savedToken === undefined) delete process.env[GITHUB_TOKEN_ENV];
-  else process.env[GITHUB_TOKEN_ENV] = savedToken;
+  process.env[GITHUB_TOKEN_ENV] = savedToken;
 });
 
 afterAll(() => {
@@ -78,7 +77,7 @@ describe('PullRequestsService.projectFor', () => {
 describe('PullRequestsService.readOne', () => {
   it('refuses with 503 and sends nothing when there is no token', async () => {
     const { gh, prs } = rig();
-    delete process.env[GITHUB_TOKEN_ENV];
+    process.env[GITHUB_TOKEN_ENV] = '';
     expect(await prs.readOne(FAKE_REPO, 7, NOW)).toEqual({ ok: false, status: 503, error: 'BM_GITHUB_TOKEN is not set on this machine' });
     expect(gh.calls).toHaveLength(0);
   });

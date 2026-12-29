@@ -140,8 +140,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  if (ORIGINAL_TOKEN === undefined) delete process.env[GITHUB_TOKEN_ENV];
-  else process.env[GITHUB_TOKEN_ENV] = ORIGINAL_TOKEN;
+  process.env[GITHUB_TOKEN_ENV] = ORIGINAL_TOKEN;
 });
 
 afterAll(() => {
@@ -161,7 +160,7 @@ describe('armed, idle, off', () => {
   });
 
   it('does not arm without a token', async () => {
-    delete process.env[GITHUB_TOKEN_ENV];
+    process.env[GITHUB_TOKEN_ENV] = '';
     const { poller: p, calls } = poller(registryOf(githubProject()), []);
     await p.arm();
     await p.tick();
@@ -180,7 +179,7 @@ describe('armed, idle, off', () => {
   });
 
   it('does not arm when both are missing', async () => {
-    delete process.env[GITHUB_TOKEN_ENV];
+    process.env[GITHUB_TOKEN_ENV] = '';
     const { poller: p } = poller(registryOf(filesProject()), []);
     await p.arm();
     await p.tick();
@@ -582,7 +581,7 @@ describe('rate limits', () => {
     ]);
     await p.tick();
     expect((await p.summary('futin/x')).access).toBe('ok');
-    delete process.env[GITHUB_TOKEN_ENV];
+    process.env[GITHUB_TOKEN_ENV] = '';
     // The credential is read per call, so removing it is visible at once —
     // a stale `ok` would be a lie the Sources card renders.
     expect((await p.summary('futin/x')).access).toBe('no-token');

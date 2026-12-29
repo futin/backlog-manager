@@ -36,7 +36,7 @@ let filesPath: string;
 let badRepoPath: string;
 
 beforeEach(async () => {
-  delete process.env[GITHUB_TOKEN_ENV];
+  process.env[GITHUB_TOKEN_ENV] = '';
   gh = new FakeGithub();
   trackerPath = makeProject('held', [], GITHUB_MARKER);
   filesPath = makeProject('held-files', []);

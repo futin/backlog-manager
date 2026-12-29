@@ -182,7 +182,7 @@ describe('the project gate', () => {
      person reading the message can fix, and sending an empty Authorization
      header would earn a 401 that reads like a revoked token. */
   it('answers 503 naming BM_GITHUB_TOKEN when there is no token, and makes no request', async () => {
-    delete process.env[GITHUB_TOKEN_ENV];
+    process.env[GITHUB_TOKEN_ENV] = '';
     const res = await post('create', { project: trackerPath, section: 'bugs', title: 't', body: 'b' }).expect(503);
     expect(res.body.error).toContain('BM_GITHUB_TOKEN');
     expect(gh.calls).toEqual([]);
@@ -234,7 +234,7 @@ describe('create', () => {
        request is possible at all, and the only way `#77` can be in the payload
        is the cache the write itself filled. */
     gh.calls.length = 0;
-    delete process.env[GITHUB_TOKEN_ENV];
+    process.env[GITHUB_TOKEN_ENV] = '';
 
     const res = await request(app.getHttpServer()).get('/api/items').expect(200);
     expect((res.body as ItemsIndex).items.map((i) => i.id)).toContain('#77');
@@ -467,7 +467,7 @@ describe('state', () => {
       expect(order[1].body).toEqual({ state: 'open' });
 
       // Token removed for the reason `create`'s own absorption case gives.
-      delete process.env[GITHUB_TOKEN_ENV];
+      process.env[GITHUB_TOKEN_ENV] = '';
       const index = await request(app.getHttpServer()).get('/api/items').expect(200);
       expect((index.body as ItemsIndex).items.find((i) => i.id === '#31')?.status).toBe('open');
     });
@@ -528,7 +528,7 @@ describe('state', () => {
 
     // Token removed for the reason `create`'s own absorption case gives.
     gh.calls.length = 0;
-    delete process.env[GITHUB_TOKEN_ENV];
+    process.env[GITHUB_TOKEN_ENV] = '';
 
     const res = await request(app.getHttpServer()).get('/api/items').expect(200);
     expect((res.body as ItemsIndex).items.find((i) => i.id === '#31')?.status).toBe('done');
@@ -856,7 +856,7 @@ describe('queue', () => {
    `create`'s absorption case gives — with no token no sweep can run, so the only way the label is in the payload is the cache the write itself filled. */
 async function servedWithoutAPoll(): Promise<ItemsIndex['items'][number] | undefined> {
   gh.calls.length = 0;
-  delete process.env[GITHUB_TOKEN_ENV];
+  process.env[GITHUB_TOKEN_ENV] = '';
   const res = await request(app.getHttpServer()).get('/api/items').expect(200);
   expect(gh.calls).toEqual([]);
   return (res.body as ItemsIndex).items.find((i) => i.id === '#31');
@@ -1297,7 +1297,7 @@ describe('points', () => {
     gh.failNext = { fragment: '/issues/31/labels/', status: 500, method: 'DELETE' };
     await post('points', { project: trackerPath, id: '#31', points: 8 }).expect(502);
 
-    delete process.env[GITHUB_TOKEN_ENV];
+    process.env[GITHUB_TOKEN_ENV] = '';
     const index = (await request(app.getHttpServer()).get('/api/items').expect(200)).body as ItemsIndex;
     expect(index.items.find((i) => i.id === '#31')?.points).toBe(8);
     expect(index.errors).toContain(`gh:${REPO}#31: 2 points labels (points:3, points:8) — using points:8`);

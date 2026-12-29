@@ -42,8 +42,7 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.restoreAllMocks();
-  if (savedToken === undefined) delete process.env[GITHUB_TOKEN_ENV];
-  else process.env[GITHUB_TOKEN_ENV] = savedToken;
+  process.env[GITHUB_TOKEN_ENV] = savedToken;
 });
 
 afterAll(() => {

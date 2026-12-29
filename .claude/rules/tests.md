@@ -53,3 +53,6 @@ paths: ["test/**", ".claude/rules/**"]
   turns, then real 5 ms sleeps up to a deadline; never a bare count of turns, which a Mongo round trip on a loaded runner outlasts (#753).
   `test/guards/turn-bounded-wait.test.ts` fails any `setImmediate` loop under a numeric bound with no real clock; its closed allowlist admits a deliberate
   negative check, with its reason.
+- **"No token" in a suite is `process.env[…] = ''`, never `delete`** — `ConfigModule.forRoot` fills every key that does not exist from the checkout's `.env`,
+  so a deleted token comes back as the developer's own (#1044); every reader takes `''` as absent. `test/helpers/env.ts` blanks each `BM_*_TOKEN` that
+  `server/src` names, and `test/guards/env-isolation.test.ts` pins both halves.

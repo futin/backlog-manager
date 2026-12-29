@@ -101,7 +101,7 @@ async function build(): Promise<void> {
      `shouldPoll()` is false without one, so `arm()` clears the timer and
      returns having done nothing. The token goes back immediately afterwards,
      before any case runs, so the sweeps each case DOES ask for are ordinary. */
-  delete process.env[GITHUB_TOKEN_ENV];
+  process.env[GITHUB_TOKEN_ENV] = '';
 
   const moduleRef = await Test.createTestingModule({ imports: [ConfigModule.forRoot({ isGlobal: true }), DatabaseModule, ItemsModule] })
     .overrideProvider(REGISTRY_FILE)
@@ -413,7 +413,7 @@ describe('a claim made before this process started', () => {
  */
 describe('GET /api/items/claim refusals', () => {
   it('answers 503 when this machine has no token', async () => {
-    delete process.env[GITHUB_TOKEN_ENV];
+    process.env[GITHUB_TOKEN_ENV] = '';
     const res = await request(app.getHttpServer()).get('/api/items/claim').query({ project: trackerPath, id: '#5' }).expect(503);
     expect(res.body.error).toMatch(/BM_GITHUB_TOKEN/);
   });

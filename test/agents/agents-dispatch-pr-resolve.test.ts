@@ -164,7 +164,7 @@ beforeEach(() => {
   process.env.BM_AGENTS = 'on';
   process.env.BM_AGENTS_URL = 'http://dash.test:4173';
   process.env.BM_AGENTS_TOKEN = 's3cret';
-  delete process.env[GITHUB_TOKEN_ENV];
+  process.env[GITHUB_TOKEN_ENV] = '';
   delete process.env.BM_ALLOWED_HOSTS;
   dash = { rows: {} };
   spawns = [];

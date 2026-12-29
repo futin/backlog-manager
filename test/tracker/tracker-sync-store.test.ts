@@ -48,7 +48,7 @@ async function boot({ fresh = false }: { fresh?: boolean } = {}): Promise<void> 
 }
 
 beforeEach(() => {
-  delete process.env[GITHUB_TOKEN_ENV];
+  process.env[GITHUB_TOKEN_ENV] = '';
   process.env.BM_WATCHDOG = 'off';
 });
 

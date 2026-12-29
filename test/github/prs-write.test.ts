@@ -310,7 +310,7 @@ describe('the PR write refusals', () => {
   });
 
   it('answers 503 with no outbound call when there is no token', async () => {
-    delete process.env[GITHUB_TOKEN_ENV];
+    process.env[GITHUB_TOKEN_ENV] = '';
     for (const [route, body] of [
       ['merge', { repo: FAKE_REPO, number: 7, method: 'squash', headSha: A }],
       ['auto-merge', { repo: FAKE_REPO, number: 7, enable: false }],

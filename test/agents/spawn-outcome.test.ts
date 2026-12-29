@@ -169,7 +169,7 @@ describe('every launch agrees on what a failed spawn means', () => {
       BM_JIRA_EMAIL: 'ada@example.com',
       BM_JIRA_TOKEN: 't0k3n'
     });
-    delete process.env[GITHUB_TOKEN_ENV];
+    process.env[GITHUB_TOKEN_ENV] = '';
     alpha = makeProject('alpha', [
       { leaf: 'bugs/open', filename: 'bug-1-a-new-bug.md', content: RAW_BUG },
       { leaf: 'bugs/open', filename: 'bug-2-a-known-bug.md', content: GROOMED_BUG }

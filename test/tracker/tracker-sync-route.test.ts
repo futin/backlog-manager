@@ -59,7 +59,7 @@ const post = (body: unknown) =>
 const stored = async (): Promise<unknown> => Object.fromEntries(await app.get(TrackerSyncRepository).readAll());
 
 beforeEach(async () => {
-  delete process.env[GITHUB_TOKEN_ENV];
+  process.env[GITHUB_TOKEN_ENV] = '';
   tmpRoot = mkdtempSync(join(tmpdir(), 'bm-sync-route-'));
   orchHome = join(tmpRoot, 'orchestrator');
   process.env.BM_ORCH_HOME = orchHome;
