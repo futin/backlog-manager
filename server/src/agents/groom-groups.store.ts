@@ -16,16 +16,30 @@ export interface StoredGroom {
   sessionId: string | null;
   /** The machine the group was started on, by the id a launch body names it with. A finish starts on the same one. */
   machine: string;
+  /** The machine whose dashboard has the session: `home` for every entry of this computer, as a dispatch record says it. Read and Stop go there. */
+  dashboard: string;
   startedAt: number;
+  /** When the session was found to be over, or was stopped. */
+  endedAt: number | null;
   /** The last time an item's state moved. What an `unsure` group's age is measured from. */
   changedAt: number;
+  /** Whether any item was ever seen claimed or finished. Without it, an `unsure` group that ended says there was no sign of a session. */
+  seen: boolean;
   permissionMode: PermissionMode;
   model?: string;
   effort?: string;
   remoteControl: boolean;
   /** In the order the session works them. */
   items: { id: string; title: string; state: GroomItemState }[];
+  /** Files project, ended group: the ids whose `started:` stamp the session left behind. */
+  stamped: string[];
 }
+
+/** What a launch knows about its group. The rest starts out the same for every one. */
+type NewGroom = Pick<
+  StoredGroom,
+  'project' | 'kind' | 'phase' | 'sessionId' | 'machine' | 'dashboard' | 'permissionMode' | 'model' | 'effort' | 'remoteControl'
+> & { items: { id: string; title: string }[] };
 
 /**
  * Whether a session may still be working this group, which is what keeps its queued items from being launched a second time. An `unsure` group is believed for
@@ -46,17 +60,41 @@ export function groomLive(group: StoredGroom, now: number): boolean {
 export class GroomGroupsStore {
   private readonly groups = new Map<string, StoredGroom>();
 
-  add(group: Omit<StoredGroom, 'id' | 'startedAt' | 'changedAt' | 'items'> & { items: { id: string; title: string }[] }): StoredGroom {
+  /** An item belongs to its newest group, so the new one takes its items out of every older one, and an ended group with nothing left goes. */
+  add(group: NewGroom): StoredGroom {
     const now = Date.now();
+    const taken = new Set(group.items.map((i) => i.id));
+    for (const older of this.all()) {
+      if (older.project !== group.project) continue;
+      older.items = older.items.filter(({ id }) => !taken.has(id));
+      older.stamped = older.stamped.filter((id) => !taken.has(id));
+      this.dropIfSpent(older);
+    }
     const stored: StoredGroom = {
       ...group,
       id: randomUUID(),
       startedAt: now,
+      endedAt: null,
       changedAt: now,
+      seen: false,
+      stamped: [],
       items: group.items.map(({ id, title }) => ({ id, title, state: 'queued' }))
     };
     this.groups.set(stored.id, stored);
     return stored;
+  }
+
+  get(id: string): StoredGroom | null {
+    return this.groups.get(id) ?? null;
+  }
+
+  remove(id: string): void {
+    this.groups.delete(id);
+  }
+
+  /** A group whose session is over is worth a line only while it has an item to finish. */
+  dropIfSpent(group: StoredGroom): void {
+    if (group.phase === 'ended' && !group.items.some((i) => i.state === 'left')) this.remove(group.id);
   }
 
   /** Oldest first. */

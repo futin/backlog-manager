@@ -2161,6 +2161,48 @@ export interface GroomRefusal {
 /** Where one item of a group is. `left` is every way of not being groomed: the session said why, stopped before it, or never got there. */
 export type GroomItemState = 'done' | 'in-progress' | 'queued' | 'left';
 
+/** One groom group as the board draws it: a line of `GET /api/agents/groom-groups`. */
+export interface GroomGroup {
+  id: string;
+  project: string;
+  /** `finish` is the session that asks about what a `group` left. */
+  kind: 'group' | 'finish';
+  /** `unsure`: the launch was not answered, so a session may or may not be working. It has no session to link or to stop, and it never gets one. */
+  phase: 'running' | 'unsure' | 'ended';
+  /** What an `unsure` group's line says, while it lasts and after it ended with nothing ever claimed or finished. */
+  note: 'may-have-started' | 'no-sign' | null;
+  sessionId: string | null;
+  /** The machine's id, `home` for this one. */
+  machine: string;
+  startedAt: number;
+  /** In the order the session works them. An item a newer group took is not here any more. */
+  items: { id: string; title: string; state: GroomItemState }[];
+  /** Ids of a files project whose `started:` stamp the ended session left behind. The server may not write an item file, so the line names the command. */
+  stamped: string[];
+}
+
+export interface GroomGroupsPayload {
+  /** Newest first. */
+  groups: GroomGroup[];
+}
+
+/** Body of `POST /api/agents/groom-stop`, `groom-dismiss` and `groom-finish`. */
+export interface GroomGroupRequest {
+  groupId: string;
+}
+
+/** `stopped` is false when the session was gone already. `released` is the item whose claim was let go, if the session held one. */
+export interface GroomStopResult {
+  stopped: boolean;
+  released: string | null;
+}
+
+/** `sessionId` is null when no left item could be groomed any more, and nothing was started. `dropped` says why, per item. */
+export interface GroomFinishResult {
+  sessionId: string | null;
+  dropped: GroomRefusal[];
+}
+
 /**
  * 201 body of a headless launch — the dashboard's minted session id. Every launch but a desktop item dispatch or Jira Run answers this: orchestrate, resume,
  * abort and the PR conflict resolve (`POST /api/agents/dispatch-pr-resolve`) never send a `surface`. `surface` is never present on the wire; it is typed so

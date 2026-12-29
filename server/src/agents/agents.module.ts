@@ -12,6 +12,7 @@ import { OffersService } from './dashboards/offers.service';
 import { GroomGroupsController } from './groom-groups.controller';
 import { GroomGroupsService } from './groom-groups.service';
 import { GroomGroupsStore } from './groom-groups.store';
+import { GroomProgressService } from './groom-progress.service';
 import { PrResolveController } from './pr-resolve.controller';
 import { PrResolveService } from './pr-resolve.service';
 import { ResolveParkedController } from './resolve-parked.controller';
@@ -119,6 +120,7 @@ import { SettingsModule } from '../settings/settings.module';
  * `GroomGroupsController` / `GroomGroupsService` / `GroomGroupsStore` are one session that grooms many items. The launch itself is `AgentsService.launchGroom`,
  * because it reserves items in the same map a single dispatch does. The store is a class of its own, injecting nothing, so that `AgentsService` can ask it
  * which items a group still has queued while `GroomGroupsService` injects `AgentsService`: one class for both would be a cycle Nest cannot construct.
+ * `GroomProgressService` keeps the store true, and is apart for the same reason: a launch and the board's read both need it.
  */
 @Module({
   // `TrackerModule` for the poller's `syncOffBlock` (#17) — no cycle: it imports only `RegistryModule`.
@@ -131,6 +133,7 @@ import { SettingsModule } from '../settings/settings.module';
     DashboardsService,
     GroomGroupsService,
     GroomGroupsStore,
+    GroomProgressService,
     HomeAccountsService,
     ItemsAbortService,
     JiraDispatchService,

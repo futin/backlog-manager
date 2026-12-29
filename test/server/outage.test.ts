@@ -6,6 +6,8 @@ import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 
 import { AppModule } from '../../server/src/app.module';
+import { GroomGroupsStore } from '../../server/src/agents/groom-groups.store';
+import type { StoredGroom } from '../../server/src/agents/groom-groups.store';
 import { JiraLinksRepository } from '../../server/src/jira/links.repository';
 import { JiraLiveService } from '../../server/src/jira/live.service';
 import { GithubSource } from '../../server/src/items/sources/github.source';
@@ -24,7 +26,7 @@ import { FakeGithub, FAKE_REPO } from '../helpers/github';
 import { FakeJira, makeRawIssue } from '../helpers/jira';
 import type { SeededComment } from '../helpers/jira';
 import { readyStore, withMongoDown } from '../helpers/mongo';
-import { makeProject, makeRegistry, writeRunFile } from '../helpers/store';
+import { item, makeProject, makeRegistry, writeRunFile } from '../helpers/store';
 import rawFixture from '../fixtures/orchestrator-run.json';
 import type { OrchestratorRun } from '../../shared/types';
 
@@ -45,7 +47,8 @@ import type { OrchestratorRun } from '../../shared/types';
  *   covered, a read of the Jira settings (503): dispatch-jira, refused before the reservation, the assign or the spawn.
  *   covered, gated by the sync setting (`syncOffBlock`, 503 `database unavailable`, never the sync-off 409): the twelve `/api/items/*` writes, dispatch, dispatch-groom, plan,
  *   orchestrate and resume of a tracker project, abort, a dispatch to a remote dashboard, prs/merge, prs/auto-merge, prs/update-branch, dispatch-pr-resolve
- *   and dispatch-resolve-parked (zero GitHub calls). Recovery paths that work from memory succeed: agents/stop and jira-stop.
+ *   and dispatch-resolve-parked (zero GitHub calls), and groom-finish and groom-stop of a tracker project's group. Recovery paths that work from memory succeed:
+ *   agents/stop, jira-stop, groom-stop of a files project's group, and groom-dismiss.
  *   excluded, they write no Mongo-backed state: review / headless / tick config and tick reset (files under `settings/`, which stay files by design); Jira
  *   issue/assign, issue/transition and sweep (Jira writes or reads only); GitLab sweep (GitLab only); tracker github/sweep, pulls refresh
  *   (GitHub only); pause (a control file); jira-open-desktop (a dashboard call); mentions/sweep (a Jira read).
@@ -76,6 +79,7 @@ const KEYS = [
 let saved: Record<string, string | undefined>;
 let tmp: string;
 let trackerPath: string;
+let filesPath: string;
 let app: INestApplication;
 let gh: FakeGithub;
 let jira: FakeJira;
@@ -183,6 +187,7 @@ beforeAll(async () => {
   gh = new FakeGithub();
   gh.issue(); // #31
   trackerPath = makeProject('bm', [], GITHUB_MARKER);
+  filesPath = makeProject('notes', [{ leaf: 'bugs/open', filename: 'bug-1-b.md', content: item('bug-1', 'a bug', '## Symptom\n\nx\n') }]);
   jira = new FakeJira();
   jira.issues.set('PAY-1', makeRawIssue({ key: 'PAY-1' }));
   seedMention('SUP-1', 0);
@@ -192,7 +197,10 @@ beforeAll(async () => {
 
   const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(REGISTRY_FILE)
-    .useValue(makeRegistry([{ name: 'bm', path: trackerPath }]))
+    .useValue(makeRegistry([
+        { name: 'bm', path: trackerPath },
+        { name: 'notes', path: filesPath }
+      ]))
     .overrideProvider(GithubClient)
     .useValue(new GithubClient(gh.fetch))
     .overrideProvider(JiraClient)
@@ -252,6 +260,7 @@ afterAll(async () => {
   }
   rmSync(tmp, { recursive: true, force: true });
   rmSync(trackerPath, { recursive: true, force: true });
+  rmSync(filesPath, { recursive: true, force: true });
 });
 
 describe('with Mongo down', () => {
@@ -347,6 +356,49 @@ describe('with Mongo down', () => {
     expect(res.body).toEqual(DOWN);
     expect(gh.calls.filter((c) => c.method !== 'GET')).toEqual([]);
     expect(spawns()).toHaveLength(spawnsBefore);
+  });
+
+  /** A groom group as its launch leaves it, put in the store by hand: what is asked here is what its verbs do while the settings cannot be read. */
+  const group = (project: string, id: string, phase: StoredGroom['phase']): string => {
+    const stored = app.get(GroomGroupsStore).add({
+      project,
+      kind: 'group',
+      phase,
+      sessionId: 'sess-groom',
+      machine: 'home',
+      dashboard: 'home',
+      permissionMode: 'acceptEdits',
+      remoteControl: false,
+      items: [{ id, title: 't' }]
+    });
+    if (phase === 'ended') stored.items[0].state = 'left';
+    return stored.id;
+  };
+
+  it('answers a finish and a Stop of a tracker groom group with 503, and neither spawns, stops nor releases', async () => {
+    gh.calls.length = 0;
+    const before = outbound.length;
+    await withMongoDown(app, async () => {
+      const finish = await post('/api/agents/groom-finish', { groupId: group(trackerPath, '#31', 'ended') });
+      expect({ status: finish.status, body: finish.body }).toEqual({ status: 503, body: DOWN });
+      const stop = await post('/api/agents/groom-stop', { groupId: group(trackerPath, '#31', 'running') });
+      expect({ status: stop.status, body: stop.body }).toEqual({ status: 503, body: DOWN });
+      expect((await get('/api/agents/groom-groups')).body.groups).toMatchObject([{ phase: 'running' }]);
+    });
+    // Listing the items may wake the poller, as a board's read does; a write is what must not happen.
+    expect(gh.calls.filter((c) => c.method !== 'GET')).toEqual([]);
+    expect(outbound.slice(before)).toEqual([]);
+  });
+
+  it('lets Stop of a files groom group and a Dismiss succeed: neither needs a setting', async () => {
+    await withMongoDown(app, async () => {
+      const id = group(filesPath, 'bug-1', 'running');
+      const stop = await post('/api/agents/groom-stop', { groupId: id });
+      expect({ status: stop.status, body: stop.body }).toEqual({ status: 200, body: { stopped: true, released: null } });
+      expect(outbound.at(-1)).toBe(`${HOME}/api/sessions/sess-groom/stop`);
+      const dismiss = await post('/api/agents/groom-dismiss', { groupId: id });
+      expect({ status: dismiss.status, body: dismiss.body }).toEqual({ status: 200, body: { groupId: id } });
+    });
   });
 
   it('answers a launch to a remote dashboard with 503 and asks no dashboard and no board', async () => {

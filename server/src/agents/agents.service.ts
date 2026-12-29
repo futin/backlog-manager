@@ -8,6 +8,7 @@ import { DispatchRecordsService } from '../items/dispatch-records.service';
 import { proveBaseBranch } from '../items/base-branch.util';
 import { authHeaders, dashboardError, readAgentsConfig, type AgentsConfig } from './config.util';
 import { GroomGroupsStore, type StoredGroom } from './groom-groups.store';
+import { GroomProgressService } from './groom-progress.service';
 import { groupPrompt, groupSessionName, orderByPaths, type GroomGroupKind } from './groom-prompt.util';
 import { itemClaimBlock, readDriverAccount, type DriverAccount } from './dashboard-sessions.util';
 import { desktopSpawnError } from './desktop.util';
@@ -56,6 +57,7 @@ import type {
   AgentsStatus,
   BacklogItem,
   GroomDispatchRequest,
+  GroomFinishResult,
   GroomRefusal,
   ItemDispatchResult,
   LaunchSurface,
@@ -336,6 +338,10 @@ function stoppedRun(runId: string): HttpException {
 
 const count = (n: number): string => `${n} ${n === 1 ? 'item' : 'items'}`;
 
+/** The 409 of a group that was not started, with every item that kept it from starting. */
+const refusedGroup = (refused: GroomRefusal[], of: number): HttpException =>
+  new HttpException({ error: `${refused.length} of ${count(of)} cannot be groomed, so nothing was started`, refused }, 409);
+
 /** `itemSpawning`'s key: the project path and the item's id within it. */
 function itemSpawningKey(item: BacklogItem): string {
   return `${item.projectPath}\u0000${item.id}`;
@@ -459,7 +465,9 @@ export class AgentsService {
     /** Home's orchestrate reservation alone (`reserve`, `unreserve`, `isReserved`). The starting ENTRY is the controller's to mark, never this service's. */
     private readonly starting: StartingRunsService,
     /** The groom groups this server started: `launchGroom` adds one, and every item launch asks whether a live one still has its item queued. */
-    private readonly groomGroups: GroomGroupsStore
+    private readonly groomGroups: GroomGroupsStore,
+    /** Asked before a launch reads the store, so that a group whose session is over refuses nothing. */
+    private readonly groomProgress: GroomProgressService
   ) {}
 
   /**
@@ -505,6 +513,7 @@ export class AgentsService {
     }
 
     const status = await this.status();
+    await this.groomProgress.refreshOpen(item.projectPath);
     // One read, both halves. `OrchestratorService.runs()` has always returned
     // `{ runs, starting }` from a single call, and destructuring it here
     // rather than reaching for `.runs` inline is the whole of the server-side
@@ -739,6 +748,7 @@ export class AgentsService {
     }
 
     // Everything that can hold THIS item, asked again at click time (`itemLaunchBlock`, which holds the order and each rung's reason). Every one is an uncoded 409.
+    await this.groomProgress.refreshOpen(item.projectPath);
     const held = await this.itemLaunchBlock(item, action);
     if (held !== null) throw new HttpException({ error: held }, 409);
 
@@ -806,22 +816,52 @@ export class AgentsService {
    * Start one session that grooms all of `req.ids`. The rules are `dispatch()`'s, asked of every item: the request names items and never an action, an item
    * whose next step is not a groom refuses, and each refusal is the sentence a launch of that item alone would have given. One refused item refuses the group,
    * and all of them are named at once, so the person fixes the pick in one go rather than one press per item.
-   *
-   * `kind` is the caller's, never the body's. A `group` is one-shot and nobody answers it; a `finish` is the session a person opened to answer the questions a
-   * group left, so it stays open and always has remote control.
    */
-  async launchGroom(req: GroomDispatchRequest, kind: GroomGroupKind): Promise<AgentDispatchResult> {
+  async launchGroom(req: GroomDispatchRequest): Promise<AgentDispatchResult> {
+    const { sessionId, dropped } = await this.startGroom(req, 'group');
+    // Not reached: a group either starts whole or throws. It is the type that allows it, and a launch that started nothing must never answer as one that did.
+    if (sessionId === null) throw refusedGroup(dropped, req.ids.length);
+    return { sessionId };
+  }
+
+  /**
+   * Start the session that finishes what a group left. An item that cannot be groomed any more is dropped with its reason instead of refusing the rest: nobody
+   * picked these one by one, so there is no pick to fix. With every item dropped nothing starts, and that is an answer, not an error.
+   */
+  async finishGroom(req: GroomDispatchRequest): Promise<GroomFinishResult> {
+    return this.startGroom(req, 'finish');
+  }
+
+  /**
+   * Both launches. `kind` is the caller's, never the body's. A `group` is one-shot and nobody answers it; a `finish` is the session a person opened to answer
+   * the questions a group left, so it stays open and always has remote control.
+   */
+  private async startGroom(req: GroomDispatchRequest, kind: GroomGroupKind): Promise<GroomFinishResult> {
     const { project, ids } = req;
     const m = await this.resolveMachine(req.machine);
 
     const source = this.items.sourceOf(project);
     if (source === null) throw new HttpException({ error: `${project} is not a registered project` }, 400);
+    // Before any check of an item: a group whose session is over must not refuse one.
+    await this.groomProgress.refreshOpen(project);
     const known = new Map((await this.items.index()).items.filter((i) => i.projectPath === project).map((i) => [i.id, i]));
-    const items = ids.map((id) => {
+    const dropped: GroomRefusal[] = [];
+    /** The items without a reason. The others refuse a group, and are dropped from a finish. */
+    const keep = (from: BacklogItem[], reasons: (string | null)[]): BacklogItem[] => {
+      const refused = from.flatMap(({ id }, i) => (reasons[i] === null ? [] : [{ id, reason: reasons[i] as string }]));
+      if (refused.length > 0 && kind === 'group') throw refusedGroup(refused, from.length);
+      dropped.push(...refused);
+      return from.filter((_, i) => reasons[i] === null);
+    };
+    let items = ids.flatMap((id) => {
       const item = known.get(id);
-      if (item === undefined) throw new HttpException({ error: `${id} is not an item of ${project}` }, 400);
-      return item;
+      if (item !== undefined) return [item];
+      const reason = `${id} is not an item of ${project}`;
+      if (kind === 'group') throw new HttpException({ error: reason }, 400);
+      dropped.push({ id, reason });
+      return [];
     });
+    if (items.length === 0) return { sessionId: null, dropped };
 
     if (!m.home) this.remoteChoiceChecks(m, source === 'github', project, req.model, req.effort);
     const remote = m.home ? null : await this.remoteLaunchPath(project, m);
@@ -833,25 +873,26 @@ export class AgentsService {
     const filesGroup = source === 'files';
     this.refuseSecondFilesGroup(project, filesGroup);
 
-    const reasons = await Promise.all(items.map((item) => this.groomRefusal(item)));
-    this.refuseGroup(items, reasons);
+    items = keep(items, await Promise.all(items.map((item) => this.groomRefusal(item))));
 
     // A body that cannot be read costs that item its place beside its neighbours and nothing else: the session reads every item itself.
-    const bodies = await Promise.all(items.map((item) => this.items.body(item.path).catch(() => null)));
-    const order = orderByPaths(items.map((item, i) => ({ id: item.id, body: bodies[i] ?? '' })));
-    const ordered = order.map((id) => known.get(id) as BacklogItem);
-    const prompt = groupPrompt(order, kind);
-    if (prompt.length > JIRA_PROMPT_MAX) throw new HttpException({ error: 'prompt too long' }, 400);
+    const bodies = new Map(await Promise.all(items.map(async (item) => [item.id, await this.items.body(item.path).catch(() => null)] as const)));
 
     // From here to the last `takeItem` nothing awaits, which is what lets exactly one of two overlapping groups through, with none of the loser's items taken.
     this.refuseSecondFilesGroup(project, filesGroup);
-    this.refuseGroup(
+    items = keep(
       items,
       items.map((item) => this.startingBlock(item, 'groom'))
     );
+    if (items.length === 0) return { sessionId: null, dropped };
+    const order = orderByPaths(items.map(({ id }) => ({ id, body: bodies.get(id) ?? '' })));
+    const ordered = order.map((id) => known.get(id) as BacklogItem);
+    const prompt = groupPrompt(order, kind);
+    if (prompt.length > JIRA_PROMPT_MAX) throw new HttpException({ error: 'prompt too long' }, 400);
     for (const item of items) this.takeItem(item, 'groom');
     if (filesGroup) this.groomSpawning.add(project);
 
+    const dashboard = m.home ? HOME_ID : m.id;
     // Added in the tick the spawn answers and before the reservations go, so at no moment does neither of them hold the items.
     const remember = (phase: StoredGroom['phase'], sessionId: string | null): void => {
       this.groomGroups.add({
@@ -860,6 +901,7 @@ export class AgentsService {
         phase,
         sessionId,
         machine: m.id,
+        dashboard,
         permissionMode: req.permissionMode,
         model: req.model,
         effort: req.effort,
@@ -883,9 +925,8 @@ export class AgentsService {
       remember('running', spawned.sessionId);
       // One record for the session, as `dispatch()` writes. Its path is the first item's because a record has one; what reads it asks for the machine, and
       // whether the board started this session at all, which is true of every item it goes on to claim.
-      const machine = m.home ? HOME_ID : m.id;
-      this.dispatches.record(spawned.sessionId, { projectPath: project, itemPath: ordered[0].path, action: 'groom', machine, at: Date.now() });
-      return spawned;
+      this.dispatches.record(spawned.sessionId, { projectPath: project, itemPath: ordered[0].path, action: 'groom', machine: dashboard, at: Date.now() });
+      return { sessionId: spawned.sessionId, dropped };
     } catch (e) {
       // A session may have started, so the items stay taken, by a group with no session to link. A refusal started nothing, and leaves nothing.
       if (spawnOutcomeUnknown(e)) remember('unsure', null);
@@ -902,15 +943,6 @@ export class AgentsService {
     if (action === null) return 'nothing to dispatch for this item';
     if (action !== 'groom') return `this item's next step is ${action}, not groom`;
     return (await this.itemLaunchBlock(item, action)) ?? this.startingBlock(item, action);
-  }
-
-  private refuseGroup(items: BacklogItem[], reasons: (string | null)[]): void {
-    const refused: GroomRefusal[] = items.flatMap(({ id }, i) => {
-      const reason = reasons[i];
-      return reason === null ? [] : [{ id, reason }];
-    });
-    if (refused.length === 0) return;
-    throw new HttpException({ error: `${refused.length} of ${count(items.length)} cannot be groomed, so nothing was started`, refused }, 409);
   }
 
   /** A files project takes one group at a time: every session there writes the same working tree. A tracker project's groups meet only at their items. */
