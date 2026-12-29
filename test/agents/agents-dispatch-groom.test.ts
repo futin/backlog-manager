@@ -90,6 +90,8 @@ const claim = (over: Partial<ClaimRecord> = {}): ClaimRecord => ({
 /** Brings the poller's cache level with the fake, as a sweep would, and leaves no timer behind. */
 async function sync(): Promise<void> {
   const poller = app.get(TrackerPollerService);
+  // Twice: a board read arms the poller, and `tick()` joins a sweep already running, which may have listed the issues before the change this call is for.
+  await poller.tick();
   await poller.tick();
   poller.disarm();
 }
