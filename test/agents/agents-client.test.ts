@@ -459,6 +459,28 @@ describe('fetchMergeCheck', () => {
     global.fetch = jest.fn(() => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) } as Response)) as jest.Mock;
     await expect(fetchMergeCheck('/p')).rejects.toThrow('malformed');
   });
+
+  // A page newer than its server: an answer from before #1027 has no `blocked`, and that is a server that did not look, not a broken body
+  // and not an answer of "no such rule".
+  it('reads a body without blocked as not looked at (null), passes one through, and rejects a malformed one', async () => {
+    const answer = (body: unknown): void => {
+      global.fetch = jest.fn(() => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) } as Response)) as jest.Mock;
+    };
+    const old = { covered: false, source: null, missing: ['Bash(git merge --no-ff *)'] };
+    answer(old);
+    await expect(fetchMergeCheck('/p')).resolves.toEqual({ ...old, blocked: null, unread: [] });
+    const now = { ...old, blocked: ['Bash(git merge *)'], unread: ['/home/me/.claude/settings.json'] };
+    answer(now);
+    await expect(fetchMergeCheck('/p')).resolves.toEqual(now);
+    for (const blocked of ['Bash(git merge *)', [1]]) {
+      answer({ ...now, blocked });
+      await expect(fetchMergeCheck('/p')).rejects.toThrow('malformed');
+    }
+    for (const unread of [undefined, null, '/home/me/.claude/settings.json', [1]]) {
+      answer({ ...now, unread });
+      await expect(fetchMergeCheck('/p')).rejects.toThrow('malformed');
+    }
+  });
 });
 
 // The caller's signal — a poller's deadline (#758), or `useFetched`'s "nobody waits for this any more" (#915) — ends the request, not only the wait for it.

@@ -410,7 +410,7 @@ describe('the Orchestrate sheet Reviewer section', () => {
     global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes('/api/dashboards/offers')) return respond(200, homeOnly());
-      if (url.includes('/api/agents/merge-check')) return respond(200, { covered: true, source: null, missing: [] });
+      if (url.includes('/api/agents/merge-check')) return respond(200, { covered: true, source: null, missing: [], blocked: [], unread: [] });
       if (url.includes('/api/items/uncommitted')) return respond(200, { paths: [], absent: [], known: true });
       if (url.includes('/api/agents/branches')) return respond(200, { branches: ['main'] });
       if (url.endsWith('/api/settings/review')) return respond(200, review);

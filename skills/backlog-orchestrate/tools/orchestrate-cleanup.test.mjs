@@ -422,6 +422,29 @@ test('cleanup 4b: a refusal that --merged does not back up is reported as merged
   assert.equal(out.branchMergedIntoBase, true);
 });
 
+test('cleanup 4c: the same refusal for a branch that shares its name with a tag — still read as merged into the base', (t) => {
+  const fx = mergedFixture(t);
+  // Beside a tag of its name git shortens the branch to `heads/backlog/<id>`, which matched no branch name, so a merged branch was reported as unmerged.
+  gitOk(fx.project, 'tag', `backlog/${CL_ID}`);
+  fs.writeFileSync(path.join(fx.project, '.git', 'refs', 'heads', 'backlog', `${CL_ID}.lock`), '');
+
+  const out = cleanupOut(cleanupCmd(fx, CL_ID));
+
+  assert.equal(out.branchDeleted, false);
+  assert.equal(out.branchMergedIntoBase, true);
+});
+
+test('cleanup 4d: a refused `branch -d` where the BASE shares its name with an older tag — the listing is asked about the branch', (t) => {
+  const fx = mergedFixture(t);
+  gitOk(fx.project, 'tag', 'main', 'main~1');
+  fs.writeFileSync(path.join(fx.project, '.git', 'refs', 'heads', 'backlog', `${CL_ID}.lock`), '');
+
+  const out = cleanupOut(cleanupCmd(fx, CL_ID));
+
+  assert.equal(out.branchDeleted, false);
+  assert.equal(out.branchMergedIntoBase, true);
+});
+
 test('cleanup 5: branch mode — the worktree goes, the branch stays, no `branch -d` is attempted and no runner-fix diff is read', (t) => {
   const fx = mergeCheckFixture(t);
   // The base's last commit touches SKILL.md, so a diff that DID run in branch mode would report `skill: true` off it.

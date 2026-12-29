@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -521,6 +521,25 @@ export class OrchestratorService {
     private readonly watchdogState: WatchdogStateService,
     private readonly starting: StartingRunsService
   ) {}
+
+  /**
+   * The path of this project's `run.json` when it is one `orchestrate.mjs init` would refuse although no reader here can show it as a run, or `null` (#1027).
+   * `runs()` skips such a file, which is right for a list and wrong for a launch: `init` answers a file it cannot read or parse with exit 1, ANY file that
+   * says `running` with exit 4, whatever else is in it, and one with no `runId` to archive it under (`{}`, `[]`, `null`) with exit 1. The same questions here,
+   * so only a file `init` would archive and start over stays `null`.
+   * Looked up by directory, as `init` does, and never by a `project` field a damaged file may not have. Ask only after the live and the crashed run are ruled out.
+   */
+  damagedRunFile(project: string): string | null {
+    const file = join(orchHome(), encodeURIComponent(project), 'run.json');
+    if (!existsSync(file)) return null;
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
+      const archivable = isObject(parsed) && parsed.status !== 'running' && isString(parsed.runId) && parsed.runId !== '';
+      return archivable ? null : file;
+    } catch {
+      return file;
+    }
+  }
 
   /**
    * `watchdogConfig` is the one read of the watchdog's settings the runs ROUTE made for this request (Mongo, so asynchronous — this method stays synchronous

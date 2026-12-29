@@ -6,6 +6,7 @@ import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 
 import { AppModule } from '../../server/src/app.module';
+import { writePauseRequest } from '../../server/src/orchestrator/pause-control.util';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { ACCOUNT_A, ACCOUNT_B, PICKED_B } from '../helpers/accounts';
 import { listenLoopback } from '../helpers/app';
@@ -562,15 +563,78 @@ describe('POST /api/agents/orchestrate', () => {
     expect(res.body.error).toMatch(/starting/);
   });
 
-  // --- Test case 6: a stale run does not block a new one -------------------
+  // --- Test case 6: a crashed run blocks a new one, and says what to do ------
 
-  it('spawns when the only run.json on disk is stale', async () => {
+  /* `orchestrate.mjs init` refuses any `running` run file, fresh or stale, with exit 4. Spawning over one therefore started a session that could only read the
+     whole skill and stop, while the board said a run was starting. Uncoded: `RUN_IN_PROGRESS_CODE` means "alive right now" and closes the sheet, and this
+     sentence is one a person has to read. */
+  it('409s a crashed run — running with an old heartbeat — naming it, with no code and no spawn', async () => {
     const sent = stubDashboard();
-    writeRun({
-      ...fixture,
-      project: projectPath,
-      updatedAt: new Date(Date.now() - 16 * 60 * 1000).toISOString()
+    const updatedAt = new Date(Date.now() - 20 * 60 * 1000).toISOString();
+    writeRun({ ...fixture, project: projectPath, status: 'running', updatedAt });
+
+    const res = await post({ project: projectPath }).expect(409);
+
+    expect(res.body).toEqual({
+      error: `run ${fixture.runId} of this project looks crashed (last heartbeat ${updatedAt}) — resume or stop it on Runs first`
     });
+    expect(sent.some((s) => s.url.endsWith('/api/spawn'))).toBe(false);
+  });
+
+  /* Stop was pressed and no abort session ended the run: Runs then draws neither Resume nor Stop, and `resume()` refuses it, so the sentence above would send
+     the reader to two controls that are not there. */
+  it('409s a crashed run with a stop on file by naming the abort command, not the controls Runs no longer draws', async () => {
+    const sent = stubDashboard();
+    const updatedAt = new Date(Date.now() - 20 * 60 * 1000).toISOString();
+    const run: OrchestratorRun = { ...fixture, project: projectPath, status: 'running', updatedAt };
+    writeRun(run);
+    writePauseRequest(projectPath, run, new Date(), undefined, 'stop');
+
+    const res = await post({ project: projectPath }).expect(409);
+
+    expect(res.body).toEqual({
+      error:
+        `run ${fixture.runId} of this project was stopped but has not ended (last heartbeat ${updatedAt}) — ` +
+        'run `/backlog-orchestrate --abort` at the project root to end it first'
+    });
+    expect(sent.some((s) => s.url.endsWith('/api/spawn'))).toBe(false);
+  });
+
+  /* `init` refuses the run files the runs list never shows, since `runs()` skips what it cannot read as a run: one that does not parse or has no run id (exit
+     1), and one that says `running` with the rest of it broken (exit 4). Without this lock each spawned a session that could only stop. */
+  it.each([
+    ['cut short', '{ "runId": "run-20260831-2110'],
+    ['running, but no run', '{ "status": "running" }'],
+    ['an empty object', '{}'],
+    ['a list', '[]'],
+    ['null', 'null'],
+    ['finished, with no run id', '{ "status": "done" }']
+  ])('409s a damaged run file (%s), naming the file, with no code and no spawn', async (_label, text) => {
+    const sent = stubDashboard();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const file = writeRunFile(orchHome, projectPath, text);
+
+    const res = await post({ project: projectPath }).expect(409);
+    warn.mockRestore();
+
+    expect(res.body).toEqual({ error: `the run file of this project is damaged (${file}) — resolve or remove it by hand first` });
+    expect(sent.some((s) => s.url.endsWith('/api/spawn'))).toBe(false);
+  });
+
+  // The other half of the same rule: `init` archives a file by its run id alone, so one that has an id and does not say `running` blocks nothing here either.
+  it('spawns over a run file the runs list skips when it has a run id and does not say running', async () => {
+    const sent = stubDashboard();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    writeRunFile(orchHome, projectPath, '{ "runId": "run-20260831-211011", "status": "done" }');
+
+    await post({ project: projectPath }).expect(201);
+    warn.mockRestore();
+    expect(sent.some((s) => s.url.endsWith('/api/spawn'))).toBe(true);
+  });
+
+  it.each([['paused'], ['done'], ['aborted']] as const)('spawns over an old run file whose status is %s', async (status) => {
+    const sent = stubDashboard();
+    writeRun({ ...fixture, project: projectPath, status, updatedAt: new Date(Date.now() - 20 * 60 * 1000).toISOString() });
 
     const res = await post({ project: projectPath }).expect(201);
     expect(res.body).toEqual({ sessionId: 'sess-1' });

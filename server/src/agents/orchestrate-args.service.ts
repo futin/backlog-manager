@@ -378,7 +378,9 @@ export class OrchestrateArgsService {
    * This project's local branch names, for the Orchestrate sheet's base
    * picker. `git for-each-ref` rather than `git branch --list`: plumbing with
    * script-shaped output instead of porcelain that marks the checked-out one
-   * with an asterisk and may abbreviate.
+   * with an asterisk and may abbreviate. `lstrip=2` rather than `:short`,
+   * which abbreviates too: beside a tag of its name a branch came back as
+   * `heads/<name>`, which the launch's own check then refused (#1027).
    *
    * Read per request and cached nowhere — the same rule `uncommitted` follows
    * and for the same reason: a branch created in the seconds since the sheet
@@ -396,7 +398,7 @@ export class OrchestrateArgsService {
   async branches(project: string): Promise<AgentBranchesPayload> {
     const entry = this.registry.load().projects.find((p) => p.path === project);
     if (entry === undefined) throw new HttpException({ error: 'project is not registered' }, 404);
-    const out = await runGit(['-C', entry.path, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/']);
+    const out = await runGit(['-C', entry.path, 'for-each-ref', '--format=%(refname:lstrip=2)', 'refs/heads/']);
     if (out === null) return { branches: [] };
     // Filtered by the launch's own shape check (#343): a branch `proveBaseBranch` would 400 is never offered, or the sheet disagrees with itself.
     return { branches: out.split('\n').map((b) => b.trim()).filter((b) => BASE_BRANCH_SHAPE.test(b)) };

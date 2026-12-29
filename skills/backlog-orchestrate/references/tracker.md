@@ -256,10 +256,10 @@ this machine, so the driver calls `stage merged` only once the push has succeede
 
 `cleanup <id>` runs after the push in a tracker project, as it runs after the stage in both modes.
 
-**In PR mode the push is the same command, byte for byte** — `git -C "<base tree>" push origin <base>` — and `<base>` is the run branch, so the first merge's
-push creates the remote branch and every later one moves it. Its three outcomes are unchanged, and so is the close: the issue closes at `stage <n> merged
---outcome`, at the item's merge into the run branch, not when the PR merges. Closing at PR merge would leave the item open after its claim was released, and
-the next run would queue it again. The price is that closed issues depend on the run's PR: a run that ends without one opens them again (§10, _The pull
+**In PR mode the push is the same command, byte for byte** — `git -C "<base tree>" push origin refs/heads/<base>` — and `<base>` is the run branch, so the first
+merge's push creates the remote branch and every later one moves it. Its three outcomes are unchanged, and so is the close: the issue closes at `stage <n>
+merged --outcome`, at the item's merge into the run branch, not when the PR merges. Closing at PR merge would leave the item open after its claim was released,
+and the next run would queue it again. The price is that closed issues depend on the run's PR: a run that ends without one opens them again (§10, _The pull
 request_), and a PR a person closes without merging leaves them closed — that is a person's decision, and reopening those issues by hand is its fix.
 
 ## §10 Finishing, resuming, aborting — what the tool publishes
@@ -321,10 +321,10 @@ The commands stay in the body, under _Finishing_. What they rest on:
 
 ## Hard limits — the three pushes
 
-**Never pushes a files project. A tracker project is the one exception, and it is exactly three commands** — `pull --ff-only origin <base>` before each item's
-worktree, `push origin <base>` after each merge, `push -u origin backlog/<n>` under branch mode — because its items are issues every machine reads, so a merge
-that stayed on one laptop would be a run reporting `merged` for work nobody else can see. A rejected or classifier-denied push **parks**, never degrades: the
-merge has already landed, so `branched` would be a falsehood.
+**Never pushes a files project. A tracker project is the one exception, and it is exactly three commands** — `pull --ff-only origin refs/heads/<base>` before
+each item's worktree, `push origin refs/heads/<base>` after each merge, `push -u origin backlog/<n>` under branch mode — because its items are issues every
+machine reads, so a merge that stayed on one laptop would be a run reporting `merged` for work nobody else can see. A rejected or classifier-denied push
+**parks**, never degrades: the merge has already landed, so `branched` would be a falsehood.
 
-**PR mode adds no fourth git command.** Its `push origin <base>` is the same §9 push, with the run branch as `<base>`, and its `pull --ff-only` is skipped. It
-adds exactly one remote write beside the three: the finish's `gh pr create`, which opens the run's pull request.
+**PR mode adds no fourth git command.** Its `push origin refs/heads/<base>` is the same §9 push, with the run branch as `<base>`, and its `pull --ff-only` is
+skipped. It adds exactly one remote write beside the three: the finish's `gh pr create`, which opens the run's pull request.

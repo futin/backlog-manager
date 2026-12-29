@@ -107,8 +107,8 @@ export function groomItemBlock(item: BacklogItem, now: number, { runBlock, start
 }
 
 /**
- * Why the Execute side cannot start a run for this project, or `null`: one is live, or one is starting. A run that went silent is neither, so a fresh one can be
- * started once the last has stopped reporting.
+ * Why the Execute side cannot start a run for this project, or `null`: one is live, or one is starting. A run that went silent is neither: the
+ * press goes to the server, which answers it with a sentence saying to resume or stop that run on Runs first (#1027).
  */
 export function executeBlock(project: string, runs: OrchestratorRunsPayload['runs'], starting: OrchestratorRunsPayload['starting']): string | null {
   if (runs.some((run) => run.fresh && run.project === project)) return 'an orchestrator run is live for this project';

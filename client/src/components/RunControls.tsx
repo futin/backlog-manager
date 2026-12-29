@@ -371,8 +371,8 @@ export function RunControls({
               one is entitled to change their mind before the run reaches a
               boundary — which, if its session is wedged, it never will. The
               click overwrites the pause with a stop on the one control file,
-              last write wins, which is why there is no third state to
-              render here. */}
+              and a stop is final (#1027), which is why there is no third
+              state to render here. */}
           {stopControl()}
           {errorNode}
         </span>

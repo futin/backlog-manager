@@ -512,6 +512,58 @@ test('leftover/worktree 1b: on a --base run the new branch is cut from that base
   assert.ok(fs.existsSync(path.join(fx.project, '.worktrees', LW_ID, 'only-on-feature.txt')), 'the worktree was cut from main, not from the run base');
 });
 
+// The board offers a branch that shares its name with a tag, and git reads `refs/tags/` before `refs/heads/` for a short name (#1027). The tag sits one commit
+// behind the branch here, and the item is on the branch alone, so every read of the short name gives a different answer from the right one.
+function taggedBaseFixture(t) {
+  const fx = basedFixture(t);
+  gitOk(fx.project, 'tag', 'v1.2');
+  gitOk(fx.project, 'checkout', '-q', '-b', 'v1.2');
+  seedReadyTask(fx.project, LW_ID, 'Item');
+  fs.writeFileSync(path.join(fx.project, 'only-on-branch.txt'), 'x\n');
+  commitEverything(fx.project, 'work after the tag');
+  gitOk(fx.project, 'checkout', '-q', 'main');
+  // `checkout main` took the item off disk, and the candidate list is a directory read.
+  seedReadyTask(fx.project, LW_ID, 'Item');
+  const out = run(fx.project, fx.home, 'init', '--project', fx.project, '--base', 'v1.2');
+  assert.equal(out.status, 0, out.stderr);
+  return fx;
+}
+
+test('leftover/worktree 1c: a base that shares its name with a tag — the new branch is cut from the branch, not from the tag', (t) => {
+  const fx = taggedBaseFixture(t);
+
+  assert.deepEqual(verdictOf(worktreeCmd(fx, LW_ID)), { worktree: path.join(fx.project, '.worktrees', LW_ID), branch: `backlog/${LW_ID}`, created: 'new' });
+
+  assert.equal(gitOk(path.join(fx.project, '.worktrees', LW_ID), 'rev-parse', 'HEAD').trim(), gitOk(fx.project, 'rev-parse', 'refs/heads/v1.2').trim());
+});
+
+test('leftover/worktree 1d: beside a tag of the base\'s name, the leftover probe and merge-check compare the item with the branch', (t) => {
+  const fx = taggedBaseFixture(t);
+  const tree = path.join(fx.project, '.worktrees', LW_ID);
+  // The base has archived this id since the tag, so a comparison with the tag finds a `done/` path the item branch never made.
+  const baseTree = path.join(fx.project, '.worktrees', '_base-v1.2');
+  gitOk(fx.project, 'worktree', 'add', baseTree, 'v1.2');
+  fs.mkdirSync(path.join(baseTree, 'backlog', 'tasks', 'done'), { recursive: true });
+  fs.writeFileSync(path.join(baseTree, 'backlog', 'tasks', 'done', `${LW_ID}-older.md`), 'older\n');
+  commitEverything(baseTree, 'an older item of the same id');
+  gitOk(fx.project, 'worktree', 'remove', baseTree);
+  gitOk(fx.project, 'worktree', 'add', tree, '-b', `backlog/${LW_ID}`, 'refs/heads/v1.2');
+  fs.writeFileSync(path.join(tree, 'extra.txt'), 'extra\n');
+  commitEverything(tree, 'item work');
+  gitOk(fx.project, 'worktree', 'remove', tree);
+
+  assert.equal(verdictOf(leftover(fx, LW_ID)).verdict, 'reattach');
+
+  // No tree holds the base, so merge-check creates one, and it has to be ON the branch: a merge into a detached HEAD would move nothing.
+  const verdict = verdictOf(mergeCheck(fx, LW_ID));
+  assert.equal(verdict.verdict, 'merge');
+  assert.equal(gitOk(verdict.baseTree, 'symbolic-ref', 'HEAD').trim(), 'refs/heads/v1.2');
+  assert.equal(gitOk(verdict.baseTree, 'status', '--porcelain').trim(), '');
+  assert.ok(fs.existsSync(path.join(verdict.baseTree, 'only-on-branch.txt')));
+  const paths = path.join(path.dirname(runFile(fx.home, fx.project)), 'verify', `${LW_ID}.branch-paths`);
+  assert.equal(fs.readFileSync(paths, 'utf8').trim(), 'extra.txt');
+});
+
 test('leftover/worktree 2: a branch alone is `reattach`; worktree checks the existing branch out (extra commit present), created "reattached"', (t) => {
   const fx = leftoverFixture(t);
   seedItemBranch(fx, LW_ID);

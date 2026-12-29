@@ -4,6 +4,7 @@ import { AgentsService, type AgentOrchestrateRequest } from './agents.service';
 import { OrchestrateArgsService } from './orchestrate-args.service';
 import { SameOriginPostGuard } from '../origin.guard';
 import { WatchdogService } from './watchdog.service';
+import { STOP_IS_FINAL } from '../orchestrator/pause-control.util';
 import { StartingRunsService } from '../orchestrator/starting-runs.service';
 import { RemoteStartingService } from '../orchestrator/remote-starting.service';
 import { readAgentsConfig } from './config.util';
@@ -410,7 +411,7 @@ export class AgentsController {
     const project = typeof body?.project === 'string' ? body.project.trim() : '';
     if (project === '') throw new HttpException({ error: 'project is required' }, 400);
     if (body?.cancel === true) {
-      throw new HttpException({ error: 'a stop cannot be withdrawn — the run is already being ended; start a new run for the work that is left' }, 409);
+      throw new HttpException({ error: `${STOP_IS_FINAL}; start a new run for the work that is left` }, 409);
     }
     return this.agents.stop(project);
   }

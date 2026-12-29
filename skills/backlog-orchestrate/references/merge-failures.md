@@ -88,7 +88,7 @@ not less: a feature branch is likelier to be touched by a human mid-run than `ma
 So bring `<base>` into the worktree, prove the combination there, and only then merge out:
 
 ```bash
-git -C "$PWD/.worktrees/<id>" merge --no-edit <base>
+git -C "$PWD/.worktrees/<id>" merge --no-edit refs/heads/<base>
 ```
 
 - **It merges cleanly** — re-run **all of step 8** against the combined content, starting with its `rm -f`. This is exactly the second-attempt case that rule

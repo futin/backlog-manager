@@ -456,6 +456,37 @@ test('scope in full mode diffs from the merge base with the given base', () => {
   assert.deepEqual(r.manifest.files.map((f) => f.path), ['feat.mjs']);
 });
 
+// git reads `refs/tags/` before `refs/heads/`, so a short base name beside an older tag of that name measured the review from the tag (#1027).
+test('scope measures from the base branch, not from an older tag of the same name', () => {
+  const repo = repoWith({}, {});
+  g(repo, 'checkout', '-q', 'main');
+  g(repo, 'tag', 'v1.2');
+  g(repo, 'checkout', '-q', '-b', 'v1.2');
+  write(repo, 'earlier.mjs', 'earlier\n');
+  commitAll(repo, 'landed on the branch since the tag');
+  const branchTip = g(repo, 'rev-parse', 'refs/heads/v1.2').trim();
+  g(repo, 'checkout', '-q', '-b', 'item');
+  write(repo, 'item.mjs', 'item\n');
+  commitAll(repo, 'item');
+  const r = scope(repo, ['--base', 'v1.2']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual([r.manifest.from, r.manifest.mergeBase], [branchTip, branchTip]);
+  assert.deepEqual(r.manifest.files.map((f) => f.path), ['item.mjs']);
+  // The manifest and the state keep the name as given: the mode check compares it with the last review's.
+  assert.equal(r.manifest.base, 'v1.2');
+});
+
+test('scope still takes a base that is no branch: a tag, a commit, a full ref', () => {
+  const repo = repoWith({}, { 'x.mjs': 'x\n' });
+  const tip = g(repo, 'rev-parse', 'main').trim();
+  g(repo, 'tag', 'only-a-tag', 'main');
+  for (const base of ['only-a-tag', tip, 'refs/heads/main']) {
+    const r = scope(repo, ['--base', base]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual([r.manifest.base, r.manifest.from], [base, tip]);
+  }
+});
+
 // c/'s lines in the fixtures nothing folds: 60 over 8 files, so b/ (3 files, 30 lines) cannot join it, while 50 stays between the two groups' sizes.
 const C_LINES = [8, 8, 8, 8, 7, 7, 7, 7];
 
@@ -2406,13 +2437,14 @@ function hangingGit(dir, pattern, action = 'exec sleep 30') {
   return { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, BM_SPAWN_TIMEOUT_MS: '2000', BM_WORKTREE_TIMEOUT_MS: '2000' };
 }
 
-// Each of these is a call whose own failure MEANS something — a detached HEAD, a rewritten history, a snapshot gone, no merge base — so a git that never
-// answered would pick a review mode, or blame the branch, on no evidence.
+// Each of these is a call whose own failure MEANS something — a detached HEAD, a rewritten history, a snapshot gone, no branch of the base's name, no merge
+// base — so a git that never answered would pick a review mode or a wrong base, or blame the branch, on no evidence.
 for (const [pattern, wrong] of [
   ['symbolic-ref', /./],
   ['--is-ancestor', /history rewritten/],
   ['cat-file', /snapshot gone/],
-  ['merge-base main', /no merge base/],
+  ['show-ref', /no merge base/],
+  ['merge-base refs/heads/main', /no merge base/],
 ]) {
   test(`scope fails by name when \`git ${pattern}\` hangs, instead of reading it as an answer`, () => {
     const { repo, state } = reviewed();
@@ -2448,7 +2480,7 @@ test('scope fails by name when `git merge-base` cannot be started, instead of re
   const sh = (name) => spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).stdout.trim();
   const bin = fs.mkdtempSync(path.join(root, 'vanishing-git-'));
   const real = sh('git');
-  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"rev-parse --verify"*) "${sh('rm')}" "$0";; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"show-ref"*) "${sh('rm')}" "$0";; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
   const env = { ...process.env, PATH: bin, BM_REVIEW_HOME: path.dirname(state), BM_REVIEW_FILE: path.join(path.dirname(state), 'none.json') };
   const r = spawnSync(process.execPath, [SCRIPT, 'scope', '--tree', repo, '--base', 'main', '--out', out, '--state', state], { encoding: 'utf8', env });
   assert.equal(r.status, 1, r.stdout);

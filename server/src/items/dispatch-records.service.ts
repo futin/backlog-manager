@@ -62,6 +62,11 @@ export class DispatchRecordsService {
     return this.records.get(sessionId) ?? null;
   }
 
+  /** Moves every record of the machine `from` to `to`, for a dashboard renamed in Settings: the name is how the abort finds the dashboard again (#1027). */
+  renameMachine(from: string, to: string): void {
+    for (const r of this.records.values()) if (r.machine === from) r.machine = to;
+  }
+
   /** Called once the abort's release has LANDED, never before: a release GitHub refused leaves the session's claim live, and the retry still needs to find it
    *  was ours. */
   forget(sessionId: string): void {
