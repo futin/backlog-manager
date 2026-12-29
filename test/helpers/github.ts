@@ -145,6 +145,8 @@ export interface FakeIssue {
   updated_at: string;
   labels: { name: string }[];
   assignees: { login: string }[];
+  /** The API URL of the repo the issue is in. Absent unless a case sets it, as `left`'s transferred issues do in their own answer (#1028). */
+  repository_url?: string;
   /** The author's association (#341). Absent unless a case sets it, which `trustedAssociation` reads as trusted — so every existing fixture stays vetted. */
   author_association?: string;
   /** The author (#595): a MEMBER or COLLABORATOR author is trusted only once the permission route answers write for this login. */
@@ -193,6 +195,13 @@ export class FakeGithub {
    *  (bug-55), so a case can hand the poller a comment through its per-issue
    *  reconcile alone and ask what that did to the repo-wide high-water mark. */
   hideFromRepoStream = new Set<number>();
+
+  /**
+   * Issues that left the repo, by number (#1028): `410` for a deleted one, or the `owner/name` it was transferred to. Neither is on any list any more — which
+   * is the whole defect: a `since` read never mentions them — and a deleted one's comments answer `410` too. A transferred one's own read is answered the way
+   * `fetch` sees it once it has followed GitHub's redirect: a `200` whose `repository_url` names the other repo.
+   */
+  readonly left = new Map<number, 410 | string>();
 
   /**
    * One answer that pre-empts the router for a matching request, then removes
@@ -757,6 +766,7 @@ export class FakeGithub {
    * lowers it.
    */
   private page<T extends { updated_at: string }>(rows: T[], url: string): { status: number; payload: unknown; next?: string } {
+    const state = new URL(url).searchParams.get('state');
     const since = new URL(url).searchParams.get('since');
     const cursor = Number(new URL(url).searchParams.get('bm_page') ?? '0');
     // Ascending by `updated_at`, which is what `sort=updated&direction=asc`
@@ -766,7 +776,7 @@ export class FakeGithub {
       .sort((a, b) => (a.updated_at < b.updated_at ? -1 : a.updated_at > b.updated_at ? 1 : 0));
     const slice = matching.slice(cursor, cursor + this.pageSize);
     const more = cursor + this.pageSize < matching.length;
-    const nextUrl = `${url.split('?')[0]}?bm_page=${cursor + this.pageSize}${since === null ? '' : `&since=${encodeURIComponent(since)}`}`;
+    const nextUrl = `${url.split('?')[0]}?bm_page=${cursor + this.pageSize}${since === null ? '' : `&since=${encodeURIComponent(since)}`}${state === null ? '' : `&state=${state}`}`;
     return { status: 200, payload: slice, next: more ? nextUrl : undefined };
   }
 
@@ -793,10 +803,16 @@ export class FakeGithub {
     }
 
     // The repository-wide comment read the poller makes.
-    if (path === `/repos/${FAKE_REPO}/issues/comments`) return this.page([...this.comments.values()].filter((c) => !this.hideFromRepoStream.has(c.id)), url);
+    if (path === `/repos/${FAKE_REPO}/issues/comments`) {
+      const inRepo = (c: FakeComment): boolean => !this.left.has(Number(c.issue_url.split('/').pop()));
+      return this.page([...this.comments.values()].filter((c) => !this.hideFromRepoStream.has(c.id) && inRepo(c)), url);
+    }
 
     if (path === `/repos/${FAKE_REPO}/issues`) {
-      if (method === 'GET') return this.page([...this.issues.values()], url);
+      if (method === 'GET') {
+        const openOnly = new URL(url).searchParams.get('state') === 'open';
+        return this.page([...this.issues.values()].filter((i) => !this.left.has(i.number) && (!openOnly || i.state === 'open')), url);
+      }
       const created = this.issue({
         number: this.nextIssue++,
         title: String(body?.title ?? ''),
@@ -809,6 +825,7 @@ export class FakeGithub {
     const issueComments = /^\/repos\/futin\/x\/issues\/(\d+)\/comments$/.exec(path);
     if (issueComments !== null) {
       const number = Number(issueComments[1]);
+      if (this.left.get(number) === 410) return { status: 410, payload: { message: 'This issue was deleted' } };
       if (method === 'GET') {
         // `bm_page` only on a follow-up page: the settle window's "first list"
         // is the first REQUEST for this issue, not each page of it.
@@ -886,6 +903,9 @@ export class FakeGithub {
     if (oneIssue !== null) {
       const issue = this.issues.get(Number(oneIssue[1]));
       if (issue === undefined) return { status: 404, payload: { message: 'Not Found' } };
+      const left = this.left.get(issue.number);
+      if (left === 410) return { status: 410, payload: { message: 'This issue was deleted' } };
+      if (left !== undefined) return { status: 200, payload: { ...issue, repository_url: `https://api.github.com/repos/${left}` } };
       if (method === 'GET') return { status: 200, payload: issue };
       const patched: FakeIssue = {
         ...issue,

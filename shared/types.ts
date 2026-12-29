@@ -3446,7 +3446,9 @@ export interface UsageHold {
  *
  * `project` is THIS machine's registry path for the repo, never anything the
  * claim said: a claim carries no path, and another machine's would mean
- * nothing here. `driver` is `null` and `mergeModeNote` is `null` — neither is
+ * nothing here. A repo registered twice (a second checkout) has two such paths,
+ * so `project` is only the first of `projects`, and "is this run that
+ * project's" is `runIsOf` (`shared/agent.ts`), never a compare of `project`. `driver` is `null` and `mergeModeNote` is `null` — neither is
  * published — and `mergeMode` equals `mergeModeEffective`, because a claim
  * publishes only the effective mode (`ClaimRun.mergeMode`).
  *
@@ -3458,6 +3460,12 @@ export type RemoteRun = OrchestratorRun & {
   fresh: boolean;
   remote: true;
   repo: string;
+  /**
+   * Every registered path of the repo on this machine, in registry order, `project` first (#1028). A claim names a repo, not a checkout, so the run is each
+   * checkout's alike: a reader that compared `project` answered "no run here" for the second one, and the launch lock let a second driver into the repo.
+   * One entry in the common case; never empty.
+   */
+  projects: string[];
   /**
    * The machine the run is on (multi-dashboard task 6): the `host` of the NEWEST claim in the run that carries one — the remote's `BM_MACHINE_NAME`, or
    * `<user>@<hostname>` where that is unset — and `null` when none does, a claim written before `ClaimRecord.host` existed saying nothing about where it

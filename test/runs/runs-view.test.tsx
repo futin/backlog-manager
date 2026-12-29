@@ -2913,6 +2913,7 @@ describe('RunsView · a remote run (task-48)', () => {
       fresh,
       remote: true,
       repo: 'futin/x',
+      projects: ['/abs/gamma'],
       host: null,
       queueTotal: null
     };
@@ -3173,6 +3174,7 @@ describe('RunsView · parked items', () => {
       fresh: false,
       remote: true,
       repo: 'futin/x',
+      projects: ['/abs/gamma'],
       host: null,
       queueTotal: null
     };

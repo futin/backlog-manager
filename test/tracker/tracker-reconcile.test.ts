@@ -11,7 +11,7 @@ import { deriveRemoteRuns } from '../../server/src/orchestrator/remote-runs.util
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import type { RegistryService } from '../../server/src/registry/registry.service';
 import { GithubClient } from '../../server/src/tracker/github.client';
-import { RECONCILE_GRACE_MS, TrackerPollerService } from '../../server/src/tracker/poller.service';
+import { LABELS_RETRY_MS, PRESENCE_CHECK_MS, PRESENCE_READS_MAX, RECONCILE_GRACE_MS, SWEEP_FLOOR_MS, TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { parseClaim, renderClaim } from '../../server/src/tracker/claim';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
 import { FakeGithub, FAKE_REPO, UNREADABLE_BODIES, UNREADABLE_PAGES } from '../helpers/github';
@@ -47,6 +47,9 @@ const TOKEN = 'ghp_bug55ReconcileSentinel';
 const GITHUB_MARKER = JSON.stringify({ kind: 'github', repo: FAKE_REPO });
 const WINNER_RUN: ClaimRun = { runId: 'run-20260922-201553', startedAt: '2026-09-22T20:15:53.000Z', mergeMode: 'merge', questionMode: 'park', maxItems: null, base: 'main' };
 const LOSER_RUN: ClaimRun = { ...WINNER_RUN, runId: 'run-20260922-201615', startedAt: '2026-09-22T20:16:15.000Z' };
+
+/** A `200` list with nothing on it: an incremental read that has not caught up with a change yet. */
+const EMPTY_LIST = { status: 200, data: [], etag: null, next: null, retryAfter: null, secondary: false, error: null, rate: { limit: 5000, remaining: 4000, reset: null } };
 
 const dirs: string[] = [];
 const env = { ...process.env };
@@ -150,7 +153,7 @@ describe('a claim deleted by another machine', () => {
     expect(cachedIds()).toEqual([100]);
     const remote = deriveRemoteRuns({
       repo: FAKE_REPO,
-      project: trackerPath,
+      projects: [trackerPath],
       comments: poller().comments(FAKE_REPO),
       issueTitle: () => 'raced',
       localRunIds: new Set(),
@@ -407,14 +410,288 @@ describe('failures', () => {
     expect(issueReads().slice(before).map((c) => c.url.match(/\/issues\/(\d+)\//)?.[1])).toEqual(['5']);
   });
 
-  it('treats a 404 on the issue as an empty list, and leaves access alone', async () => {
+  /**
+   * #1028 — GitHub answers `410` for a deleted issue and `404` for one the token can no longer see, and neither is the repo's failure: the repo-wide reads
+   * just succeeded. The `410` used to be one, so a repo holding a deleted issue's claim read `error` for good, and everything after the reconcile — the
+   * labels among it — was never reached again. Either answer means the ISSUE is gone, so its row goes with its comments.
+   */
+  it.each([404, 410])('a %d on a claimed issue forgets it, row and comments, and the sync goes on to the labels', async (status) => {
+    // The bootstrap is still owed: its first list was refused, so the sync under test is the one that has to reach it.
+    gh.failNext = { fragment: '/labels', status: 500 };
     await sweep();
-    gh.failNext = { fragment: '/issues/5/comments', status: 404 };
+    expect(cachedIds()).toEqual([100, 200]);
+    const labelReads = () => gh.calls.filter((c) => c.method === 'GET' && c.url.includes(`/repos/${FAKE_REPO}/labels`)).length;
+    const before = labelReads();
 
-    await sweep();
+    const later = Date.now() + LABELS_RETRY_MS;
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(later);
+    gh.failNext = { fragment: '/issues/5/comments', status };
+    try {
+      await sweep();
+    } finally {
+      clock.mockRestore();
+    }
 
     expect(cachedIds()).toEqual([]);
+    expect(poller().issue(FAKE_REPO, 5)).toBeUndefined();
+    expect(await poller().summary(FAKE_REPO)).toMatchObject({ access: 'ok', detail: null });
+    expect(labelReads()).toBe(before + 1);
+  });
+
+  it('a 500 on a claimed issue is the repo’s failure as before: nothing is forgotten', async () => {
+    await sweep();
+    gh.failNext = { fragment: '/issues/5/comments', status: 500 };
+    await sweep();
+
+    expect(cachedIds()).toEqual([100, 200]);
+    expect(poller().issue(FAKE_REPO, 5)).toBeDefined();
+    expect((await poller().summary(FAKE_REPO)).access).toBe('error');
+  });
+
+  /** GitHub's reads are eventually consistent, so an issue this process has just created and claimed can still answer `404`. */
+  it('keeps an issue younger than the grace on a 404, and forgets it once it is older', async () => {
+    const created_at = new Date().toISOString();
+    gh.issue({ number: 7, title: 'just filed', created_at, updated_at: created_at });
+    gh.claim(record({ session: 'filer', at: created_at }), 7, 300);
+    gh.failNext = { fragment: '/issues/7/comments', status: 404 };
+    await sweep();
+    expect(gh.failNext).toBeNull();
+    expect(poller().issue(FAKE_REPO, 7)).toBeDefined();
+    expect(cachedIds()).toContain(300);
+
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + RECONCILE_GRACE_MS + 5_000);
+    gh.failNext = { fragment: '/issues/7/comments', status: 404 };
+    try {
+      await sweep();
+    } finally {
+      clock.mockRestore();
+    }
+    expect(poller().issue(FAKE_REPO, 7)).toBeUndefined();
+    expect(cachedIds()).toEqual([100, 200]);
+  });
+});
+
+/**
+ * An OPEN issue that left the repo without being claimed (#1028). The incremental read never mentions it again and nothing above asks about it, so its row
+ * stayed on the board as open work until a restart. Once an hour, and once per `Sync now`, the open issues are listed whole and what is missing is asked for
+ * by number; only that answer forgets anything.
+ */
+describe('the presence check', () => {
+  const real = Date.now.bind(Date);
+  let ahead = 0;
+  const openLists = () => gh.calls.filter((c) => c.method === 'GET' && c.url.includes('/issues?state=open'));
+  const singleReads = () => gh.calls.filter((c) => c.method === 'GET' && /\/issues\/\d+$/.test(c.url)).map((c) => Number(c.url.split('/').pop()));
+  const cached = (number: number) => poller().issue(FAKE_REPO, number);
+
+  /** #9, open and unclaimed, cached by a first sync. */
+  async function withNine(): Promise<void> {
+    gh.issue({ number: 9, title: 'unclaimed', updated_at: '2026-09-22T20:00:00Z' });
+    await sweep();
+    expect(cached(9)).toBeDefined();
+    expect(openLists()).toEqual([]);
+  }
+
+  async function hourLater(): Promise<void> {
+    ahead += PRESENCE_CHECK_MS;
+    await sweep();
+  }
+
+  beforeEach(() => {
+    ahead = 0;
+    jest.spyOn(Date, 'now').mockImplementation(() => real() + ahead);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it.each<[string, 404 | 410]>([
+    ['deleted', 410],
+    ['out of the token’s sight', 404]
+  ])('forgets an open issue that is %s (%d)', async (_name, status) => {
+    await withNine();
+    if (status === 410) gh.left.set(9, 410);
+    else gh.issues.delete(9);
+    await hourLater();
+
+    expect(singleReads()).toEqual([9]);
+    expect(cached(9)).toBeUndefined();
+    expect(cached(5)).toBeDefined();
     expect((await poller().summary(FAKE_REPO)).access).toBe('ok');
+  });
+
+  it('forgets an issue transferred to another repo', async () => {
+    await withNine();
+    gh.left.set(9, 'futin/elsewhere');
+    await hourLater();
+    expect(cached(9)).toBeUndefined();
+  });
+
+  /** A renamed repo answers under its new name for every issue, so the name on the row it was cached with is this repo's too. */
+  it('keeps an issue whose repository_url is the one it was cached with, spelled unlike the marker', async () => {
+    gh.issue({ number: 9, title: 'renamed repo', updated_at: '2026-09-22T20:00:00Z', repository_url: 'https://api.github.com/repos/futin/new-name' });
+    await sweep();
+    const client = app.get(GithubClient);
+    const list = client.openIssues.bind(client);
+    jest.spyOn(client, 'openIssues').mockImplementationOnce(async (...args) => {
+      const answer = await list(...args);
+      return { ...answer, data: answer.data!.filter((i) => i.number !== 9) };
+    });
+    await hourLater();
+    expect(singleReads()).toEqual([9]);
+    expect(cached(9)).toBeDefined();
+  });
+
+  it('stores the row of a missing issue that is still here: closed since', async () => {
+    await withNine();
+    // Closed behind the incremental read: its stamp is older than the mark, which is how a lagging list loses a change.
+    Object.assign(gh.issues.get(9)!, { state: 'closed', state_reason: 'completed' });
+    jest.spyOn(app.get(GithubClient), 'issues').mockResolvedValueOnce({ ...EMPTY_LIST });
+    await hourLater();
+    expect(singleReads()).toEqual([9]);
+    expect(cached(9)).toMatchObject({ state: 'closed' });
+  });
+
+  it.each([500, 403])('changes nothing when the single read answers %d, and leaves access alone', async (status) => {
+    await withNine();
+    gh.left.set(9, 410);
+    gh.failNext = { fragment: '/issues/9', status };
+    await hourLater();
+    expect(gh.failNext).toBeNull();
+    expect(cached(9)).toBeDefined();
+    expect((await poller().summary(FAKE_REPO)).access).toBe('ok');
+  });
+
+  it('forgets nothing when the second page fails', async () => {
+    await withNine();
+    gh.issue({ number: 10, title: 'second page', updated_at: '2026-09-22T20:00:01Z' });
+    gh.issue({ number: 11, title: 'third page', updated_at: '2026-09-22T20:00:02Z' });
+    await sweep();
+    gh.left.set(9, 410);
+    gh.pageSize = 1;
+    gh.failNext = { fragment: '&state=open', status: 500 };
+    await hourLater();
+    expect(gh.failNext).toBeNull();
+    expect(openLists()).toHaveLength(1);
+    expect(singleReads()).toEqual([]);
+    expect(cached(9)).toBeDefined();
+  });
+
+  it.each(UNREADABLE_PAGES)('forgets nothing when the list carries %s', async (_name, page) => {
+    await withNine();
+    gh.left.set(9, 410);
+    jest.spyOn(app.get(GithubClient), 'openIssues').mockResolvedValueOnce(page as never);
+    await hourLater();
+    expect(singleReads()).toEqual([]);
+    expect(cached(9)).toBeDefined();
+  });
+
+  it('reads the list to its last page before it calls anything missing', async () => {
+    await withNine();
+    gh.pageSize = 1;
+    await hourLater();
+    expect(singleReads()).toEqual([]);
+    expect(cached(9)).toBeDefined();
+    expect(cached(5)).toBeDefined();
+  });
+
+  it('keeps an issue created five seconds ago that the list does not show yet', async () => {
+    await withNine();
+    ahead += PRESENCE_CHECK_MS;
+    const created_at = new Date(Date.now() - 5_000).toISOString();
+    poller().absorbIssue(FAKE_REPO, gh.issue({ number: 12, title: 'just filed', created_at, updated_at: created_at }));
+    gh.issues.delete(12);
+    await sweep();
+    expect(openLists()).toHaveLength(1);
+    expect(singleReads()).toEqual([]);
+    expect(cached(12)).toBeDefined();
+  });
+
+  it('asks at most once an hour', async () => {
+    await withNine();
+    ahead += PRESENCE_CHECK_MS - 60_000;
+    await sweep();
+    expect(openLists()).toHaveLength(0);
+    ahead += 60_000;
+    await sweep();
+    expect(openLists()).toHaveLength(1);
+    ahead += PRESENCE_CHECK_MS - 60_000;
+    await sweep();
+    expect(openLists()).toHaveLength(1);
+  });
+
+  it('asks nothing of a repo with no open issue cached', async () => {
+    gh.issues.clear();
+    gh.comments.clear();
+    // One closed issue: a repo with none at all has no mark, so every issues read is a whole one and counts as the check by itself.
+    gh.issue({ number: 9, title: 'closed', state: 'closed', state_reason: 'completed', updated_at: '2026-09-22T20:00:00Z' });
+    await sweep();
+    expect(cached(9)).toMatchObject({ state: 'closed' });
+    await hourLater();
+    expect(openLists()).toEqual([]);
+  });
+
+  it('asks once for each Sync now, whatever the hour', async () => {
+    await withNine();
+    gh.left.set(9, 410);
+    ahead += SWEEP_FLOOR_MS;
+    await poller().arm();
+    await poller().tick();
+    ahead += SWEEP_FLOOR_MS;
+    const before = openLists().length;
+    expect(await poller().sweepNow()).toEqual({ kind: 'done' });
+    expect(openLists()).toHaveLength(before + 1);
+    expect(cached(9)).toBeUndefined();
+
+    // The press is spent: the next timed sweep asks nothing.
+    await sweep();
+    expect(openLists()).toHaveLength(before + 1);
+  });
+
+  it('a press inside the floor, which sweeps nothing, is answered by the next sweep', async () => {
+    await withNine();
+    await poller().arm();
+    await poller().tick();
+    expect(await poller().sweepNow()).toEqual({ kind: 'done' });
+    expect(openLists()).toEqual([]);
+    await sweep();
+    expect(openLists()).toHaveLength(1);
+  });
+
+  it(`reads at most ${PRESENCE_READS_MAX} missing issues per check, and the rest at the next`, async () => {
+    const numbers = Array.from({ length: PRESENCE_READS_MAX + 3 }, (_, i) => 20 + i);
+    for (const number of numbers) gh.issue({ number, title: `n${number}`, updated_at: '2026-09-22T20:00:00Z' });
+    await sweep();
+    for (const number of numbers) gh.left.set(number, 410);
+    await hourLater();
+    expect(singleReads()).toEqual(numbers.slice(0, PRESENCE_READS_MAX));
+    expect(numbers.filter((n) => cached(n) !== undefined)).toEqual(numbers.slice(PRESENCE_READS_MAX));
+    await hourLater();
+    expect(numbers.filter((n) => cached(n) !== undefined)).toEqual([]);
+  });
+
+  it('ends on a rate limit, recorded as the repo’s, with no further read', async () => {
+    gh.issue({ number: 9, title: 'one', updated_at: '2026-09-22T20:00:00Z' });
+    gh.issue({ number: 10, title: 'two', updated_at: '2026-09-22T20:00:00Z' });
+    await sweep();
+    gh.left.set(9, 410);
+    gh.left.set(10, 410);
+    ahead += PRESENCE_CHECK_MS;
+    gh.failNext = { fragment: '/issues/9', status: 403, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(Math.floor(Date.now() / 1000) + 600) } };
+    await sweep();
+    expect(singleReads()).toEqual([9]);
+    expect(cached(9)).toBeDefined();
+    expect((await poller().summary(FAKE_REPO)).access).toBe('rate-limited');
+  });
+
+  it('forgets a transferred issue’s comments with its row', async () => {
+    await withNine();
+    gh.claim(record({ session: 'nine', released: { at: new Date().toISOString(), reason: 'stop', by: 'nine' } }), 9, 400);
+    await sweep();
+    expect(cachedIds()).toContain(400);
+    gh.left.set(9, 'futin/elsewhere');
+    await hourLater();
+    expect(cachedIds()).toEqual([100, 200]);
   });
 });
 

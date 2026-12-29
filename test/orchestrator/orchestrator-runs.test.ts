@@ -653,6 +653,7 @@ describe('GET /api/orchestrator/runs', () => {
         fresh: status === 'running',
         remote: true,
         repo: 'owner/repo',
+        projects: [fixture.project],
         queueTotal: null,
         // Multi-dashboard task 6: a remote run now says which machine it is on. A host a configured remote's launch is waiting for changes nothing
         // here — bug-57's rule is that NO remote run retires a local placeholder, whatever host it carries.
@@ -859,6 +860,7 @@ describe('GET /api/orchestrator/runs', () => {
         fresh: true,
         remote: true,
         repo: 'owner/repo',
+        projects: [fixture.project],
         queueTotal: null,
         host: 'pro-mac'
       };

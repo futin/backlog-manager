@@ -53,6 +53,7 @@ describe('a repo whose owner or name is only dots', () => {
     const client = new GithubClient(impl as unknown as typeof fetch);
     const answers = [
       await client.issues(repo, { token: TOKEN }),
+      await client.openIssues(repo, { token: TOKEN }),
       await client.comments(repo, { token: TOKEN }),
       await client.labels(repo, { token: TOKEN }),
       await client.executeRefs(repo, { token: TOKEN }),
@@ -122,6 +123,59 @@ describe('callStats', () => {
     expect(previous?.total).toBe(1);
     expect(current?.reset).toBe(4_600);
     expect(current?.tallies).toEqual([{ route: 'GET /repos/:repo/labels', repo: 'futin/x', calls: 1, notModified: 0 }]);
+  });
+
+  /* #1028 — a 502 from GitHub's edge carries no rate headers, and when it was the first answer after a boot its window kept `reset: null` for good. Every later
+     reset was then measured against nothing, so the window never turned: one tally for the process's whole life, and the warning below spent once. */
+  describe('when the first answer has no reset header', () => {
+    /** One client whose answers are served in order: `null` is a 502 without a rate header, the rest a 403 or 200 with the reset and remaining given. */
+    function answering(answers: ({ reset: number; remaining: number } | null)[]): GithubClient {
+      const queue = [...answers];
+      return new GithubClient((async () => {
+        const next = queue.shift()!;
+        if (next === null) return new Response('bad gateway', { status: 502 });
+        return new Response('[]', {
+          status: 200,
+          headers: { 'x-ratelimit-limit': '5000', 'x-ratelimit-remaining': String(next.remaining), 'x-ratelimit-reset': String(next.reset) }
+        });
+      }) as unknown as typeof fetch);
+    }
+    const T = 1_000;
+
+    it('takes the reset of the next answer that brings one, in the same window', async () => {
+      const client = answering([null, { reset: T, remaining: 4_000 }]);
+      await client.issues('futin/x', { token: TOKEN });
+      expect(client.callStats().rest.current).toMatchObject({ reset: null, total: 1 });
+      await client.issues('futin/x', { token: TOKEN });
+      const { current, previous } = client.callStats().rest;
+      expect(previous).toBeNull();
+      expect(current).toMatchObject({ reset: T, total: 2 });
+    });
+
+    it('then turns when the reset moves on, as any window does', async () => {
+      const client = answering([null, { reset: T, remaining: 4_000 }, { reset: T + 3_600, remaining: 4_999 }]);
+      for (let i = 0; i < 3; i++) await client.issues('futin/x', { token: TOKEN });
+      const { current, previous } = client.callStats().rest;
+      expect(previous).toMatchObject({ reset: T, total: 2 });
+      expect(current).toMatchObject({ reset: T + 3_600, total: 1 });
+    });
+
+    it('warns of an exhausted budget once in each window', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      try {
+        const spent = { reset: T, remaining: 0 };
+        const spentAgain = { reset: T + 3_600, remaining: 0 };
+        const client = answering([null, spent, spent, spentAgain, spentAgain]);
+        const seen: number[] = [];
+        for (let i = 0; i < 5; i++) {
+          await client.issues('futin/x', { token: TOKEN });
+          seen.push(warn.mock.calls.filter((c) => String(c[0]).includes('GitHub REST budget exhausted')).length);
+        }
+        expect(seen).toEqual([0, 1, 1, 2, 2]);
+      } finally {
+        warn.mockRestore();
+      }
+    });
   });
 
   it('keeps one window while the reset wobbles by a second, as GitHub does', async () => {

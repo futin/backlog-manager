@@ -37,6 +37,7 @@ import {
   pickFrom,
   projectDispatchGate,
   runClaimBlock,
+  runIsOf,
   EFFORTS,
   MODELS,
   DEFAULT_MODEL
@@ -44,7 +45,7 @@ import {
 import { appendFinishClause, composePrompt, orchestrateSessionName, resumeSessionName, sessionName, stopSessionName } from './prompt.util';
 import { clearPauseRequest, controlHome, pauseRequestEffective, readPauseRequest, stopRequestEffective, writePauseRequest } from '../orchestrator/pause-control.util';
 import { WatchdogStateService } from '../orchestrator/watchdog-state.service';
-import { RemoteStartingService } from '../orchestrator/remote-starting.service';
+import { RemoteStartingService, orchestrateScope } from '../orchestrator/remote-starting.service';
 import { StartingRunsService } from '../orchestrator/starting-runs.service';
 import { RemoteRunsService } from '../orchestrator/remote-runs.service';
 import { FIX_LOOP_LIMIT_DEFAULT, JIRA_PROMPT_MAX, RESUME_LOCKED_CODE, RUN_IN_PROGRESS_CODE, RUN_STALE_MS } from '../../../shared/types';
@@ -321,11 +322,11 @@ interface LaunchOpts {
 }
 
 /**
- * `remoteOrchestrateSpawning`'s key: the machine id and the project path, NUL-joined because neither can contain one. Never asked for a `home: true` machine:
+ * `remoteOrchestrateSpawning`'s key: the machine id and the project's repo (`orchestrateScope`), NUL-joined because neither can contain one. Never asked for a `home: true` machine:
  * Home and each local entry reserve the project itself (`StartingRunsService.reserve`), since they are one checkout and one `orchestrate.mjs init`.
  */
 function spawningKey(project: string, m: Machine): string {
-  return `${m.id}\u0000${project}`;
+  return `${m.id}\u0000${orchestrateScope(project)}`;
 }
 
 /** The 409 of a run somebody asked to end, said by `resume()` and again by `spawnResume` right before the spawn goes out. */
@@ -379,7 +380,7 @@ export class AgentsService {
   unqueueBudgetMs = UNQUEUE_BUDGET_MS;
 
   /**
-   * REMOTE orchestrates between their locks and their spawn's answer (#719), keyed by `spawningKey` — (machine, project), the key
+   * REMOTE orchestrates between their locks and their spawn's answer (#719), keyed by `spawningKey` — (machine, repo), the key
    * `remoteStarting.projectBlock` uses, so each remote's reservations are as independent as their starting records. Home's half, which every local entry
    * shares, lives in `StartingRunsService` (#877), beside the starting entries it hands over to, because `POST /api/trackers/sync` has to read
    * it and `orchestrator/` cannot import this module. Memory only, like `starting`: a restart mid-spawn loses nothing worth keeping, since the request that
@@ -1446,9 +1447,9 @@ export class AgentsService {
    * `RUN_IN_PROGRESS_CODE` tells OrchestrateSheet to close and hand the screen to the Runs page, which lists home's runs, so a remote refusal
    * carrying it would close the sheet onto a page that shows nothing.
    *
-   * 1. Starting on that machine — keyed (project, machine), so a drain starting on Pro blocks a second one to Pro and nothing else. Until the remote's
+   * 1. Starting on that machine — keyed (repo, machine), so a drain starting on Pro blocks a second one to Pro and nothing else. Until the remote's
    *    first claim lands no other record says a run is coming, which is the bug-21 gap one machine over.
-   * 2. Live on that machine — a remote run of this project whose host is the machine's own. `status === 'running'`, fresh or not: `orchestrate.mjs init`
+   * 2. Live on that machine — a remote run of this project's repo, whichever registered checkout is asking (`runIsOf`, #1028), whose host is the machine's own. `status === 'running'`, fresh or not: `orchestrate.mjs init`
    *    on that machine refuses any `running` run file, crashed included, so a spawn here would only boot a session that dies at `init`. A run on
    *    another host, or one whose claims carry no host, is not this machine's and does not block.
    */
@@ -1457,7 +1458,7 @@ export class AgentsService {
     if (this.remoteStarting.projectBlock(project, m.id, Date.now()) !== null || this.remoteOrchestrateSpawning.has(key)) {
       throw new HttpException({ error: `${project} is already starting on ${m.label}` }, 409);
     }
-    const live = this.remoteRuns.listFrom(intervals).find((r) => r.project === project && r.host === m.host && r.status === 'running');
+    const live = this.remoteRuns.listFrom(intervals).find((r) => runIsOf(r, project) && r.host === m.host && r.status === 'running');
     if (live !== undefined) throw new HttpException({ error: `a run of ${live.repo} is live on ${m.label}` }, 409);
   }
 

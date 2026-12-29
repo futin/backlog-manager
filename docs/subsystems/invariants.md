@@ -2511,15 +2511,16 @@ writes is the durable trace; a restart costs only the `Starting on` badge for th
 
 It has TWO keys because the two launches block different things. A card dispatch is keyed by (project, item) and blocks a second launch of THAT ITEM on ANY
 machine, home included: until the remote session's first claim lands nothing on the tracker says the item is taken, so every claim check a home dispatch reads
-would wave a second session onto the same issue. That is intended — the block is the item's, not the machine's. A remote orchestrate is keyed by (project,
-machine) and blocks only a second remote orchestrate of that project to that machine, never another machine and never home, because two machines may drain one
+would wave a second session onto the same issue. That is intended — the block is the item's, not the machine's. A remote orchestrate is keyed by (repo,
+machine) — the repo and not the path, because a second checkout registered here is the same drain on the same tracker (#1028) — and blocks only a second remote
+orchestrate of that repo to that machine, never another machine and never home, because two machines may drain one
 tracker project at once (the claim protocol keeps their items disjoint). So what a remote launch never blocks is a local RUN; what it does block is one ITEM,
 for the minutes before its claim shows.
 
 An entry dies on the first of: a claim by the entry's `host` (a copy of the machine's `host` taken at mark time, because the machine list is re-read per request
 and an entry edited away must not be answered for by a lookup made later) is on the item, live or released, with a comment id above the entry's floor — the
 highest claim comment id the tracker cache held for the issue at mark time — and made since the launch was sent, less `CLAIM_HEARTBEAT_SKEW_MS` (five minutes,
-because the stamp is the other machine's clock); a remote run of that project on that host started at or after `requestedAt`; or
+because the stamp is the other machine's clock); a remote run of that repo on that host started at or after `requestedAt`; or
 `RUN_STALE_MS`. The floor is what keeps an earlier session's claim from reading as this launch's landing, and the instant does the same when the floor was read
 from a cache that had no comments yet, as after a boot. Released counts because a release edits the comment
 and never deletes it, and a groom claims and releases inside one or two poll intervals: when the rule needed the claim LIVE, a sweep that missed that window
@@ -4561,6 +4562,14 @@ used to cost a request on every sync for good. "Closed" alone would be too early
 that window would stay cached as a fresh remote run, which is the ghost above. An issue missing from the cache counts as open. What is accepted: a claim deleted
 on another machine after its issue closed and its heartbeat lapsed stays cached until a restart.
 
+**A gone ISSUE is invisible to it as well, and takes one more question (#1028).** A deleted issue answers `410`, which the reconcile took for the repo's
+failure: a deleted claimed issue kept the whole repo on `error`, and the labels and the later claimed issues were never reached. Both `404` and `410` now mean
+the issue is gone, since the repo-wide reads just succeeded, and `forgetIssue` drops its row with its comments. An issue nobody had claimed was never asked
+about at all, so it stayed on the board as open work. `checkPresence` lists the open issues whole, once an hour and once per `Sync now`, and reads by number
+whatever the cache holds open and the list lacks. The list alone forgets nothing, because it lags and can be cut short; the single read is the evidence, a
+`200` naming another repo included, which is where GitHub sends a transferred issue's old number. An hour, and not every tick, because the list is not
+conditional. What is accepted: a deleted CLOSED issue stays in Done until a restart, since finding it would take a read of every issue the repo ever had.
+
 That is also why `readClaim` does not trust a cache MISS. A miss means "this process has not seen it", never "nobody holds it" — a server that started after
 the claim, or a second machine's server, has every right to one — so it falls back to a single fresh per-issue read. The cache stays the fast path and the
 common one; the fallback is what makes the answer safe to act on.
@@ -5965,6 +5974,12 @@ archived `runs/*.json` (read by NAME, through `archivedRunFiles`) — carries it
 would make "which one is right" a per-field question.
 
 **`project` is this machine's registry path for the repo**, never anything a claim says; a claim carries no path, and another machine's would mean nothing here.
+
+**A remote run belongs to the repo, so it carries every checkout of it (#1028).** Two checkouts of one repo can be registered here, and `project` can name only
+the first. Four readers compared it with the path they had in hand, so for the second checkout the live run did not exist: a second drain could be launched to
+the machine already running one, a launch kept its `Starting on` line until it aged out, a queued label read stale, and the Runs filter came back empty.
+`projects` is the whole list, in registry order, and `runIsOf` (`shared/agent.ts`) is the one question about it. One row per checkout was the other option, and
+would have counted one run twice in every list and total. `test/guards/remote-run-project.test.ts` fails on a new direct comparison.
 
 **Status is not the spec's "else the last-touched claim's outcome".** It is the newest `finished` stamp's status when no OTHER claim in the group heartbeated
 after it; otherwise `running`, `fresh` by the newest heartbeat. The spec's rule would report a crashed run as finished, and "a crashed run renders as crashed,

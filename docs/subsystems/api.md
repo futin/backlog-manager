@@ -205,11 +205,11 @@ repo is not known to be off) before any request to GitHub or the dashboard — t
 [tracker.md](../../.claude/rules/tracker.md) (the sync-off rule). `backlog.mjs` prints the `error` verbatim and exits `1` through its generic non-2xx path — not
 `5`: the stack is up, the setting is the refusal.
 
-`GET /api/github/calls` (`tracker.controller.ts`) is read-only and token-free: what THIS server sent GitHub, per route template and repo (`GET /repos/:repo/issues` on `futin/x`), in each pool's current and previous rate window (`GithubClient.callStats`, in memory, gone on restart; a window rotates only when `x-ratelimit-reset` moves forward by more than `WINDOW_JITTER_S`, 60 s, since the header wobbles by a second inside one window). The hourly budget is the token owner's and every `gh` on the machine draws on it, so `total` beside `limit - remaining` says whether this server spent it. The first REST answer of a window with `remaining: 0` also logs the top ten rows once (`GitHub REST budget exhausted`), so the record outlives the process.
+`GET /api/github/calls` (`tracker.controller.ts`) is read-only and token-free: what THIS server sent GitHub, per route template and repo (`GET /repos/:repo/issues` on `futin/x`), in each pool's current and previous rate window (`GithubClient.callStats`, in memory, gone on restart; a window rotates only when `x-ratelimit-reset` moves forward by more than `WINDOW_JITTER_S`, 60 s, since the header wobbles by a second inside one window, and one opened by an answer without that header takes the first reset a later answer brings). The hourly budget is the token owner's and every `gh` on the machine draws on it, so `total` beside `limit - remaining` says whether this server spent it. The first REST answer of a window with `remaining: 0` also logs the top ten rows once (`GitHub REST budget exhausted`), so the record outlives the process.
 
 `POST /api/github/sweep` (`tracker.controller.ts`, guarded like the agents POSTs) is the GitHub popover head's `Sync now`, every repo or one with `{ repo }`. It
 writes nothing: it asks `TrackerPollerService.sweepNow` for one sweep of `sweepTargets` — the named repo or every connected one, less any `off` or asleep —
-regardless of their intervals, joins a sweep already in flight, and answers `done` with no call inside `SWEEP_FLOOR_MS` (5 s) of the last one. A press naming
+regardless of their intervals, each with one check for open issues that have left the repo (#1028), joins a sweep already in flight, and answers `done` with no call inside `SWEEP_FLOOR_MS` (5 s) of the last one. A press naming
 its repo joins a running sweep only when that sweep syncs the repo (`sweepRun`), else forces the repo and sweeps again once the running one settles, and is
 floored on that repo's own last sync (`lastSyncAt`), never on the last sweep's end — a sweep that skipped the repo as not due used to answer it `done` with
 nothing read (#712); then
@@ -618,9 +618,9 @@ The other fields pass through unchecked, because no page prints or walks them. S
 `orchestrate.mjs` is that directory's only writer; this module never writes it, and caches nothing in it but `archive()`'s parse memo of archived run files. Beside those endpoints sit three pieces of state this module
 owns: `watchdog-state.service.ts` (in memory — what the watchdog did, annotated onto `/api/orchestrator/runs` as `watchdog` on crashed runs only),
 `remote-starting.service.ts` (in memory — a launch sent to a remote machine's dashboard — a card dispatch keyed by (project, item), blocking that item on every
-machine, a remote orchestrate keyed by (project, machine), blocking only a second one to that machine — surfaced as `remoteStarting` and NEVER in `starting`,
+machine, a remote orchestrate keyed by (repo, machine), so by every checkout of it, blocking only a second one to that machine — surfaced as `remoteStarting` and NEVER in `starting`,
 because `starting` blocks home's own lock and a remote launch must block none of it; it clears on a claim by the host above the floor recorded at mark time
-and made since the launch was sent (live or released), on a remote run of that project on
+and made since the launch was sent (live or released), on a remote run of that repo on
 that host starting at or after `requestedAt`, or past `RUN_STALE_MS`, and is swept whenever the payload is read), `remote-runs.service.ts` with its pure half
 `remote-runs.util.ts` (no state at all — other machines' runs, re-derived per request from the poller's cached
 claim comments into the payload's separate `remote` array, each item's verification keeping only its last entry's `tail`, `lastTailOnly`, #761 — a current driver publishes no output, #1030), `starting-runs.service.ts` (in memory — a spawn this server itself requested, surfaced as the payload's separate `starting` array so a board-started run is
