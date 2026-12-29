@@ -1,8 +1,9 @@
 // backlog-execute's low-risk diff classifier. After execute opens a PR with `--low-risk-auto-merge`, it runs `low-risk.mjs --base <base>` in its tree and only
 // a verdict of `lowRisk: true` lets it arm GitHub auto-merge. The rule is LISTED OR REFUSED (#911): every file must be a kind this file names — docs, tests or
 // patch source (`kindOf`) — and a path that is none of them refuses the whole change, so a path nobody thought of costs a person one click instead of merging
-// unseen. The lasting description is docs/subsystems/skills.md. The rules must hold on ANY registered project, so nothing here reuses `scripts/ci-scope.mjs`,
-// whose prefixes are this repo's. They are constants, not per-project configuration.
+// unseen. Markdown an agent reads as instructions (a skill, a command, a rule file, anything in a dot folder) is not docs at any depth (#1030). The lasting
+// description is docs/subsystems/skills.md. The rules must hold on ANY registered project, so nothing here reuses `scripts/ci-scope.mjs`, whose prefixes are
+// this repo's. They are constants, not per-project configuration.
 //
 // Exit codes: 0 for either verdict (a git failure is a `lowRisk: false` verdict whose reason is git's error, never a crash), 2 for a usage error.
 //
@@ -22,6 +23,15 @@ const DOC_EXTENSIONS = new Set(['.md', '.mdx', '.markdown', '.rst', '.adoc']);
 const DOC_BASENAME = /^(readme|license|changelog|notice|authors|contributing)(\.txt)?$/i;
 // Markdown that is behaviour, never docs (still patch-eligible: `isPatchSource`).
 const AGENT_INSTRUCTIONS = /^(claude|agents|gemini)\.md$/i;
+// The rest of the Markdown that is behaviour, by where it lives (#1030): a skill, a command, a prompt or a rule file steers an agent whichever tool's folder
+// holds it and however deep, and docs carry no size limit, so reading one as documentation let a 500-line rewrite of it merge unseen. None of it is docs, and
+// what `isPatchSource` does not name is then on no list, so any change to it is refused. It does name two: the three names above wherever they sit, and a root
+// `agents/<name>.md`; those two stay patch source, under the patch limits. `docs/skills/x.md` is a page ABOUT skills — hence the first-segment exception, which
+// covers the folder names alone: a dot folder or a `SKILL.md` below `docs/` still steers a tool. A name with a middle part (`CLAUDE.local.md`,
+// `AGENTS.override.md`) is read by the same tools as the plain one, so it counts here too.
+const INSTRUCTION_FILE = /^(skill|(claude|agents|gemini)\..+)\.md$/i;
+const INSTRUCTION_DIRS = new Set(['skills', 'agents', 'commands', 'prompts', 'rules', 'hooks']);
+const DOCS_ROOTS = new Set(['docs', 'doc']);
 
 // Extensions and special names compare in any case, the names below through a lower-cased path. TEST_DIRS and TEST_NAME are the exception, on purpose: a file
 // read as a test has no size limit, so reading MORE spellings as tests would accept what the patch limits refuse.
@@ -83,11 +93,17 @@ function isDenied(file) {
   );
 }
 
+// Whether a file's place says an agent or a tool reads it as instructions.
+function isInstructionPlace(dirs, base) {
+  if (INSTRUCTION_FILE.test(base) || dirs.some((dir) => dir.startsWith('.'))) return true;
+  if (dirs.length > 0 && DOCS_ROOTS.has(dirs[0].toLowerCase())) return false;
+  return dirs.some((dir) => INSTRUCTION_DIRS.has(dir.toLowerCase()));
+}
+
 function isDocs(file) {
-  const segments = file.split('/');
-  const base = segments[segments.length - 1];
-  if (segments[0].toLowerCase() === 'agents' && segments.length > 1) return false;
-  if (AGENT_INSTRUCTIONS.test(base)) return false;
+  const dirs = file.split('/');
+  const base = dirs.pop();
+  if (AGENT_INSTRUCTIONS.test(base) || isInstructionPlace(dirs, base)) return false;
   return DOC_EXTENSIONS.has(extensionOf(base)) || DOC_BASENAME.test(base);
 }
 

@@ -57,7 +57,7 @@ When a review says `fix` and the item's `fixLoops` is at or past the run's `fixL
 ceiling — stop looping and hand it to a human:
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" attention <id> --kind fix-exhausted --detail "<n> fix loops (limit <limit>), still: <verdict summary, your words> — report at <dir>/reviews/<id>-<k>.md"
+node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" attention <id> --kind fix-exhausted --detail "<n> fix loops (limit <limit>), still: <verdict summary, your words> — report at reviews/<id>-<k>.md in the run directory"
 ```
 
 `<n>` is the item's own `fixLoops` and `<limit>` that `fixLoopLimit`, both the numbers themselves, off the run file. Never write the limit in place of the

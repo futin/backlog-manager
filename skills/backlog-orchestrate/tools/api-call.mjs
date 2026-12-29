@@ -117,7 +117,7 @@ async function main(argv) {
   }
 
   // `-` reads stdin, for a body too long to sit safely on a command line — a
-  // `state` heartbeat carries a whole queue item, verification tails included.
+  // `state` heartbeat carries a whole queue item, its verification rows included.
   // Read synchronously from fd 0 rather than through a stream: this process
   // has one job and nothing to interleave with, and a stream would be a second
   // handle to account for in the exit argument above.

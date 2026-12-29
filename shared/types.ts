@@ -4331,6 +4331,7 @@ export interface ItemHold {
   /** `<user>@<host>` as the claim records it. Absent means "not recorded", never "this machine". */
   host?: string;
   branch?: string;
+  /** Relative to the project root on `host`, absent for a tree outside it (#1030). Absolute on a claim an older driver wrote. A fact to read, never a path to open. */
   worktree?: string;
   /** The run's own words from its attention comment, trusted authors only. */
   reason?: string;
@@ -4419,6 +4420,9 @@ export interface ClaimRun {
  * tool reading a run file that may predate any of them, and a reader on the
  * other side of a version gap must degrade to "says less" rather than to a
  * crash.
+ *
+ * The comment is public on a public repository, so two fields say less than the run file (#1030): every `verification` row's `tail` is `''`, and `worktree`
+ * is relative to the project root (`.worktrees/31`), `null` for a tree outside it. A claim an older driver wrote carries the output and an absolute path.
  */
 export interface ClaimState {
   stage?: RunStage;

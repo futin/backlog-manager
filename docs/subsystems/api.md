@@ -598,7 +598,7 @@ because `starting` blocks home's own lock and a remote launch must block none of
 and made since the launch was sent (live or released), on a remote run of that project on
 that host starting at or after `requestedAt`, or past `RUN_STALE_MS`, and is swept whenever the payload is read), `remote-runs.service.ts` with its pure half
 `remote-runs.util.ts` (no state at all — other machines' runs, re-derived per request from the poller's cached
-claim comments into the payload's separate `remote` array, each item's verification keeping only its last entry's `tail`, `lastTailOnly`, #761), `starting-runs.service.ts` (in memory — a spawn this server itself requested, surfaced as the payload's separate `starting` array so a board-started run is
+claim comments into the payload's separate `remote` array, each item's verification keeping only its last entry's `tail`, `lastTailOnly`, #761 — a current driver publishes no output, #1030), `starting-runs.service.ts` (in memory — a spawn this server itself requested, surfaced as the payload's separate `starting` array so a board-started run is
 visible before `init` writes a run file), and the one file it genuinely writes here: `pause-control.util.ts` — the pause request `orchestrate.mjs` reads back at its two dispatch gates, the one file in this
 system travelling server → tool (the watchdog's own settings, `watchdog-config.repository.ts`, are a database document). The tracker sync intervals (#17, now in the database) are written through `tracker-sync.controller.ts` here and owned by `tracker/tracker-sync.repository.ts` — see
 "Each repo on its own interval" under `tracker/` for why the route lives in this module.

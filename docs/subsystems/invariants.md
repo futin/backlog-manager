@@ -5842,9 +5842,21 @@ Three more commands publish to the issue, each after the run file is written and
   `ATTENTION_LINE` cannot import each other and agree through a source-reading guard (`test/runs/remote-runs.test.ts`, G-1). The server reads one only from an
   author `trustedAssociation` accepts (#266), the rule a claim comment is held to — anyone can comment on a public repo. **Known risk:** GitHub may not notify
   a user of their own `@mention`, and the token is the user's own; the fix for that is a GitHub App identity (spec §15), not a workaround here.
+  A park the tool words itself publishes a shorter text than the run file records (#1030, below).
 - **`heartbeat` heartbeats every claim the run still holds** — `claim` set and the stage not in `CLAIM_RELEASE_STAGES`, so `needs-answers` is included. Before
   this it stamped only `run.json`, and a review longer than fifteen minutes let the in-flight claim go stale and read as crashed on another machine. A driver
   cannot run it while its reviewers do, so a review's beats come from `keepalive` (#951), which heartbeats the same claims.
+
+**What a run publishes is public on a public repository, so it says less than the run file (#1030).** Until then the claim carried the last 20 lines every
+verify command printed, and those commands run with the driver's whole environment: a suite that ends by printing a connection string put it on the issue. The
+claim now carries each command and its result, which is the evidence behind a merge, and no output. Removing secrets by pattern was rejected, because it misses
+whatever nobody listed; the cost is that another machine's Runs page shows a red check without its output, and says which machine has it. The worktree is
+published relative to the project root, because an absolute path carries the OS user name. A park the TOOL words (`merge-check`, `worktree`, `cleanup`) has two
+texts for the same reason: SKILL.md's "your own words, never a quote" binds the driver's `--detail`, but these were composed from paths, file names and git's
+error line and posted as they were. `parkWithTexts` takes both texts as required arguments and is the only code that may hand `cmdAttention` a detail, and a
+test over the source holds that. `leftover`'s `detail` is the one tool text the driver passes on as `--detail`, so it is written to be published, and
+no `--detail` or `--note` the skill prescribes names a path on this machine (`orchestrate-prompts.test.mjs`). A claim comment written before this is not
+rewritten.
 
 And **`abort` gives every claim the run still holds back** (bug-40) — the same "still holds" predicate `heartbeat` uses, over the same queue, immediately
 before `abort` delegates to `cmdFinish`. Until bug-40 the only caller of `trackerRelease` was the `stage` path's `CLAIM_RELEASE_STAGES` check, and an abort
@@ -5893,8 +5905,9 @@ Task-48, spec §7.3. `GET /api/orchestrator/runs` carries a third top-level arra
 (`deriveRemoteRuns`, `server/src/orchestrator/remote-runs.util.ts`): group the repo's claims by `run.runId`, one queue item per issue from its newest claim,
 the run facts off any member, `finished` off whichever claim `finish` stamped. A remote item carries a verification `tail` on its LAST entry only, every
 earlier entry's emptied to `''` (#761): tails were 504 KB of a 1.09 MB payload sent every 5 s per open tab, and the client draws only the last entry's tail
-(`rowsFromLive`). The derivation itself is still rebuilt per request — it depends on the clock, and this service keeps no cache of its own. Measured again on
-2026-12-17 (#826), the whole runs route took 45–61 ms and 730 KB, against about 65 ms and 1.09 MB when #761 declined the memo, so nothing has reopened that.
+(`rowsFromLive`). Since #1030 a driver publishes no output, so only a claim an older one wrote has a tail to keep; a red last row without one reads
+`output is on <host>` in the detail sheet.
+The derivation itself is still rebuilt per request — it depends on the clock, and this service keeps no cache of its own. Measured again on 2026-12-17 (#826), the whole runs route took 45–61 ms and 730 KB, against about 65 ms and 1.09 MB when #761 declined the memo, so nothing has reopened that.
 
 **It is never a member of `runs`, for a stronger reason than `starting`'s.** `runs` means "this machine's run files, one per project", and three things lean on
 exactly that: the `RUN_IN_PROGRESS_CODE` lock, which would 409 a local Orchestrate because another machine is draining the same project — spec §7.4 says two

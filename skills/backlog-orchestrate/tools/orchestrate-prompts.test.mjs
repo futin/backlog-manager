@@ -2057,7 +2057,6 @@ const NOTE_PLACEHOLDERS = new Map([
   // `isItemId`, and paths/refs it read out of git. None can carry a
   // backtick or an apostrophe by construction.
   ['<id>', 'a validated item id'],
-  ['<dir>', 'the run-state directory this run resolved'],
   ['<path>', 'a worktree path this run created'],
   // task-44. Read out of git, never composed by a model: `<base>` is the run's
   // own recorded base, which `assertUsableBase` proved is a legal ref name
@@ -2071,8 +2070,8 @@ const NOTE_PLACEHOLDERS = new Map([
   // Composed by the tool in this repo, not by a model: `plan --json`'s own
   // fixed refusal strings.
   ["<the gate's own reason>", "the ungroomed gate's own fixed wording"],
-  // `leftover`'s own `detail`: fixed words around the item id and two paths this
-  // run derived from its own project root, composed in `probeLeftover` and pinned
+  // `leftover`'s own `detail`: fixed words around the item id and its tree's
+  // path from the project root, composed in `probeLeftover` and pinned
   // by leftover/worktree 5, 5b and 5c (5c is the archive-diff failure, whose git
   // error rides in a separate `gitError` field the body never quotes).
   // Nothing a model or a person wrote.
@@ -2139,6 +2138,12 @@ test("every --detail and --note value is the driver's own words", () => {
         value,
         /verbatim|word for word|as the reviewer wrote|as written/i,
         `a --detail/--note value asks for a verbatim quote of prose the run did not compose: "${value}" (${path.basename(file)})`
+      );
+      // #1030: a tracker project publishes the value, and a path on this machine carries its user's name. `.worktrees/<id>` says the same.
+      assert.doesNotMatch(
+        value,
+        /\$PWD|\$\{|<dir>|<root>|~\/|(^|[\s`(])\/\w/,
+        `a --detail/--note value holds a path on this machine: "${value}" (${path.basename(file)})`
       );
       for (const [placeholder] of value.matchAll(/<[^>]*>/g)) {
         seen.add(placeholder);
@@ -2221,7 +2226,7 @@ test('every park instruction gives fixed --detail words and never quotes tool te
     // The fix-exhausted entry names the report the exhausting verdict came from: a verify-red loop re-reviews, so that can be review 3 and review 2 an approve.
     [
       'references/check-failures.md',
-      '— report at <dir>/reviews/<id>-<k>.md"',
+      '— report at reviews/<id>-<k>.md in the run directory"',
       'the fix-exhausted entry points at the report its verdict came from, not a fixed -2.md'
     ],
     // Fix loop 1: the exit-9 row and its tracker.md restatement said "park the item with the server's own sentence in the detail" — the same defect in a
