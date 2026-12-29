@@ -87,11 +87,14 @@ with zero mapped projects, else `connected`.
 The review project ([spec](../superpowers/specs/2026-11-13-coderabbit-review-design.md), mocks under
 [`2026-11-13-coderabbit-review-mockups/`](../superpowers/specs/2026-11-13-coderabbit-review-mockups/)) adds one field to a cached open MR, `review:
 GitlabReview | null`, and one action to Jira — `review`, which starts a session that asks CodeRabbit for a review or fixes what it found. The server stays
-read-only toward GitLab: the trigger comment and the fixes are the session's, through `mr-review-loop` and its own project-scoped token.
+read-only toward GitLab: the trigger comment and the fixes are the session's, through `mr-review-loop` and its own project-scoped token. The delivery track
+grew a `Review` step for it (`DeliveryTrack`, `lib/delivery.ts`).
 
 **What is read.** After an open MR's detail read, `GET …/merge_requests/:iid/discussions?per_page=100&page=N`, at most `GITLAB_REVIEW_PAGES` (3) pages. It is
 read when it never was, when the MR's `updated_at` differs from the one stored at the last successful read (`ProjectCache.reviewSeen`, server-only), or — GitLab
-need not bump `updated_at` when a thread is resolved — when the state is `reviewing` or `open` and the facts are over `REVIEW_REREAD_MS` (10 min) old. A page
+need not bump `updated_at` when a thread is resolved — when the state is `reviewing` or `open` and the facts are over `REVIEW_REREAD_MS` (10 min) old. A
+previous read that failed is always due as well (`reviewDue`): the facts it kept are stale by definition, and their state may have moved off `reviewing` or
+`open` since, which would park them until the MR next changed. A page
 that does not answer 200 with an array fails the whole read, so a fold is never built from a partial set; a full third page sets `capped`. A 429, a 401 and an
 unanswered call behave exactly as in the detail read. Merged and closed MRs are not read and carry `null`, meaning not read — never "no review".
 
@@ -130,11 +133,6 @@ click, so a review is decided on the age of the last read and the sheet's half i
 `leadMr`, `deliveryLook` (the chip text, the word, the tone and the track), `bandDelivery` (the band half's pills, dot and age) with `bandTotals` its sentence, and the `DeliveryFilter` values. The surfaces — the Sources row
 (`SourcesGroup.tsx`, `lib/service-status.ts`), `MrChip` on the cards, `GitlabBandLine` on the band's row, the List's Delivery column, `DeliveryPane` in Detail
 with `DeliveryTrack` (`components/ui/`), and the Delivery quick filter — are drawn as [`.claude/DESIGN.md` §8.9.6](../../.claude/DESIGN.md) specifies.
-
-## Room for project 2
-
-Spec §9's room for a second project was used by the CodeRabbit review work above: `GitlabMr` grew a `review` field, the track a `Review` step, and the server
-stayed read-only toward GitLab — the notes and the fixes are the session's, with its own project-scoped token.
 
 <!-- docs-sync:
   sources:

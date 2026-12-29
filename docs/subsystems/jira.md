@@ -172,8 +172,9 @@ The refusals are mapped once: an unreadable store (`DatabaseUnavailableError`, o
 ### The issue writes (phase 3)
 
 Two more POSTs in the same controller, the first calls this server makes that change anything in Jira: `POST /api/jira/issue/assign` `{ key }` and
-`POST /api/jira/issue/transition` `{ key, transitionId }`. The key travels in the body, not the path. They are the board's ONLY Jira writes — a third is a new
-rule, not another route ([invariants.md](invariants.md#the-boards-jira-writes-are-assign-transition-and-the-mention-reply-nothing-else)). The order is the config writes'
+`POST /api/jira/issue/transition` `{ key, transitionId }`. The key travels in the body, not the path. They are the board's two writes to an issue's own
+fields; its third Jira write is the mention reply (`POST /api/jira/mentions/reply`), and a fourth is a new rule, not another route
+([invariants.md](invariants.md#the-boards-jira-writes-are-assign-transition-and-the-mention-reply-nothing-else)). The order is the config writes'
 (guard → validate → configured → the poller), and the controller maps what comes back through `unwrapJira` (§8's table above, `retryAt` verbatim) plus its two
 own sentences.
 
@@ -466,7 +467,7 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   With both pills in the rail bar each drops its age (a CSS rule in the 700 px block). The Settings › General ›
   Sources card (`components/settings/SourcesGroup.tsx`) carries one Jira row from the same `useJira`, drawn whatever Jira's state — `configured · <site> · N
   boards`, `not configured`, or `checking…`/`unavailable` before Jira has answered — with no control, because a board's interval is set on Setup. While
-  configured it carries one link, `Jira › Setup ↗`, which is `onOpenJiraPage('setup')` threaded down from `App` through `SettingsView`: the tree's own pair,
+  configured it carries one link, `Jira setup`, which is `onOpenJiraPage('setup')` threaded down from `App` through `SettingsView`: the tree's own pair,
   never a switch of the card's own.
 
 ## The skill (phase 4)
@@ -581,17 +582,16 @@ pairs, each capped at `JIRA_PAIR_LIST_CAP` (1,000, oldest out). **A file that do
 session id, a known `how` or a `startedAt` is kept raw in `importUnplaced` at import and skipped on load, with a warning. Until the load ends the store refuses (503). A write-through that fails is logged and sets `saveError`, so a launch never
 fails for it. Retention (`JIRA_HISTORY_PER_KEY` 20, `JIRA_HISTORY_MAX_AGE_MS` 90 days) runs on every save.
 
-The methods, by what reads them. **The Run's** — `reserve` (the synchronous per-key Run gate: quiet-only for a Run; for a review, by where the key's sessions
-are — it refuses another review or a Run `locate` cannot place), `runBlock` (why a Run is refused), `confirm` (over a live `branch` or `manual` link for the
-same pair it upgrades that entry to `run`), `release` (a `starting` entry only), `keepUnanswered` (a spawn whose outcome is unknown: its
-`starting` entry stands for `RUN_STALE_MS`, 15 min, #877) — and the reads that serve them, `get`, `snapshot` (the status payload's
-`live`), `confirmed` and `hasConfirmed`, all of which see `run` links alone. **The reconciler's and the page's** — `links`, `liveLinks` and `hasLive` (every
-`how`), `end(key, sessionId, reason)`, `reattach`, `markQuiet` and `clearQuiet`, and the dashboard cache `setRows`, `rowsAt`, `rowFor`, `activeRows` (the
-`working` and `question` rows, the review dispatch's branch gate's read), `markUnreachable`, `reachable`, `notePageRead`, `pageOpen` and `onPageOpened`, which
-is memory only and never stored. `reposChanged`, which `POST /api/jira/repos` calls after a save, tells every `onReposChanged` listener — the reconciler
-and, since the GitLab connection, the GitLab poller, each re-arming. `addLink`, `unlink`, `isSuppressed`, `unsuppress`, `markNeverLink` and `isNeverLink` are
-for branch-detected and hand-made links: the reconciler's detection pass makes the first, and `POST /api/agents/jira-link` the second
-([below](#post-apiagentsjira-link-and-jira-unlink)). There is no `clear`: a session ends, it is not deleted. Live links are capped at `JIRA_LIVE_CAP` (100, a
+The methods are declared in `server/src/jira/live.service.ts`; what their names do not say is this. `reserve` is the synchronous per-key gate, and it judges
+the two kinds differently: a Run only on a quiet key, a review by where the key's sessions are — it refuses another review, or a Run `locate` cannot place —
+and `runBlock` says why a Run is refused. `confirm` over a live `branch` or `manual` link for the same pair upgrades that entry to `run`. `release` ends a
+`starting` entry only. `keepUnanswered` is for a spawn whose outcome is unknown: its `starting` entry stands for `RUN_STALE_MS` (15 min, #877). The reads that
+serve the Run — `get`, `snapshot` (the status payload's `live`), `confirmed` and `hasConfirmed` — see `run` links alone, while the reconciler's and the page's
+`links`, `liveLinks` and `hasLive` see every `how`. `activeRows` is the `working` and `question` rows, read by the review dispatch's branch gate. The dashboard
+rows and whether a page is open (`notePageRead`) are memory only and never stored. `reposChanged`, which `POST /api/jira/repos` calls after a save, tells every
+`onReposChanged` listener — the reconciler and, since the GitLab connection, the GitLab poller, each re-arming. The reconciler's detection pass makes the
+branch-detected links, and `POST /api/agents/jira-link` the hand-made ones ([below](#post-apiagentsjira-link-and-jira-unlink)).
+There is no `clear`: a session ends, it is not deleted. Live links are capped at `JIRA_LIVE_CAP` (100, a
 `starting` one counted): one more ends the oldest live link as `expired`, never a
 `starting` one; a live link older than `JIRA_LIVE_TTL_MS` (8 h, counted from the later of `startedAt` and `reattachedAt`) ends `expired` lazily, with no timer.
 `JiraModule` provides and exports it; `AgentsModule` imports `JiraModule`, so the dispatch, the stop and the reconciler reach it and the poller never does.

@@ -106,7 +106,7 @@ describe('the Resume stand-down verdict', () => {
    * bug-39's leg, and a SECOND pass over the same rows rather than a
    * `stopRequested` column, for the reason `test/watchdog/watchdog-sweep.test.ts`'s
    * own stop leg gives: the answer under a stop does not vary by row, so a
-   * column would be one rule written out seven times. Swept over every row
+   * column would be one rule written out once per row. Swept over every row
    * anyway — including the rows where the sweeper WOULD spawn and the head
    * would otherwise offer nothing — because "a stop suppresses both sides"
    * is only worth asserting where the two sides disagree without it.

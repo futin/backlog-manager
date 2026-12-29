@@ -13,8 +13,8 @@ import type { OrchestratorRun } from '../../../shared/types';
  * config and the other settings live in Mongo now), and it is unlike them in the way that matters: they are written
  * here and read here, while this file is written here and read by
  * `skills/backlog-orchestrate/tools/orchestrate.mjs` at its two dispatch
- * gates. It is the one file in this system that travels server → tool;
- * everything else (`registry.json`, `run.json`) travels tool → server.
+ * gates. `settings/tick.json`, `review.json` and `headless.json` travel server → tool too, as standing settings; this is the one addressed to a single run.
+ * `registry.json` and `run.json` travel tool → server.
  *
  * **Why under `settings/`, when this is emphatically not a setting.**
  * `settings/` is the read-write nested mount inside the otherwise read-only

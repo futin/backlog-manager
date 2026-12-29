@@ -590,8 +590,10 @@ tool call and no API traffic, and the check reads files only, so the breaker wor
 
 ## A pause request is a file the server writes and the tool reads
 
-**task-17.** Everything else under `~/.backlog-manager/` travels tool → server: `backlog.mjs` writes `registry.json`, `orchestrate.mjs` writes `run.json`, and
-this server reads both and writes neither. The pause request is the one file that travels the other way — the server writes
+**task-17.** Most of `~/.backlog-manager/` travels tool → server: `backlog.mjs` writes `registry.json`, `orchestrate.mjs` writes `run.json`, and
+this server reads both and writes neither. The pause request travels the other way, as three files under `settings/` do that the server writes and a skill's
+tool reads: `tick.json` (`tick-breaker.mjs`), `review.json` (`review.mjs`) and `headless.json` (`orchestrate.mjs`). Those are standing settings; a pause request
+is addressed to one run and is read where that run would dispatch — the server writes
 `~/.backlog-manager/settings/orchestrator-control/<encodeURIComponent(project)>.json` (`{ runId, requestedAt, kind }` since bug-39 — see "A stop is the
 control file's second kind" below; atomically, `$BM_ORCH_CONTROL_HOME` to override), and `skills/backlog-orchestrate/tools/orchestrate.mjs` reads it at its
 two dispatch gates.
@@ -657,8 +659,9 @@ without any special case.
 
 **The controls are one component on two surfaces, behind one gate.** `client/src/components/RunControls.tsx` was hosted by the board's run drawer and the Runs
 view's detail pane — two lazy chunks that may not import from each other, which is why it sits at the top level of `components/` like `lib/view-keys.ts` does.
-task-37 deleted the run drawer (the redesign's §8.3: the run's detail is the Runs page's own sheet, never a second copy on the Board), so it has one host today
-and the top-level placement is what the second one — the Runs detail head that task 3 builds — will compose without moving it. `resumeGate` (`shared/agent.ts`)
+task-37 deleted the run drawer (the redesign's §8.3: the run's detail is the Runs page's own sheet, never a second copy on the Board), and the
+top-level placement is what let its two hosts of today compose it without moving it: the Runs detail head (`runs/RunDetail.tsx`) and a crashed row on the
+Watchdog page (`runs/WatchdogMonitor.tsx`). `resumeGate` (`shared/agent.ts`)
 is the single environment-half gate both hosts call, hoisted out of `BoardView`'s own three inline lines: two expressions that merely agree is the failure
 `watchdogStoodDown` already records.
 
@@ -690,7 +693,7 @@ no boundary. The filing's own shape: a driver was killed by hand, `orchestrate.m
 FILE was still fresh, and the watchdog resumed the run before the heartbeat could age out. Three mechanisms, and none of them a stop.
 
 The missing thing was a per-run fact meaning **a person ended this run** — not on the wire, not in the control file, not in the run file, not in the
-sweeper's inputs. This is that fact, in the one channel that already travels server → tool.
+sweeper's inputs. This is that fact, in the one channel that already carries a word from the server to a single run.
 
 **`PauseRequest.kind` is `'pause' | 'stop'`, and absent means `'pause'`.** Every control file written before bug-39 lacks the key and means exactly what it
 has always meant. One control fact per project stays ONE FILE: a stop overwrites a pause, and nothing overwrites or deletes a stop its run must still act on
@@ -758,7 +761,7 @@ wire, read verbatim by two readers, is stronger than two expressions that agree.
 one" holds whenever no stop is on file; under a stop, neither side acts. The set of runs offering a Resume is now a SUBSET of the set the sweeper declines to
 spawn for, never a superset — which is the safe direction, and the only direction, since the hazard the coupling exists for is a second spawn.
 `test/watchdog/watchdog-coupling.test.tsx` and `test/watchdog/watchdog-sweep.test.ts` each sweep `COUPLING_ROWS` a second time under a stop rather than growing a
-`stopRequested` column: the answer does not vary by row, so a column would be one rule written out seven times.
+`stopRequested` column: the answer does not vary by row, so a column would be one rule written out once per row.
 
 **Three readers in the tool, three different refusals.**
 
@@ -838,8 +841,13 @@ what the two-gate placement deliberately rules out, and widening it would make e
 
 ## `backlog-orchestrate` is the only skill that merges into a base; execute and groom commit and push only in `pr` mode, and may arm GitHub auto-merge
 
-Every other skill in this repo edits item files and nothing else, with one opt-in exception below (`pr` mode, execute's and groom's) and one skill that exists
-to write git (`pr-resolve`, below); `backlog-orchestrate` was
+Most other skills in this repo only edit item files. The ones that write git do it as follows, and none of them merges into a base. Execute and groom commit and
+push their own branch in `pr` mode, and `pr-resolve` exists to write git (all three below). `backlog-resolve`'s clean-up removes worktrees and merged branches on
+the person's yes, and `jira.mjs worktree` fetches, adds a tree and fast-forwards a branch; neither commits. A session can also commit because the board's prompt
+tells it to. An in-place execute or groom and a capture end in `COMMIT_RULE` (`shared/agent.ts`): stage only what this session changed, commit, do not push. A
+Jira Execute Run (`server/src/jira/prompt.util.ts`) commits on the branch chosen at Start, once more per fix round when its review gate is on
+(`skills/jira/references/review.md`), and pushes it and opens a merge request only with Open MR on; a Jira review Run that fixes findings pushes the fixes to
+the open merge request's branch. `backlog-orchestrate` was
 the first one to touch git history, and it is still the only one that merges into a base. It can, because of what it alone controls: `backlog-execute`'s "never
 commits, never pushes" limit exists because an
 execute session — headless inside a run, or by hand in the user's own checkout — runs inside a tree it does not own, and staging there could sweep up work that
@@ -859,9 +867,10 @@ ever committed to. Force-push and history rewrite stay off the table entirely.
 **Push is no longer off the table, and the narrowing is exactly one sentence wide (task-47).** For a TRACKER project — and only for one — this skill pushes its
 run's base: `git -C "<base tree>" pull --ff-only origin refs/heads/<base>` before each item's worktree, `git -C "<base tree>" push origin refs/heads/<base>`
 after each merge, and `git push -u origin backlog/<n>` from the item worktree under branch mode. For a files project the orchestrator pushes nothing and
-publishing remains the user's call, merge commits or otherwise. The only other pushes in this plugin are execute's and groom's `pr` modes, below — each its own
+publishing remains the user's call, merge commits or otherwise. The other pushes in this plugin are execute's and groom's `pr` modes, below — each its own
 branch only, never `<base>`, in files and tracker
-projects alike — and `pr-resolve`'s, which merges a PR's base into that PR's head in its own detached worktree and pushes the head, never forced and never to
+projects alike — a Jira Run's, when its prompt says to (above), and `pr-resolve`'s, which merges a PR's base into that PR's head in its
+own detached worktree and pushes the head, never forced and never to
 the base: the direction `--fix`'s `git merge origin/<base>` already takes, so it is a merge into the PR's own branch, never into a base.
 
 **Execute's `pr` mode commits and pushes, and it is this same argument applied to a tree execute owns** (the execute pr-mode spec). The limit above was never
@@ -1987,8 +1996,9 @@ its `trigger:`, so the constant is that declaration, not an invention on the ser
 derived action (groom vs. execute) is a client-editable default the launch sheet composes and a human reader may reword before sending; `orchestrate` has no
 equivalent decision to leave open — it always means the same thing, "hand this project's whole groomed queue to the skill," so there is nothing legitimate for a
 caller to vary. `AgentOrchestrateRequest` (the body shape `POST /api/agents/orchestrate` accepts) has no `prompt` field to begin with, and `AgentsController`'s
-handler rebuilds the service call field by field from `project`, `model`, `effort`, `permissionMode`, `ids`, `mergeMode`, `questionMode`, `fixLoopLimit`, `base`
-and `review` alone — so a `prompt` sent in the request body is not validated and rejected, it is simply never read. That is the same mechanism `dispatch`
+handler rebuilds the service call field by field from `project`, `model`, `effort`, `permissionMode`, `ids`, `mergeMode`, `questionMode`, `fixLoopLimit`,
+`base`, `review` and `machine` alone (`machine` is judged in the service, `DashboardsService.machine`, where a name not on the stored list is a 400) — so a `prompt`
+sent in the request body is not validated and rejected, it is simply never read. That is the same mechanism `dispatch`
 already relies on for every field outside its own request type, applied here to the one field that would otherwise be the sole way an attacker-controlled
 cross-origin request could make an unattended, headless session do anything at all.
 
@@ -2013,8 +2023,10 @@ is a flag `orchestrate.mjs`'s own `init` and `plan` have always taken, and `SKIL
 What makes that safe is that the server never _accepts_ prompt text, it _composes_ the prompt out of the constant plus values that have passed two independent
 checks (`resolveIds`, `orchestrate-args.service.ts`):
 
-1. **Shape** — `isItemId` (`shared/agent.ts`), the same `^[a-z]+-\d+$` `backlog.mjs`'s own `ID_SHAPE` enforces. What survives is a bare identifier: no
-   whitespace, no path separator, no shell metacharacter, and no newline to split the one-line prompt with.
+1. **Shape** — `isItemId` (`shared/agent.ts`). A files id is the same `^[a-z]+-\d+$` `backlog.mjs`'s own `ID_SHAPE` enforces, and what survives is a bare
+   identifier: no whitespace, no path separator, no shell metacharacter, and no newline to split the one-line prompt with. The predicate also accepts `#N` and
+   `gh:<owner>/<repo>#N`; for a tracker project the safety is that every accepted id is normalised to bare digits before the prompt is composed
+   ([below](#isitemid-accepts-three-shapes)).
 2. **Membership** — the id must name an _open bug or task_ in _the project being orchestrated_, scanned per request. Scoped to that one project deliberately,
    unlike `findItem`'s registry-wide walk: `bug-2` exists in most stores, and accepting another project's id would hand `--ids` a value that `init` then exits
    `1` on, inside a headless session nobody is watching.
@@ -2033,8 +2045,9 @@ the sheet opened, dropping anything groomed and committed while the reader was l
 
 What a caller can influence is enumerated by the prompt composition in `orchestrate()` and nowhere else — deliberately not by a count in this sentence, which is
 the shape of line that already went stale once here. The first influence is `ids`, the board's item selection, and only after `resolveIds` proves every entry
-both _is_ an id (`isItemId`, `shared/agent.ts` — the same `^[a-z]+-\d+$` `backlog.mjs` enforces, so no whitespace, path separator, shell metacharacter or
-newline survives) and _names_ an open bug or task in **this** project (a per-request scan scoped to `req.project`, deliberately not `findItem`'s registry-wide
+both _is_ an id (`isItemId`, `shared/agent.ts` — a files id in the `^[a-z]+-\d+$` shape `backlog.mjs` enforces, or a tracker id normalised to bare digits
+before it is composed, so no whitespace, path separator, shell metacharacter or newline reaches the prompt) and _names_ an open bug or task in **this** project
+(a per-request scan scoped to `req.project`, deliberately not `findItem`'s registry-wide
 walk). Next are `mergeMode` and `questionMode`, tighter surfaces still and identical in shape: each appends a compile-time literal selected by a guard
 (` --merge-mode branch` or ` --merge-mode pr` by `isMergeMode`, ` --question-mode decide` by `isQuestionMode`), with no caller string in it at all,
 and each one's DEFAULT appends
@@ -2800,7 +2813,7 @@ stack's, and one press would close the confirmation and whatever dialog sat unde
 The second entry that is not a dialog is the popover, `ui/Popover.tsx` — the panel that hangs under a control, eleven composers since Jira review skills: the tracker
 strip's (`TrackerPopover` in `components/TrackerChip.tsx`), the band's Filters and Sort, the Jira chip's (`JiraPopover` in `components/JiraChip.tsx`), the
 Jira board's picker, the board sheet's roots search, which hangs over that sheet and so is the topmost entry while it is open, and `Run ▾`'s panel
-(`jira/JiraRunMenu.tsx`, one composer drawn on the card and in the modal) the Jira Detail's Move-to panel (`jira/JiraDetail.tsx`, the Status chip's) and `SessionOpen`'s `Session actions` menu (`jira/SessionOpen.tsx`, drawn on the deck card and in Detail's session card) and `PrActions`' `Merge menu` (`github/PrActions.tsx`, the split Merge's chevron beside every pull request in the List and Cards) and the Delivery row's `Review menu` (`jira/ReviewMenu.tsx`, the split's `More reviewers` chevron or the ghost `Review ▾` on every open MR). It joins for the same reason
+(`jira/JiraRunMenu.tsx`, one composer drawn on the card and in the modal) the Jira Detail's Move-to panel (`jira/JiraTicketStrip.tsx`, the Status chip's) and `SessionOpen`'s `Session actions` menu (`jira/SessionOpen.tsx`, drawn on the deck card and in Detail's session card) and `PrActions`' `Merge menu` (`github/PrActions.tsx`, the split Merge's chevron beside every pull request in the List and Cards) and the Delivery row's `Review menu` (`jira/ReviewMenu.tsx`, the split's `More reviewers` chevron or the ghost `Review ▾` on every open MR). It joins for the same reason
 and in the same shape: it MOUNTS only while open, calling `useDialogEscape` once, so a popover opened over the item modal takes the key from the modal and hands
 it back when it closes. What it does not take from the stack is click-outside — the stack owns a key, not the pointer, so `Popover` binds its own `pointerdown`
 on `document` while it is open, ignoring a press on its panel and on the control that opened it (that control's click is what toggles it). The dashboard's
@@ -3219,7 +3232,7 @@ hand-checked `standsDown` literal rather than a derived one: without it, both ha
 `watchdogStoodDown` broken into a constant would also satisfy — the two sides would move together and stay "coupled" while saying something false. Sharing a
 fixture across suites is against this repo's usual convention, and is the point here: two copies of the table would be two copies of the rule. Each
 suite also sweeps the same rows a SECOND time under a stop request, rather than the table growing a `stopRequested` column: the answer under a stop does not
-vary by row, so a column would be one rule written out seven times.
+vary by row, so a column would be one rule written out once per row.
 
 ### `exhausted` is derived from `attempts` and `maxAttempts`, never stored
 
@@ -3293,8 +3306,9 @@ Since #461 the mount is pinned rather than remembered: `test/guards/server-write
 most specific `docker-compose.yml` mount covering it is read-write, and fails on any `server/src` module that writes a file without a row in its table. It
 exists because `jira-links.json` once defaulted outside `settings/`, in the read-only mount, and every save failed into a log line until #460 moved it.
 
-Three things under `settings/` are read by a skill's tool as well: `settings/orchestrator-control/`, the pause request (task-17, see "A pause request is a file
-the server writes and the tool reads" above), `settings/review.json` (#507, below) and `settings/headless.json` (#625, below). Each is still written only by this server — the exception is to the
+Some of `settings/` is read by a skill's tool as well: `settings/orchestrator-control/`, the pause request (task-17, see "A pause request is a file
+the server writes and the tool reads" above), `settings/tick.json` (#378, read by `skills/backlog-tick/tools/tick-breaker.mjs`), `settings/review.json` (#507,
+below) and `settings/headless.json` (#625, below). Each is still written only by this server — the exception is to the
 "nothing under here is ever read by a skill" half of the sentence, not to the single-writer half. What moved into the database is read by NO skill: no skill,
 `jira.mjs`, `tick.mjs`, `review.mjs` or `orchestrate.mjs` ever talks to Mongo.
 
@@ -4179,7 +4193,8 @@ The source-sections change made it five — Files, GitHub, Jira, Runs, Settings 
 No card mixes local and host, and the page is the scope — but the scope rule is about Settings' own cards, not a ban on host cards anywhere else. GitHub ›
 Settings holds one, `Sync` (each repo's sync interval, a host write through `POST /api/trackers/sync`), with a `this machine` pill in its band, for the reason
 Jira › Setup holds the Jira settings' writes: the control governs one source, and its home is that source's section, one tree entry from the board it changes.
-General keeps the read-only report of every source this machine reaches, the `Sources` card, first in its one column; its two links (`GitHub › Settings ↗`, `Jira › Setup ↗`) are the shell's pairs threaded down, and each is drawn only while the section it opens is drawn.
+General keeps the read-only report of every source this machine reaches, the `Sources` card, first in its one column; its three links (`Open` on Files, `GitHub
+page`, `Jira setup`) are the shell's pairs threaded down, and each is drawn only while the section it opens is drawn.
 
 ## The Jira section's five pages are switched by the rail's tree, and the section is drawn only when configured
 
@@ -4212,7 +4227,8 @@ know the address exists.
 
 The chip's popover was once a reading with no link at all, for the rule's other face: a `Setup ›` link there would be an in-page switch on a surface that is not
 even in the section. Spec §3 of the app restyle overrode that: the popover now carries `Sync now`, per-board sync icons and a `Jira setup ↗` link, and the link is
-not a switch of its own for the reason that follows — it is the shell's pair, not a control that navigates by itself. The Sources card's Jira row is the one surface outside the section that links in, and its `Jira › Setup ↗` is not a switch of its own
+not a switch of its own for the reason that follows — it is the shell's pair, not a control that navigates by itself. The Sources card's Jira row is the other
+surface outside the section that links in, and its `Jira setup` link is not a switch of its own
 either: it is `onOpenJiraPage`, the shell's pair, threaded down through `SettingsView` and `GeneralPage` (the Trackers row before it wrote `Jira › Setup` as
 text), and it is drawn only while configured, since a link into a section the rail does not draw would open a page that falls on arrival.
 
@@ -4220,7 +4236,7 @@ text), and it is drawn only while configured, since a link into a section the ra
 
 A machine without `BM_JIRA_SITE`, `BM_JIRA_EMAIL` and `BM_JIRA_TOKEN` has no Jira section to show: every route but the status answers 503, so a rail row would
 open on a page that can only say so, and on a machine that never configures Jira an entry that is always there and always empty is furniture that teaches
-readers to ignore the rail. So the row is drawn while the status says `configured: true` and not otherwise, and the chip and the Sources card's `Jira › Setup ↗`
+readers to ignore the rail. So the row is drawn while the status says `configured: true` and not otherwise, and the chip and the Sources card's `Jira setup`
 link follow the same answer.
 
 What makes this harder than hiding a row is that the section can be STORED. `jira` is a member of `SECTIONS` unconditionally, because `resolveLegacySection`
@@ -4253,9 +4269,10 @@ entry, gives GitHub a Settings page beside its Board and Archive, and leaves Set
 ### The tree rule, applied to two more sections
 
 Files (Board, Archive) and GitHub (Board, PRs, Archive, Settings) are pages under one rail entry, so the tree is the switch at every width and no page draws one of
-its own. The one link that lands on a source page from outside — the Sources card's `GitHub › Settings ↗` — is `onOpenGithubPage`, built once in `App` as
-`setGithubPage(p)` then `change('github')` and threaded down, for the reason Jira's links are: a link built inside the card out of its own store write would
-mean what the tree entry means only until one of them changed. The page values live in module stores (`hooks/useSourcePage.ts`) because the tree, the link and
+its own. The links that land on their pages from outside are the Sources card's: `GitHub page` is `onOpenGithubPage`, built once in `App` as
+`setGithubPage(p)` then `change('github')`, and the Files row's `Open` is `onOpenFilesPage`, the same pair for Files' Board; both are threaded down, for the
+reason Jira's links are: a link built inside the card out of its own store write would
+mean what the tree entry means only until one of them changed. The page values live in module stores (`hooks/useSourcePage.ts`) because the tree, the links and
 the shell's own legacy-landing initializer are separate writers.
 
 ### The answer is the registry's, read once by the shell

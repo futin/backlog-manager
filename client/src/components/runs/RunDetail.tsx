@@ -147,8 +147,8 @@ export function RunDetail({
    *  by the caller, which owns the one poll and draws the same entry's marker on the row. */
   parked?: { run: ResolveParkedRun; onResolve: (req: ResolveParkedRequest) => Promise<void> } | null;
   /** task-17: the resume gate, from the same `resumeGate` call every host of
-   *  `RunControls` has made — one host today (this sheet's head), and the
-   *  prop stays so the component never reaches for a data source itself. */
+   *  `RunControls` has made — two of them: this sheet's head and the Watchdog
+   *  page's crashed rows — and the prop stays so the component never reaches for a data source itself. */
   gate: { canResume: boolean; blockedReason: string | null };
   resuming: boolean;
   onChanged: (kind: RunControlsChange) => void;

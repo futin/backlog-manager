@@ -175,7 +175,9 @@ is asked again five minutes later (#441, #867). While any open issue is `in-revi
 does a sync that ends before this one or an issue flagged since it; a failed one is asked again five minutes later (#867). Every absorbed issue — polled or taken off a write — also records the sha256 of its body
 under its `updated_at` (32 stamps per issue, a stamp seen
 with two bodies poisoned), which is what lets `body` forgive a stamp a poll has moved past (bug #234). The seventeen labels in `labels.ts` are created on a repo's
-first successful sync if any is missing — the module's one write to GitHub; a refused label request is not repeated for five minutes (#867). `GET /api/trackers` is read-only and carries the platform's `hasToken`/`login`, its
+first successful sync if any is missing — the poller's one write to GitHub (the same module's pull-request routes, `/api/prs/*` below, merge, arm auto-merge and
+update a branch); a refused label request is not repeated for five minutes (#867). `GET /api/trackers` is read-only and carries the platform's
+`hasToken`/`login`, its
 rate limit, and one row per registered project — **never the token**, which is read per call from the environment and leaves this process in no payload, log
 line or URL.
 
@@ -636,8 +638,10 @@ and made since the launch was sent (live or released), on a remote run of that r
 that host starting at or after `requestedAt`, or past `RUN_STALE_MS`, and is swept whenever the payload is read), `remote-runs.service.ts` with its pure half
 `remote-runs.util.ts` (no state at all — other machines' runs, re-derived per request from the poller's cached
 claim comments into the payload's separate `remote` array, each item's verification keeping only its last entry's `tail`, `lastTailOnly`, #761 — a current driver publishes no output, #1030), `starting-runs.service.ts` (in memory — a spawn this server itself requested, surfaced as the payload's separate `starting` array so a board-started run is
-visible before `init` writes a run file), and the one file it genuinely writes here: `pause-control.util.ts` — the pause request `orchestrate.mjs` reads back at its two dispatch gates, the one file in this
-system travelling server → tool (the watchdog's own settings, `watchdog-config.repository.ts`, are a database document). The tracker sync intervals (#17, now in the database) are written through `tracker-sync.controller.ts` here and owned by `tracker/tracker-sync.repository.ts` — see
+visible before `init` writes a run file), and the one file it genuinely writes here: `pause-control.util.ts` — the pause request `orchestrate.mjs` reads back at its two dispatch gates, the one
+server → tool file addressed to a single run (`settings/tick.json`, `review.json` and `headless.json` travel the same way as standing
+settings; the watchdog's own settings, `watchdog-config.repository.ts`, are a database document).
+The tracker sync intervals (#17, now in the database) are written through `tracker-sync.controller.ts` here and owned by `tracker/tracker-sync.repository.ts` — see
 "Each repo on its own interval" under `tracker/` for why the route lives in this module.
 
 ### `hub/` — Hub widgets
