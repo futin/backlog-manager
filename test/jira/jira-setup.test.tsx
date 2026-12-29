@@ -834,7 +834,7 @@ describe('the board sheet — edit, save, delete', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('#642: the delete Confirm’s accept while a save is out sends no delete and leaves `saving…` on the save', async () => {
+  it('#642, #1043: the delete Confirm is held while a save is out — no delete, no relabelling, the question stays — and works once the save is refused', async () => {
     let land: (r: Response) => void = () => undefined;
     saveAnswer = () => new Promise<Response>((resolve) => (land = resolve));
     await renderSetup();
@@ -843,14 +843,21 @@ describe('the board sheet — edit, save, delete', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(within(dialog).getByRole('button', { name: 'saving…' })).toBeDisabled();
 
-    await userEvent.click(screen.getByTestId('jira-board-delete-accept'));
+    const accept = screen.getByTestId('jira-board-delete-accept');
+    expect(accept).toHaveAttribute('aria-disabled', 'true');
+    expect(accept).toHaveAttribute('title', 'waiting for the request in flight');
+    await userEvent.click(accept);
 
     expect(posts('/api/jira/boards/delete')).toEqual([]);
+    expect(screen.getByTestId('jira-board-delete')).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: 'deleting…' })).toBeNull();
     expect(within(dialog).getByRole('button', { name: 'saving…' })).toBeDisabled();
     await act(async () => {
-      land({ ok: true, status: 200, json: () => Promise.resolve({ ...ALPHA }) } as Response);
+      land({ ok: false, status: 409, json: () => Promise.resolve({ error: 'that name is taken' }) } as Response);
     });
+
+    await userEvent.click(accept);
+    await waitFor(() => expect(posts('/api/jira/boards/delete')).toHaveLength(1));
   });
 
   it('a refused delete keeps the sheet open, the server’s sentence under the footer, and `Delete board` ready again', async () => {
@@ -2008,6 +2015,30 @@ describe('the Skills card', () => {
     await waitFor(() => expect(skillNames()).toEqual(['Work it end to end', 'Open with the ticket loaded', 'Summarise changes']));
   });
 
+  // #1043: the card's writes share one guard, so a Remove accepted while another was out was dropped, and its question closed as if it had been sent.
+  it('keeps an open remove question open while another write is out, held, and it works once that write has settled', async () => {
+    statusAnswer = status({ skills: [GROOM] });
+    let land: (r: Response) => void = () => undefined;
+    skillsAnswer = () => new Promise<Response>((resolve) => (land = resolve));
+    await renderSetup();
+    await userEvent.click(within(skillsCard()).getByRole('button', { name: 'Remove Groom ticket' }));
+    await userEvent.type(skillName(), 'Plan');
+    await userEvent.type(skillPrompt(), '/plan');
+    await userEvent.click(addSkillChip());
+
+    const accept = within(skillsCard()).getByTestId('jira-skill-delete-s_0123abcd-accept');
+    expect(accept).toHaveAttribute('aria-disabled', 'true');
+    expect(accept).toHaveAttribute('title', 'waiting for the request in flight');
+    await userEvent.click(accept);
+    expect(posts('/api/jira/skills/delete')).toHaveLength(0);
+    expect(within(skillsCard()).getByTestId('jira-skill-delete-s_0123abcd')).toBeInTheDocument();
+
+    await act(async () => land({ ok: false, status: 400, json: () => Promise.resolve({ error: 'no' }) } as Response));
+    expect(accept).not.toHaveAttribute('aria-disabled');
+    await userEvent.click(accept);
+    await waitFor(() => expect(posts('/api/jira/skills/delete')).toHaveLength(1));
+  });
+
   it('keeping the skill puts the × back and sends nothing', async () => {
     statusAnswer = status({ skills: [GROOM] });
     await renderSetup();
@@ -2582,7 +2613,12 @@ describe('a store that goes down after the settings were read (#1025)', () => {
     await userEvent.click(inCard('Skills').getByRole('button', { name: 'Remove Groom ticket' }));
     await poll(down());
     await inCard('Skills').findByText(LINE);
-    expect(inCard('Skills').getByRole('button', { name: 'Remove' })).toBeDisabled();
+    // Held rather than disabled, so its title can say why (#1043): the reason is the store's, not a request's.
+    const remove = inCard('Skills').getByRole('button', { name: 'Remove' });
+    expect(remove).toHaveAttribute('aria-disabled', 'true');
+    expect(remove).toHaveAttribute('title', LINE);
+    await userEvent.click(remove);
+    expect(posts('/api/jira/skills/delete')).toHaveLength(0);
     expect(inCard('Skills').getByRole('button', { name: 'Keep' })).toBeEnabled();
     await userEvent.click(inCard('Skills').getByRole('button', { name: 'Edit Work it end to end' }));
     expect(inCard('Skills').getByRole('button', { name: 'Save' })).toBeDisabled();

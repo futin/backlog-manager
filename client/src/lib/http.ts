@@ -32,8 +32,8 @@ export function errorOf(body: unknown, fallback: string): string {
  *   the writes used to, and a body that never finished kept its control locked until a reload (#1026).
  * - **A caller's `signal` is added to the deadline and never replaces it.** The signals callers bring mostly mean "nobody needs this any more"
  *   (`useFetched`), which says nothing about how long to wait; and a poll's own deadline is never longer than the one here, so the two never disagree.
- * - **The outcome is raced against the abort**, not only passed to `fetch`. Most readers turn a body that does not parse into `null`, and an aborted body is
- *   one: without the race a dropped link would read as `malformed response`.
+ * - **The outcome is raced against the abort**, not only passed to `fetch`. Most readers turn a body that does not parse into `null` or refuse it, and an
+ *   aborted body is one: without the race a dropped link would read as `malformed response`.
  *
  * An abort frees the browser's connection. It does not tell the server to stop, whose own work on the request runs to its end.
  */

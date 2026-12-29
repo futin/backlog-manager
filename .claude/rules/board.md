@@ -35,6 +35,8 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   A form whose own write is out stays open (#880): `FormSheet`'s `busy` turns Escape, the scrim and ✕ into nothing, still absorbing the key, and the two Skills
   editors and the group switch hold the same way, because the refusal has to land on the typed draft. `test/guards/one-home.test.ts` fails a `FormSheet`
   composer without `busy`, save the three launch sheets it lists.
+  A `Confirm` whose write guard serves other controls too takes `held`, the reason its accept is `aria-disabled`, and closes only when `useAction`'s `run`
+  answers `true` (#1043); the same suite fails a composer without `held`, save the ones it lists.
   Ranking is by mount order; entries are removed by identity, never popped.
   Why:
   [invariants.md](docs/subsystems/invariants.md#escape-has-one-owner-and-the-topmost-dialog-is-the-only-one-that-closes)

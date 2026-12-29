@@ -331,6 +331,43 @@ describe('StageTrack', () => {
     expect(screen.queryByTestId('run-track-bug-6')).not.toBeInTheDocument();
   });
 
+  // #1043: seven empty dots for an item the run never worked read as a pipeline that is about to start. `ungroomed` was the only one of these left out.
+  it.each(['skipped', 'ungroomed'] as const)('renders nothing for a %s item whose only stamps come before the track’s first stage', (stage) => {
+    const { container } = render(
+      <StageTrack
+        item={trackItem('bug-61', stage, { pending: at(0), preflight: at(1_000), [stage]: at(2_000) })}
+        now={T0}
+        live={false}
+        mergeModeEffective="merge"
+        fixLoopLimit={undefined}
+      />
+    );
+
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it.each(['skipped', 'ungroomed'] as const)('keeps the track of a %s item that was dispatched first: the stages it reached are a fact', (stage) => {
+    render(
+      <StageTrack
+        item={trackItem('bug-62', stage, { pending: at(0), dispatched: at(5_000), [stage]: at(9_000) })}
+        now={T0 + 9_000}
+        live={false}
+        mergeModeEffective="merge"
+        fixLoopLimit={undefined}
+      />
+    );
+
+    expect(screen.getByTestId('run-track-bug-62')).toBeInTheDocument();
+  });
+
+  it('keeps the hollow track of an item that is only waiting in a live run', () => {
+    render(
+      <StageTrack item={trackItem('bug-63', 'pending', { pending: at(0) })} now={T0} live={true} mergeModeEffective="merge" fixLoopLimit={undefined} />
+    );
+
+    expect(screen.getByTestId('run-track-bug-63')).toBeInTheDocument();
+  });
+
   it('fills through the last-visited stage on a parked item, rings nothing, and reads the merged value as — rather than a clock', () => {
     const stageAt = { pending: at(0), dispatched: at(5_000), inspecting: at(10_000) };
     const { container } = render(

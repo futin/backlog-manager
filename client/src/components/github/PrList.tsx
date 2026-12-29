@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Chip } from '../ui/Chip';
 import { Glyph } from '../ui/Glyphs';
 import { Pill } from '../ui/Pill';
@@ -109,8 +108,8 @@ function RepoChip({ repo, short, busy, press }: { repo: PrRepoView; short: strin
  * filter and never a held row, whose cells are no longer on screen.
  *
  * **Show filter.** A track `Segmented` over the five groups; a second click on the selected one clears it (Inbox's rule kept). No `All` segment: with nothing
- * pressed every group is drawn. The filter is this layout's own state and the fold is the page's, so a filter that hides a held row neither cancels nor delays
- * its fold (edge 3) — the row is back in its group, or folded into a receipt, when the filter is cleared.
+ * pressed every group is drawn. The filter and the fold are both the page's, so a look at Cards keeps the filter (#1043), and a filter that hides a held row
+ * neither cancels nor delays its fold (edge 3) — the row is back in its group, or folded into a receipt, when the filter is cleared.
  *
  * **The bottom block** of the table holds what left the list: the receipts of folded merges (`receiptsBlock`: landing order across repos, each repo cut to its
  * newest `DEPARTED_KEEP`), each `✓ #n <title> · <mergedLine> · <owner/name>` — the full name, because the List's rows span repos and a receipt has no row
@@ -123,8 +122,7 @@ function RepoChip({ repo, short, busy, press }: { repo: PrRepoView; short: strin
  *
  * No expansion and no row focus: every action is on the row and the cells say why, so a row is not a toggle (Matrix's `aria-expanded` rows are gone).
  */
-export function PrList(props: PrLayoutProps) {
-  const [filter, setFilter] = useState<PrGroup | null>(null);
+export function PrList({ filter, onFilter, ...props }: PrLayoutProps & { filter: PrGroup | null; onFilter: (group: PrGroup | null) => void }) {
   const rows = listRows(props);
   const byGroup = new Map<PrGroup, ListRow[]>(PR_GROUPS.map((g) => [g, []]));
   for (const row of rows) byGroup.get(row.group)?.push(row);
@@ -157,7 +155,7 @@ export function PrList(props: PrLayoutProps) {
             skin="track"
             value={filter ?? 'all'}
             options={PR_GROUPS.map((g) => ({ value: g, label: PR_GROUP_LABEL[g], count: byGroup.get(g)?.length ?? 0 }))}
-            onChange={(v) => setFilter((current) => (v === 'all' || current === v ? null : v))}
+            onChange={(v) => onFilter(v === 'all' || filter === v ? null : v)}
           />
         </div>
         {chipRepos.length > 0 && (

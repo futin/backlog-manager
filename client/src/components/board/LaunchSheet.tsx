@@ -158,11 +158,11 @@ export function LaunchSheet({ item, onClose }: { item: BacklogItem; onClose: () 
     if (!v) setFix(false);
   };
   // Reviewer coverage task 11: an execute that finishes in a PR runs the skill's own review, so the sheet offers its reviewer — read from Settings only once
-  // that finish is on screen (an in-place or groom launch never asks the server), seeded once, and sent only when changed (`reviewOverride`; never
-  // `review: null`, which the server 400s). A groom's PR gets no reviewer: its diff is one plan, which the person reviews as the PR.
+  // that finish is on screen (an in-place or groom launch never asks the server), seeded once, and sent when changed or for another
+  // machine (`reviewOverride`; never `review: null`, which the server 400s). A groom's PR gets no reviewer: its diff is one plan, which the person reviews as the PR.
   const reviewerOffered = isExecute && isPr;
   const { seed: reviewSeed, pick: reviewPick, setPick: setReviewPick } = useReviewPick(reviewerOffered);
-  const reviewer = reviewerOffered ? reviewOverride(reviewSeed, reviewPick) : {};
+  const reviewer = reviewerOffered ? reviewOverride(reviewSeed, reviewPick, runOn.remote) : {};
   // #509: the number fields report whether both drafts parse, and Launch waits while one does not — a red field beside a live Launch sent the last valid pick,
   // which the person was no longer looking at. Read only while the reviewer is offered; the fields' unmount reports `true`, so leaving PR unlocks it anyway.
   const [limitInvalid, setLimitInvalid] = useState(false);

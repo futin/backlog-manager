@@ -7,6 +7,7 @@ import '@testing-library/jest-dom';
 
 import { ItemModal } from '../../client/src/components/board/ItemModal';
 import { PlanApprove } from '../../client/src/components/board/PlanApprove';
+import type { ItemBody } from '../../client/src/hooks/useItemBody';
 import { buildProjectHues } from '../../client/src/lib/project-hue';
 import type { BacklogItem } from '../../shared/types';
 import { daysAgoDate } from '../helpers/dates';
@@ -84,6 +85,43 @@ describe('PlanApprove, tracker item', () => {
     expect(posts).toEqual([{ url: '/api/items/plan-review', body: { project: '/abs/alpha', id: '#41', planReview: false, ifBodyHash: 'h1' } }]);
     expect(onApproved).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('plan-approve')).toBeNull();
+  });
+
+  // #1043: the modal stays mounted over a re-groom, so a note that never ends hides the next plan's Approve.
+  describe('the note ends when the item asks again', () => {
+    const UNMARKED: BacklogItem = { ...TRACKER, planReview: undefined };
+
+    async function approved() {
+      const view = render(<PlanApprove plan={SHOWN} item={TRACKER} onApproved={() => {}} />);
+      await userEvent.click(screen.getByTestId('plan-approve'));
+      await userEvent.click(screen.getByTestId('plan-approve-confirm-accept'));
+      await waitFor(() => expect(screen.getByTestId('plan-approved')).toBeInTheDocument());
+      return (item: BacklogItem, plan: Pick<ItemBody, 'body' | 'hash' | 'failed'> = SHOWN) => view.rerender(<PlanApprove plan={plan} item={item} onApproved={() => {}} />);
+    }
+
+    it('offers Approve again once the mark has gone and come back', async () => {
+      const draw = await approved();
+      draw(UNMARKED);
+      expect(screen.getByTestId('plan-approved')).toBeInTheDocument();
+      draw(TRACKER);
+      expect(screen.queryByTestId('plan-approved')).toBeNull();
+      expect(screen.getByTestId('plan-approve')).toBeEnabled();
+    });
+
+    it('offers Approve again when the mark never went but the plan is another one', async () => {
+      const draw = await approved();
+      draw(TRACKER, { body: 'a new plan', hash: 'h2', failed: false });
+      expect(screen.queryByTestId('plan-approved')).toBeNull();
+      expect(screen.getByTestId('plan-approve')).toBeEnabled();
+    });
+
+    it('keeps the note while the mark is only not re-read yet, the body being read again included', async () => {
+      const draw = await approved();
+      draw({ ...TRACKER });
+      expect(screen.getByTestId('plan-approved')).toBeInTheDocument();
+      draw(TRACKER, { body: null, hash: null, failed: false });
+      expect(screen.getByTestId('plan-approved')).toBeInTheDocument();
+    });
   });
 
   it('puts the chip back and posts nothing when the confirm is dismissed', async () => {

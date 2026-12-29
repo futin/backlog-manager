@@ -125,7 +125,7 @@ export interface OrchestrateDraftInput {
 export function useOrchestrateDraft({ project, source, items, spawnMaxPermission, now, refresh, onClose }: OrchestrateDraftInput): OrchestrateDraft {
   const { settings } = useSettings();
   // Reviewer coverage task 11. Every run reviews each item whatever its merge mode, so the sheet always reads the setting; the start body carries `review`
-  // only when the pick differs from it (`buildStartRequest`).
+  // when the pick differs from it, or when the run goes to another machine, which has a setting of its own (`buildStartRequest`).
   const { seed: reviewSeed, pick: review, setPick: setReview } = useReviewPick(true);
   const [reviewLimitInvalid, setReviewLimitInvalid] = useState(false);
   // Same rule LaunchSheet's own defaultMode gets from the server
@@ -430,6 +430,7 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
             effort,
             mergeMode,
             machine: runOn.request,
+            remote: runOn.remote,
             questionMode,
             fixLoopLimit,
             base,

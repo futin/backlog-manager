@@ -1,6 +1,7 @@
 import { useState } from 'react';
 
 import { useAction } from '../../hooks/useAction';
+import { useDoneNote } from '../../hooks/useDoneNote';
 import { abortClaim } from '../../lib/agents';
 import { claimControl, shortSession } from '../../lib/tracker';
 import { elapsedSince } from '../../lib/item-age';
@@ -28,8 +29,9 @@ import type { BacklogItem } from '../../../../shared/types';
  * `queuedBehind` is how many other items the holding session was still to groom (`queuedBehind`, `lib/groom-groups.ts`): ending the session of a groom group
  * takes their turn too, and the item on screen shows nothing of them.
  *
- * `onReleased` lets the board re-read its payload; the chip is replaced by a `claim released` note meanwhile, because the item this modal holds is the
- * snapshot it was opened with and would otherwise still offer the control.
+ * `onReleased` lets the board re-read its payload; the chip is replaced by a `claim released` note meanwhile, because the item this modal holds still
+ * carries the released claim until that read lands and would otherwise offer the control again. The note ends at the next claim: the item was seen without
+ * one and has one again, or another session holds it (`useDoneNote`, #1043).
  */
 export function ClaimRelease({
   item,
@@ -42,12 +44,13 @@ export function ClaimRelease({
   remoteHosts: ReadonlySet<string>;
   queuedBehind: number;
 }) {
-  const [stage, setStage] = useState<'idle' | 'confirm' | 'done'>('idle');
+  const [stage, setStage] = useState<'idle' | 'confirm'>('idle');
+  const note = useDoneNote(item.holder !== undefined, item.holder?.session ?? null);
   // The in-flight guard, `busy` and the refusal's message are `useAction`'s (#286). `busy` was a stage here once, which the second click of one tick never
   // saw — both clicks sent `abortClaim`.
   const { busy, error, run } = useAction();
 
-  if (stage === 'done') {
+  if (note.done) {
     return (
       <p className="item-claim-note" data-testid="claim-released">
         claim released
@@ -57,7 +60,8 @@ export function ClaimRelease({
   const control = claimControl(item, Date.now(), remoteHosts);
   if (control === null || item.holder === undefined) return null;
 
-  const session = shortSession(item.holder.session);
+  const holder = item.holder.session;
+  const session = shortSession(holder);
   const label = control === 'stop-release' ? 'Stop & release' : 'Release claim';
   const host = item.holder.host === undefined || item.holder.host === '' ? '' : ` on ${item.holder.host}`;
   const age = elapsedSince(item.holder.heartbeat, Date.now());
@@ -70,7 +74,7 @@ export function ClaimRelease({
     setStage('idle');
     run(() => abortClaim(item.projectPath, item.id), {
       onSuccess: () => {
-        setStage('done');
+        note.finish(holder);
         onReleased?.();
       }
     });

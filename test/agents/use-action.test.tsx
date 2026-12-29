@@ -120,6 +120,26 @@ describe('useAction', () => {
     expect(call).toHaveBeenCalledTimes(1);
   });
 
+  // #1043: a confirmation closes only when its write started, so the caller has to be told which click that was.
+  it('answers whether the run started: true for the first of two clicks, false for the one the guard drops, true again once it settled', async () => {
+    const d = deferred();
+    const started: boolean[] = [];
+    function Answers() {
+      const { run } = useAction();
+      return <button onClick={() => started.push(run(() => d.promise))}>go</button>;
+    }
+    render(<Answers />);
+
+    doubleClick(button());
+    expect(started).toEqual([true, false]);
+
+    d.resolve('ok');
+    await settle();
+    click(button());
+    await settle();
+    expect(started).toEqual([true, false, true]);
+  });
+
   it('releases the guard after a success', async () => {
     const d = deferred();
     // The second call gets a promise that never settles, so nothing lands after the case ends.

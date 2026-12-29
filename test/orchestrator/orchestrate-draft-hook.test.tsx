@@ -7,8 +7,9 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { useOrchestrateDraft } from '../../client/src/hooks/useOrchestrateDraft';
 import { SettingsProvider } from '../../client/src/hooks/useSettings';
 import { daysAgoDate, daysAgoStamp } from '../helpers/dates';
-import { homeOnly } from '../helpers/offers';
-import type { BacklogItem, ItemHold, PermissionMode, Points } from '../../shared/types';
+import { homeOnly, proSuggested } from '../helpers/offers';
+import { DEFAULT_REVIEW_CONFIG } from '../../shared/agent';
+import type { BacklogItem, ItemHold, PermissionMode, Points, ProjectOffers, ReviewConfig } from '../../shared/types';
 
 /**
  * #306 step 6 — the permission mode follows the host ceiling. Before it the hook seeded `mode` once, from the ceiling at mount, and never looked again: a
@@ -19,19 +20,23 @@ import type { BacklogItem, ItemHold, PermissionMode, Points } from '../../shared
 const realFetch = global.fetch;
 
 /** The bodies posted to `POST /api/agents/orchestrate`, in order. */
-let launches: { ids?: string[] }[] = [];
+let launches: { ids?: string[]; machine?: string; review?: ReviewConfig }[] = [];
+/** What `GET /api/dashboards/offers` answers. */
+let offers: ProjectOffers;
 
 beforeEach(() => {
   launches = [];
+  offers = homeOnly();
   global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const answer = (body: unknown): Promise<Response> => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) } as Response);
-    if (url.includes('/api/dashboards/offers')) return answer(homeOnly());
+    if (url.includes('/api/dashboards/offers')) return answer(offers);
+    if (url.endsWith('/api/settings/review')) return answer(DEFAULT_REVIEW_CONFIG);
     if (url.includes('/api/agents/branches')) return answer({ branches: ['main'] });
     if (url.includes('/api/agents/merge-check')) return answer({ covered: true, source: null, missing: [], blocked: [], unread: [] });
     if (url.includes('/api/items/uncommitted')) return answer({ paths: [], absent: [], known: true });
     if (url.endsWith('/api/agents/orchestrate')) {
-      launches.push(JSON.parse(String(init?.body)) as { ids?: string[] });
+      launches.push(JSON.parse(String(init?.body)) as (typeof launches)[number]);
       return answer({ sessionId: 'sess-1' });
     }
     return Promise.reject(new Error(`unexpected fetch ${url}`));
@@ -329,5 +334,24 @@ describe('useOrchestrateDraft — items on hold', () => {
     expect(rowIds(draft().listed)).toEqual(['#2']);
     expect(draft().inProgress).toBe(1);
     expect(draft().refusal).toBe('every item in this queue is on hold. Clear a hold first.');
+  });
+});
+
+/**
+ * #1043: the sheet's reviewer is seeded from THIS machine's saved setting, and a run on another machine reads its own. An untouched pick therefore goes with
+ * the request to a remote and stays out of it on Home, where the run reads the very setting the pick came from.
+ */
+describe('useOrchestrateDraft — the reviewer', () => {
+  it('sends an untouched pick to another machine', async () => {
+    offers = proSuggested();
+    const { launch, draft } = await open();
+    await waitFor(() => expect(draft().review).toEqual(DEFAULT_REVIEW_CONFIG));
+    expect(await launch()).toMatchObject({ machine: 'Pro', review: DEFAULT_REVIEW_CONFIG });
+  });
+
+  it('sends no review for the same pick on Home', async () => {
+    const { launch, draft } = await open();
+    await waitFor(() => expect(draft().review).toEqual(DEFAULT_REVIEW_CONFIG));
+    expect('review' in (await launch())).toBe(false);
   });
 });

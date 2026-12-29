@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { useAction } from '../hooks/useAction';
+import { REQUEST_IN_FLIGHT, useAction } from '../hooks/useAction';
 import { ApiError, cancelPauseOrchestrate, pauseOrchestrate, resumeOrchestrate, stopOrchestrate } from '../lib/agents';
 import { inFlightItemId } from '../lib/run-time';
 import { isCrashed } from '../lib/run-watchdog';
@@ -140,12 +140,13 @@ export function RunControls({
    */
   const [confirmingStop, setConfirmingStop] = useState(false);
 
-  const act = (kind: RunControlsChange, call: () => Promise<unknown>): void => {
+  /** One request through the shared guard. Answers whether it started, `false` when another of the four is still out. */
+  const act = (kind: RunControlsChange, call: () => Promise<unknown>): boolean => {
     const start = (): Promise<unknown> => {
       setDoing(kind);
       return call();
     };
-    runAction(start, {
+    return runAction(start, {
       onSuccess: () => onChanged(kind),
       onError: (err) => {
         // The crashed strip's own rule, reused verbatim: a resume refused
@@ -161,6 +162,9 @@ export function RunControls({
       }
     });
   };
+
+  /** Why Resume, Stop and the stop's own accept are held: one of the four requests is out, and the shared guard would drop a second. */
+  const waiting = busy ? REQUEST_IN_FLIGHT : null;
 
   const errorNode =
     error === null ? null : (
@@ -197,7 +201,7 @@ export function RunControls({
    */
   const resumeControl = (): JSX.Element | null => {
     if (!gate.canResume) return null;
-    const blocked = gate.blockedReason ?? (busy ? 'waiting for the request in flight' : null);
+    const blocked = gate.blockedReason ?? waiting;
     return (
       /* §8.8's third moving thing: a needs-you control FADES into the slot its
          host already reserves rather than snapping in or shoving the row
@@ -259,10 +263,12 @@ export function RunControls({
    * pixel-miss from it. So the chip opens `ui/Confirm` in its own place, naming
    * those consequences in the run's terms, and the request goes out from the
    * accept alone; the dismissal and Escape both make no request at all. The
-   * confirmation is closed BEFORE the request is sent, and that is safe because
-   * the guard against a second one is `act`'s ref, not the confirmation's
-   * presence (bug-19's layer 1 — the accept goes through `act` like every other
-   * branch).
+   * guard against a second one is `act`'s ref, not the confirmation's presence
+   * (bug-19's layer 1 — the accept goes through `act` like every other branch).
+   *
+   * **The question closes only when the stop started (#1043).** That guard is shared with Pause, Cancel and Resume, so an accept pressed while one of them was
+   * out was dropped, and closing regardless told the person a run was ending that was not. So the chip and the accept are both held while a request is out,
+   * with Resume's reason as the title, and an accept that beats the repaint leaves the question standing.
    *
    * `variant` is left at the default accent, unlike Pause's cancel: this one
    * IS destructive, and a control that ends work must read like one — the
@@ -281,14 +287,15 @@ export function RunControls({
           testId="run-controls-stop-confirm"
           acceptLabel="Stop run"
           dismissLabel="Keep running"
+          held={waiting}
           onDismiss={() => setConfirmingStop(false)}
           onAccept={() => {
-            setConfirmingStop(false);
-            act('stop', async () => {
+            const started = act('stop', async () => {
               const result = await stopOrchestrate(run.project);
               setAbortNote(result.abortRefused);
               setStillQueued(result.abortRefused === null ? [] : (result.unqueueFailed ?? []));
             });
+            if (started) setConfirmingStop(false);
           }}
         >
           {inFlight !== null
@@ -300,7 +307,15 @@ export function RunControls({
       );
     }
     return (
-      <Chip size={28} data-testid="run-controls-stop" title="end this run now — asks first, then abandons the item in flight" onClick={() => setConfirmingStop(true)}>
+      <Chip
+        size={28}
+        data-testid="run-controls-stop"
+        aria-disabled={waiting !== null || undefined}
+        title={waiting ?? 'end this run now — asks first, then abandons the item in flight'}
+        onClick={() => {
+          if (waiting === null) setConfirmingStop(true);
+        }}
+      >
         Stop
       </Chip>
     );

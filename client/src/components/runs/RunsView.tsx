@@ -199,12 +199,18 @@ import { useTimeZone } from '../../hooks/TimeZoneContext';
  * §12.1's rule is that a shape more than one surface draws has one home; a
  * page-level composition rather than a `ui/` primitive because §12.2's table
  * does not list it and a task may not add one without amending that section.
+ *
+ * `claimedOnly` words the total as claimed items, for a remote run that published none (`queueCounts`): a bare `3 / 3` there would pass off what the run got as
+ * far as claiming as its whole queue (#1043). The Live card says the same in its own sentence.
  */
-function CountPair({ completed, total }: { completed: number; total: number }): JSX.Element {
+function CountPair({ completed, total, claimedOnly }: { completed: number; total: number; claimedOnly: boolean }): JSX.Element {
   return (
     <span className="runs-count">
       <span className="runs-count-done">{completed}</span>
-      <span className="runs-count-total"> / {total}</span>
+      <span className="runs-count-total">
+        {` / ${total}`}
+        {claimedOnly && ' claimed'}
+      </span>
     </span>
   );
 }
@@ -401,7 +407,7 @@ function HistoryRow({
   const authority = pickAuthority([row.live], run);
   const status = runStatusChip(authority.status, row.live);
   const tone = runDotTone(authority.status, row.live);
-  const { completed, total } = queueCounts(authority);
+  const { completed, total, claimedOnly } = queueCounts(authority);
   const wall = runWallMs(authority, now);
   // task-27. Off `authority` like every other number on this row, for the
   // same reason: a live-backed row must not print a total the sheet beside it
@@ -434,7 +440,7 @@ function HistoryRow({
         </span>
         <span className="runs-row-project">{projectLabel(run.project)}</span>
         {row.remote && <RemoteTag runId={run.runId} machine={row.machine} />}
-        <CountPair completed={completed} total={total} />
+        <CountPair completed={completed} total={total} claimedOnly={claimedOnly} />
         {/* The row's right-hand reading: wall time, and what the run cost.
             Either half can be known without the other — a run with a corrupt
             `startedAt` has no honest wall time and still has its transcripts'

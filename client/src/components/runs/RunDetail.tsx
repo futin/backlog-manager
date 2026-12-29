@@ -614,9 +614,8 @@ export function RunDetail({
                   stage bar and its caption outright — deleted along with
                   their CSS (`.run-detail-stagebar`/`-seg`/`-caption`, the
                   six `.run-seg-*` tones). No conditional needed around it:
-                  the component's own `stage === 'ungroomed'` guard already
-                  returns `null` for the one item shape with nothing to
-                  draw. The fix-loop count that used to print as its own
+                  the component itself returns `null` for an item the run let
+                  go of before any of the track's stages. The fix-loop count that used to print as its own
                   "N fix loop(s)" line now rides as `StageTrack`'s own
                   badge on the `fixing` node instead — one reading of that
                   count, not two.

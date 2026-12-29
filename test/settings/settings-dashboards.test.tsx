@@ -142,7 +142,7 @@ const HEALTHY: AgentsStatus = {
 function stubFetch(
   opts: {
     get?: DashboardsView | 'reject';
-    post?: (route: string, body: Record<string, unknown>) => Answer | 'pending' | undefined;
+    post?: (route: string, body: Record<string, unknown>) => Answer | Promise<Answer> | 'pending' | undefined;
     agents?: AgentsStatus;
     machines?: MachinesStatus | 'pending' | (() => MachinesStatus | 'pending');
     accounts?: HomeAccounts | 'pending' | 'reject';
@@ -167,7 +167,7 @@ function stubFetch(
       const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
       const answer = opts.post?.(route, body) ?? { status: 200, body: get === 'reject' ? viewOf() : get };
       if (answer === 'pending') return new Promise<Response>(() => {});
-      return respond(answer.status, answer.body);
+      return Promise.resolve(answer).then(({ status, body: said }) => respond(status, said));
     }
     if (get === 'reject') return Promise.reject(new Error('dashboards unreachable'));
     return respond(200, { ...get, dashboards: get.dashboards.map((d) => ({ ...d, token: SECRET })), home: { ...get.home, token: SECRET } });
@@ -1331,6 +1331,29 @@ describe('DashboardsPage', () => {
       await waitFor(() => expect(posts(fn)).toHaveLength(1));
       expect(posts(fn)[0]).toEqual({ route: 'entries/delete', body: { name: 'Pro' } });
       await waitFor(() => expect(names()).toEqual(['Home', 'Max']));
+    });
+
+    // #1043: every write of this page shares one guard, so a Remove accepted while another was out was dropped, and its question closed as if it had been sent.
+    it('keeps an open remove question open while another write is out, held, and it works once that write has settled', async () => {
+      let land: (answer: Answer) => void = () => {};
+      const fn = stubFetch({ post: (route) => (route === 'entries/delete' ? undefined : new Promise<Answer>((resolve) => (land = resolve))) });
+      await renderPage();
+      await select('Pro');
+      await userEvent.click(screen.getByRole('button', { name: 'Remove Pro' }));
+      await userEvent.click(screen.getByRole('radio', { name: 'Most headroom' }));
+
+      const accept = screen.getByTestId('dashboard-delete-Pro-accept');
+      expect(accept).toHaveAttribute('aria-disabled', 'true');
+      expect(accept).toHaveAttribute('title', 'waiting for the request in flight');
+      await userEvent.click(accept);
+      expect(posts(fn).map((p) => p.route)).not.toContain('entries/delete');
+      expect(screen.getByTestId('dashboard-delete-Pro')).toBeInTheDocument();
+
+      await act(async () => land({ status: 200, body: viewOf() }));
+      await waitFor(() => expect(accept).not.toHaveAttribute('aria-disabled'));
+      await userEvent.click(accept);
+      await waitFor(() => expect(posts(fn).map((p) => p.route)).toContain('entries/delete'));
+      expect(screen.queryByTestId('dashboard-delete-Pro')).toBeNull();
     });
 
     it('shows a refused remove’s message and keeps the row', async () => {

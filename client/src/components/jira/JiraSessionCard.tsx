@@ -82,7 +82,7 @@ export function JiraSessionCard({
   /** Detail's write guard is out: Unlink and Stop draw disabled, as the page's own controls do. */
   busy: boolean;
   onUnlink: (sessionId: string) => void;
-  onStop: (sessionId: string) => void;
+  onStop: (sessionId: string) => boolean;
   /** The dashboard has agents enabled — `JiraSessionCards`' one `useAgents()` answer, so N cards are one request, not N (#478). */
   agentsOn: boolean;
 }) {
@@ -183,7 +183,7 @@ export function JiraSessionCards({
   now: number;
   busy: boolean;
   onUnlink: (sessionId: string) => void;
-  onStop: (sessionId: string) => void;
+  onStop: (sessionId: string) => boolean;
 }) {
   const agents = useAgents();
   // The menu's Stop row is offered only while the dashboard has agents on, so a Stop it would refuse is not drawn.

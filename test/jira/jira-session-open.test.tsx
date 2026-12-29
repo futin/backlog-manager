@@ -44,7 +44,7 @@ function mount(over: Partial<Parameters<typeof SessionOpen>[0]> = {}, state: Jir
  * The card around the control, as `JiraSessionCard` draws it: an `article` that can take focus, handed down as `cardRef`, and the parent's Stop that turns
  * `busy` on — which is what disables the chevron, and so what made an accepted Stop drop the focus to the page (#475).
  */
-function InCard(props: Omit<Parameters<typeof SessionOpen>[0], 'busy' | 'onStop' | 'cardRef'> & { onStop: (id: string) => void }) {
+function InCard(props: Omit<Parameters<typeof SessionOpen>[0], 'busy' | 'onStop' | 'cardRef'> & { onStop: (id: string) => boolean }) {
   const card = useRef<HTMLElement>(null);
   const [busy, setBusy] = useState(false);
   return (
@@ -55,14 +55,14 @@ function InCard(props: Omit<Parameters<typeof SessionOpen>[0], 'busy' | 'onStop'
         busy={busy}
         onStop={(id) => {
           setBusy(true);
-          props.onStop(id);
+          return props.onStop(id);
         }}
       />
     </article>
   );
 }
 function mountInCard(buttons: OpenButtons = BOTH) {
-  const onStop = jest.fn();
+  const onStop = jest.fn(() => true);
   const props = { issueKey: 'PAY-1', sessionId: 's1', row: RESTING, launch: 'dashboard' as const, state: 'working' as const, buttons, onHandover: jest.fn(), onStop };
   return { onStop, ...render(<SettingsProvider><InCard {...props} /></SettingsProvider>) };
 }
@@ -114,7 +114,7 @@ describe('SessionOpen', () => {
   });
 
   it('Stop session swaps the split for the confirmation; Stop there calls onStop once, Keep running restores the split', async () => {
-    const onStop = jest.fn();
+    const onStop = jest.fn(() => true);
     mount({ onStop });
     await userEvent.click(more());
     await userEvent.click(within(menu()).getByRole('button', { name: 'Stop session' }));
@@ -140,6 +140,42 @@ describe('SessionOpen', () => {
     expect(onStop.mock.calls).toEqual([['s1']]);
     expect(more()).toBeDisabled();
     expect(screen.getByRole('article', { name: 'Session s1' })).toHaveFocus();
+  });
+
+  // #1043: the card's writes share one guard, so a Stop accepted while an Unlink was out was dropped, and its question closed as if it had been sent.
+  it.each([
+    ['the split', BOTH],
+    ['the plain controls', { primary: { label: 'Open in Desktop', target: 'desktop' }, secondary: null } satisfies OpenButtons]
+  ])('%s: an open stop question is held while another write is out, stays open when its Stop did not start, and works afterwards', async (_name, buttons) => {
+    const original = window.matchMedia;
+    // The phone is what leaves `PlainActions` alone on screen; the split is drawn on a desktop.
+    if (buttons !== BOTH)
+      window.matchMedia = ((q: string) => ({ matches: true, media: q, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia;
+    try {
+      const onStop = jest.fn(() => false);
+      const { props, rerender } = mount({ buttons, onStop });
+      const redraw = (busy: boolean): void => rerender(<SettingsProvider><SessionOpen {...props} busy={busy} /></SettingsProvider>);
+      if (buttons === BOTH) await userEvent.click(more());
+      await userEvent.click(screen.getByRole('button', { name: 'Stop session' }));
+
+      redraw(true);
+      const accept = screen.getByTestId('jira-stop-confirm-accept');
+      expect(accept).toHaveAttribute('aria-disabled', 'true');
+      expect(accept).toHaveAttribute('title', 'waiting for the request in flight');
+      await userEvent.click(accept);
+      expect(onStop).not.toHaveBeenCalled();
+
+      redraw(false);
+      await userEvent.click(accept);
+      expect(onStop).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('jira-stop-confirm')).toBeInTheDocument();
+
+      onStop.mockReturnValue(true);
+      await userEvent.click(accept);
+      expect(screen.queryByTestId('jira-stop-confirm')).toBeNull();
+    } finally {
+      window.matchMedia = original;
+    }
   });
 
   it('focuses the first enabled row on open, and Escape closes the menu and focuses the chevron', async () => {
@@ -187,7 +223,7 @@ describe('SessionOpen', () => {
     });
 
     it('still offers Stop behind its Confirm, and renders nothing with no rows either', async () => {
-      const onStop = jest.fn();
+      const onStop = jest.fn(() => true);
       const first = mount({ buttons: DESKTOP_ONLY, onStop });
       await userEvent.click(screen.getByRole('button', { name: 'Stop session' }));
       await userEvent.click(within(screen.getByTestId('jira-stop-confirm')).getByRole('button', { name: 'Stop session' }));
@@ -219,7 +255,7 @@ describe('SessionOpen cleanup (#478)', () => {
   };
 
   it('both Stop paths draw the same confirmation', async () => {
-    const split = mount({ onStop: jest.fn() });
+    const split = mount({ onStop: jest.fn(() => true) });
     await userEvent.click(more());
     await userEvent.click(within(menu()).getByRole('button', { name: 'Stop session' }));
     const fromSplit = confirmFacts();
@@ -228,7 +264,7 @@ describe('SessionOpen cleanup (#478)', () => {
     const original = window.matchMedia;
     window.matchMedia = ((q: string) => ({ matches: true, media: q, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia;
     try {
-      mount({ buttons: { primary: { label: 'Open in Desktop', target: 'desktop' }, secondary: null }, onStop: jest.fn() });
+      mount({ buttons: { primary: { label: 'Open in Desktop', target: 'desktop' }, secondary: null }, onStop: jest.fn(() => true) });
       expect(document.querySelector('.ui-split')).toBeNull();
       await userEvent.click(screen.getByRole('button', { name: 'Stop session' }));
       const fromPlain = confirmFacts();
@@ -285,7 +321,7 @@ describe('JiraSessionCard — subagents (#611)', () => {
     };
     return render(
       <SettingsProvider>
-        <JiraSessionCard link={link} now={Date.now()} busy={false} onUnlink={() => {}} onStop={() => {}} agentsOn={agentsOn} />
+        <JiraSessionCard link={link} now={Date.now()} busy={false} onUnlink={() => {}} onStop={() => true} agentsOn={agentsOn} />
       </SettingsProvider>
     );
   }

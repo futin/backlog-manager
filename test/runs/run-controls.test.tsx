@@ -625,6 +625,60 @@ describe('RunControls — the stop', () => {
       expect(agents.resumeOrchestrate).not.toHaveBeenCalled();
     });
 
+    /* #1043: the guard is shared, so a Stop pressed while the Resume was out was dropped — and its question closed as if it had been sent. */
+    it('holds the Stop chip while a resume is in flight: aria-disabled with the reason, and a click asks nothing', async () => {
+      agents.resumeOrchestrate.mockImplementation(() => new Promise<void>(() => {}));
+      renderControls(paused);
+
+      await userEvent.click(screen.getByTestId('run-controls-resume'));
+
+      const stop = screen.getByTestId('run-controls-stop');
+      expect(stop).toHaveAttribute('aria-disabled', 'true');
+      expect(stop).toHaveAttribute('title', 'waiting for the request in flight');
+      await userEvent.click(stop);
+      expect(screen.queryByTestId('run-controls-stop-confirm')).toBeNull();
+      expect(agents.stopOrchestrate).not.toHaveBeenCalled();
+    });
+
+    it('keeps an open stop question open over a resume in flight, held, and it works once the resume has settled', async () => {
+      let refuse: (err: Error) => void = () => {};
+      agents.resumeOrchestrate.mockImplementation(() => new Promise<void>((_, reject) => (refuse = reject)));
+      renderControls(paused);
+
+      await openConfirm();
+      await userEvent.click(screen.getByTestId('run-controls-resume'));
+      const accept = screen.getByTestId('run-controls-stop-confirm-accept');
+      expect(accept).toHaveAttribute('aria-disabled', 'true');
+      expect(accept).toHaveAttribute('title', 'waiting for the request in flight');
+      await userEvent.click(accept);
+      expect(agents.stopOrchestrate).not.toHaveBeenCalled();
+      expect(screen.getByTestId('run-controls-stop-confirm')).toBeInTheDocument();
+
+      await act(async () => refuse(new Error('dashboard down')));
+      expect(accept).not.toHaveAttribute('aria-disabled');
+      await userEvent.click(accept);
+      expect(agents.stopOrchestrate).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId('run-controls-stop-confirm')).toBeNull();
+    });
+
+    /* The two clicks land before `busy` has rendered, so the held attribute is not there yet to stop the second: only `useAction`'s answer keeps the question. */
+    it('keeps the question when its accept lands in the same tick as another request', async () => {
+      agents.resumeOrchestrate.mockImplementation(() => new Promise<void>(() => {}));
+      renderControls(paused);
+      await openConfirm();
+      const resume = screen.getByTestId('run-controls-resume');
+      const accept = screen.getByTestId('run-controls-stop-confirm-accept');
+
+      act(() => {
+        resume.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        accept.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+
+      expect(agents.resumeOrchestrate).toHaveBeenCalledTimes(1);
+      expect(agents.stopOrchestrate).not.toHaveBeenCalled();
+      expect(screen.getByTestId('run-controls-stop-confirm')).toBeInTheDocument();
+    });
+
     it('reads Resuming… while a resume of its own is in flight', async () => {
       agents.resumeOrchestrate.mockImplementation(() => new Promise<void>(() => {}));
       renderControls(paused);

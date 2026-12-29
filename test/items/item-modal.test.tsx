@@ -806,6 +806,41 @@ describe('ItemModal claim control', () => {
     expect(screen.queryByTestId('claim-release')).toBeNull();
   });
 
+  // #1043: the modal stays mounted while the next session claims the item, so a note that never ends hides that claim's Release.
+  describe('the released note ends at the next claim', () => {
+    async function released() {
+      const draw = (item: BacklogItem) => <ItemModal item={item} hues={HUES} onClose={() => {}} onReleased={() => {}} />;
+      const view = render(draw(held()));
+      await screen.findByText('body');
+      await userEvent.click(screen.getByTestId('claim-release'));
+      await userEvent.click(screen.getByTestId('claim-release-confirm-accept'));
+      await waitFor(() => expect(screen.getByTestId('claim-released')).toBeInTheDocument());
+      return (item: BacklogItem) => view.rerender(draw(item));
+    }
+
+    it('offers Release again once the claim has gone and another came', async () => {
+      const redraw = await released();
+      redraw(TRACKER);
+      expect(screen.getByTestId('claim-released')).toBeInTheDocument();
+      redraw(held({ session: 'c9d8e7f6-5555-6666-7777-888899990000' }));
+      expect(screen.queryByTestId('claim-released')).toBeNull();
+      expect(screen.getByTestId('claim-release')).toBeEnabled();
+    });
+
+    it('offers Release again when another session claimed between two reads', async () => {
+      const redraw = await released();
+      redraw(held({ session: 'c9d8e7f6-5555-6666-7777-888899990000' }));
+      expect(screen.queryByTestId('claim-released')).toBeNull();
+      expect(screen.getByTestId('claim-release')).toBeEnabled();
+    });
+
+    it('keeps the note while the released claim is only not re-read yet', async () => {
+      const redraw = await released();
+      redraw(held());
+      expect(screen.getByTestId('claim-released')).toBeInTheDocument();
+    });
+  });
+
   it('draws Release claim for any other live claim, and its confirm warns that a waiting session looks stopped', async () => {
     render(<ItemModal item={held()} hues={HUES} onClose={() => {}} onReleased={() => {}} />);
     await screen.findByText('body');

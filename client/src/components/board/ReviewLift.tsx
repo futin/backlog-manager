@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 import { inReviewBlock } from '../../../../shared/agent';
 import { useAction } from '../../hooks/useAction';
+import { useDoneNote } from '../../hooks/useDoneNote';
 import { liftReview, readHeld } from '../../lib/agents';
 import { reviewLiftText, type HeldReading } from '../../lib/review-lift';
 import { Chip } from '../ui/Chip';
@@ -25,12 +26,13 @@ import type { BacklogItem } from '../../../../shared/types';
  * enabled in every state, checking included: the read cannot see an uncommitted checkout or another machine, so it informs the person and never decides.
  * One read per opening, never per render, aborted when the confirm closes before it answers (#1026). Accept posts `POST /api/items/review` with
  * `inReview: false`, the tenth guarded write route; success draws a `review lifted` note and asks the board to re-read (`onLifted`), and a refusal prints the
- * server's sentence verbatim with the chip back.
+ * server's sentence verbatim with the chip back. The note ends when the label has gone and come back (`useDoneNote`, #1043).
  *
  * `onLifted`'s presence is what draws the control at all, as `PlanApprove`'s `onApproved` is, so a render site with nothing to re-read offers no write.
  */
 export function ReviewLift({ item, onLifted }: { item: BacklogItem; onLifted?: () => void }) {
-  const [stage, setStage] = useState<'idle' | 'confirm' | 'done'>('idle');
+  const [stage, setStage] = useState<'idle' | 'confirm'>('idle');
+  const note = useDoneNote(item.inReview === true);
   const [held, setHeld] = useState<HeldReading>('pending');
   const { busy, error, run } = useAction();
 
@@ -51,7 +53,7 @@ export function ReviewLift({ item, onLifted }: { item: BacklogItem; onLifted?: (
 
   // The note is checked FIRST, for `PlanApprove`'s reason: the board hands the modal the re-read item, which no longer carries the flag, and gating on the
   // flag first would drop the note the moment the lift it reports took effect.
-  if (stage === 'done') {
+  if (note.done) {
     return (
       <p className="item-claim-note" data-testid="review-lifted">
         review lifted
@@ -66,7 +68,7 @@ export function ReviewLift({ item, onLifted }: { item: BacklogItem; onLifted?: (
     setStage('idle');
     run(() => liftReview(item.projectPath, item.id), {
       onSuccess: () => {
-        setStage('done');
+        note.finish();
         onLifted();
       }
     });

@@ -166,7 +166,7 @@ describe('ReviewLift, the confirm asks this machine first', () => {
     await waitFor(() => expect(screen.getByTestId('review-lift-confirm').textContent).toContain(UNKNOWN));
   });
 
-  // `unwrap` reads a 200 whose body does not parse as `null`, and a `null` reading threw in render, which took the whole section down.
+  // A reading that is not the route's answer threw in render, which took the whole section down: `unwrap` refuses a body that does not parse, `readHeld` the rest.
   it.each([
     ['is cut off or not JSON', () => Promise.reject(new SyntaxError('Unexpected end of JSON input'))],
     ['is null', () => Promise.resolve(null)],
@@ -262,6 +262,24 @@ describe('ReviewLift, the write', () => {
 
     rerender(<ReviewLift item={{ ...TRACKER, inReview: undefined, inReviewNoPr: undefined }} onLifted={onLifted} />);
     expect(screen.getByTestId('review-lifted').textContent).toBe('review lifted');
+  });
+
+  // #1043: the modal stays mounted over a second execute, so a note that never ends hides the next review's Lift.
+  it('offers Lift again once the label has gone and come back, and keeps the note while it is only not re-read yet', async () => {
+    const { rerender } = render(<ReviewLift item={TRACKER} onLifted={() => {}} />);
+    await openConfirm();
+    await userEvent.click(screen.getByTestId('review-lift-confirm-accept'));
+    await waitFor(() => expect(screen.getByTestId('review-lifted')).toBeInTheDocument());
+
+    rerender(<ReviewLift item={{ ...TRACKER }} onLifted={() => {}} />);
+    expect(screen.getByTestId('review-lifted')).toBeInTheDocument();
+
+    rerender(<ReviewLift item={{ ...TRACKER, inReview: undefined, inReviewNoPr: undefined }} onLifted={() => {}} />);
+    expect(screen.getByTestId('review-lifted')).toBeInTheDocument();
+
+    rerender(<ReviewLift item={TRACKER} onLifted={() => {}} />);
+    expect(screen.queryByTestId('review-lifted')).toBeNull();
+    expect(screen.getByTestId('review-lift')).toBeEnabled();
   });
 
   it('sends one request for a double-click', async () => {

@@ -2271,7 +2271,9 @@ describe('OrchestrateSheet', () => {
         questionMode: 'park',
         fixLoopLimit: 2,
         base: 'main',
-        machine: 'Pro'
+        machine: 'Pro',
+        // Untouched, and still sent: Pro reads its own review.json (#1043).
+        review: DEFAULT_REVIEW_CONFIG
       });
     });
 

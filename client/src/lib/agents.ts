@@ -115,15 +115,24 @@ export class ApiError extends Error {
  * `ApiError` (see its own comment) for the one caller that needs to branch
  * on more than just what to display.
  *
+ * **A 200 whose body is not JSON is a failed read** (#1043): a proxy's page, or an answer cut off halfway. It used to come back as `null` under the type the
+ * caller asked for and threw wherever that was first read, in the middle of a render at worst. It rejects as a plain `Error`, never an `ApiError` — the server
+ * refused nothing, so a write that ends this way counts as unanswered (`writeFailure`). A body that IS JSON `null` is the server's own answer and passes.
+ *
  * Exported (tick breaker, `lib/ticks.ts`) so a second lib reads a refusal the same way rather than carrying a copy of this.
  */
 export async function unwrap<T>(res: Response): Promise<T> {
-  const data = (await res.json().catch(() => null)) as ({ error?: unknown; code?: unknown } & T) | null;
+  const parsed = await res.json().then(
+    (value: unknown) => ({ value }),
+    () => null
+  );
+  const data = (parsed?.value ?? null) as ({ error?: unknown; code?: unknown } & T) | null;
   if (!res.ok) {
     const sentence = errorOf(data, '');
     const code = typeof data?.code === 'string' ? data.code : undefined;
     throw new ApiError(sentence || `request failed (${res.status})`, res.status, code, sentence !== '');
   }
+  if (parsed === null) throw new Error('malformed response');
   return data as T;
 }
 
@@ -318,7 +327,7 @@ export async function fetchOrchestratorArchive(signal?: AbortSignal): Promise<Or
  * unregistered project, a runId shaped like path traversal — every failure
  * mode the controller has collapses to the same 404, on purpose) already
  * arrives as an `ApiError` via `unwrap`, which is the one failure this
- * caller actually needs to branch on.
+ * caller actually needs to branch on. A 200 that is not JSON at all rejects there too (#1043), so the pane says the read failed and is never handed `null`.
  *
  * GET, with `project`/`runId` as query params rather than a POST body: this
  * mirrors the server's own transport choice (there is no body on a GET to
@@ -424,8 +433,8 @@ function isItemHeld(data: unknown): data is ItemHeld {
  * `.worktrees/execute-<n>` for a tracker item. A read the confirm words its sentence from and nothing else; both parameters are encoded because the id
  * carries a `#` and the project is an absolute path.
  *
- * A 200 that is not that answer rejects, so the confirm says it could not check: `unwrap` reads a body cut off halfway, or one that is not JSON, as `null`,
- * and the sentence is worded during render, where a `null` threw and took the whole section down (#1026).
+ * A 200 that is not that answer rejects, so the confirm says it could not check: `unwrap` refuses a body cut off halfway or one that is not JSON, and the shape
+ * check below the rest. The sentence is worded during render, where a wrong reading threw and took the whole section down (#1026).
  */
 export async function readHeld(project: string, id: string, signal?: AbortSignal): Promise<ItemHeld> {
   const query = `project=${encodeURIComponent(project)}&id=${encodeURIComponent(id)}`;
@@ -538,18 +547,21 @@ export function parseMaxGroups(text: string): number | null {
 }
 
 /**
- * The reviewer override a launch body carries (reviewer coverage task 11), spreadable the way `modelEffortFlags` is: `{ review: pick }` only when the sheet's
- * pick differs from the saved setting it was seeded from, otherwise no key at all. Never `review: null` — the server answers that with a 400 (ruling R11),
- * and "same as Settings" needs no override, because the skill reads `review.json` itself when no `--review-*` flag is passed.
+ * The reviewer override a launch body carries (reviewer coverage task 11), spreadable the way `modelEffortFlags` is. On Home it is `{ review: pick }` only when
+ * the sheet's pick differs from the saved setting it was seeded from, otherwise no key at all: "same as Settings" needs no override, because the skill reads
+ * `review.json` itself when no `--review-*` flag is passed. Never `review: null` — the server answers that with a 400 (ruling R11).
+ *
+ * **On another machine (`remote`) the pick always goes, untouched or not** (#1043). The skill there reads THAT machine's `review.json`, while the seed is this
+ * machine's setting, so leaving it out ran a reviewer the sheet never showed.
  *
  * Compared by EFFECT, through `reviewFlags`, not by object identity or a deep-equal: the flags are what the skill receives, so two configs that hand it the
  * same flags are the same pick. That keeps a mode flipped away and back, or an edit undone by hand, from sending an override that changes nothing — while a
  * mode switch with every pair untouched still counts, because `--review-mode` itself differs. No seed (the read is still loading or failed) is no override:
  * the sheet draws no section then, so there is no pick to send.
  */
-export function reviewOverride(seed: ReviewConfig | null, pick: ReviewConfig | null): { review?: ReviewConfig } {
+export function reviewOverride(seed: ReviewConfig | null, pick: ReviewConfig | null, remote: boolean): { review?: ReviewConfig } {
   if (seed === null || pick === null) return {};
-  return reviewFlags(seed).join(' ') === reviewFlags(pick).join(' ') ? {} : { review: pick };
+  return !remote && reviewFlags(seed).join(' ') === reviewFlags(pick).join(' ') ? {} : { review: pick };
 }
 
 /**

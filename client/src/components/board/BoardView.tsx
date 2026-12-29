@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { useAgents } from '../../hooks/useAgents';
 import { useBoard } from '../../hooks/useBoard';
 import { useTicks } from '../../hooks/useTicks';
-import { awaitsPlanReview, planReviewTally } from '../../lib/plan-review';
+import { awaitsPlanReview, planReviewReading, planReviewTally } from '../../lib/plan-review';
 import { useDashboards } from '../../hooks/useDashboards';
 import { useGroomGroups } from '../../hooks/useGroomGroups';
 import { SLOW_CLOCK_MS, useNow } from '../../hooks/useNow';
@@ -600,6 +600,11 @@ export default function BoardView({ source }: { source: SourceSection }) {
     setOrchestrating(proj);
   };
 
+  // One tally for the band chip and for the empty board's sentence, so the two cannot say different things about the same pile (#1043).
+  const planTallies = planReviewTally(all, ticks?.projects ?? []);
+  const planScope = projectValue === ALL ? null : projectValue;
+  const plansWait = planReviewReading(planTallies, planScope) !== null;
+
   return (
     <div className="board">
       {/* The page header is a band, not a card (DESIGN.md §8.2/§8.3): the
@@ -611,8 +616,8 @@ export default function BoardView({ source }: { source: SourceSection }) {
           Orchestrate. */}
       <Band title={bandTitle}>
         <PlanReviewChip
-          tallies={planReviewTally(all, ticks?.projects ?? [])}
-          projectValue={projectValue === ALL ? null : projectValue}
+          tallies={planTallies}
+          projectValue={planScope}
           pressed={awaitingReview}
           onToggle={toggleAwaitingReview}
         />
@@ -740,9 +745,9 @@ export default function BoardView({ source }: { source: SourceSection }) {
            the very thing the rail drew this page for — and `nothing registered yet` would contradict the rail. `registered` is the same narrowed list. */
         <div className="board-empty">{registered.length === 0 ? 'nothing registered yet' : 'no items yet'}</div>
       ) : visible.length === 0 ? (
-        /* With `Awaiting review` on, the empty result names the pile rather than the controls: the likely reason is the last plan was just approved. Not under a
-           `Max points` limit, where a plan may well be waiting above the limit or unscored, and the sentence would be false. */
-        <div className="board-empty">{awaitingReview && maxPoints === null ? 'no plans awaiting review' : 'no matches'}</div>
+        /* With `Awaiting review` on, the empty result names the pile rather than the controls, but only when the pile IS empty: the last plan was just approved.
+           While one waits, something else hides it — the search, the status, a `Max points` limit, an item aged into Archive — and the chip above still counts it. */
+        <div className="board-empty">{awaitingReview && !plansWait ? 'no plans awaiting review' : 'no matches'}</div>
       ) : (
         <div className="board-columns">
           {COLUMNS.map((col) => {
