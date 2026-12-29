@@ -234,7 +234,8 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   [invariants.md](docs/subsystems/invariants.md#a-pause-request-is-a-file-the-server-writes-and-the-tool-reads)
 - **A stop is the control file's SECOND `kind`, and nothing resumes a stopped run** (bug-39). `PauseRequest.kind` is `'pause' | 'stop'` and **absent means
   `'pause'`**; one control fact per project stays one file, and a stop is final (#1027): it overwrites a pause, and `writePauseRequest`/`clearPauseRequest`
-  throw `EffectiveStopError` over an effective stop, so a pause and its `cancel` are a 409 there; the two predicates are DISJOINT on
+  throw `EffectiveStopError` over an effective stop, so a pause and its `cancel` are a 409 there, and `ControlFileUnreadableError` (503) over a file
+  that is there and cannot be read; the two predicates are DISJOINT on
   both sides (`test/guards/control-request-twin.test.ts` runs both), `stopRequestEffective` being the pause predicate's two clauses plus
   `kind === 'stop'`. `POST /api/agents/stop` is `pause`'s sibling — guarded,
   `cancel: true` refused 409 before the run lookup (bug-53: a stop cannot be withdrawn), independent of `BM_AGENTS`, `running` fresh **or stale**,

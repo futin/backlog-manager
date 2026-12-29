@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Test } from '@nestjs/testing';
@@ -180,6 +180,20 @@ describe('POST /api/agents/pause', () => {
       const res = await post(body).expect(409);
       expect(res.body).toEqual({ error: 'a stop cannot be withdrawn — the run is already being ended' });
       expect(readFileSync(controlFile(projectPath, controlRoot)).equals(before)).toBe(true);
+    }
+  });
+
+  it('503s a pause and a cancel while the control file cannot be read, naming it, and leaves it there', async () => {
+    writeRun(runningRun());
+    const file = controlFile(projectPath, controlRoot);
+    mkdirSync(controlRoot, { recursive: true });
+    symlinkSync(file, file); // reads as ELOOP, and would be replaced or deleted without a word
+
+    for (const body of [{ project: projectPath }, { project: projectPath, cancel: true }]) {
+      const res = await post(body).expect(503);
+      expect(res.body.error).toContain('could not check whether a stop is on file, so nothing was changed');
+      expect(res.body.error).toContain(file);
+      expect(lstatSync(file).isSymbolicLink()).toBe(true);
     }
   });
 

@@ -1,8 +1,9 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
+  ControlFileUnreadableError,
   EffectiveStopError,
   clearPauseRequest,
   controlFile,
@@ -248,6 +249,32 @@ describe('writePauseRequest / clearPauseRequest', () => {
 
     const again = writePauseRequest('/a/b', RUN, new Date('2026-09-05T11:06:00.000Z'), root, 'stop');
     expect(readPauseRequest('/a/b', root)).toEqual(again);
+  });
+
+  // A link to itself: reading it fails (ELOOP) for root too, while the rename and the unlink of the two writers would both succeed and take the file away.
+  it('refuses both over a file it cannot read, which may hold a stop, and leaves it there — the stop route still writes', () => {
+    const root = tempRoot();
+    const file = controlFile('/a/b', root);
+    symlinkSync(file, file);
+
+    expect(() => writePauseRequest('/a/b', RUN, new Date('2026-09-05T11:05:00.000Z'), root)).toThrow(ControlFileUnreadableError);
+    expect(() => clearPauseRequest('/a/b', RUN, root)).toThrow(ControlFileUnreadableError);
+    expect(lstatSync(file).isSymbolicLink()).toBe(true);
+
+    const stop = writePauseRequest('/a/b', RUN, new Date('2026-09-05T11:06:00.000Z'), root, 'stop');
+    expect(readPauseRequest('/a/b', root)).toEqual(stop);
+  });
+
+  it('writes over, and clears, a file that reads but holds no request', () => {
+    const root = tempRoot();
+    const file = controlFile('/a/b', root);
+    writeFileSync(file, '{ not json');
+    clearPauseRequest('/a/b', RUN, root);
+    expect(existsSync(file)).toBe(false);
+
+    writeFileSync(file, '{ not json');
+    const pause = writePauseRequest('/a/b', RUN, new Date('2026-09-05T11:05:00.000Z'), root);
+    expect(readPauseRequest('/a/b', root)).toEqual(pause);
   });
 
   it.each([

@@ -694,8 +694,9 @@ sweeper's inputs. This is that fact, in the one channel that already travels ser
 **`PauseRequest.kind` is `'pause' | 'stop'`, and absent means `'pause'`.** Every control file written before bug-39 lacks the key and means exactly what it
 has always meant. One control fact per project stays ONE FILE: a stop overwrites a pause, and nothing overwrites or deletes a stop its run must still act on
 (#1027). A pause and a pause's `cancel` are both a 409 there, `a stop cannot be withdrawn — the run is already being ended`, and the refusal sits in the two
-functions that write and clear the file (`EffectiveStopError`), so a resume's clean-up is held to it too. It was last write wins in both directions until then,
-and a second tab's Pause turned a stop into a pause the run then honoured by parking at a boundary. A stop left by an EARLIER run is not effective and blocks
+functions that write and clear the file (`EffectiveStopError`), so a resume's clean-up is held to it too. A control file that is there and
+cannot be read may hold a stop, so both functions refuse over it as well and the route answers a 503: a gate that fails closed. It was last write wins in
+both directions until then, and a second tab's Pause turned a stop into a pause the run then honoured by parking at a boundary. A stop left by an EARLIER run is not effective and blocks
 nothing. Two files would be two facts to reconcile and the reconciliation would be a third rule nobody reads. An unrecognised `kind` is
 DROPPED rather than refusing the file, which makes it read as a pause — the safe direction, since the worst a misread stop can then do is stop at a boundary
 instead of immediately.

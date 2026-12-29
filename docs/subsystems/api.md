@@ -396,7 +396,7 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
   again once the reservation stands, since `POST /api/trackers/sync` looks at it.
 - `POST /api/agents/resume` — re-spawns a run that crashed or was paused.
 - `POST /api/agents/pause` — writes the pause request a live run reads back at its dispatch gates; `cancel: true` removes it. Either is a 409 once a stop of
-  that run is on file, since a stop is final (#1027).
+  that run is on file, since a stop is final (#1027), and a 503 that changes nothing when the control file is there and cannot be read, since it may hold one.
 - `POST /api/agents/stop` — writes a STOP request to the same one control file (`kind: 'stop'`) and then attempts one `/backlog-orchestrate --abort` spawn.
   Accepts a `running` run fresh or stale alike, and a `paused` one (#305) — a paused run still holds what an abort clears; the body says what landed
   (`stopRequested`) and, separately, what became of the spawn (`abortSession` / `abortRefused`), because only the first of the two is guaranteed. `cancel: true`

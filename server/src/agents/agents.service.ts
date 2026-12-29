@@ -40,6 +40,7 @@ import {
 } from '../../../shared/agent';
 import { appendFinishClause, composePrompt, orchestrateSessionName, resumeSessionName, sessionName, stopSessionName } from './prompt.util';
 import {
+  ControlFileUnreadableError,
   EffectiveStopError,
   STOP_IS_FINAL,
   clearPauseRequest,
@@ -1834,7 +1835,8 @@ export class AgentsService {
    * the request that wrote the stop has already spawned the abort session,
    * and a pause pressed in another tab must not make an ended run read as
    * running. The rule itself is the two writers' (`EffectiveStopError`), so
-   * a stop an older run left behind blocks nothing.
+   * a stop an older run left behind blocks nothing. A control file that is
+   * there and cannot be read may hold a stop, so it is a 503 and stays too.
    */
   pause(project: string, cancel: boolean): PauseResult {
     // Read fresh, the same never-cache-a-run-file posture `resume()` above
@@ -1857,6 +1859,7 @@ export class AgentsService {
       else writePauseRequest(project, run);
     } catch (e) {
       if (e instanceof EffectiveStopError) throw new HttpException({ error: STOP_IS_FINAL }, 409);
+      if (e instanceof ControlFileUnreadableError) throw new HttpException({ error: e.message }, 503);
       throw e;
     }
     return { pauseRequested: pauseRequestEffective(readPauseRequest(project), run) };
