@@ -135,7 +135,10 @@ describe('dispatch-pr-resolve answers the shared AgentDispatchResult', () => {
     // `dispatch-resolve-parked` (#251) is the same shape of launch.
     join('server', 'src', 'agents', 'resolve-parked.controller.ts'),
     join('server', 'src', 'agents', 'resolve-parked.service.ts'),
-    join('client', 'src', 'lib', 'resolve-parked-api.ts')
+    join('client', 'src', 'lib', 'resolve-parked-api.ts'),
+    // `dispatch-groom` too.
+    join('server', 'src', 'agents', 'groom-groups.controller.ts'),
+    join('server', 'src', 'agents', 'groom-groups.service.ts')
   ];
 
   it.each(SIDES)('%s carries no inline { sessionId: string } type', (file) => {

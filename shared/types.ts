@@ -2136,6 +2136,32 @@ export interface AgentDispatchRequest {
 }
 
 /**
+ * Body of `POST /api/agents/dispatch-groom`: one session that grooms every item in `ids`, one after the other. It names no action and carries no prompt. The
+ * server derives the first per item and refuses the whole group when any item's next step is not a groom, and it composes the second from the ids alone.
+ */
+export interface GroomDispatchRequest {
+  project: string;
+  /** Ids as the board shows them (`#1040`, `bug-7`), each once. The session works them in an order the server picks, by the files they cite. */
+  ids: string[];
+  permissionMode: PermissionMode;
+  /** As on `AgentDispatchRequest`: dropped on the home machine when unknown, a 400 on a remote one. */
+  model?: string;
+  effort?: string;
+  /** Absent or `home` is this machine. */
+  machine?: string;
+  remoteControl: boolean;
+}
+
+/** One item that kept a group from starting, with the sentence a launch of that item alone would have been refused with. */
+export interface GroomRefusal {
+  id: string;
+  reason: string;
+}
+
+/** Where one item of a group is. `left` is every way of not being groomed: the session said why, stopped before it, or never got there. */
+export type GroomItemState = 'done' | 'in-progress' | 'queued' | 'left';
+
+/**
  * 201 body of a headless launch — the dashboard's minted session id. Every launch but a desktop item dispatch or Jira Run answers this: orchestrate, resume,
  * abort and the PR conflict resolve (`POST /api/agents/dispatch-pr-resolve`) never send a `surface`. `surface` is never present on the wire; it is typed so
  * `ItemDispatchResult` can be narrowed on it.
