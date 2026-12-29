@@ -1595,7 +1595,7 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
     if (!(await this.learnExecuteRefs(repo, token, state))) return;
 
     // The bootstrap, after the first sync that proved the repo is readable
-    // (spec §5.2). Phase 2's one write to GitHub.
+    // (spec §5.2). The poller's one write to GitHub.
     if (!state.labelsEnsured) await this.ensureLabels(repo, token, state);
   }
 

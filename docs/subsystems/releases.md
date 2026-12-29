@@ -60,7 +60,8 @@ could not write still settles the dot. A per-browser convenience, not a record.
 
 Opened from the chip, which refetches as it opens — the drawer opens at once, without waiting for the answer; the list is also fetched once on load.
 There is no poll — a new release reaches the server only when someone
-pulls or fetches tags and restarts it, and the chip is rarely looked at. A fetch that fails, or answers something that is not the releases shape, keeps the
+pulls or fetches tags (no restart: the read is per request, and a fetched tag moves the memo's key), and the chip is rarely looked at. A fetch that fails, or
+answers something that is not the releases shape, keeps the
 last good answer. Each entry: version, type badge (Feature / Fix / Performance), a separate Breaking badge, date, the title without its `type(scope)!: `
 prefix (the badge already says it), the notes through ui-kit's own renderer when there are any, and `PR #N` when the origin is on GitHub. The
 baseline renders as a divider: `Versioning starts here · v0.1.0` and its date.

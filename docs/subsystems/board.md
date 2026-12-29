@@ -65,8 +65,9 @@ reader subscribes to, because the rail is not its only writer — the Watchdog p
 card's `Live view` link opens Watchdog — and a second copy would let the rail and the page look at different views; `lib/runs-mode.ts` stays the one home of the
 key, the member list and the guard. Settings' scope is a field on the settings object instead, because both of its readers already sit inside `SettingsProvider`
 and nothing outside Settings writes it. Jira's page (`useJiraPage`) and the source rows' pages (`useFilesPage`/`useGithubPage`) take Runs' road for Runs'
-reason: Setup's `Open board`, the empty board's `Open Setup` and the Sources card's `GitHub › Settings ↗` land on a page too, through `onOpenJiraPage` /
-`onOpenGithubPage`, the tree's own pair (the page setter, then the shell's `change`) built once in `App` and handed down, as the Settings watchdog card's `Live
+reason: Setup's `Open board`, the empty board's `Open Setup` and the Sources card's `Open`, `GitHub page` and `Jira setup` land on a page too, through
+`onOpenJiraPage` / `onOpenGithubPage` / `onOpenFilesPage`, the tree's own pair (the page setter, then the shell's `change`) built once in `App` and handed down,
+as the Settings watchdog card's `Live
 view` is `onOpenWatchdog`. Every one of these stores is a `persistedStore` (`client/src/hooks/persistedStore.ts`), the one home of the subscribe, read and write
 they share.
 
@@ -106,10 +107,12 @@ their composers are the directory itself; `.claude/DESIGN.md` §8 names the surf
 strings on every surface that draws one, and `title` is a node — a name cannot be derived from it.
 
 Two entries differ from the design spec's §12.2 table on purpose, and both are code's reading rather than the spec's: `StageBars` draws its own stacked bar
-rather than composing `ProgressRow` (the spec listed it as a composer), and `NumberField` has **one composer, and a late one** — the watchdog's three numeric
-policy values are `Select` ladders, and Settings' own numeric rows re-seed on commit with the same idiom rather than the component. It was kept unused because
+rather than composing `ProgressRow` (the spec listed it as a composer), and `NumberField` has composers that table does not list, in two modes. **Ladder** mode
+is `−` / `+` over fixed rungs with the value as text and no textbox: the watchdog card's three policy values, the `Fix loops` value in Settings
+(`OrchestratorGroup`) and on the launch sheet (`ModesStep`), and the Backlog tick card's other numbers. **Free** mode is a typed number: the tick card's usage
+percentage and the Dashboards page's Suggest card threshold. It was once kept with no composer at all, because
 the family is part of the 36 px control set guard 7 pins, and because a numeric row was the next Settings addition's obvious control — which is what the
-Dashboards page's Suggest card threshold (1–100 %, #340) turned out to be, and why `disabled` joined its props: a card whose save is in flight must not take a
+Suggest card's threshold (1–100 %, #340) turned out to be, and why `disabled` joined its props: a card whose save is in flight must not take a
 new figure (a refused save disables nothing — the field re-mounts on the stored value and the refusal shows under it). The card rounds and clamps what was typed
 into `DASHBOARD_THRESHOLD_LIMITS` before it posts, because the route refuses `150` and `79.5` rather than repairing them (#935). A blur that leaves the box empty or
 non-numeric commits nothing and re-seeds it (#588).
@@ -326,7 +329,8 @@ Cost rides all three surfaces — the History row's foot line, the detail head's
 rather than zeroed for a run that predates the recording. Empty states are `no runs yet` and `no runs in this range`, the figure strip hidden alongside the
 second.
 
-**Watchdog** — the sweeper's own page (`WatchdogMonitor`), the only surface that additionally mounts `useWatchdog()`. Its status band's `next check in 42s`
+**Watchdog** — the sweeper's own page (`WatchdogMonitor`), the only surface that additionally mounts `useWatchdog()` live (`WatchdogGroup` on Runs ›
+Settings mounts it with `live: false`). Its status band's `next check in 42s`
 countdown is drawn in one place only (`stateLine`, `watchdog-state-line`), and its flat `Policy in Settings ›` chip opens Runs › Settings, where `WatchdogGroup`
 is, through `onOpenWatchdogSettings` (built in `App`, threaded through `RunsView`), because the policy is read here and edited there; it is not drawn without
 the callback (#588: it was an inert button). The Watching sheet annotates each `running` run from the sweeper's own set with the skew rendered rather than
@@ -379,15 +383,16 @@ left alone), `Auto-merge if low-risk` (`prLowRiskAutoMergeDefault`, never disabl
 configured, `Jira default permission` (`jiraDefaultPermission`, the Jira launch sheet's Permissions seed — `Per action` or one mode for every action, capped by
 the host's ceiling at launch, not here).
 
-`Sources · this machine` (`SourcesGroup`) is the General report and is read-only by design, not by phase: one row per source (Files, GitHub, Jira) plus a `Last
-read` row when a read failed and an earlier answer is shown. Its foot reads `Last read <age> ago` (`Not read yet` before any answer), the oldest of the four
+`Sources · this machine` (`SourcesGroup`) is the General report and is read-only by design, not by phase: one row per source (Files, GitHub, Jira, GitLab) plus
+a `Last read` row when a read failed and an earlier answer is shown. Its foot reads `Last read <age> ago` (`Not read yet` before any answer), the oldest of the four
 shell providers' latest answers — projects, trackers, Jira, GitLab — each stamped by its provider as it lands (`useAnsweredAt`, #588), never by the card, which
 mounts when the page opens and would call a five-minute-old answer `0 s ago`; its `Read again` runs the three sweeps and re-reads every context. A project is
 connected by committing `backlog/source.json`, so what the card offers instead of a button is the `backlog.mjs connect github <owner>/<repo>` command as
-copyable text, with the repo read off that project's `origin` per request. It never shows the token — only whether one is set, and whose login it is. Its two
-links, `GitHub › Settings ↗` and `Jira › Setup ↗`, are the shell's pairs (`onOpenGithubPage`, `onOpenJiraPage`), each drawn only while the section it opens is
-drawn — GitHub's while the rail's projects answer draws its row (`useProjectsContext().drawn`, not the tracker counts, a separate fetch that can be out of step
-with it), Jira's while configured. An empty list is not always none, so `serviceWord` takes the reason one may be unread (#884): the Jira pill says `settings
+copyable text, with the repo read off that project's `origin` per request. It never shows the token — only whether one is set, and whose login it is. Its three
+links — `Open` on the Files row, `GitHub page` and `Jira setup` — are the shell's pairs (`onOpenFilesPage`, `onOpenGithubPage`, `onOpenJiraPage`), each drawn
+only while the section it opens is drawn — Files' and GitHub's while the rail's projects answer draws their row (`useProjectsContext().drawn`, not the tracker
+counts, a separate fetch that can be out of step with it), Jira's while configured. The GitLab row has none. An empty list is not always none, so `serviceWord`
+takes the reason one may be unread (#884): the Jira pill says `settings
 unreadable` while `configUnreadable` is set, with the reason in the row's hint in place of `0 boards`, and the GitHub pill `marker unreadable` when no GitHub
 repo is known but some project's `backlog/source.json` cannot be read. An unreadable registry is a 503, so GitHub's row is `unavailable` then. GitLab's pill
 reads its server's `state` and counts nothing.
@@ -491,7 +496,8 @@ Reviewer's after one with no answer until a read succeeds (#1024). An `unreadabl
 <reason>`, `BM_HEADLESS_FILE`'s path when set), because the server refuses to
 write over it (409).
 
-Settings writes to the server in seven places: GitHub › Settings' sync picker (#17), the `Backlog tick` card, the `Time zone` card (#241), the `Reviewer` card
+Settings writes to the server from its own cards and from two sync controls on a source's page: GitHub › Settings' sync picker (#17), Jira › Setup's `GitLab`
+card (`POST /api/gitlab/sync`, #527; that page's Jira writes are in [jira.md](jira.md)), the `Backlog tick` card, the `Time zone` card (#241), the `Reviewer` card
 (#507), the `Orchestrator plugins` card (#625), the Dashboards page's five `POST /api/dashboards/*` writes, and the watchdog card — four knobs in the `watchdog`
 setting in MongoDB rather than in this browser, plus a `Live view` link that opens Runs › Watchdog through the same pair the rail's tree calls. Because it
 writes, it can be refused: a rejected `POST /api/agents/watchdog/config` renders one red line in its own row directly under the control it was refused for,
@@ -637,18 +643,20 @@ follows:
   (`executeHeldBlock`), but `DispatchButton` passes `null` for this rung, because the answer is a git read the board's payload never carries — the click opens
   the sheet and the sheet says why. Execute only (a groom still opens), never a tracker item; deleting the branch and tree frees the item on the next plan:
   nothing is memoised.
-- **`this plan awaits review`** (backlog-tick, #330; `planReviewBlock`, after `inReviewBlock`, so an item carrying both says the PR) reads
-  `BacklogItem.planReview`, which both sources carry: a tracker issue's `plan-review` label, a files item's `plan-review:` frontmatter line. The tick's groom
-  adds the mark in the write that wrote the plan, and a person removes it to approve — the label through `backlog.mjs plan-review <id> off`, the files line by
-  deleting it.
 - **`a run stopped this item for a person — clear the hold first`** (`holdBlock`, after `in-review` and the execute-held rung and before the next one) reads
   `BacklogItem.hold` on a groomed tracker item. An ungroomed one keeps its groom button, because grooming is how a question gets its answer.
-- **`filed from outside the repo — groom it to vet the plan`** (#341; `unvettedBlock`, between the hold and plan-review) because approving the plan does not vet
-  it, so an
-  item carrying both must say the reason the approval would not clear. `BacklogItem.unvetted` is carried only by a tracker bug or task: `mapIssue` sets it when
+- **`the comments on this issue have not been read yet — try again in a moment`** (`commentsUnreadBlock`, right after the hold) reads
+  `BacklogItem.commentsUnread`, which the server sets while it has not read the issue's comments since it started, or does not know yet whether a claimant may
+  write to the repo. A hold is read off a claim comment, so until then "no hold" is a guess. Like the hold it speaks on a groomed item only.
+- **`filed from outside the repo — groom it to vet the plan`** (#341; `unvettedBlock`, between the unread comments and plan-review) because approving the plan
+  does not vet it, so an item carrying both must say the reason the approval would not clear. `BacklogItem.unvetted` is carried only by a tracker bug or task: `mapIssue` sets it when
   the author is neither `OWNER` nor a `MEMBER`/`COLLABORATOR` with write access (#595) and the body does not hash to the pin a trusted groom's `body` write left
   in its claim. While it speaks `Review plan` is NOT drawn — reviewing is not the way out, grooming is
   ([invariants.md](invariants.md#an-outsiders-tracker-issue-is-executable-only-while-its-body-matches-a-pin-a-groom-of-ours-wrote)).
+- **`this plan awaits review`** (backlog-tick, #330; `planReviewBlock`, the last rung, so an item that also carries `in-review` says the PR) reads
+  `BacklogItem.planReview`, which both sources carry: a tracker issue's `plan-review` label, a files item's `plan-review:` frontmatter line. The tick's groom
+  adds the mark in the write that wrote the plan, and a person removes it to approve — the label through `backlog.mjs plan-review <id> off`, the files line by
+  deleting it.
 
 **A plan that awaits review is something to act on, on the card and in the modal** (#367). Given `onReview` (`ItemCard` passes its own `onOpen`),
 `DispatchButton` draws `Review plan` in place of the disabled chip when the plan-review rung speaks alone, and a click opens the item; the modal's own chip
@@ -765,7 +773,8 @@ in one of this server's own groups never reads it, and nor does one whose entry 
 - `hooks/useGroomGroups.ts` — `BoardView`'s one read of the groom groups, for the lines, the cards' marks and the launch blocks. Mount and window focus, plus a
   5 s poll while a group is not ended and a 60 s one otherwise, never disarmed: a group can be started from another tab. Every press reads the groups again,
   failed or not, and a failed read keeps the last answer.
-- `hooks/useWatchdog.ts` — mounted by the Watchdog page alone; the runs payload it annotates comes in as a prop. Mount and window focus, plus a 5s poll
+- `hooks/useWatchdog.ts` — mounted live by the Watchdog page alone, and with `live: false` by `WatchdogGroup` on Runs › Settings; the runs payload it annotates
+  comes in as a prop. Mount and window focus, plus a 5s poll
   while the sweeper reads `armed` and a 15s one otherwise (#270 — armed-only left an idle page blind to a run starting); Settings' `live: false` polls at
   neither.
 - `hooks/useTicks.ts` (`TICKS_POLL_MS`, 15 s) — the breaker's read. Mount and window focus, plus
@@ -808,8 +817,9 @@ in one of this server's own groups never reads it, and nor does one whose entry 
 
 ## Invariants
 
-The rules this surface is held to — one implementation per derivation, board-versus-archive being derived and never stored, the eight per-item dispatch blocks
-(the two newest are the hold, `a run stopped this item for a person — clear the hold first`, and right under it, above the unvetted rung, the claims the server
+The rules this surface is held to — one implementation per derivation, board-versus-archive being derived and never stored, the per-item dispatch blocks
+([listed there](invariants.md#environment-level-blocks-hide-the-dispatch-control-per-item-ones-disable-it); the two newest are the hold, `a run stopped this
+item for a person — clear the hold first`, and right under it, above the unvetted rung, the claims the server
 cannot tell yet, `the comments on this issue have not been read yet — try again in a moment`) and which one lets a
 click through, the dialog escape stack and its ten dialogs, a crashed run rendering as crashed, "queue wait is not work",
 [Settings being two pages whose card IS the scope](invariants.md#settings-is-two-pages-the-card-is-the-scope),

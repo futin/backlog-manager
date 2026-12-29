@@ -181,7 +181,7 @@ paths: ["server/src/tracker/**"]
   A limit is also recorded and stops the rest of the sync, any other failure leaves `access` alone and holds the next read off `EXECUTE_REFS_RETRY_MS`
   (#867).
   Rate limits are values, never exceptions: a sleeping repo gets no request at all, and `detail` names the reset TIME. The seventeen labels
-  live in `server/src/tracker/labels.ts`, are created idempotently on a repo's first successful sync — phase 2's one write to GitHub; the first
+  live in `server/src/tracker/labels.ts`, are created idempotently on a repo's first successful sync — the poller's one write to GitHub; the first
   refused label request (list or create) ends the attempt and holds the next off `LABELS_RETRY_MS` without touching `access`, while a limit sleeps the repo
   (#867), and a new request beside the poll's own reads needs such a hold-off (`heldOff`) — and agree with
   `connect`'s issue forms by a source-reading guard (`test/tracker/tracker-labels.test.ts`), never an import. Six of them are `points:<n>`, one per value of

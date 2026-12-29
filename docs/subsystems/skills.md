@@ -38,7 +38,9 @@ run that merged nothing has its empty run branch deleted by `finish`. The mechan
 what an absent flag means — works in the tree it starts in and never commits or pushes. In a tracker project an `in-place` execute never closes the issue
 either: it posts the Outcome as a comment, puts `in-review` on so no gate runs the item again, and releases the claim, and the issue closes when a commit
 carrying `Closes #<n>` reaches the default branch — a board prompt's commit rule makes the session write that line into its own commit. `pr` makes execute one
-of the three skills that write git outside an orchestrator run (groom, below, and [`pr-resolve`](#pr-resolve) are the others): it works in its own worktree
+of the skills that commit and push outside an orchestrator run (groom's `pr` mode, below, and [`pr-resolve`](#pr-resolve) are the others; `backlog-resolve`'s
+clean-up removes worktrees and branches, and `jira.mjs worktree` fetches, adds a tree and fast-forwards a branch, but neither commits): it works in its own
+worktree
 (`.worktrees/execute-<id>` on `execute/<id>`), commits there, has `backlog-reviewer` review the diff (at most two fix rounds), pushes that branch and opens a
 pull request into `base` with `gh pr create` — on a tracker project the branch is pushed after each commit, before the review, so a session that takes over a
 stale claim continues from it (#834). It never merges, never pushes `base`, never force-pushes, and under an `[orchestrator-run` marker ignores the mode
@@ -213,8 +215,10 @@ and a byte ratchet on the model-invocable total (4,911 B before #557, 2,398 B af
 
 No skill's tools may import another skill's: one skill's `tools/` directory is not on another's path once installed, so a helper two of them need exists twice,
 on purpose, each copy naming its original and pinned by its own tool's suite. No helper is shared by all of them: `backlog.mjs` and `orchestrate.mjs` each carry
-the linked-worktree discriminator (the `commondir` entry in a `gitdir:` target, never "`.git` is a file"), `orchestrate.mjs` and `retro.mjs` each carry
-`orchHome()` and `projectDir()` (`tick.mjs` a third copy), `orchestrate.mjs` and `jira.mjs` each carry `ensureExcludeLines`, and `jira.mjs` carries Tables A and
+the linked-worktree discriminator (the `commondir` entry in a `gitdir:` target, never "`.git` is a file"), `orchHome()` and `projectDir()` are carried by
+`orchestrate.mjs`, retro's `lib/paths.mjs`, `tick-lib.mjs`, execute's `carry.mjs` and `resolve-lib.mjs` (`test/guards/run-home-twin.test.ts` runs orchestrate's,
+`carry.mjs`'s and `resolve-lib.mjs`'s over one table; the retro and tick copies are not in it), `orchestrate.mjs` and `jira.mjs` each carry
+`ensureExcludeLines`, and `jira.mjs` carries Tables A and
 B (`branchNameProblem`, `branchCarriesKey`) whose other home is `shared/jira-branch.ts`, which the server and the client import and no skill can —
 `jira.test.mjs` pins the same rows as `test/jira/jira-branch.test.ts` — and a copy of `backlog.mjs`'s `apiRequest`, its API deadline included (#643).
 `retro.mjs` has no discriminator at all — it needs no git root, because its subject is every project at once — and `backlog.mjs` has neither path helper,
@@ -477,7 +481,7 @@ lock, or answered `idle`, saw, for the board's plan-review reading; written with
 tick failed on by content hash, so an item that cannot be done is skipped until it changes — by the same kind of unit, except that a failed groom holds back
 execute too, because its plan may be one nobody reviewed; a person who has reviewed it runs `forget`. `decide` refuses a linked worktree; `record`, `status` and
 `forget` follow one to its main checkout, because an execute's `--finish pr` leaves the session inside its own tree, and `record` exits `3` when the lock names
-another id. The tool is self-contained and writes no git; its twins, and the six guards that run them against their originals, are in
+another id. The tool is self-contained and writes no git; its twins, and the guards that run them against their originals, are in
 [rules/skills.md](../../.claude/rules/skills.md). A killed tick's lock is recovered by the next one, which clears only the groom `started:` its own stale lock
 proves was its own ([invariants.md](invariants.md#the-only-started-marker-a-tick-clears-is-the-one-a-killed-tick-left)); the ownership rule is
 [invariants.md](invariants.md#backlog-managertick-has-exactly-one-writer-and-the-tick-never-writes-run-state).
@@ -499,8 +503,8 @@ reason, fromSha, headSha, at }`), and one lock per PR under `locks/`. Every outc
 (#747) — the board shows an outcome only while its PR sits at the head it names, so a month-old one is invisible, and without the prune the home only grew. The
 lock mechanics (exclusive create, the 3-hour stale window, `--reclaim`, the `claimStaleLock` twin) are in [rules/skills.md](../../.claude/rules/skills.md), and
 the claimer removes the trees the dead resolve left. The server reads both and writes neither
-([invariants.md](invariants.md#backlog-managerpr-resolve-has-exactly-one-writer-and-the-server-only-reads-it)). The skill is the third, beside execute's and
-groom's `pr` modes, that writes git outside an orchestrator run — into a PR's own head, never into a base
+([invariants.md](invariants.md#backlog-managerpr-resolve-has-exactly-one-writer-and-the-server-only-reads-it)). Like execute's and
+groom's `pr` modes, the skill commits and pushes outside an orchestrator run — into a PR's own head, never into a base
 ([invariants.md](invariants.md#backlog-orchestrate-is-the-only-skill-that-merges-into-a-base-execute-and-groom-commit-and-push-only-in-pr-mode-and-may-arm-github-auto-merge)).
 
 ### `backlog-resolve`
@@ -621,8 +625,9 @@ readable leaves its finding confirmed and its claim standing. Both agents are pu
 
 - **The registry** — `backlog.mjs` upserts on `init`/`new` and removes on `unregister`; everything else in this repo only reads it.
 - **Each project's store** — the skills are its only writers, one Markdown file per item.
-- **The run file** — `orchestrate.mjs` writes it; the API reads it. The control file travels the other way, server → tool, and is the one file that does: one
-  per project, holding either a PAUSE (stop at the next item boundary) or a STOP (end the run now, bug-39), never both.
+- **The run file** — `orchestrate.mjs` writes it; the API reads it. The control file travels the other way, server → tool, as `settings/tick.json`,
+  `settings/review.json` and `settings/headless.json` do; it alone is addressed to one run: one per project, holding either a PAUSE (stop at the next item
+  boundary) or a STOP (end the run now, bug-39), never both.
 - **The retro home** — `retro.mjs record` writes `~/.backlog-manager/retro/` (`$BM_RETRO_HOME`) and nothing else does, once per sweep and refusing to overwrite
   an existing record; `retro.mjs sweep` only reads it back for the deltas. Nothing in the server or the client reads it at all — a board view over the newest
   record is a separate design, once records exist.

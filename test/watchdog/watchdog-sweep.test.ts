@@ -849,7 +849,7 @@ describe('watchdog sweeper', () => {
    * bug-39's leg of the same table, and the reason it is a SECOND pass over
    * `COUPLING_ROWS` rather than a `stopRequested` column on each row: the
    * answer under a stop does not vary by row. A column would be the literal
-   * `true` seven times beside seven different verdicts, which reads as data
+   * `true` on every row, beside verdicts that differ, which reads as data
    * and is really one rule — so the rule is stated once, here, and swept over
    * every row to prove it holds even for the rows where the sweeper would
    * otherwise spawn.

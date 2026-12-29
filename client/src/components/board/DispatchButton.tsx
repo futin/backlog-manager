@@ -129,7 +129,7 @@ export function DispatchButton({
    *
    * bug-13. While its reads succeed `useAgents` refetches on mount and window focus only, and that
    * cadence is deliberate (see its own comment). It is also, for one of the
-   * eight per-item blocks, unrecoverable: a board whose window never loses
+   * per-item blocks, unrecoverable: a board whose window never loses
    * focus keeps whatever `projectPaths` it last fetched, and while a stale
    * *enable* self-corrects (the click opens the sheet, whose `plan()`
    * re-derives the block server-side), a stale *disable* cannot — the sheet
