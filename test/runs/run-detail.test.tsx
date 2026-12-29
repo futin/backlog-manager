@@ -1367,6 +1367,38 @@ describe('RunDetail — the machine a remote run is on', () => {
 });
 
 /*
+  #1030: a claim comment publishes each verify command and its result but not what it printed, so a red check of a remote run says where the output is instead
+  of drawing an empty box. An older driver still publishes the output, and a local run has its own, so both draw it as before.
+*/
+describe('RunDetail — a red check with no output', () => {
+  const tailOf = (id: string) => screen.getByTestId(`run-detail-verify-${id}`).querySelector('.run-drawer-item-verify-tail')?.textContent;
+
+  it('says the output is on the machine that ran it, for a remote run whose last row is red with an empty tail', () => {
+    render(<RunDetail summary={primarySummary()} live={primaryFull({ a1: '', a2: '' })} remote machine="Pro" {...CONTROL_PROPS} />);
+
+    expect(tailOf('a-2')).toBe('output is on Pro');
+    expect(tailOf('a-1')).toBe('');
+  });
+
+  it('says so without a name when the claims recorded no machine', () => {
+    render(<RunDetail summary={primarySummary()} live={primaryFull({ a2: '' })} remote machine={null} {...CONTROL_PROPS} />);
+
+    expect(tailOf('a-2')).toBe('output is on the machine that ran it');
+  });
+
+  it('draws the output an older driver published, and a local run-s own, as before', () => {
+    const { rerender } = render(<RunDetail summary={primarySummary()} live={primaryFull()} remote machine="Pro" {...CONTROL_PROPS} />);
+    expect(tailOf('a-2')).toBe('boom output');
+
+    rerender(<RunDetail summary={primarySummary()} live={primaryFull()} {...CONTROL_PROPS} />);
+    expect(tailOf('a-2')).toBe('boom output');
+
+    rerender(<RunDetail summary={primarySummary()} live={primaryFull({ a2: '' })} {...CONTROL_PROPS} />);
+    expect(tailOf('a-2')).toBe('');
+  });
+});
+
+/*
   Plan 3 task 6 (spec §4.6): the detail is item-first — the head carries the status pill and the controls, the facts are a glyph-labelled grid, each item reads its
   real stage word as an outcome pill, and a pr-mode run closes on `PR opened · <base> → <target> · #<n>`.
 */

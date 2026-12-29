@@ -59,7 +59,9 @@ const ISSUE_TAIL = /\/issues\/(\d+)$/;
  * A remote item's verification with every `tail` but the LAST entry's emptied — every entry, its order, `cmd` and `ok` kept (#761). Tails were 504 KB of a
  * 1.09 MB runs payload, sent every 5 s per open tab, and only the last entry's tail is ever drawn: the client renders a remote run through `remoteAsLive`
  * then `rowsFromLive` (`client/src/lib/run-detail.ts`), which reads the tail of the last entry alone; `remoteAsArchive` strips every tail; `run-stats.ts`
- * reads `ok`. The type stays `RunVerification` (`tail: string`), so `''` rather than an absent key. Local runs are untouched: their queue is the run file's,
+ * reads `ok`. A current driver publishes no output at all (#1030, `claimStateOf` in `orchestrate.mjs`), so this trims only what an older one, or a claim
+ * comment from before that, still carries. The type stays `RunVerification` (`tail: string`), so `''` rather than an absent key. Local runs are untouched:
+ * their queue is the run file's,
  * which other code reads through `OrchestratorService.runs()`.
  */
 function lastTailOnly(entries: readonly RunVerification[]): RunVerification[] {

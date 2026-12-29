@@ -21,7 +21,8 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   the controller overwrites it, so the `RUN_IN_PROGRESS_CODE` lock, `runClaimBlock` and the watchdog stay local-only and two machines never block each other.
   A derived run whose `runId` any local run file carries (current or archived, by name through `archivedRunFiles`) is DROPPED, never merged; `project` is this
   machine's registry path; status is the newest `finished` stamp unless ANOTHER claim heartbeated after it, else `running` — a crashed remote run stays
-  crashed. A remote item keeps every verification entry's `cmd` and `ok` but a `tail` on its LAST entry only, every earlier one `''` (`lastTailOnly`, #761).
+  crashed. A remote item keeps every verification entry's `cmd` and `ok` but a `tail` on its LAST entry only, every earlier one `''` (`lastTailOnly`, #761);
+  a current driver publishes `''` for that one too (#1030, next to `claimStateOf`), and the sheet says `output is on <host>` under a red row without one.
   Its `queue` is only what the run has CLAIMED, so count it over `RemoteRun.queueTotal` (`queueTotalOf`, `client/src/lib/remote-run.ts`), the length its claims
   publish in `ClaimRun.queueTotal`; `null` is an older driver, drawn `N of M claimed`. A remote row is read-only: no `RunControls`, no `archive/run` fetch. Why:
   [invariants.md](docs/subsystems/invariants.md#remote-runs-ride-beside-runs-never-in-it)
@@ -115,7 +116,9 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `verify` read. Inside a run a tracker item's id is its **bare issue number**. Task-48 added three publishes, all best-effort: `finish` stamps
   `finished` on the last-touched claimed item, `attention` posts a `<!-- bm:attention kind=… run=… -->` comment with an `@mention` (its marker and the
   server's `ATTENTION_LINE` agree through a source-reading guard, never an import), and `heartbeat`, like every beat of `keepalive`, heartbeats every claim the
-  run still holds. `reconcile`
+  run still holds. **What is published is readable by anybody on a public repo (#1030):** `claimStateOf` sends each verification row's `cmd` and `ok` with
+  `tail: ''` and paths relative to the project root, and a park the tool words itself goes through `parkWithTexts(itemId, local, published)` — the run file
+  gets the local text, the issue the published one, which holds no path, file name or line git printed. `reconcile`
   reads each item's claim and suggests `skip` for another run's live one; a files run's output is byte-identical. Why:
   [invariants.md](docs/subsystems/invariants.md#the-driver-owns-a-tracker-items-claim-for-the-whole-item)
 - **The merge happens in whichever tree holds the base, and the run removes only the tree it made.** git refuses one branch in two trees and `--force` is not

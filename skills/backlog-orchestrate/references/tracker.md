@@ -129,7 +129,9 @@ line, `<n> is not claimed again: …`, and goes on. Leave the item at `needs-ans
 **In a tracker project every `attention` call also becomes a comment on the item's issue** — a `<!-- bm:attention kind=… run=… -->` line, then an `@mention`
 of the token's user and your `--detail`, so the notification reaches a phone rather than only the board's strip. Best-effort: a comment the API refuses is one
 stderr line and the command still exits `0`, because the entry is already in the run file. It does mean `--detail` is now **published text on somebody's
-issue**, which is one more reason it is always your own words and never a quote from a report or a log.
+issue**, which is one more reason it is always your own words and never a quote from a report or a log. A park the tool words itself (`merge-check`,
+`worktree`, `cleanup`) publishes a shorter text than the `detail` it prints and records: the printed one names paths, files and git's own line, so it stays in
+this session and never goes into an `--detail` of yours.
 
 ## §4 The loop — Pull the base first
 

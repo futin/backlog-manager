@@ -15,11 +15,14 @@ import * as orch from './orchestrate.mjs';
 import {
   GROOMED_BUG_BODY,
   MC_ID,
+  SCRIPT,
   TEST_SESSION_ID,
   apiItem,
+  asTracker,
   assertRefused,
   basedFixture,
   branchList,
+  claimRoutes,
   commitEverything,
   effectiveStop,
   gateRoutes,
@@ -27,6 +30,7 @@ import {
   leftover,
   mergeCheck,
   mergeCheckFixture,
+  publishedDetail,
   readRunJson,
   run,
   runApi,
@@ -696,6 +700,105 @@ test('leftover/worktree 9: a tracker project has no item file, so no presence pr
   assert.equal(out.verdict, undefined, 'a tracker worktree must not park for a missing item file');
   assert.ok(treeListing(fx.project).includes(path.join(fx.project, '.worktrees', '3')));
   assert.deepEqual(readRunJson(fx).attention ?? [], []);
+});
+
+// --- #1030: the two texts of a park --------------------------------------------
+//
+// A park this tool words itself names paths, files and git's own line, which the person at this machine needs and a public issue must not carry. Each case
+// runs the real command against a fake API and compares what the run file says with what the comment says.
+
+const commentRoutes = (project) => claimRoutes(project, { '/api/items/comment': { status: 201, body: { id: '#1' } } });
+
+/** What every published text owes: the branch and the base, and nothing off this machine's disk or out of git's mouth. */
+function assertPublishable(text, fx, { base = 'main', item = MC_ID } = {}) {
+  assert.ok(text.includes(`backlog/${item}`), `no branch: ${text}`);
+  assert.ok(text.includes(base), `no base: ${text}`);
+  for (const said of [fx.project, '.worktrees', 'src/a.ts', 'fatal:', 'git:']) assert.ok(!text.includes(said), `published ${said}: ${text}`);
+}
+
+test('merge-check published text 1: --park-on-overlap publishes a count and the machine, never the file or the root; the run file and stdout keep both', async (t) => {
+  const fx = asTracker(mergeCheckFixture(t));
+  fs.writeFileSync(path.join(fx.project, 'src', 'a.ts'), 'edited by a person\n');
+
+  const { out, requests } = await withApi(commentRoutes(fx.project), (port) => runApi(fx.project, fx.home, port, 'merge-check', MC_ID, '--park-on-overlap'));
+
+  assert.equal(out.status, 0, out.stderr);
+  const verdict = JSON.parse(out.stdout.trim());
+  assert.equal(verdict.verdict, 'park');
+  for (const said of [fx.project, 'src/a.ts']) assert.ok(verdict.detail.includes(said), verdict.detail);
+  assert.deepEqual(readRunJson(fx).attention, [{ id: MC_ID, kind: 'parked', detail: verdict.detail }]);
+  const published = publishedDetail(requests);
+  assert.ok(!published.includes(fx.project) && !published.includes('a.ts'), published);
+  assert.match(
+    published,
+    new RegExp(`^@futin merge would be refused: 1 file this branch changes have uncommitted edits in the base checkout on \\S+ — commit or stash them, then merge backlog/${MC_ID} by hand$`)
+  );
+});
+
+test('merge-check published text 2: a base another tree holds mid-rebase — the comment quotes neither git nor the tree it named', async (t) => {
+  const fx = asTracker(mergeCheckFixture(t, { base: 'feature/x' }));
+  const holder = path.join(fx.project, '.worktrees', 'rebasing');
+  gitOk(fx.project, 'worktree', 'add', holder, 'feature/x');
+  fs.writeFileSync(path.join(holder, 'src', 'a.ts'), 'feature side\n');
+  gitOk(holder, 'commit', '-q', '-am', 'feature side');
+  fs.writeFileSync(path.join(fx.project, 'src', 'a.ts'), 'main side\n');
+  gitOk(fx.project, 'commit', '-q', '-am', 'main side');
+  const rebase = spawnSync('git', ['-C', holder, '-c', 'user.email=test@example.com', '-c', 'user.name=Test', 'rebase', 'main'], { encoding: 'utf8' });
+  assert.notEqual(rebase.status, 0, 'the fixture needs a rebase that stops on a conflict');
+
+  const { out, requests } = await withApi(commentRoutes(fx.project), (port) => runApi(fx.project, fx.home, port, 'merge-check', MC_ID));
+
+  const verdict = JSON.parse(out.stdout.trim());
+  assert.ok(verdict.detail.includes(holder) && verdict.detail.includes('fatal:'), verdict.detail);
+  assert.equal(readRunJson(fx).attention[0].detail, verdict.detail);
+  assertPublishable(publishedDetail(requests), fx, { base: 'feature/x' });
+});
+
+test('merge-check published text 3: a leftover directory in the base worktree-s place, and a `git worktree add` that fails outright', async (t) => {
+  const taken = asTracker(mergeCheckFixture(t, { base: 'feature/x' }));
+  const target = path.join(taken.project, '.worktrees', '_base-feature-x');
+  fs.mkdirSync(target, { recursive: true });
+  const first = await withApi(commentRoutes(taken.project), (port) => runApi(taken.project, taken.home, port, 'merge-check', MC_ID));
+  assert.ok(readRunJson(taken).attention[0].detail.includes(target));
+  assertPublishable(publishedDetail(first.requests), taken, { base: 'feature/x' });
+
+  // The base branch is gone, so `git worktree add <target> feature/x` is refused for a reason no tree holds.
+  const gone = asTracker(mergeCheckFixture(t, { base: 'feature/x' }));
+  gitOk(gone.project, 'branch', '-D', 'feature/x');
+  const second = await withApi(commentRoutes(gone.project), (port) => runApi(gone.project, gone.home, port, 'merge-check', MC_ID));
+  assert.match(readRunJson(gone).attention[0].detail, /could not create a base worktree .*\(git: fatal: /);
+  assertPublishable(publishedDetail(second.requests), gone, { base: 'feature/x' });
+});
+
+test('merge-check published text 4 (precondition-1 function): a detached base tree — the published text names the base and the branch, not the tree', (t) => {
+  const fx = mergeCheckFixture(t);
+  const tree = path.join(fx.project, '.worktrees', 'detached-tree');
+  gitOk(fx.project, 'worktree', 'add', '--detach', tree, 'main');
+
+  const result = orch.baseTreePrecondition(tree, 'main', MC_ID);
+
+  assert.ok(result.detail.includes(tree));
+  assertPublishable(result.published, fx);
+});
+
+test('merge-check published text 5: a park needs both texts, and one missing or blank throws before anything is recorded', () => {
+  for (const args of [['local'], ['local', ''], ['local', '  '], ['', 'published'], [undefined, 'published']]) {
+    assert.throws(() => orch.parkWithTexts(MC_ID, ...args), /needs a local and a published text/);
+  }
+});
+
+test('merge-check published text 6: parkWithTexts is the only code in the tool that hands cmdAttention a detail', () => {
+  // Comments go first: several name the function. What is left must be its declaration, the one call inside the helper, and `main` passing argv through.
+  const code = fs.readFileSync(SCRIPT, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  const uses = [...code.matchAll(/cmdAttention\b[^\n]*/g)].map((m) => m[0]);
+  assert.deepEqual(uses, [
+    'cmdAttention(argv, out = console.log, published = undefined) {',
+    "cmdAttention([itemId, '--kind', 'parked', '--detail', local], () => {}, published);",
+    'cmdAttention(rest);'
+  ]);
+  // And the comment itself is posted from one place, for one caller.
+  assert.equal([...code.matchAll(/trackerAttention\(/g)].length, 2, 'the declaration and cmdAttention');
+  assert.equal([...code.matchAll(/\/api\/items\/comment/g)].length, 1);
 });
 
 // --- the commit an item was cut from ------------------------------------------

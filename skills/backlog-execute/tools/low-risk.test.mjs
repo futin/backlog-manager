@@ -66,7 +66,16 @@ const CASES = [
     '.claude/rules/x.md', 'skills/foo/SKILL.md',
   ].map((p) => [`deny ${p}`, [m(p, 1, 0)], false, null, `${p} is never low-risk`]),
   ['docs/skills not denied', [m('docs/skills/x.md', 1, 0)], true, 'docs'],
-  ['nested .github not denied', [m('a/.github/x.md', 1, 0)], true, 'docs'],
+  // #1030: Markdown an agent or a tool reads as instructions is never documentation, wherever it lives and however small the change.
+  ...[
+    'a/.github/x.md', 'packages/x/.github/a.md', 'packages/x/.claude/skills/deploy/SKILL.md', 'packages/x/.claude/commands/a.md',
+    'plugins/a/skills/b/SKILL.md', 'plugins/a/skills/b/references/x.md', '.agents/skills/x/SKILL.md', '.codex/prompts/a.md', '.cursor/rules/a.md',
+    '.clinerules/a.md', 'packages/x/agents/a.md', 'commands/a.md', 'packages/x/Hooks/a.md', 'packages/x/skill.MD', 'docs/x/SKILL.md', 'docs/.claude/a.md',
+  ].flatMap((p) => [1, 500].map((lines) => [`agent instructions at depth ${p}, ${lines} lines`, [m(p, lines, 0)], false, null, unlisted(p)])),
+  ...['docs/skills/x.md', 'doc/agents/x.md', 'Docs/rules/x.md', 'README.md', 'packages/x/README.md'].map((p) => [
+    `still docs ${p}`, [m(p, 500, 0)], true, 'docs',
+  ]),
+  ['a nested CLAUDE.md is still patch', [m('packages/x/CLAUDE.md', 5, 0)], true, 'patch'],
   ['binary beats deny', [m('package.json', null, null)], false, null, 'package.json is binary'],
   ['deny beats docs', [m('.github/x.md', 1, 0)], false, null, '.github/x.md is never low-risk'],
   ['rule-major: binary beats earlier deleted', [other('D', 'src/a.ts'), m('b.png', null, null)], false, null, 'b.png is binary'],

@@ -519,6 +519,23 @@ export function mergeCheck(fx, ...args) {
   return run(fx.project, fx.home, 'merge-check', ...args);
 }
 
+/**
+ * Turns a files fixture that already ran `init` into a tracker project in place (#1030), so a case about what a park PUBLISHES reuses the files suites' real
+ * git setups. Only the marker changes: it is read at the project root on every call, and the run file does not record the source. It is left uncommitted,
+ * and the paths the fixtures' branches touch are not in it.
+ */
+export function asTracker(fx) {
+  fs.writeFileSync(path.join(fx.project, 'backlog', 'source.json'), `${JSON.stringify({ kind: 'github', repo: 'futin/x' })}\n`);
+  return fx;
+}
+
+/** The body of the one attention comment `requests` posted, after its marker line and the mention. Fails the case when there is not exactly one. */
+export function publishedDetail(requests) {
+  const bodies = posts(requests, 'comment').map((r) => r.body.body);
+  if (bodies.length !== 1) throw new Error(`expected one comment, got ${bodies.length}: ${bodies.join(' | ')}`);
+  return bodies[0].split('\n\n').slice(1).join('\n\n').trim();
+}
+
 export function readRunJson(fx) {
   return JSON.parse(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'));
 }
