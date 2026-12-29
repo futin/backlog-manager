@@ -5854,7 +5854,9 @@ whatever nobody listed; the cost is that another machine's Runs page shows a red
 published relative to the project root, because an absolute path carries the OS user name. A park the TOOL words (`merge-check`, `worktree`, `cleanup`) has two
 texts for the same reason: SKILL.md's "your own words, never a quote" binds the driver's `--detail`, but these were composed from paths, file names and git's
 error line and posted as they were. `parkWithTexts` takes both texts as required arguments and is the only code that may hand `cmdAttention` a detail, and a
-test over the source holds that. A claim comment written before this is not rewritten.
+test over the source holds that. `leftover`'s `detail` is the one tool text the driver passes on as `--detail`, so it is written to be published, and
+no `--detail` or `--note` the skill prescribes names a path on this machine (`orchestrate-prompts.test.mjs`). A claim comment written before this is not
+rewritten.
 
 And **`abort` gives every claim the run still holds back** (bug-40) — the same "still holds" predicate `heartbeat` uses, over the same queue, immediately
 before `abort` delegates to `cmdFinish`. Until bug-40 the only caller of `trackerRelease` was the `stage` path's `CLAIM_RELEASE_STAGES` check, and an abort

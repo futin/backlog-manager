@@ -131,7 +131,8 @@ of the token's user and your `--detail`, so the notification reaches a phone rat
 stderr line and the command still exits `0`, because the entry is already in the run file. It does mean `--detail` is now **published text on somebody's
 issue**, which is one more reason it is always your own words and never a quote from a report or a log. A park the tool words itself (`merge-check`,
 `worktree`, `cleanup`) publishes a shorter text than the `detail` it prints and records: the printed one names paths, files and git's own line, so it stays in
-this session and never goes into an `--detail` of yours.
+this session and never goes into an `--detail` of yours. `leftover`'s `detail` is the one tool text you do pass on: it is written to be published. A path in a
+`--detail` is always from the project root (`.worktrees/<id>`), never absolute.
 
 ## §4 The loop — Pull the base first
 

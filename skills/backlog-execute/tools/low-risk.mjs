@@ -24,10 +24,12 @@ const DOC_BASENAME = /^(readme|license|changelog|notice|authors|contributing)(\.
 // Markdown that is behaviour, never docs (still patch-eligible: `isPatchSource`).
 const AGENT_INSTRUCTIONS = /^(claude|agents|gemini)\.md$/i;
 // The rest of the Markdown that is behaviour, by where it lives (#1030): a skill, a command, a prompt or a rule file steers an agent whichever tool's folder
-// holds it and however deep, and docs carry no size limit, so reading one as documentation let a 500-line rewrite of it merge unseen. Unlike the three names
-// above these are not patch source either: they are on no list, so any change to one is refused. `docs/skills/x.md` is a page ABOUT skills — hence the
-// first-segment exception, which covers the folder names alone: a dot folder or a `SKILL.md` below `docs/` still steers a tool.
-const SKILL_FILE = /^skill\.md$/i;
+// holds it and however deep, and docs carry no size limit, so reading one as documentation let a 500-line rewrite of it merge unseen. None of it is docs, and
+// what `isPatchSource` does not name is then on no list, so any change to it is refused. It does name two: the three names above wherever they sit, and a root
+// `agents/<name>.md`; those two stay patch source, under the patch limits. `docs/skills/x.md` is a page ABOUT skills — hence the first-segment exception, which
+// covers the folder names alone: a dot folder or a `SKILL.md` below `docs/` still steers a tool. A name with a middle part (`CLAUDE.local.md`,
+// `AGENTS.override.md`) is read by the same tools as the plain one, so it counts here too.
+const INSTRUCTION_FILE = /^(skill|(claude|agents|gemini)\..+)\.md$/i;
 const INSTRUCTION_DIRS = new Set(['skills', 'agents', 'commands', 'prompts', 'rules', 'hooks']);
 const DOCS_ROOTS = new Set(['docs', 'doc']);
 
@@ -93,7 +95,7 @@ function isDenied(file) {
 
 // Whether a file's place says an agent or a tool reads it as instructions.
 function isInstructionPlace(dirs, base) {
-  if (SKILL_FILE.test(base) || dirs.some((dir) => dir.startsWith('.'))) return true;
+  if (INSTRUCTION_FILE.test(base) || dirs.some((dir) => dir.startsWith('.'))) return true;
   if (dirs.length > 0 && DOCS_ROOTS.has(dirs[0].toLowerCase())) return false;
   return dirs.some((dir) => INSTRUCTION_DIRS.has(dir.toLowerCase()));
 }

@@ -565,7 +565,7 @@ test('leftover/worktree 4: a branch alone whose diff moves the item to done/ is 
   assert.equal(fs.existsSync(tree), false);
 });
 
-test('leftover/worktree 5: a directory with no branch is `park`, the detail names the directory, and worktree refuses', (t) => {
+test('leftover/worktree 5: a directory with no branch is `park`, the detail names the directory from the project root, and worktree refuses', (t) => {
   const fx = leftoverFixture(t);
   const dir = path.join(fx.project, '.worktrees', LW_ID);
   fs.mkdirSync(dir, { recursive: true });
@@ -574,7 +574,9 @@ test('leftover/worktree 5: a directory with no branch is `park`, the detail name
 
   assert.equal(probe.verdict, 'park');
   assert.deepEqual([probe.branch, probe.worktree, probe.dir], [false, false, true]);
-  assert.ok(probe.detail.includes(dir), `the detail must name the directory: ${probe.detail}`);
+  // The driver passes this text on as `attention --detail`, which a tracker project publishes (#1030), so it never holds the project's own path.
+  assert.ok(probe.detail.includes(`directory .worktrees/${LW_ID} exists`), `the detail must name the directory: ${probe.detail}`);
+  assert.ok(!probe.detail.includes(fx.project), `the detail must not name the project root: ${probe.detail}`);
   assertRefused(worktreeCmd(fx, LW_ID), 1, /the leftover verdict is park \(unexpected leftover state/);
   assert.ok(fs.existsSync(dir), 'nothing was removed');
 });

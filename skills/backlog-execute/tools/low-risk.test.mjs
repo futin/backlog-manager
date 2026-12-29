@@ -71,6 +71,7 @@ const CASES = [
     'a/.github/x.md', 'packages/x/.github/a.md', 'packages/x/.claude/skills/deploy/SKILL.md', 'packages/x/.claude/commands/a.md',
     'plugins/a/skills/b/SKILL.md', 'plugins/a/skills/b/references/x.md', '.agents/skills/x/SKILL.md', '.codex/prompts/a.md', '.cursor/rules/a.md',
     '.clinerules/a.md', 'packages/x/agents/a.md', 'commands/a.md', 'packages/x/Hooks/a.md', 'packages/x/skill.MD', 'docs/x/SKILL.md', 'docs/.claude/a.md',
+    'CLAUDE.local.md', 'AGENTS.override.md', 'packages/x/gemini.local.md',
   ].flatMap((p) => [1, 500].map((lines) => [`agent instructions at depth ${p}, ${lines} lines`, [m(p, lines, 0)], false, null, unlisted(p)])),
   ...['docs/skills/x.md', 'doc/agents/x.md', 'Docs/rules/x.md', 'README.md', 'packages/x/README.md'].map((p) => [
     `still docs ${p}`, [m(p, 500, 0)], true, 'docs',

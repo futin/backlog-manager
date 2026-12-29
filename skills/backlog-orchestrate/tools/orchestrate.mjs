@@ -5199,9 +5199,11 @@ function probeLeftover(root, itemId, base) {
   const verdict = classifyLeftover({ branch, worktree, dir, archived });
   const probe = { branch, worktree, dir, archived, verdict };
   if (verdict === 'park') {
+    // From the project root, never absolute: the body puts this text on an `attention --detail` line, and a tracker project publishes that (#1030).
+    const shown = `.worktrees/${itemId}`;
     probe.detail =
       `unexpected leftover state for ${itemId}: branch ${branchName} ${branch ? 'exists' : 'does not exist'}; ` +
-      `worktree ${target} is ${worktree ? 'registered' : 'not registered'}; directory ${target} ${dir ? 'exists' : 'does not exist'}`;
+      `worktree ${shown} is ${worktree ? 'registered' : 'not registered'}; directory ${shown} ${dir ? 'exists' : 'does not exist'}`;
   }
   return probe;
 }
