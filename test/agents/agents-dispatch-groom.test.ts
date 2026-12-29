@@ -5,7 +5,9 @@ import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 
+import { DashboardsRepository } from '../../server/src/agents/dashboards/dashboards.repository';
 import { AppModule } from '../../server/src/app.module';
+import { DatabaseUnavailableError } from '../../server/src/database/database-unavailable.error';
 import { GroomGroupsStore } from '../../server/src/agents/groom-groups.store';
 import { DispatchRecordsService } from '../../server/src/items/dispatch-records.service';
 import { ItemsService } from '../../server/src/items/items.service';
@@ -445,5 +447,62 @@ describe('while a group is live', () => {
     expect(res.status).toBe(502);
     expect(app.get(GroomGroupsStore).all()).toEqual([expect.objectContaining({ phase: 'unsure', sessionId: null })]);
     expect((await single(tracker, '#40')).body).toEqual({ error: QUEUED });
+  });
+});
+
+describe("while another machine's groom has items queued", () => {
+  const ON_PRO = '#40 is queued in a groom on Pro';
+  const ELSEWHERE = "#40 is queued in another session's groom";
+  /** A groom this server did not start: it holds #41 and has said that #40 and #39 come next. */
+  const foreignGroom = async (host?: string): Promise<void> => {
+    gh.claim(claim({ next: [40, 39], ...(host === undefined ? {} : { host }) }), 41);
+    await sync();
+  };
+  const blockedOf = async (id: string): Promise<unknown> => (await post('/api/agents/plan', { itemPath: `gh:${FAKE_REPO}${id}` }).expect(201)).body.blocked;
+
+  it('refuses a queued item to a card, its sheet and a group, naming the machine', async () => {
+    await foreignGroom('pro-mac');
+    const res = await single(tracker, '#40');
+    expect({ status: res.status, body: res.body }).toEqual({ status: 409, body: { error: ON_PRO } });
+    expect(await blockedOf('#40')).toBe(ON_PRO);
+    const both = await group(tracker, ['#39', '#38']);
+    expect({ status: both.status, refused: both.body.refused }).toEqual({
+      status: 409,
+      refused: [{ id: '#39', reason: '#39 is queued in a groom on Pro' }]
+    });
+    expect(spawns).toEqual([]);
+  });
+
+  it.each([
+    ['a machine Settings does not list', 'other-mac'],
+    ['a machine the claim does not name', undefined]
+  ])('says another session for %s', async (_name, host) => {
+    await foreignGroom(host);
+    const res = await single(tracker, '#40');
+    expect({ status: res.status, body: res.body }).toEqual({ status: 409, body: { error: ELSEWHERE } });
+    expect(await blockedOf('#40')).toBe(ELSEWHERE);
+  });
+
+  it('leaves an item the list does not name free', async () => {
+    await foreignGroom('pro-mac');
+    expect(await blockedOf('#38')).toBeUndefined();
+    await single(tracker, '#38').expect(201);
+  });
+
+  it('refuses one that also carries a stale claim, which alone would let it through', async () => {
+    const old = new Date(Date.now() - 60 * 60_000).toISOString();
+    gh.claim(claim({ session: 'gone', at: old, heartbeat: old }), 40);
+    await foreignGroom('pro-mac');
+    expect((await single(tracker, '#40')).body).toEqual({ error: ON_PRO });
+    expect(await blockedOf('#40')).toBe(ON_PRO);
+  });
+
+  it('names no machine while Settings cannot be read, and the launches stay their 503', async () => {
+    await foreignGroom('pro-mac');
+    jest.spyOn(app.get(DashboardsRepository), 'read').mockResolvedValue({ source: 'unavailable', error: new DatabaseUnavailableError() });
+    expect(await blockedOf('#40')).toBe(ELSEWHERE);
+    expect((await single(tracker, '#40')).status).toBe(503);
+    expect((await group(tracker, ['#40', '#38'])).status).toBe(503);
+    expect(spawns).toEqual([]);
   });
 });

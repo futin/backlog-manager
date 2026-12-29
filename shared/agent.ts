@@ -536,8 +536,9 @@ export function runClaimBlock(item: BacklogItem, runs: OrchestratorRunsPayload['
 }
 
 /**
- * Why this item cannot be launched because a groom group started from the board has not reached it yet, or null. Between the group's start and the session's
- * claim nothing on the item says it is taken, so without this a second launch would work it twice.
+ * Why this item cannot be launched because a groom group started from THIS board has not reached it yet, or null. Between the group's start and the session's
+ * first claim nothing on GitHub names its items, and on a files project nothing ever does, so without this a second launch would work one twice. A groom started
+ * anywhere else is `groomElsewhereReason`'s.
  *
  * The caller passes LIVE groups only: a group whose session is gone holds nothing, and what it did not reach can be launched at once. Only `queued` counts. An
  * item in progress is refused by its own claim or stamp, one that is done has another next step, and one that was left is free. By project path and id, the
@@ -549,6 +550,21 @@ export function groomQueuedReason(
 ): string | null {
   const group = groups.find((g) => g.project === item.projectPath && g.items.some((i) => i.id === item.id && i.state === 'queued'));
   return group === undefined ? null : `${item.id} is queued in a groom of ${group.items.length} ${group.items.length === 1 ? 'item' : 'items'}`;
+}
+
+/**
+ * Why this item cannot be launched because a groom this server did NOT start will come to it, or null: `groomQueuedReason`'s other half. That one reads the
+ * groups this server keeps in memory; this one reads the list a grooming session publishes on its claim, so it answers for another machine and for a groom
+ * typed into a terminal, on a tracker project alone.
+ *
+ * An entry with `dispatched` is this server's own session, and `groomQueuedReason` is the whole answer for it: once that group is over, what it left is free at
+ * once, while the claim's list goes on naming it until the heartbeat goes stale.
+ *
+ * `machine` is the label Settings gives the claim's host, or null when Settings lists no such host or the claim names none. The caller looks it up.
+ */
+export function groomElsewhereReason(item: Pick<BacklogItem, 'id' | 'queuedGroom'>, machine: string | null): string | null {
+  if (item.queuedGroom === undefined || item.queuedGroom.dispatched === true) return null;
+  return machine === null ? `${item.id} is queued in another session's groom` : `${item.id} is queued in a groom on ${machine}`;
 }
 
 /**
