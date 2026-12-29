@@ -146,6 +146,11 @@ behind, and the next run sweeps every root whose pid is dead.
 So a new suite can keep calling `mkdtempSync(join(tmpdir(), …))` without cleaning up — before this, ~69k leaked fixture directories exhausted the tmpfs's
 inodes and broke every `Bash` call on the machine (#243).
 
+The same launcher stops a node run after 30 minutes, prints `test-tmpdir: node --test timed out after 30 min and was stopped` and exits `1`, so a test file
+that never ends (an open handle, a child that never exits) turns the run red and `pnpm test` still prints its summary (#1057).
+`BM_NODETEST_TIMEOUT_MS` changes the limit, in milliseconds; a value that is not a positive integer is ignored. Node's own `--test-timeout` is no substitute:
+it fails the test on time and then waits for the file's process all the same.
+
 The same `globalSetup` starts one in-memory MongoDB replica set (`MongoMemoryReplSet.create({ replSet: { count: 1 } })`, in `test/helpers/global-setup.ts`)
 for the whole jest run, because the code under test uses transactions and the settings writer's compare-and-swap, and each suite file gets its own
 database on it (`test/helpers/mongo.ts`) — no compose `mongo` is needed. It needs a `mongod` binary: the first jest run on a machine downloads one into

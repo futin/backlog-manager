@@ -51,7 +51,28 @@ const INSTALLED = join(homedir(), '.claude', 'plugins', 'installed_plugins.json'
 // worth telling anyone to edit. Read-only here: see missingSparsePaths.
 const SETTINGS = join(homedir(), '.claude', 'settings.json');
 
-const git = (args, cwd = REPO_ROOT) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+// Limits for the two commands that can reach the network. The `claude` CLI has a git timeout of its own for plugins (`CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS`),
+// and its message is the better one, so the limit here is generous enough to let it win and exists for a CLI that never returns at all. `git` covers the
+// `fetch`.
+const CLAUDE_TIMEOUT_MS = 10 * 60_000;
+const GIT_TIMEOUT_MS = 2 * 60_000;
+
+// "10 min" for a shipped limit, "200 ms" for a test's.
+const formatLimit = (ms) => (ms % 60_000 === 0 ? `${ms / 60_000} min` : `${ms} ms`);
+
+// `execFileSync` with a limit (#1057): without one a stalled `git fetch` or clone held the sync forever, and between the uninstall and the install that is a
+// machine with no plugin and no message saying so. SIGKILL, because a blocking spawn sends its signal once and then waits — a child that ignores SIGTERM
+// would bring the hang back. Every failure but the timeout is rethrown as it came, so a caller still sees the exit status or ENOENT.
+export function runBounded(command, args, { timeoutMs, ...options }) {
+  try {
+    return execFileSync(command, args, { ...options, timeout: timeoutMs, killSignal: 'SIGKILL' });
+  } catch (error) {
+    if (error.code !== 'ETIMEDOUT') throw error;
+    throw new Error(`${[command, ...args].join(' ')} timed out after ${formatLimit(timeoutMs)} and was killed`);
+  }
+}
+
+const git = (args, cwd = REPO_ROOT) => runBounded('git', args, { cwd, encoding: 'utf8', timeoutMs: GIT_TIMEOUT_MS }).trim();
 
 // Hashes path + bytes, not just bytes, so a rename or a deletion changes the
 // digest too. Sorted, because readdir order is not a promise.
@@ -231,6 +252,27 @@ export function pruneOldVersions(installPath, keptVersion) {
   return removed;
 }
 
+// The two lines for a machine left with no plugin: what happened, and the one command that repairs it.
+function reportNotInstalled() {
+  console.error(`install failed after the uninstall — ${PLUGIN_ID} is NOT installed right now.`);
+  console.error(`  claude plugin install ${PLUGIN_ID}`);
+}
+
+// An uninstall that threw may have removed the plugin before it did, and only the installed record can tell. Reading that record can throw too — a CLI killed
+// while rewriting it leaves half a file — and that must not replace the uninstall's own error, so it becomes the third answer here instead.
+function reportUnfinishedUninstall(installedPath) {
+  let install;
+  try {
+    install = readInstall(installedPath);
+  } catch (error) {
+    console.error(`the uninstall did not finish, and whether ${PLUGIN_ID} is installed is unknown — ${error.message}`);
+    console.error(`  claude plugin install ${PLUGIN_ID}`);
+    return;
+  }
+  if (install) console.error(`the uninstall did not finish — ${PLUGIN_ID} is still recorded as installed. Run this again to finish the sync.`);
+  else reportNotInstalled();
+}
+
 // Every outside effect main() has — the installed record, the settings file, the repo it measures, git and the `claude` CLI — is a parameter with the real
 // one as its default, and main() answers an exit code instead of calling process.exit. That is what lets sync-plugin.test.mjs drive the whole sequence
 // (uninstall then install, the recovery message when the install fails in between, the post-install drift check) against a throwaway repo and a fake
@@ -240,7 +282,7 @@ export function main({
   settingsPath = SETTINGS,
   repoRoot = REPO_ROOT,
   git: runGit = (args) => git(args, repoRoot),
-  claude = (args) => execFileSync('claude', args, { stdio: 'inherit' })
+  claude = (args) => runBounded('claude', args, { stdio: 'inherit', timeoutMs: CLAUDE_TIMEOUT_MS })
 } = {}) {
   const install = readInstall(installedPath);
   if (!install) {
@@ -305,21 +347,36 @@ export function main({
   // another commit and another push before anything installs — or this:
   // uninstall, install, and let the fresh clone carry whatever HEAD says.
   // The reinstall is cheap precisely because the source is sparse (~400KB).
-  run(['plugin', 'uninstall', PLUGIN_ID]);
+  //
+  // Ctrl-C reaches this process and the CLI together, and node's default is to die inside the blocking spawn, before any `catch` below could print. A SIGINT
+  // listener that does nothing keeps this process alive while the CLI still dies, so the spawn throws and the message comes out. Held for this window only:
+  // before the uninstall nothing has been removed, and Ctrl-C should simply stop the script.
+  const holdInterrupt = () => {};
+  process.on('SIGINT', holdInterrupt);
   try {
-    run(['plugin', 'install', PLUGIN_ID, '-y']);
-  } catch (error) {
-    // The uninstall already happened, so a failure here leaves the machine
-    // with no plugin at all. Say so plainly and hand over the one command
-    // that fixes it rather than letting a stack trace imply a smaller mess.
-    console.error(`install failed after the uninstall — ${PLUGIN_ID} is NOT installed right now.`);
-    console.error(`  claude plugin install ${PLUGIN_ID}`);
-    throw error;
+    try {
+      run(['plugin', 'uninstall', PLUGIN_ID]);
+    } catch (error) {
+      reportUnfinishedUninstall(installedPath);
+      throw error;
+    }
+    try {
+      run(['plugin', 'install', PLUGIN_ID, '-y']);
+    } catch (error) {
+      // The uninstall already happened, so a failure here leaves the machine
+      // with no plugin at all. Say so plainly and hand over the one command
+      // that fixes it rather than letting a stack trace imply a smaller mess.
+      reportNotInstalled();
+      throw error;
+    }
+  } finally {
+    process.removeListener('SIGINT', holdInterrupt);
   }
 
   const after = readInstall(installedPath);
   if (!after) {
     console.error('the plugin is no longer installed after the update');
+    console.error(`  claude plugin install ${PLUGIN_ID}`);
     return 1;
   }
   const afterDigests = publishedDigests(after.installPath);

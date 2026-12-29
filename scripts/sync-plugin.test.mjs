@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
 import {
@@ -16,7 +17,8 @@ import {
   publishBlocker,
   publishedDigests,
   pruneOldVersions,
-  readInstall
+  readInstall,
+  runBounded
 } from './sync-plugin.mjs';
 
 const clean = { dirty: [], ahead: 0, behind: 0 };
@@ -254,7 +256,7 @@ test('pruneOldVersions answers nothing when the versions directory does not exis
 // repo this case commits, because that is the half of main() the digests compare.
 const HEAD = 'feedfacecafe0000000000000000000000000000';
 
-function mainFixture(t, { dirty = '', ahead = 0, behind = 0, install: onInstall = 'copy' } = {}) {
+function mainFixture(t, { dirty = '', ahead = 0, behind = 0, install: onInstall = 'copy', uninstall: onUninstall, update: onUpdate } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'sync-plugin-main-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const repo = join(dir, 'repo');
@@ -284,7 +286,10 @@ function mainFixture(t, { dirty = '', ahead = 0, behind = 0, install: onInstall 
   const calls = [];
   const claude = (args) => {
     calls.push(args.join(' '));
+    if (args[1] === 'marketplace') return onUpdate?.();
+    if (args[1] === 'uninstall') return onUninstall?.({ installedPath });
     if (args[1] !== 'install') return;
+    if (typeof onInstall === 'function') return onInstall();
     if (onInstall === 'throw') throw new Error('install exploded');
     if (onInstall === 'no-agents') copyRepo(['skills', '.claude-plugin']);
     else if (onInstall === 'stale-bytes') return record(HEAD);
@@ -308,7 +313,7 @@ function mainFixture(t, { dirty = '', ahead = 0, behind = 0, install: onInstall 
   const out = { log: [], error: [], warn: [] };
   for (const level of Object.keys(out)) t.mock.method(console, level, (...a) => out[level].push(a.join(' ')));
   const run = () => main({ installedPath, settingsPath: join(dir, 'no-settings.json'), repoRoot: repo, git, claude });
-  return { calls, gitReads, out, run, copyRepo, record, installPath };
+  return { calls, gitReads, out, run, copyRepo, record, installPath, installedPath, repo };
 }
 
 const REINSTALL = [`plugin marketplace update ${MARKETPLACE}`, `plugin uninstall ${PLUGIN_ID}`, `plugin install ${PLUGIN_ID} -y`];
@@ -379,10 +384,11 @@ test('main says the plugin is NOT installed, with the command that fixes it, whe
   ]);
 });
 
-test('main exits 1 after the install when the plugin is no longer recorded as installed', (t) => {
+// A CLI that is interrupted but exits 0 lands here rather than in the install's catch, so this exit owes the repair command as well.
+test('main exits 1 after the install when the plugin is no longer recorded as installed, with the command that fixes it', (t) => {
   const fx = mainFixture(t, { install: 'unrecorded' });
   assert.equal(fx.run(), 1);
-  assert.ok(fx.out.error.includes('the plugin is no longer installed after the update'), fx.out.error.join('\n'));
+  assert.deepEqual(fx.out.error, ['the plugin is no longer installed after the update', `  claude plugin install ${PLUGIN_ID}`]);
 });
 
 // bug-10's load-bearing half: a reinstall that completed but still differs is red, naming the path — and an absent path is the sparse checkout's fault, a
@@ -400,4 +406,131 @@ test('main exits 1 when the fresh install still differs, naming the sparse check
   assert.match(staleErr, /installed skills still differ\(s\) from the repo/);
   assert.match(staleErr, /a version bump in plugin\.json is the lever/);
   assert.doesNotMatch(staleErr, /sparse checkout/);
+});
+
+const FOREVER = 'setInterval(() => {}, 1000)';
+const NOT_INSTALLED = [`install failed after the uninstall — ${PLUGIN_ID} is NOT installed right now.`, `  claude plugin install ${PLUGIN_ID}`];
+
+test('runBounded kills a command that outlives its limit and says so, and rethrows every other failure unchanged', () => {
+  const started = Date.now();
+  assert.throws(() => runBounded(process.execPath, ['-e', FOREVER], { timeoutMs: 200 }), /timed out after 200 ms and was killed/);
+  assert.ok(Date.now() - started < 5000, 'the limit did not end the wait');
+  assert.throws(() => runBounded(process.execPath, ['-e', 'process.exit(3)'], { timeoutMs: 20_000 }), (error) => error.status === 3);
+  assert.throws(() => runBounded(join(tmpdir(), 'no-such-command'), [], { timeoutMs: 20_000 }), (error) => error.code === 'ENOENT');
+  assert.equal(runBounded(process.execPath, ['-e', 'console.log("out")'], { timeoutMs: 20_000, encoding: 'utf8' }), 'out\n');
+});
+
+// The real limits are minutes long and the real runner is the CLI this suite must never start, so the wiring of the two defaults is read from the source.
+test('the default claude and git runners both go through runBounded', () => {
+  const source = readFileSync(fileURLToPath(new URL('./sync-plugin.mjs', import.meta.url)), 'utf8');
+  assert.match(source, /const git = .*runBounded\('git', args, \{.*timeoutMs: GIT_TIMEOUT_MS/);
+  assert.match(source, /claude = .*runBounded\('claude', args, \{.*timeoutMs: CLAUDE_TIMEOUT_MS/);
+  assert.doesNotMatch(source, /execFileSync\('claude'/);
+});
+
+test('main says the plugin is NOT installed when the install times out', (t) => {
+  const fx = mainFixture(t, { install: () => runBounded(process.execPath, ['-e', FOREVER], { timeoutMs: 200 }) });
+  assert.throws(() => fx.run(), /timed out after 200 ms and was killed/);
+  assert.deepEqual(fx.out.error, NOT_INSTALLED);
+});
+
+// An uninstall that throws may or may not have removed the plugin, and only the installed record can tell. Either way the install never starts.
+test('main says the plugin is still recorded when the uninstall fails before removing it', (t) => {
+  const fx = mainFixture(t, {
+    uninstall: () => {
+      throw new Error('uninstall exploded');
+    }
+  });
+  assert.throws(() => fx.run(), /uninstall exploded/);
+  assert.deepEqual(fx.calls, REINSTALL.slice(0, 2));
+  assert.equal(fx.out.error.length, 1, fx.out.error.join('\n'));
+  assert.match(fx.out.error[0], /the uninstall did not finish — .* is still recorded as installed/);
+});
+
+test('main says the plugin is NOT installed when the uninstall fails after removing it', (t) => {
+  const fx = mainFixture(t, {
+    uninstall: ({ installedPath }) => {
+      writeFileSync(installedPath, JSON.stringify({ plugins: {} }));
+      throw new Error('uninstall exploded');
+    }
+  });
+  assert.throws(() => fx.run(), /uninstall exploded/);
+  assert.deepEqual(fx.calls, REINSTALL.slice(0, 2));
+  assert.deepEqual(fx.out.error, NOT_INSTALLED);
+});
+
+// A CLI killed while it rewrites the record can leave half a file. readInstall throws on that, and its error must not replace the uninstall's own.
+test('main names the unreadable record, and still throws the uninstall error, when a failed uninstall leaves it corrupt', (t) => {
+  const fx = mainFixture(t, {
+    uninstall: ({ installedPath }) => {
+      writeFileSync(installedPath, '{"plugins": {');
+      throw new Error('uninstall exploded');
+    }
+  });
+  assert.throws(() => fx.run(), /uninstall exploded/);
+  assert.match(fx.out.error[0], /the uninstall did not finish, and whether .* is installed is unknown — .* is not valid JSON/);
+  assert.equal(fx.out.error[1], NOT_INSTALLED[1]);
+});
+
+test('main holds SIGINT from the uninstall on, not before it, and leaves no listener behind whether it returns or throws', (t) => {
+  const before = process.listenerCount('SIGINT');
+  const during = [];
+  const count = () => during.push(process.listenerCount('SIGINT'));
+  assert.equal(mainFixture(t, { update: count, uninstall: count }).run(), 0);
+  assert.equal(process.listenerCount('SIGINT'), before);
+
+  const fails = mainFixture(t, { uninstall: count, install: 'throw' });
+  assert.throws(() => fails.run(), /install exploded/);
+  assert.equal(process.listenerCount('SIGINT'), before);
+  assert.deepEqual(during, [before, before + 1, before + 1], 'the interrupt is held during the uninstall and not during the marketplace update');
+});
+
+// Ctrl-C signals the terminal's whole foreground group, so the script and the CLI it waits on get SIGINT together. A real group with a real blocking child is
+// the only way to prove the script outlives it: without the listener node dies inside execFileSync and the catch never runs.
+test('Ctrl-C while the install runs still prints that the plugin is NOT installed and how to fix it', async (t) => {
+  const fx = mainFixture(t);
+  const script = join(fx.repo, '..', 'interrupted.mjs');
+  writeFileSync(
+    script,
+    `import { main, runBounded } from ${JSON.stringify(new URL('./sync-plugin.mjs', import.meta.url).href)};
+const git = (args) => (args[0] === 'rev-parse' ? '${HEAD}' : args[0] === 'rev-list' ? '0' : '');
+const claude = (args) => {
+  if (args[1] !== 'install') return;
+  runBounded(process.execPath, ['-e', "console.log('INSTALL-BEGAN'); ${FOREVER}"], { timeoutMs: 20000, stdio: 'inherit' });
+};
+try {
+  process.exitCode = main({ installedPath: ${JSON.stringify(fx.installedPath)}, settingsPath: '/no-such-settings', repoRoot: ${JSON.stringify(fx.repo)}, git, claude });
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
+}
+`
+  );
+  const child = spawn(process.execPath, [script], { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const killGroup = (signal) => {
+    try {
+      process.kill(-child.pid, signal);
+    } catch (error) {
+      if (error.code !== 'ESRCH') throw error;
+    }
+  };
+  const guard = setTimeout(() => killGroup('SIGKILL'), 20_000);
+  t.after(() => {
+    clearTimeout(guard);
+    killGroup('SIGKILL');
+  });
+  let output = '';
+  let interrupted = false;
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.setEncoding('utf8').on('data', (chunk) => {
+      output += chunk;
+      if (interrupted || !output.includes('INSTALL-BEGAN')) return;
+      interrupted = true;
+      killGroup('SIGINT');
+    });
+  }
+  const [code, signal] = await new Promise((resolve) => child.on('close', (...result) => resolve(result)));
+  assert.ok(interrupted, output);
+  assert.deepEqual([code, signal], [1, null], output);
+  for (const line of NOT_INSTALLED) assert.ok(output.includes(line), output);
 });

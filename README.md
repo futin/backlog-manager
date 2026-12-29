@@ -341,7 +341,7 @@ only `retro.mjs` reads, `BM_RETRO_HOME` and `BM_CLAUDE_PROJECTS`, come from the 
 for `BM_HEADLESS_FILE`, which the server and `orchestrate.mjs` both read. The tables leave
 out, on purpose,
 `BM_IMPORT_PACE_MS` (the pace of `backlog.mjs import`, default 1000 ms, documented in `skills/backlog/SKILL.md`) and the seams that exist for the test suites:
-`BM_RELEASES_ROOT`, `BM_ENV_FILE`, `BM_NODETEST_TMP_ROOT`, `BM_RUN_LOCK_TIMEOUT_MS`, `BM_VERIFY_TIMEOUT_MS`, `BM_JIRA_FETCH_RETRY_MS`,
+`BM_RELEASES_ROOT`, `BM_ENV_FILE`, `BM_NODETEST_TMP_ROOT`, `BM_NODETEST_TIMEOUT_MS`, `BM_RUN_LOCK_TIMEOUT_MS`, `BM_VERIFY_TIMEOUT_MS`, `BM_JIRA_FETCH_RETRY_MS`,
 `BM_JIRA_FETCH_TIMEOUT_MS`, `BM_API_TIMEOUT_MS`, `BM_API_CALL_TIMEOUT_MS`, `BM_GH_TIMEOUT_MS`, `BM_HEADLESS_LIST_TIMEOUT_MS`, `BM_SPAWN_TIMEOUT_MS`,
 `BM_WORKTREE_TIMEOUT_MS`, `BM_ABORT_BUDGET_MS` and `BM_CLEANUP_BUDGET_MS`.
 
