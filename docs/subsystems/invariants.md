@@ -693,7 +693,7 @@ no boundary. The filing's own shape: a driver was killed by hand, `orchestrate.m
 FILE was still fresh, and the watchdog resumed the run before the heartbeat could age out. Three mechanisms, and none of them a stop.
 
 The missing thing was a per-run fact meaning **a person ended this run** — not on the wire, not in the control file, not in the run file, not in the
-sweeper's inputs. This is that fact, in the one channel that already travels server → tool.
+sweeper's inputs. This is that fact, in the one channel that already carries a word from the server to a single run.
 
 **`PauseRequest.kind` is `'pause' | 'stop'`, and absent means `'pause'`.** Every control file written before bug-39 lacks the key and means exactly what it
 has always meant. One control fact per project stays ONE FILE: a stop overwrites a pause, and nothing overwrites or deletes a stop its run must still act on
@@ -841,12 +841,13 @@ what the two-gate placement deliberately rules out, and widening it would make e
 
 ## `backlog-orchestrate` is the only skill that merges into a base; execute and groom commit and push only in `pr` mode, and may arm GitHub auto-merge
 
-Every other skill in this repo edits item files and nothing else, with one opt-in exception below (`pr` mode, execute's and groom's), one skill that exists
-to write git (`pr-resolve`, below), one kind of session that commits because its prompt says so (a Jira Run), and two steps that touch git without committing or
-pushing: `backlog-resolve`'s clean-up removes worktrees and merged branches on the person's yes, and `jira.mjs worktree` fetches, adds a tree and fast-forwards
-a branch. The Jira Run's git rules are in its prompt (`server/src/jira/prompt.util.ts`): an Execute Run commits on the branch chosen at Start — once more per
-fix round when its review gate is on (`skills/jira/references/review.md`) — and pushes it and opens a merge request only with Open MR on; a review Run
-pushes its fixes to the open merge request's branch. `backlog-orchestrate` was
+Most other skills in this repo only edit item files. The ones that write git do it as follows, and none of them merges into a base. Execute and groom commit and
+push their own branch in `pr` mode, and `pr-resolve` exists to write git (all three below). `backlog-resolve`'s clean-up removes worktrees and merged branches on
+the person's yes, and `jira.mjs worktree` fetches, adds a tree and fast-forwards a branch; neither commits. A session can also commit because the board's prompt
+tells it to. An in-place execute or groom and a capture end in `COMMIT_RULE` (`shared/agent.ts`): stage only what this session changed, commit, do not push. A
+Jira Execute Run (`server/src/jira/prompt.util.ts`) commits on the branch chosen at Start, once more per fix round when its review gate is on
+(`skills/jira/references/review.md`), and pushes it and opens a merge request only with Open MR on; a Jira review Run that fixes findings pushes the fixes to
+the open merge request's branch. `backlog-orchestrate` was
 the first one to touch git history, and it is still the only one that merges into a base. It can, because of what it alone controls: `backlog-execute`'s "never
 commits, never pushes" limit exists because an
 execute session — headless inside a run, or by hand in the user's own checkout — runs inside a tree it does not own, and staging there could sweep up work that
@@ -866,9 +867,10 @@ ever committed to. Force-push and history rewrite stay off the table entirely.
 **Push is no longer off the table, and the narrowing is exactly one sentence wide (task-47).** For a TRACKER project — and only for one — this skill pushes its
 run's base: `git -C "<base tree>" pull --ff-only origin refs/heads/<base>` before each item's worktree, `git -C "<base tree>" push origin refs/heads/<base>`
 after each merge, and `git push -u origin backlog/<n>` from the item worktree under branch mode. For a files project the orchestrator pushes nothing and
-publishing remains the user's call, merge commits or otherwise. The only other pushes in this plugin are execute's and groom's `pr` modes, below — each its own
+publishing remains the user's call, merge commits or otherwise. The other pushes in this plugin are execute's and groom's `pr` modes, below — each its own
 branch only, never `<base>`, in files and tracker
-projects alike — and `pr-resolve`'s, which merges a PR's base into that PR's head in its own detached worktree and pushes the head, never forced and never to
+projects alike — a Jira Run's, when its prompt says to (above), and `pr-resolve`'s, which merges a PR's base into that PR's head in its
+own detached worktree and pushes the head, never forced and never to
 the base: the direction `--fix`'s `git merge origin/<base>` already takes, so it is a merge into the PR's own branch, never into a base.
 
 **Execute's `pr` mode commits and pushes, and it is this same argument applied to a tree execute owns** (the execute pr-mode spec). The limit above was never

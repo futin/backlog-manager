@@ -13,9 +13,10 @@ Groom gives one open item a verdict: **promote** it, **plan its fix** in place, 
 it never does the actual work — that's `backlog-execute`. Every verdict below ends with a file that's either fully rewritten or left fully alone; there's no
 half-done state this skill leaves behind on purpose.
 
-It never commits unless the trigger says `--finish pr` ("Finish mode" below). The only skills that commit are `backlog-orchestrate`, and `backlog-execute`
-and this skill in `pr` mode, each in a worktree of its own; in `pr` mode it commits only in the tree it cut for this groom, pushes only that tree's own branch,
-never `<base>` and never with force, and never merges — with `--auto-merge` it arms GitHub auto-merge on its own PR and GitHub merges (`references/pr-mode.md`).
+It never commits unless the trigger says `--finish pr` ("Finish mode" below). The skills that commit by their own rules are `backlog-orchestrate`,
+`pr-resolve`, and `backlog-execute` and this skill in `pr` mode, each in a worktree of its own; in `pr` mode it commits only in the tree it cut for this
+groom, pushes only that tree's own branch, never `<base>` and never with force, and never merges — with `--auto-merge`
+it arms GitHub auto-merge on its own PR and GitHub merges (`references/pr-mode.md`).
 Otherwise a groom lands **on disk only**, and an orchestrator run reads each
 item at the commit its worktree is created from rather than off the working tree. An executable item that was never committed is therefore invisible to a run,
 which is why the two verdicts that produce one end by saying so out loud (see "Groomed on disk only" below).

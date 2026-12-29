@@ -368,10 +368,9 @@ export function projectDir(root, project) {
 }
 
 // --- the pause request (task-17) -----------------------------------------
-// The one file in this system that travels the OTHER way: everything else
-// under `~/.backlog-manager/` is written by a skill tool and read by the
-// server, and this is written by the SERVER (`POST /api/agents/pause`, via
-// `server/src/orchestrator/pause-control.util.ts`) and read here.
+// This file travels the OTHER way: most of `~/.backlog-manager/` is written by a skill tool and read by the server, and this is written by the SERVER
+// (`POST /api/agents/pause`, via `server/src/orchestrator/pause-control.util.ts`) and read here. `settings/tick.json`, `review.json` and `headless.json`
+// travel the same way as standing settings; this one alone is addressed to a single run.
 //
 // It lives under `settings/` because that subdirectory is already the
 // read-write nested mount inside the otherwise read-only

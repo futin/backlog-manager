@@ -77,11 +77,12 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   [invariants.md](docs/subsystems/invariants.md#the-claude-usage-limit-hold-has-one-writer-and-a-hold-counts-against-nothing)
 - **`backlog-orchestrate` is the only skill that merges into a base; `backlog-execute` and `backlog-groom` commit and push their own branch only in `pr` mode, and may arm GitHub auto-merge on the PR they opened.** Inside a per-item worktree,
   on `backlog/<id>` alone; merged into the run's **base branch** (`main` unless `--base` said otherwise), `--no-ff` only, only once the tree holding that base
-  is verified to have it actually checked out. Execute, groom, `pr-resolve` and a Jira Run also commit, and none of them into a base:
+  is verified to have it actually checked out. Execute, groom, `pr-resolve` and a Jira Run also commit, and none of them merges into a base:
   `pr-resolve` merging a PR's base into that PR's head in its own detached worktree and pushing the head, never forced (`skills/pr-resolve/SKILL.md`), a Jira
   Run committing on the branch it was started on, an Execute one pushing it only with Open MR on, a review one pushing its fixes to the open MR
   (`server/src/jira/prompt.util.ts`); `backlog-resolve`'s clean-up (worktrees and merged branches removed) and `jira.mjs worktree` (fetch, tree, `--ff-only`)
-  write git without a commit. Execute and groom commit only
+  write git without a commit. An in-place execute or groom, and a capture, commit only because a board prompt ends in `COMMIT_RULE` (`shared/agent.ts`), and
+  never push. By their own rules execute and groom commit only
   when their trigger says `--finish pr` (`skills/backlog-execute/references/pr-mode.md`, `skills/backlog-groom/references/pr-mode.md`): each commits, pushes
   `-u` and runs `gh pr create` only in a tree that holds that one item's work alone — execute in one it cut from local `<base>` as `.worktrees/execute-<id>` on
   `execute/<id>` (or a clean reused worktree with no commits beyond `<base>`), groom in `.worktrees/groom-<id>` on `groom/<id>`, `<id>` with no `#` — never to
@@ -235,9 +236,9 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   [invariants.md](docs/subsystems/invariants.md#a-runner-fix-item-is-hoisted-to-the-front-of-the-queue-and-the-marker-is-read-at-base)
 - **A pause request lives in a server-owned file the tool reads at its two dispatch gates; `paused` is a fifth run status and `unpause` its only exit.**
   `POST /api/agents/pause` — origin-guarded, independent of `BM_AGENTS` — writes
-  `~/.backlog-manager/settings/orchestrator-control/<encodeURIComponent(project)>.json`, the one file travelling server → tool; `run.json` keeps its single
-  writer. Effectiveness is derived on both sides, never stored. `orchestrate.mjs` refuses `stage <id> preflight`/`dispatched` with exit `6`, only on a
-  transition; `heartbeat` never touches a status; the watchdog needs no change; `init` archives a paused run like a done one. Resume for `paused` is on both
+  `~/.backlog-manager/settings/orchestrator-control/<encodeURIComponent(project)>.json`, the one server → tool file addressed to a single run; `run.json`
+  keeps its single writer. Effectiveness is derived on both sides, never stored. `orchestrate.mjs` refuses `stage <id> preflight`/`dispatched` with exit `6`,
+  only on a transition; `heartbeat` never touches a status; the watchdog needs no change; `init` archives a paused run like a done one. Resume for `paused` is on both
   surfaces (`RunControls`, `resumeGate`); Resume for a crashed run is behind `watchdogStoodDown` wherever it is drawn — its surface, the board's crashed strip,
   left with task-37 and landed in task-38 on `RunControls`, drawn in the Runs detail sheet's head and in the Watchdog page's Watching rows. Why:
   [invariants.md](docs/subsystems/invariants.md#a-pause-request-is-a-file-the-server-writes-and-the-tool-reads)
