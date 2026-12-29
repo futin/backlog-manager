@@ -89,8 +89,8 @@ no request and keeps no cache.
 - **Orchestrate sheet, Groom side.** The item is listed and cannot be ticked, with the same reason, through the block it already shares with the card.
 - **Server.** `itemLaunchBlock` refuses with the same sentence as a 409, so `dispatch` and `dispatch-groom` hold even when the page is old. `plan()` builds its
   own `blocked` and gets the same rung, so the launch sheet does not offer what `dispatch` refuses. In both, the rung comes right after `groomQueuedReason`.
-  The machine is the first configured remote with the claim's host, as on the card (`DashboardsService.byHost`, first match). When the dashboards cannot be read
-  the launch is still refused, with the sentence that names no machine.
+  The machine is the first configured remote with the claim's host, as on the card (`DashboardsService.byHost`, first match). When the dashboards cannot be
+  read, `plan()` uses the sentence that names no machine, and a launch is the 503 it is today, before this rung is reached.
 - **Tick.** `busyReason` in `tick.mjs` answers `groom queue on #1041` for an open item with a `queuedGroom`, after its live-claim check, `dispatched` or not. It
   closes the gaps between items, and it also keeps ticks away for up to 15 minutes after a groom that left its last items unclear or was stopped between two
   items, on every machine.
@@ -129,8 +129,8 @@ it ends.
   `find` agree.
 - Route and CLI: each 400; `next` survives heartbeat, pin and release; the flag on an execute start is refused; it is inert in a files project; no `#<n>` of a
   listed item in the rendered comment.
-- Launch: `dispatch` and `dispatch-groom` answer 409 with the sentence, and `plan()` says it in `blocked`, also for an item with a stale claim; the dashboards
-  unreadable; this server's own sessions do not block, after a dismiss too.
+- Launch: `dispatch` and `dispatch-groom` answer 409 with the sentence, and `plan()` says it in `blocked`, also for an item with a stale claim; `plan()` with
+  the dashboards unreadable; this server's own sessions do not block, after a dismiss too.
 - Board: band and button text with a known and an unknown machine; the sheet's row; an entry with `dispatched` changes nothing.
 - Tick: busy with the field on an open item, `dispatched` included; not busy without it.
 - Skill: the start command in SKILL.md carries the flag (`skills/backlog/tools/backlog.test.mjs`, which holds the prose cases).

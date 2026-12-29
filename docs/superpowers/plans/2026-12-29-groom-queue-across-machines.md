@@ -23,8 +23,10 @@ tick read that one field.
 - Copy, exact (the apostrophe is a plain `'`): band `queued for groom · on Pro` and `queued for groom`; reasons `#1041 is queued in a groom on Pro` and
   `#1041 is queued in another session's groom`; tick `groom queue on #1041`. The raw host string is never shown.
 - Comments say why, at the file's own density, and wrap at 160 columns. Code and lasting docs never cite `docs/superpowers/`.
-- Read the rule file before editing under its paths: `tracker.md`, `items.md`, `dispatch-watchdog.md`, `board.md`, `tick.md`, `skills.md`, `tests.md`.
+- Read the rule file before editing under its paths: `tracker.md`, `items.md`, `dispatch-watchdog.md`, `orchestrator.md`, `board.md`, `tick.md`, `skills.md`,
+  `tests.md`.
 - Commit bodies wrap at 72 and end with `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`. `git add <files>` by name.
+- Where a step says the new cases fail, a case that pins today's behaviour (an absent field, an item not listed) passes from the start.
 - Run only the suites named here plus the guards that match a changed symbol (`grep -l <symbol> test/ -r`). CI runs everything.
 
 ## Review focus
@@ -33,7 +35,8 @@ tick read that one field.
 2. The group's own machine after the session ended with items left: `Answer and finish` must start at once. (Task 3)
 3. An old build's claim, with no `next`, or a hand-edited one with a bad `next`: the claim still excludes, and no queue is read. (Task 1)
 4. A session that passes `--next ""` on its last item, or `#1042 1043` instead of commas: the start must succeed. (Task 5)
-5. The settings store is down while a queued item is launched: the 409 still comes, in the form without a machine. (Task 3)
+5. The settings store is down while the launch sheet of a queued item is open: the sheet still opens, and says the item is queued without naming a machine.
+   A launch keeps today's 503. (Task 3)
 
 ---
 
@@ -58,11 +61,12 @@ tick read that one field.
 
 - [ ] **Step 1: Write the failing tests.** Build claims as `ParsedClaim` values; sessions `s-a` on `u@mac` and `s-b` on `u@pro`, issues 41–46, fixed `now`.
   - `s-a` claims 41 with `next: [42, 43]`: 42 and 43 answer `{ session: 's-a', host: 'u@mac' }`, 41 answers nothing.
-  - `s-a` then claims 42 (higher id) with `next: [43]` while the claim on 41 is released `stopped`: only 43. With `next` absent on the newer claim: nothing.
+  - `s-a` then claims 42 (higher id) with `next: [43]` while the claim on 41 is released `stopped`: only 43. With `next` absent on the newer claim: nothing. The
+    same with the newer claim on a lower-numbered issue (40), so that map order cannot stand in for the comment id.
   - The newer claim is released `lost`: the older one's list counts again.
   - Each limit, one minute inside and one minute past: unreleased by heartbeat; `stopped`; `abandoned`. The `stopped` case has a heartbeat much older than the
     release, so reading the wrong stamp fails.
-  - `aborted`, `stale` and `merged`, released a second ago: nothing.
+  - `aborted`, `stale` and `resumed`, released a second ago: nothing.
   - Release stamp `not a date`: nothing. One 4 min ahead: counts. One 6 min ahead: nothing.
   - `isNextList` refuses `[]`, `[0]`, `[-1]`, `[1.5]`, `['42']`, `[42, 42]`, `'42'`, `null`; accepts `[42]`. A claim with each refused value queues nothing.
   - `s-a` and `s-b` both list 44, `s-b`'s heartbeat newer: `s-b`. The same with the map's order reversed.
@@ -95,7 +99,8 @@ tick read that one field.
 - [ ] **Step 2: Write the failing item tests.** Issues 41 (claimed by `s-a`, host `u@pro`, `next: [42, 43, 44, 45]`), 42 an ungroomed bug, 43 a groomed bug, 44
   closed, 45 an idea:
   - The list has `queuedGroom: { session: 's-a', host: 'u@pro' }` on 42 and 45, and no such key on 41, 43 and 44. `find` answers the same for all five.
-  - With `s-a` recorded in `DispatchRecordsService`: `dispatched: true` on 42, in the list and in `find`; a second session's item 46 has no `dispatched`.
+  - With `s-a` recorded in `DispatchRecordsService`: `dispatched: true` on 42, in the list and in `find`; 46, an open ungroomed issue listed by `s-b`'s claim on
+    47, has no `dispatched`.
   - With 42 also held by a stale claim of another session: `queuedGroom` is still there.
   - With the clock 16 minutes past the heartbeat: gone from both.
   - Before the repo's comments were ever read: no `queuedGroom`.
@@ -124,7 +129,8 @@ The machine is the label of the first `DashboardsService.byHost` match, asked wi
   - Host `other-mac`, and no host at all: `#40 is queued in another session's groom`.
   - 38, not listed: launches.
   - 40 also held by a stale claim whose session is gone: `dispatch` and the plan both answer the queue's sentence.
-  - Settings store down, host `pro-mac`: still a 409, in the form without a machine.
+  - Dashboards unreadable (`DashboardsRepository.read` mocked, as `groom-groups.test.ts` does), host `pro-mac`: the plan's `blocked` is the sentence without a
+    machine. `dispatch` and `dispatch-groom` stay the 503 they are today, from `resolveMachine`, and nothing is spawned.
   - A group started here whose session claims 41 with `next: [40]` and then ends with 40 left: `dispatch` of 40, and `Answer and finish`, both start. The same
     after the group is dismissed, for `dispatch`.
   - After the 15 minutes: 40 launches.
@@ -140,23 +146,24 @@ The machine is the label of the first `DashboardsService.byHost` match, asked wi
   (`runBlockFor`, `queuedFor`), `client/src/components/board/ItemCard.tsx`, `client/src/components/archive/ArchiveView.tsx`
 - Test: `test/board/item-surface.test.ts`, `test/tracker/tracker-board.test.tsx`, `test/board/groom-group-lines.test.tsx`, `test/board/groom-sheet.test.tsx`
 
-**The look:** no mock was picked. The band is the existing queued band (`.claude/DESIGN.md` §8.3), with ` · on <machine>` after its words, as the held band
-does. No new style.
+**The look:** no mock was picked. The band is the existing queued band (`.claude/DESIGN.md` §8.3), with ` · on <machine>` after its words. No new style.
 
 **Interfaces:**
 - Consumes: `groomElsewhereReason`, `BacklogItem.queuedGroom`, `machineLabelByHost(dashboards, host)`.
-- Produces: `itemRunBlock` takes the machine lookup `(host: string | undefined) => string | null` as a new required argument, after `queuedIn`; the new reason
-  comes after `groomQueuedReason` and before sync off. `queuedStripFor(queued, bar, held, machine?: string | null)`. `ItemCard` prop `queuedMachine?: string |
-  null`.
+- Produces: `itemRunBlock` takes the machine lookup `(host: string | undefined) => string | null` as a new required argument, between `queuedIn` and `projects`;
+  the new reason comes after `groomQueuedReason` and before sync off. `queuedStripFor(queued, bar, held, machine?: string | null)`. `ItemCard` prop
+  `queuedMachine?: string | null`.
 
 - [ ] **Step 1: Write the failing tests.**
   - `itemRunBlock`: another machine's queue gives `#6 is queued in a groom on Pro`; an unknown host gives `#6 is queued in another session's groom`;
     `dispatched` gives null; a local group's reason and a run's reason both win over it; it wins over sync off.
   - `queuedStripFor('groom', null, null, 'Pro')` has the word `queued for groom · on Pro`; with null or no machine `queued for groom`; `'live'` with a machine
     stays `queued`; null under a live bar and under a hold.
-  - Board, no local group, `Pro` configured with host `pro-mac`: the card of an item with `queuedGroom` from `pro-mac` wears `queued for groom · on Pro` and its
-    groom button is `aria-disabled` with the reason as its title. From an unknown host: the plain band, and the host string is nowhere in the document. With
-    `dispatched`: no band, button enabled. With `orchestrator:queued` under a live run as well: `queued`.
+  - Board (`groom-group-lines.test.tsx`), no local group, `Pro` configured with host `pro-mac`: the card of an item with `queuedGroom` from `pro-mac` wears
+    `queued for groom · on Pro` and its groom button is `aria-disabled` with the reason as its title. From an unknown host: the plain band, and the host string
+    is nowhere in the document. With `dispatched`: no band, button enabled. With `orchestrator:queued` under a live run as well: `queued`.
+  - The same board with a live local group that has the item queued, and a `queuedGroom` from `pro-mac` without `dispatched`: the band is `queued for groom` and
+    the button's title is the local group's reason.
   - Item modal of that item: its groom button carries the same reason.
   - Orchestrate sheet, Groom side: the row is listed, cannot be ticked, and shows the reason.
   - Archive, for a stale open item with `queuedGroom`: button disabled with `… is queued in another session's groom` (Archive reads no dashboards).
@@ -176,7 +183,7 @@ does. No new style.
 **Interfaces — consumes:** the route of Task 2, `queuedGroom` on `/api/items` rows.
 
 - [ ] **Step 1: Write the failing CLI tests** (tracker project through `withApi`, as the existing `start` cases):
-  - `start 31 --as groom --next "1042,1043"`, `"#1042, #1043"` and `"1042 1043"` each send `next: [1042, 1043]`.
+  - `start 31 --as groom --next "1042,1043"`, `"#1042, #1043"` and `"#1042 1043"` each send `next: [1042, 1043]`.
   - `--next ""`, `--next " "` and no flag send a body without a `next` key.
   - `--next "1042,task-3"`: exit 1, the message names `task-3`, no request sent.
   - `--next` as the last argument with no value, `--next` with `--as execute`, `--next` without `--as`, and `stop 31 --next "1042"`: exit 1 with the usage text,
@@ -188,8 +195,8 @@ does. No new style.
     true`.
   - A live claim on `#5` as well: the reason stays `live claim on #5`.
   - `#4` closed, or without the field: not busy, `#12` is picked.
-- [ ] **Step 3: Write the failing prose test**: the "Several items in one session" section contains `--next`, says it carries the ids not come to yet, and says
-  the last item's `start` leaves it out.
+- [ ] **Step 3: Write the failing prose test**, in `backlog.test.mjs`: the "Several items in one session" section contains `--next`, says it carries the ids not
+  come to yet, and says the last item's `start` leaves it out.
 - [ ] **Step 4: Run** `node --test skills/backlog/tools/backlog.test.mjs skills/backlog-tick/tools/tick.test.mjs` — the new cases fail.
 - [ ] **Step 5: Implement.** In `SKILL.md` the rule joins the "One claim at a time" bullet or follows it: every `start` of a multi-item session passes the ids
   still to come, in order, with ids left as unclear or skipped dropped from it; other machines show them as queued. Show the command once.
