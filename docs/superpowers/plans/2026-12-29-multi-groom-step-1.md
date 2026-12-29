@@ -55,6 +55,8 @@ test case names a value, that value is the requirement. The implementer writes t
   when nothing left remains in it.
 - **After an unknown spawn the route still answers the spawn's own error**, as every launch does, and the group exists anyway. The sheet shows the error; the
   line on the board says `may have started`.
+- **An `unsure` group's 15 minutes** count from the last moment an item was claimed, in progress or finished. A release therefore restarts them: right after one the
+  session is usually about to claim the next item.
 - **The queued reading reaches the client in one new polled payload**, `GET /api/agents/groom-groups`, and never on `BacklogItem`.
 - **Stop never releases a claim itself.** `ItemsAbortService.abort(project, id)` already stops a session and then releases its claim, and stays the one place that
   sends `authority: 'board'`. The group's Stop calls it for the item its session holds, and only stops the session when it holds none. So the rule "a tracker
@@ -88,9 +90,9 @@ test case names a value, that value is the requirement. The implementer writes t
 
 **Interfaces:**
 - Consumes: `planSection`, `extractSection`, `pathTokens` (`drift-lib.mjs`), `deriveGroomed`, and the way `drift` reads an item in both kinds of project.
-- Produces: `planGaps({ projectRoot, section, body, isGroomed }) → string[]`; CLI `plan-check <id> [--json]`.
+- Produces: `planGaps({ projectRoot, section, body, isGroomed }) → string[]`, with `isGroomed: (section, body) => boolean | null`; CLI `plan-check <id> [--json]`.
 
-- [ ] **Step 1: Write the failing lib tests.** A temporary directory stands in for the project, holding `src/a.ts`. Cases:
+- [ ] **Step 1: Write the failing lib tests.** They pass the real `deriveGroomed`, imported from `backlog.mjs` as `backlog.test.mjs` does, never a stub. A temporary directory stands in for the project, holding `src/a.ts`. Cases:
   - a task with a filled `## Plan` that cites `` `src/a.ts:12` ``, a `## Verify` section with one list line, and a `## Points` section with one line → `[]`;
   - a bug with `## Cause` and `## Fix` filled, the citation inside Fix, the rest as above → `[]`;
   - empty Plan → one gap naming `## Plan`; a bug whose Fix is `Not decided` → one gap naming `## Cause` and `## Fix`; the other gaps are still listed beside it;
@@ -167,8 +169,10 @@ test case names a value, that value is the requirement. The implementer writes t
 - Produces, on the server:
   - `groupPrompt(ids: string[], kind: 'group' | 'finish'): string`, `groupSessionName(ids: string[]): string`,
     `orderByPaths(items: { id: string; body: string }[]): string[]`, `pathTokens(text: string): string[]`
-  - `GroomGroupsStore`: `add(group)`, `get(id)`, `all()`, `remove(id)`, `liveOn(project)`. An entry is `StoredGroom`: the wire fields of Task 4's `GroomGroup` that do
-    not change, plus model, effort, permission mode, remote control and the time of the last change
+  - `GroomGroupsStore`: `add(group)`, `get(id)`, `all()`, `remove(id)`, `liveOn(project)`. An entry is `StoredGroom`:
+    id, project, kind, phase (`running`, `unsure` or `ended`), session id, machine, start time, the picked model, effort, permission mode and remote control, the time
+    of the last change, and per item its id, title and last known state, which is `queued` when the group is added. The queued check of this task reads those stored
+    states; Task 4's read is what updates them
   - in `shared/agent.ts`: `groomQueuedReason(groups: { project: string; items: { id: string; state: GroomItemState }[] }[], item): string | null`, the one home of
     the queued sentence, read by the launch checks here and by the board in Task 6
   - `AgentsService.launchGroom(project, items, opts): Promise<{ sessionId: string; machine: Machine }>`, which owns checks, reservation and spawn
