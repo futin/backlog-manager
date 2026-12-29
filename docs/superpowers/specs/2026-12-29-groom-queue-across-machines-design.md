@@ -46,8 +46,9 @@ claimed 19–23 s after they started, one after 23 minutes. Another machine's sy
 - `ClaimRecord` gains `next?: number[]`: the bare issue numbers this session still means to groom **after** the claimed item, in order. No `v: 2`, as for
   `host`: an older build passes the unknown key through, and heartbeat, body pin and release already keep it because they spread the record.
 - `backlog.mjs start <id> --as groom --next "1042,1043"` sends it: ids separated by commas or spaces, a leading `#` allowed. A blank value is the same as no
-  flag, and no key is sent. Without `--as groom` the flag is a usage error. In a files project the value is not read and does nothing, so the skill has one
-  command for both stores.
+  flag, and no key is sent. In a files project the value is not read and does nothing, so the skill has one command for both stores.
+- The CLI refuses before any request: `--next` as the last argument, and `--next` without `--as groom`, are usage errors in both stores; in a tracker project a
+  value that is no issue number is named and refused. A duplicate, or the claimed id in the list, is left to the route's 400.
 - `POST /api/items/claim` validates `next`: absent, or a non-empty array of distinct positive integers without the claimed one, and only with `phase: groom`;
   anything else is a 400. There is no maximum length: the prompt that names the items is already capped.
 - `skills/backlog-groom/SKILL.md`, "Several items in one session", tells the session to pass the ids it has not come to yet on every `start`, and to leave the
@@ -70,13 +71,14 @@ no request and keeps no cache.
   | Released as `stopped` or `abandoned` | the release + `RUN_STALE_MS`, to bridge the gap to the next claim |
   | Released for any other reason (`aborted`, `stale`, …) | not at all |
 
-- A malformed `next` is ignored and the claim still counts as a claim. A release stamp that does not parse, or lies further ahead than
-  `CLAIM_HEARTBEAT_SKEW_MS`, does not count. A heartbeat is already clamped by `parseClaim`.
+- A malformed `next` is ignored and the claim still counts as a claim. A release stamp that does not parse, or lies more than
+  `CLAIM_HEARTBEAT_SKEW_MS` ahead of the function's time argument, does not count. A heartbeat is already clamped by `parseClaim`.
 - `GithubSource` puts the answer on the item as `BacklogItem.queuedGroom`, only when the item is open and its next step is a groom. It is set in `list` and in
-  `find`, so the board and a launch read the same fact. A repo whose sync is off sets none, since its cache is frozen.
+  `find`, so the board and a launch read the same fact. Switching sync off needs no rule of its own: the frozen claims run out by the same 15 minutes.
 - **The server's clock alone decides.** `GithubSource` leaves an expired entry out on every read, so a reader asks only whether the field is there. Two sessions
   listing one item: the one that counts longest is shown.
-- A claim on the item does not remove the field. Every reader asks about the claim first, and a stale one must not open an item that a session is coming to.
+- A claim on the item does not remove the field: a stale one must not open an item that a session is coming to. The card, `itemLaunchBlock` and the tick ask
+  about a live claim first. `plan()` has no claim check today and gets none, so for a claimed item that is also queued its `blocked` is the queue's sentence.
 - While the repo's comments are unread, or a claimant's permission is unknown, no queue is seen and nothing is refused for it. That is the rule
   `commentsUnreadBlock` already has for a groom: the session's own `start` reads the comments fresh, and the claim still keeps two sessions off one item.
 
@@ -87,6 +89,8 @@ no request and keeps no cache.
 - **Orchestrate sheet, Groom side.** The item is listed and cannot be ticked, with the same reason, through the block it already shares with the card.
 - **Server.** `itemLaunchBlock` refuses with the same sentence as a 409, so `dispatch` and `dispatch-groom` hold even when the page is old. `plan()` builds its
   own `blocked` and gets the same rung, so the launch sheet does not offer what `dispatch` refuses. In both, the rung comes right after `groomQueuedReason`.
+  The machine is the first configured remote with the claim's host, as on the card (`DashboardsService.byHost`, first match). When the dashboards cannot be read
+  the launch is still refused, with the sentence that names no machine.
 - **Tick.** `busyReason` in `tick.mjs` answers `groom queue on #1041` for an open item with a `queuedGroom`, after its live-claim check, `dispatched` or not. It
   closes the gaps between items, and it also keeps ticks away for up to 15 minutes after a groom that left its last items unclear or was stopped between two
   items, on every machine.
@@ -95,8 +99,8 @@ no request and keeps no cache.
 ### 4. The machine that started the group
 
 Its own memory is more exact: it knows at once when the session ended, and Answer and finish must work at that moment. `DispatchRecordsService` already holds
-every session this server started, for a day, and `GithubSource` already reads it for `holder.dispatched`. So `queuedGroom` gets the same flag, `dispatched:
-true`, and the card, the sheet and both server checks ignore an entry that has it. The groups payload and `GroomGroupsStore` do not change.
+every session this server started, for a day, and `GithubSource.list` already reads it for `holder.dispatched`. So `queuedGroom` gets the same flag,
+`dispatched: true`, and the card, the sheet and both server checks ignore an entry that has it. The groups payload and `GroomGroupsStore` do not change.
 
 A group whose launch answered no session id has nothing on record, so its list is read like any other session's. On the machine where a group runs that another
 board started, and for a typed groom, the host is this machine's own, so the copy is the form without a machine.
@@ -111,19 +115,22 @@ After a server restart that memory is gone, and the published list then puts the
 - Both machines need the new server. The machine that grooms also needs `pnpm run plugin:sync`; until then its groups publish nothing and other boards behave as
   today. A machine that ticks needs it too, or its ticks do not see the queue.
 
+- A session that sends no heartbeat for 15 minutes on one item loses its queue on other machines until its next heartbeat or claim, as its claim then reads
+  stale.
+
 One more, found while writing this: a **typed** groom of several items is no group, so its queue also holds items on its own machine, for up to 15 minutes after
 it ends.
 
 ## Tests
 
 - Derivation: newest claim wins over an older one; a `lost` claim is skipped; each row of the table above, one minute inside and one minute past its limit;
-  malformed `next`; two sessions, one item; an untrusted author's claim counts for nothing.
-- Item: no `queuedGroom` on a groomed or closed item, with sync off, or while comments are unread; `dispatched` on this server's own sessions only; `list` and
+  a release stamp that does not parse, and one too far ahead; malformed `next`; two sessions, one item; an untrusted author's claim counts for nothing.
+- Item: no `queuedGroom` on a groomed or closed item, or while comments are unread; `dispatched` on this server's own sessions only; `list` and
   `find` agree.
 - Route and CLI: each 400; `next` survives heartbeat, pin and release; the flag on an execute start is refused; it is inert in a files project; no `#<n>` of a
   listed item in the rendered comment.
-- Launch: `dispatch` and `dispatch-groom` answer 409 with the sentence, and `plan()` says it in `blocked`; this server's own sessions do not block, after a
-  dismiss too.
+- Launch: `dispatch` and `dispatch-groom` answer 409 with the sentence, and `plan()` says it in `blocked`, also for an item with a stale claim; the dashboards
+  unreadable; this server's own sessions do not block, after a dismiss too.
 - Board: band and button text with a known and an unknown machine; the sheet's row; an entry with `dispatched` changes nothing.
 - Tick: busy with the field on an open item, `dispatched` included; not busy without it.
 - Skill: the start command in SKILL.md carries the flag (`skills/backlog/tools/backlog.test.mjs`, which holds the prose cases).
