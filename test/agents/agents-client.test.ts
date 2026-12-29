@@ -468,11 +468,16 @@ describe('fetchMergeCheck', () => {
     };
     const old = { covered: false, source: null, missing: ['Bash(git merge --no-ff *)'] };
     answer(old);
-    await expect(fetchMergeCheck('/p')).resolves.toEqual({ ...old, blocked: null });
-    answer({ ...old, blocked: ['Bash(git merge *)'] });
-    await expect(fetchMergeCheck('/p')).resolves.toEqual({ ...old, blocked: ['Bash(git merge *)'] });
+    await expect(fetchMergeCheck('/p')).resolves.toEqual({ ...old, blocked: null, unread: [] });
+    const now = { ...old, blocked: ['Bash(git merge *)'], unread: ['/home/me/.claude/settings.json'] };
+    answer(now);
+    await expect(fetchMergeCheck('/p')).resolves.toEqual(now);
     for (const blocked of ['Bash(git merge *)', [1]]) {
-      answer({ ...old, blocked });
+      answer({ ...now, blocked });
+      await expect(fetchMergeCheck('/p')).rejects.toThrow('malformed');
+    }
+    for (const unread of [undefined, null, '/home/me/.claude/settings.json', [1]]) {
+      answer({ ...now, unread });
       await expect(fetchMergeCheck('/p')).rejects.toThrow('malformed');
     }
   });

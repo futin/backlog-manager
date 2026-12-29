@@ -199,7 +199,7 @@ view under `board/orchestrate/` over the one `OrchestrateDraft` the hook returns
    `GET /api/agents/branches`, fetched once per sheet open, falling back to `['main']` alone on any failure and never blocking a launch. Plus, in merge and PR
    mode (a PR run asks the classifier for the same merge at every item), a setup hint fed by `GET /api/agents/merge-check` when the project's and the user's
    settings files, taken together, do not allow every git merge command the run uses (it lists only the rules still missing; where a `deny` or `ask` rule
-   stops the merge it names that rule and offers nothing to paste, #1027; when an older server never looked for one, a note says so whatever it answered), and, for a non-`main` base, a note
+   stops the merge it names that rule and offers nothing to paste, #1027; when an older server never looked for one, or this one could not read a settings file, a note says so whatever it answered), and, for a non-`main` base, a note
    saying `main` will not be written. The merge-mode picker's option words come from `mergeModeOptionLabels` (`lib/merge-mode.ts`) and are **derived from the
    picked base** — `Merge to <base>` — so the control and that note are one statement rather than two that can disagree (bug-36). Settings, picking a default
    before any run and so before any base exists, names none: its three cards and the `ⓘ more` text that explains them share the short titles of

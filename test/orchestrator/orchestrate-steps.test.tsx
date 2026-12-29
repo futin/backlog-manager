@@ -384,7 +384,7 @@ describe('ModesStep', () => {
   });
 
   it('draws the setup hint for an uncovered merge run, and not under branch mode', () => {
-    const uncovered = { covered: false, source: null, missing: ['Bash(git merge --no-ff *)', 'Bash(git -C "/abs/alpha" merge --no-ff *)'], blocked: [] };
+    const uncovered = { covered: false, source: null, missing: ['Bash(git merge --no-ff *)', 'Bash(git -C "/abs/alpha" merge --no-ff *)'], blocked: [], unread: [] };
     const { unmount } = render(<ModesStep draft={makeDraft({ mergeCoverage: uncovered, mergeMode: 'merge' })} />);
     expect(screen.getByText('/abs/alpha/.claude/settings.local.json')).toBeInTheDocument();
     expect(screen.getByText(/Bash\(git merge --no-ff \*\)/)).toBeInTheDocument();
@@ -395,7 +395,7 @@ describe('ModesStep', () => {
 
   // #1027: pasting an allow rule does nothing under a deny or an ask rule, so the snippet would be the wrong thing to tell the reader.
   it('names the rules that stop git merge instead of the snippet, one of them or several', () => {
-    const blocked = { covered: false, source: null, missing: ['Bash(git merge --no-ff *)'], blocked: ['Bash(git merge *)', 'Bash(git -C *)'] };
+    const blocked = { covered: false, source: null, missing: ['Bash(git merge --no-ff *)'], blocked: ['Bash(git merge *)', 'Bash(git -C *)'], unread: [] };
     const { container, unmount } = render(<ModesStep draft={makeDraft({ mergeCoverage: blocked, mergeMode: 'merge' })} />);
     expect(container.querySelector('.orchestrate-merge-hint')).toHaveTextContent(
       'These rules in your settings stop git merge: Bash(git merge *), Bash(git -C *).'
@@ -405,6 +405,23 @@ describe('ModesStep', () => {
     unmount();
     const branch = render(<ModesStep draft={makeDraft({ mergeCoverage: blocked, mergeMode: 'branch' })} />);
     expect(branch.container.querySelector('.orchestrate-merge-hint')).toBeNull();
+  });
+
+  // #1027: "covered" speaks for the files the server read. In the Docker stack it never sees the user's own, where a deny rule would stop every merge.
+  it('names a settings file the server could not read, covered or not, and not under branch mode', () => {
+    const file = '/home/me/.claude/settings.json';
+    const covered = { covered: true, source: null, missing: [], blocked: [], unread: [file] };
+    const { container, rerender } = render(<ModesStep draft={makeDraft({ mergeCoverage: covered, mergeMode: 'merge' })} />);
+    expect(screen.getByText(file)).toBeInTheDocument();
+    expect(container).toHaveTextContent(`The server could not read ${file}, so rules there are not counted here.`);
+    expect(container.querySelector('.orchestrate-merge-hint')).toBeNull();
+    rerender(<ModesStep draft={makeDraft({ mergeCoverage: { ...covered, covered: false, blocked: ['Bash(git merge *)'] }, mergeMode: 'pr' })} />);
+    expect(screen.getByText(file)).toBeInTheDocument();
+    expect(container.querySelector('.orchestrate-merge-hint')).toHaveTextContent('Bash(git merge *)');
+    rerender(<ModesStep draft={makeDraft({ mergeCoverage: { ...covered, unread: [] }, mergeMode: 'merge' })} />);
+    expect(container).not.toHaveTextContent('could not read');
+    rerender(<ModesStep draft={makeDraft({ mergeCoverage: covered, mergeMode: 'branch' })} />);
+    expect(container).not.toHaveTextContent('could not read');
   });
 
   it('steps the draft’s fix-loop limit', () => {

@@ -459,6 +459,8 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
   the union of `settings.local.json`, `settings.json` and `~/.claude/settings.json`, as Claude Code itself reads them. `missing` names the recommended
   rules none of them grants yet, and `blocked` the `deny` and `ask` rules that match one of those commands: either beats every allow rule, so one is enough for
   `covered: false` (#1027). An answer with no `blocked` key is a server from before that, which read the allow rules alone; the client carries it as `null`.
+  `unread` names each of the three files the server could not read, because the rest of the answer then speaks for the other files only: in the Docker stack
+  that is always `~/.claude/settings.json`, which is not mounted (the directory holds Claude Code's credentials).
 - `GET /api/agents/branches?project=` — that project's local branch names, for the Orchestrate sheet's base picker. Read per request, cached nowhere, and
   deliberately not annotated with which tree holds which branch: the sheet needs names, and where a branch is checked out is a question the run answers at merge
   time. Only names matching `BASE_BRANCH_SHAPE` (letters, digits, `.` `_` `/` `-`) are listed — every route that proves a base 400s anything else before git

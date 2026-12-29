@@ -1092,7 +1092,9 @@ project's and the user's settings files together against both shapes, and the Or
 `Bash(git merge --no-ff *)` for the probe and `Bash(git -C "<project>" merge --no-ff *)` for the merges — the project's literal path, because a `*` before
 `merge` would also match git's `-c`. Since #1027 it reads the `deny` and `ask` lists of the same files too: either beats every allow rule, so one that matches a
 merge command of the run makes the answer not covered, and the sheet names that rule instead of offering one to paste. A server older than the
-page sends no such list, and the sheet then says those rules went unchecked, since that server's "covered" can stand beside a deny rule. The quote itself is left exactly as these
+page sends no such list, and the sheet then says those rules went unchecked, since that server's "covered" can stand beside a deny rule.
+The same holds for one file the server cannot read, which it names in `unread` and the sheet repeats: under Docker that is always the user's
+`~/.claude/settings.json`, because mounting that directory would put Claude Code's credentials in the container. The quote itself is left exactly as these
 three runs issued it.)_
 
 Two consequences, and together they are the whole feature: merging is a _choice_ (a run that stops at four reviewed branches is a successful run), and a run

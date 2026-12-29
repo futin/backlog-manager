@@ -588,7 +588,9 @@ function isMergeCheckResult(data: unknown): data is MergeCheckResult {
     (typeof (data as MergeCheckResult).source === 'string' || (data as MergeCheckResult).source === null) &&
     Array.isArray((data as MergeCheckResult).missing) &&
     (data as MergeCheckResult).missing.every((rule) => typeof rule === 'string') &&
-    isBlockedRules((data as MergeCheckResult).blocked)
+    isBlockedRules((data as MergeCheckResult).blocked) &&
+    Array.isArray((data as MergeCheckResult).unread) &&
+    (data as MergeCheckResult).unread.every((file) => typeof file === 'string')
   );
 }
 
@@ -619,7 +621,8 @@ export async function fetchMergeCheck(project: string, signal?: AbortSignal): Pr
   const body = await sendGet(`/api/agents/merge-check?project=${encodeURIComponent(project)}`, unwrap<Unchecked<MergeCheckResult>>, signal);
   // A server from before #1027 sends no `blocked`: it read the allow rules alone, so its `covered: true` can stand beside a deny rule that stops the merge. `null`
   // carries "nobody looked" to the sheet, which says so; an empty list would claim there is no such rule.
-  const data: unknown = typeof body === 'object' && body !== null && body.blocked === undefined ? { ...body, blocked: null } : body;
+  // It sends no `unread` either, and none is made up for it: that note names files, and the one for `null` already covers all three.
+  const data: unknown = typeof body === 'object' && body !== null && body.blocked === undefined ? { ...body, blocked: null, unread: [] } : body;
   // Thrown, not returned-anyway, mirroring fetchAgentsStatus /
   // fetchOrchestratorRuns above: a caller gets a clean rejection rather
   // than a payload that looks real until the render that reads `.covered`

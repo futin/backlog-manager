@@ -2235,6 +2235,9 @@ export interface MergeCheckResult {
    *  `covered: false`, and the hint names these instead of a rule to paste. The server always sends a list. One from before #1027 sends no such key, which the
    *  client reads as `null`: nobody looked, so `covered` speaks for the allow rules alone and the sheet says that. */
   blocked: string[] | null;
+  /** Absolute paths of the settings files the server could not read, so whose rules are in none of the fields above: `covered: true` beside one is true only
+   *  of the files that were read. In the Docker stack this always holds the user's own `~/.claude/settings.json`, which is not mounted there. */
+  unread: string[];
 }
 
 /**

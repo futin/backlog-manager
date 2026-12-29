@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { mergeAllowRules } from '../../../shared/agent';
@@ -52,6 +52,12 @@ import type { MergeCheckResult } from '../../../shared/types';
  * not granted, whatever allows it and in whichever file: a deny refuses the merge, and an ask has nobody to answer it in an unattended run (#1027). These
  * rules are reported in `blocked`. An exact one counts here, unlike an exact allow rule: it does stop the one command it spells, and the probe is the same
  * command on every run.
+ *
+ * ## A file this process cannot read
+ *
+ * The rules above are only as complete as the files behind them, so one that could not be read is named in `unread` instead of passing for a file without
+ * rules: a deny rule in it would stop every merge while the answer says covered. The usual case is the Docker stack, whose container has no `~/.claude` at
+ * all — it is not mounted, because that directory holds Claude Code's credentials — so there the user's own file is always `unread`.
  *
  * The base tree is sampled as the main tree only: that is where the base is
  * checked out on the usual run, and the narrowest safe rule (`mergeAllowRules`,
@@ -130,27 +136,27 @@ interface PermissionRules {
 const NO_RULES: PermissionRules = { allow: [], deny: [], ask: [] };
 
 /**
- * Reads one settings file's `permissions` lists. Empty lists cover every
- * failure this can have — missing file, unreadable file, invalid JSON, or a
- * list that is not an array (a hand-edited `"allow": "Bash(git:*)"` has
- * been seen in the wild, singular instead of a list) — and that is
- * deliberately indistinguishable from "file exists but has no rules",
- * because both mean the same thing to `mergeCheck`: this file adds nothing.
- * See that function's own comment for why "never throws" matters more here
- * than telling these apart.
+ * Reads one settings file's `permissions` lists, or answers `null` when what the file says is unknown: it could not be read, or it is not JSON. Never throws
+ * — see `mergeCheck`'s own comment for why.
+ *
+ * A file that is not there has no rules, and that is an answer, but only where this process would have seen it. `seenIn` is the directory that is always
+ * there when it can: the project itself, whose `.claude/` is optional, and `~/.claude`, which Claude Code creates on every machine it runs on. Without that
+ * directory "no such file" means "not visible from here" and is `null` too.
+ *
+ * A list that is not an array (a hand-edited `"allow": "Bash(git:*)"` has been seen in the wild, singular instead of a list) is an empty one.
  */
-function readRules(file: string): PermissionRules {
+function readRules(file: string, seenIn: string): PermissionRules | null {
   let text: string;
   try {
     text = readFileSync(file, 'utf8');
-  } catch {
-    return NO_RULES;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' && existsSync(seenIn) ? NO_RULES : null;
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    return NO_RULES;
+    return null;
   }
   const permissions = (parsed as { permissions?: Partial<Record<keyof PermissionRules, unknown>> } | null)?.permissions;
   const strings = (list: unknown): string[] => (Array.isArray(list) ? list.filter((entry): entry is string => typeof entry === 'string') : []);
@@ -168,10 +174,14 @@ function readRules(file: string): PermissionRules {
  * `missing` is the part of `mergeAllowRules` still worth pasting: each recommended rule that matches a command nothing grants yet. The hint lists these and
  * not the whole pair, because a rule the reader can see in their own `settings.json` makes the hint look like it never read that file.
  *
+ * `unread` is every one of the three files whose rules are unknown (`readRules`). It changes none of the other fields, which speak for the files that were
+ * read: the sheet says beside them what was not looked at.
+ *
  * Never throws, by construction: this is read to fill in a hint on a launch
  * sheet (Task 8), and an unreadable settings file must not turn that hint
  * into a failed dialog — every failure this function or `readRules` can
- * have degrades to "no rules in this file", and no rules anywhere degrades to
+ * have degrades to "no rules from this file", named in `unread` where that is
+ * a guess, and no rules anywhere degrades to
  * `covered: false` with every recommended rule in `missing`.
  *
  * `projectPath` is assumed to already be a registered project's path — the
@@ -180,13 +190,16 @@ function readRules(file: string): PermissionRules {
  * reads) is ever touched.
  */
 export function mergeCheck(projectPath: string, homeDir: string): MergeCheckResult {
+  const homeClaude = join(homeDir, '.claude');
   const candidates = [
-    join(projectPath, '.claude', 'settings.local.json'),
-    join(projectPath, '.claude', 'settings.json'),
-    join(homeDir, '.claude', 'settings.json')
+    { file: join(projectPath, '.claude', 'settings.local.json'), seenIn: projectPath },
+    { file: join(projectPath, '.claude', 'settings.json'), seenIn: projectPath },
+    { file: join(homeClaude, 'settings.json'), seenIn: homeClaude }
   ];
   const samples = mergeCommandSamples(projectPath);
-  const files = candidates.map((file) => ({ file, rules: readRules(file) }));
+  const reads = candidates.map(({ file, seenIn }) => ({ file, rules: readRules(file, seenIn) }));
+  const unread = reads.filter(({ rules }) => rules === null).map(({ file }) => file);
+  const files = reads.map(({ file, rules }) => ({ file, rules: rules ?? NO_RULES }));
   const stopping = files.flatMap(({ rules }) => [...rules.deny, ...rules.ask]).filter((rule) => samples.some((command) => ruleMatcher(rule)?.test(command)));
   const blocked = [...new Set(stopping)];
   const uncovered = uncoveredCommands(
@@ -199,6 +212,7 @@ export function mergeCheck(projectPath: string, homeDir: string): MergeCheckResu
     covered: uncovered.length === 0 && blocked.length === 0,
     source: blocked.length === 0 && alone !== undefined ? alone.file : null,
     missing,
-    blocked
+    blocked,
+    unread
   };
 }

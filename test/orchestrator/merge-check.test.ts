@@ -56,6 +56,8 @@ describe('mergeCheck (util)', () => {
     // unambiguous.
     projectRoot = mkdtempSync(join(tmpdir(), 'bm-merge-check-project-'));
     homeRoot = mkdtempSync(join(tmpdir(), 'bm-merge-check-home-'));
+    // Where Claude Code runs, `~/.claude` exists whether or not it holds settings. A home without it is one this process cannot see (#1027, below).
+    mkdirSync(join(homeRoot, '.claude'));
   });
 
   afterEach(() => {
@@ -65,17 +67,17 @@ describe('mergeCheck (util)', () => {
 
   it('case 1: covers from project settings.local.json', () => {
     const file = writeAllow(projectRoot, 'settings.local.json', mergeAllowRules(projectRoot));
-    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: true, source: file, missing: [], blocked: [] });
+    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: true, source: file, missing: [], blocked: [], unread: [] });
   });
 
   it('case 2: covers from project settings.json when no local override exists', () => {
     const file = writeAllow(projectRoot, 'settings.json', mergeAllowRules(projectRoot));
-    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: true, source: file, missing: [], blocked: [] });
+    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: true, source: file, missing: [], blocked: [], unread: [] });
   });
 
   it('case 3: covers from home settings.json when neither project file exists', () => {
     const file = writeAllow(homeRoot, 'settings.json', mergeAllowRules(projectRoot));
-    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: true, source: file, missing: [], blocked: [] });
+    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: true, source: file, missing: [], blocked: [], unread: [] });
   });
 
   it('case 4: precedence — settings.local.json wins even when a lower file also covers', () => {
@@ -85,23 +87,23 @@ describe('mergeCheck (util)', () => {
     // settings.json even with nothing in between.
     const local = writeAllow(projectRoot, 'settings.local.json', mergeAllowRules(projectRoot));
     writeAllow(homeRoot, 'settings.json', mergeAllowRules(projectRoot));
-    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: true, source: local, missing: [], blocked: [] });
+    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: true, source: local, missing: [], blocked: [], unread: [] });
   });
 
   it('case 5: no settings files at all', () => {
-    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: mergeAllowRules(projectRoot), blocked: [] });
+    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: mergeAllowRules(projectRoot), blocked: [], unread: [] });
   });
 
   it('case 6: malformed JSON degrades to not covered, and never throws', () => {
     writeRaw(projectRoot, 'settings.local.json', '{ this is not json');
     expect(() => mergeCheck(projectRoot, homeRoot)).not.toThrow();
-    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: mergeAllowRules(projectRoot), blocked: [] });
+    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: mergeAllowRules(projectRoot), blocked: [], unread: [join(projectRoot, '.claude', 'settings.local.json')] });
   });
 
   it('case 7: permissions.allow as a string instead of an array degrades to not covered', () => {
     writeRaw(projectRoot, 'settings.local.json', JSON.stringify({ permissions: { allow: 'Bash(git merge:*)' } }));
     expect(() => mergeCheck(projectRoot, homeRoot)).not.toThrow();
-    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: mergeAllowRules(projectRoot), blocked: [] });
+    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: mergeAllowRules(projectRoot), blocked: [], unread: [] });
   });
 
   // --- #269: the rule has to match the command the run REALLY issues -------
@@ -113,22 +115,22 @@ describe('mergeCheck (util)', () => {
 
   it('case 8: Bash(git merge:*) alone does not cover — the real merge starts git -C, not git merge', () => {
     writeAllow(projectRoot, 'settings.local.json', ['Bash(git merge:*)']);
-    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: [mergeAllowRules(projectRoot)[1]], blocked: [] });
+    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: [mergeAllowRules(projectRoot)[1]], blocked: [], unread: [] });
   });
 
   it('case 8a: the -C merge rule alone does not cover — the probe has no -C and would still be classified', () => {
     writeAllow(projectRoot, 'settings.local.json', ['Bash(git -C * merge --no-ff *)']);
-    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: [mergeAllowRules(projectRoot)[0]], blocked: [] });
+    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: [mergeAllowRules(projectRoot)[0]], blocked: [], unread: [] });
   });
 
   it('case 8b: rules naming --no-edit miss the tracker merge, whose three -m flags replace it', () => {
     writeAllow(projectRoot, 'settings.local.json', ['Bash(git merge --no-ff --no-edit *)', 'Bash(git -C * merge --no-ff --no-edit *)']);
-    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: mergeAllowRules(projectRoot), blocked: [] });
+    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: mergeAllowRules(projectRoot), blocked: [], unread: [] });
   });
 
   it('case 8c: the colon form of the same pair covers too — `:*` is a trailing ` *`', () => {
     const file = writeAllow(projectRoot, 'settings.local.json', ['Bash(git merge --no-ff:*)', 'Bash(git -C:*)']);
-    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: true, source: file, missing: [], blocked: [] });
+    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: true, source: file, missing: [], blocked: [], unread: [] });
   });
 
   // Claude Code unions `permissions.allow` across its settings files, so a pair split between any two of them grants both commands. `source` names ONE file,
@@ -142,7 +144,7 @@ describe('mergeCheck (util)', () => {
     const [probeRule, mergeRule] = mergeAllowRules(projectRoot);
     writeAllow(roots[probeRoot], probeFile, [probeRule]);
     writeAllow(roots[mergeRoot], mergeFile, [mergeRule]);
-    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: true, source: null, missing: [], blocked: [] });
+    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: true, source: null, missing: [], blocked: [], unread: [] });
   });
 
   it('case 8i: the same half of the pair in every file still does not cover', () => {
@@ -150,7 +152,7 @@ describe('mergeCheck (util)', () => {
     writeAllow(projectRoot, 'settings.local.json', [probeRule]);
     writeAllow(projectRoot, 'settings.json', [probeRule]);
     writeAllow(homeRoot, 'settings.json', [probeRule]);
-    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: [mergeAllowRules(projectRoot)[1]], blocked: [] });
+    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: [mergeAllowRules(projectRoot)[1]], blocked: [], unread: [] });
   });
 
   it('case 8j: one unreadable file does not hide a pair split across the other two', () => {
@@ -158,17 +160,17 @@ describe('mergeCheck (util)', () => {
     writeRaw(projectRoot, 'settings.local.json', '{ this is not json');
     writeAllow(projectRoot, 'settings.json', [probeRule]);
     writeAllow(homeRoot, 'settings.json', [mergeRule]);
-    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: true, source: null, missing: [], blocked: [] });
+    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: true, source: null, missing: [], blocked: [], unread: [join(projectRoot, '.claude', 'settings.local.json')] });
   });
 
   it('case 8f: the recommended pair for ANOTHER project does not cover this one — the merge rule names its path', () => {
     writeAllow(projectRoot, 'settings.local.json', mergeAllowRules(join(projectRoot, 'other')));
-    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: [mergeAllowRules(projectRoot)[1]], blocked: [] });
+    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: [mergeAllowRules(projectRoot)[1]], blocked: [], unread: [] });
   });
 
   it('case 8g: a wildcard -C rule still counts as covering — the check reports what a file grants, not what the hint recommends', () => {
     const file = writeAllow(projectRoot, 'settings.local.json', ['Bash(git merge --no-ff *)', 'Bash(git -C * merge --no-ff *)']);
-    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: true, source: file, missing: [], blocked: [] });
+    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: true, source: file, missing: [], blocked: [], unread: [] });
   });
 
   it('case 8h: no recommended rule has a * before the subcommand, where it would also match git -c (code execution)', () => {
@@ -179,24 +181,25 @@ describe('mergeCheck (util)', () => {
 
   it('case 8e: an exact rule (no wildcard) for one merge never covers the next', () => {
     writeAllow(projectRoot, 'settings.local.json', [`Bash(git -C "${projectRoot}" merge --no-ff --no-edit backlog/task-1)`, 'Bash(git merge --no-ff *)']);
-    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: [mergeAllowRules(projectRoot)[1]], blocked: [] });
+    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: [mergeAllowRules(projectRoot)[1]], blocked: [], unread: [] });
   });
 
   it('case 9: a broader prefix covers too', () => {
     const file = writeAllow(projectRoot, 'settings.local.json', ['Bash(git:*)']);
-    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: true, source: file, missing: [], blocked: [] });
+    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: true, source: file, missing: [], blocked: [], unread: [] });
   });
 
   it('case 9a: bare Bash, and Bash(*), allow every command', () => {
     const file = writeAllow(projectRoot, 'settings.local.json', ['Bash']);
-    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: true, source: file, missing: [], blocked: [] });
+    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: true, source: file, missing: [], blocked: [], unread: [] });
     const star = writeAllow(homeRoot, 'settings.json', ['Bash(*)']);
-    expect(mergeCheck(join(projectRoot, 'elsewhere'), homeRoot)).toEqual({ covered: true, source: star, missing: [], blocked: [] });
+    mkdirSync(join(projectRoot, 'elsewhere'));
+    expect(mergeCheck(join(projectRoot, 'elsewhere'), homeRoot)).toEqual({ covered: true, source: star, missing: [], blocked: [], unread: [] });
   });
 
   it('case 10: a different git subcommand does not cover', () => {
     writeAllow(projectRoot, 'settings.local.json', ['Bash(git status:*)']);
-    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: mergeAllowRules(projectRoot), blocked: [] });
+    expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: mergeAllowRules(projectRoot), blocked: [], unread: [] });
   });
 
   // --- #1027: a deny or an ask rule beats every allow rule, whichever file each is in ------
@@ -207,19 +210,19 @@ describe('mergeCheck (util)', () => {
 
     it('that stops git merge is reported, and the settings do not cover', () => {
       writePermissions(projectRoot, 'settings.json', { allow, [list]: ['Bash(git merge *)'] });
-      expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: [], blocked: ['Bash(git merge *)'] });
+      expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: [], blocked: ['Bash(git merge *)'], unread: [] });
     });
 
     it('counts from another file than the allow rule, a lower one in the order included', () => {
       writePermissions(projectRoot, 'settings.local.json', { allow });
       writePermissions(homeRoot, 'settings.json', { [list]: ['Bash(git merge:*)'] });
-      expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: [], blocked: ['Bash(git merge:*)'] });
+      expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: [], blocked: ['Bash(git merge:*)'], unread: [] });
     });
 
     it('that stops only the -C merge counts too, and one in two files is listed once', () => {
       writePermissions(projectRoot, 'settings.json', { allow, [list]: ['Bash(git -C *)'] });
       writePermissions(homeRoot, 'settings.json', { [list]: ['Bash(git -C *)'] });
-      expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: [], blocked: ['Bash(git -C *)'] });
+      expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: [], blocked: ['Bash(git -C *)'], unread: [] });
     });
 
     // An exact allow rule never covers, because the next merge is another command. An exact deny rule does stop the one command it spells, and the probe is
@@ -231,22 +234,71 @@ describe('mergeCheck (util)', () => {
 
     it('that is a bare Bash stops everything', () => {
       writePermissions(projectRoot, 'settings.json', { allow, [list]: ['Bash'] });
-      expect(mergeCheck(projectRoot, homeRoot)).toMatchObject({ covered: false, blocked: ['Bash'] });
+      expect(mergeCheck(projectRoot, homeRoot)).toMatchObject({ covered: false, blocked: ['Bash'], unread: [] });
     });
 
     it('for another command changes nothing', () => {
       const file = writePermissions(projectRoot, 'settings.json', { allow, [list]: ['Bash(rm *)', 'Read(./secrets/**)', 'Bash(git merge)'] });
-      expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: true, source: file, missing: [], blocked: [] });
+      expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: true, source: file, missing: [], blocked: [], unread: [] });
     });
 
     it('is reported beside the allow rules still missing, which it does not hide', () => {
       writePermissions(projectRoot, 'settings.json', { [list]: ['Bash(git merge *)'] });
-      expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: mergeAllowRules(projectRoot), blocked: ['Bash(git merge *)'] });
+      expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: mergeAllowRules(projectRoot), blocked: ['Bash(git merge *)'], unread: [] });
     });
 
     it('in a list that is not an array is no rule, and never throws', () => {
       const file = writePermissions(projectRoot, 'settings.json', { allow, [list]: 'Bash(git merge *)' });
-      expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: true, source: file, missing: [], blocked: [] });
+      expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: true, source: file, missing: [], blocked: [], unread: [] });
+    });
+  });
+
+  // --- #1027: a file nobody could read is named, never read as a file without rules ------
+  //
+  // Every case has allow rules that cover, so `covered: true` is exactly the answer an unseen deny rule would make wrong.
+  describe('a settings file it cannot read', () => {
+    let local: string;
+    beforeEach(() => {
+      local = writeAllow(projectRoot, 'settings.local.json', mergeAllowRules(projectRoot));
+    });
+
+    it('is named when the home has no .claude at all, as in the Docker stack', () => {
+      rmSync(join(homeRoot, '.claude'), { recursive: true });
+      expect(mergeCheck(projectRoot, homeRoot)).toEqual({
+        covered: true,
+        source: local,
+        missing: [],
+        blocked: [],
+        unread: [join(homeRoot, '.claude', 'settings.json')]
+      });
+    });
+
+    it('is not named when .claude is there and only the file is missing', () => {
+      expect(mergeCheck(projectRoot, homeRoot).unread).toEqual([]);
+    });
+
+    // A directory in the file's place fails the read with something other than "no such file", also for a test run as root.
+    it('is named when the read fails for another reason, in the project too', () => {
+      const shared = join(projectRoot, '.claude', 'settings.json');
+      mkdirSync(shared);
+      expect(mergeCheck(projectRoot, homeRoot)).toMatchObject({ covered: true, unread: [shared] });
+    });
+
+    it('is named when it is not JSON', () => {
+      const file = writeRaw(homeRoot, 'settings.json', '{ this is not json');
+      expect(mergeCheck(projectRoot, homeRoot)).toMatchObject({ covered: true, unread: [file] });
+    });
+
+    it('does not hide a deny rule in a file it can read', () => {
+      rmSync(join(homeRoot, '.claude'), { recursive: true });
+      writePermissions(projectRoot, 'settings.json', { deny: ['Bash(git merge *)'] });
+      expect(mergeCheck(projectRoot, homeRoot)).toMatchObject({ covered: false, blocked: ['Bash(git merge *)'], unread: [join(homeRoot, '.claude', 'settings.json')] });
+    });
+
+    it('is every one of them when neither the project nor the home is visible', () => {
+      const gone = join(projectRoot, 'not-mounted');
+      const files = [join(gone, '.claude', 'settings.local.json'), join(gone, '.claude', 'settings.json'), join(gone, '.claude', 'settings.json')];
+      expect(mergeCheck(gone, gone).unread).toEqual(files);
     });
   });
 });
@@ -271,6 +323,7 @@ describe('GET /api/agents/merge-check', () => {
     // ~/.claude/settings.json — without this, case 11 would be
     // machine-dependent instead of a fixed expectation.
     homePath = mkdtempSync(join(tmpdir(), 'bm-merge-check-http-home-'));
+    mkdirSync(join(homePath, '.claude'));
     process.env.HOME = homePath;
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(REGISTRY_FILE)
@@ -295,9 +348,9 @@ describe('GET /api/agents/merge-check', () => {
     jest.restoreAllMocks();
   });
 
-  it('case 11: 200s with the covered/source/missing/blocked shape for a registered project', async () => {
+  it('case 11: 200s with the covered/source/missing/blocked/unread shape for a registered project', async () => {
     const res = await request(app.getHttpServer()).get('/api/agents/merge-check').query({ project: projectPath }).expect(200);
-    expect(res.body).toEqual({ covered: false, source: null, missing: mergeAllowRules(projectPath), blocked: [] });
+    expect(res.body).toEqual({ covered: false, source: null, missing: mergeAllowRules(projectPath), blocked: [], unread: [] });
   });
 
   it('case 12: 404s an unregistered project, and never reads its filesystem', async () => {
@@ -349,7 +402,7 @@ describe('GET /api/agents/merge-check', () => {
     // real candidates.
     const file = writeAllow(projectPath, 'settings.local.json', mergeAllowRules(projectPath));
     const res = await request(app.getHttpServer()).get('/api/agents/merge-check').query({ project: projectPath }).expect(200);
-    expect(res.body).toEqual({ covered: true, source: file, missing: [], blocked: [] });
+    expect(res.body).toEqual({ covered: true, source: file, missing: [], blocked: [], unread: [] });
   });
 
   it('case 15: selects the registry entry matching the requested project, not some other registered project', async () => {
@@ -363,7 +416,7 @@ describe('GET /api/agents/merge-check', () => {
     // `covered: true` is expected.
     const file = writeAllow(otherPath, 'settings.local.json', mergeAllowRules(otherPath));
     const res = await request(app.getHttpServer()).get('/api/agents/merge-check').query({ project: otherPath }).expect(200);
-    expect(res.body).toEqual({ covered: true, source: file, missing: [], blocked: [] });
+    expect(res.body).toEqual({ covered: true, source: file, missing: [], blocked: [], unread: [] });
 
     // The other half of the same proof, run against the same fixture: asking
     // about alpha (which has no covering entry of its own) must NOT come
@@ -371,6 +424,6 @@ describe('GET /api/agents/merge-check', () => {
     // registry-wide "does ANY project cover this" bug would produce instead
     // of "does THIS project cover this".
     const alphaRes = await request(app.getHttpServer()).get('/api/agents/merge-check').query({ project: projectPath }).expect(200);
-    expect(alphaRes.body).toEqual({ covered: false, source: null, missing: mergeAllowRules(projectPath), blocked: [] });
+    expect(alphaRes.body).toEqual({ covered: false, source: null, missing: mergeAllowRules(projectPath), blocked: [], unread: [] });
   });
 });

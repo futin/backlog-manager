@@ -216,6 +216,21 @@ export function ModesStep({ draft }: StepProps) {
           your settings files yourself.
         </div>
       )}
+      {/* The same gap with a server of today: a settings file it could not read, which in the Docker stack is always the user's own. Said whatever `covered` is,
+          because "covered" then speaks for the other files only (#1027). */}
+      {mergeMode !== 'branch' && mergeCoverage !== null && mergeCoverage.unread.length > 0 && (
+        <div className="sheet-note">
+          The server could not read{' '}
+          {mergeCoverage.unread.map((file, i) => (
+            <Fragment key={file}>
+              {i > 0 && ', '}
+              <code>{file}</code>
+            </Fragment>
+          ))}
+          , so rules there are not counted here. A <code>deny</code> or <code>ask</code> rule there that matches <code>git merge</code> would stop the run from
+          merging, whatever the other files allow — look there yourself.
+        </div>
+      )}
       {mergeMode !== 'branch' && mergeCoverage !== null && !mergeCoverage.covered && (mergeCoverage.blocked === null || mergeCoverage.blocked.length === 0) && (
         <div className="sheet-note orchestrate-merge-hint">
           <p>
