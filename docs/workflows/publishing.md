@@ -31,6 +31,9 @@ pnpm run plugin:sync
 3. **Warns about the machine-local half** — see Failure modes.
 4. **Uninstalls and reinstalls**, rather than `claude plugin update`: the cache directory is keyed by the version in `.claude-plugin/plugin.json`, so an update
    stops at "already at the latest version" however far the commit behind it has moved. The reinstall is cheap because the source is sparse.
+   No step waits forever: each `claude` call is killed after 10 minutes and each call of the script's `git` helper, the fetch included, after 2, and the
+   message names the command that ran out of time. Ctrl-C during the uninstall or the install stops the CLI but not the script, which still prints whether the
+   plugin is installed and the command that repairs it. Before the uninstall, Ctrl-C simply stops the script, because nothing has been removed yet.
 5. **Re-measures every published path after the install** and fails loudly if any still differs, naming the file to edit.
 6. **Prunes older version directories**, skipping any marked `.in_use` by a running session.
 
@@ -42,7 +45,8 @@ The script's own last lines are the verification: `installed v<version> @ <sha>`
 To confirm a specific skill or agent actually landed, look in the install path the script printed; that directory is what a session loads, and it is the only
 place worth checking. `node --test scripts/sync-plugin.test.mjs` covers the helpers — the refusal ladder, the digests, the sparse-path hint — and the whole
 `main()` sequence against a throwaway repository and a fake `claude`, never the real CLI: the refusals before the uninstall, an install that fails after it
-(the message says the plugin is not installed and gives the command), and the drift check at the end. It runs as part of `pnpm test` (`test:skills`'s glob
+(the message says the plugin is not installed and gives the command), an uninstall that fails, Ctrl-C during the install, and the drift
+check at the end. It runs as part of `pnpm test` (`test:skills`'s glob
 includes `scripts/*.test.mjs`, which is exactly why that half of the glob must not be lost). It also runs the prune
 against a temp versions directory and pins its three survivors: the version just installed, one marked `.in_use`, and any entry that is not a directory.
 
@@ -75,7 +79,9 @@ carried it. The repo side now hashes tracked files only, so an ignored file is n
 exactly what git delivered.
 
 **No plugin at all.** The reinstall is an uninstall followed by an install, so a failed install leaves the machine with nothing. The script says exactly that
-and hands over the one command that fixes it — `claude plugin install backlog-manager@backlog-manager-marketplace`.
+and hands over the one command that fixes it — `claude plugin install backlog-manager@backlog-manager-marketplace`. It says so after a failure, after a
+timeout, and after Ctrl-C during the reinstall. When it is the uninstall that did not finish, the script reads the installed record first: a plugin that is
+gone gets the same message, and one still recorded gets a line saying so, where running `plugin:sync` again finishes the job.
 
 **Edited, pushed, synced — and a running orchestrator run still behaves the old way.** A run resolves its own skill files through the plugin-root path its skill
 text was loaded with — the copy it started with. Which copy a run follows after merging a fix to the runner itself is the orchestrator's own rule, in

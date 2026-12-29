@@ -6,7 +6,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 
-import { sweepDeadRoots, testConcurrency } from './test-tmpdir.mjs'
+import { runTimeoutMs, sweepDeadRoots, testConcurrency } from './test-tmpdir.mjs'
 
 // #243, node-runner half: `test:skills` runs through scripts/test-tmpdir.mjs, which points TMPDIR at one root for the run and removes it afterwards. These
 // cases guard that the redirect reaches a test file, that the sweep only takes dead runs' roots, and that the launcher leaves nothing behind.
@@ -107,4 +107,53 @@ test('the launcher exits 1 when the runner is killed by a signal or cannot be st
   assert.deepEqual([unstarted.status, unstarted.signal], [1, null], unstarted.stdout + unstarted.stderr)
   assert.match(unstarted.stderr, /could not run node --test — .*ENOENT/)
   assert.deepEqual(fs.readdirSync(work), ['probe.test.mjs'])
+})
+
+test('runTimeoutMs is 30 minutes, or BM_NODETEST_TIMEOUT_MS when that is a positive integer', () => {
+  assert.equal(runTimeoutMs({}), 1_800_000)
+  assert.equal(runTimeoutMs({ BM_NODETEST_TIMEOUT_MS: '2000' }), 2000)
+  for (const raw of ['', '0', '-5', '1.5', 'soon']) assert.equal(runTimeoutMs({ BM_NODETEST_TIMEOUT_MS: raw }), 1_800_000, JSON.stringify(raw))
+})
+
+// A test file that never ends: node's runner waits for the file's process, not for its tests, so an open handle holds the whole run (#1057). The outer
+// `timeout` is what makes a regression fail this suite instead of hanging it.
+function launchHung(source, limitMs) {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'launch-'))
+  const file = path.join(work, 'probe.test.mjs')
+  fs.writeFileSync(file, source)
+  const env = { ...cleanEnv, TMPDIR: work, BM_NODETEST_TIMEOUT_MS: String(limitMs) }
+  const run = spawnSync(process.execPath, [LAUNCHER, file], { encoding: 'utf8', env, timeout: 20_000, killSignal: 'SIGKILL' })
+  assert.deepEqual([run.status, run.signal], [1, null], run.stdout + run.stderr)
+  assert.ok(run.stderr.includes(`test-tmpdir: node --test timed out after ${limitMs} ms and was stopped`), run.stderr)
+  assert.doesNotMatch(run.stderr, /could not run node --test/)
+  assert.deepEqual(fs.readdirSync(work), ['probe.test.mjs'])
+}
+
+test('the launcher stops a run whose test file passes but leaves a server open', () => {
+  launchHung("import net from 'node:net'\nimport { test } from 'node:test'\ntest('leaves a server', () => { net.createServer().listen(0) })\n", 2000)
+})
+
+// The limit is longer than the case above on purpose: the probe has to have started, and written its pid, before the limit strikes on a loaded machine.
+test('the launcher stops a run whose test never settles, and leaves no test-file process behind', async () => {
+  const pidFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pid-')), 'pid')
+  launchHung(
+    "import fs from 'node:fs'\nimport net from 'node:net'\nimport { test } from 'node:test'\n" +
+      `fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid))\n` +
+      "test('never settles', async () => { net.createServer().listen(0); await new Promise(() => {}) })\n",
+    5000
+  )
+  const pid = Number(fs.readFileSync(pidFile, 'utf8'))
+  const gone = () => {
+    try {
+      process.kill(pid, 0)
+      return false
+    } catch (err) {
+      return err.code === 'ESRCH'
+    }
+  }
+  // Polled: the runner signals its files and exits, so the last of the file's own teardown can land just after the launcher returns.
+  for (let i = 0; i < 50 && !gone(); i++) await new Promise((resolve) => setTimeout(resolve, 100))
+  const survived = !gone()
+  if (survived) process.kill(pid, 'SIGKILL')
+  assert.equal(survived, false, `the test-file process ${pid} outlived the launcher`)
 })

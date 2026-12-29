@@ -16,7 +16,8 @@ paths: ["scripts/**", "package.json", "pnpm-workspace.yaml", "docker-compose*.ym
   two named scripts stay the single copy of what each runner runs; neither runner short-circuits the other; the script has no test of its own on purpose. A
   red jest run reruns only the suites its `--json` report names as failed, once, through `scripts/jest-rerun.mjs` (tested by `scripts/jest-rerun.test.mjs`
   with a fake spawn); a green rerun passes the jest half and prints a `flaky:` line (a `::warning::` in CI), and no report, no failed suite or an
-  interrupted run means no rerun. Why:
+  interrupted run means no rerun. The node half is bounded on the launcher's own spawn (`scripts/test-tmpdir.mjs`, 30 minutes, `BM_NODETEST_TIMEOUT_MS`), with
+  SIGTERM so the runner kills its files, because `--test-timeout` does not end a file that never exits. Why:
   [invariants.md](docs/subsystems/invariants.md#pnpm-test-is-the-union-of-both-runners)
 - **The compose `mongo` service is a one-member replica set, published on loopback only, and `server` never waits for it** (`depends_on` is `service_started`).
   Why: [invariants.md](docs/subsystems/invariants.md#the-state-store-is-mongodb-and-the-server-boots-without-it)

@@ -44,15 +44,44 @@ export function testConcurrency(cores = os.availableParallelism()) {
   return Math.min(4, Math.max(1, cores - 1))
 }
 
+// How long the whole run may take before the launcher stops it. The node half took about 4 minutes in CI on 2026-12-28, so 30 leaves room for a loaded
+// machine and still ends well before the orchestrator's 60-minute verify limit. Read the way `verifyTimeoutMs` in `orchestrate.mjs` reads its own variable:
+// a positive integer of milliseconds, anything else the default.
+const RUN_TIMEOUT_MS = 30 * 60_000
+
+export function runTimeoutMs(env = process.env) {
+  const raw = Number(env.BM_NODETEST_TIMEOUT_MS)
+  return Number.isInteger(raw) && raw > 0 ? raw : RUN_TIMEOUT_MS
+}
+
+// "30 min" for the shipped limit, "2000 ms" for a test's.
+function formatLimit(ms) {
+  return ms % 60_000 === 0 ? `${ms / 60_000} min` : `${ms} ms`
+}
+
+// The run is bounded on this spawn (#1057) because the runner's own `--test-timeout` does not bound it: that flag fails the TEST on time, but the test's file
+// process stays alive on its open handle and the runner waits for the process. A file that passes and leaves a server listening never trips it at all.
+//
+// SIGTERM, where `runVerifyCommand` in `orchestrate.mjs` sends SIGKILL: node's runner handles SIGTERM by killing its test files and exiting, while a SIGKILL
+// gives it no chance to and leaves those files running as orphans. Measured on 24.20 and 22.23. The runner answers that SIGTERM with an ordinary exit code
+// and no signal, so `error.code` is the only field that tells a timeout from a red run.
 function main(files) {
   const base = os.tmpdir()
   sweepDeadRoots(base)
   const root = fs.mkdtempSync(path.join(base, `${PREFIX}${process.pid}-`))
+  const timeout = runTimeoutMs()
   try {
     const run = spawnSync(process.execPath, ['--test', `--test-concurrency=${testConcurrency()}`, ...files], {
       stdio: 'inherit',
       env: { ...process.env, TMPDIR: root, BM_NODETEST_TMP_ROOT: root },
+      timeout,
+      killSignal: 'SIGTERM',
     })
+    if (run.error?.code === 'ETIMEDOUT') {
+      const why = 'a test file never ended (an open handle, a child that never exits)'
+      console.error(`test-tmpdir: node --test timed out after ${formatLimit(timeout)} and was stopped — ${why}`)
+      return 1
+    }
     if (run.error) console.error(`test-tmpdir: could not run node --test — ${run.error.message}`)
     return run.status ?? 1
   } finally {
