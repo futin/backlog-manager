@@ -40,6 +40,7 @@ import {
 // this file — so it imports a byte-identical copy beside itself, and `drift-lib.test.mjs` holds the two together. See that module's header.
 import { SpawnTimeoutError, headSha, stampGroomedAt, stripGroomedAtFooter, parseGroomedAtFooter, planDrift, driftLine } from './drift-lib.mjs'
 import { stampFromEnv } from './origin-stamp.mjs'
+import { planGaps } from './plan-check-lib.mjs'
 
 // The sections whose plan a `groomed-at` anchor dates: the two `backlog-execute` works. An idea, a refactor or an out-of-scope item has no plan to drift.
 const ANCHORED_SECTIONS = new Set(['bugs', 'tasks'])
@@ -2489,6 +2490,7 @@ commands:
   points      set an item's story points, or clear them (none)
   points-refs print the finished items a new plan's points are compared with
   drift       how far the base has moved under the paths a bug's or task's plan names
+  plan-check  what a groomed bug's or task's body still lacks (writes nothing; exit 4 when something is missing)
   pr-stamp    print the origin stamp a skill appends to the body of a PR it opens
   connect     point this project's backlog at a tracker (github)
   import      move this project's item files onto a tracker (github)
@@ -2521,6 +2523,12 @@ sections: bugs, ideas, tasks, refactors, out-of-scope`
 const PR_STAMP_USAGE = `usage: backlog.mjs pr-stamp [--item <id>:<session>]…`
 
 const DRIFT_USAGE = `usage: backlog.mjs drift <id> [--base <ref>] [--json]`
+
+const PLAN_CHECK_USAGE = `usage: backlog.mjs plan-check <id> [--json]`
+
+// `plan-check` found something missing. Its own number because 1, 2, 3, 5 and 6 are taken: the groom skill fills the gaps on this one and treats every other
+// non-zero exit as a check that did not run, so a stack that is down must never read as a thin plan, nor a thin plan as a stack that is down.
+const PLAN_GAPS_EXIT = 4
 
 const BOARD_USAGE = `usage: backlog.mjs board [--section <bugs|ideas|tasks|refactors>] [--json]`
 
@@ -2585,6 +2593,25 @@ export async function main(argv) {
     console.error(e.message)
     return e.code
   }
+}
+
+/**
+ * One item as `drift` and `plan-check` read it, from either kind of project: `{ id, section, body, frontmatter }`. A tracker body is exactly what `show` reads,
+ * footer included, and the anchor that footer holds is parsed into the frontmatter shape `planDrift` takes, so it has one anchor input. Requests are GETs only.
+ */
+async function readForPlan(r, id) {
+  if (r.mode.kind !== 'api') {
+    const item = readItem(r.resolved.backlog, id)
+    return { id, section: item.section, body: item.body, frontmatter: item.data }
+  }
+  const project = registryRoot(r.resolved.root)
+  const wanted = trackerId(id, r.mode.repo)
+  const index = await apiGet('/api/items')
+  const item = (index.items ?? []).find((it) => it.projectPath === project && it.id === wanted)
+  if (item === undefined) throw new BacklogError(`no item ${wanted} in ${project}`, 1)
+  const body = await apiGetText(`/api/items/body?path=${encodeURIComponent(item.path)}`)
+  const groomedAt = parseGroomedAtFooter(body)
+  return { id: wanted, section: item.section, body, frontmatter: { created: item.created, ...(groomedAt === null ? {} : { 'groomed-at': groomedAt }) } }
 }
 
 async function runCommand(argv) {
@@ -2999,20 +3026,7 @@ async function runCommand(argv) {
 
     let input
     try {
-      if (r.mode.kind === 'api') {
-        // The body exactly as `show` reads it; the footer is the anchor, parsed into the frontmatter shape `planDrift` takes, so it has one anchor input.
-        const project = registryRoot(r.resolved.root)
-        const wanted = trackerId(id, r.mode.repo)
-        const index = await apiGet('/api/items')
-        const item = (index.items ?? []).find((it) => it.projectPath === project && it.id === wanted)
-        if (item === undefined) throw new BacklogError(`no item ${wanted} in ${project}`, 1)
-        const body = await apiGetText(`/api/items/body?path=${encodeURIComponent(item.path)}`)
-        const groomedAt = parseGroomedAtFooter(body)
-        input = { id: wanted, section: item.section, body, frontmatter: { created: item.created, ...(groomedAt === null ? {} : { 'groomed-at': groomedAt }) } }
-      } else {
-        const item = readItem(r.resolved.backlog, id)
-        input = { id, section: item.section, body: item.body, frontmatter: item.data }
-      }
+      input = await readForPlan(r, id)
     } catch (e) {
       if (!(e instanceof BacklogError)) throw e
       console.error(e.message)
@@ -3026,6 +3040,37 @@ async function runCommand(argv) {
     const result = planDrift({ projectRoot: r.resolved.root, body: input.body, frontmatter: input.frontmatter, section: input.section, base })
     console.log(json ? JSON.stringify({ id: input.id, base, ...result }) : driftLine(result))
     return 0
+  }
+
+  /* `plan-check <id>`: what a groomed item's body lacks (`planGaps` in `plan-check-lib.mjs` is the whole computation). The groom skill runs it before it releases
+     an item. The gaps go to stdout, not stderr, because they are this command's answer and not a failure of it; the exit code says which of the two it was. */
+  if (cmd === 'plan-check') {
+    const id = argv[1]
+    if (!id || id.startsWith('-')) {
+      console.error(PLAN_CHECK_USAGE)
+      return 1
+    }
+
+    const r = requireStore()
+    if (!r.ok) return r.code
+
+    let input
+    try {
+      input = await readForPlan(r, id)
+    } catch (e) {
+      if (!(e instanceof BacklogError)) throw e
+      console.error(e.message)
+      return e.code
+    }
+    if (!ANCHORED_SECTIONS.has(input.section)) {
+      console.error(`${input.id} is in ${input.section} — only bugs and tasks have a plan to check`)
+      return 1
+    }
+
+    const missing = planGaps({ projectRoot: r.resolved.root, section: input.section, body: input.body, isGroomed: deriveGroomed })
+    if (argv.includes('--json')) console.log(JSON.stringify({ id: input.id, missing }))
+    else console.log(missing.length === 0 ? `plan-check ${input.id}: complete` : missing.join('\n'))
+    return missing.length === 0 ? 0 : PLAN_GAPS_EXIT
   }
 
   // Destination is validated before requireBacklog, the same order new uses

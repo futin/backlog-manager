@@ -240,6 +240,7 @@ What each verb does differently, and the seven that exist only here:
 | `comment`        | new — appends a comment. Files mode: exit `1`                                                                                                      |
 | `body`           | new — groom's body patch, behind `--if-updated-at`; a bug's or task's body gets exactly one `bm:groomed-at` footer (#322). It always sends its own session id, so a session holding the claim pins the body it wrote (#341); a `pinWarning` is one stderr line, still exit `0`. Files mode: exit `1`     |
 | `drift`          | both modes — files reads the item file, API mode the body and its footer; GET requests only (#322)                                               |
+| `plan-check`     | both modes, read as `drift` reads: `plan-check <id> [--json]` lists what a bug's or task's body lacks. Exit `4` when something is missing, `0` when nothing is; every other non-zero exit is a check that did not run |
 | `import`         | files mode ONLY — the command that moves a project INTO API mode; refused (already tracker-backed) once there                                      |
 | `review`         | new — `review <id> on\|off` sets or clears the `in-review` label through `POST /api/items/review` (execute `pr` mode). Files mode: exit `1`         |
 | `plan-review`    | new — `plan-review <id> on\|off` sets or clears the `plan-review` label through `POST /api/items/plan-review` (backlog-tick); `review`'s twin, and `off` is how a plan is approved. `new` and `body` also take `--plan-review`, so the mark lands in the same write as the plan. Files mode: exit `1`, naming the `plan-review: true` line to delete |
@@ -300,6 +301,14 @@ recorded by `usage`) and answers `fresh` at or above 150,000 tokens, or when the
 field resumes, so a run from before the change behaves as it did. `SKILL.md` §7 copies the verdict into one of two launchers: `--resume`, or a new `claude -p`
 handed the findings and pointers in a prompt file. `retro.mjs` splits `totals.fixLoops` into `byMode.resumed` and `byMode.fresh`, so the threshold can be tuned
 from what each mode came to. Design: `docs/superpowers/specs/2026-09-25-fresh-session-fix-loop-design.md`.
+
+#### `plan-check`: what a groomed item still lacks
+
+Tasks promoted in a batch had plans about a quarter as long as those promoted alone, and nothing read the result back. `planGaps` in
+`skills/backlog/tools/plan-check-lib.mjs` lists what is missing, all of it at once: a filled `## Plan` (a bug's `## Cause` and `## Fix`, by the same
+`deriveGroomed` the board uses), one backticked path naming a file that exists or a new file in a directory that exists, a filled `## Verify`, a filled
+`## Points`. A new file has to be written with its directory, since the project's root always exists and any dotted name would pass there. The check is for
+presence and never for length, because a minimum length would only be padded. `backlog-groom` runs it before it releases an item.
 
 #### Groom drift: the anchor, `drift`, the marker and the mark (#322)
 
