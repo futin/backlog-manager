@@ -434,6 +434,15 @@ export interface BacklogItem {
    * run's id, and a run-held claim offers no control at all.
    */
   holder?: ItemHolder;
+  /**
+   * The groom session that still means to come to this TRACKER item, on whichever machine it runs — read off that session's newest groom claim
+   * (`ClaimRecord.next`), and set by `GithubSource` alone, on an open item whose next step is a groom. Spread-absent otherwise, like `holder`.
+   *
+   * A plan and never a claim: nobody holds the item, and a session that claims it anyway wins it. It is there to stop a second launch, not to exclude.
+   * Whether it still counts is decided once, by the server's clock, so a reader only asks whether the field is there — unlike `holder`, which carries the
+   * heartbeat for the reader to age.
+   */
+  queuedGroom?: QueuedGroom;
 }
 
 /**
@@ -456,6 +465,17 @@ export interface ItemHolder {
   host?: string;
   heartbeat: string;
   run?: string;
+  dispatched?: true;
+}
+
+/**
+ * `BacklogItem.queuedGroom`'s shape. `host` is the claim's own `<user>@<host>`, absent when the claim has none; it is matched against the configured dashboards
+ * for a machine name and never shown raw. `dispatched` is `true` when this server started that session, as on `ItemHolder`: this machine then knows more
+ * exactly than the published list does whether the group is still running, so the launch checks and the card ignore the entry.
+ */
+export interface QueuedGroom {
+  session: string;
+  host?: string;
   dispatched?: true;
 }
 
@@ -4397,6 +4417,17 @@ export interface ClaimRecord {
    * record, so they carry it unchanged.
    */
   pin?: string;
+  /**
+   * The issue numbers this session still means to groom AFTER the claimed one, in order — how another machine learns that an item is waiting in a groom it
+   * cannot see. Only a groom of several items writes it, and the claim of the last one has none: absent means "nothing is waiting behind this claim".
+   *
+   * A plan and never a claim: `groomQueueByIssue` (`server/src/tracker/groom-queue.ts`) is its one reader, and no part of the claim protocol asks it who
+   * holds anything. It sits on the claim because the claim already has an owner and an age, so a session that dies takes its list with it.
+   *
+   * No `v: 2`, for `host`'s reason: an older build passes the unknown key through, and `heartbeat`, the pin and `release` spread the record. `wellFormed`
+   * does not refuse a record whose `next` is malformed, for `pin`'s reason: the claim still governs who holds the item, and the reader ignores a bad list.
+   */
+  next?: number[];
 }
 
 /** `ClaimRecord.cleared` — when, by the server's clock, and by whom: the literal `board`, or the session identity the command line sends. */
@@ -4656,6 +4687,11 @@ export interface ItemClaimRequest extends ItemWriteRequest {
    * value that silently fails to match any `runId` and contests its own run.
    */
   run?: ClaimRun;
+  /**
+   * The issue numbers the session has not come to yet, written verbatim into `ClaimRecord.next`. Only with `phase: 'groom'`, and never empty: a session with
+   * nothing left to come sends no key, so "no list" has one spelling on the wire and in the comment.
+   */
+  next?: number[];
 }
 
 /**
