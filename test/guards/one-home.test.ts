@@ -255,6 +255,7 @@ describe('one home per copied behaviour (#658)', () => {
     expect(calls.sort()).toEqual([
       'client/src/components/board/LaunchSheet.tsx: runOn.ceiling',
       'client/src/components/jira/JiraLaunchSheet.tsx: ceiling',
+      'client/src/hooks/useGroomDraft.ts: runOn.ceiling',
       'client/src/hooks/useOrchestrateDraft.ts: runOn.ceiling'
     ]);
   });
@@ -294,6 +295,37 @@ describe('one home per copied behaviour (#658)', () => {
       return n === allowed ? [] : [`${file} has ${n} ${fn}( where ${allowed} is allowed; use formatDatedClock in client/src/lib/run-time.ts`];
     });
     expect(wrong).toEqual([]);
+  });
+
+  /*
+    #1024: five hooks each called their settings write by hand, so what one had learnt about a lost answer or a late read never reached the others. A hook now
+    hands the function to `useSettingSave`, which is why the rule looks for a CALL and passes a reference.
+  */
+  const SAVE_HOME = 'client/src/hooks/useSettingSave.ts';
+  const SETTING_WRITE = /\b(updateTickConfig|updateWatchdogConfig|updateTimeZone|updateReviewSetting|updateHeadlessSetting)\s*\(/;
+
+  function settingWriters(files: readonly { name: string; src: string }[]): string[] {
+    return files.flatMap(({ name, src }) => {
+      const hit = name === SAVE_HOME ? null : SETTING_WRITE.exec(stripComments(src));
+      return hit ? [`${name} calls ${hit[1]}; hand it to ${SAVE_HOME}`] : [];
+    });
+  }
+
+  it('a settings write is called by useSettingSave.ts only (#1024)', () => {
+    const files = sourceFiles(join(CLIENT, 'hooks')).map((file) => ({ name: rel(file), src: readFileSync(file, 'utf8') }));
+    // Each of the five still hands its write over, so a renamed function cannot leave the rule looking for nothing.
+    const handed = files.flatMap(({ src }) => [...stripComments(src).matchAll(/\bwrite: (\w+),/g)].map((m) => m[1]));
+    expect(handed.sort()).toEqual(['updateHeadlessSetting', 'updateReviewSetting', 'updateTickConfig', 'updateTimeZone', 'updateWatchdogConfig']);
+    for (const write of handed) expect(SETTING_WRITE.test(`${write}(`)).toBe(true);
+    expect(settingWriters(files)).toEqual([]);
+  });
+
+  it('the settings-write rule fails a hook that calls one, and passes a reference and a comment', () => {
+    const planted = [
+      { name: 'client/src/hooks/usePlanted.ts', src: 'const fresh = await updateTimeZone(zone);' },
+      { name: 'client/src/hooks/useGood.ts', src: '// it used to call updateTimeZone(zone)\nuseSettingSave({ write: updateTimeZone, install });' }
+    ];
+    expect(settingWriters(planted)).toEqual([`client/src/hooks/usePlanted.ts calls updateTimeZone; hand it to ${SAVE_HOME}`]);
   });
 
   /*

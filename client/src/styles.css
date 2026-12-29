@@ -1223,6 +1223,24 @@ button.rail-count { cursor: pointer }
    below it is still real, just partial. */
 .board-warn { font-size: 12px; color: var(--amber-ink); line-height: 1.5 }
 
+/* The groom groups' lines (DESIGN.md §8.3): one card-wide row per group between the band and the columns. It is a card in ground and radius, because it stands
+   for a set of them; its text shrinks and wraps, and the controls drop under it before they can leave a narrow window. */
+.groom-lines { display: flex; flex-direction: column; gap: 10px }
+.groom-line {
+  display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap;
+  min-height: 48px; padding: 9px 12px 9px 16px;
+  background: var(--strip); border-radius: 12px;
+  font-size: 13px; color: var(--ink2);
+}
+.groom-line-project { display: inline-flex; align-items: center; gap: 7px; color: var(--ink) }
+.groom-line-words { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 3px }
+.groom-line-words b { font-weight: 600; color: var(--ink) }
+.groom-line-sub { font-size: 12px; color: var(--ink3) }
+.groom-line-sub code { margin-right: 8px }
+.groom-line-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0 }
+.groom-line-warn { font-size: 12px; color: var(--amber-ink); max-width: 36ch }
+.groom-line-note { display: inline-flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; color: var(--amber-ink); overflow-wrap: anywhere }
+
 /* ---------------------------------------------- run controls
    The orchestrator run strip, the crashed strip, the paused strip and the
    starting placeholder stood here — every `.run-strip*` rule, ~280 lines —
@@ -2808,6 +2826,27 @@ button.rail-count { cursor: pointer }
   color: var(--ink3);
 }
 .orchestrate-step.current { color: var(--accent) }
+/* The sheet's two sides at the left of the steps row, the steps of the one on screen at its right. It wraps on a phone, where three steps and the switch are
+   wider than the sheet. */
+.orchestrate-head-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px }
+
+/* The Groom side's section boxes and count, pinned while the rows scroll under them: the count is what a person reads while they tick. On `--strip`, the
+   sheet's own fill, so a row passing below is hidden rather than drawn through. */
+.groom-pinned {
+  position: sticky; top: -16px; z-index: 1; background: var(--strip); padding: 6px 0;
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px;
+}
+.groom-sections { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px }
+.groom-section { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink); cursor: pointer }
+.groom-section.off { color: var(--ink3); cursor: not-allowed }
+.groom-section-count { font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums }
+.groom-section.off .groom-section-count { color: var(--ink3) }
+.groom-warning { font-size: 12px; line-height: 1.5; color: var(--amber-ink) }
+/* One line of id, title and `groom` whatever the title is: it wraps inside its own column, an unbroken 120-character word included. */
+.groom-queue .run-drawer-item-head { flex-wrap: nowrap }
+.groom-queue .run-drawer-item-title { min-width: 0; overflow-wrap: anywhere }
+.groom-queue .orchestrate-preview-action { flex: none }
+.groom-refused { margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.5; color: var(--ink2); overflow-wrap: anywhere }
 /* Each step's own body owns the column gap the sheet body used to provide
    directly, now that one of three children is a step rather than all of them
    being content. (That body is `FormSheet`'s `.ui-form-sheet-body` since

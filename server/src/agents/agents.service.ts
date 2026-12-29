@@ -7,6 +7,9 @@ import { TrackerPollerService } from '../tracker/poller.service';
 import { DispatchRecordsService } from '../items/dispatch-records.service';
 import { proveBaseBranch } from '../items/base-branch.util';
 import { authHeaders, dashboardError, readAgentsConfig, type AgentsConfig } from './config.util';
+import { GroomGroupsStore, type StoredGroom } from './groom-groups.store';
+import { GroomProgressService } from './groom-progress.service';
+import { groupPrompt, groupSessionName, orderByPaths, type GroomGroupKind } from './groom-prompt.util';
 import { itemClaimBlock, readDriverAccount, type DriverAccount } from './dashboard-sessions.util';
 import { desktopSpawnError } from './desktop.util';
 import { executeHeldBlock } from './execute-held.util';
@@ -25,6 +28,7 @@ import {
   isCrashed,
   dispatchBlock,
   FINISH_FLAG,
+  groomQueuedReason,
   isExecuteFinish,
   parseReviewConfig,
   REVIEW_FLAG,
@@ -54,7 +58,7 @@ import { WatchdogStateService } from '../orchestrator/watchdog-state.service';
 import { RemoteStartingService } from '../orchestrator/remote-starting.service';
 import { StartingRunsService } from '../orchestrator/starting-runs.service';
 import { RemoteRunsService } from '../orchestrator/remote-runs.service';
-import { FIX_LOOP_LIMIT_DEFAULT, RESUME_LOCKED_CODE, RUN_IN_PROGRESS_CODE, RUN_STALE_MS } from '../../../shared/types';
+import { FIX_LOOP_LIMIT_DEFAULT, JIRA_PROMPT_MAX, RESUME_LOCKED_CODE, RUN_IN_PROGRESS_CODE, RUN_STALE_MS } from '../../../shared/types';
 import type { AgentAction } from '../../../shared/agent';
 import type { SyncInterval } from '../../../shared/types';
 import type {
@@ -63,6 +67,9 @@ import type {
   AgentPlan,
   AgentsStatus,
   BacklogItem,
+  GroomDispatchRequest,
+  GroomFinishResult,
+  GroomRefusal,
   ItemDispatchResult,
   LaunchSurface,
   OrchestratorRun,
@@ -316,7 +323,8 @@ interface LaunchOpts {
   /**
    * The dashboard's Close when done (`SpawnRequest.oneShot`): the child ends with its last turn instead of holding in the Stop hook's reply window. Put on
    * the body only when true, so every launch that does not ask is byte-identical to one from before the field existed — and an older dashboard that does not
-   * know the key never sees it. Only the Jira reply draft sets it (`JiraDispatchService`), derived from the action, never from the request.
+   * know the key never sees it. Two launches set it, each derived on the server and never read from the request: the Jira reply draft (`JiraDispatchService`)
+   * and a groom group (`launchGroom`), whose session has nobody to answer it. A group's finishing session does not: its person is there.
    */
   oneShot?: boolean;
   machine?: Machine;
@@ -341,6 +349,12 @@ function stoppedRun(runId: string): HttpException {
     409
   );
 }
+
+const count = (n: number): string => `${n} ${n === 1 ? 'item' : 'items'}`;
+
+/** The 409 of a group that was not started, with every item that kept it from starting. */
+const refusedGroup = (refused: GroomRefusal[], of: number): HttpException =>
+  new HttpException({ error: `${refused.length} of ${count(of)} cannot be groomed, so nothing was started`, refused }, 409);
 
 /** `itemSpawning`'s key: the project path and the item's id within it. */
 function itemSpawningKey(item: BacklogItem): string {
@@ -393,6 +407,12 @@ export class AgentsService {
    * cleared the ladder used to start two sessions on one item. Memory only, for the reason above. See `ItemSpawning` for when an entry outlives its request.
    */
   private readonly itemSpawning = new Map<string, ItemSpawning>();
+
+  /**
+   * FILES projects with a groom group between its last awaiting check and its spawn's answer. Such a project takes one group at a time (its items sit in one
+   * working tree), and two groups on different items share no entry of `itemSpawning` that would tell them apart.
+   */
+  private readonly groomSpawning = new Set<string>();
 
   constructor(
     private readonly orchestrator: OrchestratorService,
@@ -460,7 +480,11 @@ export class AgentsService {
      * Home's orchestrate reservation alone (`reserve`, `unreserve`, `isReserved`), read by the orchestrate locks and by an item dispatch (`homeRunBlock`). The
      * starting ENTRY is the controller's to mark, never this service's.
      */
-    private readonly starting: StartingRunsService
+    private readonly starting: StartingRunsService,
+    /** The groom groups this server started: `launchGroom` adds one, and every item launch asks whether a live one still has its item queued. */
+    private readonly groomGroups: GroomGroupsStore,
+    /** Asked before a launch reads the store, so that a group whose session is over refuses nothing. */
+    private readonly groomProgress: GroomProgressService
   ) {}
 
   /**
@@ -506,6 +530,7 @@ export class AgentsService {
     }
 
     const status = await this.status();
+    await this.groomProgress.refreshOpen(item.projectPath);
     // One read, both halves. `OrchestratorService.runs()` has always returned
     // `{ runs, starting }` from a single call, and destructuring it here
     // rather than reaching for `.runs` inline is the whole of the server-side
@@ -556,6 +581,7 @@ export class AgentsService {
         itemLadderBlock(item, executeHeld) ??
         runClaimBlock(item, runs, starting) ??
         syncOff ??
+        groomQueuedReason(this.groomGroups.live(), item) ??
         undefined,
       // Home's dashboard alone is asked (`status()`), and only an execute or a groom may open in the desktop app — a capture, like every launch that is not
       // an item dispatch, stays headless. Absent unless that dashboard says `desktopAvailable`, so a dashboard from before desktop launches draws no control.
@@ -740,64 +766,10 @@ export class AgentsService {
       throw new HttpException({ error: "the desktop app is not available on this machine's dashboard — launch on Dashboard instead" }, 409);
     }
 
-    // The per-item ladder, re-checked for the reason the run claim below is: the sheet's plan was read once, and the item may have changed since. Execute in
-    // `pr` mode may have labelled the issue, an execute started by hand or by a tick may have cut its branch, an outsider may have edited the body, which
-    // un-pins it, and a tick may have written a plan and marked the item. `itemLadderBlock` holds the order.
-    //
-    // Uncoded 409, the run-claim refusal's status — a fact about this item a person can go and resolve, with no upstream to blame: in-review by merging or
-    // closing the PR, or `backlog.mjs review <id> off`; execute-held by merging the PR or deleting the branch and worktree; a hold by clearing it; unvetted by grooming the item,
-    // whose `body` write pins it; plan-review by removing the label (or the `plan-review:` line) once they have read the plan.
-    //
-    // The git read runs ahead of the in-review test, and that costs nothing: `executeHeldBlock` returns at once unless the item is a files item, and only a
-    // tracker item carries `inReview` (`mapIssue`), so no in-review item ever reaches the read.
-    const itemBlock = itemLadderBlock(item, await executeHeldBlock(item, action));
-    if (itemBlock !== null) throw new HttpException({ error: itemBlock }, 409);
-
-    // The run-claim block, re-checked here rather than trusted from `plan()`.
-    // This is the layer that actually holds: LaunchSheet fetches its plan once
-    // on mount, so a sheet left open while a run claims the item still shows an
-    // enabled launch button, and only this call sees the run as it is at click
-    // time. Same reasoning as the orchestrate lock's own re-check below —
-    // "every other path capable of triggering a write re-checks it".
-    //
-    // 409 and no `code`: `RUN_IN_PROGRESS_CODE` (one of the app's two 409
-    // codes, beside #268's `RESUME_LOCKED_CODE`) means "a run for this
-    // project is alive right now" (see its doc comment
-    // in shared/types.ts for the incident that rule exists to prevent a repeat
-    // of, and for why no site here counts where it appears). This refusal is a
-    // different fact — a run has CLAIMED this item — and nothing needs to tell
-    // it apart from dispatch's other 409s programmatically. Deliberately
-    // not 502 either — an orchestrator run is local state, with no upstream to
-    // blame for it.
-    //
-    // bug-21: both halves of the one call, for the reason `plan` above gives
-    // — this is the layer that actually stops a double execution, so it is
-    // the one gate of the four that must not be blind for the window before
-    // `init` writes the run file.
-    const claimed = this.homeRunBlock(item, action);
-    if (claimed !== null) throw new HttpException({ error: claimed }, 409);
-
-    // #17 — after the run-claim check (a reader told a run holds the item learns more than "sync is off"), before anything spawns. Uncoded 409, the
-    // sentence `syncOffBlock`'s: the session this would start writes through the item routes, and every one of them refuses while the repo is off.
-    const syncOff = await this.poller.syncOffBlock(item.projectPath);
-    if (syncOff !== null) throw new HttpException({ error: syncOff }, 409);
-
-    // #227 — the item-claim block, re-checked here for a tracker item the way `runClaimBlock` is above, and for the same reason: the sheet's plan was
-    // read once, and the claim moves under it. The client's `progressBlock` is the offer; this is the refusal that holds. A files item is not re-checked
-    // — its `started:` stamp has no heartbeat to age and no holder to name, and the file's own claim is `start`'s to refuse (see the tracker-dispatch
-    // suite's note on why plan() still offers).
-    const holder = item.source === 'github' ? item.holder : undefined;
-    if (holder !== undefined) {
-      const refusal = await itemClaimBlock(item.id, holder, this.dispatches.get(holder.session) !== null);
-      if (refusal !== null) throw new HttpException({ error: refusal }, 409);
-    }
-
-    // A remote launch of this item that has not claimed it yet — on ANY machine, home included. Until that session's first claim lands nothing on the
-    // tracker says the item is taken, so every claim check above waves a second launch through onto the same issue; this is the one record that it is
-    // not free. Uncoded 409, the claim refusals' status. In a home-only setup nothing ever marks it, so home's path is unchanged.
-    // `claimsOn` lets the block see a landing the board's runs read has not swept yet — a remote groom that claimed and released since (final-review I2).
-    const startingOn = this.remoteStarting.itemBlock(item.projectPath, item.id, Date.now(), (p, id) => this.remoteRuns.claimsOn(p, id));
-    if (startingOn !== null) throw new HttpException({ error: `${item.id} is already starting on ${startingOn.machine}` }, 409);
+    // Everything that can hold THIS item, asked again at click time (`itemLaunchBlock`, which holds the order and each rung's reason). Every one is an uncoded 409.
+    await this.groomProgress.refreshOpen(item.projectPath);
+    const held = await this.itemLaunchBlock(item, action);
+    if (held !== null) throw new HttpException({ error: held }, 409);
 
     // Asked a second time, at the last point before this launch takes its own reservation: the reads above await, and an orchestrate that reserved the project
     // meanwhile would otherwise get an item of its queue launched beside it. No `await` from here to `reserveItem`.
@@ -870,24 +842,249 @@ export class AgentsService {
   }
 
   /**
-   * Takes `item`'s launch reservation or refuses with 409 `<id> is already starting`. Synchronous from the read to the `set`, which is the whole of what makes
-   * it a lock. An entry kept past an unknown outcome is let go here, lazily: past `RUN_STALE_MS`, this app's one measure of "that session is not coming", or
-   * once the item shows that the session did come.
+   * Start one session that grooms all of `req.ids`. The rules are `dispatch()`'s, asked of every item: the request names items and never an action, an item
+   * whose next step is not a groom refuses, and each refusal is the sentence a launch of that item alone would have given. One refused item refuses the group,
+   * and all of them are named at once, so the person fixes the pick in one go rather than one press per item.
    */
+  async launchGroom(req: GroomDispatchRequest): Promise<AgentDispatchResult> {
+    const { sessionId, dropped } = await this.startGroom(req, 'group');
+    // Not reached: a group either starts whole or throws. It is the type that allows it, and a launch that started nothing must never answer as one that did.
+    if (sessionId === null) throw refusedGroup(dropped, req.ids.length);
+    return { sessionId };
+  }
+
+  /**
+   * Start the session that finishes what a group left. An item that cannot be groomed any more is dropped with its reason instead of refusing the rest: nobody
+   * picked these one by one, so there is no pick to fix. With every item dropped nothing starts, and that is an answer, not an error.
+   */
+  async finishGroom(req: GroomDispatchRequest): Promise<GroomFinishResult> {
+    return this.startGroom(req, 'finish');
+  }
+
+  /**
+   * Both launches. `kind` is the caller's, never the body's. A `group` is one-shot and nobody answers it; a `finish` is the session a person opened to answer
+   * the questions a group left, so it stays open and always has remote control.
+   */
+  private async startGroom(req: GroomDispatchRequest, kind: GroomGroupKind): Promise<GroomFinishResult> {
+    const { project, ids } = req;
+    const m = await this.resolveMachine(req.machine);
+
+    const source = this.items.sourceOf(project);
+    if (source === null) throw new HttpException({ error: `${project} is not a registered project` }, 400);
+    // Before any check of an item: a group whose session is over must not refuse one.
+    await this.groomProgress.refreshOpen(project);
+    const known = new Map((await this.items.index()).items.filter((i) => i.projectPath === project).map((i) => [i.id, i]));
+    const dropped: GroomRefusal[] = [];
+    /** The items without a reason. The others refuse a group, and are dropped from a finish. */
+    const keep = (from: BacklogItem[], reasons: (string | null)[]): BacklogItem[] => {
+      const refused = from.flatMap(({ id }, i) => (reasons[i] === null ? [] : [{ id, reason: reasons[i] as string }]));
+      if (refused.length > 0 && kind === 'group') throw refusedGroup(refused, from.length);
+      dropped.push(...refused);
+      return from.filter((_, i) => reasons[i] === null);
+    };
+    let items = ids.flatMap((id) => {
+      const item = known.get(id);
+      if (item !== undefined) return [item];
+      const reason = `${id} is not an item of ${project}`;
+      if (kind === 'group') throw new HttpException({ error: reason }, 400);
+      dropped.push({ id, reason });
+      return [];
+    });
+    if (items.length === 0) return { sessionId: null, dropped };
+
+    if (!m.home) this.remoteChoiceChecks(m, source === 'github', project, req.model, req.effort);
+    const remote = m.home ? null : await this.remoteLaunchPath(project, m);
+    const status = remote === null ? await this.status() : remote.status;
+    // Any of the items stands for the project here: the gate reads its path and nothing else of it.
+    const blocked = remote === null ? dispatchBlock(items[0], status) : null;
+    if (blocked !== null) throw new HttpException({ error: blocked }, status.enabled && !status.reachable ? 502 : 409);
+
+    const filesGroup = source === 'files';
+    this.refuseSecondFilesGroup(project, filesGroup);
+
+    items = keep(items, await Promise.all(items.map((item) => this.groomRefusal(item))));
+
+    // A body that cannot be read costs that item its place beside its neighbours and nothing else: the session reads every item itself.
+    const bodies = new Map(await Promise.all(items.map(async (item) => [item.id, await this.items.body(item.path).catch(() => null)] as const)));
+
+    // From here to the last `takeItem` nothing awaits, which is what lets exactly one of two overlapping groups through, with none of the loser's items taken.
+    this.refuseSecondFilesGroup(project, filesGroup);
+    items = keep(
+      items,
+      // The run block a second time, as `dispatch()` asks it: an orchestrate may have reserved the project during the reads above.
+      items.map((item) => this.homeRunBlock(item, 'groom') ?? this.startingBlock(item, 'groom'))
+    );
+    if (items.length === 0) return { sessionId: null, dropped };
+    const order = orderByPaths(items.map(({ id }) => ({ id, body: bodies.get(id) ?? '' })));
+    const ordered = order.map((id) => known.get(id) as BacklogItem);
+    const prompt = groupPrompt(order, kind);
+    if (prompt.length > JIRA_PROMPT_MAX) throw new HttpException({ error: 'prompt too long' }, 400);
+    for (const item of items) this.takeItem(item, 'groom');
+    if (filesGroup) this.groomSpawning.add(project);
+
+    const dashboard = m.home ? HOME_ID : m.id;
+    // Added in the tick the spawn answers and before the reservations go, so at no moment does neither of them hold the items.
+    const remember = (phase: StoredGroom['phase'], sessionId: string | null): void => {
+      this.groomGroups.add({
+        project,
+        kind,
+        phase,
+        sessionId,
+        machine: m.id,
+        dashboard,
+        permissionMode: req.permissionMode,
+        model: req.model,
+        effort: req.effort,
+        remoteControl: req.remoteControl,
+        items: ordered.map(({ id, title }) => ({ id, title }))
+      });
+    };
+    try {
+      const spawned = await this.spawnInProject(project, {
+        prompt,
+        name: groupSessionName(order),
+        permissionMode: req.permissionMode,
+        maxPermission: status.spawnMaxPermission,
+        model: req.model,
+        effort: req.effort,
+        remoteControl: kind === 'finish' || req.remoteControl,
+        oneShot: kind === 'group',
+        machine: m,
+        remotePath: remote?.path
+      });
+      remember('running', spawned.sessionId);
+      // One record for the session, as `dispatch()` writes. Its path is the first item's because a record has one; what reads it asks for the machine, and
+      // whether the board started this session at all, which is true of every item it goes on to claim.
+      this.dispatches.record(spawned.sessionId, { projectPath: project, itemPath: ordered[0].path, action: 'groom', machine: dashboard, at: Date.now() });
+      return { sessionId: spawned.sessionId, dropped };
+    } catch (e) {
+      // A session may have started, so the items stay taken, by a group with no session to link. A refusal started nothing, and leaves nothing.
+      if (spawnOutcomeUnknown(e)) remember('unsure', null);
+      throw e;
+    } finally {
+      for (const item of items) this.itemSpawning.delete(itemSpawningKey(item));
+      this.groomSpawning.delete(project);
+    }
+  }
+
+  /** Why `item` cannot join a group, or `null`, in the words and the order of `dispatch()`: its next step, then `itemLaunchBlock`, then the reservation. */
+  private async groomRefusal(item: BacklogItem): Promise<string | null> {
+    const action = deriveAction(item);
+    if (action === null) return 'nothing to dispatch for this item';
+    if (action !== 'groom') return `this item's next step is ${action}, not groom`;
+    return (await this.itemLaunchBlock(item, action)) ?? this.startingBlock(item, action);
+  }
+
+  /** A files project takes one group at a time: every session there writes the same working tree. A tracker project's groups meet only at their items. */
+  private refuseSecondFilesGroup(project: string, files: boolean): void {
+    if (!files) return;
+    if (this.groomSpawning.has(project)) throw new HttpException({ error: 'a groom is already starting in this project' }, 409);
+    const live = this.groomGroups.live().find((g) => g.project === project);
+    if (live !== undefined) throw new HttpException({ error: `a groom of ${count(live.items.length)} is still running in this project` }, 409);
+  }
+
+  /**
+   * Why `item` cannot be launched right now, or `null`: every check that is about one item rather than about the request, in the one order a reader is told
+   * them. `dispatch()` asks it for its item and a groom group for each of its own, so a card and a group sheet refuse in the same words. A store that cannot be
+   * read throws its 503 through here, as it always did: these reads gate a spawn, so they fail closed.
+   */
+  private async itemLaunchBlock(item: BacklogItem, action: AgentAction): Promise<string | null> {
+    // The per-item ladder, re-checked for the reason the run claim below is: the sheet's plan was read once, and the item may have changed since. Execute in
+    // `pr` mode may have labelled the issue, an execute started by hand or by a tick may have cut its branch, an outsider may have edited the body, which
+    // un-pins it, and a tick may have written a plan and marked the item. `itemLadderBlock` holds the order.
+    //
+    // Uncoded 409, the run-claim refusal's status — a fact about this item a person can go and resolve, with no upstream to blame: in-review by merging or
+    // closing the PR, or `backlog.mjs review <id> off`; execute-held by merging the PR or deleting the branch and worktree; a hold by clearing it; unvetted by grooming the item,
+    // whose `body` write pins it; plan-review by removing the label (or the `plan-review:` line) once they have read the plan.
+    //
+    // The git read runs ahead of the in-review test, and that costs nothing: `executeHeldBlock` returns at once unless the item is a files item, and only a
+    // tracker item carries `inReview` (`mapIssue`), so no in-review item ever reaches the read.
+    const itemBlock = itemLadderBlock(item, await executeHeldBlock(item, action));
+    if (itemBlock !== null) return itemBlock;
+
+    // The run-claim block, re-checked here rather than trusted from `plan()`.
+    // This is the layer that actually holds: LaunchSheet fetches its plan once
+    // on mount, so a sheet left open while a run claims the item still shows an
+    // enabled launch button, and only this call sees the run as it is at click
+    // time. Same reasoning as the orchestrate lock's own re-check below —
+    // "every other path capable of triggering a write re-checks it".
+    //
+    // 409 and no `code`: `RUN_IN_PROGRESS_CODE` (one of the app's two 409
+    // codes, beside #268's `RESUME_LOCKED_CODE`) means "a run for this
+    // project is alive right now" (see its doc comment
+    // in shared/types.ts for the incident that rule exists to prevent a repeat
+    // of, and for why no site here counts where it appears). This refusal is a
+    // different fact — a run has CLAIMED this item — and nothing needs to tell
+    // it apart from dispatch's other 409s programmatically. Deliberately
+    // not 502 either — an orchestrator run is local state, with no upstream to
+    // blame for it.
+    //
+    // bug-21: both halves of the one call, for the reason `plan` above gives
+    // — this is the layer that actually stops a double execution, so it is
+    // the one gate of the four that must not be blind for the window before
+    // `init` writes the run file.
+    const claimed = this.homeRunBlock(item, action);
+    if (claimed !== null) return claimed;
+
+    // #17 — after the run-claim check (a reader told a run holds the item learns more than "sync is off"), before anything spawns. Uncoded 409, the
+    // sentence `syncOffBlock`'s: the session this would start writes through the item routes, and every one of them refuses while the repo is off.
+    const syncOff = await this.poller.syncOffBlock(item.projectPath);
+    if (syncOff !== null) return syncOff;
+
+    // #227 — the item-claim block, re-checked here for a tracker item the way `runClaimBlock` is above, and for the same reason: the sheet's plan was
+    // read once, and the claim moves under it. The client's `progressBlock` is the offer; this is the refusal that holds. A files item is not re-checked
+    // — its `started:` stamp has no heartbeat to age and no holder to name, and the file's own claim is `start`'s to refuse (see the tracker-dispatch
+    // suite's note on why plan() still offers).
+    const holder = item.source === 'github' ? item.holder : undefined;
+    if (holder !== undefined) {
+      const refusal = await itemClaimBlock(item.id, holder, this.dispatches.get(holder.session) !== null);
+      if (refusal !== null) return refusal;
+    }
+
+    // After the claim, which names a session and so says more: a groom group will come to this item. Asked again, synchronously, when it is reserved.
+    const queued = groomQueuedReason(this.groomGroups.live(), item);
+    if (queued !== null) return queued;
+
+    // A remote launch of this item that has not claimed it yet — on ANY machine, home included. Until that session's first claim lands nothing on the
+    // tracker says the item is taken, so every claim check above waves a second launch through onto the same issue; this is the one record that it is
+    // not free. Uncoded 409, the claim refusals' status. In a home-only setup nothing ever marks it, so home's path is unchanged.
+    // `claimsOn` lets the block see a landing the board's runs read has not swept yet — a remote groom that claimed and released since (final-review I2).
+    const startingOn = this.remoteStarting.itemBlock(item.projectPath, item.id, Date.now(), (p, id) => this.remoteRuns.claimsOn(p, id));
+    return startingOn === null ? null : `${item.id} is already starting on ${startingOn.machine}`;
+  }
+
+  /** Takes `item`'s launch reservation or refuses with `startingBlock`'s 409. Synchronous from the read to the `set`, which is what makes it a lock. */
   private reserveItem(item: BacklogItem, action: AgentAction): ItemSpawning {
-    const key = itemSpawningKey(item);
-    const held = this.itemSpawning.get(key);
+    const blocked = this.startingBlock(item, action);
+    if (blocked !== null) throw new HttpException({ error: blocked }, 409);
+    return this.takeItem(item, action);
+  }
+
+  /**
+   * Why another launch from this server has `item` already, or `null`: `<id> is already starting`, or a groom group that has it queued. Synchronous, so that a
+   * caller which takes the item with no `await` in between has a lock. An entry kept past an unknown outcome stops counting here, lazily: past `RUN_STALE_MS`,
+   * this app's one measure of "that session is not coming", or once the item shows that the session did come.
+   *
+   * The queued half was asked once already, by `itemLaunchBlock`. It is asked again because a group's reservations end the moment its spawn answers, and a
+   * launch that read the groups before that answer and gets here after it would find neither.
+   */
+  private startingBlock(item: BacklogItem, action: AgentAction): string | null {
+    const held = this.itemSpawning.get(itemSpawningKey(item));
     if (held !== undefined) {
       const over = held.keptAt !== null && (Date.now() - held.keptAt >= RUN_STALE_MS || this.launchLanded(item, action, held));
-      if (!over) throw new HttpException({ error: `${item.id} is already starting` }, 409);
+      if (!over) return `${item.id} is already starting`;
     }
+    return groomQueuedReason(this.groomGroups.live(), item);
+  }
+
+  private takeItem(item: BacklogItem, action: AgentAction): ItemSpawning {
     const taken: ItemSpawning = {
       action,
       floor: this.remoteRuns.claimFloor(item.projectPath, item.id),
       takenAt: Math.floor(Date.now() / 1000) * 1000,
       keptAt: null
     };
-    this.itemSpawning.set(key, taken);
+    this.itemSpawning.set(itemSpawningKey(item), taken);
     return taken;
   }
 

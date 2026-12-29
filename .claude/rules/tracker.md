@@ -215,7 +215,10 @@ paths: ["server/src/tracker/**"]
   it in `blocked`. `WriteRefusal.refused` is `'sync-off'`. `POST /api/trackers/sync` (`orchestrator/tracker-sync.controller.ts`, guarded) answers 400/404/409
   in that order — 409 only for `off`, while a run file on any registered project of the repo reads `running` or `paused`, or a starting entry or an
   orchestrate's reservation (`StartingRunsService.isReserved`, #877) exists — then
-  writes, `arm()`s and returns `summary(repo)`; the write itself answers 503 for ANY interval while the store is unavailable or its import is refused,
+  writes, `arm()`s and returns `summary(repo)`; a run found only after an `off` was written puts the old interval back and answers the 409, and when that
+  revert fails the 409 body also carries `interval: 'off'`, the one refusal that changed something (#1024).
+  Check, write and revert take turns per repo (`inTurn`), so no other POST lands between them; the write itself answers 503 for ANY interval while
+  the store is unavailable or its import is refused,
   leaving the store untouched (#270). The sync check answers 503 `database unavailable` — never the 409 `sync is off …` sentence, because the repo is not
   known to be off — on every tracker write path and from `plan()` (the item goes to `blocked` with that reason); the refusal copy below also comes from the sync check on every
   tracker write path, because `assertReady` throws it from `readAll`, while the import of a `tracker-sync.json` that exists but does not parse or is not a JSON object is refused

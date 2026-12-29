@@ -10,15 +10,14 @@ import { ReviewerFields } from '../ui/ReviewerFields';
  * `backlog-orchestrate`'s review read when no `--review-*` flag overrides it — so it is one setting per machine, not per browser.
  *
  * Saves on every change, `TimeZoneGroup`'s pattern (`useReviewSetting.save`): the edit shows at once and the POST's answer redraws the card, a refusal puts the
- * server's value back and says so in the shared `role="alert"` wording. `config` is the hook's optimistic copy, so an edit made while an earlier save is still
- * in flight is built on that earlier edit. The hook serializes the saves — one POST at a time, edits made meanwhile coalesced into one queued POST carrying
- * the newest config — because the server writes `review.json` in the order POSTs ARRIVE, and two in flight at once could leave it on the older edit (bug
- * #508); only the newest save's answer moves the card. A `fileError` answer means the file exists but could not be read and the pickers show the defaults; the
- * hint says that saving replaces it, which is what any save does. A failed read draws one `Unavailable` row, `WatchdogGroup`'s shape — no pickers over a
- * value that does not exist.
+ * server's value back and says so in the shared `role="alert"` wording. `config` carries the edits still in flight, so the next edit is built on them;
+ * `useSettingSave` has the rules. After a save nobody answered every picker is disabled until a read has shown what the server holds (`locked`, #1024): each
+ * edit posts the whole config, so one built on a stale value would revert the change that landed. A `fileError` answer means the file exists but could not be
+ * read and the pickers show the defaults; the hint says that saving replaces it, which is what any save does. A failed read draws one `Unavailable` row,
+ * `WatchdogGroup`'s shape — no pickers over a value that does not exist.
  */
 export function ReviewerGroup() {
-  const { status, config, fileError, loadError, save, saveError } = useReviewSetting();
+  const { status, config, fileError, loadError, save, saveError, locked } = useReviewSetting();
   return (
     <SettingsGroup title="Reviewer" pill="this machine">
       {fileError && (
@@ -27,7 +26,7 @@ export function ReviewerGroup() {
         </div>
       )}
       {config !== null ? (
-        <ReviewerFields value={config} onChange={(next) => void save(next)} />
+        <ReviewerFields value={config} disabled={locked} onChange={(next) => void save(next)} />
       ) : (
         <SettingsLoadRow failed={status === 'failed'}>
           Could not read the reviewer{loadError ? ` — ${loadError}` : ''}. This group will fill in once the API answers <code>GET /api/settings/review</code>{' '}

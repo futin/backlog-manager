@@ -2309,7 +2309,8 @@ hook rather than the counterexample to it.
 Three differences from the per-item case, each a consequence of the control being project-scoped rather than item-scoped:
 
 - **More of its blocks hide.** `showOrchestrate` _hides_ the button for the environment ladder, for an unfiltered board (`projectValue === ALL` leaves the gate
-  `null`) and for a project with a fresh run. The fresh-run rule must not be re-derived from a status refetch in any case: it comes from
+  `null`). A fresh run hid it too until the sheet gained its Groom side; it now disables Execute inside the sheet (`executeBlock`). That rule must not be
+  re-derived from a status refetch in any case: it comes from
   `useOrchestratorRuns`, which polls every 5s while any run is fresh and which a status payload cannot see at all. A rendered disabled button is blocked on
   project visibility, on sync-off (#17), or both — and until #272 it re-asked whenever visibility spoke, even beside sync-off, for an answer that could never
   open the sheet. It now follows the per-item rule through `gateView`: re-ask only when visibility is the ONLY block.
@@ -2412,7 +2413,8 @@ the other.
 An item's `dispatch()` reads it as well (#1027). `runClaimBlock` sees run files and `starting` entries, and neither exists while the orchestrate's own spawn is
 still out, so a card's Run in that window started a second session on an item the run was about to take. `homeRunBlock` asks both, first with the other gates
 and once more right before the item's own reservation, since several awaits lie between. A launch to another machine is
-asked too, as `runClaimBlock` always asked it: the item is in this run's reach either way. A capture is never refused by the reservation.
+asked too, as `runClaimBlock` always asked it: the item is in this run's reach either way. A capture is never refused by the reservation. A groom group asks it
+of every item at the same two points, in `itemLaunchBlock` and right before it takes them.
 
 ## A board-started run is visible before its run file exists
 
@@ -2482,8 +2484,11 @@ help, since what a run actually queues is `buildGatedQueue`'s verdict inside the
 wrong block costs a wait bounded by the run file landing. Per-item wording wins over the coarse one where both could apply. The function's NAME was left
 unchanged when `starting` was added: a starting run is a run, and the question it answers — "why does a run forbid dispatching this item" — has not moved.
 
-The toolbar Orchestrate control **hides** on a starting entry rather than disabling — that is what preserves bug-16's `showOrchestrate` reasoning, in which a
-_rendered_ toolbar button is blocked on project visibility alone. And `POST /api/agents/orchestrate` refuses a starting project with the **same**
+The toolbar Orchestrate control stays drawn under a starting entry or a live run, and the block is inside the sheet: it opens on Groom with Execute disabled and
+says why. It used to hide, because the sheet then held nothing but a run to start; grooming is useful exactly while a run executes, so hiding took away the
+half that still works. bug-16's reasoning stands, since a _rendered_ toolbar button is still blocked only by the project (visibility, sync-off) and never by a
+run. While a run is only starting the Groom side lists nothing either, because `runClaimBlock` holds every item of the project until the run file says which
+ones it took. And `POST /api/agents/orchestrate` refuses a starting project with the **same**
 `RUN_IN_PROGRESS_CODE`, beside the `activeRun` throw and therefore still before `resolveIds`: it is the same lock one window earlier, and `OrchestrateSheet`
 already branches on that code to close and hand the screen to the Runs page, whose Live sheet is already drawing the starting entry the second press would have
 duplicated — which is exactly right here. (It was `StartingStrip` until task-37; the source-side half of this sentence lives in `hooks/useOrchestrateDraft.ts`'s own 409
@@ -2781,7 +2786,7 @@ The reply editor makes it ten: `JiraReplyEditor`, `Modal`'s fourth composer, por
 from, so Escape closes the editor and leaves the mention modal open under it. It is the mention modal's draft box opened large, Write beside Preview, and owns
 no reply state of its own, so it too joined the stack without a line of the hook changing.
 
-One entry on the stack is not a dialog, and it is not counted among them. `ui/Confirm.tsx` (bug-53) is the confirmation the run's Stop opens — and, since #225, the item modal's claim release — drawn inline in
+One entry on the stack is not a dialog, and it is not counted among them. `ui/Confirm.tsx` (bug-53) is the confirmation the run's Stop opens — and, since #225, the item modal's claim release, and a groom group's Stop — drawn inline in
 the row the click came from rather than over it — §8.7 of `.claude/DESIGN.md` keeps `Modal` to its four composers and nothing else floating but `Popover`'s
 panels, which hang under their control without a scrim. The Jira board sheet's `Delete board` asks through it too, drawn inside the sheet, as do — since Jira phase 5 — the Skills card's `×` (`JiraSkillsGroup`, in its row) and
 the Detail dialog's session card `Stop` (in place of the button). It calls
@@ -2879,6 +2884,44 @@ look, and the alternative was two sessions.
 The item reservation (`itemSpawning`) is new with the same change. Everything `dispatch()` checks is a record somebody writes later — a run, a claim, a remote's
 starting entry — so two clicks inside one spawn cleared all of it and started two sessions, which the claim protocol then settled only after both had begun
 work.
+
+A groom group keeps its items another way, because it reserves many at once: an unknown outcome is remembered as an `unsure` group, whose items count as queued
+until `RUN_STALE_MS` has passed since one of them last moved. Its line on the board says `may have started`, and a person who has looked can dismiss it.
+
+## A groom group is a plan in memory, never a claim
+
+One session can groom several items, and a person can pick them on the board. Between that press and the session's claim on an item, which can be an hour later
+for the last one, nothing on the item says it is taken. The group fills that gap: a record in `GroomGroupsStore` of which session was asked to groom which items.
+
+**Why it is in memory and never on disk.** The items already record the work. A claim or a `started:` stamp says an item is being groomed, and a filled plan says it
+is done. A stored group would be a second account of the same facts, free to disagree with the first after a crash. A restart forgets the lines and the queued
+marks and loses no work; what it costs is that a second launch of an item the group had not reached is no longer refused here, and the claim protocol then
+settles it.
+
+**Why progress is derived.** The session reports nothing to the server. `GroomProgressService` reads the items and asks the dashboard whether the session's process
+is alive, so a session that crashed, or was ended by hand, leaves a line that is still true: everything it did not finish is `left` and can be groomed again at
+once. A reading that failed is not evidence. An unreadable dashboard ends no group, and an item that cannot be read keeps the state it had, because calling
+either one finished would free items a session is still working through.
+
+**Why a removed machine makes a group `unsure`.** An unreachable dashboard may answer the next read, so its group waits. One that was renamed or removed in
+Settings will not be asked again: a group left `running` for it could not end, be stopped or be dismissed, and its queued items stayed blocked until a restart.
+So it gets the ending of a group nobody can vouch for, a dismiss at once and an age of `RUN_STALE_MS`, and its own session's claim holds an item only while the
+heartbeat is live. Only a list that was read says a machine is gone. A settings store that is down answers home alone, which would take every remote away.
+
+**Why `queued` refuses a launch and is still no claim.** `groomQueuedReason` is asked by this server's own launches alone. No label is written, no other machine sees
+it, and the skill never reads it: a session that starts on such an item from a terminal wins the claim as it always did, and the group's session skips it. It is
+the same split `orchestrator:queued` makes, kept one step smaller, because a group lasts minutes to hours and its whole queue is on the screen of the person who
+started it. The launches ask for the progress first, since a group whose session is over must not refuse anything and nobody may have a board open to notice.
+
+**Why a group starts whole or not at all, and a finish does not.** A person picked the group's items one by one, so a refused one means the pick is wrong, and
+naming every refused item lets them fix it in one go. Nobody picked the left items of a finish, so one that can no longer be groomed is dropped with its reason.
+
+**Why Stop is not the item release.** `POST /api/items/abort` starts from an item a session holds, and between two items a group's session holds none. The group
+names the session, so Stop can end it in that gap too. The release itself still goes through that route's service, with its proofs and its authority. The session
+can claim one more item while it is being stopped, so Stop looks once more afterwards.
+
+**Why a files project takes one group at a time.** Its items are files in one working tree. Two sessions writing plans there would each see the other's
+unfinished changes. A tracker project's groups meet only at their items, and each item has its reservation and its claim.
 
 ## Resolving parked items: the session decides, the server only starts it and reads
 
@@ -5074,6 +5117,9 @@ one has to pass the second proof (#877). A run-held claim, live or
 stale, and a released one are refused before the dashboard is asked anything. The release carries `authority: 'board'`, the release rule's fifth clause, which
 the `release` route never parses — so no HTTP body can reach it, and the one caller that sets it has already made one of those two proofs.
 
+`ItemsAbortService` has a second caller, a groom group's Stop (`POST /api/agents/groom-stop`), which asks it to release the item the group's session holds. It is
+the same service with the same refusals and proofs, so that route adds no write of its own.
+
 **A STALE claim is the abort route's third case (#227), and its default is the opposite of case B's.** Before it, a claim past `CLAIM_STALE_MS` was refused as
 `not claimed` on the reasoning that the protocol retires it at the next `start` — while the board went on showing it held and offered no way to let go of it.
 A stale claim is forfeit by protocol: any `start`, on any machine, retires it with no confirm, so the board doing the same behind a confirm adds no authority.
@@ -5874,9 +5920,21 @@ Three more commands publish to the issue, each after the run file is written and
   `ATTENTION_LINE` cannot import each other and agree through a source-reading guard (`test/runs/remote-runs.test.ts`, G-1). The server reads one only from an
   author `trustedAssociation` accepts (#266), the rule a claim comment is held to — anyone can comment on a public repo. **Known risk:** GitHub may not notify
   a user of their own `@mention`, and the token is the user's own; the fix for that is a GitHub App identity (spec §15), not a workaround here.
+  A park the tool words itself publishes a shorter text than the run file records (#1030, below).
 - **`heartbeat` heartbeats every claim the run still holds** — `claim` set and the stage not in `CLAIM_RELEASE_STAGES`, so `needs-answers` is included. Before
   this it stamped only `run.json`, and a review longer than fifteen minutes let the in-flight claim go stale and read as crashed on another machine. A driver
   cannot run it while its reviewers do, so a review's beats come from `keepalive` (#951), which heartbeats the same claims.
+
+**What a run publishes is public on a public repository, so it says less than the run file (#1030).** Until then the claim carried the last 20 lines every
+verify command printed, and those commands run with the driver's whole environment: a suite that ends by printing a connection string put it on the issue. The
+claim now carries each command and its result, which is the evidence behind a merge, and no output. Removing secrets by pattern was rejected, because it misses
+whatever nobody listed; the cost is that another machine's Runs page shows a red check without its output, and says which machine has it. The worktree is
+published relative to the project root, because an absolute path carries the OS user name. A park the TOOL words (`merge-check`, `worktree`, `cleanup`) has two
+texts for the same reason: SKILL.md's "your own words, never a quote" binds the driver's `--detail`, but these were composed from paths, file names and git's
+error line and posted as they were. `parkWithTexts` takes both texts as required arguments and is the only code that may hand `cmdAttention` a detail, and a
+test over the source holds that. `leftover`'s `detail` is the one tool text the driver passes on as `--detail`, so it is written to be published, and
+no `--detail` or `--note` the skill prescribes names a path on this machine (`orchestrate-prompts.test.mjs`). A claim comment written before this is not
+rewritten.
 
 And **`abort` gives every claim the run still holds back** (bug-40) — the same "still holds" predicate `heartbeat` uses, over the same queue, immediately
 before `abort` delegates to `cmdFinish`. Until bug-40 the only caller of `trackerRelease` was the `stage` path's `CLAIM_RELEASE_STAGES` check, and an abort
@@ -5925,8 +5983,9 @@ Task-48, spec §7.3. `GET /api/orchestrator/runs` carries a third top-level arra
 (`deriveRemoteRuns`, `server/src/orchestrator/remote-runs.util.ts`): group the repo's claims by `run.runId`, one queue item per issue from its newest claim,
 the run facts off any member, `finished` off whichever claim `finish` stamped. A remote item carries a verification `tail` on its LAST entry only, every
 earlier entry's emptied to `''` (#761): tails were 504 KB of a 1.09 MB payload sent every 5 s per open tab, and the client draws only the last entry's tail
-(`rowsFromLive`). The derivation itself is still rebuilt per request — it depends on the clock, and this service keeps no cache of its own. Measured again on
-2026-12-17 (#826), the whole runs route took 45–61 ms and 730 KB, against about 65 ms and 1.09 MB when #761 declined the memo, so nothing has reopened that.
+(`rowsFromLive`). Since #1030 a driver publishes no output, so only a claim an older one wrote has a tail to keep; a red last row without one reads
+`output is on <host>` in the detail sheet.
+The derivation itself is still rebuilt per request — it depends on the clock, and this service keeps no cache of its own. Measured again on 2026-12-17 (#826), the whole runs route took 45–61 ms and 730 KB, against about 65 ms and 1.09 MB when #761 declined the memo, so nothing has reopened that.
 
 **It is never a member of `runs`, for a stronger reason than `starting`'s.** `runs` means "this machine's run files, one per project", and three things lean on
 exactly that: the `RUN_IN_PROGRESS_CODE` lock, which would 409 a local Orchestrate because another machine is draining the same project — spec §7.4 says two
@@ -6302,6 +6361,39 @@ sequence counter, clear, arm and #758 deadline, written three times; the copies 
 none had. So the overlap-allowing shape has one home beside `coalesced-poll.ts`: `lib/newest-read-poll.ts`, pure of React, with `hooks/useNewestReadPoll.ts`
 as its shell. Each hook hands it the read and two handlers that write state and return the next delay, and keeps only what is its own — the clock it aims
 at, its floors and its payload guard. `test/guards/one-home.test.ts` keeps a hook from setting the poll deadline itself again.
+
+## A settings save goes through one hook, and its answer retires the reads before it
+
+Five hooks save a setting to the server: the tick breaker, the watchdog, the time zone, the reviewer and the orchestrator plugins. Each used to send its POST
+by hand, and each had learnt a different part of the job, so the same four faults sat in most of them at once (#1024):
+
+- **A late read undid a save on screen.** A GET that was in the air when the POST answered wrote the old value over the saved one. The poller could not tell,
+  since it knew only its own requests. `supersede()` on `lib/coalesced-poll.ts` retires every read started so far, and the task asks `isCurrent()` before it
+  sets state. It does not abort them: an abort lands in the task's `catch` and draws an error over a save that worked. A follow-up already queued is asked
+  after the write, so it stays current.
+- **Two quick presses on a stepper moved it one rung.** The second was computed from the value on screen, which was still the old one, so both posted the same
+  number. The unconfirmed edit is now drawn at once, and one POST goes at a time with the later edits merged behind it, because the server writes in arrival
+  order and two in flight can arrive swapped (#508, learnt in the reviewer hook and nowhere else).
+- **A lost answer read as a refusal.** `Not saved … the value shown is the one still on the server` was printed after a dropped connection too, when the write
+  may well have landed. Only a 4xx means the server said no: those routes check before they write. A 5xx does not, because the API can apply the write and
+  restart before it answers, and the Vite proxy then answers 500 for it, or a route can write and fail to read its answer back. So a 5xx, like no answer at
+  all, reads the setting again (`writeFailure`, `lib/agents.ts`). Nothing is posted a second time. And a card that never read its setting (the time zone's draws
+  the browser's zone meanwhile) does not call what it shows the server's, whatever the failure was. Nor does a card with a second pick still on its way: the
+  first one's refusal is shown at once, but the pick drawn beside it is not on the server yet.
+- **A stale whole config could revert the change that landed.** The Reviewer and Orchestrator plugins cards post everything they show, so an edit made on an
+  unconfirmed value carries the old one with it. They stay disabled until a read has succeeded, and retry that read on a timer and on focus, because a card
+  that is locked with no way out is worse than the fault. `disabled` alone does not hold the lock: a half-typed number commits on blur, so `ReviewerFields`
+  drops the draft as the lock falls and commits nothing under it. A card that posts one key at a time has no such problem and is never locked.
+
+`off` on a repo's sync has the matching case on the server. The route writes it, looks for a run once more, and puts the old interval back when it finds one; if
+that second write fails, the 409 is a refusal that did change something. Its body therefore names the stored interval, and `useTrackers` shows it with the
+sentence beside it. Before, the pill went on showing the old interval while the repo's sync was off. A refusal whose body was lost may have been that 409, and
+a 5xx may follow a write that landed, so both read the trackers again; only a 4xx read whole, naming no interval, means nothing changed. For that to be true the
+route handles one POST per repo at a time. When two tabs sent `off` while a run was starting, the second could read the first one's `off` as the old interval and
+"restore" it: both got the plain 409, and sync stayed off with nobody told.
+
+The rules live in `hooks/useSettingSave.ts` because five copies is how they drifted. `test/guards/one-home.test.ts` fails a hook that calls one of the five
+writes itself, and `test/settings/use-setting-save.test.tsx` runs one table of cases through all five.
 
 ## ui-kit draws the version chip and the What's new drawer; this board only maps its tokens and places the chip
 

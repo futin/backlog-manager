@@ -132,6 +132,16 @@ export function rowsFromLive(queue: readonly RunQueueItem[]): DetailRow[] {
   });
 }
 
+/**
+ * What stands under a verify row's command: its output, or where that output is. Another machine's run publishes each command and its result and not what the
+ * command printed (#1030), so its red row would open on an empty box. Only a red one says so: a green row's output is folded away and nobody misses it. An
+ * older driver's claim still carries the output, and that is drawn as it is.
+ */
+export function verifyOutput(verify: NonNullable<DetailRow['verify']>, remote: boolean, machine: string | null): string {
+  if (verify.tail) return verify.tail;
+  return remote && !verify.ok ? `output is on ${machine || 'the machine that ran it'}` : '';
+}
+
 /** The live poll's entry for one run as the detail sheet reads it — the run
  *  file plus the four annotations the endpoint adds. One declaration for both
  *  `RunDetail`'s `live` prop and this model's input, so the two cannot drift;

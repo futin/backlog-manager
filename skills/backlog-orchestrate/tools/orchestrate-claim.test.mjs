@@ -761,6 +761,56 @@ test('verify reads a tracker item-s Done when out of the snapshot, not out of an
   );
 });
 
+// #1030: the claim is a comment on the issue, and on a public repository anybody reads it. A row's tail is whatever a command printed with the driver's whole
+// environment behind it, and an absolute worktree path carries the OS user name; both stay in the run file on the machine that ran the item.
+test('#1030: a verify heartbeat publishes each command and its result, never the printed secret, which stays in the run file', async (t) => {
+  const { home, project } = trackerFixture(t);
+  // Assembled at run time, so the command's own text — which IS published — does not hold the needle.
+  const cmd = `node -e "console.log(['SECRET','abc'].join('-'));process.exit(1)"`;
+  fs.writeFileSync(path.join(project, 'backlog', 'verify.json'), JSON.stringify({ commands: [cmd] }));
+  const worktree = path.join(project, '.worktrees', '3');
+  fs.mkdirSync(path.join(worktree, 'backlog'), { recursive: true });
+  fs.writeFileSync(path.join(worktree, 'backlog', 'verify.json'), JSON.stringify({ commands: [cmd] }));
+
+  const { out, requests } = await withApi(claimRoutes(project), async (port) => {
+    assert.equal((await runApi(project, home, port, 'init', '--project', project)).status, 0);
+    assert.equal((await runApi(project, home, port, 'stage', '3', 'preflight')).status, 0);
+    assert.equal((await runApi(project, home, port, 'stage', '3', 'dispatched', '--worktree', worktree, '--branch', 'backlog/3')).status, 0);
+    assert.equal((await runApi(project, home, port, 'snapshot', '3')).status, 0);
+    return runApi(project, home, port, 'verify', '3', '--cwd', worktree, '--json');
+  });
+
+  assert.equal(out.status, 1, out.stderr);
+  assert.ok(!JSON.stringify(requests.map((r) => r.body ?? null)).includes('SECRET-abc'), 'the printed secret left the machine');
+  const beat = posts(requests, 'heartbeat').at(-1).body.state;
+  assert.deepEqual(beat.verification, [{ cmd, ok: false, tail: '' }]);
+  const local = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue[0];
+  assert.match(local.verification[0].tail, /SECRET-abc/, 'the run file lost the output');
+});
+
+for (const [name, worktreeOf, published] of [
+  ['inside the project root is relative to it', (project) => path.join(project, '.worktrees', '3'), '.worktrees/3'],
+  ['outside the project root is null', (project) => `${project}-elsewhere/3`, null]
+]) {
+  test(`#1030: a published worktree ${name}, and the run file keeps the absolute path`, async (t) => {
+    const { home, project } = trackerFixture(t);
+    const worktree = worktreeOf(project);
+
+    const { requests } = await withApi(claimRoutes(project), async (port) => {
+      assert.equal((await runApi(project, home, port, 'init', '--project', project)).status, 0);
+      assert.equal((await runApi(project, home, port, 'stage', '3', 'preflight')).status, 0);
+      const note = `left in place: ${worktree}`;
+      assert.equal((await runApi(project, home, port, 'stage', '3', 'dispatched', '--worktree', worktree, '--note', note)).status, 0);
+    });
+
+    const [first, second] = posts(requests, 'heartbeat').map((r) => r.body.state);
+    assert.equal(first.worktree, null, 'an item with no worktree yet');
+    assert.equal(second.worktree, published);
+    assert.ok(!second.note.includes(`${project}/`), `the note carries the project root: ${second.note}`);
+    assert.equal(JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue[0].worktree, worktree);
+  });
+}
+
 // bug-253: the snapshot is re-fetched from the live issue after every fix loop,
 // so whoever can edit the issue can change what `verify` spawns. The gate's
 // allowlist is re-applied to the snapshot right before anything runs.

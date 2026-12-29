@@ -7891,6 +7891,108 @@ test('API mode: drift reads the body as show does and takes the anchor from its 
   assert.ok(requests.every((q) => q.method === 'GET'), 'drift writes nothing')
 })
 
+// ── `plan-check`: what a groomed item lacks, asked by the groom skill before it releases one ─────────────────────────────────────────────────────────────
+//
+// `planGaps` itself is pinned in `plan-check-lib.test.mjs`. These cases pin the exit codes, because a caller tells a thin plan (4) from a failed command by
+// nothing else, and that the verb reads and never writes.
+
+const COMPLETE_PLAN = '## Plan\n\nedit `src/a.ts:3`\n\n## Verify\n\n- it is sorted\n\n## Points\n\n2, one module\n'
+const THIN_PLAN = '## Plan\n\nedit `src/a.ts:3`\n'
+// Every file under a store with its bytes, so "nothing was written" is compared rather than assumed.
+const storeBytes = (backlog) =>
+  fs
+    .readdirSync(backlog, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => [path.join(e.parentPath, e.name), fs.readFileSync(path.join(e.parentPath, e.name), 'utf8')])
+    .sort()
+
+test('plan-check: files mode is exit 0 when complete, exit 4 with one line per gap, --json carries both, and nothing is written', () => {
+  const { dir, backlog } = backlogFixture()
+  init(backlog)
+  commitFile(dir, 'src/a.ts', '1\n')
+  writeItemWithBody(backlog, 'tasks/open', 'task-1', 'x', COMPLETE_PLAN)
+  writeItemWithBody(backlog, 'tasks/open', 'task-2', 'y', THIN_PLAN)
+  const before = storeBytes(backlog)
+  assert.ok(before.length >= 2)
+
+  const complete = run(dir, 'plan-check', 'task-1')
+  assert.equal(complete.status, 0, complete.stderr)
+  assert.equal(complete.stdout, 'plan-check task-1: complete\n')
+  const completeJson = run(dir, 'plan-check', 'task-1', '--json')
+  assert.equal(completeJson.status, 0)
+  assert.deepEqual(JSON.parse(completeJson.stdout), { id: 'task-1', missing: [] })
+
+  const thin = run(dir, 'plan-check', 'task-2')
+  assert.equal(thin.status, 4, thin.stderr)
+  const lines = thin.stdout.trimEnd().split('\n')
+  assert.equal(lines.length, 2, thin.stdout)
+  assert.match(lines[0], /## Verify/)
+  assert.match(lines[1], /## Points/)
+  const thinJson = run(dir, 'plan-check', 'task-2', '--json')
+  assert.equal(thinJson.status, 4)
+  assert.deepEqual(JSON.parse(thinJson.stdout), { id: 'task-2', missing: lines })
+
+  assert.deepEqual(storeBytes(backlog), before)
+})
+
+test('plan-check: an unknown id, a missing id and a section with no plan are each exit 1, never 4', () => {
+  const { dir, backlog } = backlogFixture()
+  init(backlog)
+  writeItemWithBody(backlog, 'ideas/open', 'idea-1', 'x', 'an idea\n')
+  writeItemWithBody(backlog, 'refactors/open', 'ref-1', 'y', 'a refactor\n')
+  writeItemWithBody(backlog, 'out-of-scope', 'oos-1', 'z', 'a rejection\n')
+
+  assert.equal(run(dir, 'plan-check', 'task-99').status, 1)
+  for (const id of ['idea-1', 'ref-1', 'oos-1']) {
+    const out = run(dir, 'plan-check', id)
+    assert.equal(out.status, 1, id)
+    assert.equal(out.stdout, '')
+    assert.match(out.stderr, /only bugs and tasks have a plan/)
+  }
+  for (const args of [[], ['--json']]) {
+    const none = run(dir, 'plan-check', ...args)
+    assert.equal(none.status, run(dir, 'drift').status)
+    assert.match(none.stderr, /^usage: backlog\.mjs plan-check <id> \[--json\]/)
+  }
+})
+
+test('API mode: plan-check reads the issue body with GETs alone, exit 0 when complete and 4 with its gaps', async () => {
+  const { dir } = trackerFixture()
+  commitFile(dir, 'src/a.ts', '1\n')
+  const routes = (body, section = 'tasks') => ({
+    '/api/items': { body: { items: [apiItem({ id: '#31', section, projectPath: dir })] } },
+    '/api/items/body': { body },
+  })
+  const footer = `\n<!-- bm:groomed-at ${headOf(dir)} -->\n`
+
+  const complete = await withApi(routes(COMPLETE_PLAN + footer), async (port) => await runNode(dir, apiEnv(port), 'plan-check', '31'))
+  assert.equal(complete.out.status, 0, complete.out.stderr)
+  assert.equal(complete.out.stdout, 'plan-check #31: complete\n')
+
+  const thin = await withApi(routes(THIN_PLAN + footer), async (port) => await runNode(dir, apiEnv(port), 'plan-check', '31', '--json'))
+  assert.equal(thin.out.status, 4, thin.out.stderr)
+  const result = JSON.parse(thin.out.stdout)
+  assert.equal(result.id, '#31')
+  assert.equal(result.missing.length, 2, thin.out.stdout)
+
+  const idea = await withApi(routes('an idea\n', 'ideas'), async (port) => await runNode(dir, apiEnv(port), 'plan-check', '31'))
+  assert.equal(idea.out.status, 1)
+  assert.match(idea.out.stderr, /only bugs and tasks have a plan/)
+
+  for (const { requests } of [complete, thin, idea]) {
+    assert.ok(requests.length > 0)
+    assert.ok(requests.every((q) => q.method === 'GET'), 'plan-check writes nothing')
+  }
+})
+
+test('API mode: plan-check with the stack down gives the exit drift gives, never 4', async () => {
+  const { dir } = trackerFixture()
+  const [check, drift] = [await runNode(dir, apiEnv(1), 'plan-check', '31'), await runNode(dir, apiEnv(1), 'drift', '31')]
+  assert.equal(check.status, 5)
+  assert.equal(check.status, drift.status)
+  assert.equal(check.stdout, '')
+})
+
 // `pr-stamp` (PR origin session): the one-line origin comment a PR-opening skill appends to its body. It needs no repo, no API and no registry — only the
 // environment — so every case runs in an empty tmpdir with the child's env named outright (a bare inherited env would carry the developer's live session id).
 const stampEnv = (extra = {}) => {

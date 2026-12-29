@@ -50,6 +50,18 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   `pr-open` or `closed` newer than the last sync, and a recorded pull request that is still open (`outcomeOf`). `resolve-parked.util.ts` copies
   `resolve-lib.mjs`'s rules; change both, and `test/guards/resolve-parked-twin.test.ts` proves it. Why:
   [invariants.md](docs/subsystems/invariants.md#resolving-parked-items-the-session-decides-the-server-only-starts-it-and-reads)
+- **A groom group is a plan in memory, never a claim.** `GroomGroupsStore` holds the groups `POST /api/agents/dispatch-groom` started: never on disk, lost on
+  restart, no label and no write to an item. The body names a project and ids, never an action or a prompt: `launchGroom` derives each item's step, runs
+  `dispatch()`'s own `itemLaunchBlock` on every item, and one refusal refuses the group with all of them named (409 `refused`). `groupPrompt` composes the prompt
+  from proved ids alone, under `[backlog-group]` or `[backlog-group-finish]`, which `skills/backlog-groom/SKILL.md` matches, and it is measured against
+  `JIRA_PROMPT_MAX` before anything is reserved. The reservation takes every item in `itemSpawning` with no `await` between the last check and the last `set`,
+  and the group is stored before those entries go. `groomQueuedReason` (`shared/agent.ts`) refuses every item launch of this server while a LIVE group has the
+  item `queued`; each launch asks `GroomProgressService.refreshOpen` first, and `startingBlock` asks it again. States are DERIVED there from the items and the
+  session's row, and a failed read changes nothing; `left` exists only once the group has `ended`. An `unsure` group ends `RUN_STALE_MS` after its last change
+  with nothing in progress; a running one whose machine is confirmed gone from Settings turns `unsure`, and back once it is configured again. A `group` is
+  one-shot; a `finish` is not, has remote control on, and drops a refused item instead of refusing. A files project takes one group at a time. Stop releases
+  through `ItemsAbortService`, looks once more after the session ended, and is a 409 on an `ended` or `unsure` group. Why:
+  [invariants.md](docs/subsystems/invariants.md#a-groom-group-is-a-plan-in-memory-never-a-claim)
 - **`isItemId` accepts three shapes, and `#` is the one metacharacter among them.** `[a-z]+-\d+` (a files id), `#\d+` and the URN
   `gh:<owner>/<repo>#\d+` — still no whitespace, no newline, no quote, no `;`, no `$`. `#` is safe because nothing this predicate guards reaches a shell: the
   dispatch prompt is prose handed over JSON, and the ONE composition that concatenates caller text — the orchestrate prompt — **never carries a `#` because
@@ -133,12 +145,12 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
 - **A spawn whose outcome is unknown keeps the reservation its launch took; only one that started nothing drops it.** `launch()` (`agents.service.ts`) is the
   one place that decides: a non-2xx answer, or a connection never made (`neverConnected`, a closed set of `cause.code`s that leaves `ETIMEDOUT` out), started
   nothing and throws a plain `HttpException`; a timeout, a dropped connection, a 2xx with no session id and a desktop answer to a headless launch throw
-  `SpawnOutcomeUnknown` (`spawn-outcome.util.ts`), still a 502, whose sentence ends in `SPAWN_UNKNOWN_SUFFIX`. All six launches read it through
+  `SpawnOutcomeUnknown` (`spawn-outcome.util.ts`), still a 502, whose sentence ends in `SPAWN_UNKNOWN_SUFFIX`. Every launch reads it through
   `spawnOutcomeUnknown`, never by its text: an item dispatch keeps `itemSpawning` (home; let go early by `launchLanded`: the item's derived action changed, or a
   claim above the floor made since the launch) or marks `remoteStarting` (a remote), an orchestrate is marked
   `starting`/`remoteStarting` by the controller before the error goes on, a resume keeps `resumeSpawnAt`, a Jira launch keeps its key and branch hold
-  (`keepUnanswered`, `until`), and a pull request resolve and a parked-items resolve their entry — each for `RUN_STALE_MS` at most.
-  `test/agents/spawn-outcome.test.ts` runs one table of failures through all six; a seventh launch joins it. Why:
+  (`keepUnanswered`, `until`), a groom group keeps its items as an `unsure` group, and a pull request resolve and a parked-items resolve their entry — each for `RUN_STALE_MS` at most.
+  `test/agents/spawn-outcome.test.ts` runs one table of failures through every launch; a new one joins it. Why:
   [invariants.md](docs/subsystems/invariants.md#a-spawn-whose-outcome-is-unknown-keeps-its-reservation)
 - **The sweeper's prune keeps `paused` runs, because an entry is no longer only its bookkeeping.** `resumeSpawnAt` lives for `RUN_STALE_MS`, not "while the
   sweeper is interested"; the keep set is built in `sweep()`, not decided inside `prune()`. Why:

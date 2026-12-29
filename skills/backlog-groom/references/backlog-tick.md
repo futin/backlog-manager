@@ -55,9 +55,11 @@ whatever the prompt carries** — a files item has no author to trust, so a toke
 | Promote a refactor | the new task's printed frontmatter block is kept exactly as printed **plus** one `plan-review: true` line, in the one write that adds the six headings — carved out the way `runner-fix: true` already is in Promote step 4 | `--plan-review` on the `new tasks … --from #<n>` call |
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" body <id> --body /tmp/item.md --if-updated-at <updatedAt> --plan-review
-node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" new tasks "<title>" --body /tmp/task.md --from #<n> --plan-review
+node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" body <id> --body <tmp>/item.md --if-updated-at <updatedAt> --plan-review
+node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" new tasks "<title>" --body <tmp>/task.md --from #<n> --plan-review
 ```
+
+`<tmp>` is the directory `mktemp -d` printed for this session (SKILL.md, "In a tracker project").
 
 The files mark is read by presence, the way `runner-fix:` is: any value but `false` counts, so write exactly `plan-review: true`. The `runner-fix` judgement
 in both verdicts is untouched and independent — a plan can carry both marks; on a tracker, put both flags on the same call. Removing the mark is the person's

@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 
 import { useCoalescedPoll } from './useCoalescedFetch';
 import { useWindowFocus } from './useWindowFocus';
+import type { CoalescedPoll, PollTask } from '../lib/coalesced-poll';
 
 /**
  * The board's refresh cadence in one place (#285): `useCoalescedFetch`'s stable trigger, fired once on mount and once per window `focus` — the entry
@@ -22,8 +23,19 @@ import { useWindowFocus } from './useWindowFocus';
  * `useCoalescedFetch` stays the lower layer, for a caller that needs no mount/focus trigger — `useJiraBoard`, which triggers on its board id instead — and
  * it is what the tests and the invariant name.
  */
-export function useRefreshing<T>(task: (signal: AbortSignal) => Promise<T>, opts: { armed?: boolean; intervalMs?: number } = {}): () => Promise<T> {
-  const { trigger, focus } = useCoalescedPoll(task, opts);
+export function useRefreshing<T>(task: PollTask<T>, opts: { armed?: boolean; intervalMs?: number } = {}): () => Promise<T> {
+  return useRefreshingPoll(task, opts).trigger;
+}
+
+/**
+ * `useRefreshing` for a hook that also WRITES what it reads (`useTicks`, `useWatchdog`, `TimeZoneProvider`): the same mount and focus reads, plus the poller's
+ * `supersede`, which the write's answer calls so that a read asked before it cannot land over it (#1024).
+ */
+export function useRefreshingPoll<T>(
+  task: PollTask<T>,
+  opts: { armed?: boolean; intervalMs?: number } = {}
+): Pick<CoalescedPoll<T>, 'trigger' | 'supersede'> {
+  const { trigger, focus, supersede } = useCoalescedPoll(task, opts);
 
   useEffect(() => {
     void trigger();
@@ -31,5 +43,5 @@ export function useRefreshing<T>(task: (signal: AbortSignal) => Promise<T>, opts
 
   useWindowFocus(focus);
 
-  return trigger;
+  return { trigger, supersede };
 }

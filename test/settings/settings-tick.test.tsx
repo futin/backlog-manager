@@ -96,6 +96,32 @@ describe('TickGroup', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  // #1024: the second press used to start from the last server answer too, so it repeated the first.
+  it('two presses before the first answer move two rungs', async () => {
+    const bodies: unknown[] = [];
+    let answerFirst!: () => void;
+    global.fetch = jest.fn((url: string, init?: RequestInit) => {
+      if (init?.method !== 'POST') return respond(200, payload(3));
+      const body = JSON.parse(String(init.body)) as { haltAfter: number };
+      bodies.push(body);
+      const answer = respond(200, payload(body.haltAfter));
+      return bodies.length > 1 ? answer : new Promise<Response>((resolve) => (answerFirst = () => resolve(answer)));
+    }) as unknown as typeof fetch;
+    render(<TickGroup />);
+
+    const plus = await screen.findByRole('button', { name: 'Increase Halt after' });
+    await userEvent.click(plus);
+    expect(screen.getByLabelText('Halt after').textContent).toBe('4');
+    await userEvent.click(plus);
+    expect(screen.getByLabelText('Halt after').textContent).toBe('5');
+    expect(bodies).toEqual([{ haltAfter: 4 }]);
+
+    answerFirst();
+    await waitFor(() => expect(bodies).toEqual([{ haltAfter: 4 }, { haltAfter: 5 }]));
+    await settle();
+    expect(screen.getByLabelText('Halt after').textContent).toBe('5');
+  });
+
   it('draws the two caps beside Halt after, each showing the payload value', async () => {
     stubFetch({ get: payload(3, { maxPlans: 4, maxPrs: 6 }) });
     render(<TickGroup />);

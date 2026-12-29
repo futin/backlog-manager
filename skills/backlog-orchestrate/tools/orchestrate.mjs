@@ -186,7 +186,7 @@ const API_CALL_SPAWN_TIMEOUT_MS = API_CALL_TIMEOUT_MS + 5_000;
 // Carrying a parsed-out copy would be a second decoding of the same fact.
 //
 // The body goes to the child on STDIN, never on argv: a `state` heartbeat
-// carries a whole queue item — verification tails, usage entries, assumptions
+// carries a whole queue item — verification rows, usage entries, assumptions
 // — and argv has a length ceiling (`E2BIG`) that a long item would cross
 // silently at the worst moment.
 function apiCall(method, requestPath, body) {
@@ -2730,19 +2730,35 @@ function claimRunOf(run) {
 // record and this is a PUBLISHED shape with mixed-version readers by
 // construction, so what crosses that boundary has to be a decision rather than
 // a consequence of whatever `RunQueueItem` grew this week.
-function claimStateOf(item) {
+//
+// **It is a comment on the issue, and on a public repository anybody reads it (#1030).** So two fields say less than the run file does:
+//
+//   * `verification` keeps each row's `cmd` and `ok` — the evidence behind a merge — and publishes no output. The commands run with this driver's whole
+//     environment, so their last lines can hold a token or a connection string, and removing secrets by pattern misses whatever nobody listed. `tail` stays as
+//     `''` rather than going, because `isRunVerification` (server/src/tracker/claim-state.ts) drops a row without a string there.
+//   * paths are relative to the project root (`publishedPath`), because an absolute one carries the OS user name. The note is cut the same way: the tool
+//     itself writes the path of a tree it left in place into one.
+function claimStateOf(run, item) {
   return {
     stage: item.stage,
     stageAt: item.stageAt,
-    worktree: item.worktree,
+    worktree: publishedPath(run.project, item.worktree),
     branch: item.branch,
     sessionId: item.sessionId,
     fixLoops: item.fixLoops,
-    verification: item.verification,
+    verification: (item.verification ?? []).map(({ cmd, ok }) => ({ cmd, ok, tail: '' })),
     usage: item.usage,
     assumptions: item.assumptions,
-    note: item.note
+    note: typeof item.note === 'string' ? item.note.replaceAll(`${run.project}${path.sep}`, '') : item.note
   };
+}
+
+// A path as another machine may read it: relative to the project root, and `null` for one outside it, or for none. Only the board's hold note draws it, and
+// nothing resolves it as a path, so a lost one costs a reader one fact and never a wrong tree.
+function publishedPath(root, target) {
+  if (typeof target !== 'string' || target === '') return null;
+  const relative = path.relative(root, path.resolve(root, target));
+  return relative === '' || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative) ? null : relative;
 }
 
 /**
@@ -2779,7 +2795,7 @@ function trackerHeartbeat(run, item) {
       commentId: item.claim.commentId,
       session: sessionIdentity() ?? run.runId,
       runId: run.runId,
-      state: claimStateOf(item)
+      state: claimStateOf(run, item)
     });
     if (!res.ok) console.error(`heartbeat for ${item.id} was refused: ${apiErrorText(res, 'the API refused it')}`);
   } catch (e) {
@@ -4832,7 +4848,9 @@ function trackerAttention(run, itemId, kind, detail) {
 }
 
 // `out`: see cmdStage — `merge-check` composes this and prints its own verdict.
-function cmdAttention(argv, out = console.log) {
+// `published`: what the issue's comment says instead of `--detail`, for a park this tool words itself. Only `parkWithTexts` passes one; the driver's own
+// `--detail` is written to be published (SKILL.md's rule: its own words, never a quote) and goes out as it is.
+function cmdAttention(argv, out = console.log, published = undefined) {
   const itemId = argv[0];
   let kind;
   let detail;
@@ -4886,9 +4904,26 @@ function cmdAttention(argv, out = console.log) {
   });
   // AFTER the write, as every tracker publish in this file is: the comment is
   // a copy of an entry this machine has already recorded.
-  if (projectSource(run.project) === 'github') trackerAttention(run, itemId, kind, detail);
+  if (projectSource(run.project) === 'github') trackerAttention(run, itemId, kind, published ?? detail);
   out(JSON.stringify({ id: itemId, kind }));
   return 0;
+}
+
+/**
+ * Park an item with a detail this TOOL composed, in two texts (#1030).
+ *
+ * `local` goes to the run file, which is this machine's: it names paths, files and git's own words, because the person at this machine needs them. `published`
+ * goes to the comment on the issue, which on a public repository anybody reads. It names the branch, the base, this machine and what a person has to do, and
+ * never holds a path, a file name, or a line git or the system printed.
+ *
+ * Both are required, and this is the one place in the file that may hand `cmdAttention` a detail: with an optional second text a new caller that forgot it
+ * would publish its local one, which is the defect this replaced. `orchestrate-merge.test.mjs` fails on any other such call.
+ */
+export function parkWithTexts(itemId, local, published) {
+  for (const text of [local, published]) {
+    if (typeof text !== 'string' || text.trim() === '') throw new TypeError('parkWithTexts needs a local and a published text');
+  }
+  cmdAttention([itemId, '--kind', 'parked', '--detail', local], () => {}, published);
 }
 
 /* --- merge-check: the base tree and both merge preconditions ----------------
@@ -4909,19 +4944,30 @@ const MERGE_CHECK_USAGE = 'usage: orchestrate.mjs merge-check <itemId> [--park-o
 // empty string compared against `refs/heads/<base>` reads as a mismatch you handled rather than a command that failed.
 // A `symbolic-ref` that never answered is a third thing and says so: "a detached HEAD" would send a person to a tree that may be fine.
 //
-// Returns `null` when the tree is on the base, else the park verdict with the §9 template filled. The template has no
-// wording of its own for a detached HEAD; `<ref>` is filled as "a detached HEAD", which is the defined fill.
+// Returns `null` when the tree is on the base, else the park verdict with the §9 template filled, and `published`, the text for the issue's comment
+// (`parkWithTexts`). The template has no wording of its own for a detached HEAD; `<ref>` is filled as "a detached HEAD", which is the defined fill.
 //
 // Exported because the full command can no longer reach it with a bad tree: `treeHoldingBranch` only matches `branch
 // refs/heads/<base>`, so a detached or switched tree is never chosen, and the command creates `_base-<base>` instead.
 // What this guards now is the window inside one process, so it is tested directly on a prepared tree.
 export function baseTreePrecondition(tree, base, itemId) {
   const head = runBounded('git', ['-C', tree, 'symbolic-ref', 'HEAD'], { encoding: 'utf8', timeout: spawnTimeoutMs() }, { timeoutAsResult: true });
-  if (head.timedOut !== null) return { verdict: 'park', detail: `${head.timedOut} — branch backlog/${itemId} kept for a manual merge` };
+  const byHand = `then merge backlog/${itemId} into ${base} by hand`;
+  if (head.timedOut !== null) {
+    return {
+      verdict: 'park',
+      detail: `${head.timedOut} — branch backlog/${itemId} kept for a manual merge`,
+      published: `git did not answer in the base checkout on ${hostIdentity()} — find what stalled it, ${byHand}`
+    };
+  }
   const printed = head.status === 0 ? head.stdout.trim() : null;
   if (printed === `refs/heads/${base}`) return null;
   const ref = printed === null || printed === '' ? 'a detached HEAD' : printed;
-  return { verdict: 'park', detail: `base tree ${tree} is on ${ref}, not refs/heads/${base} — branch backlog/${itemId} kept for a manual merge` };
+  return {
+    verdict: 'park',
+    detail: `base tree ${tree} is on ${ref}, not refs/heads/${base} — branch backlog/${itemId} kept for a manual merge`,
+    published: `the base checkout on ${hostIdentity()} is not on ${base} any more — switch it back, ${byHand}`
+  };
 }
 
 // `-z` so a path with a newline or a non-ASCII byte comes back as itself rather than quoted, and `--no-renames` so a
@@ -4974,8 +5020,10 @@ function cmdMergeCheck(argv) {
   // `baseTree` is recorded as soon as it is known, BEFORE the preconditions, so a parked item still leaves §10 the path
   // of a worktree this run created. `created` is true only when this run created that path, and stays true across calls.
   const prior = readRun(dir).baseTree;
-  const park = (detail, baseTree, created) => {
-    cmdAttention([itemId, '--kind', 'parked', '--detail', detail], () => {});
+  const host = hostIdentity();
+  const byHand = `then merge ${branch} into ${base} by hand`;
+  const park = (detail, published, baseTree, created) => {
+    parkWithTexts(itemId, detail, published);
     cmdStage([itemId, 'parked'], () => {});
     console.log(JSON.stringify({ verdict: 'park', baseTree, created, detail }));
     return 0;
@@ -4988,7 +5036,12 @@ function cmdMergeCheck(argv) {
     // The scan hit its limit. Not outcome 2: "no tree holds the base" would go on to create one, over a tree that may well hold it. Parked rather than
     // thrown, because the item is already staged `merging` and an error here would leave it there.
     if (!(e instanceof OrchestrateError)) throw e;
-    return park(`${e.message} — branch ${branch} kept for a manual merge`, null, false);
+    return park(
+      `${e.message} — branch ${branch} kept for a manual merge`,
+      `git did not say which checkout on ${host} holds ${base} — find what stalled it, ${byHand}`,
+      null,
+      false
+    );
   }
   let created;
   if (tree !== null) {
@@ -5005,6 +5058,7 @@ function cmdMergeCheck(argv) {
       // `<base>` itself never gets here: outcome 1 found it. Park rather than guess.
       return park(
         `cannot create the base worktree for ${base}: ${target} already exists and does not hold ${base} — branch ${branch} kept for a manual merge`,
+        `a leftover directory on ${host} is where the checkout of ${base} for this merge would go — look at it and remove it, ${byHand}`,
         null,
         false
       );
@@ -5019,6 +5073,7 @@ function cmdMergeCheck(argv) {
         `git worktree add for ${base} did not finish within ${formatLimit(worktreeTimeoutMs())} — a post-checkout hook, a smudge filter (git-lfs) or a ` +
           `credential prompt is stalled; ${target} may hold a partial checkout — inspect it and remove it with \`git worktree remove --force\`. ` +
           `Branch ${branch} kept for a manual merge`,
+        `checking out ${base} for this merge did not finish on ${host} and may have left a partial checkout — look at it and remove it, ${byHand}`,
         null,
         false
       );
@@ -5035,6 +5090,9 @@ function cmdMergeCheck(argv) {
         held
           ? `${base} is checked out at ${held[1]} but not cleanly (git: ${message}) — branch ${branch} kept for a manual merge`
           : `could not create a base worktree for ${base} at ${target} (git: ${message}) — branch ${branch} kept for a manual merge`,
+        held
+          ? `another checkout on ${host} is in the middle of a git operation on ${base} — finish or abort it, ${byHand}`
+          : `git refused to check out ${base} for this merge on ${host} — the reason is in the run's record there; settle it, ${byHand}`,
         null,
         false
       );
@@ -5049,7 +5107,7 @@ function cmdMergeCheck(argv) {
   writeRunAtomic(dir, fresh);
 
   const failedPrecondition = baseTreePrecondition(tree, base, itemId);
-  if (failedPrecondition !== null) return park(failedPrecondition.detail, tree, created);
+  if (failedPrecondition !== null) return park(failedPrecondition.detail, failedPrecondition.published, tree, created);
 
   // Precondition 2: the base tree's uncommitted paths must not overlap the branch's. A dirty base tree is fine — the run
   // does not get to demand a clean one — but only while the dirt sits where the branch does not. Both halves run in the
@@ -5062,6 +5120,7 @@ function cmdMergeCheck(argv) {
   if (failed !== undefined) {
     return park(
       `could not compare ${branch} with the uncommitted paths in ${tree} (git: ${failed.error}) — ` + `branch ${branch} kept for a manual merge`,
+      `git could not compare ${branch} with the uncommitted edits in the base checkout on ${host} — the reason is in the run's record there; settle it, ${byHand}`,
       tree,
       created
     );
@@ -5088,6 +5147,8 @@ function cmdMergeCheck(argv) {
   return park(
     `merge would be refused: ${overlap.join(', ')} are uncommitted in ${tree} and this branch also touches them — ` +
       `commit or stash them, then merge ${branch} by hand`,
+    `merge would be refused: ${overlap.length} ${overlap.length === 1 ? 'file' : 'files'} this branch changes have uncommitted edits in the base checkout on ` +
+      `${host} — commit or stash them, then merge ${branch} by hand`,
     tree,
     created
   );
@@ -5164,9 +5225,11 @@ function probeLeftover(root, itemId, base) {
   const verdict = classifyLeftover({ branch, worktree, dir, archived });
   const probe = { branch, worktree, dir, archived, verdict };
   if (verdict === 'park') {
+    // From the project root, never absolute: the body puts this text on an `attention --detail` line, and a tracker project publishes that (#1030).
+    const shown = `.worktrees/${itemId}`;
     probe.detail =
       `unexpected leftover state for ${itemId}: branch ${branchName} ${branch ? 'exists' : 'does not exist'}; ` +
-      `worktree ${target} is ${worktree ? 'registered' : 'not registered'}; directory ${target} ${dir ? 'exists' : 'does not exist'}`;
+      `worktree ${shown} is ${worktree ? 'registered' : 'not registered'}; directory ${shown} ${dir ? 'exists' : 'does not exist'}`;
   }
   return probe;
 }
@@ -5279,7 +5342,13 @@ function cmdWorktree(argv) {
         shown.timedOut !== null
           ? `could not check that ${itemId} is in the worktree ${target}: backlog.mjs show did not finish within ${formatLimit(spawnTimeoutMs())} — find what stalled it, then re-run`
           : `${itemId} is not present in the worktree checked out from ${base} — commit backlog/ on ${base}, then re-run`;
-      cmdAttention([itemId, '--kind', 'parked', '--detail', detail], () => {});
+      // A files project publishes nothing, so nobody reads the second text today; it is here so that this caller is not the one that publishes a path the day
+      // the check above changes.
+      const published =
+        shown.timedOut !== null
+          ? `could not check that the item is on ${branch}: the check did not finish on ${hostIdentity()} — find what stalled it, then re-run`
+          : `the item is not committed on ${base}, so ${branch} does not have it — commit it there, then re-run`;
+      parkWithTexts(itemId, detail, published);
       cmdStage([itemId, 'parked'], () => {});
       console.log(JSON.stringify({ verdict: 'park', worktree: target, branch, created, detail }));
       return 0;
@@ -5409,7 +5478,10 @@ function cmdCleanup(argv) {
   // Asked again, so a second call over a finished cleanup is a no-op rather than a failure.
   const alreadyGone = kind === 'other' && /is not a working tree/.test(removed.stderr || '') && !fs.existsSync(target);
   const word = merged ? 'merged' : 'branched';
-  const park = (detail) => cmdAttention([itemId, '--kind', 'parked', '--detail', detail], () => {});
+  const host = hostIdentity();
+  // What a person has to know about the item itself comes first: the work is safe, and only the directory is left.
+  const settled = merged ? `${branch} is merged into ${base}` : `${branch} is kept, not merged into ${base}`;
+  const lookAndRemove = 'look at what is in it, then remove it by hand';
 
   // The stage never moves in this command: `stage <id> merged` already landed and was true — the branch is in the base — and a
   // park here would tell the board an item that merged did not. What differs between the outcomes is only whether a human is paged.
@@ -5419,7 +5491,11 @@ function cmdCleanup(argv) {
   } else if (kind === 'leftovers') {
     result.removed = 'leftovers';
     removeSettled = false;
-    park(`${word}; worktree ${target} would not remove cleanly — uncommitted leftovers to look at`);
+    parkWithTexts(
+      itemId,
+      `${word}; worktree ${target} would not remove cleanly — uncommitted leftovers to look at`,
+      `${settled}; its worktree on ${host} holds uncommitted leftovers — ${lookAndRemove}`
+    );
   } else if (kind === 'failed-delete') {
     // Nothing here needs a human unless the directory survives: the item merged green, git certified the tree clean before it
     // began deleting, and the run finished a cleanup git left half-done. Paging someone over that is the defect this branch
@@ -5429,7 +5505,11 @@ function cmdCleanup(argv) {
       result.removed = 'deleted';
     } else {
       result.removed = 'failed';
-      park(`${word}; worktree ${target} would not remove — git could not finish deleting it and neither could rm (${finished.error})`);
+      parkWithTexts(
+        itemId,
+        `${word}; worktree ${target} would not remove — git could not finish deleting it and neither could rm (${finished.error})`,
+        `${settled}; its worktree on ${host} could not be deleted completely — ${lookAndRemove}`
+      );
     }
   } else if (kind === 'timed-out') {
     // git was killed at the limit, somewhere between its clean check and the last file. It printed neither message, so nothing licenses `finishFailedDelete`:
@@ -5438,7 +5518,11 @@ function cmdCleanup(argv) {
     if (fs.existsSync(target)) {
       result.removed = 'failed';
       removeSettled = false;
-      park(`${word}; worktree ${target} would not remove — ${removed.timedOut}`);
+      parkWithTexts(
+        itemId,
+        `${word}; worktree ${target} would not remove — ${removed.timedOut}`,
+        `${settled}; removing its worktree on ${host} did not finish — ${lookAndRemove}`
+      );
     } else {
       result.removed = 'deleted';
     }
@@ -5447,7 +5531,11 @@ function cmdCleanup(argv) {
     // the branch is left alone too.
     result.removed = 'failed';
     removeSettled = false;
-    park(`${word}; worktree ${target} would not remove (git: ${said})`);
+    parkWithTexts(
+      itemId,
+      `${word}; worktree ${target} would not remove (git: ${said})`,
+      `${settled}; git refused to remove its worktree on ${host} — ${lookAndRemove}`
+    );
     result.gitError = said;
   }
 
@@ -7546,7 +7634,8 @@ function cmdVerify(argv) {
   // task-47, as in `stage`, `usage` and `assume`. The verification rows are
   // the one part of a queue item another machine most wants to see — they are
   // the evidence behind a merge — so publishing them is the point rather than
-  // completeness for its own sake.
+  // completeness for its own sake. Each command and its result, that is: what
+  // the command printed stays in this run file (`claimStateOf`, #1030).
   if (projectSource(run.project) === 'github') trackerHeartbeat(run, item);
 
   if (json) {

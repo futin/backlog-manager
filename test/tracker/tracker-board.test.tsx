@@ -170,11 +170,13 @@ function stubFetch(items: BacklogItem[], summaries: ProjectSummary[], runs: Orch
       ? AGENTS_STATUS
       : url.includes('/api/orchestrator/runs')
         ? runs
-        : url.includes('/api/projects')
-          ? summaries
-          : url.includes('/api/dashboards')
-            ? DASHBOARDS
-            : ({ items, errors: [] } as ItemsIndex);
+        : url.includes('/api/agents/groom-groups')
+          ? { groups: [] }
+          : url.includes('/api/projects')
+            ? summaries
+            : url.includes('/api/dashboards')
+              ? DASHBOARDS
+              : ({ items, errors: [] } as ItemsIndex);
     return Promise.resolve({ ok: true, json: () => Promise.resolve(payload) } as Response);
   }) as jest.Mock;
 }
@@ -519,6 +521,10 @@ describe('queuedStripFor', () => {
     expect(got?.title).toContain('GitHub');
   });
 
+  it('reads `queued for groom` for an item a groom group has not reached, in words of its own: no run is involved', () => {
+    expect(queuedStripFor('groom', null, null)).toEqual({ word: 'queued for groom', state: 'live' });
+  });
+
   it('draws nothing without a label', () => {
     expect(queuedStripFor(null, null, null)).toBeNull();
     expect(queuedStripFor(undefined, null, null)).toBeNull();
@@ -527,6 +533,13 @@ describe('queuedStripFor', () => {
   it('draws nothing under a live bar, whichever reading the label has', () => {
     expect(queuedStripFor('live', bar, null)).toBeNull();
     expect(queuedStripFor('stale', bar, null)).toBeNull();
+    expect(queuedStripFor('groom', bar, null)).toBeNull();
+  });
+});
+
+describe('queuedStripFor under a hold', () => {
+  it('draws nothing: being stopped for a person is the fact to act on', () => {
+    expect(queuedStripFor('groom', null, { word: 'needs you', title: 'why' })).toBeNull();
   });
 });
 

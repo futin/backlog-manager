@@ -168,7 +168,8 @@ Shared default, never this board's Settings and never the last launch (the Jira 
 branch from the ticket's last linked session, resolved against live state — [jira.md](jira.md)) — and sends its pick as `surface`; a sheet that drew no control
 sends no key. A remote pick hides it, and it waits for `useRunOn`'s `loading` the way a groom's Finish does. Under Desktop, permission mode, model, effort and
 remote control are disabled, not hidden, beside a line saying the app uses its own, and the launch button reads `open in desktop`; the answer carries no session
-id, so the sheet says `Opened in the desktop app` instead of linking to a session. The toolbar Orchestrate control opens `OrchestrateSheet`, three steps inside
+id, so the sheet says `Opened in the desktop app` instead of linking to a session. The toolbar Orchestrate control opens `OrchestrateSheet`, which has two
+sides, `Execute | Groom`. Groom is described under [Groom groups](#groom-groups); what follows is Execute, which it left as it was: three steps inside
 a `FormSheet`, with Start on the last one alone so it never sits under a scroll region whose length is the project's queue. The sheet itself holds only `step`:
 the run's state, its three reads and Start are `hooks/useOrchestrateDraft.ts`'s, the derivations `lib/orchestrate-draft.ts`'s, and each step is a presentational
 view under `board/orchestrate/` over the one `OrchestrateDraft` the hook returns (#306):
@@ -431,7 +432,9 @@ section ([invariants.md](invariants.md#a-sources-own-settings-page-may-hold-a-ho
 machine's, in the database's `trackerSync` collection. `useTrackers().saveInterval` posts `POST /api/trackers/sync` and refetches, so the pill shows the
 server's value, never the one clicked: a 2xx puts the saved interval in the held payload, the refetch replaces it, and the pill is disabled until that refetch
 has settled (#884). A write with no answer says `the server did not answer — the change may or may not be saved` and refetches too, so the next read decides. A refusal (turning a repo off under a live or paused run) keeps the old value selected and puts the server's sentence in
-the row's hint until the next pick for that repo or a read in which its interval has moved — not any read, which would wipe it within a second. Two checkouts of
+the row's hint — or shows `off`, when the refusal names it as the interval now stored because the server could not put the old one back (#1024) — until the next
+pick for that repo or a read in which its interval has moved — not any read, which would wipe it within a second. A 5xx, or a refusal
+whose body was lost on the way, refetches as well, because the change may have landed (#1024). Two checkouts of
 one repo are one key, so both rows move.
 
 Jira › Setup carries the GitLab twin (#527): a `GitLab` card (`GitlabSyncGroup`), one `Sync interval` row with the same pill. One row, not one per repo, because
@@ -449,9 +452,12 @@ it posts because the server answers a `maxUsage` outside the range with a 400), 
 ladder over the six scores: on posts `TICK_POINTS_DEFAULT`, 3, off posts `null`), and a Switch, **Auto-merge low-risk PRs** (`lowRiskAutoMerge`, default off);
 each limit's hint names the `--max-plans` / `--max-prs` / `--max-usage` / `--max-points` flag that still wins (DESIGN.md §8.6 states the exception). Each pick
 posts only its own
-key to `settings/tick.json` through `POST /api/ticks/config`, and the card is drawn from the POST's own answer; it mounts `useTicks({ live: false })`, so it
+key to `settings/tick.json` through `POST /api/ticks/config`; it shows at once, so a second press starts from it, and the POST's own answer then redraws the
+card; it mounts `useTicks({ live: false })`, so it
 never polls. When the server reports `source: "unreadable"` all six are disabled and the first hint names the file, because every write would be a 409; a
-refused save renders one red line under the controls while every value shown stays the one the server holds.
+refused save renders one red line under the controls while every value shown stays the one the server holds. A save with no answer says `The server did not
+answer — the change may or may not be saved` instead and reads the setting again, as a 5xx does with
+the server's own sentence, on this card and on the four below that save the same way (#1024).
 
 The `Time zone` card (`TimeZoneGroup`, #241), on General: one `Select` over the platform's zones, its first option `Each browser's own (<this browser's zone>)`
 — unset, `null` on the wire. It writes the `timezone` setting through `POST /api/settings/timezone`, drawn from the POST's own canonical answer. The value is
@@ -463,9 +469,10 @@ date/time formatters in every other client file.
 The `Reviewer` card (`ReviewerGroup`) closes General, with the `this machine` pill: which model and effort review a change, `Same for all groups` or `Big and
 small groups` (two pairs and the changed-line limit under which a group takes the small pair), and in both, last, `Max reviewers`: the most group reviewers one
 review may run, empty for no limit. It reads and writes `settings/review.json` through `GET`/`POST
-/api/settings/review` (`useReviewSetting`), saving on every change; the edit shows at once from an optimistic copy, saves go one POST at a time with edits made
-meanwhile coalesced into one queued POST (the server writes in arrival order, bug #508), only the newest save's answer moves the card, and a refused save puts
-the server's value back. A `fileError` answer draws a hint that the file was ignored and the defaults are shown. The pickers are one component,
+/api/settings/review` (`useReviewSetting`), saving on every change; the edit shows at once, saves go one POST at a time with edits made
+meanwhile merged into one queued POST (the server writes in arrival order, bug #508), and a refused save puts the server's value back. Every edit posts the
+whole config, so after a save with no answer the pickers are disabled until a read has shown what the server holds (#1024). A `fileError` answer draws a hint
+that the file was ignored and the defaults are shown. The pickers are one component,
 `ReviewerFields`, drawn here and in two launch sheets: the execute sheet when its finish is a PR (a groom's PR gets none) and the Orchestrate sheet's modes
 step. Each sheet seeds them once from the saved setting (`useReviewPick`), reading it once per open — the execute sheet starts the read at its first PR finish
 and keeps it across Finish flips (#534) — and sends a `review` override only when the pick differs from that seed (`reviewOverride`, `lib/agents.ts`) — never
@@ -479,15 +486,16 @@ small-group limit was red. The Runs detail sheet reads who reviewed a run as `Re
 The `Orchestrator plugins` card (`HeadlessPluginsGroup`, #625), Runs › Settings: which plugins an orchestrator run's per-item sessions still load — a `Trim
 plugins in orchestrator sessions` switch, the kept plugins as chips (`backlog-manager` first and locked, since the tool keeps it whatever the list says) and an
 add field checked against `HEADLESS_PLUGIN_SHAPE` before anything is sent. It reads and writes `settings/headless.json` through `GET`/`POST
-/api/settings/headless` (`useHeadlessSetting`); unlike the Reviewer it keeps no optimistic copy — its controls are disabled while a save is out, so one POST is
-in flight at most and the card always shows the server's answer. An `unreadable` answer disables every control and draws the server's `error` (`<file>: <reason>`, `BM_HEADLESS_FILE`'s path when set), because the server refuses to
+/api/settings/headless` (`useHeadlessSetting`); a change shows at once, and unlike the Reviewer's its controls are disabled while any save is out, and like the
+Reviewer's after one with no answer until a read succeeds (#1024). An `unreadable` answer disables every control and draws the server's `error` (`<file>:
+<reason>`, `BM_HEADLESS_FILE`'s path when set), because the server refuses to
 write over it (409).
 
 Settings writes to the server in seven places: GitHub › Settings' sync picker (#17), the `Backlog tick` card, the `Time zone` card (#241), the `Reviewer` card
 (#507), the `Orchestrator plugins` card (#625), the Dashboards page's five `POST /api/dashboards/*` writes, and the watchdog card — four knobs in the `watchdog`
 setting in MongoDB rather than in this browser, plus a `Live view` link that opens Runs › Watchdog through the same pair the rail's tree calls. Because it
 writes, it can be refused: a rejected `POST /api/agents/watchdog/config` renders one red line in its own row directly under the control it was refused for,
-while every knob keeps showing the value the server actually holds. That is a separate hook field (`saveError`) from the failed-GET `error`, because a failed
+while every knob goes back to the value the server actually holds. That is a separate hook field (`saveError`) from the failed-GET `error`, because a failed
 read replaces the whole group and a failed write must not.
 
 `contentWidth` is the one setting here whose effect is not drawn by a component at all: `fixed | full`, stamped on `<html>` as `data-width` pre-paint and by
@@ -663,8 +671,33 @@ Ticks prints the same caps per project row.
 
 **The toolbar's Orchestrate control is drawn for a tracker project too, since task-47 (phase 4a).** Task-46 kept it off with a fifth condition,
 `projectIsFiles`, because a tracker project could not then be orchestrated at all; phase 4a made it orchestratable, so that predicate is DELETED and
-`showOrchestrate` is back to its four conditions (the server's matching refusal went with it; the two were one rule stated twice). The sheet's `uncommitted`
-column already renders nothing when `GET /api/items/uncommitted` answers `known: false`, which it does for a project whose items are issues.
+`showOrchestrate` lost it again (the server's matching refusal went with it; the two were one rule stated twice). The sheet's `uncommitted`
+column already renders nothing when `GET /api/items/uncommitted` answers `known: false`, which it does for a project whose items are issues. A live or a
+starting run no longer hides the control either, since the sheet has a Groom side: it blocks the sheet's Execute side instead (`executeBlock`,
+`lib/groom-draft.ts`), and the server refuses a second run as before.
+
+### Groom groups
+
+The Orchestrate sheet's **Groom** side starts ONE session on the ungroomed items a person ticks. A group exists because a session's start-up context is most of
+what a single groom costs, so several items in one session cost far less than one session each ([skills.md](skills.md)). The sheet opens on Groom, with Execute
+disabled and its reason in words, while a run is live or starting in the project; the two sides keep their picks when switched.
+
+1. **Items.** A box per section, Bugs, Refactors, Ideas and Tasks, over one row per open item whose next step is a groom. Everything but the ideas opens ticked,
+   because an idea most often needs the user. A blocked item stays listed with the reason its own card would give and cannot be ticked. The ticks are ids: an
+   item filed while the sheet is open joins the list unticked, and one that became blocked leaves the count and the request instead of failing the whole Start.
+   Above 8 items a warning says that later plans tend to get thinner; it never refuses. While a run is starting every item is held, so one sentence stands in
+   for the list.
+2. **Modes.** Run on, permission mode, model, effort and remote control, seeded as a single launch seeds them. No finish picker, since a group always leaves its
+   plans in place, no desktop launch and no prompt. A refused Start names every refused item with its reason.
+
+A line per group stands between the band and the columns (`GroomGroupLines`), on whichever source page holds its project: how many items, then how many are done,
+in progress, queued and left, with `open session`, `stop`, `dismiss` and `Answer and finish` as its phase allows. Stop asks first, and the question says what
+becomes of the items not reached. A group on a machine that was taken out of Settings says so and offers `dismiss` alone. An ended files group names the
+command for each item it left stamped, a done one included, because the server writes no item file. Cards show the
+rest: an item the session has not reached wears the queued band as `queued for groom` and its launch button is disabled with the reason, and the item modal's
+Stop & release says how many more items that session was still to reach. Archive reads no groups, and the server refuses such a launch anyway. The words and the
+readings are `lib/groom-groups.ts`'s, over states the server decides. Why:
+[invariants.md](invariants.md#a-groom-group-is-a-plan-in-memory-never-a-claim).
 
 ## Interfaces
 
@@ -699,8 +732,14 @@ column already renders nothing when `GET /api/items/uncommitted` answers `known:
   not: it resolves to what the caller's reader returns and rejects with `no answer in 60 s` when the answer, body included, is not there in
   `POLL_FETCH_TIMEOUT_MS`. A caller's `signal` is one more way to end the read and never replaces the deadline. `sendJson(url, body, read, signal?)` sends
   every POST on the same terms, with the write's deadline.
+- `hooks/useSettingSave.ts` (#1024) — the one home of a settings save, for `useTicks`, `useWatchdog`, `TimeZoneProvider`, `useReviewSetting` and
+  `useHeadlessSetting`: one POST at a time with later edits merged into one follow-up, the unconfirmed edit handed back as `pending` to draw over the server's
+  value, and a refusal told apart from a save nobody answered (`SaveError`). `hooks/useWholeSetting.ts` adds the read for the last two, which are read once and
+  saved whole: one GET, repeated only after an unanswered save, every 15 s (`SETTING_REREAD_MS`) and on focus until one succeeds. Why:
+  [invariants.md](invariants.md#a-settings-save-goes-through-one-hook-and-its-answer-retires-the-reads-before-it).
 - `hooks/useRefreshing.ts` (#285) — `useCoalescedFetch` plus the board's mount + window-focus triggers, the one entry every coalesced poller but
-  `useJiraBoard` goes through. `TimeZoneProvider`, `ProjectsProvider` and `useOrchestratorArchive` pass no `armed` and never poll.
+  `useJiraBoard` and `useWholeSetting`'s retry goes through. `useRefreshingPoll` beside it also hands out `supersede`, for a hook that writes what it reads:
+  calling it retires the reads already asked (#1024). `TimeZoneProvider`, `ProjectsProvider` and `useOrchestratorArchive` pass no `armed` and never poll.
 - `hooks/useFetched.ts` (#285) — the keyed one-shot read: a key change reads `pending` on the render that carries it, and a
   superseded or post-unmount answer sets nothing. Its `load` is handed an `AbortSignal` that fires at that moment, so the read left behind gives its
   connection back (#915); the server's own work on it still runs to its end.
@@ -719,13 +758,17 @@ column already renders nothing when `GET /api/items/uncommitted` answers `known:
 - `hooks/useResolveParked.ts` (#251) — the runs page's one read of parked items, for the block and every row's marker. Mount and window focus, plus a 5 s poll
   while a session is live and a 60 s one otherwise, never disarmed: a session can be started from another tab. A press settles only once the page has been read
   again, failed or not, so the button never returns before the answer that would replace it. A failed read keeps the last answer.
+- `hooks/useGroomGroups.ts` — `BoardView`'s one read of the groom groups, for the lines, the cards' marks and the launch blocks. Mount and window focus, plus a
+  5 s poll while a group is not ended and a 60 s one otherwise, never disarmed: a group can be started from another tab. Every press reads the groups again,
+  failed or not, and a failed read keeps the last answer.
 - `hooks/useWatchdog.ts` — mounted by the Watchdog page alone; the runs payload it annotates comes in as a prop. Mount and window focus, plus a 5s poll
   while the sweeper reads `armed` and a 15s one otherwise (#270 — armed-only left an idle page blind to a run starting); Settings' `live: false` polls at
   neither.
 - `hooks/useTicks.ts` (`TICKS_POLL_MS`, 15 s) — the breaker's read. Mount and window focus, plus
   the 15 s poll only while `live` — the Runs › Ticks page passes `true`, Settings' card `false`. A save or a reset redraws from the POST's own answer, never a
-  follow-up GET, and a refused write lands in `saveError`, beside the failed-GET `error`, so a refusal never blanks `data`. `save` and `reset` also resolve to
-  their own outcome (`null`, or the refusal), which is what Runs › Ticks keeps per row; `saveError` is the Settings card's.
+  follow-up GET, and a refused or unanswered save lands in `saveError`, beside the failed-GET `error`, so neither blanks `data`; only an unanswered one, a
+  5xx included, reads again. `save` and `reset` also resolve to
+  their own outcome (`null`, or the message), which is what Runs › Ticks keeps per row; `saveError` is the Settings card's.
 - `hooks/useSubagents.ts` (#611) — one session's subagents, a 10 s poll mounted only by an open `SubagentDisclosure`, so closing it stops the poll. A failed read
   after a good one keeps `data` and sets `error`, which is the route's own sentence, or `malformed response` for a 200 with no `agents` array.
 - `hooks/useMachines.ts` (`MACHINES_POLL_MS`, 60 s) — `GET /api/dashboards/machines`, health and usage per machine, for Settings › Dashboards only: the page's

@@ -1893,6 +1893,10 @@ test('every exit-1 assertion in the orchestrate suites goes through assertRefuse
   const allowed = [
     { why: 'a failing command in verify.json', at: 'verify runs backlog/verify.json commands in order, capturing pass/fail and tails; exit 1 on any failure' },
     { why: 'an unspawnable command and a failing one, both red rows', at: 'verify distinguishes "could not run this command" from a command that ran and failed' },
+    {
+      why: 'a failing command that prints a secret, a red row (#1030)',
+      at: '#1030: a verify heartbeat publishes each command and its result, never the printed secret, which stays in the run file'
+    },
     { why: 'a command killed at its time limit, a red row', at: 'verify kills a command that outlives BM_VERIFY_TIMEOUT_MS and records it as a red "timed out" row, then runs the next command' }
   ];
   const dir = path.dirname(SCRIPT);

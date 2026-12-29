@@ -36,9 +36,8 @@ const TICK_COLUMN_KEYS = TABLE_COLUMNS['runs-ticks'].map((tableColumn) => tableC
  * The Reset button's two guards are this component's own, not the hook's. `useTicks.reset` is a bare awaited call; a double-click would fire two POSTs
  * (two stamps, `max(now, newest at)` each) unless the button is closed before the first settles — and `disabled` alone is a re-render away, so the in-flight
  * set is a REF read synchronously by the handler, with state only to draw the disabled button. A refusal is shown under the row it belongs to and no other,
- * so the component keeps one error per root, written from each call's OWN answer (`reset` resolves to its error, or `null`). The hook-wide `saveError` cannot
- * do that (#808): it is one slot for both writes, so with two Resets in flight the first to fail lands under whichever row was clicked last — and the Settings
- * card is now its only reader.
+ * so the component keeps one error per root, written from each call's OWN answer (`reset` resolves to its error, or `null`). One hook-wide slot
+ * could not do that (#808): with two Resets in flight the first to fail would land under whichever row was clicked last. `saveError` is the Settings card's.
  *
  * Every row, figure and sheet is drawn from ONE payload, so a figure and the rows under it cannot disagree. The 24 h figure is the one reading that moves
  * with no new payload (a tick ages out of the window), so the clock is enabled at a minute — the cadence the figure's own resolution deserves. Every stamp

@@ -119,11 +119,11 @@ export function ItemCard({
   reverify?: () => Promise<AgentsStatus>;
   /**
    * The `orchestrator:queued` reading (`queuedReading`, `lib/tracker.ts`), decided by BoardView and handed down for the same reason `stale` and `run` are:
-   * it needs the run payload and the clock, and this component owns neither. Drawn as the card's top band through `queuedStripFor`. Absent and `null`
+   * it needs the run payload and the clock, and this component owns neither; or `groom`, a groom group that has not reached the item yet. Drawn as the card's top band through `queuedStripFor`. Absent and `null`
    * both draw nothing — ArchiveView passes nothing, because a
    * card that has left the Board is not in anyone's queue worth reading.
    */
-  queued?: 'live' | 'stale' | null;
+  queued?: 'live' | 'stale' | 'groom' | null;
   /**
    * Which remote machine holds or is starting this card (multi-dashboard task 10): `running on Pro` or `Starting on Pro`, decided by BoardView (`remoteBadge`
    * over the dashboards view, else the item's own `remoteStarting` entry) and handed down for the reason `queued` is — it needs the dashboards view, the run

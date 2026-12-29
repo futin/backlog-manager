@@ -22,6 +22,7 @@ import {
   STREAM_REFUSED_HOOK,
   STREAM_USAGE,
   TEST_SESSION_ID,
+  asTracker,
   assertRefused,
   branchList,
   commitEverything,
@@ -35,15 +36,18 @@ import {
   mergeCheck,
   mergeCheckFixture,
   orchFixture,
+  publishedDetail,
   queueItem,
   readRunJson,
   run,
+  runApi,
   runAs,
   runFile,
   seedReadyTask,
   stageOf,
   trackerInspect,
   treeListing,
+  withApi,
   writeRefusals
 } from './orchestrate-test-lib.mjs';
 
@@ -343,6 +347,30 @@ test('cleanup 3e: a git refusal the tool does not know (a locked worktree) — f
   assert.ok(!branchList(fx.project).includes(`backlog/${CL_ID}`));
   assert.deepEqual(readRunJson(fx).attention, attention, 'the second call added an entry of its own');
 });
+
+// #1030: on a tracker project the entry is also a comment on the issue. The run file keeps the path and git's words; the comment holds neither.
+for (const [name, prepare, said] of [
+  ['finds uncommitted leftovers', (_fx, tree) => fs.writeFileSync(path.join(tree, 'never-committed.txt'), 'scratch\n'), /uncommitted leftovers/],
+  ['is refused by git over a locked worktree', (fx, tree) => gitOk(fx.project, 'worktree', 'lock', '--reason', 'on /mnt/usb', tree), /cannot remove a locked working tree/]
+]) {
+  test(`cleanup published text: a cleanup that ${name} — the comment names the branch and the base, never the path or git's line`, async (t) => {
+    const fx = asTracker(mergedFixture(t));
+    const tree = path.join(fx.project, '.worktrees', CL_ID);
+    prepare(fx, tree);
+
+    const { out, requests } = await withApi({ '/api/items/comment': { status: 201, body: { id: '#1' } } }, (port) =>
+      runApi(fx.project, fx.home, port, 'cleanup', CL_ID)
+    );
+
+    assert.equal(out.status, 0, out.stderr);
+    const [entry] = readRunJson(fx).attention;
+    assert.ok(entry.detail.includes(tree), entry.detail);
+    assert.match(entry.detail, said);
+    const published = publishedDetail(requests);
+    assert.ok(published.startsWith(`backlog/${CL_ID} is merged into main; `), published);
+    for (const leak of [fx.project, '.worktrees', 'never-committed', 'git:', 'fatal:', '/mnt/usb']) assert.ok(!published.includes(leak), published);
+  });
+}
 
 test('under uid 0 the three tests that need the 0555 bit report skip, never a pass that checked nothing (#428)', () => {
   // Node's runner reports a bare `return` as a pass, so a root run looked like it had proved what it never ran. Each file runs in its own child with `getuid`

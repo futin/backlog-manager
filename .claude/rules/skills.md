@@ -193,6 +193,9 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   `retro.mjs`'s is the long-form copy. `backlog.test.mjs`'s `CLI_SOURCES` is where the list of files lives — never a count in prose — and it is the only one of
   the cases that covers an entry point nobody has written yet. Why:
   [invariants.md](docs/subsystems/invariants.md#every-skill-cli-exits-through-processexitcode-never-processexit)
+- **`plan-check <id>` answers a thin plan with exit `4`, and nothing else in `backlog.mjs` may use that number.** `backlog-groom` fills the gaps on `4` and
+  treats every other non-zero exit as a check that did not run, so a stack that is down never reads as a thin plan. The verb writes nothing, in either kind of
+  project. `planGaps` (`plan-check-lib.mjs`) takes `deriveGroomed` as a parameter: `backlog.mjs` imports the lib, never the other way round.
 - **No skill tool starts a program or sends a request without a limit, and a call that hit its limit is "no answer", never "no".** Each tool file that starts
   programs has ONE runner, a function named `runBounded(command, args, { timeout, … })`, which throws when it is given no positive limit; every other line of
   the file goes through it, and every `fetch` carries a `signal`. A copy per file, never an import: a skill's `tools/` imports nothing from another's, and

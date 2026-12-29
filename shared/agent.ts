@@ -14,6 +14,7 @@ import type {
   ExecuteFinish,
   FinishAction,
   FinishFlags,
+  GroomItemState,
   HeadlessConfig,
   MachineHealth,
   MergeMode,
@@ -532,6 +533,22 @@ export function runClaimBlock(item: BacklogItem, runs: OrchestratorRunsPayload['
   // sequential within one project's store, so two checkouts can both hold
   // `bug-1` and only the path tells them apart.
   return starting.some((s) => s.project === item.projectPath) ? 'an orchestrator run is starting for this project' : null;
+}
+
+/**
+ * Why this item cannot be launched because a groom group started from the board has not reached it yet, or null. Between the group's start and the session's
+ * claim nothing on the item says it is taken, so without this a second launch would work it twice.
+ *
+ * The caller passes LIVE groups only: a group whose session is gone holds nothing, and what it did not reach can be launched at once. Only `queued` counts. An
+ * item in progress is refused by its own claim or stamp, one that is done has another next step, and one that was left is free. By project path and id, the
+ * compare `runClaimBlock` makes and for its reason: ids are unique within one project only.
+ */
+export function groomQueuedReason(
+  groups: readonly { project: string; items: readonly { id: string; state: GroomItemState }[] }[],
+  item: Pick<BacklogItem, 'projectPath' | 'id'>
+): string | null {
+  const group = groups.find((g) => g.project === item.projectPath && g.items.some((i) => i.id === item.id && i.state === 'queued'));
+  return group === undefined ? null : `${item.id} is queued in a groom of ${group.items.length} ${group.items.length === 1 ? 'item' : 'items'}`;
 }
 
 /**

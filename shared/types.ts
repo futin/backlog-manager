@@ -2136,6 +2136,77 @@ export interface AgentDispatchRequest {
 }
 
 /**
+ * Body of `POST /api/agents/dispatch-groom`: one session that grooms every item in `ids`, one after the other. It names no action and carries no prompt. The
+ * server derives the first per item and refuses the whole group when any item's next step is not a groom, and it composes the second from the ids alone.
+ */
+export interface GroomDispatchRequest {
+  project: string;
+  /** Ids as the board shows them (`#1040`, `bug-7`), each once. The session works them in an order the server picks, by the files they cite. */
+  ids: string[];
+  permissionMode: PermissionMode;
+  /** As on `AgentDispatchRequest`: dropped on the home machine when unknown, a 400 on a remote one. */
+  model?: string;
+  effort?: string;
+  /** Absent or `home` is this machine. */
+  machine?: string;
+  remoteControl: boolean;
+}
+
+/** One item that kept a group from starting, with the sentence a launch of that item alone would have been refused with. */
+export interface GroomRefusal {
+  id: string;
+  reason: string;
+}
+
+/** Where one item of a group is. `left` is every way of not being groomed: the session said why, stopped before it, or never got there. */
+export type GroomItemState = 'done' | 'in-progress' | 'queued' | 'left';
+
+/** One groom group as the board draws it: a line of `GET /api/agents/groom-groups`. */
+export interface GroomGroup {
+  id: string;
+  project: string;
+  /** `finish` is the session that asks about what a `group` left. */
+  kind: 'group' | 'finish';
+  /**
+   * `unsure`: a session may or may not be working, and nothing can say. After a launch that was not answered it has no session to link or to stop, and it never
+   * gets one. A group whose machine was taken out of Settings keeps its `sessionId`, and is `running` again once that machine is configured again.
+   */
+  phase: 'running' | 'unsure' | 'ended';
+  /** Why a group is `unsure`, or `no-sign` for one that ended without a session and with nothing ever claimed or finished. */
+  note: 'may-have-started' | 'machine-gone' | 'no-sign' | null;
+  sessionId: string | null;
+  /** The machine's id, `home` for this one. */
+  machine: string;
+  startedAt: number;
+  /** In the order the session works them. An item a newer group took is not here any more. */
+  items: { id: string; title: string; state: GroomItemState }[];
+  /** Ids of a files project whose `started:` stamp the ended session left behind. The server may not write an item file, so the line names the command. */
+  stamped: string[];
+}
+
+export interface GroomGroupsPayload {
+  /** Newest first. */
+  groups: GroomGroup[];
+}
+
+/** Body of `POST /api/agents/groom-stop`, `groom-dismiss` and `groom-finish`. */
+export interface GroomGroupRequest {
+  groupId: string;
+}
+
+/** `stopped` is false when the session was gone already. `released` is the item whose claim was let go, if the session held one. */
+export interface GroomStopResult {
+  stopped: boolean;
+  released: string | null;
+}
+
+/** `sessionId` is null when no left item could be groomed any more, and nothing was started. `dropped` says why, per item. */
+export interface GroomFinishResult {
+  sessionId: string | null;
+  dropped: GroomRefusal[];
+}
+
+/**
  * 201 body of a headless launch — the dashboard's minted session id. Every launch but a desktop item dispatch or Jira Run answers this: orchestrate, resume,
  * abort and the PR conflict resolve (`POST /api/agents/dispatch-pr-resolve`) never send a `surface`. `surface` is never present on the wire; it is typed so
  * `ItemDispatchResult` can be narrowed on it.
@@ -4339,6 +4410,7 @@ export interface ItemHold {
   /** `<user>@<host>` as the claim records it. Absent means "not recorded", never "this machine". */
   host?: string;
   branch?: string;
+  /** Relative to the project root on `host`, absent for a tree outside it (#1030). Absolute on a claim an older driver wrote. A fact to read, never a path to open. */
   worktree?: string;
   /** The run's own words from its attention comment, trusted authors only. */
   reason?: string;
@@ -4427,6 +4499,9 @@ export interface ClaimRun {
  * tool reading a run file that may predate any of them, and a reader on the
  * other side of a version gap must degrade to "says less" rather than to a
  * crash.
+ *
+ * The comment is public on a public repository, so two fields say less than the run file (#1030): every `verification` row's `tail` is `''`, and `worktree`
+ * is relative to the project root (`.worktrees/31`), `null` for a tree outside it. A claim an older driver wrote carries the output and an absolute path.
  */
 export interface ClaimState {
   stage?: RunStage;

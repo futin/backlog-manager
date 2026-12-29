@@ -275,7 +275,7 @@ const tree = () => {
     error: false,
     reload: () => {}
   };
-  const zone = { zone: 'UTC', stored: 'UTC', browser: 'UTC', save: () => Promise.resolve(), saveError: null };
+  const zone = { zone: 'UTC', stored: 'UTC', browser: 'UTC', save: () => Promise.resolve(null), saveError: null };
   // Inside a `.shell`, as `App.tsx` draws every page: the reply editor portals into it (spec 2026-11-18-jira-reply-markdown, "Where the editor's DOM goes").
   return (
     <div className="shell">

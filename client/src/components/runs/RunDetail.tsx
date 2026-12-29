@@ -5,7 +5,7 @@ import { useFetched } from '../../hooks/useFetched';
 import { useNow } from '../../hooks/useNow';
 import { fetchArchivedRun } from '../../lib/agents';
 import { projectLabel } from '../../lib/project-label';
-import { runDetailModel } from '../../lib/run-detail';
+import { runDetailModel, verifyOutput } from '../../lib/run-detail';
 import type { RunDetailLive } from '../../lib/run-detail';
 import { stagePillTone } from '../../lib/run-stage';
 import { formatTurns, formatUsd, itemStageSpans, itemUsageTotals, runStageTotals } from '../../lib/run-stats';
@@ -703,7 +703,7 @@ export function RunDetail({
                     {' '}
                     <span className={row.verify.ok ? 'run-drawer-item-verify-ok' : 'run-drawer-item-verify-bad'}>{row.verify.ok ? 'ok' : 'failed'}</span>
                   </summary>
-                  <span className="run-drawer-item-verify-tail">{row.verify.tail ?? ''}</span>
+                  <span className="run-drawer-item-verify-tail">{verifyOutput(row.verify, remote, machine)}</span>
                 </details>
               )}
               {/* #611: the item's subagents (DESIGN.md §8.4.4), on a LOCAL run only — a remote run's session lives on another machine's dashboard, which

@@ -340,12 +340,27 @@ describe('deriveRemoteRuns and verification tails', () => {
     expect(verificationOf({ verification: [{ cmd: 'pnpm test', ok: true, tail: 'x' }] })).toEqual([{ cmd: 'pnpm test', ok: true, tail: 'x' }]);
   });
 
+  it('#1030: rows a driver published without output keep cmd and ok, and a red last row stays red', () => {
+    const verification = [
+      { cmd: 'pnpm test', ok: true, tail: '' },
+      { cmd: 'pnpm run typecheck', ok: false, tail: '' }
+    ];
+    expect(verificationOf({ verification })).toEqual(verification);
+  });
+
   it('R-17: no verification in the state is an empty list', () => {
     expect(verificationOf({})).toEqual([]);
   });
 });
 
 describe('readClaimState', () => {
+  it('#1030: reads the state of an older driver, with its output and absolute worktree, and of a current one', () => {
+    const older = { worktree: '/home/someone/x/.worktrees/3', verification: [{ cmd: 'pnpm test', ok: false, tail: 'boom' }] };
+    const current = { worktree: '.worktrees/3', verification: [{ cmd: 'pnpm test', ok: false, tail: '' }] };
+    expect(readClaimState(older)).toEqual(older);
+    expect(readClaimState(current)).toEqual(current);
+  });
+
   it('R-8: drops mis-shaped fields and never throws', () => {
     expect(readClaimState({ stage: 'reviewing', fixLoops: 'two', usage: 5, extra: {} })).toEqual({ stage: 'reviewing' });
     expect(readClaimState('garbage')).toEqual({});

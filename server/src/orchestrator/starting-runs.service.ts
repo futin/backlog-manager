@@ -195,7 +195,7 @@ export class StartingRunsService {
    *      `running`, stale or not, so no new run ever lands, rule 1 never
    *      matches, and the entry survives the full RUN_STALE_MS. The board
    *      subtracted it to avoid drawing two rows for one project; every gate
-   *      bug-21 adds (a dispatch block, an Orchestrate hide, the endpoint's
+   *      bug-21 adds (a dispatch block, the sheet’s Execute side held, the endpoint's
    *      own lock) would each be wrong for fifteen minutes in exactly the
    *      same way, which is what makes "one expression the strip happens to
    *      own" the wrong home for it — and this is the only place the

@@ -225,11 +225,15 @@ export type QueuedStrip = {
  *
  * A held item keeps the band too, through `held`: both can be true of one item, and being stopped for a person is the fact to act on.
  *
+ * `groom` is the other plan: a groom group started from the board has not reached the item. Its word is its own because no run is involved, and only one of the
+ * two is ever handed in (`BoardView` lets the orchestrator's win).
+ *
  * No elapsed reading on the right: the label has no timestamp to age, and the band stays empty there rather than inventing one.
  */
-export function queuedStripFor(queued: 'live' | 'stale' | null | undefined, bar: LiveBar | null, held: HeldStrip | null): QueuedStrip | null {
+export function queuedStripFor(queued: 'live' | 'stale' | 'groom' | null | undefined, bar: LiveBar | null, held: HeldStrip | null): QueuedStrip | null {
   if (bar !== null || held !== null) return null;
   if (queued === 'live') return { word: 'queued', state: 'live' };
+  if (queued === 'groom') return { word: 'queued for groom', state: 'live' };
   if (queued === 'stale')
     return {
       word: 'queued · stale',

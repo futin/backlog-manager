@@ -68,7 +68,11 @@ tests-only or a small patch) proceeds exactly as `--auto-merge --fix`, anything 
 PR — prints one `low-risk:` line above the PR URL and leaves the PR open. The sheet's "auto-merge if low-risk" toggle is seeded from
 `prLowRiskAutoMergeDefault`, and a tick appends the flag to its execute when `tick.json`'s `lowRiskAutoMerge` is on and the lock TTL is at least 180 minutes.
 The classifier's rule is **listed or refused** (#911): every changed file must be docs, a test or patch source, and a file that is none of them refuses the
-whole change with `<path> is not on the low-risk list`. Docs are markdown-like files and `LICENSE`-type names. Tests are source files with a test name, plus
+whole change with `<path> is not on the low-risk list`. Docs are markdown-like files and `LICENSE`-type names, save the ones an agent or a tool reads as
+instructions (#1030): a `SKILL.md`, a `CLAUDE.local.md` or `AGENTS.override.md`, anything below a dot folder at any depth, and anything below a folder named
+`skills`, `agents`, `commands`, `prompts`, `rules` or `hooks` unless the path starts with `docs/` or `doc/`. Docs have no size limit, which is why a nested skill
+must not count as one. A change of any size to such a file waits for a person, except for the agent instruction files the patch list below names, a root
+`agents/*.md` among them: those stay patch source under its limits. Tests are source files with a test name, plus
 listed data extensions inside a test-data directory (`fixtures`, `__snapshots__`, `testdata`, …) below a test directory; a `testdata` or `__snapshots__` outside
 one counts as tests only when the file has a test name, and otherwise as patch. Patch source is a file with a known source extension, or an agent instruction
 file (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `agents/*.md`), in a modification of at most 3 files and 40 lines. Source that steers a tool is never patch
@@ -110,6 +114,13 @@ A groom asked for several items ("groom all open bugs") works them in one sessio
 would get alone, and never a reject without asking. `--finish pr` and a tick stay at one item. Why: over 82 groom sessions up to 2026-12-25, an item cost 37–72k
 billable tokens in a session that worked several in sequence, about 107k in a session of its own, where 60% is the start-up context, and 153k when one session
 handed its 22 bugs to six subagents. That last figure is one run, and nothing controlled for how hard the items were.
+
+The board can start the same kind of session, and its prompt then carries a marker. `[backlog-group]` means the user may be away: the session never asks, keeps
+the order it was given, and leaves an unclear item unclaimed with its question in the last message. Unclear is an open question whose answers lead to different
+plans, an item it would reject, or one that is clearly project-sized, and a doubt about size counts as not project-sized. `[backlog-group-finish]` is the session
+**Answer and finish** starts over the left items, with the user there: it looks at all of them, asks in one round before its first claim, and then grooms. An item
+already groomed or held elsewhere is skipped and named. Every groom, grouped or not, runs `plan-check` before it releases an item, and hands its texts to
+`backlog.mjs` through a directory `mktemp -d` made for that session, because two sessions sharing a fixed path can put one item's plan on another's issue.
 
 A groom that writes a plan also gives it story points, one of `1, 2, 3, 5, 8, 13`: it compares the plan with finished items of the same project
 (`backlog.mjs points-refs`), writes one line saying why under `## Points`, and sets the number with `backlog.mjs points` before it releases the item. A failed
@@ -240,6 +251,7 @@ What each verb does differently, and the seven that exist only here:
 | `comment`        | new — appends a comment. Files mode: exit `1`                                                                                                      |
 | `body`           | new — groom's body patch, behind `--if-updated-at`; a bug's or task's body gets exactly one `bm:groomed-at` footer (#322). It always sends its own session id, so a session holding the claim pins the body it wrote (#341); a `pinWarning` is one stderr line, still exit `0`. Files mode: exit `1`     |
 | `drift`          | both modes — files reads the item file, API mode the body and its footer; GET requests only (#322)                                               |
+| `plan-check`     | both modes, read as `drift` reads: `plan-check <id> [--json]` lists what a bug's or task's body lacks. Exit `4` when something is missing, `0` when nothing is; every other non-zero exit is a check that did not run |
 | `import`         | files mode ONLY — the command that moves a project INTO API mode; refused (already tracker-backed) once there                                      |
 | `review`         | new — `review <id> on\|off` sets or clears the `in-review` label through `POST /api/items/review` (execute `pr` mode). Files mode: exit `1`         |
 | `plan-review`    | new — `plan-review <id> on\|off` sets or clears the `plan-review` label through `POST /api/items/plan-review` (backlog-tick); `review`'s twin, and `off` is how a plan is approved. `new` and `body` also take `--plan-review`, so the mark lands in the same write as the plan. Files mode: exit `1`, naming the `plan-review: true` line to delete |
@@ -284,7 +296,7 @@ the suite pins by driving a whole stage sequence twice: against a server that co
 | ids                  | the BARE issue number (`31`). `--ids` accepts nothing else, naming the shape it wants                                                                 |
 | `init`               | `git pull --ff-only origin refs/heads/<base>` in the tree holding the base, BEFORE the queue is built, bounded at 60 s with terminal prompts off. A failure or a timeout refuses the init, nothing written |
 | the claim            | `stage <n> preflight` claims, and so do the first `stage` out of `parked` to a non-release stage (#250), the first one out of a `needs-answers` whose claim a resume did not take back, and a stop, `parked` or `needs-answers`, of an item never claimed or whose claim was handed over that way; every field-changing command heartbeats the state; a terminal stage releases with this run's bill, and so does `finish` for everything the run still holds on any status but `paused` — a `needs-answers` item's claim, say (reason `finished`, #240; `aborted` when `abort` ends the run, bug-40); `stage <n> merged --outcome <file>` closes the issue |
-| publishing (task-48) | `finish` stamps `finished` on the last-touched claimed item; `attention` posts a `bm:attention` comment with an `@mention`; `heartbeat`, and every beat of the `keepalive` a review starts (#951), heartbeats every held claim — all best-effort, one stderr line on failure |
+| publishing (task-48) | `finish` stamps `finished` on the last-touched claimed item; `attention` posts a `bm:attention` comment with an `@mention`; `heartbeat`, and every beat of the `keepalive` a review starts (#951), heartbeats every held claim — all best-effort, one stderr line on failure. No verify output and no path outside the project is published, and a park the tool words itself publishes a shorter text than the run file keeps (#1030) |
 | `orchestrator:queued` (task-52) | `init` adds the label to every queue item as built, within `--max`; a skip removes it from an item never claimed; `finish` and `--abort` sweep every never-claimed item. All through `POST /api/items/queue`, all advisory: a refusal is one stderr line per item, the API down or not answering is ONE line for the batch and ends it (#806), and no exit code moves. A won claim removes it server-side, so a claimed item needs nothing here |
 | `reconcile`          | each row gains `claim` (`this-run`/`other`/`released`/`none`/`unknown`, from `GET /api/items/claim`); `other` makes the suggestion `skip` |
 
@@ -300,6 +312,14 @@ recorded by `usage`) and answers `fresh` at or above 150,000 tokens, or when the
 field resumes, so a run from before the change behaves as it did. `SKILL.md` §7 copies the verdict into one of two launchers: `--resume`, or a new `claude -p`
 handed the findings and pointers in a prompt file. `retro.mjs` splits `totals.fixLoops` into `byMode.resumed` and `byMode.fresh`, so the threshold can be tuned
 from what each mode came to. Design: `docs/superpowers/specs/2026-09-25-fresh-session-fix-loop-design.md`.
+
+#### `plan-check`: what a groomed item still lacks
+
+Tasks promoted in a batch had plans about a quarter as long as those promoted alone, and nothing read the result back. `planGaps` in
+`skills/backlog/tools/plan-check-lib.mjs` lists what is missing, all of it at once: a filled `## Plan` (a bug's `## Cause` and `## Fix`, by the same
+`deriveGroomed` the board uses), one backticked path naming a file that exists or a new file in a directory that exists, a filled `## Verify`, a filled
+`## Points`. A new file has to be written with its directory, since the project's root always exists and any dotted name would pass there. The check is for
+presence and never for length, because a minimum length would only be padded. `backlog-groom` runs it before it releases an item.
 
 #### Groom drift: the anchor, `drift`, the marker and the mark (#322)
 
