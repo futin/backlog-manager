@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 // `import fs = require(...)`, not `import * as fs from 'node:fs'`: the
 // latter compiles (esModuleInterop, this repo's tsconfig) through TS's own
 // __importStar helper, which re-wraps every property as a non-configurable
@@ -274,6 +274,38 @@ describe('mergeCheck (util)', () => {
     });
 
     it('is not named when .claude is there and only the file is missing', () => {
+      expect(mergeCheck(projectRoot, homeRoot).unread).toEqual([]);
+    });
+
+    // Settings kept in a dotfiles directory the container does not mount: the read says "no such file", but there is one.
+    it('is named when it is a symlink to somewhere it cannot follow', () => {
+      const shared = join(projectRoot, '.claude', 'settings.json');
+      const home = join(homeRoot, '.claude', 'settings.json');
+      symlinkSync(join(projectRoot, 'not-mounted', 'project.json'), shared);
+      symlinkSync(join(projectRoot, 'not-mounted', 'home.json'), home);
+      expect(mergeCheck(projectRoot, homeRoot)).toMatchObject({ covered: true, unread: [shared, home] });
+    });
+
+    it('is named when its .claude is such a symlink, in the project and in the home', () => {
+      for (const root of [projectRoot, homeRoot]) {
+        rmSync(join(root, '.claude'), { recursive: true });
+        symlinkSync(join(projectRoot, 'not-mounted'), join(root, '.claude'));
+      }
+      expect(mergeCheck(projectRoot, homeRoot).unread).toEqual([
+        join(projectRoot, '.claude', 'settings.local.json'),
+        join(projectRoot, '.claude', 'settings.json'),
+        join(homeRoot, '.claude', 'settings.json')
+      ]);
+    });
+
+    it('is not named when a symlink leads to a file that is there, whose rules count', () => {
+      const target = writeRaw(join(projectRoot, 'dotfiles'), 'settings.json', JSON.stringify({ permissions: { deny: ['Bash(git merge *)'] } }));
+      symlinkSync(target, join(homeRoot, '.claude', 'settings.json'));
+      expect(mergeCheck(projectRoot, homeRoot)).toMatchObject({ covered: false, blocked: ['Bash(git merge *)'], unread: [] });
+    });
+
+    it('is not named when the project has no .claude, which is optional there', () => {
+      rmSync(join(projectRoot, '.claude'), { recursive: true });
       expect(mergeCheck(projectRoot, homeRoot).unread).toEqual([]);
     });
 

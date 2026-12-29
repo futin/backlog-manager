@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 import { mergeAllowRules } from '../../../shared/agent';
 import type { MergeCheckResult } from '../../../shared/types';
@@ -135,13 +135,31 @@ interface PermissionRules {
 
 const NO_RULES: PermissionRules = { allow: [], deny: [], ask: [] };
 
+/** Nothing at all under this name. `lstat`, because a symlink whose target is not there IS something, which a read reports as "no such file". */
+function noEntry(path: string): boolean {
+  return lstatSync(path, { throwIfNoEntry: false }) === undefined;
+}
+
+/**
+ * Whether a read's "no such file" means the settings file does not exist. `seenIn` is the directory that is always there when this process can see that far:
+ * the project itself, whose `.claude/` is optional, and `~/.claude`, which Claude Code creates on every machine it runs on. Without it the file is out of
+ * sight. So is one behind a symlink, the file's own or its `.claude/`'s, that leads somewhere this process cannot follow: settings kept in a dotfiles
+ * directory, say, that the Docker stack does not mount.
+ */
+function isAbsent(file: string, seenIn: string): boolean {
+  try {
+    const dir = dirname(file);
+    return existsSync(dir) ? noEntry(file) : dir !== seenIn && existsSync(seenIn) && noEntry(dir);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Reads one settings file's `permissions` lists, or answers `null` when what the file says is unknown: it could not be read, or it is not JSON. Never throws
  * — see `mergeCheck`'s own comment for why.
  *
- * A file that is not there has no rules, and that is an answer, but only where this process would have seen it. `seenIn` is the directory that is always
- * there when it can: the project itself, whose `.claude/` is optional, and `~/.claude`, which Claude Code creates on every machine it runs on. Without that
- * directory "no such file" means "not visible from here" and is `null` too.
+ * A file that is not there has no rules, and that is an answer, but only where this process would have seen it (`isAbsent`); otherwise it is `null` too.
  *
  * A list that is not an array (a hand-edited `"allow": "Bash(git:*)"` has been seen in the wild, singular instead of a list) is an empty one.
  */
@@ -150,7 +168,7 @@ function readRules(file: string, seenIn: string): PermissionRules | null {
   try {
     text = readFileSync(file, 'utf8');
   } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'ENOENT' && existsSync(seenIn) ? NO_RULES : null;
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' && isAbsent(file, seenIn) ? NO_RULES : null;
   }
   let parsed: unknown;
   try {
