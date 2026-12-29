@@ -36,11 +36,14 @@ export function ReviewerFields({
   value,
   onChange,
   layout = 'rows',
+  disabled,
   onLimitValidChange
 }: {
   value: ReviewConfig;
   onChange: (next: ReviewConfig) => void;
   layout?: 'rows' | 'sheet';
+  /** Every control at once: the Settings card while the server's value is unknown. */
+  disabled?: boolean;
   /** Told whether both number fields' drafts parse — `false` while either is red, `true` once neither is or the red one unmounts. */
   onLimitValidChange?: (valid: boolean) => void;
 }) {
@@ -58,6 +61,7 @@ export function ReviewerFields({
   const modelSelect = (name: PairName, label: string) => (
     <Select<'' | ReviewModel>
       label={label}
+      disabled={disabled}
       value={value[name].model ?? ''}
       options={REVIEW_MODEL_OPTIONS}
       onChange={(m) => setPair(name, { ...value[name], model: m === '' ? null : m })}
@@ -66,6 +70,7 @@ export function ReviewerFields({
   const effortSelect = (name: PairName, label: string) => (
     <Select<'' | ReviewEffort>
       label={label}
+      disabled={disabled}
       value={value[name].effort ?? ''}
       options={REVIEW_EFFORT_OPTIONS}
       onChange={(e) => setPair(name, { ...value[name], effort: e === '' ? null : e })}
@@ -74,6 +79,7 @@ export function ReviewerFields({
   const limit = (
     <LimitField
       label="Small group limit"
+      disabled={disabled}
       value={value.smallMaxLines}
       min={REVIEW_SMALL_MAX_LINES_MIN}
       max={REVIEW_SMALL_MAX_LINES_MAX}
@@ -86,6 +92,7 @@ export function ReviewerFields({
     <LimitField
       optional
       label="Max reviewers"
+      disabled={disabled}
       value={value.maxGroups ?? null}
       min={REVIEW_MAX_GROUPS_MIN}
       max={REVIEW_MAX_GROUPS_MAX}
@@ -95,7 +102,14 @@ export function ReviewerFields({
     />
   );
   const modes = (
-    <Segmented<ReviewConfig['mode']> label="Models" skin="pill" value={value.mode} options={REVIEW_MODE_OPTIONS} onChange={(mode) => onChange({ ...value, mode })} />
+    <Segmented<ReviewConfig['mode']>
+      label="Models"
+      skin="pill"
+      disabled={disabled}
+      value={value.mode}
+      options={REVIEW_MODE_OPTIONS}
+      onChange={(mode) => onChange({ ...value, mode })}
+    />
   );
 
   // Each entry is one labelled control; the two layouts differ only in the frame they put around it, so the order and the words are written once.
@@ -152,6 +166,10 @@ export function ReviewerFields({
  * one commits whatever it is given on blur and re-seeds by key, with no state in which a value is shown but refused. The draft follows `value` when the
  * committed number changes from outside (a save's answer, a seed), adjusted during render so no frame shows the stale text.
  *
+ * It also goes back to `value` when the field is disabled, and nothing is committed while it is (#1024). The attribute alone does not stop a commit: the field
+ * may hold a half-typed draft and the focus when the Settings card locks, and the blur that follows would post a whole config built on a value nobody has
+ * confirmed. Kept instead, the draft would stand after the unlock beside a sentence that calls it the server's.
+ *
  * `optional` is the cap's half: empty is a valid draft that commits `null`. It is also why that one is `type="text"`: a number input reports `''` for text it
  * cannot read, so `abc` would look like an emptied field and quietly remove the cap.
  *
@@ -169,6 +187,7 @@ function LimitField({
   max,
   parse,
   optional = false,
+  disabled,
   onCommit,
   onValidChange
 }: {
@@ -179,13 +198,14 @@ function LimitField({
   max: number;
   parse: (text: string) => number | null;
   optional?: boolean;
+  disabled?: boolean;
   onCommit: (n: number | null) => void;
   onValidChange: (valid: boolean) => void;
 }) {
   const [draft, setDraft] = useState(String(value ?? ''));
-  const [shown, setShown] = useState(value);
-  if (shown !== value) {
-    setShown(value);
+  const [shown, setShown] = useState({ value, disabled });
+  if (shown.value !== value || shown.disabled !== disabled) {
+    setShown({ value, disabled });
     setDraft(String(value ?? ''));
   }
   const parsed = parse(draft);
@@ -196,7 +216,7 @@ function LimitField({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on validity alone; see the doc comment
   }, [valid]);
   const commit = () => {
-    if (valid && parsed !== value) onCommit(parsed);
+    if (!disabled && valid && parsed !== value) onCommit(parsed);
   };
   return (
     <input
@@ -207,6 +227,7 @@ function LimitField({
       aria-invalid={valid ? undefined : true}
       title={valid ? undefined : `a whole number from ${min} to ${max}${optional ? ', or empty for no limit' : ''}`}
       value={draft}
+      disabled={disabled}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {

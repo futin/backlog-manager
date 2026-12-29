@@ -48,12 +48,18 @@ describe('SettingsErrorRow', () => {
 
 describe('SettingsNotSaved', () => {
   it('reads the singular sentence by default', () => {
-    render(<SettingsNotSaved error="boom" />);
+    render(<SettingsNotSaved error={{ message: 'boom', refused: true, valueKnown: true }} />);
     expect(screen.getByRole('alert')).toHaveTextContent('Not saved — boom. The value shown is the one still on the server.');
   });
 
   it('reads the plural sentence when plural', () => {
-    render(<SettingsNotSaved error="boom" plural />);
+    render(<SettingsNotSaved error={{ message: 'boom', refused: true, valueKnown: true }} plural />);
     expect(screen.getByRole('alert')).toHaveTextContent('Not saved — boom. The values shown are the ones still on the server.');
+  });
+
+  // #1024: after a save nobody answered, neither "Not saved" nor "still on the server" is known to be true.
+  it('claims nothing about an unanswered save while the value is unknown', () => {
+    render(<SettingsNotSaved error={{ message: 'the server did not answer — it may be saved', refused: false, valueKnown: false }} />);
+    expect(screen.getByRole('alert')).toHaveTextContent(/^The server did not answer — it may be saved\.$/);
   });
 });

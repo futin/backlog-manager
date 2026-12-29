@@ -489,9 +489,98 @@ describe('saveInterval refusals', () => {
     expect(await refusalAfterSave()).toEqual({ 'futin/x': 'refused (400)' });
   });
 
-  it('reads a body that is not JSON as the status', async () => {
+  it('reads a body that is not JSON as the status, and claims nothing about the change', async () => {
     refuseWith({ status: 502, json: () => Promise.reject(new SyntaxError('Unexpected token <')) });
-    expect(await refusalAfterSave()).toEqual({ 'futin/x': 'refused (502)' });
+    expect(await refusalAfterSave()).toEqual({ 'futin/x': 'request failed (502) — the change may or may not be saved' });
+  });
+
+  // #1024: one 409 means the `off` WAS stored and could not be undone. Read as "nothing changed", the pill kept the old interval and the next read, showing
+  // `off`, deleted the only sentence that said so.
+  describe('a refusal that names the interval now stored', () => {
+    const STUCK = 'sync cannot be turned off while a run is starting in x — and sync stayed off';
+    const at = (interval: '5m' | 'off') => payload([row({ interval, polledAt: new Date(NOW - 5_000).toISOString() })]);
+
+    function OffProbe() {
+      const { data, reload, saveInterval, refusals } = useTrackers();
+      return (
+        <div>
+          <button onClick={() => void saveInterval('futin/x', 'off')}>save</button>
+          <button onClick={reload}>reload</button>
+          <span data-testid="interval">{data?.projects[0]?.interval}</span>
+          <span data-testid="refusal">{refusals['futin/x']}</span>
+        </div>
+      );
+    }
+    const text = (id: string) => screen.getByTestId(id).textContent;
+    const press = async (name: string) => {
+      await act(async () => screen.getByRole('button', { name }).click());
+      for (let i = 0; i < 6; i++) await flush();
+    };
+
+    /** The refusal's body is `body`, or whatever a function there does; every GET after it answers `after`, or never when `after` is null. */
+    async function refuseOff(body: unknown, after: '5m' | 'off' | null, status = 409): Promise<void> {
+      let refused = false;
+      fetchMock.mockImplementation((url: string) => {
+        if (url !== '/api/trackers/sync') return !refused ? answer(at('5m')) : after === null ? new Promise(() => {}) : answer(at(after));
+        refused = true;
+        return Promise.resolve({ ok: false, status, json: typeof body === 'function' ? body : () => Promise.resolve(body) } as Response);
+      });
+      render(<OffProbe />);
+      await flush();
+      expect(text('interval')).toBe('5m');
+      await press('save');
+    }
+
+    it('shows the stuck off at once, before any read', async () => {
+      await refuseOff({ error: STUCK, interval: 'off' }, null);
+      expect([text('interval'), text('refusal')]).toEqual(['off', STUCK]);
+    });
+
+    it('keeps the sentence through the next read', async () => {
+      await refuseOff({ error: STUCK, interval: 'off' }, 'off');
+      await press('reload');
+      expect([text('interval'), text('refusal')]).toEqual(['off', STUCK]);
+    });
+
+    it('drops an older read that was out when the refusal came', async () => {
+      await refuseOff({ error: 'plain' }, '5m');
+      let late!: () => void;
+      let n = 0;
+      fetchMock.mockImplementation((url: string) => {
+        if (url === '/api/trackers/sync')
+          return Promise.resolve({ ok: false, status: 409, json: () => Promise.resolve({ error: STUCK, interval: 'off' }) } as Response);
+        n += 1;
+        return n === 1 ? new Promise((resolve) => (late = () => resolve(answer(at('5m'))))) : answer(at('off'));
+      });
+      await press('reload');
+      await press('save');
+      late();
+      for (let i = 0; i < 6; i++) await flush();
+      expect([text('interval'), text('refusal')]).toEqual(['off', STUCK]);
+    });
+
+    // The read after it answers `off`, so a refetch would move the pill: there is none.
+    it.each([[{ error: 'plain' }], [{ error: 'plain', interval: 'sometimes' }]])('leaves the pill alone for %j', async (body) => {
+      await refuseOff(body, 'off');
+      expect([text('interval'), text('refusal')]).toEqual(['5m', 'plain']);
+    });
+
+    // Neither says that nothing changed: the lost body may have been the stuck 409's, and a 5xx may follow a write that landed.
+    describe.each([
+      ['a refusal whose body was lost', 409, () => Promise.reject(new TypeError('network error')), 'request failed (409) — the change may or may not be saved'],
+      ['a 5xx with no body', 500, () => Promise.reject(new SyntaxError('Unexpected end')), 'request failed (500) — the change may or may not be saved'],
+      ['a 5xx with a sentence', 503, () => Promise.resolve({ error: 'database unavailable' }), 'database unavailable']
+    ])('%s', (_what, status, json, message) => {
+      it('reads again and shows the off that is stored', async () => {
+        await refuseOff(json, 'off', status);
+        expect(text('interval')).toBe('off');
+      });
+
+      it('keeps its message while the old interval is what the read shows', async () => {
+        await refuseOff(json, '5m', status);
+        expect([text('interval'), text('refusal')]).toEqual(['5m', message]);
+      });
+    });
   });
 
   // #884: an aborted write may have landed (#818), so the sentence may not promise otherwise, and a refetch is what finds out. The repo is `off` throughout, so

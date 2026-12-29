@@ -136,7 +136,7 @@ describe('useTicks', () => {
     await act(async () => {
       await result.current.save({ haltAfter: 4 });
     });
-    expect(result.current.saveError).toBe('/x/tick.json unreadable');
+    expect(result.current.saveError?.message).toBe('/x/tick.json unreadable');
     expect(result.current.data).toEqual(payload(3));
     expect(result.current.error).toBeNull();
     fail = false;
@@ -147,17 +147,18 @@ describe('useTicks', () => {
     expect(result.current.data).toEqual(payload(4));
   });
 
-  it('a failed reset sets saveError and keeps data', async () => {
+  it('a failed reset resolves to the refusal and keeps data', async () => {
     stubFetch({
       'GET /api/ticks': { body: payload(3) },
       'POST /api/ticks/reset': { ok: false, status: 404, body: { error: 'no tick history for that project' } }
     });
     const { result } = renderHook(() => useTicks({ live: false }));
     await flush();
+    let refusal: string | null = null;
     await act(async () => {
-      await result.current.reset('/r/zzz');
+      refusal = await result.current.reset('/r/zzz');
     });
-    expect(result.current.saveError).toBe('no tick history for that project');
+    expect(refusal).toBe('no tick history for that project');
     expect(result.current.data).toEqual(payload(3));
   });
 });

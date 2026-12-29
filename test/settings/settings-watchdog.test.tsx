@@ -385,6 +385,34 @@ describe('WatchdogGroup', () => {
 
   // --- 8: Enabled checkbox -> exactly one POST {enabled:false} --------------
 
+  // #1024: at 3, the second press posts the rung after the first press's, not the same one again.
+  it('two presses before the first answer move two rungs', async () => {
+    const at = (maxAttempts: number) => watchdogStatus({ config: { ...DEFAULT_WATCHDOG_CONFIG, maxAttempts } });
+    const bodies: unknown[] = [];
+    let answerFirst!: () => void;
+    const stub = stubFetch({ watchdog: at(3) });
+    const answered = stub.getMockImplementation()!;
+    stub.mockImplementation((url: string, init?: RequestInit) => {
+      if (init?.method !== 'POST') return answered(url, init);
+      const body = JSON.parse(String(init.body)) as { maxAttempts: number };
+      bodies.push(body);
+      const answer = jsonOk(at(body.maxAttempts));
+      return bodies.length > 1 ? answer : new Promise<Response>((resolve) => (answerFirst = () => resolve(answer)));
+    });
+    render(<WatchdogGroup />);
+
+    const plus = await screen.findByRole('button', { name: 'Increase Give up after' });
+    await userEvent.click(plus);
+    await userEvent.click(plus);
+    expect(screen.getByLabelText('Give up after').textContent).toBe('5');
+    expect(bodies).toEqual([{ maxAttempts: 4 }]);
+
+    answerFirst();
+    await waitFor(() => expect(bodies).toEqual([{ maxAttempts: 4 }, { maxAttempts: 5 }]));
+    await act(async () => {});
+    expect(screen.getByLabelText('Give up after').textContent).toBe('5');
+  });
+
   it('posts exactly {enabled:false} when the Enabled switch is turned off', async () => {
     const responded = watchdogStatus({
       config: { ...DEFAULT_WATCHDOG_CONFIG, enabled: false }
@@ -546,11 +574,11 @@ describe('WatchdogGroup', () => {
 
   const READ_ONLY = 'watchdog.json is read-only';
 
-  /** The whole group loaded normally, with every POST refused 500. */
+  /** The whole group loaded normally, with every POST refused 409. */
   function stubRefusedSave(): jest.Mock {
     return stubFetch({
       watchdog: watchdogStatus({ phase: 'idle' }),
-      onConfigPost: () => ({ status: 500, body: { error: READ_ONLY } })
+      onConfigPost: () => ({ status: 409, body: { error: READ_ONLY } })
     });
   }
 
@@ -612,7 +640,7 @@ describe('WatchdogGroup', () => {
     let refuse = true;
     stubFetch({
       watchdog: watchdogStatus({ phase: 'idle' }),
-      onConfigPost: () => (refuse ? { status: 500, body: { error: READ_ONLY } } : succeeded)
+      onConfigPost: () => (refuse ? { status: 409, body: { error: READ_ONLY } } : succeeded)
     });
     renderView();
 

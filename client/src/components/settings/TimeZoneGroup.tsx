@@ -19,8 +19,8 @@ import { Select } from '../ui/Select';
  * list leaves nothing on offer the server would have to refuse. `timeZoneOptions(stored)` splices a stored zone this browser does not list back in, so the
  * Select never silently reads as the first option for a value the server holds.
  *
- * A save redraws from the POST's own answer (the provider's contract), so `etc/utc` shows as `UTC`; a refused save keeps the server's value on screen and says
- * so in one `role="alert"` row, the wording `TickGroup` and `WatchdogGroup` use.
+ * A pick shows at once and a save redraws from the POST's own answer (the provider's contract), so `etc/utc` shows as `UTC`; a refused save keeps the server's
+ * value on screen and says so in one `role="alert"` row, the wording `TickGroup` and `WatchdogGroup` use.
  */
 export function TimeZoneGroup() {
   const { stored, browser, save, saveError } = useTimeZone();

@@ -42,6 +42,11 @@
  * task's own promise, so no hook's contract about what its trigger resolves to changes. `stop()` does not abort: a flight in the air still finishes into
  * its owner's guard, as before.
  *
+ * Why `supersede()` (#1024). A write's answer is newer than any read that was asked before it, but a read still in the air knows nothing of that and used to
+ * write its older value over the saved one. So a hook that also writes calls `supersede()` as it installs the answer, and the task asks `isCurrent()` before it
+ * sets state. The flight is not aborted: the abort would land in the task's `catch` and draw an error over a save that worked. It ends as usual, so the timer
+ * re-arms, and a follow-up queued behind it is untouched, because that one is asked after the write.
+ *
  * Pure of React on purpose: it is tested directly (`test/board/coalesced-poll.test.ts`) with fake timers and a promise the test resolves by hand.
  */
 import { deadline, POLL_FETCH_TIMEOUT_MS, timeoutError } from './http';
@@ -69,6 +74,8 @@ export interface CoalescedPoll<T> {
    * nothing and returns that read's promise — the same return to the tab asked for both (see the header).
    */
   focus: () => Promise<T>;
+  /** A write's answer has replaced the data: every read started so far reports `isCurrent() === false` from now on, the queued follow-up not (header). */
+  supersede: () => void;
 }
 
 export interface CoalescedPollOptions {
@@ -78,7 +85,10 @@ export interface CoalescedPollOptions {
   timeoutMs?: number;
 }
 
-export function createCoalescedPoll<T>(task: (signal: AbortSignal) => Promise<T>, opts: CoalescedPollOptions = {}): CoalescedPoll<T> {
+/** One read. `isCurrent` is false once a `supersede()` has retired it, and a task whose owner also writes must set no state then. */
+export type PollTask<T> = (signal: AbortSignal, isCurrent: () => boolean) => Promise<T>;
+
+export function createCoalescedPoll<T>(task: PollTask<T>, opts: CoalescedPollOptions = {}): CoalescedPoll<T> {
   const hidden = opts.hidden ?? ((): boolean => false);
   const timeoutMs = opts.timeoutMs ?? POLL_FETCH_TIMEOUT_MS;
   let active = false;
@@ -94,6 +104,9 @@ export function createCoalescedPoll<T>(task: (signal: AbortSignal) => Promise<T>
   // The promise of the flight the latest `wake` started, for one `focus` to take. Cleared by that focus, by the next `wake`, and when the flight settles or
   // another one starts.
   let woken: Promise<T> | null = null;
+  // Reads are numbered as they start; `supersede` retires every number handed out so far — a read its deadline already ended included, as it may still answer.
+  let started = 0;
+  let retired = 0;
 
   const clearTimer = (): void => {
     if (timer !== null) clearTimeout(timer);
@@ -126,9 +139,10 @@ export function createCoalescedPoll<T>(task: (signal: AbortSignal) => Promise<T>
     // `timeoutMs` 0 is no deadline: the task still gets a signal, one that never aborts.
     const limit = timeoutMs > 0 ? deadline(timeoutMs) : null;
     const signal = limit?.signal ?? new AbortController().signal;
+    const n = ++started;
     let p: Promise<T>;
     try {
-      p = task(signal);
+      p = task(signal, () => n > retired);
     } catch (e) {
       p = Promise.reject(e);
     }
@@ -205,6 +219,9 @@ export function createCoalescedPoll<T>(task: (signal: AbortSignal) => Promise<T>
       const joined = woken;
       woken = null;
       return joined ?? trigger();
+    },
+    supersede() {
+      retired = started;
     }
   };
 }

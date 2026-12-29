@@ -5,7 +5,7 @@ import { act, renderHook } from '@testing-library/react';
 
 import { useWatchdog, WATCHDOG_IDLE_POLL_MS, WATCHDOG_POLL_MS } from '../../client/src/hooks/useWatchdog';
 import { fetchWatchdog } from '../../client/src/lib/agents';
-import { POLL_FETCH_TIMEOUT_MS } from '../../client/src/lib/http';
+import { POLL_FETCH_TIMEOUT_MS, UNANSWERED_WRITE } from '../../client/src/lib/http';
 import { DEFAULT_WATCHDOG_CONFIG } from '../../shared/types';
 import type { WatchdogPhase, WatchdogStatus } from '../../shared/types';
 import { expectAbortReachesFetch } from '../helpers/abort-reaches-fetch';
@@ -322,7 +322,7 @@ describe('useWatchdog', () => {
     fetchMock.mockImplementationOnce(() =>
       Promise.resolve({
         ok: false,
-        status: 500,
+        status: 409,
         json: () => Promise.resolve({ error: 'watchdog.json is read-only' })
       } as unknown as Response)
     );
@@ -334,7 +334,9 @@ describe('useWatchdog', () => {
 
     expect(result.current.saveError).toEqual({
       field: 'tickMs',
-      message: 'watchdog.json is read-only'
+      message: 'watchdog.json is read-only',
+      refused: true,
+      valueKnown: true
     });
     expect(result.current.error).toBeNull();
     // `status` untouched: the failure was on the write, so what is on screen
@@ -355,7 +357,8 @@ describe('useWatchdog', () => {
       await result.current.save({ maxAttempts: 4 });
     });
 
-    expect(result.current.saveError?.message).toBe('network down');
+    // Nobody refused it: the POST got no answer, so the message may not promise either outcome (#1024).
+    expect(result.current.saveError).toMatchObject({ message: UNANSWERED_WRITE, refused: false });
     expect(result.current.saveError?.field).toBe('maxAttempts');
     expect(result.current.status).toEqual(mounted);
     expect(result.current.error).toBeNull();
@@ -408,7 +411,7 @@ describe('useWatchdog', () => {
     fetchMock.mockImplementationOnce(() =>
       Promise.resolve({
         ok: false,
-        status: 500,
+        status: 409,
         json: () => Promise.resolve({ error: 'watchdog.json is read-only' })
       } as unknown as Response)
     );
@@ -416,7 +419,7 @@ describe('useWatchdog', () => {
       await result.current.save({ tickMs: 120_000 });
     });
     const afterSave = result.current.saveError;
-    expect(afterSave).toEqual({ field: 'tickMs', message: 'watchdog.json is read-only' });
+    expect(afterSave).toEqual({ field: 'tickMs', message: 'watchdog.json is read-only', refused: true, valueKnown: true });
 
     // A focus refetch fires on the window's schedule, not the user's. It
     // must not erase the one line telling them their change never stuck —

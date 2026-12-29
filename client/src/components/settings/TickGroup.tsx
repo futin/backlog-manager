@@ -26,9 +26,8 @@ import { POINTS, TICK_CAP_LIMITS, TICK_HALT_LIMITS, TICK_POINTS_DEFAULT, TICK_US
  * the server reads an out-of-range FILE value back already clamped into this very range — the payload cannot carry a number the list lacks.
  *
  * `useTicks({ live: false })`: nothing in this card changes on a clock, so the 15 s poll the Runs › Ticks page arms would redraw identical output forever.
- * The mount fetch and the focus refetch remain, and they are how the card learns the number changed on another device. A save redraws from the POST's own
- * answer (the hook's contract), never from a follow-up GET, so what the stepper shows after a pick is what the server holds — if it answered 6 to a pick of 5,
- * the card says 6.
+ * The mount fetch and the focus refetch remain, and they are how the card learns the number changed on another device. A press shows at once, so a second one
+ * starts from it (#1024), and the POST's own answer then redraws the card, never a follow-up GET: if the server answered 6 to a pick of 5, the card says 6.
  *
  * Three states beside the ordinary one, each with its own wording rather than a shared "something went wrong":
  *   - no answer yet: a one-line `SettingsLoadRow` and NO control — `Loading` while the first GET is still out, `Unavailable` with the error once it failed
@@ -38,8 +37,9 @@ import { POINTS, TICK_CAP_LIMITS, TICK_HALT_LIMITS, TICK_POINTS_DEFAULT, TICK_US
  *     only and refuses every write (409, file untouched), so every stepper, field and switch is DISABLED together and the first row's hint names the file
  *     and says what to do — the one fix is by hand, and offering a control that can only fail would be the silent no-op this card exists to avoid. The Ticks
  *     page's own figures are unaffected: they read `state.json`, not this file;
- *   - a refused save (`saveError`): one `role="alert"` row under the controls, saying the pick was not saved and that the values shown are the ones still
- *     on the server. Each pick posts only its own key, so a refusal can leave no stepper off the server's value. `data` is intact in that state, which is why it is a field of its own beside the failed-GET `error` (`useTicks`' comment has the argument).
+ *   - a save that was refused or got no answer (`saveError`): one `role="alert"` row under the controls, in `SettingsNotSaved`'s words. Each pick posts only
+ *     its own key, so a refusal can leave no stepper off the server's value. `data` is intact in that state, which is why it is a field of its own beside the
+ *     failed-GET `error` (`useTicks`' comment has the argument).
  */
 function ladder(limits: { min: number; max: number }): number[] {
   return Array.from({ length: limits.max - limits.min + 1 }, (_, i) => limits.min + i);
