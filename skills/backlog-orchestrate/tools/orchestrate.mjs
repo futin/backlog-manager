@@ -1950,6 +1950,14 @@ function parseIdsArg(idsArg) {
   return [...new Set(ids)];
 }
 
+// For `init` and `plan` alike. A trailing `--ids`, `--max` or `--base` leaves its value `undefined`, which every reader below takes for "flag not given": the
+// whole queue, uncapped, at `main`. Refused for the same reason as an argument neither command knows: a limit dropped without a word starts more than was
+// asked for, unattended. An explicit empty value (`--ids ''`) is not this case and keeps its own meaning.
+function refuseBareNarrowingFlag(argv, usage) {
+  const last = argv.at(-1);
+  if (['--ids', '--max', '--base'].includes(last)) throw new OrchestrateError(`${last} needs a value\n${usage}`, 1);
+}
+
 // The ref the gate reads, the item worktree is cut from, and the finished
 // item is merged into — a run's base. `main` for a run that asked for nothing
 // else, which is every run started before task-44.
@@ -3860,6 +3868,7 @@ function cmdInit(argv) {
   // run begun before the reviewer config existed (review on the defaults, show `Reviewer: default`) from one that recorded its config.
   let reviewConfigArg;
   let reviewConfigGiven = false;
+  refuseBareNarrowingFlag(argv, INIT_USAGE);
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--project') project = argv[++i];
     else if (argv[i] === '--ids') idsArg = argv[++i];
@@ -3871,7 +3880,7 @@ function cmdInit(argv) {
     else if (argv[i] === '--review-config') {
       reviewConfigGiven = true;
       reviewConfigArg = argv[++i];
-    }
+    } else throw new OrchestrateError(`unknown argument: ${argv[i]}\n${INIT_USAGE}`, 1);
   }
 
   // Validated before anything else touches disk: an unusable --project is a
@@ -4259,12 +4268,14 @@ function cmdPlan(argv) {
   let maxArg;
   let base = BASE_REF_DEFAULT;
   let json = false;
+  refuseBareNarrowingFlag(argv, PLAN_USAGE);
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--project') project = argv[++i];
     else if (argv[i] === '--ids') idsArg = argv[++i];
     else if (argv[i] === '--max') maxArg = argv[++i];
     else if (argv[i] === '--base') base = argv[++i];
     else if (argv[i] === '--json') json = true;
+    else throw new OrchestrateError(`unknown argument: ${argv[i]}\n${PLAN_USAGE}`, 1);
   }
 
   // Same absolute-path requirement as init, for the same reason: whatever
