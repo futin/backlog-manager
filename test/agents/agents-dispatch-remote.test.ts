@@ -740,4 +740,27 @@ describe('RemoteStartingService', () => {
     expect(s.list({ nowMs: T0 + 1, claimsOn: () => [], remoteRuns: [run('pro-mac', T0 - 1), run('a@x', T0 + 1)] })).toHaveLength(1);
     expect(s.list({ nowMs: T0 + 1, claimsOn: () => [], remoteRuns: [run('pro-mac', T0)] })).toEqual([]);
   });
+
+  /* #1028 — two registered checkouts of one repo are one remote drain, so a project entry is the repo's. `/p` above resolves to no tracker and keeps its path. */
+  it('a project entry of a tracker project is its repo’s: the second checkout reads the first one’s, another repo does not', () => {
+    const checkout = (name: string, repo: string) => {
+      const root = makeProject(name, [], JSON.stringify({ kind: 'github', repo }));
+      dirs.push(root);
+      return root;
+    };
+    const [first, second, other] = [checkout('one', 'futin/x'), checkout('two', 'futin/x'), checkout('three', 'futin/y')];
+    const s = new RemoteStartingService();
+    s.markProject(first, PRO, T0);
+    expect(s.projectBlock(second, 'Pro', T0 + 1)).toMatchObject({ kind: 'orchestrate', project: first, machine: 'Pro' });
+    expect(s.projectBlock(second, 'Max', T0 + 1)).toBeNull();
+    expect(s.projectBlock(other, 'Pro', T0 + 1)).toBeNull();
+  });
+
+  it('a project entry of the second checkout dies on a run of the repo, whose `project` is the first', () => {
+    const s = new RemoteStartingService();
+    s.markProject('/second', PRO, T0);
+    const run = { project: '/p', host: 'pro-mac', startedAt: new Date(T0).toISOString() };
+    expect(s.list({ nowMs: T0 + 1, claimsOn: () => [], remoteRuns: [run] })).toHaveLength(1);
+    expect(s.list({ nowMs: T0 + 1, claimsOn: () => [], remoteRuns: [{ ...run, projects: ['/p', '/second'] }] })).toEqual([]);
+  });
 });

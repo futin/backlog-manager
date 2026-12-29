@@ -8,6 +8,7 @@ import { renderClaim } from '../../server/src/tracker/claim';
 import { readClaimState } from '../../server/src/tracker/claim-state';
 import type { WriterLookup } from '../../server/src/tracker/trust.util';
 import type { GithubComment } from '../../server/src/tracker/github.client';
+import { runIsOf } from '../../shared/agent';
 import { CLAIM_MARKER } from '../../shared/types';
 import type { ClaimRecord, ClaimRun } from '../../shared/types';
 
@@ -22,6 +23,8 @@ const NOW = Date.parse('2026-09-19T12:00:00.000Z');
 const ago = (min: number): string => new Date(NOW - min * 60_000).toISOString();
 const REPO = 'futin/x';
 const PROJECT = '/abs/tracker-here';
+/** A second registered checkout of the same repo (#1028). */
+const SECOND = '/abs/tracker-second';
 const RUN_ID = 'run-20260919-110000';
 
 const RUN: ClaimRun = {
@@ -66,7 +69,7 @@ const NO_WRITERS: WriterLookup = () => undefined;
 function derive(comments: GithubComment[], localRunIds: string[] = [], writers: WriterLookup = NO_WRITERS) {
   return deriveRemoteRuns({
     repo: REPO,
-    project: PROJECT,
+    projects: [PROJECT, SECOND],
     comments,
     issueTitle: (n) => (n === 3 ? 'Three' : null),
     localRunIds: new Set(localRunIds),
@@ -242,6 +245,27 @@ describe('deriveRemoteRuns', () => {
     expect(runs[0].project).toBe(PROJECT);
     expect(runs[0].driver).toBeNull();
     expect(runs[0].mergeModeEffective).toBe(runs[0].mergeMode);
+  });
+
+  it('a second registered checkout: the one run carries every path, project being the first (#1028)', () => {
+    const runs = derive([claimComment(3)]);
+    expect(runs).toHaveLength(1);
+    expect(runs[0].project).toBe(PROJECT);
+    expect(runs[0].projects).toEqual([PROJECT, SECOND]);
+  });
+});
+
+/* #1028 — the one answer to "is this run this checkout's". A remote run answers for every registered checkout of its repo; this machine's own runs carry no
+   `projects` and stay per checkout. */
+describe('runIsOf', () => {
+  it('a remote run is every one of its checkouts’, the second checkout included, and no other project’s', () => {
+    const run = derive([claimComment(3)])[0];
+    expect([PROJECT, SECOND, '/abs/else'].map((p) => runIsOf(run, p))).toEqual([true, true, false]);
+  });
+
+  it('a run without `projects` compares `project`', () => {
+    expect(runIsOf({ project: PROJECT }, PROJECT)).toBe(true);
+    expect(runIsOf({ project: PROJECT }, SECOND)).toBe(false);
   });
 });
 

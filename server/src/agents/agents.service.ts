@@ -38,6 +38,7 @@ import {
   pickFrom,
   projectDispatchGate,
   runClaimBlock,
+  runIsOf,
   EFFORTS,
   MODELS,
   DEFAULT_MODEL
@@ -55,7 +56,7 @@ import {
   writePauseRequest
 } from '../orchestrator/pause-control.util';
 import { WatchdogStateService } from '../orchestrator/watchdog-state.service';
-import { RemoteStartingService } from '../orchestrator/remote-starting.service';
+import { RemoteStartingService, orchestrateScope } from '../orchestrator/remote-starting.service';
 import { StartingRunsService } from '../orchestrator/starting-runs.service';
 import { RemoteRunsService } from '../orchestrator/remote-runs.service';
 import { FIX_LOOP_LIMIT_DEFAULT, JIRA_PROMPT_MAX, RESUME_LOCKED_CODE, RUN_IN_PROGRESS_CODE, RUN_STALE_MS } from '../../../shared/types';
@@ -332,12 +333,13 @@ interface LaunchOpts {
 }
 
 /**
- * One remote orchestrate between its locks and its spawn's answer. `machine` is the name the launch resolved and `since` the `renameMark` it took first, so
- * the lock check can ask what that machine is called now (#1027). Never made for a `home: true` machine: Home and each local entry reserve the project itself
- * (`StartingRunsService.reserve`), since they are one checkout and one `orchestrate.mjs init`.
+ * One remote orchestrate between its locks and its spawn's answer. `scope` is the project's repo (`orchestrateScope`), so every registered checkout of it is
+ * one drain (#1028). `machine` is the name the launch resolved and `since` the `renameMark` it took first, so the lock check can ask what that machine is
+ * called now (#1027). Never made for a `home: true` machine: Home and each local entry reserve the project itself (`StartingRunsService.reserve`), since they
+ * are one checkout and one `orchestrate.mjs init`.
  */
 interface RemoteOrchestrateSpawning {
-  project: string;
+  scope: string;
   machine: string;
   since: number;
 }
@@ -393,7 +395,7 @@ export class AgentsService {
   unqueueBudgetMs = UNQUEUE_BUDGET_MS;
 
   /**
-   * REMOTE orchestrates between their locks and their spawn's answer (#719), matched on (machine, project), the key
+   * REMOTE orchestrates between their locks and their spawn's answer (#719), matched on (machine, repo), the key
    * `remoteStarting.projectBlock` uses, so each remote's reservations are as independent as their starting records. Home's half, which every local entry
    * shares, lives in `StartingRunsService` (#877), beside the starting entries it hands over to, because `POST /api/trackers/sync` has to read
    * it and `orchestrator/` cannot import this module. Memory only, like `starting`: a restart mid-spawn loses nothing worth keeping, since the request that
@@ -1318,7 +1320,7 @@ export class AgentsService {
     // where a new request's lock check starts, can run between this `finally` and that mark — so the reservation hands straight over to the starting entry.
     // An unknown outcome hands over the same way (#877): it is thrown with the machine on it, and the controller marks before passing it on.
     // `resumeSpawnAt`, pr-resolve's reservation and `itemSpawning` are the same shape.
-    const reservation: RemoteOrchestrateSpawning = { project: req.project, machine: m.id, since };
+    const reservation: RemoteOrchestrateSpawning = { scope: orchestrateScope(req.project), machine: m.id, since };
     if (m.home) this.starting.reserve(req.project);
     else this.remoteOrchestrateSpawning.add(reservation);
     // The machine's name for the controller's mark, asked once the spawn has settled.
@@ -1523,21 +1525,27 @@ export class AgentsService {
    * `RUN_IN_PROGRESS_CODE` tells OrchestrateSheet to close and hand the screen to the Runs page, which lists home's runs, so a remote refusal
    * carrying it would close the sheet onto a page that shows nothing.
    *
-   * 1. Starting on that machine — keyed (project, machine), so a drain starting on Pro blocks a second one to Pro and nothing else. Until the remote's
+   * 1. Starting on that machine — keyed (repo, machine), so a drain starting on Pro blocks a second one to Pro and nothing else. Until the remote's
    *    first claim lands no other record says a run is coming, which is the bug-21 gap one machine over.
-   * 2. Live on that machine — a remote run of this project whose host is the machine's own. `status === 'running'`, fresh or not: `orchestrate.mjs init`
-   *    on that machine refuses any `running` run file, crashed included, so a spawn here would only boot a session that dies at `init`. A run on
-   *    another host, or one whose claims carry no host, is not this machine's and does not block.
+   * 2. Live on that machine — a remote run of this project's repo, whichever registered checkout is asking (`runIsOf`, #1028), whose host is the machine's own.
+   *    `status === 'running'`, fresh or not: `orchestrate.mjs init` on that machine refuses any `running` run file of the checkout it starts in, crashed
+   *    included, so a spawn there would only boot a session that dies at `init`. A run on another host, or one whose claims carry no host, is not this
+   *    machine's and does not block.
+   *
+   * What it cannot see: a run is known here by its cached claims alone, so one holding none is not in `listFrom`, and `init` guards one checkout, not the repo.
+   * With two clones over there, a launch into the second can then start beside a run of the first. Accepted: both work one queue, and the claims keep them on
+   * different items, exactly as for two machines draining one repo.
    */
   private remoteOrchestrateLocks(project: string, m: Machine, since: number, intervals: ReadonlyMap<string, SyncInterval>): void {
     // The reservation (#719) is `markProject` not yet written, matched per machine as it is — so it blocks a second launch to THIS machine and nothing else.
     // Both sides by the name of now (#1027): a rename may have landed since either launch read the machine list.
     const name = this.remoteStarting.nameSince(m.id, since);
-    const spawning = [...this.remoteOrchestrateSpawning].some((s) => s.project === project && this.remoteStarting.nameSince(s.machine, s.since) === name);
+    const scope = orchestrateScope(project);
+    const spawning = [...this.remoteOrchestrateSpawning].some((s) => s.scope === scope && this.remoteStarting.nameSince(s.machine, s.since) === name);
     if (spawning || this.remoteStarting.projectBlock(project, name, Date.now()) !== null) {
       throw new HttpException({ error: `${project} is already starting on ${m.label}` }, 409);
     }
-    const live = this.remoteRuns.listFrom(intervals).find((r) => r.project === project && r.host === m.host && r.status === 'running');
+    const live = this.remoteRuns.listFrom(intervals).find((r) => runIsOf(r, project) && r.host === m.host && r.status === 'running');
     if (live !== undefined) throw new HttpException({ error: `a run of ${live.repo} is live on ${m.label}` }, 409);
   }
 

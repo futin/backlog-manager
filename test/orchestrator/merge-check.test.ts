@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 // `require("node:fs")`, the same singleton Node hands back everywhere else,
 // with every property still configurable.
 import fs = require('node:fs');
+import os = require('node:os');
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Test } from '@nestjs/testing';
@@ -349,14 +350,11 @@ describe('GET /api/agents/merge-check', () => {
   beforeEach(async () => {
     projectPath = mkdtempSync(join(tmpdir(), 'bm-merge-check-http-project-'));
     otherPath = mkdtempSync(join(tmpdir(), 'bm-merge-check-http-other-'));
-    // Overrides os.homedir() (it reads $HOME on POSIX, checked fresh on every
-    // call, never cached) so this suite's answer never depends on whatever
-    // the developer running it actually has in their own
-    // ~/.claude/settings.json — without this, case 11 would be
-    // machine-dependent instead of a fixed expectation.
+    // `os.homedir()` is replaced rather than `$HOME` set: jest hands a suite its own copy of `process.env`, which the real call never reads, so setting the
+    // variable left these cases reading the home of whoever ran them. On a CI runner that home has no `.claude`, and its settings file came back as `unread`.
     homePath = mkdtempSync(join(tmpdir(), 'bm-merge-check-http-home-'));
     mkdirSync(join(homePath, '.claude'));
-    process.env.HOME = homePath;
+    jest.spyOn(os, 'homedir').mockReturnValue(homePath);
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(REGISTRY_FILE)
       .useValue(

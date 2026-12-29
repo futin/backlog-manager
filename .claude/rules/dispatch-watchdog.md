@@ -121,7 +121,8 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   both 409 with `RUN_IN_PROGRESS_CODE` — the only two 409s on this endpoint that carry a code. A _crashed_ run is an uncoded 409 naming it (with a stop on
   file it names `/backlog-orchestrate --abort`, since Runs then draws no control), and a run file
   `init` would refuse but `runs()` skips is one naming the file (`damagedRunFile`, #1027). Keep no
-  count of its 409 reasons anywhere. The starting lock includes a (machine, project) reservation (#719) added with no `await` after the locks and deleted in a
+  count of its 409 reasons anywhere. The starting lock includes an in-memory reservation (#719), home's keyed by project and a remote's by (machine, repo) (#1028),
+  added with no `await` after the locks and deleted in a
   `finally`, because the controller marks `starting`/`remoteStarting` only once the spawn has settled; a remote launch answers its own uncoded 409. Home's half,
   which every entry of this machine shares, lives in `StartingRunsService` (`reserve`, `unreserve`, `isReserved`, never in the payload), so that `POST
   /api/trackers/sync` refuses `off` on it too, and `orchestrate()` re-reads the sync setting once it holds it (#877); a remote's is

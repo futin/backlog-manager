@@ -64,14 +64,17 @@ export class RemoteRunsService {
 
   /** `list` over an interval map already read — for the caller that must not `await` between a check and the write it guards (`AgentsService.orchestrate`'s #719 reservation). */
   listFrom(intervals: ReadonlyMap<string, SyncInterval>, nowMs: number = Date.now()): RemoteRun[] {
-    // repo → THIS machine's registry path for it, first registration wins. A
-    // claim carries no path; the other machine's would mean nothing here.
-    const projects = new Map<string, string>();
+    // repo → THIS machine's registry paths for it, in registry order. A claim carries no path; the other machine's would mean nothing here. Every path and not
+    // the first alone (#1028): a claim names the repo, so a run of it is each checkout's, and a reader of the second one must find it.
+    const projects = new Map<string, string[]>();
     for (const project of this.registry.load().projects) {
       const resolved = resolveSource(project.path, TRACKER_SOURCE_KINDS);
       if (resolved.kind !== 'tracker') continue;
       const repo = resolved.marker.repo;
-      if (isRepo(repo) && !projects.has(repo)) projects.set(repo, project.path);
+      if (!isRepo(repo)) continue;
+      const paths = projects.get(repo);
+      if (paths === undefined) projects.set(repo, [project.path]);
+      else paths.push(project.path);
     }
     // An `off` repo derives nothing (#17, spec §5) — the same "says nothing" a never-synced repo gets. Its comment cache is frozen, so a claim that was
     // live when sync stopped would keep drawing another machine's run as running for as long as sync stays off: bug-55's phantom, by a different road.
@@ -82,7 +85,7 @@ export class RemoteRunsService {
 
     const localRunIds = this.orchestrator.localRunIds();
     const out: RemoteRun[] = [];
-    for (const [repo, project] of projects) {
+    for (const [repo, paths] of projects) {
       // One repo whose derivation throws says nothing, the same "says nothing" an unsynced repo gets, and every other repo still derives (#266). The
       // claims reaching `deriveRemoteRuns` are shape-checked by `parseClaim` now, so this is the second line, not the first: before it, one forged
       // comment answered 500 on every poll of the runs route — which carries this machine's own runs too — for as long as the comment sat in the cache.
@@ -90,7 +93,7 @@ export class RemoteRunsService {
         out.push(
           ...deriveRemoteRuns({
             repo,
-            project,
+            projects: paths,
             comments: this.poller.comments(repo),
             issueTitle: (n) => this.poller.issue(repo, n)?.title ?? null,
             localRunIds,

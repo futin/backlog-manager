@@ -1,8 +1,11 @@
 import { Injectable } from '@nestjs/common';
 
+import { runIsOf } from '../../../shared/agent';
 import { RUN_STALE_MS } from '../../../shared/types';
 import type { RemoteStarting } from '../../../shared/types';
+import { TRACKER_SOURCE_KINDS, resolveSource } from '../items/sources/resolve.util';
 import { CLAIM_HEARTBEAT_SKEW_MS } from '../tracker/claim';
+import { isRepo } from '../tracker/github.client';
 
 /**
  * remote-starting.service.ts — the in-memory record of "this server sent a launch to a REMOTE machine's dashboard, and nothing on the tracker shows it yet"
@@ -19,8 +22,10 @@ import { CLAIM_HEARTBEAT_SKEW_MS } from '../tracker/claim';
  *   - a card dispatch is keyed by (project, item) — `itemBlock` — and blocks a second launch of THAT ITEM to ANY machine, home included: until the remote
  *     session's first claim lands, nothing on the tracker says the item is taken, so the claim checks every other gate reads would wave a second session
  *     through onto the same issue;
- *   - a remote orchestrate is keyed by (project, machine) — `projectBlock` — and blocks a second remote orchestrate of that project to THAT machine only. Two
- *     machines may drain one tracker project at once (the claim protocol keeps their items disjoint), so it never blocks another machine, and never home.
+ *   - a remote orchestrate is keyed by (repo, machine) — `projectBlock` — and blocks a second remote orchestrate of that repo to THAT machine only. Two
+ *     machines may drain one tracker project at once (the claim protocol keeps their items disjoint), so it never blocks another machine, and never home. By
+ *     the repo and not the project's path (#1028, `orchestrateScope`): a second registered checkout of one repo is the same drain on the remote, and keyed by
+ *     path it read as free. An item entry keeps the path: its floor and its claims are read for one item, and every item gate asks the tracker as well.
  *
  * Every entry carries the `host` the machine's claims will carry (`Machine.host`, the remote's `BM_MACHINE_NAME`), copied in at mark time: that is the only
  * way `list` can tell "the claim this launch was waiting for has appeared" from "somebody else's claim has", and the machine list is re-read per request, so
@@ -35,7 +40,7 @@ import { CLAIM_HEARTBEAT_SKEW_MS } from '../tracker/claim';
  *      one or two poll intervals, and when retirement needed the claim LIVE a sweep that missed that window left the entry to rule 3, refusing the item's
  *      natural next step (`execute` on the freshly groomed item) for the full `RUN_STALE_MS` (final-review I2). A `capture` is never marked at all: it
  *      files a NEW item and never claims the one it was launched from, so its entry could only ever age out;
- *   2. a project entry — a remote run of that project on that host started at or after `requestedAt`. "At or after" for `StartingRunsService` rule 1's
+ *   2. a project entry — a remote run of that project's repo, whichever checkout it was sent from (`runIsOf`), on that host started at or after `requestedAt`. "At or after" for `StartingRunsService` rule 1's
  *      reason: a run that started before this launch is not its landing;
  *   3. age past `RUN_STALE_MS`, the app's one freshness number — a launch that never claimed in that long is a broken session, diagnosed at its dashboard.
  *
@@ -80,12 +85,13 @@ export interface RemoteStartingListInput {
   nowMs: number;
   /** Every claim on `itemId` in `project`, live and released alike — read off this machine's tracker cache; empty for a non-tracker item. */
   claimsOn: (project: string, itemId: string) => readonly ItemClaim[];
-  remoteRuns: Array<{ project: string; host: string | null; startedAt: string }>;
+  /** `projects`: every checkout the run is under. Absent reads as `project` alone. */
+  remoteRuns: Array<{ project: string; projects?: readonly string[]; host: string | null; startedAt: string }>;
 }
 
 @Injectable()
 export class RemoteStartingService {
-  /** Keyed `item\0<project>\0<itemId>` or `project\0<project>\0<machine>` — one entry per key, so a repeat launch overwrites rather than accumulates. */
+  /** Keyed `item\0<project>\0<itemId>` or `project\0<orchestrateScope>\0<machine>` — one entry per key, so a repeat launch overwrites rather than accumulates. */
   private readonly entries = new Map<string, Entry>();
 
   /**
@@ -161,7 +167,7 @@ export class RemoteStartingService {
     return claimsOn !== undefined && landed(entry, claimsOn) ? null : toPayload(entry);
   }
 
-  /** The remote orchestrate of `project` still starting on `machine`, or `null`. Rule 3 only, as `itemBlock`. */
+  /** The remote orchestrate of `project`'s repo still starting on `machine`, sent from any checkout of it, or `null`. Rule 3 only. */
   projectBlock(project: string, machine: string, nowMs: number = Date.now()): RemoteStarting | null {
     const entry = this.entries.get(projectKey(project, machine));
     return entry === undefined || stale(entry, nowMs) ? null : toPayload(entry);
@@ -189,8 +195,18 @@ function itemKey(project: string, itemId: string): string {
   return `item\0${project}\0${itemId}`;
 }
 
+/**
+ * What a remote orchestrate of `project` occupies on the machine it is sent to: the tracker repo, so every registered checkout of it answers alike (#1028) — or
+ * the path itself for a project that names none, which the launch route refuses before it asks. `AgentsService`'s in-flight reservation is keyed by this too:
+ * the two are one lock, either side of the spawn's answer, and a key they did not share would leave a gap between them.
+ */
+export function orchestrateScope(project: string): string {
+  const resolved = resolveSource(project, TRACKER_SOURCE_KINDS);
+  return resolved.kind === 'tracker' && isRepo(resolved.marker.repo) ? resolved.marker.repo : project;
+}
+
 function projectKey(project: string, machine: string): string {
-  return `project\0${project}\0${machine}`;
+  return `project\0${orchestrateScope(project)}\0${machine}`;
 }
 
 function stale(entry: Entry, nowMs: number): boolean {
@@ -206,7 +222,7 @@ function retired(entry: Entry, input: RemoteStartingListInput): boolean {
   if (entry.host === null) return false;
   if (entry.itemId !== null) return landed(entry, input.claimsOn);
   // `Date.parse` of an unreadable `startedAt` is NaN, and NaN >= anything is false: a run this reader cannot date cannot prove it is this launch's.
-  return input.remoteRuns.some((run) => run.project === entry.project && run.host === entry.host && Date.parse(run.startedAt) >= entry.requestedAt);
+  return input.remoteRuns.some((run) => runIsOf(run, entry.project) && run.host === entry.host && Date.parse(run.startedAt) >= entry.requestedAt);
 }
 
 /**

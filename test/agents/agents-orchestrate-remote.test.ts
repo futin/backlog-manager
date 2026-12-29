@@ -41,6 +41,7 @@ const PRO_TOKEN = 'tok-pro-456';
 const REMOTE_PATH = '/Users/p/bm';
 const PRO_DIRNAME = '-Users-p-bm';
 const HOME_DIRNAME = '-local-bm';
+const OTHER_REPO = 'futin/y';
 const GITHUB_MARKER = JSON.stringify({ kind: 'github', repo: FAKE_REPO });
 const HEALTH = { ok: true, remoteAnswer: true, spawnAvailable: true, spawnMaxPermission: 'auto' };
 const NOW_ISO = (offsetMs: number): string => new Date(Date.now() + offsetMs).toISOString();
@@ -100,6 +101,10 @@ describe('POST /api/agents/orchestrate with a machine', () => {
   let root: string;
   let trackerPath: string;
   let filesPath: string;
+  /** A second registered checkout of `trackerPath`'s repo, and a project of another repo (#1028). */
+  let secondPath: string;
+  let otherRepoPath: string;
+  let gh: FakeGithub;
   let settingsFile: string;
   let arm: jest.SpyInstance;
   const env = { ...process.env };
@@ -116,11 +121,13 @@ describe('POST /api/agents/orchestrate with a machine', () => {
       .useValue(
         makeRegistry([
           { name: 'bm', path: trackerPath },
-          { name: 'alpha', path: filesPath }
+          { name: 'alpha', path: filesPath },
+          { name: 'bm-second', path: secondPath },
+          { name: 'other', path: otherRepoPath }
         ])
       )
       .overrideProvider(GithubClient)
-      .useValue(new GithubClient(new FakeGithub().fetch))
+      .useValue(new GithubClient(gh.fetch))
       .compile();
     app = moduleRef.createNestApplication();
     await app.init();
@@ -141,6 +148,7 @@ describe('POST /api/agents/orchestrate with a machine', () => {
     return {
       ...fixture,
       project: trackerPath,
+      projects: [trackerPath, secondPath],
       status: 'running',
       startedAt: NOW_ISO(-60_000),
       fresh: true,
@@ -167,6 +175,13 @@ describe('POST /api/agents/orchestrate with a machine', () => {
     writeFileSync(join(trackerPath, 'backlog', 'source.json'), GITHUB_MARKER);
     filesPath = makeProject('alpha', []);
     dirs.push(filesPath);
+    secondPath = join(root, 'bm-second');
+    otherRepoPath = join(root, 'other');
+    for (const [path, repo] of [[secondPath, FAKE_REPO], [otherRepoPath, OTHER_REPO]]) {
+      mkdirSync(join(path, 'backlog'), { recursive: true });
+      writeFileSync(join(path, 'backlog', 'source.json'), JSON.stringify({ kind: 'github', repo }));
+    }
+    gh = new FakeGithub();
 
     home = await stub({
       '/api/health': HEALTH,
@@ -411,13 +426,17 @@ describe('POST /api/agents/orchestrate with a machine', () => {
       .send({ entry: { name: 'Laptop', url: pro.url, bmUrl: board.url, host: 'pro-mac', models: ['opus', 'sonnet'] }, replaces: 'Pro' })
       .expect(200);
     const refused = { error: `${trackerPath} is already starting on Laptop` };
+    const refusedSecond = { error: `${secondPath} is already starting on Laptop` };
     await post({ project: trackerPath, machine: 'Laptop' }).expect(409, refused);
+    // The repo's lock, not the path's (#1028): the other checkout is refused across the rename as well.
+    await post({ project: secondPath, machine: 'Laptop' }).expect(409, refusedSecond);
 
     parked[0].writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answer));
     expect((await first).status).toBe(status);
 
     expect((await runs()).body.remoteStarting).toMatchObject([{ kind: 'orchestrate', machine: 'Laptop' }]);
     await post({ project: trackerPath, machine: 'Laptop' }).expect(409, refused);
+    await post({ project: secondPath, machine: 'Laptop' }).expect(409, refusedSecond);
     expect(spawnsOf(pro)).toHaveLength(1);
   });
 
@@ -441,5 +460,107 @@ describe('POST /api/agents/orchestrate with a machine', () => {
     // The lock still holds for home — the run is this machine's.
     expect((await post({ project: trackerPath })).status).toBe(409);
     await post({ project: trackerPath, machine: 'Pro' }).expect(201, { sessionId: 'sess-pro' });
+  });
+
+  /**
+   * #1028 — a repo may be registered twice on this machine (a second checkout), and a claim names the repo only, so every lock a remote run or a remote
+   * launch holds is the REPO's. Keyed by the first registered path, the second checkout read as free and a second driver was spawned into the same repo.
+   */
+  describe('a second registered checkout of the repo', () => {
+    const OTHER_REMOTE_PATH = '/Users/p/other';
+    /** Pro with both repos in reach, so a refusal below is a lock's and never "not offered". */
+    async function bothReposOnPro(spawn: unknown = { sessionId: 'sess-pro' }): Promise<void> {
+      pro = await stub({
+        '/api/health': HEALTH,
+        '/api/configs': {
+          projects: [
+            { dirName: PRO_DIRNAME, path: REMOTE_PATH },
+            { dirName: '-Users-p-other', path: OTHER_REMOTE_PATH }
+          ]
+        },
+        '/api/account': ACCOUNT,
+        '/api/usage/profile': PROFILE,
+        '/api/spawn': spawn
+      });
+      board = await stub({
+        '/api/projects': [
+          { name: 'bm', path: REMOTE_PATH, source: 'github', repo: FAKE_REPO, interval: '1m' },
+          { name: 'other', path: OTHER_REMOTE_PATH, source: 'github', repo: OTHER_REPO, interval: '1m' }
+        ]
+      });
+    }
+
+    /** A live run of `FAKE_REPO` driven on `host`, as its claim comment reads — derived by the real `RemoteRunsService`, since which paths it answers for is the point. */
+    async function liveRunOn(host: string): Promise<void> {
+      gh.issue({ number: 3, title: 'three' });
+      gh.claim(
+        {
+          v: 1,
+          session: 'pro-driver',
+          phase: 'execute',
+          at: NOW_ISO(-60_000),
+          heartbeat: NOW_ISO(-1_000),
+          host,
+          counters: { groomElapsed: 0, executeElapsed: 0, groomTokens: 0, executeTokens: 0 },
+          run: { runId: 'run-20261229-100000', startedAt: NOW_ISO(-60_000), mergeMode: 'pr', questionMode: 'park', maxItems: null, base: 'main' }
+        },
+        3
+      );
+      const poller = app!.get(TrackerPollerService);
+      await poller.tick();
+      poller.disarm();
+    }
+
+    it("a live remote run on Pro's host 409s a Pro orchestrate from either checkout, and not one of another repo", async () => {
+      await bothReposOnPro();
+      gh.addRepo(OTHER_REPO);
+      await start();
+      await liveRunOn('pro-mac');
+      for (const project of [trackerPath, secondPath]) {
+        await post({ project, machine: 'Pro' }).expect(409, { error: `a run of ${FAKE_REPO} is live on Pro` });
+      }
+      expect(spawnsOf(pro)).toEqual([]);
+
+      await post({ project: otherRepoPath, machine: 'Pro' }).expect(201, { sessionId: 'sess-pro' });
+    });
+
+    it('a launch to Pro from the first checkout blocks one from the second, and not one of another repo', async () => {
+      await bothReposOnPro();
+      await start();
+      await post({ project: trackerPath, machine: 'Pro' }).expect(201);
+      await post({ project: secondPath, machine: 'Pro' }).expect(409, { error: `${secondPath} is already starting on Pro` });
+      expect(spawnsOf(pro)).toHaveLength(1);
+
+      await post({ project: otherRepoPath, machine: 'Pro' }).expect(201);
+    });
+
+    // #719's window, between the two locks above: nothing is marked until the first spawn answers.
+    it("a launch from the second checkout inside the first one's spawn 409s", async () => {
+      let release: (() => void) | undefined;
+      await bothReposOnPro((res: ServerResponse) => {
+        release = () => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ sessionId: 'sess-pro' }));
+      });
+      await start();
+      const first = post({ project: trackerPath, machine: 'Pro' }).then((r) => r);
+      for (let i = 0; i < 500 && release === undefined; i++) await new Promise((r) => setTimeout(r, 10));
+      expect(release).toBeDefined();
+
+      await post({ project: secondPath, machine: 'Pro' }).expect(409, { error: `${secondPath} is already starting on Pro` });
+      expect(spawnsOf(pro)).toHaveLength(1);
+
+      release!();
+      expect((await first).status).toBe(201);
+    });
+
+    it('a launch from the second checkout leaves `remoteStarting` once a run of the repo by that host is seen', async () => {
+      await bothReposOnPro();
+      await start();
+      await post({ project: secondPath, machine: 'Pro' }).expect(201);
+      expect((await runs()).body.remoteStarting).toHaveLength(1);
+
+      // The remote's claim, dated after the launch: a run that started before it is not its landing.
+      jest.spyOn(app!.get(RemoteRunsService), 'listFrom').mockReturnValue([{ ...remoteRun('pro-mac'), startedAt: NOW_ISO(1_000) }]);
+      expect((await runs()).body.remoteStarting).toEqual([]);
+    });
   });
 });

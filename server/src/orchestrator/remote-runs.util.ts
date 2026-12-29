@@ -37,8 +37,8 @@ import type { WriterLookup } from '../tracker/trust.util';
 export interface DeriveRemoteRunsInput {
   /** `owner/name`. */
   repo: string;
-  /** THIS machine's registry path for the repo — never anything a claim says. */
-  project: string;
+  /** THIS machine's registry paths for the repo, in registry order and never empty — never anything a claim says. The first is each run's `project`. */
+  projects: readonly string[];
   /** The repo's cached comments, every issue at once. */
   comments: Iterable<GithubComment>;
   /** The cached issue's title, or `null` when the issue is not cached. */
@@ -163,7 +163,7 @@ function statusOf(claims: readonly ParsedClaim[], nowMs: number): { status: Remo
  * to no run and are ignored.
  */
 export function deriveRemoteRuns(input: DeriveRemoteRunsInput): RemoteRun[] {
-  const { repo, project, issueTitle, localRunIds, nowMs, writers } = input;
+  const { repo, projects, issueTitle, localRunIds, nowMs, writers } = input;
   const comments = [...input.comments];
 
   // runId → issue number → that issue's claims in this run.
@@ -261,7 +261,8 @@ export function deriveRemoteRuns(input: DeriveRemoteRunsInput): RemoteRun[] {
 
     out.push({
       runId,
-      project,
+      project: projects[0],
+      projects: [...projects],
       status,
       startedAt: run.startedAt,
       updatedAt,

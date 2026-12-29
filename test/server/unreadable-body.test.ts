@@ -50,6 +50,8 @@ const GITHUB: Row<GithubClient> = {
   reads: {
     viewer: (c) => c.viewer('tok'),
     issues: (c) => c.issues(REPO, TOKEN),
+    openIssues: (c) => c.openIssues(REPO, TOKEN),
+    repository: (c) => c.repository(REPO, TOKEN),
     comments: (c) => c.comments(REPO, TOKEN),
     labels: (c) => c.labels(REPO, TOKEN),
     executeRefs: (c) => c.executeRefs(REPO, TOKEN),
@@ -78,7 +80,7 @@ const GITHUB: Row<GithubClient> = {
     mergePull: { why: LANDED, call: (c) => c.mergePull(REPO, 1, { merge_method: 'squash', sha: SHA }, TOKEN) },
     updatePullBranch: { why: LANDED, call: (c) => c.updatePullBranch(REPO, 1, SHA, TOKEN) }
   },
-  lists: ['issues', 'comments', 'labels', 'executeRefs', 'issueComments', 'page'],
+  lists: ['issues', 'openIssues', 'comments', 'labels', 'executeRefs', 'issueComments', 'page'],
   internal: ['rate', 'graphqlRate', 'callStats', 'list', 'request', 'exchange', 'record', 'tally']
 };
 

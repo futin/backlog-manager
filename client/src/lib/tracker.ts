@@ -1,7 +1,7 @@
 import { elapsedSince } from './item-age';
 import { runIsLive } from './run-time';
 import { formatZonedClock } from './time-zone';
-import { claimHeartbeatLive } from '../../../shared/agent';
+import { claimHeartbeatLive, runIsOf } from '../../../shared/agent';
 import { SYNC_INTERVALS, TRACKER_POLL_MS } from '../../../shared/types';
 import type { BacklogItem, OrchestratorRun, ProjectSummary, SyncInterval, TrackerPlatform, TrackerProjectRow, TrackersPayload } from '../../../shared/types';
 
@@ -206,8 +206,8 @@ export function trackerLine(project: ProjectSummary, now: number): string | null
  * when none does, `null` when there is no label. The fourth tracker reading on the card, and a reading only — the label is advisory, so nothing on the board
  * gates on this, and a `'stale'` badge is a prompt to clear the label, not a block.
  *
- * `runs` is the caller's concatenation of this machine's runs and `remote.map(remoteAsLive)`. A remote run carries THIS machine's registry path for its repo
- * (`RemoteRunsService.list`), so one `project === projectPath` match covers both, and a run on another machine that died without its Stop reads stale here
+ * `runs` is the caller's concatenation of this machine's runs and `remote.map(remoteAsLive)`. A remote run carries THIS machine's registry paths for its
+ * repo (`RemoteRunsService.list`), so one `runIsOf` match covers both kinds and a second checkout's items (#1028), and a run on another machine that died without its Stop reads stale here
  * exactly as a crashed local one does: its claim comments stop being refreshed, its `updatedAt` stops moving, and `runIsLive` ages it out on the same
  * `RUN_STALE_MS` line the band already draws.
  *
@@ -221,11 +221,11 @@ export function trackerLine(project: ProjectSummary, now: number): string | null
  */
 export function queuedReading(
   item: Pick<BacklogItem, 'queued' | 'projectPath'>,
-  runs: readonly Pick<OrchestratorRun, 'project' | 'status' | 'updatedAt'>[],
+  runs: readonly (Pick<OrchestratorRun, 'project' | 'status' | 'updatedAt'> & { projects?: readonly string[] })[],
   now: number
 ): 'live' | 'stale' | null {
   if (item.queued !== true) return null;
-  const held = runs.some((run) => run.project === item.projectPath && (run.status === 'paused' || runIsLive(run, now)));
+  const held = runs.some((run) => runIsOf(run, item.projectPath) && (run.status === 'paused' || runIsLive(run, now)));
   return held ? 'live' : 'stale';
 }
 

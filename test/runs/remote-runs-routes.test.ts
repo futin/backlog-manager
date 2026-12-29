@@ -119,6 +119,24 @@ describe('GET /api/orchestrator/runs — remote', () => {
     expect(body.runs.some((r) => r.runId === RUN_ID)).toBe(false);
   });
 
+  it('S-1: a second registered checkout of the repo → still one remote run, naming both checkouts in registry order (#1028)', async () => {
+    const marker = JSON.stringify({ kind: 'github', repo: FAKE_REPO });
+    const gamma = project('gamma', marker);
+    const second = project('gamma-second', marker);
+    const other = project('other', JSON.stringify({ kind: 'github', repo: 'futin/y' }));
+    gh.issue({ number: 3, title: 'three' });
+    gh.claim(claim(), 3);
+    await build([
+      { name: 'gamma', path: gamma },
+      { name: 'other', path: other },
+      { name: 'gamma-second', path: second }
+    ]);
+
+    const body = await runs();
+    expect(body.remote).toHaveLength(1);
+    expect(body.remote[0]).toMatchObject({ runId: RUN_ID, project: gamma, projects: [gamma, second], repo: FAKE_REPO });
+  });
+
   it('S-2: the same claims plus a local run.json with the same runId → no remote run', async () => {
     const gamma = project('gamma', JSON.stringify({ kind: 'github', repo: FAKE_REPO }));
     gh.issue({ number: 3 });

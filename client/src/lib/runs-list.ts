@@ -1,6 +1,7 @@
 import { projectLabel } from './project-label';
 import { inRange } from './run-range';
 import { orchestrateStarting } from './remote-starting';
+import { runIsOf, runProjects } from '../../../shared/agent';
 import { queueTotalOf, remoteAsArchive, remoteAsLive } from './remote-run';
 import { dayKey, dayLabel } from './run-stats';
 import { isCompletedStage } from './run-time';
@@ -384,7 +385,8 @@ export interface RunsScope {
  *
  * `projects` — every project seen anywhere in the (unfiltered) merged list, computed off `merged`, not off the ranged or filtered list, so narrowing
  * EITHER the range or the project filter never removes an option that would switch back: a project with no runs in the selected range must still appear in
- * the select, or there would be no way to widen back to it.
+ * the select, or there would be no way to widen back to it. A remote run is under every registered checkout of its repo (#1028), so each is an option and the
+ * filter matches through `runIsOf` — the run is still one row, whichever of them is picked.
  *
  * Range scoping runs BEFORE the project filter, not merely alongside it: `inRange` reads only `startedAt` (lib/run-range.ts's own file header states why
  * that field, and no other, is what a range window is keyed on), so this pass can run directly off `merged` with no dependency on which project is currently
@@ -406,9 +408,9 @@ export interface RunsScope {
  */
 export function scopeRuns(input: RunsScopeInput): RunsScope {
   const { merged, starting, remoteStarting, range, projectFilter, now, zone } = input;
-  const projects = Array.from(new Set(merged.map((m) => m.run.project))).sort((a, b) => projectLabel(a).localeCompare(projectLabel(b)));
+  const projects = Array.from(new Set(merged.flatMap((m) => runProjects(m.run)))).sort((a, b) => projectLabel(a).localeCompare(projectLabel(b)));
   const inScope = merged.filter((m) => inRange(m.run.startedAt, range, now, zone));
-  const filtered = projectFilter === 'all' ? inScope : inScope.filter((m) => m.run.project === projectFilter);
+  const filtered = projectFilter === 'all' ? inScope : inScope.filter((m) => runIsOf(m.run, projectFilter));
   const startingRows = projectFilter === 'all' ? [...starting] : starting.filter((s) => s.project === projectFilter);
   const remoteStartingRows = orchestrateStarting(remoteStarting).filter((e) => projectFilter === 'all' || e.project === projectFilter);
   const { live, history } = splitLive(filtered);

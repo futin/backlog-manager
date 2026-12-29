@@ -236,6 +236,17 @@ export class GithubClient {
   }
 
   /**
+   * One page of the repo's OPEN issues, for the poller's presence check (#1028): what is missing from the whole list may have left the repo, which the
+   * incremental read above can never say. Oldest first by creation, so an issue filed while the pages are being read lands on the last one instead of pushing
+   * a row across a page boundary. No ETag: the check runs at most once an hour, and a `304` on page 1 says nothing about the pages after it.
+   */
+  async openIssues(repo: string, opts: { token: string }): Promise<GithubResponse<GithubIssue[]>> {
+    const bad = refuseRepo<GithubIssue[]>(repo, this.rate);
+    if (bad !== null) return bad;
+    return this.list<GithubIssue[]>(`${API}/repos/${repo}/issues?state=open&per_page=${LIST_PAGE_SIZE}&sort=created&direction=asc`, opts);
+  }
+
+  /**
    * One page of the repo's issue comments — every comment in the repo, not one
    * issue's, which is what makes watching claims cheap on the board's read path
    * (task-46): one request covers every issue, and an EDIT moves `updated_at`
@@ -335,6 +346,14 @@ export class GithubClient {
     const bad = refuseRepo<GithubIssue>(repo, this.rate);
     if (bad !== null) return bad;
     return this.request<GithubIssue>('PATCH', `${API}/repos/${repo}/issues/${number}`, { ...opts, body: patch });
+  }
+
+  /** The repo itself, for the one name GitHub knows it by now (#1028): a renamed repo still answers under the marker's old name, by a redirect `fetch` follows,
+   *  so `full_name` is what tells its own issues from ones transferred away. */
+  async repository(repo: string, opts: { token: string }): Promise<GithubResponse<{ full_name?: string }>> {
+    const bad = refuseRepo<{ full_name?: string }>(repo, this.rate);
+    if (bad !== null) return bad;
+    return this.request<{ full_name?: string }>('GET', `${API}/repos/${repo}`, opts);
   }
 
   /** One issue, fresh off the network rather than out of the poller's cache —
@@ -648,6 +667,9 @@ export class GithubClient {
       slot.warned = false;
     }
     const w = slot.current;
+    // A window opened by an answer without rate headers (a 502 from GitHub's edge right after a boot) takes the first reset a later answer brings (#1028).
+    // Left `null`, `fresh` above has nothing to measure a move against, so the window never turned and `warned` was spent for the life of the process.
+    w.reset ??= rate.reset;
     w.limit = rate.limit;
     w.remaining = rate.remaining;
     w.total += 1;
@@ -784,6 +806,9 @@ export interface GithubIssue {
   title: string;
   body: string | null;
   html_url: string;
+  /** The API URL of the repo the issue is in, which is how the presence check (#1028) sees a transfer: GitHub redirects the old number to the new repo and
+   *  `fetch` follows, so the read answers `200` with another repo's issue. Optional because only a hand-built issue carries none. */
+  repository_url?: string;
   state: string;
   state_reason?: string | null;
   created_at: string;

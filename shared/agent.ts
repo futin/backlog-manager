@@ -861,6 +861,24 @@ export function runHoldsItem(item: BacklogItem, runs: OrchestratorRunsPayload['r
 }
 
 /**
+ * Every registered path a run is under: a remote run's `projects`, and just `project` for this machine's own, whose run file lives in one checkout's
+ * directory. `projects` is optional so one reader can take both kinds, and so a remote run from an older server, which sends none, still reads as the
+ * checkout it names.
+ */
+export function runProjects(run: { project: string; projects?: readonly string[] }): readonly string[] {
+  return run.projects ?? [run.project];
+}
+
+/**
+ * Whether `run` is `project`'s — the one comparison for any list a REMOTE run can be in (#1028). A repo registered twice here has one remote run and two
+ * paths, and `run.project` is only the first of them, so an `===` against it answers "not mine" for the second checkout. `test/guards/remote-run-project.test.ts`
+ * fails on a new one.
+ */
+export function runIsOf(run: { project: string; projects?: readonly string[] }, project: string): boolean {
+  return runProjects(run).includes(project);
+}
+
+/**
  * The shape of a backlog item id: a section prefix and a number, nothing else.
  *
  * Deliberately the same regex `backlog.mjs`'s own `ID_SHAPE` enforces

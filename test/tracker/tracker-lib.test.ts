@@ -204,10 +204,16 @@ describe('queuedReading', () => {
   });
 
   it('is live for a fresh remote run, through the same adapter the Runs page uses', () => {
-    // A remote run carries THIS machine's registry path for its repo
+    // A remote run carries THIS machine's registry paths for its repo
     // (`RemoteRunsService.list`), so the path match needs no translation.
     const remote = { ...run(), fresh: true, remote: true, repo: 'futin/x' } as unknown as RemoteRun;
     expect(queuedReading(queued, [remoteAsLive(remote)], now)).toBe('live');
+  });
+
+  it('is live for an item of a second checkout of the remote run’s repo (#1028)', () => {
+    const remote = { ...run(), projects: ['/abs/tracker', '/abs/second'], fresh: true, remote: true, repo: 'futin/x' } as unknown as RemoteRun;
+    expect(queuedReading({ queued: true, projectPath: '/abs/second' }, [remoteAsLive(remote)], now)).toBe('live');
+    expect(queuedReading({ queued: true, projectPath: '/abs/third' }, [remoteAsLive(remote)], now)).toBe('stale');
   });
 
   it('is stale when the only live run belongs to another project', () => {
