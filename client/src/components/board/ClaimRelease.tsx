@@ -25,10 +25,23 @@ import type { BacklogItem } from '../../../../shared/types';
  * a board-dispatched session waiting on a reply has no process between turns, so it reads as stopped to the dashboard too. The server re-checks every
  * condition at click time and its refusal is printed verbatim — it is the only side that can see the dispatch record and the dashboard.
  *
+ * `queuedBehind` is how many other items the holding session was still to groom (`queuedBehind`, `lib/groom-groups.ts`): ending the session of a groom group
+ * takes their turn too, and the item on screen shows nothing of them.
+ *
  * `onReleased` lets the board re-read its payload; the chip is replaced by a `claim released` note meanwhile, because the item this modal holds is the
  * snapshot it was opened with and would otherwise still offer the control.
  */
-export function ClaimRelease({ item, onReleased, remoteHosts }: { item: BacklogItem; onReleased?: () => void; remoteHosts: ReadonlySet<string> }) {
+export function ClaimRelease({
+  item,
+  onReleased,
+  remoteHosts,
+  queuedBehind
+}: {
+  item: BacklogItem;
+  onReleased?: () => void;
+  remoteHosts: ReadonlySet<string>;
+  queuedBehind: number;
+}) {
   const [stage, setStage] = useState<'idle' | 'confirm' | 'done'>('idle');
   // The in-flight guard, `busy` and the refusal's message are `useAction`'s (#286). `busy` was a stage here once, which the second click of one tick never
   // saw — both clicks sent `abortClaim`.
@@ -48,6 +61,8 @@ export function ClaimRelease({ item, onReleased, remoteHosts }: { item: BacklogI
   const label = control === 'stop-release' ? 'Stop & release' : 'Release claim';
   const host = item.holder.host === undefined || item.holder.host === '' ? '' : ` on ${item.holder.host}`;
   const age = elapsedSince(item.holder.heartbeat, Date.now());
+
+  const others = queuedBehind === 0 ? '' : ` This ends the session for ${queuedBehind} more ${queuedBehind === 1 ? 'item' : 'items'}.`;
 
   // The confirm closes at once and the chip comes back disabled while the request is out. A refusal needs no handler: the stage is already back at `idle`,
   // which is where the chip and the printed message belong.
@@ -73,7 +88,7 @@ export function ClaimRelease({ item, onReleased, remoteHosts }: { item: BacklogI
           onAccept={accept}
         >
           {control === 'stop-release'
-            ? `Stop session ${session} and release its claim on ${item.id}? The session ends mid-work; its edits stay where it left them.`
+            ? `Stop session ${session} and release its claim on ${item.id}? The session ends mid-work; its edits stay where it left them.${others}`
             : control === 'release-stale'
               ? `Release session ${session}'s stale claim on ${item.id}? No heartbeat${age === null ? '' : ` for ${age}`}${host}. If that session is still running, its next heartbeat is refused and it stops.`
               : `Release session ${session}'s claim on ${item.id}? Only if that session has ended — a board-dispatched session waiting on a reply also looks stopped.`}

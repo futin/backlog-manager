@@ -81,17 +81,33 @@ describe('surfaceWarnings', () => {
 
 describe('itemRunBlock', () => {
   const syncOff = [project({ path: '/a', repo: 'o/r', interval: 'off' })];
+  const queuedGroup = {
+    project: '/a',
+    items: [
+      { id: 'bug-1', state: 'queued' as const },
+      { id: 'bug-2', state: 'in-progress' as const }
+    ]
+  };
 
   it('says the run block over the sync-off one when both hold', () => {
-    expect(itemRunBlock(item('/a', 'bug-1'), noRuns, starting('/a'), syncOff)).toBe('an orchestrator run is starting for this project');
+    expect(itemRunBlock(item('/a', 'bug-1'), noRuns, starting('/a'), [queuedGroup], syncOff)).toBe('an orchestrator run is starting for this project');
+  });
+
+  it('says the groom group’s block after the run’s and before the sync-off one', () => {
+    expect(itemRunBlock(item('/a', 'bug-1'), noRuns, [], [queuedGroup], syncOff)).toBe('bug-1 is queued in a groom of 2 items');
+  });
+
+  it('leaves an item the group already reached, and the same id in another project, alone', () => {
+    expect(itemRunBlock(item('/a', 'bug-2'), noRuns, [], [queuedGroup], null)).toBeNull();
+    expect(itemRunBlock(item('/b', 'bug-1'), noRuns, [], [queuedGroup], null)).toBeNull();
   });
 
   it('says the sync-off block alone', () => {
-    expect(itemRunBlock(item('/a', 'bug-1'), noRuns, [], syncOff)).toBe('sync is off for o/r — turn it on in GitHub › Settings');
+    expect(itemRunBlock(item('/a', 'bug-1'), noRuns, [], [], syncOff)).toBe('sync is off for o/r — turn it on in GitHub › Settings');
   });
 
   it('is null with neither, and with no project list yet', () => {
-    expect(itemRunBlock(item('/a', 'bug-1'), noRuns, [], [project({ path: '/a' })])).toBeNull();
-    expect(itemRunBlock(item('/a', 'bug-1'), noRuns, [], null)).toBeNull();
+    expect(itemRunBlock(item('/a', 'bug-1'), noRuns, [], [], [project({ path: '/a' })])).toBeNull();
+    expect(itemRunBlock(item('/a', 'bug-1'), noRuns, [], [], null)).toBeNull();
   });
 });

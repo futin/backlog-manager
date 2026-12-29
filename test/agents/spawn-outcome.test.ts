@@ -32,6 +32,7 @@ import { item, makeProject, makeRegistry, writeRunFile } from '../helpers/store'
 const PR_REPO = 'acme/web';
 const PARKED_RUN = 'run-20261223-134153';
 const UNKNOWN = '— a session may have started; look for it in the dashboard before you start another';
+const RAW_BUG = item('bug-1', 'a new bug', '## Symptom\n\nx\n\n## Cause\n\nunknown\n\n## Fix\n\nunknown\n');
 const GROOMED_BUG = item('bug-2', 'a known bug', '## Symptom\n\nx\n\n## Cause\n\na typo\n\n## Fix\n\nfix it\n');
 
 type Answer = () => Promise<Response>;
@@ -103,6 +104,11 @@ const LAUNCHES: Launch[] = [
     refusal: () => 'bug-2 is already starting'
   },
   {
+    name: 'groom group',
+    send: () => post('/api/agents/dispatch-groom', { project: alpha, ids: ['bug-1'], permissionMode: 'acceptEdits', remoteControl: false }),
+    refusal: () => 'a groom of 1 item is still running in this project'
+  },
+  {
     name: 'orchestrate',
     send: () => post('/api/agents/orchestrate', { project: alpha }),
     refusal: () => 'a run is already starting for this project'
@@ -164,7 +170,10 @@ describe('every launch agrees on what a failed spawn means', () => {
       BM_JIRA_TOKEN: 't0k3n'
     });
     delete process.env[GITHUB_TOKEN_ENV];
-    alpha = makeProject('alpha', [{ leaf: 'bugs/open', filename: 'bug-2-a-known-bug.md', content: GROOMED_BUG }]);
+    alpha = makeProject('alpha', [
+      { leaf: 'bugs/open', filename: 'bug-1-a-new-bug.md', content: RAW_BUG },
+      { leaf: 'bugs/open', filename: 'bug-2-a-known-bug.md', content: GROOMED_BUG }
+    ]);
     web = makeProject('web', [], JSON.stringify({ kind: 'github', repo: PR_REPO }));
 
     spawns = 0;

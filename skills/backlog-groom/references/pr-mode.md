@@ -117,12 +117,12 @@ The setup execute's pr-mode §2 "Set the new tree up" gives its trees, copied he
    mktemp -d "$T/<id>-XXXXXX"
    ```
 
-   The path `mktemp` prints is `<tmp>`. Every `/tmp/<file>.md` SKILL.md's tracker commands show — `/tmp/item.md`, `/tmp/task.md`, `/tmp/promoted.md`,
-   `/tmp/rejection.md` — is `<tmp>/<file>.md` in this mode, and the PR body is `<tmp>/pr.md`.
+   The path `mktemp` prints is `<tmp>`, and it is the `<tmp>` of SKILL.md's tracker commands too, so do not make a second one there. The PR body is
+   `<tmp>/pr.md`.
 
 ### Every command runs in that tree
 
-`cd <tree> && …` on every later command — `backlog.mjs` (`show`, `start --as groom`, `heartbeat`, `points-refs`, `body`, `new`, `points`, `move`, `stop`), git,
+`cd <tree> && …` on every later command — `backlog.mjs` (`show`, `start --as groom`, `heartbeat`, `points-refs`, `body`, `new`, `points`, `plan-check`, `move`, `stop`), git,
 `gh`, and any check you run — never a `--root` flag, and never a path into another tree. `backlog.mjs` resolves its store from the cwd, so in a files project
 every item write lands in `<tree>`, and the code you read while brainstorming and planning is `<base>`'s. Read code by its path under `<tree>`; a CodeGraph
 index found above the tree describes the main checkout's files, which may differ from `<base>`, so confirm a `file:line` you cite against the file in `<tree>`.

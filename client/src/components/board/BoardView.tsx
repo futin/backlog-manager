@@ -5,6 +5,7 @@ import { useBoard } from '../../hooks/useBoard';
 import { useTicks } from '../../hooks/useTicks';
 import { awaitsPlanReview, planReviewTally } from '../../lib/plan-review';
 import { useDashboards } from '../../hooks/useDashboards';
+import { useGroomGroups } from '../../hooks/useGroomGroups';
 import { SLOW_CLOCK_MS, useNow } from '../../hooks/useNow';
 import { machineLabelByHost, remoteHostsOf } from '../../lib/dashboards';
 import { startingOnForItem } from '../../lib/remote-starting';
@@ -18,13 +19,15 @@ import { failOpenProject, freshOpenItem, itemRunBlock, surfaceWarnings, titleMat
 import { NATURAL_DIR, liveRank, resolveSortKey, sortItems } from '../../lib/board-sort';
 import type { SortDir, SortKey } from '../../lib/board-sort';
 import { disabledReason } from '../../lib/gate-view';
+import { executeBlock, groomItemBlock } from '../../lib/groom-draft';
+import { liveGroups, queuedBehind } from '../../lib/groom-groups';
 import { withinPoints } from '../../lib/orchestrate-draft';
 import { buildProjectHues } from '../../lib/project-hue';
 import { projectName } from '../../lib/project-label';
 import { narrowToSource, projectsIn } from '../../lib/sources';
 import type { SourceSection } from '../../lib/sources';
 import { projectKey } from '../../lib/view-keys';
-import { projectDispatchGate, queueItemIs } from '../../../../shared/agent';
+import { groomQueuedReason, projectDispatchGate, queueItemIs } from '../../../../shared/agent';
 import { FilterBar, FilterSection, ProjectPicks } from '../FilterBar';
 import type { FilterBarSort } from '../FilterBar';
 import { Band } from '../ui/Band';
@@ -33,6 +36,7 @@ import { GatedChip } from '../ui/GatedChip';
 import { Segmented } from '../ui/Segmented';
 import { BoardColumn } from './BoardColumn';
 import type { BoardColumnSlug } from './BoardColumn';
+import { GroomGroupLines } from './GroomGroupLines';
 import { ItemCard } from './ItemCard';
 import type { RunCardState } from '../../lib/live-bar';
 import { ItemModal } from './ItemModal';
@@ -161,6 +165,8 @@ export default function BoardView({ source }: { source: SourceSection }) {
   // Multi-dashboard task 10: the remotes' names and hosts. `null` until the first answer, which every reader below treats as "no remotes" — a card draws no
   // machine badge and offers no Stop & release for a remote claim for that one fetch, rather than guessing.
   const { view: dashboards } = useDashboards();
+  // The page's one read of the groom groups: its lines, its cards' marks and its launch blocks all come from it.
+  const { groups: groomGroups, refresh: refreshGroomGroups, ...groomPresses } = useGroomGroups();
   /* Separate from `open`: the sheet can be opened from a card (modal closed)
      or from inside the modal (the modal stays open behind it), so one piece of
      state cannot serve both. */
@@ -440,8 +446,7 @@ export default function BoardView({ source }: { source: SourceSection }) {
   const warnings = surfaceWarnings(registered, index);
 
   /*
-   * Task 13's toolbar button. Four conditions, matching the brief's own
-   * four test cases in order:
+   * Task 13's toolbar button. Three conditions:
    *  1. Unfiltered (`projectValue === ALL`) — an orchestrate run is scoped
    *     to ONE project's whole queue, so the control has nothing to name
    *     until the board's own filter already narrows to one, the same
@@ -454,35 +459,13 @@ export default function BoardView({ source }: { source: SourceSection }) {
    *     function's own doc comment for the full story) — the environment
    *     ladder hides the control outright, project-invisibility disables it
    *     with a reason.
-   *  4. A fresh run already owns this project's whole story (the Runs
-   *     page): a second Start would only race the 409 the server
-   *     already enforces (agents.service.ts's own activeRun check) — same
-   *     "nothing to add" reasoning as DispatchButton returning null for an
-   *     item with no next step. A STALE run does not count here: a run that
-   *     has stopped reporting is not a run in progress, and the control has
-   *     to still be there to start a fresh one once the last one has gone
-   *     silent.
+   * A live or starting run used to be a fourth, which hid the control: with nothing on the sheet but a run to start, a second Start could only race the 409 the
+   * server already enforces. The sheet's Groom side is useful exactly then, so the control stays and the block moved inside, where it disables Execute alone
+   * (`executeBlock`, lib/groom-draft.ts) — a STALE run still blocks nothing, since the control has to be there to start a fresh one.
    */
   const orchestrateGate = projectValue === ALL || agents === null ? null : projectDispatchGate(agents, projectValue);
-  /* bug-21 widened condition 4 to cover the window BEFORE that fresh run
-     exists. The server's own pre-spawn lock was blind for the same window,
-     so a second press returned 200 and spawned a second session; both
-     booted, and whichever reached `init` second exited `4` (lock held) and
-     died. That lock is now closed too (agents.service.ts) — this half is
-     what stops the board offering the click at all, rather than letting it
-     race a 409.
-
-     Folded into the SAME expression rather than added as a fifth condition:
-     "a run already owns this project's whole story on the board" is one
-     question, and the starting placeholder is one of the two rows that can
-     be telling that story. */
-  const orchestrateBusy = freshRuns.some((run) => run.project === projectValue) || starting.some((s) => s.project === projectValue);
-  /* task-46's fifth condition — `projectIsFiles`, which hid this control for a
-     tracker project — is GONE (task-47, phase 4a). A tracker project is
-     orchestratable now, and the server's matching refusal went with it. Four
-     conditions again, exactly as before phase 3. */
   const orchestrateProject = registered.find((p) => p.path === projectValue);
-  const showOrchestrate = orchestrateGate !== null && orchestrateGate.control !== 'hidden' && !orchestrateBusy;
+  const showOrchestrate = orchestrateGate !== null && orchestrateGate.control !== 'hidden';
   const orchestrateGateReason = disabledReason(orchestrateGate);
   /* #17: a project whose sync is `off` cannot be drained — the driver claims and writes through the item routes, which refuse — so the chip is disabled
      with the server's sentence. Kept apart from the gate's reason because the click handles the two differently: a visibility block may be stale and is
@@ -495,6 +478,7 @@ export default function BoardView({ source }: { source: SourceSection }) {
   // guard against, restated here since a fallback still has to resolve to
   // SOME string for a title attribute).
   const orchestrateProjectName = projectName(registered, projectValue);
+  const orchestrateBusy = projectValue !== ALL && executeBlock(projectValue, runs, starting) !== null;
 
   /*
    * The dispatch half of the same run payload: why a run forbids dispatching
@@ -526,15 +510,18 @@ export default function BoardView({ source }: { source: SourceSection }) {
     return project === undefined ? null : trackerLine(project, now);
   };
 
-  // The run block, then the sync-off one (#17), on one prop — `itemRunBlock` (lib/item-surface.ts) owns the order and why.
-  const runBlockFor = (item: BacklogItem): string | null => itemRunBlock(item, runs, starting, projects);
+  // The run block, then a groom group's, then the sync-off one (#17), on one prop — `itemRunBlock` (lib/item-surface.ts) owns the order and why.
+  const queuedIn = liveGroups(groomGroups);
+  const runBlockFor = (item: BacklogItem): string | null => itemRunBlock(item, runs, starting, queuedIn, projects);
 
   /* The orchestrator:queued reading (spec §4.2). This machine's runs AND the remote ones, through `remoteAsLive` — the label is written by whichever
      machine's driver queued the item, so a board that consulted only its own runs would call every other machine's live queue stale. The full `runs`, not
      `freshRuns`: `queuedReading` does its own freshness, and must see a `paused` run that `fresh` alone would not vouch for. Built once per render rather
      than per card. */
   const queueHolders = [...runs, ...remote.map(remoteAsLive)];
-  const queuedFor = (item: BacklogItem): 'live' | 'stale' | null => queuedReading(item, queueHolders, now);
+  // An item both queues hold wears the orchestrator's band: that label is on the issue for every machine to read, and a groom group is this server's memory.
+  const queuedFor = (item: BacklogItem): 'live' | 'stale' | 'groom' | null =>
+    queuedReading(item, queueHolders, now) ?? (groomQueuedReason(queuedIn, item) === null ? null : 'groom');
 
   /* Multi-dashboard task 10: where a card's work is, when that is another machine. `running on Pro` for a live hand claim a remote's host owns, else
      `Starting on Pro` for a card dispatch sent there that has not claimed yet — the claim, once it lands, replaces the starting entry rather than doubling it.
@@ -542,6 +529,10 @@ export default function BoardView({ source }: { source: SourceSection }) {
   const remoteHosts = remoteHostsOf(dashboards);
   const machineFor = (item: BacklogItem): string | null =>
     remoteBadge(item, (host) => machineLabelByHost(dashboards, host), now) ?? startingOnForItem(item, remoteStarting, dashboards);
+
+  // The sheet's Groom side blocks what the item's own card would, by the same readings (`groomItemBlock`, lib/groom-draft.ts).
+  const groomBlockFor = (item: BacklogItem): string | null =>
+    groomItemBlock(item, now, { runBlock: runBlockFor(item), startingOn: startingOnForItem(item, remoteStarting, dashboards) });
 
   /*
    * Task 12 fix round 1 paired the item drawer with `RunDrawer` here: two
@@ -689,8 +680,8 @@ export default function BoardView({ source }: { source: SourceSection }) {
             </div>
           </FilterSection>
         </FilterBar>
-        {/* Task 13: the "drain this project's groomed queue" control. `showOrchestrate` (computed above) is its four show-rules — a narrowed board,
-            the environment ladder, no fresh run, no starting run — and hiding is decided here, before anything renders. The disabled half is
+        {/* Task 13: the "drain this project's groomed queue" control. `showOrchestrate` (computed above) is its show-rules — a narrowed board and
+            the environment ladder; a live or starting run blocks only the sheet's Execute side — and hiding is decided here, before anything renders. The disabled half is
             `GatedChip` (#272), the one implementation it shares with DispatchButton: the visibility block is re-asked (bug-16) and sync-off is not.
             task-37 drew it as the page's one ink chip (DESIGN.md §8.3). */}
         {showOrchestrate && (
@@ -698,7 +689,11 @@ export default function BoardView({ source }: { source: SourceSection }) {
             variant="ink"
             gateBlock={orchestrateGateReason}
             otherBlock={orchestrateSyncOff}
-            idleTitle={`drain ${orchestrateProjectName}'s groomed queue in a Claude session`}
+            idleTitle={
+              orchestrateBusy
+                ? `groom ${orchestrateProjectName}'s items in a Claude session — a run is on its groomed queue`
+                : `drain ${orchestrateProjectName}'s groomed queue in a Claude session, or groom its items`
+            }
             reverify={reverifyAgents}
             // Both closures capture THIS render's `projectValue`: the filter can change between a re-asking click and its answer — the panel is a click
             // away and stays open across picks — and the sheet must open for the project the reader actually clicked for. Deliberately no "the filter
@@ -720,6 +715,17 @@ export default function BoardView({ source }: { source: SourceSection }) {
           ))}
         </div>
       )}
+
+      <GroomGroupLines
+        groups={groomGroups}
+        presses={groomPresses}
+        project={projectValue === ALL ? null : projectValue}
+        projects={registered}
+        hues={hues}
+        dashboards={dashboards}
+        linkBase={settings.linkBase}
+        onStopped={refetch}
+      />
 
       {loading ? (
         <div className="board-empty">loading…</div>
@@ -796,8 +802,12 @@ export default function BoardView({ source }: { source: SourceSection }) {
              here rather than in the modal because this view owns the clock and
              the project list, exactly as it does for `runBlock` and `now`. */
           trackerLine={trackerLineFor(openItem)}
-          // #225 — a released claim reads on the next payload, not on the next poll tick.
-          onReleased={refetch}
+          // #225 — a released claim reads on the next payload, not on the next poll tick. The groups too: the release may have ended one's session.
+          onReleased={() => {
+            refetch();
+            void refreshGroomGroups();
+          }}
+          queuedBehind={queuedBehind(groomGroups, openItem)}
           // #367 — an approved plan reads on the next payload, and `openItem` hands the modal that fresh copy.
           onApproved={refetch}
           // A lifted in-review label reads on the next payload, the same way.
@@ -856,8 +866,16 @@ export default function BoardView({ source }: { source: SourceSection }) {
           items={all.filter((i) => i.projectPath === orchestrating)}
           spawnMaxPermission={agents?.spawnMaxPermission ?? null}
           now={now}
+          // All three asked of `orchestrating`, never of the toolbar's current filter, for the reason `projectName` above is.
+          executeBlock={executeBlock(orchestrating, runs, starting)}
+          groomBlockFor={groomBlockFor}
+          starting={starting.some((s) => s.project === orchestrating)}
           onClose={() => setOrchestrating(null)}
-          refresh={refreshRuns}
+          // Either side's Start: a run shows in the runs, a groom in the groups.
+          refresh={() => {
+            void refreshRuns();
+            void refreshGroomGroups();
+          }}
         />
       )}
     </div>

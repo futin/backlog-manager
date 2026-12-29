@@ -142,6 +142,10 @@ describe('the agents POST guard', () => {
     if (verb === 'dispatch-pr-resolve') return { repo: 'futin/x', number: 7 };
     // dispatch-resolve-parked names a run.
     if (verb === 'dispatch-resolve-parked') return { project: projectPath, runId: 'run-20261223-134153' };
+    // dispatch-groom names a project and its items.
+    if (verb === 'dispatch-groom') return { project: projectPath, ids: ['bug-1'], permissionMode: 'plan', remoteControl: false };
+    // groom-stop, groom-dismiss and groom-finish name a group.
+    if (verb === 'groom-stop' || verb === 'groom-dismiss' || verb === 'groom-finish') return { groupId: 'x' };
     // jira-stop, jira-link and jira-unlink name a ticket and one of its sessions.
     if (verb === 'jira-stop' || verb === 'jira-open-desktop' || verb === 'jira-link' || verb === 'jira-unlink') return { key: 'PAY-1', sessionId: 'sess-1' };
     return verb === 'orchestrate' || verb === 'resume' || verb === 'pause' || verb === 'stop' ? { project: projectPath } : verb === 'watchdog/config' ? { enabled: true } : body();
@@ -167,6 +171,10 @@ describe('the agents POST guard', () => {
     '/api/agents/dispatch-jira',
     '/api/agents/dispatch-pr-resolve',
     '/api/agents/dispatch-resolve-parked',
+    '/api/agents/dispatch-groom',
+    '/api/agents/groom-stop',
+    '/api/agents/groom-dismiss',
+    '/api/agents/groom-finish',
     '/api/agents/jira-stop',
     '/api/agents/jira-open-desktop',
     '/api/agents/jira-link',

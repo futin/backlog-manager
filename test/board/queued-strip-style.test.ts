@@ -39,6 +39,24 @@ describe('queued strip stylesheet rules', () => {
   });
 });
 
+/* A group line sits between the toolbar and the columns as one more card, so it is measured against the card; its text is cut before its buttons are. */
+describe('groom group line stylesheet rules', () => {
+  const css = readStyles();
+
+  it('is a card: the card’s ground and radius', () => {
+    const line = ruleBlock(css, '.groom-line') as string;
+    expect(line).toMatch(/background\s*:\s*var\(--strip\)/);
+    expect(line).toMatch(/border-radius\s*:\s*12px/);
+  });
+
+  it('wraps, so a narrow window puts the buttons under the text and never off the screen', () => {
+    expect(ruleBlock(css, '.groom-line')).toMatch(/flex-wrap\s*:\s*wrap/);
+    const words = ruleBlock(css, '.groom-line-words') as string;
+    expect(words).toMatch(/min-width\s*:\s*0/);
+    expect(words).toMatch(/overflow-wrap\s*:\s*anywhere/);
+  });
+});
+
 /* The held band takes the same place, so it takes the same measurements; its paint is the warn pill's, because the item is waiting for the reader. */
 describe('held strip stylesheet rules', () => {
   const css = readStyles();

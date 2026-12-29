@@ -72,7 +72,8 @@ export function ItemModal({
   onApproved,
   onLifted,
   onCleared,
-  remoteHosts = NO_REMOTE_HOSTS
+  remoteHosts = NO_REMOTE_HOSTS,
+  queuedBehind = 0
 }: {
   item: BacklogItem;
   hues: ProjectHues;
@@ -127,6 +128,8 @@ export function ItemModal({
   /** Multi-dashboard task 10 — the hosts the configured remotes own, for the claim control: a claim held on one offers Stop & release. Absent means no
    *  remotes. */
   remoteHosts?: ReadonlySet<string>;
+  /** How many other items the session on this one was still to groom. Only the board reads the groom groups; elsewhere there is nothing to say. */
+  queuedBehind?: number;
 }) {
   const { body, hash, failed, changed, outdated, readAgain } = useItemBody(item);
 
@@ -251,7 +254,7 @@ export function ItemModal({
         <HoldClear item={item} onCleared={onCleared} />
         {onLifted && <ReviewLift item={item} onLifted={onLifted} />}
         {onApproved && <PlanApprove item={item} plan={{ body, hash, failed }} onApproved={onApproved} />}
-        {onReleased && <ClaimRelease item={item} onReleased={onReleased} remoteHosts={remoteHosts} />}
+        {onReleased && <ClaimRelease item={item} onReleased={onReleased} remoteHosts={remoteHosts} queuedBehind={queuedBehind} />}
       </Fragment>
     </div>
   );

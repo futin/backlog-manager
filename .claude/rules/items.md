@@ -28,7 +28,7 @@ paths: ["server/src/items/**", "server/src/git-run.util.ts", "server/src/release
   literal boolean or a 400, adds or removes `orchestrator:queued` through `ItemWriter.queue` on the same per-URN chain, and answers a REMOVAL's GitHub 404 as
   success, because every `queued: false` caller is a sweep. The ninth, `abort` (#225), is the one outside this directory — `agents/items-abort.controller.ts`,
   because it calls the dashboard — yet gates and maps through the same exported `writable`/`answer`, and releases with `authority: 'board'`, a field the
-  `release` route never parses, so no HTTP body can set it. The tenth, `review` (execute `pr` mode), is `queue`'s twin: `{ project, id, inReview }` with
+  `release` route never parses, so no HTTP body can set it. Its service has a second caller, a groom group's Stop (`GroomGroupsService`), under the same proofs. The tenth, `review` (execute `pr` mode), is `queue`'s twin: `{ project, id, inReview }` with
   `inReview` a literal boolean or a 400, adding or removing the `in-review` label through `ItemWriter.review` on the same per-URN chain, a removal's 404
   answered as success, and a landed REMOVAL re-reading the issue into the cache (an add absorbs nothing, so the label reaches the cache in the same sync as
   the PR pr-mode opened). The eleventh, `plan-review` (backlog-tick), is `review`'s twin again: `{ project, id, planReview }` with `planReview` a literal boolean

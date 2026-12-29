@@ -707,7 +707,7 @@ describe('ArchiveView', () => {
     expect(src).toMatch(/import \{[^}]*\bitemRunBlock\b[^}]*\} from '\.\.\/\.\.\/lib\/item-surface'/);
     expect(src).not.toMatch(/runClaimBlock/);
     const surface = readFileSync(join(__dirname, '..', '..', 'client', 'src', 'lib', 'item-surface.ts'), 'utf8');
-    expect(surface).toMatch(/import \{ runClaimBlock \} from '\.\.\/\.\.\/\.\.\/shared\/agent'/);
+    expect(surface).toMatch(/import \{ [^}]*\brunClaimBlock\b[^}]* \} from '\.\.\/\.\.\/\.\.\/shared\/agent'/);
     // The four columns, and no fifth: the section names this file lists are
     // exactly the four, with `tasks` absent.
     const sections = [...src.matchAll(/\{ section: '([a-z-]+)', label:/g)].map((m) => m[1]);
@@ -902,6 +902,7 @@ describe('every ItemModal mount passes the same props', () => {
   const EXCEPTIONS: Record<string, Record<string, string>> = {
     'components/archive/ArchiveView.tsx': {
       onReleased: 'an item with an abandoned claim never leaves the Board, so Archive has no claim-release control',
+      queuedBehind: 'read by the claim-release control alone: how many more items a Stop & release ends the session for',
       remoteHosts: 'read by the claim-release control alone',
       trackerLine: 'the poll-age line is the Board’s reading; Archive prints none'
     }
