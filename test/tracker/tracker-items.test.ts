@@ -88,7 +88,7 @@ function fakeFetch(issues: unknown[] = ISSUES, comments: unknown[] = []): typeof
   const impl = async (url: string): Promise<Response> => {
     if (url.includes('/issues?state=all')) return new Response(JSON.stringify(issues), { status: 200 });
     if (url.includes('/issues/comments?')) return new Response(JSON.stringify(comments), { status: 200 });
-    // The poller re-reads every claimed issue's own comments and forgets a claim missing from that list, so it has to answer the same rows as the repo-wide one.
+    // The poller re-reads every claimed issue's own comments and forgets a claim missing from that list, so it has to answer the rows the repo-wide one has.
     const one = /\/issues\/(\d+)\/comments/.exec(url);
     if (one !== null) {
       const own = (comments as { issue_url?: string }[]).filter((c) => c.issue_url?.endsWith(`/issues/${one[1]}`));

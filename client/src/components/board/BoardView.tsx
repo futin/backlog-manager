@@ -526,7 +526,7 @@ export default function BoardView({ source }: { source: SourceSection }) {
   const inOwnGroup = (item: BacklogItem): boolean => groomQueuedReason(queuedIn, item) !== null;
   const queuedFor = (item: BacklogItem): 'live' | 'stale' | 'groom' | null =>
     queuedReading(item, queueHolders, now) ?? (inOwnGroup(item) || groomElsewhereReason(item, null) !== null ? 'groom' : null);
-  // This board's own group answers for its items whole, whatever the claims say: the button's reason is that group's, so the band must not name another machine.
+  // This board's own group answers for its items whole, whatever the claims say: the button's reason is that group's, so the band names no other machine.
   const queuedMachineFor = (item: BacklogItem): string | null => (inOwnGroup(item) ? null : machineByHost(item.queuedGroom?.host));
 
   /* Multi-dashboard task 10: where a card's work is, when that is another machine. `running on Pro` for a live hand claim a remote's host owns, else

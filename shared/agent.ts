@@ -537,8 +537,8 @@ export function runClaimBlock(item: BacklogItem, runs: OrchestratorRunsPayload['
 
 /**
  * Why this item cannot be launched because a groom group started from THIS board has not reached it yet, or null. Between the group's start and the session's
- * first claim nothing on GitHub names its items, and on a files project nothing ever does, so without this a second launch would work one twice. A groom started
- * anywhere else is `groomElsewhereReason`'s.
+ * first claim nothing on GitHub names its items, and on a files project nothing ever does, so without this a second launch would work one twice. A groom
+ * started anywhere else is `groomElsewhereReason`'s.
  *
  * The caller passes LIVE groups only: a group whose session is gone holds nothing, and what it did not reach can be launched at once. Only `queued` counts. An
  * item in progress is refused by its own claim or stamp, one that is done has another next step, and one that was left is free. By project path and id, the

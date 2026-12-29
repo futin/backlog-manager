@@ -273,8 +273,8 @@ export class GithubSource implements ItemSource, ItemWriter {
    * The repo's published groom queue right now, by issue number, each entry marked `dispatched` when this server started its session.
    *
    * This is the one place the list's age is judged, by this server's clock, so every reader of the item asks only whether the field is there. Empty until the
-   * repo's comments were read to the end once: which claim is a session's NEWEST cannot be answered from part of them, and a claim this process posted itself is
-   * in the cache before that first read.
+   * repo's comments were read to the end once: which claim is a session's NEWEST cannot be answered from part of them, and a claim this process posted itself
+   * is in the cache before that first read.
    */
   private groomQueue(repo: string, claims: ReadonlyMap<number, readonly ParsedClaim[]>): Map<number, QueuedGroom> {
     if (!this.poller.commentsRead(repo)) return new Map();
