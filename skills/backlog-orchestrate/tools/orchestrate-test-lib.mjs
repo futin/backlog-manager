@@ -1,6 +1,6 @@
 // The harness the orchestrate*.test.mjs suites share: fixtures, the CLI runners, the fake tracker API and the helpers more than one suite calls. It is a
-// plain module, not a suite — the name deliberately does not end in `.test.mjs`, so `test:skills`'s glob never runs it — and it has no `test()` calls and
-// no top-level side effects. A helper only one suite uses lives in that suite instead, next to the tests that read it.
+// plain module, not a suite — the name deliberately does not end in `.test.mjs`, so `test:skills`'s glob never runs it — and it has no `test()` calls
+// and one top-level side effect, the login-free HOME below. A helper only one suite uses lives in that suite instead, next to the tests that read it.
 //
 // It names no doc path: scripts/ci-scope.mjs picks the node suites a docs-only PR runs by scanning each SUITE's source for the changed path, so a path only
 // this file spelled would let that PR skip the guard that reads it. SKILL.md, references/ and the like stay in the suites that read them (#390).
@@ -21,9 +21,12 @@ export const SCRIPT = fileURLToPath(new URL('./orchestrate.mjs', import.meta.url
 export const STREAM_INIT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'stream-init.jsonl');
 
 // A home with no Claude login, for every suite that uses this harness and every child it spawns (they all spread `process.env`). A usage hold is written to
-// the file of the account in `<home>/.claude.json`, so the developer's own login must not decide which file a case finds. The folder is empty and goes with the
-// run's temp root; a case that wants a login writes its own with `loginAs`.
-process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-nologin-'));
+// the file of the account in `<home>/.claude.json`, so the developer's own login must not decide which file a case finds. The folder starts empty; a case that
+// wants a login writes its own with `loginAs`. It is removed when the process ends, because only `test:skills` runs under a temp root that would take it along:
+// a suite run directly with `node --test` has none (#1052). The path is kept in a constant because a case may point HOME elsewhere.
+const NOLOGIN_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-nologin-'));
+process.on('exit', () => fs.rmSync(NOLOGIN_HOME, { recursive: true, force: true }));
+process.env.HOME = NOLOGIN_HOME;
 delete process.env.CLAUDE_CONFIG_DIR;
 
 // Every test gets its own throwaway BM_ORCH_HOME (so nothing here ever

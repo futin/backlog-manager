@@ -3064,3 +3064,41 @@ test('a linked worktree of a bare repo is refused without naming a project root 
   }
   assert.deepEqual(fs.readdirSync(home), [], 'nothing may be written under BM_ORCH_HOME');
 });
+
+// --- the shared harness cleans up after itself ------------------------------
+
+// #1052: the harness makes its login-free HOME when it loads. `test:skills` hides a leftover, because its launcher removes the whole temp root; a session that
+// runs one suite with a bare `node --test` has no such root. The probe is a suite of its own rather than one of ours, so the case stays quick, and it moves
+// HOME the way `loginAs` cases do: the harness must remove the folder it made, not whatever HOME names at the end. NODE_TEST_CONTEXT goes, or the nested
+// runner would answer this one in the parent protocol instead of running.
+test('a suite run directly leaves nothing of the harness in the temp directory', (t) => {
+  const scratch = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-direct-')));
+  t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+  const tmp = path.join(scratch, 'tmp');
+  const elsewhere = path.join(scratch, 'elsewhere');
+  fs.mkdirSync(tmp);
+  fs.mkdirSync(elsewhere);
+  const lib = new URL('./orchestrate-test-lib.mjs', import.meta.url).href;
+  const probe = path.join(scratch, 'probe.test.mjs');
+  fs.writeFileSync(
+    probe,
+    [
+      `import { test } from 'node:test';`,
+      `import assert from 'node:assert/strict';`,
+      `import fs from 'node:fs';`,
+      `import path from 'node:path';`,
+      `import ${JSON.stringify(lib)};`,
+      `test('probe', () => {`,
+      `  assert.equal(path.dirname(process.env.HOME), ${JSON.stringify(tmp)});`,
+      `  fs.writeFileSync(path.join(process.env.HOME, 'written-by-a-case'), '');`,
+      `  process.env.HOME = ${JSON.stringify(elsewhere)};`,
+      `});`
+    ].join('\n')
+  );
+  const { NODE_TEST_CONTEXT, ...env } = process.env;
+  const out = spawnSync(process.execPath, ['--test', probe], { encoding: 'utf8', env: { ...env, TMPDIR: tmp }, timeout: 60_000 });
+  assert.equal(out.status, 0, out.stdout + out.stderr);
+  assert.match(out.stdout, /pass 1\b/);
+  assert.deepEqual(fs.readdirSync(tmp), []);
+  assert.ok(fs.existsSync(elsewhere), 'the folder a case pointed HOME at is not the harness’s to remove');
+});

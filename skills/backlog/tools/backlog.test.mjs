@@ -27,7 +27,8 @@ const runWithEnv = (cwd, env, ...args) => spawnSync('node', [SCRIPT, ...args], {
 // the whole test process keeps that write off the real registry. The
 // registryFile test below still exercises BM_REGISTRY_FILE handling correctly
 // on top of this default, since it saves and restores whatever value it finds.
-process.env.BM_REGISTRY_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'bm-registry-test-')), 'registry.json')
+const REGISTRY_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-registry-test-'))
+process.env.BM_REGISTRY_FILE = path.join(REGISTRY_DIR, 'registry.json')
 
 // The same hazard again, for Task 11's token counting, and it only appears in
 // one environment: run this suite from inside a Claude Code session and every
@@ -42,7 +43,14 @@ process.env.BM_REGISTRY_FILE = path.join(fs.mkdtempSync(path.join(os.tmpdir(), '
 // tests that WANT a transcript opt in explicitly by passing an env to
 // `runWithEnv` above.
 delete process.env.CLAUDE_CODE_SESSION_ID
-process.env.CLAUDE_CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-config-test-'))
+const CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-config-test-'))
+process.env.CLAUDE_CONFIG_DIR = CONFIG_DIR
+
+// Both folders are made when this file loads, so no case's own cleanup covers them, and a direct `node --test` of this file has no temp root to go with
+// (#1052). The paths are constants because a case swaps `BM_REGISTRY_FILE`.
+process.on('exit', () => {
+  for (const dir of [REGISTRY_DIR, CONFIG_DIR]) fs.rmSync(dir, { recursive: true, force: true })
+})
 
 // Every later task (ids, board+show, move) reuses this: a fresh tmpdir that
 // is already a git repo, plus the backlog/ path resolveRoot would compute
@@ -8750,4 +8758,16 @@ test('new, stop and drift end with one sentence and exit 1 when git hangs on HEA
     assert.equal(out.stdout, '', args.join(' '))
   }
   assert.deepEqual(treeSnapshot(dir), before)
+})
+
+// #1052: this file makes two throwaway folders while it loads, outside any case's own cleanup. The child is this same file with a name pattern no case matches,
+// so it loads and ends without running one. What the cases themselves leave is not covered here: `test:skills` removes that with its temp root.
+test('loading this suite directly leaves nothing in the temp directory', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-direct-'))
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  const { NODE_TEST_CONTEXT, ...env } = process.env
+  const args = ['--test', '--test-name-pattern', '^no case has this name$', fileURLToPath(import.meta.url)]
+  const r = spawnSync(process.execPath, args, { encoding: 'utf8', env: { ...env, TMPDIR: tmp }, timeout: 60_000 })
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.deepEqual(fs.readdirSync(tmp), [])
 })
