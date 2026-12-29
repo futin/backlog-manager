@@ -10,10 +10,11 @@ import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 
 import { ItemsModule } from '../../server/src/items/items.module';
+import { DispatchRecordsService } from '../../server/src/items/dispatch-records.service';
 import { ItemsService } from '../../server/src/items/items.service';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { uncommittedItemPaths } from '../../server/src/items/uncommitted.util';
-import { GithubClient } from '../../server/src/tracker/github.client';
+import { GithubClient, type GithubComment } from '../../server/src/tracker/github.client';
 import { TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { renderClaim } from '../../server/src/tracker/claim';
 import { TRACKER_LABELS } from '../../server/src/tracker/labels';
@@ -22,7 +23,7 @@ import { listenLoopback } from '../helpers/app';
 import { readyStore } from '../helpers/mongo';
 import { item, makeProject, makeRegistry } from '../helpers/store';
 import { BODY_HASH_HEADER, TICK_OUTCOME_MARKER } from '../../shared/types';
-import type { ItemsIndex, ProjectSummary, TrackersPayload } from '../../shared/types';
+import type { ClaimRecord, ItemsIndex, ProjectSummary, QueuedGroom, TrackersPayload } from '../../shared/types';
 
 /**
  * The seam end to end with BOTH adapters registered (task-45): one files
@@ -82,11 +83,17 @@ const ISSUES = [
   }
 ];
 
-/** Answers the three endpoints a sync touches, and nothing else — plus, when given, the repo's comments listing. */
+/** Answers the endpoints a sync touches, and nothing else — plus, when given, the repo's comments, repo-wide and per issue. */
 function fakeFetch(issues: unknown[] = ISSUES, comments: unknown[] = []): typeof fetch {
   const impl = async (url: string): Promise<Response> => {
     if (url.includes('/issues?state=all')) return new Response(JSON.stringify(issues), { status: 200 });
     if (url.includes('/issues/comments?')) return new Response(JSON.stringify(comments), { status: 200 });
+    // The poller re-reads every claimed issue's own comments and forgets a claim missing from that list, so it has to answer the same rows as the repo-wide one.
+    const one = /\/issues\/(\d+)\/comments/.exec(url);
+    if (one !== null) {
+      const own = (comments as { issue_url?: string }[]).filter((c) => c.issue_url?.endsWith(`/issues/${one[1]}`));
+      return new Response(JSON.stringify(own), { status: 200 });
+    }
     if (url.endsWith('/labels?per_page=100')) return new Response(JSON.stringify(TRACKER_LABELS.map((l) => ({ name: l.name }))), { status: 200 });
     if (url.endsWith('/user')) return new Response(JSON.stringify({ login: 'futin' }), { status: 200 });
     return new Response('[]', { status: 200 });
@@ -498,5 +505,125 @@ describe('an item a run stopped for a person', () => {
       app.get(TrackerPollerService).disarm();
       await app.close();
     }
+  });
+});
+
+// The queue a groom publishes on its claim, put on the items it lists. `list` draws the board and `find` decides a launch, so every case asks both.
+describe('an item waiting in a groom', () => {
+  const MINUTE = 60_000;
+  const GROOMED = '## Symptom\n\nx\n\n## Cause\n\nc\n\n## Fix\n\nf\n';
+  const UNGROOMED = '## Symptom\n\nx\n';
+  let app: INestApplication | null = null;
+
+  afterEach(async () => {
+    app?.get(TrackerPollerService).disarm();
+    await app?.close();
+    app = null;
+  });
+
+  const issue = (number: number, over: Record<string, unknown> = {}) => ({
+    ...ISSUES[0],
+    number,
+    title: `item ${number}`,
+    body: UNGROOMED,
+    html_url: `https://github.com/futin/x/issues/${number}`,
+    ...over
+  });
+
+  const QUEUE_ISSUES = [
+    issue(41),
+    issue(42),
+    issue(43, { body: GROOMED }),
+    issue(44, { state: 'closed', state_reason: 'completed' }),
+    issue(45, { labels: [{ name: 'type:idea' }] }),
+    issue(46),
+    issue(47)
+  ];
+
+  const claimComment = (id: number, onIssue: number, over: Partial<ClaimRecord>, beatAgo = MINUTE): GithubComment => {
+    const beat = new Date(Date.now() - beatAgo).toISOString();
+    return {
+      id,
+      issue_url: `https://api.github.com/repos/futin/x/issues/${onIssue}`,
+      html_url: `https://github.com/futin/x/issues/${onIssue}#issuecomment-${id}`,
+      user: { login: 'futin' },
+      created_at: beat,
+      updated_at: beat,
+      body: renderClaim({
+        v: 1,
+        session: 's-a',
+        host: 'u@pro',
+        phase: 'groom',
+        at: beat,
+        heartbeat: beat,
+        counters: { groomElapsed: 0, executeElapsed: 0, groomTokens: 0, executeTokens: 0 },
+        ...over
+      })
+    };
+  };
+
+  const listing = (beatAgo?: number) => [
+    claimComment(900, 41, { next: [42, 43, 44, 45] }, beatAgo),
+    claimComment(901, 47, { session: 's-b', next: [46] }, beatAgo)
+  ];
+
+  async function start(comments: unknown[], fetchImpl = fakeFetch(QUEUE_ISSUES, comments)): Promise<INestApplication> {
+    const tracker = project('tracker-queue', GITHUB_MARKER);
+    gitInit(tracker);
+    app = await build(makeRegistry([{ name: 'tracker-queue', path: tracker }]), fetchImpl);
+    await app.get(TrackerPollerService).tick();
+    return app;
+  }
+
+  /** `queuedGroom` by issue number, only for the rows that carry the key at all, after proving that `find` says the same about every row. */
+  async function queuedRows(running: INestApplication): Promise<Record<string, QueuedGroom | undefined>> {
+    const res = await request(running.getHttpServer()).get('/api/items').expect(200);
+    const out: Record<string, QueuedGroom | undefined> = {};
+    const { items } = res.body as ItemsIndex;
+    expect(items).toHaveLength(QUEUE_ISSUES.length);
+    for (const row of items) {
+      const found = await running.get(ItemsService).find(`gh:futin/x${row.id}`);
+      expect([row.id, found !== null && 'queuedGroom' in found, found?.queuedGroom]).toEqual([row.id, 'queuedGroom' in row, row.queuedGroom]);
+      if ('queuedGroom' in row) out[row.id] = row.queuedGroom;
+    }
+    return out;
+  }
+
+  it('marks the open, ungroomed ones it lists, and no other', async () => {
+    expect(await queuedRows(await start(listing()))).toEqual({
+      '#42': { session: 's-a', host: 'u@pro' },
+      '#45': { session: 's-a', host: 'u@pro' },
+      '#46': { session: 's-b', host: 'u@pro' }
+    });
+  });
+
+  it('says dispatched on the items of a session this server started, and only on those', async () => {
+    const running = await start(listing());
+    running.get(DispatchRecordsService).record('s-a', { projectPath: '/p', itemPath: 'gh:futin/x#41', action: 'groom', machine: 'home', at: Date.now() });
+    expect(await queuedRows(running)).toEqual({
+      '#42': { session: 's-a', host: 'u@pro', dispatched: true },
+      '#45': { session: 's-a', host: 'u@pro', dispatched: true },
+      '#46': { session: 's-b', host: 'u@pro' }
+    });
+  });
+
+  it('keeps the mark on an item a stale claim of another session still holds', async () => {
+    const stale = claimComment(800, 42, { session: 's-dead' }, 60 * MINUTE);
+    expect((await queuedRows(await start([stale, ...listing()])))['#42']).toEqual({ session: 's-a', host: 'u@pro' });
+  });
+
+  it('drops every mark sixteen minutes after the heartbeat', async () => {
+    expect(await queuedRows(await start(listing(16 * MINUTE)))).toEqual({});
+  });
+
+  // The cache can hold a comment before the first full read: a claim this server posted is absorbed into it. One comment is no answer about a session's
+  // NEWEST claim, so nothing is read off it until the listing has been read to its end once.
+  it("marks nothing before the repo's comments were read once", async () => {
+    const inner = fakeFetch(QUEUE_ISSUES);
+    const failing = (async (...args: Parameters<typeof fetch>) =>
+      String(args[0]).includes('/issues/comments?') ? new Response('{}', { status: 500 }) : inner(...args)) as typeof fetch;
+    const running = await start([], failing);
+    running.get(TrackerPollerService).absorbComment('futin/x', listing()[0]);
+    expect(await queuedRows(running)).toEqual({});
   });
 });

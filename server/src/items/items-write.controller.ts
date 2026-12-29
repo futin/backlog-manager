@@ -3,6 +3,7 @@ import { Body, Controller, HttpException, Post, UseGuards } from '@nestjs/common
 import { ItemsService } from './items.service';
 import { SameOriginPostGuard } from '../origin.guard';
 import { isQueueTotal } from '../tracker/claim';
+import { isNextList } from '../tracker/groom-queue';
 import { KIND_NAMES } from '../tracker/labels';
 import { ANY_MARKER_LINE, hasMarkerLine } from '../tracker/marker.util';
 import { isMergeMode, isQuestionMode } from '../../../shared/agent';
@@ -178,9 +179,10 @@ export class ItemsWriteController {
     const session = required(raw.session, 'session');
     const host = optional(raw.host, 'host');
     const run = claimRunOf(raw.run);
+    const next = nextOf(raw.next, id, phase);
 
     const w = writable(this.items.writerFor(project));
-    return answer(await w.writer.claim(w.project, w.marker, { project, id, phase, session, host, run }));
+    return answer(await w.writer.claim(w.project, w.marker, { project, id, phase, session, host, run, next }));
   }
 
   /** Give it back, billing the counters the CALLER computed — the CLI is the
@@ -472,6 +474,27 @@ function claimRunOf(value: unknown): ClaimRun | undefined {
     base: (raw.base as string).trim(),
     ...(raw.queueTotal === undefined ? {} : { queueTotal: raw.queueTotal })
   };
+}
+
+/**
+ * `ItemClaimRequest.next`, or `undefined` when the caller sent none.
+ *
+ * Refused rather than repaired, because every other machine's board reads this list and a groom that published a wrong one would hold the wrong items there,
+ * with nothing on this machine to show it. An empty list is refused too: a session with nothing left to come leaves the key out, so there is one way to say
+ * so. Only a groom works down a list — an execute session has one item, and a run publishes its own queue as a label.
+ *
+ * The claimed number is the digits `id` ends with, because `#41`, `41` and the full URN all name one issue. An id that names none has no number to compare
+ * and is the adapter's 404. There is no maximum length: the prompt that names a group's items is already capped.
+ */
+function nextOf(value: unknown, id: string, phase: 'groom' | 'execute'): number[] | undefined {
+  if (value === undefined) return undefined;
+  if (phase !== 'groom') throw new HttpException({ error: 'next is only for a groom claim' }, 400);
+  if (!isNextList(value)) throw new HttpException({ error: 'next must be a non-empty list of different issue numbers' }, 400);
+  const claimed = /\d+$/.exec(id);
+  if (claimed !== null && value.includes(Number(claimed[0]))) {
+    throw new HttpException({ error: `next must not name #${Number(claimed[0])}, the issue being claimed` }, 400);
+  }
+  return value;
 }
 
 /**

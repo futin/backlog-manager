@@ -2445,6 +2445,66 @@ describe('claim.host', () => {
   });
 });
 
+/* =========================================================================
+ * claim.next — the items a groom has not come to yet, published on its claim
+ * ========================================================================= */
+
+describe('claim.next', () => {
+  it('writes the list into the claim, and names no listed issue outside the JSON', async () => {
+    gh.issue({ number: 41 });
+    await sync();
+    const res = await post('claim', { project: trackerPath, id: '#41', phase: 'groom', session: 'A', next: [42, 43] }).expect(201);
+
+    expect(claimIn(res.body.commentId)?.next).toEqual([42, 43]);
+    // GitHub turns `#42` in a comment's text into a "mentioned" event on that issue, one per listed item and per claim.
+    const outside = String(gh.comments.get(res.body.commentId)?.body).replace(/```json[\s\S]*?```/, '');
+    expect(outside).toContain('holds this issue');
+    expect(outside).not.toMatch(/#4[23]/);
+  });
+
+  it('writes no next key at all when the caller sent none', async () => {
+    gh.issue();
+    await sync();
+    const res = await post('claim', { project: trackerPath, id: '#31', phase: 'groom', session: 'A' }).expect(201);
+    expect('next' in (claimIn(res.body.commentId) ?? {})).toBe(false);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ['an empty list', { next: [] }],
+    ['a zero', { next: [0] }],
+    ['a string number', { next: ['42'] }],
+    ['a duplicate', { next: [42, 42] }],
+    ['a bare string', { next: '42' }],
+    ['null', { next: null }],
+    ['the claimed issue', { next: [41, 42] }],
+    ['the claimed issue, named by its URN', { id: `gh:${REPO}#41`, next: [41, 42] }],
+    ['an execute claim', { phase: 'execute', next: [42] }]
+  ])('400s %s, naming the field, and reaches GitHub not at all', async (_name, over) => {
+    gh.issue({ number: 41 });
+    await sync();
+    const res = await post('claim', { project: trackerPath, id: '#41', phase: 'groom', session: 'A', ...over }).expect(400);
+    expect(res.body.error).toMatch(/^next /);
+    expect(gh.calls).toEqual([]);
+  });
+
+  it('keeps the list through a heartbeat, a pin and a release', async () => {
+    const issue = gh.issue();
+    gh.claim(record({ session: 'A', next: [42, 43] }), 31, 100);
+    await sync();
+
+    await post('heartbeat', { project: trackerPath, id: '#31', commentId: 100, session: 'A' }).expect(201);
+    expect(claimIn(100)?.next).toEqual([42, 43]);
+
+    await post('body', { project: trackerPath, id: '#31', body: 'groomed text', ifUpdatedAt: issue.updated_at, session: 'A' }).expect(201);
+    expect(claimIn(100)?.pin).toBe(bodyHash('groomed text'));
+    expect(claimIn(100)?.next).toEqual([42, 43]);
+
+    await post('release', { project: trackerPath, id: '#31', commentId: 100, session: 'A', reason: 'stopped' }).expect(201);
+    expect(claimIn(100)?.released?.reason).toBe('stopped');
+    expect(claimIn(100)?.next).toEqual([42, 43]);
+  });
+});
+
 describe('body.runnerFix', () => {
   it('adds the label with the patch, and adding it twice is still one label', async () => {
     const issue = gh.issue();
