@@ -59,7 +59,7 @@ tick read that one field.
 `stopped` or `abandoned`; never for another reason, for a stamp that does not parse, or for a release stamp more than `CLAIM_HEARTBEAT_SKEW_MS` ahead of
 `nowMs`. The claim's own issue is not in its own queue. Two sessions on one issue: the later limit wins. `host` is absent when the claim has none.
 
-- [ ] **Step 1: Write the failing tests.** Build claims as `ParsedClaim` values; sessions `s-a` on `u@mac` and `s-b` on `u@pro`, issues 41–46, fixed `now`.
+- [ ] **Step 1: Write the failing tests.** Build claims as `ParsedClaim` values; sessions `s-a` on `u@mac` and `s-b` on `u@pro`, issues 40–47, fixed `now`.
   - `s-a` claims 41 with `next: [42, 43]`: 42 and 43 answer `{ session: 's-a', host: 'u@mac' }`, 41 answers nothing.
   - `s-a` then claims 42 (higher id) with `next: [43]` while the claim on 41 is released `stopped`: only 43. With `next` absent on the newer claim: nothing. The
     same with the newer claim on a lower-numbered issue (40), so that map order cannot stand in for the comment id.
@@ -97,7 +97,7 @@ tick read that one field.
     `phase: execute`. The error names `next`.
   - `next` is still in the comment after a heartbeat, after a body write that pins, and after a release.
 - [ ] **Step 2: Write the failing item tests.** Issues 41 (claimed by `s-a`, host `u@pro`, `next: [42, 43, 44, 45]`), 42 an ungroomed bug, 43 a groomed bug, 44
-  closed, 45 an idea:
+  closed, 45 an idea, 46 and 47 open ungroomed bugs, 47 claimed by `s-b` with `next: [46]`:
   - The list has `queuedGroom: { session: 's-a', host: 'u@pro' }` on 42 and 45, and no such key on 41, 43 and 44. `find` answers the same for all five.
   - With `s-a` recorded in `DispatchRecordsService`: `dispatched: true` on 42, in the list and in `find`; 46, an open ungroomed issue listed by `s-b`'s claim on
     47, has no `dispatched`.
@@ -129,8 +129,9 @@ The machine is the label of the first `DashboardsService.byHost` match, asked wi
   - Host `other-mac`, and no host at all: `#40 is queued in another session's groom`.
   - 38, not listed: launches.
   - 40 also held by a stale claim whose session is gone: `dispatch` and the plan both answer the queue's sentence.
-  - Dashboards unreadable (`DashboardsRepository.read` mocked, as `groom-groups.test.ts` does), host `pro-mac`: the plan's `blocked` is the sentence without a
-    machine. `dispatch` and `dispatch-groom` stay the 503 they are today, from `resolveMachine`, and nothing is spawned.
+  - Dashboards unreadable (`DashboardsRepository.read` mocked as in `groom-groups.test.ts`, but carrying a `DatabaseUnavailableError`, since a plain `Error` is
+    a 500; not `withMongoDown`, whose sync-off reason would hide the queue's), host `pro-mac`: the plan's `blocked` is the sentence without a machine.
+    `dispatch` and `dispatch-groom` stay the 503 they are today, from `resolveMachine`, and nothing is spawned.
   - A group started here whose session claims 41 with `next: [40]` and then ends with 40 left: `dispatch` of 40, and `Answer and finish`, both start. The same
     after the group is dismissed, for `dispatch`.
   - After the 15 minutes: 40 launches.
@@ -159,9 +160,9 @@ The machine is the label of the first `DashboardsService.byHost` match, asked wi
     `dispatched` gives null; a local group's reason and a run's reason both win over it; it wins over sync off.
   - `queuedStripFor('groom', null, null, 'Pro')` has the word `queued for groom · on Pro`; with null or no machine `queued for groom`; `'live'` with a machine
     stays `queued`; null under a live bar and under a hold.
-  - Board (`groom-group-lines.test.tsx`), no local group, `Pro` configured with host `pro-mac`: the card of an item with `queuedGroom` from `pro-mac` wears
-    `queued for groom · on Pro` and its groom button is `aria-disabled` with the reason as its title. From an unknown host: the plain band, and the host string
-    is nowhere in the document. With `dispatched`: no band, button enabled. With `orchestrator:queued` under a live run as well: `queued`.
+  - Board (`groom-group-lines.test.tsx`, its dashboards fixture given host `pro-mac` for `Pro`), no local group: the card of an item with `queuedGroom` from
+    `pro-mac` wears `queued for groom · on Pro` and its groom button is `aria-disabled` with the reason as its title. From an unknown host: the plain band, and
+    the host string is nowhere in the document. With `dispatched`: no band, button enabled. With `orchestrator:queued` under a live run as well: `queued`.
   - The same board with a live local group that has the item queued, and a `queuedGroom` from `pro-mac` without `dispatched`: the band is `queued for groom` and
     the button's title is the local group's reason.
   - Item modal of that item: its groom button carries the same reason.
