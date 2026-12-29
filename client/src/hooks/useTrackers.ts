@@ -1,8 +1,8 @@
 import { useCallback, useMemo, useState } from 'react';
 
-import { errorOf, sendGet, sendJson } from '../lib/http';
+import { doubtfulWrite, errorOf, sendGet, sendJson, UNANSWERED_WRITE } from '../lib/http';
 import { hasSyncingTracker, isTrackersPayload, syncCycleMs, TRACKER_CYCLE_MS } from '../lib/tracker';
-import type { SyncInterval, TrackerSyncRequest, TrackersPayload } from '../../../shared/types';
+import { isSyncInterval, type SyncInterval, type TrackerSyncRequest, type TrackersPayload } from '../../../shared/types';
 import { useMountedRef } from './useMountedRef';
 import { useNewestReadPoll } from './useNewestReadPoll';
 
@@ -156,7 +156,7 @@ export function useTrackers(): TrackersState {
   );
 
   /*
-   * Refetch once the server took the write, and once it never answered — never after a refusal, which must leave the old value selected with the reason
+   * Refetch once the server took the write, and once its outcome is unknown — never after a plain refusal, which must leave the old value selected with the reason
    * beside it and has nothing to find out. `reload` is also what re-aims the schedule, which matters here: turning the last repo back on from `off` is the
    * one moment a card with no timer needs one again.
    *
@@ -166,36 +166,59 @@ export function useTrackers(): TrackersState {
    *
    * No answer is not "no change" (#818's write deadline, `lib/http.ts`): the write may have landed. So the reason says that, and the refetch decides — one
    * that shows the interval moved clears the reason in `onAnswer`, one that shows the old value keeps it.
+   *
+   * One refusal DID change something (#1024): the 409 whose `off` was stored and could not be undone names that interval in its body. It goes into the held
+   * payload and the refusal is stored against it, so the pill shows `off` and the sentence outlives the reads that say the same. The refetch after it is there
+   * to retire a read that was already out with the older interval.
+   *
+   * So only a 4xx whose body was read whole says that nothing changed. A body lost on the way may have been that 409, and a 5xx may follow a write that landed
+   * (`writeFailure` in `lib/agents.ts` has the cases), so both refetch like no answer does.
    */
   const saveInterval = useCallback(
     async (repo: string, interval: SyncInterval): Promise<void> => {
       // A new pick answers the old refusal, whatever this one's answer turns out to be.
       setRefused(({ [repo]: _dropped, ...rest }) => rest);
       const from = state.data?.projects.find((p) => p.repo === repo)?.interval ?? null;
-      const refuse = (error: string): void => {
-        if (mounted.current) setRefused((prev) => ({ ...prev, [repo]: { error, interval: from } }));
+      const refuse = (error: string, against: SyncInterval | null = from): void => {
+        if (mounted.current) setRefused((prev) => ({ ...prev, [repo]: { error, interval: against } }));
       };
-      // The refusal's sentence, or `null` for a write the server took. Read inside the write's deadline, so a refusal cut off halfway is no answer either.
-      let refusal: string | null;
+      const hold = (stored: SyncInterval): void => {
+        if (!mounted.current) return;
+        setState((prev) => ({
+          ...prev,
+          data: prev.data && { ...prev.data, projects: prev.data.projects.map((p) => (p.repo === repo ? { ...p, interval: stored } : p)) }
+        }));
+      };
+      // The refusal, or `null` for a write the server took. Read inside the write's deadline, so a refusal cut off halfway is no answer either.
+      let refusal: { error: string; stored: SyncInterval | null; unchanged: boolean } | null;
       try {
-        refusal = await sendJson('/api/trackers/sync', { repo, interval } satisfies TrackerSyncRequest, async (res) =>
-          res.ok ? null : errorOf(await res.json().catch(() => null), `refused (${res.status})`)
-        );
+        refusal = await sendJson('/api/trackers/sync', { repo, interval } satisfies TrackerSyncRequest, async (res) => {
+          if (res.ok) return null;
+          const read: { body: unknown } | null = await res.json().then(
+            (b: unknown) => ({ body: b }),
+            () => null
+          );
+          const body = read?.body;
+          const whole = read !== null && res.status < 500;
+          const stored = typeof body === 'object' && body !== null ? (body as { interval?: unknown }).interval : undefined;
+          return {
+            error: errorOf(body, whole ? `refused (${res.status})` : doubtfulWrite(res.status)),
+            stored: isSyncInterval(stored) ? stored : null,
+            unchanged: whole && !isSyncInterval(stored)
+          };
+        });
       } catch {
-        refuse('the server did not answer — the change may or may not be saved');
+        refuse(UNANSWERED_WRITE);
         await reload();
         return;
       }
       if (refusal !== null) {
-        refuse(refusal);
+        if (refusal.stored !== null) hold(refusal.stored);
+        refuse(refusal.error, refusal.stored ?? from);
+        if (!refusal.unchanged) await reload();
         return;
       }
-      if (mounted.current) {
-        setState((prev) => ({
-          ...prev,
-          data: prev.data && { ...prev.data, projects: prev.data.projects.map((p) => (p.repo === repo ? { ...p, interval } : p)) }
-        }));
-      }
+      hold(interval);
       await reload();
     },
     [reload, state.data]

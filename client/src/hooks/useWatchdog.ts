@@ -1,7 +1,8 @@
-import { useCallback, useState } from 'react';
+import { useMemo, useState } from 'react';
 
 import { fetchWatchdog, updateWatchdogConfig } from '../lib/agents';
-import { useRefreshing } from './useRefreshing';
+import { useRefreshingPoll } from './useRefreshing';
+import { patchEdit, useSettingSave, type SaveError } from './useSettingSave';
 import { useMountedRef } from './useMountedRef';
 import type { WatchdogConfig, WatchdogStatus } from '../../../shared/types';
 
@@ -37,8 +38,8 @@ export const WATCHDOG_POLL_MS = 5_000;
 export const WATCHDOG_IDLE_POLL_MS = 15_000;
 
 /**
- * A refused `POST /api/agents/watchdog/config`, carrying the field it was
- * refused for (bug-24).
+ * A `POST /api/agents/watchdog/config` that was refused or got no answer
+ * (`SaveError`), carrying the field it was about (bug-24).
  *
  * A second state field rather than a second meaning for `error`, because the
  * two failures need two PLACES on screen and one field can only be rendered
@@ -56,18 +57,19 @@ export const WATCHDOG_IDLE_POLL_MS = 15_000;
  * still carries its message, because a `saveError` that renders nowhere is
  * exactly the bug this type exists to end.
  */
-export type WatchdogSaveError = { field: keyof WatchdogConfig | null; message: string };
+export type WatchdogSaveError = SaveError & { field: keyof WatchdogConfig | null };
 
 /**
  * The watchdog's own status (design §4.2, §6.4) — the one hook both
  * `WatchdogMonitor` (Runs › Watchdog) and `WatchdogGroup` (Settings) read,
- * mount + focus (`useRefreshing`), plus a live poll — fast while `armed`, slow
+ * mount + focus (`useRefreshingPoll`), plus a live poll — fast while `armed`, slow
  * (`WATCHDOG_IDLE_POLL_MS`) otherwise, since #270: armed-only, the shape
  * `useOrchestratorRuns` established, left an idle monitor blind to a run
  * starting, because nothing on this page fires an event when one does.
  * #277: never two reads of its own in flight — a mount, focus, `reload` or
  * tick that lands mid-flight queues one follow-up behind it
- * (`useRefreshing` → `useCoalescedFetch`); `save` is a write and stays outside that.
+ * (`lib/coalesced-poll.ts`); `save` is a write and stays outside that, except
+ * that its answer retires a read asked before it.
  *
  * `live` (task-18) is the second half of that same "only poll when there is
  * something to poll FOR" argument, moved from the hook's own knowledge to
@@ -98,7 +100,10 @@ export type WatchdogSaveError = { field: keyof WatchdogConfig | null; message: s
  * caller can actually render a message from, because both of this hook's
  * consumers need to say something a plain silent no-op would not.
  *
- * `save` posts the patch and replaces `status` directly from the POST's own
+ * `save` is `useSettingSave`'s, which owns the rules of the write (#1024), and
+ * `status.config` carries the picks it has not settled yet.
+ *
+ * It posts the patch and replaces `status` directly from the POST's own
  * response — never a `reload()` call afterwards. `writeWatchdogConfig`
  * merges the patch it receives over the file's OWN current contents and
  * `POST /api/agents/watchdog/config` returns the full resulting
@@ -112,13 +117,12 @@ export function useWatchdog(opts: { live?: boolean } = {}): {
   error: string | null;
   saveError: WatchdogSaveError | null;
   reload: () => Promise<void>;
-  save: (patch: Partial<WatchdogConfig>) => Promise<void>;
+  save: (patch: Partial<WatchdogConfig>) => Promise<string | null>;
 } {
   const { live = true } = opts;
 
-  const [status, setStatus] = useState<WatchdogStatus | null>(null);
+  const [held, setHeld] = useState<WatchdogStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<WatchdogSaveError | null>(null);
 
   // Flipped false on unmount, checked before every setState below — a
   // request can land after the component is gone (see `useMountedRef` for the
@@ -126,15 +130,15 @@ export function useWatchdog(opts: { live?: boolean } = {}): {
   const mountedRef = useMountedRef();
 
   // The read itself; what `reload` and the poll tick both run, through
-  // `useCoalescedFetch` below so it is never in flight twice. `signal` is
+  // `useRefreshingPoll` below so it is never in flight twice. `signal` is
   // the poller's deadline (#758): a read that never answers is aborted and
   // lands in the catch below.
-  const load = useCallback(async (signal: AbortSignal) => {
+  const load = async (signal: AbortSignal, isCurrent: () => boolean): Promise<void> => {
     try {
       const fresh = await fetchWatchdog(signal);
-      if (mountedRef.current) {
-        setStatus(fresh);
-        setError(null);
+      if (mountedRef.current && isCurrent()) {
+        install(fresh);
+        readLanded();
         // `saveError` is deliberately NOT cleared here. This reload runs on
         // the window's schedule (mount, and every focus), not the user's: a
         // tab switch must not erase the one line telling them their change
@@ -148,58 +152,56 @@ export function useWatchdog(opts: { live?: boolean } = {}): {
       // The last good status stays on screen (see the class comment above)
       // — only `error` changes, so a transient hiccup does not blank out a
       // State row that was reading real data a moment ago.
-      if (mountedRef.current) {
+      if (mountedRef.current && isCurrent()) {
         setError(e instanceof Error ? e.message : 'failed to load watchdog status');
       }
     }
-  }, [mountedRef]);
+  };
 
   // The live poll: a timer chain that exists only while the caller asked to be live, re-armed `WATCHDOG_POLL_MS` after each answer while `status?.phase`
   // reads `'armed'` and `WATCHDOG_IDLE_POLL_MS` after it otherwise (#270 — it used to be armed-ONLY, and an idle monitor never noticed a run starting until
   // a focus event). `useOrchestratorRuns`' own polling makes the related trade — a surface left open and unattended must not spend that whole stretch
   // polling fast for a state that is not moving — but this one cannot go fully quiet, because the phase change it is waiting for has no event on this page.
-  // So `live` alone is this hook's `armed` input to `useRefreshing` (#277), and the phase picks only the period: the render that lands `'armed'`
+  // So `live` alone is this hook's `armed` input to `useRefreshingPoll` (#277), and the phase picks only the period: the render that lands `'armed'`
   // re-arms the pending timer on the fast one, and the render that finds `'idle'`/`'off'` again re-arms it on the slow one. Before the first answer
   // (`status` null, or a failed first read) the slow period applies too, so a monitor whose first GET failed retries rather than sitting on its error until
   // focus. A read already in flight when the phase flips still lands; the timer it arms is the one the next render re-arms.
   //
   // `live` sits in the call rather than wrapping the hook, so a caller that ever flips the flag gets the timer armed or cleared on that render like any
   // other input. `live: false` still means NO timer at either period.
-  const reload = useRefreshing(load, { armed: live, intervalMs: status?.phase === 'armed' ? WATCHDOG_POLL_MS : WATCHDOG_IDLE_POLL_MS });
+  const { trigger: reload, supersede } = useRefreshingPoll(load, {
+    armed: live,
+    intervalMs: held?.phase === 'armed' ? WATCHDOG_POLL_MS : WATCHDOG_IDLE_POLL_MS
+  });
 
-  const save = useCallback(async (patch: Partial<WatchdogConfig>) => {
-    // Cleared synchronously, BEFORE the await: a retry must not sit there
-    // displaying the previous attempt's refusal while the new POST is still
-    // in flight, which reads as "still broken" for as long as the round trip
-    // takes.
-    setSaveError(null);
-    try {
-      const fresh = await updateWatchdogConfig(patch);
-      if (mountedRef.current) {
-        setStatus(fresh);
-        setError(null);
-        setSaveError(null);
-      }
-    } catch (e) {
-      if (mountedRef.current) {
-        // Neither `status` nor `error` is touched: the failure was on the
-        // write, so the last value the server actually returned is still
-        // correct on screen, and `error` keeps meaning "this tab could not
-        // READ the watchdog" for the other consumer that renders it.
-        //
-        // The field is the patch's first key. Every control posts exactly
-        // one — the whole group's save path is one knob at a time
-        // (`WatchdogGroup`) — so "first" and "only" are the same key here,
-        // and a patch with no keys at all reports `null` rather than
-        // dropping the message.
-        const [first] = Object.keys(patch) as (keyof WatchdogConfig)[];
-        setSaveError({
-          field: first ?? null,
-          message: e instanceof Error ? e.message : 'failed to save watchdog config'
-        });
-      }
-    }
-  }, []);
+  const install = (fresh: WatchdogStatus): void => {
+    setHeld(fresh);
+    setError(null);
+  };
+
+  // A failed save touches neither `held` nor `error`: `error` keeps meaning
+  // "this tab could not READ the watchdog" for the consumer that renders it.
+  const { pending, failure, save, readLanded } = useSettingSave<Partial<WatchdogConfig>, WatchdogStatus>({
+    write: updateWatchdogConfig,
+    install,
+    supersede,
+    reread: reload,
+    shape: patchEdit(),
+    holdsValue: held !== null
+  });
+
+  const status = useMemo(() => (held === null || pending === null ? held : { ...held, config: { ...held.config, ...pending.edit } }), [held, pending]);
+
+  // The field is the failed patch's first key. Every control posts exactly one
+  // key; only a follow-up that merged two quick picks holds more, and then the
+  // message stands under the first of them. A patch with no keys at all
+  // reports `null` rather than dropping the message.
+  const saveError = useMemo<WatchdogSaveError | null>(() => {
+    if (failure === null) return null;
+    const { edit, ...why } = failure;
+    const [first] = Object.keys(edit) as (keyof WatchdogConfig)[];
+    return { field: first ?? null, ...why };
+  }, [failure]);
 
   return { status, error, saveError, reload, save };
 }

@@ -270,7 +270,10 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   read failed" (#864: a retry every 15 s, `AGENTS_RETRY_MS`; none while the last read succeeded — mount, focus and the explicit `reload`, coalesced). A failed
   read keeps the status already held and is "off" only when there is none; `reload` still resolves to "off", so a click that
   re-asks opens nothing, while a click on a control the held status enables asks nothing and still acts. A hook still guards the state its settled request
-  sets with `useMountedRef`. `useTrackers` is the deliberate exception, and the rule is scoped to the hooks built on this for it: its timer chases the server's
+  sets with `useMountedRef`. A hook that also WRITES what it polls takes the poller's `supersede` (`useRefreshingPoll`, or `useCoalescedPoll` in
+  `useWholeSetting`) and calls it as it installs a write's answer; its task asks the second argument, `isCurrent()`, before every state write, so a read asked
+  before the write lands nowhere. The flight is not aborted, and a queued follow-up stays current (#1024). `useTrackers` is the deliberate exception, and the
+  rule is scoped to the hooks built on this for it: its timer chases the server's
   own poll clock, and a focus refetch, the timer's read and `saveInterval`'s refetch CAN overlap — it guards writes by sequence number (only the newest read may
   write) instead of preventing the overlap (#231). `useJira` (`hooks/useJira.ts`) is the second exception, the same shape on the same counter: its timer is
   aimed at the soonest of the next board sweep (`polledAt + interval + TRACKER_FETCH_SLACK_MS`, floored at `JIRA_STATUS_FLOOR_MS`) and the mentions deadline
@@ -292,6 +295,17 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   reads); each hook keeps only its read, payload guard, state and `nextDelay`, and `test/guards/one-home.test.ts` keeps `deadline(POLL_FETCH_TIMEOUT_MS)`
   out of `hooks/`. Why:
   [invariants.md](docs/subsystems/invariants.md#a-client-poller-built-on-usecoalescedfetch-never-has-two-of-its-own-requests-in-flight)
+- **A settings save goes through `useSettingSave`, never a POST the hook sends itself (#1024).** `useTicks`, `useWatchdog`, `TimeZoneProvider` and, through
+  `useWholeSetting`, `useReviewSetting` and `useHeadlessSetting` hand it their write. One POST at a time, edits made meanwhile merged into one follow-up; the
+  unconfirmed edit (`pending`) is drawn over the server's value, so the next edit starts from it; an answer is installed and calls `supersede()`. Only a
+  4xx is a refusal (`writeFailure`, `lib/agents.ts`); every failure drops the edit, and any other one, a 5xx included, reads the setting again and posts
+  nothing twice. `saveError` is `{ message, refused, valueKnown }`, and `SettingsNotSaved` prints "still on the server" only while `valueKnown`, which is false
+  until some answer has given the hook a value (`holdsValue`) and while another edit is `pending`. `ReviewerFields`' number fields drop their draft and
+  commit nothing while disabled.
+  The two cards that post their whole config (Reviewer, Orchestrator plugins) stay disabled (`locked`) from such a save until a read succeeds, retried every
+  `SETTING_REREAD_MS` and on focus. `useTicks().reset` is no settings save but keeps the same two rules by hand. `test/guards/one-home.test.ts` fails a hook
+  that calls one of the five settings writes. Why:
+  [invariants.md](docs/subsystems/invariants.md#a-settings-save-goes-through-one-hook-and-its-answer-retires-the-reads-before-it)
 - **Every client GET goes out through `sendGet(url, read, signal?)` (`client/src/lib/http.ts`), the only file that calls `fetch` (#915).** Its deadline,
   `POLL_FETCH_TIMEOUT_MS` (60 s), covers the body, so it takes the caller's reader and never returns a `Response`; a caller's `signal` is added to the
   deadline, never in place of it. `sendJson(url, body, read, signal?)` keeps the same contract for a write under its own deadline (#1026). `useFetched` hands

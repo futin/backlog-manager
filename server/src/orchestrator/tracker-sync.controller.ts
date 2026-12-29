@@ -9,7 +9,7 @@ import { RegistryService } from '../registry/registry.service';
 import { isRepo } from '../tracker/github.client';
 import { TrackerPollerService } from '../tracker/poller.service';
 import { TrackerSyncRepository } from '../tracker/tracker-sync.repository';
-import { DEFAULT_SYNC_INTERVAL, isSyncInterval, type TrackerSyncRequest, type Unchecked } from '../../../shared/types';
+import { DEFAULT_SYNC_INTERVAL, isSyncInterval, type SyncInterval, type TrackerSyncRequest, type Unchecked } from '../../../shared/types';
 
 /**
  * `POST /api/trackers/sync` — set one repo's sync interval on this machine (#17, spec §6). The one write path onto the `trackerSync` collection, which
@@ -31,6 +31,9 @@ import { DEFAULT_SYNC_INTERVAL, isSyncInterval, type TrackerSyncRequest, type Un
  */
 @Controller('api/trackers')
 export class TrackerSyncController {
+  /** Repo → the last queued POST's settling, for `inTurn`. */
+  private readonly turns = new Map<string, Promise<void>>();
+
   constructor(
     private readonly registry: RegistryService,
     private readonly poller: TrackerPollerService,
@@ -57,6 +60,18 @@ export class TrackerSyncController {
     if (!isSyncInterval(interval)) throw new HttpException({ error: 'interval must be one of 15s, 1m, 5m, off' }, 400);
     if (!this.poller.connectedRepos().includes(repo)) throw new HttpException({ error: `no registered project is connected to ${repo}` }, 404);
 
+    await this.inTurn(repo, () => this.store(repo, interval));
+    // Re-arm: a no-op when a chain is alive, a restart when every repo had been `off` and the chain had disarmed, and a disarm when this write turned the
+    // last live repo off (`arm()` clears the timer when `shouldPoll` is false).
+    await this.poller.arm();
+    return this.poller.summary(repo);
+  }
+
+  /**
+   * The run check, the write and, for an `off` a run raced, the revert. Only ever run through `inTurn`: `previous` is what the revert writes back, so another
+   * POST for the repo between that read and that write would be undone by it, or be the value it takes for the old one.
+   */
+  private async store(repo: string, interval: SyncInterval): Promise<void> {
     if (interval === 'off') {
       const blocker = this.liveRunOn(repo);
       if (blocker !== null) throw new HttpException({ error: blocker }, 409);
@@ -73,7 +88,8 @@ export class TrackerSyncController {
       const raced = this.liveRunOn(repo);
       if (raced !== null) {
         // The revert can fail too (the store dropped between the two writes). The answer stays the 409 — the race is what the caller must hear — but it
-        // says the `off` stuck, because the run it raced will park at its first write until someone sets the interval again.
+        // says the `off` stuck, because the run it raced will park at its first write until someone sets the interval again. `interval` beside the sentence is
+        // the same fact for the client, which takes any other 4xx it can read as "nothing changed" (#1024).
         const restored = await this.syncRepo.write(repo, previous).then(
           () => true,
           (err: unknown) => {
@@ -82,15 +98,31 @@ export class TrackerSyncController {
           }
         );
         throw new HttpException(
-          { error: restored ? raced : `${raced} — and sync stayed off: the previous interval could not be restored, set it again in GitHub › Settings` },
+          restored
+            ? { error: raced }
+            : { error: `${raced} — and sync stayed off: the previous interval could not be restored, set it again in GitHub › Settings`, interval },
           409
         );
       }
     }
-    // Re-arm: a no-op when a chain is alive, a restart when every repo had been `off` and the chain had disarmed, and a disarm when this write turned the
-    // last live repo off (`arm()` clears the timer when `shouldPoll` is false).
-    await this.poller.arm();
-    return this.poller.summary(repo);
+  }
+
+  /**
+   * Runs `fn` after every POST already queued for this repo has settled, `GithubSource.serialise`'s shape: a refusal does not strand the ones behind it, and
+   * the entry goes once it is the tail. Without it two `off`s racing one run (two tabs) both answered 409 while the second put back the FIRST one's `off`, so
+   * sync stayed off and neither answer said so (#1024).
+   */
+  private inTurn<T>(repo: string, fn: () => Promise<T>): Promise<T> {
+    const next = (this.turns.get(repo) ?? Promise.resolve()).then(fn);
+    const settled = next.then(
+      () => undefined,
+      () => undefined
+    );
+    this.turns.set(repo, settled);
+    void settled.then(() => {
+      if (this.turns.get(repo) === settled) this.turns.delete(repo);
+    });
+    return next;
   }
 
   /** The refusal naming the first run that holds `repo` open, or `null`. Registry order, so the answer is stable; one `runs()` read for both halves. */

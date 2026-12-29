@@ -6284,6 +6284,39 @@ none had. So the overlap-allowing shape has one home beside `coalesced-poll.ts`:
 as its shell. Each hook hands it the read and two handlers that write state and return the next delay, and keeps only what is its own — the clock it aims
 at, its floors and its payload guard. `test/guards/one-home.test.ts` keeps a hook from setting the poll deadline itself again.
 
+## A settings save goes through one hook, and its answer retires the reads before it
+
+Five hooks save a setting to the server: the tick breaker, the watchdog, the time zone, the reviewer and the orchestrator plugins. Each used to send its POST
+by hand, and each had learnt a different part of the job, so the same four faults sat in most of them at once (#1024):
+
+- **A late read undid a save on screen.** A GET that was in the air when the POST answered wrote the old value over the saved one. The poller could not tell,
+  since it knew only its own requests. `supersede()` on `lib/coalesced-poll.ts` retires every read started so far, and the task asks `isCurrent()` before it
+  sets state. It does not abort them: an abort lands in the task's `catch` and draws an error over a save that worked. A follow-up already queued is asked
+  after the write, so it stays current.
+- **Two quick presses on a stepper moved it one rung.** The second was computed from the value on screen, which was still the old one, so both posted the same
+  number. The unconfirmed edit is now drawn at once, and one POST goes at a time with the later edits merged behind it, because the server writes in arrival
+  order and two in flight can arrive swapped (#508, learnt in the reviewer hook and nowhere else).
+- **A lost answer read as a refusal.** `Not saved … the value shown is the one still on the server` was printed after a dropped connection too, when the write
+  may well have landed. Only a 4xx means the server said no: those routes check before they write. A 5xx does not, because the API can apply the write and
+  restart before it answers, and the Vite proxy then answers 500 for it, or a route can write and fail to read its answer back. So a 5xx, like no answer at
+  all, reads the setting again (`writeFailure`, `lib/agents.ts`). Nothing is posted a second time. And a card that never read its setting (the time zone's draws
+  the browser's zone meanwhile) does not call what it shows the server's, whatever the failure was. Nor does a card with a second pick still on its way: the
+  first one's refusal is shown at once, but the pick drawn beside it is not on the server yet.
+- **A stale whole config could revert the change that landed.** The Reviewer and Orchestrator plugins cards post everything they show, so an edit made on an
+  unconfirmed value carries the old one with it. They stay disabled until a read has succeeded, and retry that read on a timer and on focus, because a card
+  that is locked with no way out is worse than the fault. `disabled` alone does not hold the lock: a half-typed number commits on blur, so `ReviewerFields`
+  drops the draft as the lock falls and commits nothing under it. A card that posts one key at a time has no such problem and is never locked.
+
+`off` on a repo's sync has the matching case on the server. The route writes it, looks for a run once more, and puts the old interval back when it finds one; if
+that second write fails, the 409 is a refusal that did change something. Its body therefore names the stored interval, and `useTrackers` shows it with the
+sentence beside it. Before, the pill went on showing the old interval while the repo's sync was off. A refusal whose body was lost may have been that 409, and
+a 5xx may follow a write that landed, so both read the trackers again; only a 4xx read whole, naming no interval, means nothing changed. For that to be true the
+route handles one POST per repo at a time. When two tabs sent `off` while a run was starting, the second could read the first one's `off` as the old interval and
+"restore" it: both got the plain 409, and sync stayed off with nobody told.
+
+The rules live in `hooks/useSettingSave.ts` because five copies is how they drifted. `test/guards/one-home.test.ts` fails a hook that calls one of the five
+writes itself, and `test/settings/use-setting-save.test.tsx` runs one table of cases through all five.
+
 ## ui-kit draws the version chip and the What's new drawer; this board only maps its tokens and places the chip
 
 The version chip and the What's new drawer used to be two things in this repo: ui-kit's markup, and a block of this board's own rules laid over it — a pill drawn by

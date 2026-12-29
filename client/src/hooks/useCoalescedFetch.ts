@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 
-import { createCoalescedPoll, type CoalescedPoll } from '../lib/coalesced-poll';
+import { createCoalescedPoll, type CoalescedPoll, type PollTask } from '../lib/coalesced-poll';
 
 /** The page is in a background tab or a minimised window — the `hidden` the pure poller is handed, since it may not read `document` itself. */
 function pageHidden(): boolean {
@@ -32,25 +32,26 @@ function pageHidden(): boolean {
  * module is not allowed to make, and wakes the poller on `visibilitychange` back to visible, so a tick skipped in the background runs the moment the tab is
  * looked at again. The listener lives in the same effect as `start`/`stop`, so it is subscribed exactly while the poller is active.
  */
-export function useCoalescedFetch<T>(task: (signal: AbortSignal) => Promise<T>, opts: { armed?: boolean; intervalMs?: number } = {}): () => Promise<T> {
+export function useCoalescedFetch<T>(task: PollTask<T>, opts: { armed?: boolean; intervalMs?: number } = {}): () => Promise<T> {
   return useCoalescedPoll(task, opts).trigger;
 }
 
 /**
- * `useCoalescedFetch` for the one caller that needs the poller's `focus` as well as its `trigger`: `useRefreshing`, whose focus refetch joins the read the same
- * return to the tab has already started (#1026). Everything else takes `useCoalescedFetch`, so no explicit refresh can reach for `focus` by mistake.
+ * `useCoalescedFetch` for the two callers that need more of the poller than its `trigger`: `useRefreshing.ts`, whose focus refetch joins the read the same
+ * return to the tab has already started (#1026), and `useWholeSetting`, which retries a lost read on focus and retires one on a save (`supersede`, #1024).
+ * Everything else takes `useCoalescedFetch`, so no explicit refresh can reach for `focus` by mistake.
  */
 export function useCoalescedPoll<T>(
-  task: (signal: AbortSignal) => Promise<T>,
+  task: PollTask<T>,
   opts: { armed?: boolean; intervalMs?: number } = {}
-): Pick<CoalescedPoll<T>, 'trigger' | 'focus'> {
+): Pick<CoalescedPoll<T>, 'trigger' | 'focus' | 'supersede'> {
   const { armed = false, intervalMs = 0 } = opts;
 
   const taskRef = useRef(task);
   taskRef.current = task;
 
   const pollRef = useRef<CoalescedPoll<T> | null>(null);
-  if (pollRef.current === null) pollRef.current = createCoalescedPoll((signal) => taskRef.current(signal), { hidden: pageHidden });
+  if (pollRef.current === null) pollRef.current = createCoalescedPoll((signal, isCurrent) => taskRef.current(signal, isCurrent), { hidden: pageHidden });
   const poll = pollRef.current;
 
   useEffect(() => {

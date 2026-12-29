@@ -17,13 +17,14 @@ import type { HeadlessConfig } from '../../../../shared/types';
  * whatever the list says (the session's own `/backlog-execute` lives in it); a desktop app's `@builtin` plugins are never switched off either, and the note says
  * so rather than listing them, since `claude plugin list` does not report them.
  *
- * Saves on every change (`useHeadlessSetting.save`) and disables its controls while a save is out, so at most one POST is in flight and the card always shows
- * the server's answer. A name that fails the shape is refused inline — the field turns red and nothing is sent. An `unreadable` source disables every control
- * and draws the server's `error`, `<file>: <reason>`, as `TickGroup` does — never a path written here, which `BM_HEADLESS_FILE` makes wrong (#884): the
- * server refuses to write over a file it could not read (409), so offering edits would only fail.
+ * Saves on every change (`useHeadlessSetting.save`), shows the change at once and disables its controls while the save is out — and, after a save nobody
+ * answered, until a read has shown what the server holds, because every change posts the whole list (#1024). A name that fails the shape is refused inline —
+ * the field turns red and nothing is sent. An `unreadable` source disables every control and draws the server's `error`, `<file>: <reason>`, as `TickGroup`
+ * does — never a path written here, which `BM_HEADLESS_FILE` makes wrong (#884): the server refuses to write over a file it could not read (409), so offering
+ * edits would only fail.
  */
 export function HeadlessPluginsGroup() {
-  const { status, setting, loadError, saving, save, saveError } = useHeadlessSetting();
+  const { status, setting, loadError, locked: saveLocked, save, saveError } = useHeadlessSetting();
   const [typed, setTyped] = useState('');
   const [addError, setAddError] = useState<string | null>(null);
 
@@ -40,7 +41,7 @@ export function HeadlessPluginsGroup() {
 
   const { config, source, error } = setting;
   const locked = source === 'unreadable';
-  const disabled = locked || saving;
+  const disabled = locked || saveLocked;
   const why = locked ? 'the plugin list file could not be read — fix or remove it by hand' : undefined;
   const commit = (next: HeadlessConfig) => void save(next);
 

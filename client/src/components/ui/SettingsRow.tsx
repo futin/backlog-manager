@@ -1,5 +1,6 @@
 import { useId, useState, type ReactNode } from 'react';
 
+import type { SaveError } from '../../hooks/useSettingSave';
 import { Pill } from './Pill';
 
 import { Sheet, SheetHead } from './Sheet';
@@ -115,13 +116,18 @@ export function SettingsErrorRow({ children, alert = true }: { children: ReactNo
 }
 
 /**
- * A refused host save's row (DESIGN.md §8.6): `Not saved — <error>.` and the reminder that the control still shows the server's value, since the card rolls
- * its control back rather than showing a value nothing holds. `plural` for a card whose save writes several values at once (`TickGroup`'s three caps).
+ * The row of a host save that is not simply done (DESIGN.md §8.6). A refusal reads `Not saved — <the server's sentence>.`; a save nobody answered, or one the
+ * server failed on (a 5xx), prints its message alone, never `Not saved`, because it may be (#1024).
+ *
+ * The reminder that the control shows the server's value — the card rolls its control back rather than showing a value nothing holds — is printed only while
+ * that is known: after a plain refusal of a card that has read its setting, and after an unanswered save once a read has landed, but not while another edit is
+ * still on its way. `plural` for a card whose save writes several values at once (`TickGroup`'s three caps).
  */
-export function SettingsNotSaved({ error, plural = false }: { error: string; plural?: boolean }) {
+export function SettingsNotSaved({ error, plural = false }: { error: SaveError; plural?: boolean }) {
+  const message = error.refused ? `Not saved — ${error.message}` : error.message.charAt(0).toUpperCase() + error.message.slice(1);
   return (
     <SettingsErrorRow>
-      Not saved — {error}. {plural ? 'The values shown are the ones still on the server.' : 'The value shown is the one still on the server.'}
+      {message}.{error.valueKnown && (plural ? ' The values shown are the ones still on the server.' : ' The value shown is the one still on the server.')}
     </SettingsErrorRow>
   );
 }

@@ -443,6 +443,55 @@ describe('createCoalescedPoll', () => {
     });
   });
 
+  describe('supersede() (#1024)', () => {
+    /** A task like `controlledTask`'s that also keeps the `isCurrent` each run was handed. */
+    function watched() {
+      const t = controlledTask();
+      const current: (() => boolean)[] = [];
+      const poll = createCoalescedPoll((_signal, isCurrent) => {
+        current.push(isCurrent);
+        return t.fn();
+      });
+      poll.start();
+      return { t, current, poll };
+    }
+
+    it('a superseded flight reads as not current, and still re-arms the timer when it ends', async () => {
+      const { t, current, poll } = watched();
+      poll.schedule(true, 1_000);
+      void poll.trigger();
+      expect(current[0]()).toBe(true);
+      poll.supersede();
+      expect(current[0]()).toBe(false);
+
+      t.resolve(0, 'old');
+      await jest.advanceTimersByTimeAsync(999);
+      expect(t.calls).toBe(1);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(t.calls).toBe(2);
+      expect(current[1]()).toBe(true);
+    });
+
+    it('a follow-up queued behind the superseded flight stays current', async () => {
+      const { t, current, poll } = watched();
+      void poll.trigger();
+      const next = poll.trigger();
+      poll.supersede();
+      t.resolve(0, 'old');
+      await settle();
+      expect(current.map((c) => c())).toEqual([false, true]);
+      t.resolve(1, 'new');
+      await expect(next).resolves.toBe('new');
+    });
+
+    it('with nothing in flight it retires nothing that comes later', () => {
+      const { current, poll } = watched();
+      poll.supersede();
+      void poll.trigger();
+      expect(current[0]()).toBe(true);
+    });
+  });
+
   describe('the deadline (#758)', () => {
     /** A task that never settles on its own, records the signal each run was handed, and — like `fetch` — rejects with the abort's reason. */
     function hungTask(honoursSignal: boolean) {

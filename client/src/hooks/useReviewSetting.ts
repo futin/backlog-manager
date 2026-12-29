@@ -1,9 +1,9 @@
-import { useCallback, useRef, useState } from 'react';
+import { useState } from 'react';
 
 import { fetchReviewSetting, updateReviewSetting } from '../lib/settings-api';
-import type { ReviewConfig } from '../../../shared/types';
-import { useFetched } from './useFetched';
-import { useMountedRef } from './useMountedRef';
+import type { ReviewConfig, ReviewSetting } from '../../../shared/types';
+import type { SaveError } from './useSettingSave';
+import { useWholeSetting } from './useWholeSetting';
 
 export interface ReviewSettingState {
   /** `loading` until the GET answers (or while `enabled` is false), `failed` when it could not be read as a config. */
@@ -13,124 +13,44 @@ export interface ReviewSettingState {
   /** The server answered its defaults because `review.json` exists but could not be read. Cleared by a successful save, which rewrote the file. */
   fileError: boolean;
   loadError: string | null;
-  save: (config: ReviewConfig) => Promise<void>;
-  /** The server's own refusal sentence for the last save, cleared before each new one. */
-  saveError: string | null;
+  save: (config: ReviewConfig) => Promise<string | null>;
+  /** Why the last save is not simply done, cleared before each new one. */
+  saveError: SaveError | null;
+  /** The last save got no answer and nothing has shown what the server holds: no edit may be built on `config` until a read has succeeded. */
+  locked: boolean;
 }
 
 /**
  * The reviewer config on the API host (`~/.backlog-manager/settings/review.json`, reviewer coverage task 11): one GET on mount, and the Settings card's save.
  *
- * A one-shot `useFetched` read rather than `useRefreshing`'s mount-and-focus refetch (which `TimeZoneContext` uses): the time zone is read by every clock on
- * the board and has to follow an edit made on another device, while this is read by three surfaces that each want it ONCE — the Settings card, and the two
+ * A one-shot read (`useWholeSetting`) rather than `useRefreshing`'s mount-and-focus refetch (which `TimeZoneContext` uses): the time zone is read by every
+ * clock
+ * on the board and has to follow an edit made on another device, while this is read by three surfaces that each want it ONCE — the Settings card, and the two
  * launch sheets, which seed their picker from it and must not have the seed move under a pick the person already made.
  *
- * `save` follows `TimeZoneContext`'s contract — `saveError` cleared before the await, the screen redrawn from the POST's answer (the config the server
- * wrote), and a refusal showing the server's value, which is what the error row says — with three additions the Settings card needs because it has several fields
- * where the time zone has one, so a second edit can be made while the first save is still in flight (task-11 review, Minor 1; bug #508):
- *  - The edit is shown at once, from an optimistic copy (`pending`) set BEFORE anything waits. The card builds every next config from the `config` it was
- *    handed, so without this a second edit is built from the last server answer and its POST silently drops the first edit's change.
- *  - Saves are serialized: at most one POST is in flight, and an edit made meanwhile is QUEUED, not sent. The server writes `review.json` last-write-wins by
- *    ARRIVAL order, and two POSTs in flight at once can arrive in either order, so the file could end on the older edit while the card showed the newer one
- *    (bug #508). Queued edits coalesce — the newest replaces any already queued, which loses nothing because it was built on the optimistic copy and so
- *    carries every earlier edit — and the queue is sent the moment the in-flight POST settles, whether it was answered, refused or failed. N edits during one
- *    POST cost exactly one more POST, carrying the newest config. A queued edit is still sent after the card unmounts: the person made it and saw it on screen.
- *  - Only the newest save may move the screen: each save takes a sequence number, as `useTrackers` does (#231), and an answer that is not the newest's
- *    changes nothing on screen. A superseded success is still kept as the server's value (`confirmed`, newest-wins by sequence number too), so a refused
- *    newest save falls back to what the server really holds rather than to the first read. A superseded refusal says nothing: the newer save carried its
- *    change, and that one's answer is the one that speaks.
- * A refused newest save drops the optimistic copy, so the card goes back to the server's value — the limit field's draft included, since its value moves
- * (task-11 review, Minor 2: the field and the error row must not disagree). `enabled` false is no request at all. The LaunchSheet reaches this through
- * `useReviewPick`'s latch, so its GET starts at the sheet's first execute PR finish and is not repeated by later Finish flips (#534).
+ * `save` is `useSettingSave`'s, where every rule of the write is told: the edit is shown at once, one POST goes at a time with the edits made meanwhile merged
+ * into one follow-up (bug #508 — this hook is where that was learnt), and a refusal puts the server's value back, the limit field's draft included, since its
+ * value moves (task-11 review, Minor 2: the field and the error row must not disagree). `locked` is the card's half: the card posts the whole config, so after
+ * an unanswered save it takes no edit until a read has shown what the server holds (#1024). `enabled` false is no request at all. The LaunchSheet reaches this
+ * through `useReviewPick`'s latch, so its GET starts at the sheet's first execute PR finish and is not repeated by later Finish flips (#534).
  */
 export function useReviewSetting(enabled = true): ReviewSettingState {
-  const fetched = useFetched(enabled ? fetchReviewSetting : null, []);
-  const mountedRef = useMountedRef();
-  // The last config the server answered a save with, and the sequence number of the save it answered — the newest answer wins, whatever order they land in.
-  const [confirmed, setConfirmed] = useState<ReviewConfig | null>(null);
-  const confirmedSeq = useRef(0);
-  // The optimistic copy: the newest save's config while it is in flight, `null` once that save has settled either way.
-  const [pending, setPending] = useState<ReviewConfig | null>(null);
-  const latest = useRef(0);
-  const [saveError, setSaveError] = useState<string | null>(null);
-
-  // The one POST in flight and the edit queued behind it (bug #508). Refs, not state: queuing an edit must not render, and the next `save` reads the flag
-  // synchronously. `queued` is ONE slot — a newer edit overwrites it — and its `done` settles every `save` call that was coalesced into it.
-  const inFlight = useRef(false);
-  const queued = useRef<QueuedSave | null>(null);
-
-  // One POST and its answer. Never throws: a refusal or a network failure is handled here, so the drain loop below always goes on to the queued save.
-  const post = useCallback(
-    async (config: ReviewConfig, seq: number) => {
-      try {
-        const fresh = await updateReviewSetting(config);
-        if (!mountedRef.current) return;
-        if (seq > confirmedSeq.current) {
-          confirmedSeq.current = seq;
-          setConfirmed(fresh);
-        }
-        if (seq === latest.current) setPending(null);
-      } catch (e) {
-        if (!mountedRef.current || seq !== latest.current) return;
-        setPending(null);
-        setSaveError(e instanceof Error ? e.message : 'failed to save the reviewer');
-      }
-    },
-    [mountedRef]
-  );
-
-  const save = useCallback(
-    (config: ReviewConfig): Promise<void> => {
-      const seq = ++latest.current;
-      setPending(config);
-      setSaveError(null);
-      if (inFlight.current) {
-        if (queued.current === null) queued.current = queuedSave(config, seq);
-        else Object.assign(queued.current, { config, seq });
-        return queued.current.done;
-      }
-      const first = queuedSave(config, seq);
-      inFlight.current = true;
-      void (async () => {
-        let next: QueuedSave | null = first;
-        while (next !== null) {
-          await post(next.config, next.seq);
-          next.resolve();
-          next = queued.current;
-          queued.current = null;
-        }
-        inFlight.current = false;
-      })();
-      return first.done;
-    },
-    [post]
-  );
-
-  const read = fetched.value;
-  const config: ReviewConfig | null = pending ?? confirmed ?? (read === null ? null : stripFileError(read));
-  const status = fetched.status === 'ok' ? 'ok' : fetched.status === 'failed' ? 'failed' : 'loading';
+  const { value, fetched, pending, failure, unsure, save } = useWholeSetting<ReviewSetting, ReviewConfig>({
+    read: enabled ? fetchReviewSetting : null,
+    write: updateReviewSetting,
+    // No `fileError`: the save rewrote the file.
+    saved: (config) => config
+  });
+  const config: ReviewConfig | null = pending !== null ? pending.edit : value === null ? null : stripFileError(value);
   return {
-    status: pending !== null || confirmed !== null ? 'ok' : status,
+    status: config !== null ? 'ok' : fetched.status === 'failed' ? 'failed' : 'loading',
     config,
-    fileError: confirmed === null && read?.fileError === true,
+    fileError: value?.fileError === true,
     loadError: fetched.status === 'failed' ? (fetched.error instanceof Error ? fetched.error.message : 'could not read the reviewer') : null,
     save,
-    saveError
+    saveError: failure,
+    locked: unsure
   };
-}
-
-/** A save waiting for the POST in flight to settle; `done` resolves once the POST carrying its config has settled. */
-interface QueuedSave {
-  config: ReviewConfig;
-  seq: number;
-  done: Promise<void>;
-  resolve: () => void;
-}
-
-function queuedSave(config: ReviewConfig, seq: number): QueuedSave {
-  let resolve!: () => void;
-  const done = new Promise<void>((r) => (resolve = r));
-  return { config, seq, done, resolve };
 }
 
 // Drops the one key that is not the config's, rather than listing the ones that are: a list here is how a new config member is lost on read and then on save.

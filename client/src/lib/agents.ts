@@ -51,7 +51,7 @@ import {
   reviewFlags,
   reviewWord
 } from '../../../shared/agent';
-import { errorOf, sendGet, sendJson } from './http';
+import { doubtfulWrite, errorOf, sendGet, sendJson, UNANSWERED_WRITE } from './http';
 import { EXECUTE_FINISHES } from '../../../shared/types';
 
 /**
@@ -90,12 +90,16 @@ import { EXECUTE_FINISHES } from '../../../shared/types';
  * which is nearly all of them, so a caller checking a SPECIFIC code rather
  * than merely its presence is what keeps this generic instead of growing
  * into a wider error taxonomy no other route asked for.
+ *
+ * `worded` is whether `message` is the server's own sentence; false when it is
+ * only the status fallback. `writeFailure` is its reader.
  */
 export class ApiError extends Error {
   constructor(
     message: string,
     public readonly status: number,
-    public readonly code?: string
+    public readonly code?: string,
+    public readonly worded = true
   ) {
     super(message);
     this.name = 'ApiError';
@@ -116,11 +120,24 @@ export class ApiError extends Error {
 export async function unwrap<T>(res: Response): Promise<T> {
   const data = (await res.json().catch(() => null)) as ({ error?: unknown; code?: unknown } & T) | null;
   if (!res.ok) {
-    const error = errorOf(data, `request failed (${res.status})`);
+    const sentence = errorOf(data, '');
     const code = typeof data?.code === 'string' ? data.code : undefined;
-    throw new ApiError(error, res.status, code);
+    throw new ApiError(sentence || `request failed (${res.status})`, res.status, code, sentence !== '');
   }
   return data as T;
+}
+
+/**
+ * What a rejected settings write means (#1024). `refused` is true only for a 4xx: every one of those routes checks before it writes, so nothing changed.
+ *
+ * A 5xx is not a refusal. The write may have landed before the failure: the API restarts after applying it and the Vite proxy answers 500, or the route
+ * writes and then fails to read its answer back (`WatchdogService.configure`). It counts as unanswered, so the caller reads the setting again. The server's
+ * own sentence is kept, because `database unavailable` helps the reader and some of them say what was written; without one the message says nobody knows.
+ */
+export function writeFailure(e: unknown): { message: string; refused: boolean } {
+  if (!(e instanceof ApiError)) return { message: UNANSWERED_WRITE, refused: false };
+  if (e.status < 500) return { message: e.message, refused: true };
+  return { message: e.worded ? e.message : doubtfulWrite(e.status), refused: false };
 }
 
 /**

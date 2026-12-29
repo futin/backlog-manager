@@ -2,12 +2,13 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Test } from '@nestjs/testing';
-import type { INestApplication } from '@nestjs/common';
+import type { HttpException, INestApplication } from '@nestjs/common';
 import request from 'supertest';
 
 import { AppModule } from '../../server/src/app.module';
 import { DatabaseUnavailableError } from '../../server/src/database/database-unavailable.error';
 import { StartingRunsService } from '../../server/src/orchestrator/starting-runs.service';
+import { TrackerSyncController } from '../../server/src/orchestrator/tracker-sync.controller';
 import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { TrackerPollerService } from '../../server/src/tracker/poller.service';
 import { GITHUB_TOKEN_ENV } from '../../server/src/tracker/token.util';
@@ -17,7 +18,7 @@ import { readyStore, withMongoDown } from '../helpers/mongo';
 import { waitUntil } from '../helpers/wait-until';
 import { makeProject, makeRegistry, writeRunFile } from '../helpers/store';
 import rawFixture from '../fixtures/orchestrator-run.json';
-import type { OrchestratorRun, TrackersPayload } from '../../shared/types';
+import type { OrchestratorRun, SyncInterval, TrackersPayload } from '../../shared/types';
 
 /**
  * `POST /api/trackers/sync` (#17, spec §6 with the plan's amendments 1 and 3) — every row of the status table, the guard, and two projects on one repo.
@@ -216,6 +217,8 @@ describe('POST /api/trackers/sync', () => {
     const res = await post({ repo: 'a/one', interval: 'off' });
     expect(res.status).toBe(409);
     expect(res.body.error).toContain('starting');
+    // The old interval is back, so there is no other one to name.
+    expect(res.body).not.toHaveProperty('interval');
     expect(spy).toHaveBeenCalledTimes(2);
     expect(await stored()).toEqual({ 'a/one': '5m' });
   });
@@ -238,9 +241,87 @@ describe('POST /api/trackers/sync', () => {
     expect(res.status).toBe(409);
     expect(res.body.error).toContain('starting');
     expect(res.body.error).toContain('sync stayed off');
+    expect(res.body.interval).toBe('off');
     expect(await stored()).toEqual({ 'a/one': 'off' });
     expect(warnSpy.mock.calls.some(([m]) => String(m).includes('could not restore sync 5m'))).toBe(true);
     warnSpy.mockRestore();
+  });
+
+  /*
+    Two tabs. The controller is called directly, so the second POST has certainly arrived before the first is let go. The `readAll` after it is a round trip
+    asked later than any read the second one makes, which gives a handler that does not wait its turn the time to go wrong.
+  */
+  describe('two POSTs for one repo take turns', () => {
+    const outcome = (interval: SyncInterval) =>
+      app
+        .get(TrackerSyncController)
+        .sync({ repo: 'a/one', interval })
+        .then(
+          () => ({ status: 200, body: null as unknown }),
+          (e: HttpException) => ({ status: e.getStatus(), body: e.getResponse() as unknown })
+        );
+    const latch = () => {
+      let open!: () => void;
+      const opened = new Promise<void>((r) => (open = r));
+      return { open, opened };
+    };
+
+    it('a second off does not take the first one’s off for the interval to put back', async () => {
+      const repo = app.get(TrackerSyncRepository);
+      await repo.write('a/one', '5m');
+      const realWrite = repo.write.bind(repo);
+      const [wrote, release, restored] = [latch(), latch(), latch()];
+      let offs = 0;
+      jest.spyOn(repo, 'write').mockImplementation(async (r, i) => {
+        const first = i === 'off' && ++offs === 1;
+        // Only a handler that did not wait gets here before the first one's revert; its `off` lands after that revert.
+        if (i === 'off' && !first) await restored.opened;
+        await realWrite(r, i);
+        if (i === '5m') restored.open();
+        if (first) {
+          wrote.open();
+          await release.opened;
+        }
+      });
+
+      const one = outcome('off');
+      await wrote.opened;
+      const two = outcome('off');
+      await repo.readAll();
+      app.get(StartingRunsService).mark(trackerPath);
+      release.open();
+
+      for (const answer of [await one, await two]) {
+        expect(answer).toMatchObject({ status: 409, body: { error: expect.stringContaining('starting') } });
+        expect(answer.body).not.toHaveProperty('interval');
+      }
+      expect(await stored()).toEqual({ 'a/one': '5m' });
+    });
+
+    it('an interval picked while an off is being put back is not overwritten by it', async () => {
+      const repo = app.get(TrackerSyncRepository);
+      await repo.write('a/one', '5m');
+      const realWrite = repo.write.bind(repo);
+      const [restoring, release] = [latch(), latch()];
+      jest.spyOn(repo, 'write').mockImplementation(async (r, i) => {
+        if (i === 'off') app.get(StartingRunsService).mark(trackerPath);
+        if (i === '5m') {
+          restoring.open();
+          await release.opened;
+        }
+        await realWrite(r, i);
+      });
+
+      const off = outcome('off');
+      await restoring.opened;
+      const picked = outcome('1m');
+      await repo.readAll();
+      release.open();
+
+      expect((await off).status).toBe(409);
+      expect((await picked).status).toBe(200);
+      expect(await stored()).toEqual({ 'a/one': '1m' });
+    });
   });
 
   it('answers 503 database unavailable while Mongo is down, never 409, and writes nothing', async () => {

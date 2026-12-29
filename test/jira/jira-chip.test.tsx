@@ -68,7 +68,7 @@ function wrap(data: JiraStatusPayload | null, section: Section) {
   const value: JiraState = { data, loading: false, error: false, reload: reloadMock };
   return (
     // Pinned to UTC so a wait end reads one clock, as `jira-mentions-page.test.tsx` does.
-    <TimeZoneContext.Provider value={{ zone: 'UTC', stored: 'UTC', browser: 'UTC', save: () => Promise.resolve(), saveError: null }}>
+    <TimeZoneContext.Provider value={{ zone: 'UTC', stored: 'UTC', browser: 'UTC', save: () => Promise.resolve(null), saveError: null }}>
       <JiraContext.Provider value={value}>
         <JiraChip section={section} onOpenSetup={openSetup} />
       </JiraContext.Provider>

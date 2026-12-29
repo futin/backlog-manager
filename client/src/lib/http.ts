@@ -120,6 +120,20 @@ export const POLL_FETCH_TIMEOUT_MS = 60_000;
  */
 export const WRITE_FETCH_TIMEOUT_MS = 120_000;
 
+/**
+ * What a control says when its write got no answer: the deadline above, or a dropped connection. It promises neither outcome, because nobody here knows it
+ * (#884, #1024); the caller reads again to find out.
+ */
+export const UNANSWERED_WRITE = 'the server did not answer — the change may or may not be saved';
+
+/**
+ * What a control says when its write came back as a failure with no sentence of the API's in it: a proxy's bare 500 while the API restarts, or a body cut off on
+ * the way. The status is known and the outcome is not, so it promises neither, as above.
+ */
+export function doubtfulWrite(status: number): string {
+  return `request failed (${status}) — the change may or may not be saved`;
+}
+
 /** The error a deadline aborts with: named `TimeoutError`, as `AbortSignal.timeout`'s is, so a reader can tell it from any other failure. */
 export function timeoutError(ms: number): Error {
   const message = `no answer in ${Math.round(ms / 1000)} s`;

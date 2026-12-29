@@ -60,7 +60,7 @@ import type { WatchdogConfig } from '../../../../shared/types';
  *
  * Every save below posts the ONE field that changed
  * (`useWatchdog.save(patch)` → `POST /api/agents/watchdog/config`) and
- * redraws every row from that POST's own response, never a follow-up GET
+ * shows the pick at once, then redraws every row from that POST's own response, never a follow-up GET
  * (design §5.3; `useWatchdog`'s own comment has the full reasoning) — and,
  * when that POST is refused, says so in a row of its own under the control
  * that was changed (`saveErrorSlot`). Rows
@@ -207,7 +207,7 @@ export function WatchdogGroup({ onOpenWatchdog }: { onOpenWatchdog?: () => void 
   const slot = saveError === null ? null : saveErrorSlot(saveError.field);
   const errorRow = (at: SaveErrorSlot) =>
     saveError !== null && slot === at ? (
-      <SettingsNotSaved error={saveError.message} />
+      <SettingsNotSaved error={saveError} />
     ) : null;
 
   // Each row's hint is the mock's one line; the paragraph that used to be the hint is its `ⓘ more` (spec §4.10 — text longer than a line moves behind the

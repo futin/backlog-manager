@@ -189,7 +189,12 @@ nothing for an `off` repo. Both
 because its 409 needs the run files and the starting entries and `TrackerModule` hosting it would be a module cycle. Guarded like the agents POSTs; 400 for a
 repo that fails `isRepo` or an interval outside the four; 404 for a repo no registered project is connected to; 409 for `off` while a run file on any project
 of that repo reads `running` or `paused`, or a starting entry or an orchestrate still waiting for its spawn exists for one; otherwise write, `arm()`, and 200
-with the repo's `summary()`. It calls nothing outbound. The write answers one more refusal, for any interval (#270): a `tracker-sync.json` that exists but does
+with the repo's `summary()`. It calls nothing outbound. The run check is repeated after an `off` is written: a run that appeared meanwhile gets the previous
+interval back and the caller the 409. If that revert fails too, the 409 body is `{ error, interval: 'off' }`, because `off` is what is stored; no other refusal
+carries `interval`, and the client takes any other 4xx it could read as "nothing changed" (#1024). That holds because the POSTs for one repo take turns over the
+check, the write and the revert: two `off`s racing one run would otherwise let the second put the first one's `off` back.
+The write answers one more refusal, for any interval (#270): a
+`tracker-sync.json` that exists but does
 not parse is never imported as empty, so every write answers 503 `<file> cannot be imported: <reason> — fix the file and restart; nothing was written` until it
 is fixed, because importing it as empty would drop every other repo's setting back to `15s`; with the database unreachable the write answers 503 `database
 unavailable`.
