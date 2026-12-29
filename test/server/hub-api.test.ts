@@ -45,7 +45,7 @@ describe('/api/hub/widgets', () => {
     process.env.BM_WATCHDOG_FILE = join(tmpRoot, 'settings', 'watchdog.json');
     process.env.BM_ORCH_CONTROL_HOME = join(tmpRoot, 'settings', 'orchestrator-control');
     // No GitHub token in any case here: the `prs` tile reads through PullRequestsService.list(), which must never reach api.github.com from a test.
-    delete process.env.BM_GITHUB_TOKEN;
+    process.env.BM_GITHUB_TOKEN = '';
 
     // One fresh running run, so the `run` tile has something to reduce. Its heartbeat is stamped from the clock this case runs under.
     writeRunFile(orchHome, fixture.project, { ...fixture, status: 'running', updatedAt: new Date().toISOString() });

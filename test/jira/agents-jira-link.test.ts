@@ -120,7 +120,7 @@ afterAll(() => {
 });
 
 beforeEach(async () => {
-  for (const k of ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN']) delete process.env[k];
+  for (const k of ['BM_JIRA_SITE', 'BM_JIRA_EMAIL', 'BM_JIRA_TOKEN']) process.env[k] = '';
   process.env.BM_AGENTS = 'on';
   process.env.BM_AGENTS_URL = 'http://dash.test:4173';
   process.env.BM_AGENTS_TOKEN = 's3cret';

@@ -139,6 +139,16 @@ process.env.BM_GITLAB_SITE = '';
 process.env.BM_GITLAB_TOKEN = '';
 
 /**
+ * `BM_GITHUB_TOKEN` (`server/src/tracker/token.util.ts`) and `BM_AGENTS_TOKEN` (`server/src/agents/config.util.ts`), blanked with `=` for the Jira trio's reason
+ * above. Without the first, a checkout whose `.env` holds a token armed the tracker poller in every `AppModule` suite over a GitHub project, and 18 tracker tests
+ * failed there and nowhere else (#1044). Both readers take an empty string as absent. A suite that wants "no token" assigns `''` again and never `delete`s: a
+ * deleted key does not exist, so the next `forRoot` fills it from `.env`.
+ * `test/guards/env-isolation.test.ts` requires a blank here for every `BM_*_TOKEN` that `server/src` names, and refuses the `delete`.
+ */
+process.env.BM_GITHUB_TOKEN = '';
+process.env.BM_AGENTS_TOKEN = '';
+
+/**
  * `BM_JIRA_FILE` — the first-boot IMPORT source of the Jira settings (`~/.backlog-manager/settings/jira.json`), defaulted so no suite imports the developer's real
  * boards: a real board list would change what `GET /api/jira` answers (and what the poller sweeps, once a suite arms it), and the import would rename the file. A file under
  * a fresh temp directory that does not exist yet imports nothing, which is what every suite that is not about Jira assumes. `=`, not `||=`, so a developer's

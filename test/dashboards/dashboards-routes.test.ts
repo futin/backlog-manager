@@ -113,7 +113,7 @@ describe('the dashboards settings routes', () => {
     });
 
     it('home tokenSet is false when BM_AGENTS_TOKEN is unset', async () => {
-      delete process.env.BM_AGENTS_TOKEN;
+      process.env.BM_AGENTS_TOKEN = '';
       expect((await get()).home.tokenSet).toBe(false);
     });
 

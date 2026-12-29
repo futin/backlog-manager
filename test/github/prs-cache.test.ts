@@ -39,8 +39,7 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.restoreAllMocks();
-  if (savedToken === undefined) delete process.env[GITHUB_TOKEN_ENV];
-  else process.env[GITHUB_TOKEN_ENV] = savedToken;
+  process.env[GITHUB_TOKEN_ENV] = savedToken;
 });
 
 afterAll(() => {
@@ -168,7 +167,7 @@ describe('PullRequestsService.list', () => {
   });
 
   it('answers token: false with no repos and no request when there is no token', async () => {
-    delete process.env[GITHUB_TOKEN_ENV];
+    process.env[GITHUB_TOKEN_ENV] = '';
     const { gh, prs } = rig();
     expect(await prs.list(NOW)).toEqual({ token: false, repos: [] });
     expect(gh.calls).toHaveLength(0);

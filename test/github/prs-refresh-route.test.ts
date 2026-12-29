@@ -36,7 +36,7 @@ let gh: FakeGithub;
 async function build(opts: { token?: boolean; repos?: string[] } = {}): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), 'bm-prs-refresh-'));
   dirs.push(root);
-  if (opts.token === false) delete process.env[GITHUB_TOKEN_ENV];
+  if (opts.token === false) process.env[GITHUB_TOKEN_ENV] = '';
   else process.env[GITHUB_TOKEN_ENV] = 'tok';
   process.env.BM_WATCHDOG = 'off';
   process.env.BM_ORCH_HOME = join(root, 'orchestrator');

@@ -49,7 +49,7 @@ describe('GET /api/agents/status', () => {
   beforeEach(async () => {
     process.env.BM_AGENTS = 'on';
     process.env.BM_AGENTS_URL = 'http://dash.test:4173';
-    delete process.env.BM_AGENTS_TOKEN;
+    process.env.BM_AGENTS_TOKEN = '';
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(REGISTRY_FILE)
       .useValue(makeRegistry([]))

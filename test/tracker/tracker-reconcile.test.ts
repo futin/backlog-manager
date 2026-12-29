@@ -89,7 +89,7 @@ async function build(): Promise<void> {
   trackerPath = makeProject('gamma', [], GITHUB_MARKER);
   dirs.push(trackerPath);
 
-  delete process.env[GITHUB_TOKEN_ENV];
+  process.env[GITHUB_TOKEN_ENV] = '';
   const moduleRef = await Test.createTestingModule({ imports: [ConfigModule.forRoot({ isGlobal: true }), DatabaseModule, ItemsModule] })
     .overrideProvider(REGISTRY_FILE)
     .useValue(makeRegistry([{ name: 'gamma', path: trackerPath }]))

@@ -2004,7 +2004,7 @@ describe('boardSaved and boardDeleted', () => {
     expect(poller.armed).toBe(true);
     expect((await poller.status()).armed).toBe(true);
 
-    delete process.env.BM_JIRA_TOKEN;
+    process.env.BM_JIRA_TOKEN = '';
     expect(await poller.status()).toMatchObject({ configured: false, armed: false, home: null });
   });
 });

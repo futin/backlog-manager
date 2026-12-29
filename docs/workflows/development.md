@@ -130,6 +130,8 @@ wired through `setupFiles`). That default is not tidiness: any suite that builds
 real orchestrator state directory wherever `BM_ORCH_HOME` is unset — and with `BM_AGENTS` genuinely on in that shell, a crashed run sitting there would
 have `pnpm test` start a real agent session against the developer's own repo. The same file gives every `BM_*_FILE` and `BM_*_HOME` the server reads a temp path,
 `BM_ORCH_HOME` included, so no suite reads or writes the real `~/.backlog-manager` (`test/guards/env-isolation.test.ts`).
+It also blanks every `BM_*_TOKEN` the server reads, because `ConfigModule.forRoot` loads the checkout's `.env` into any key that does not exist; a suite that wants
+no token assigns `''` and never deletes the key, and the same guard refuses the `delete`.
 A `setupFilesAfterEnv` entry, `test/helpers/jira-links-env.ts`, likewise points
 `BM_JIRA_LINKS_FILE` (and `BM_JIRA_MENTIONS_FILE` beside it) at a fresh per-case temp path before every test: the link store is Mongo now and the file is only
 its first-boot import source, but the import reads it and renames it once imported, so a path shared by the whole process would hand the first case's file to

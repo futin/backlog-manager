@@ -50,7 +50,7 @@ function intervalsFromMemory(intervals: Record<string, string>): void {
 async function build(repos: string[], opts: { intervals?: Record<string, string>; token?: boolean } = {}): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), 'bm-gh-sweep-'));
   dirs.push(root);
-  if (opts.token === false) delete process.env[GITHUB_TOKEN_ENV];
+  if (opts.token === false) process.env[GITHUB_TOKEN_ENV] = '';
   else process.env[GITHUB_TOKEN_ENV] = 'tok';
   process.env.BM_WATCHDOG = 'off';
   process.env.BM_ORCH_HOME = join(root, 'orchestrator');
@@ -106,7 +106,7 @@ describe('POST /api/github/sweep', () => {
   it('a press whose sweep finds the token gone leaves no forced repo behind for the next one', async () => {
     await build([FAKE_REPO], { intervals: { [FAKE_REPO]: '5m' } });
     // Armed (a timer is pending) but the token is removed before the sweep runs: the sweep exits at its no-token check.
-    delete process.env[GITHUB_TOKEN_ENV];
+    process.env[GITHUB_TOKEN_ENV] = '';
     await poller.sweepNow();
     expect((poller as unknown as { forceNow: Set<string> }).forceNow.size).toBe(0);
   });
