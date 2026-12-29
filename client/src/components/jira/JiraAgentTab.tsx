@@ -68,7 +68,8 @@ export function JiraAgentTab({
   /** The child-live line's press: opens `underway[0]`'s issue as its Children row would. */
   onOpenChild: () => void;
   onUnlink: (sessionId: string) => void;
-  onStop: (sessionId: string) => void;
+  /** `false` when the body's guard dropped the stop because another write is out. */
+  onStop: (sessionId: string) => boolean;
 }) {
   const { data, config } = useJiraContext();
   const { data: sessions } = useJiraSessionsContext();

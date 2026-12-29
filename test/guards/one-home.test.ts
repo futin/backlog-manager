@@ -30,6 +30,25 @@ function stripComments(src: string): string {
 
 const rel = (file: string): string => relative(ROOT, file).split(sep).join('/');
 
+/** The own attributes of each `<name …>` opening tag. Walks the braces, because a prop's value holds JSX and arrows whose `>` does not end the tag. */
+function openings(name: string, code: string): string[] {
+  return [...code.matchAll(new RegExp(`<${name}\\b`, 'g'))].map((m) => {
+    let depth = 0;
+    let own = '';
+    for (let i = m.index + m[0].length; i < code.length; i++) {
+      const c = code[i];
+      if (c === '}') depth--;
+      // Only the tag's own attributes: a `busy=` inside the footer's JSX is another component's prop.
+      if (depth === 0) {
+        if (c === '>') return own;
+        own += c;
+      }
+      if (c === '{') depth++;
+    }
+    return own;
+  });
+}
+
 type Rule = {
   /** What the home owns, for the test's title. */
   what: string;
@@ -514,27 +533,8 @@ describe('every FormSheet holds itself open during its write (#880)', () => {
     'client/src/components/jira/JiraLaunchSheet.tsx': STARTS
   };
 
-  /** The text of each `<FormSheet …>` opening tag. Walks the braces, because a prop's value holds JSX and arrows whose `>` does not end the tag. */
-  function openings(code: string): string[] {
-    return [...code.matchAll(/<FormSheet\b/g)].map((m) => {
-      let depth = 0;
-      let own = '';
-      for (let i = m.index + m[0].length; i < code.length; i++) {
-        const c = code[i];
-        if (c === '}') depth--;
-        // Only the tag's own attributes: a `busy=` inside the footer's JSX is another component's prop.
-        if (depth === 0) {
-          if (c === '>') return own;
-          own += c;
-        }
-        if (c === '{') depth++;
-      }
-      return own;
-    });
-  }
-
   const sheets = sourceFiles(join(CLIENT, 'components')).flatMap((file) =>
-    openings(stripComments(readFileSync(file, 'utf8'))).map((tag) => ({ file: rel(file), busy: /\sbusy=/.test(tag) }))
+    openings('FormSheet', stripComments(readFileSync(file, 'utf8'))).map((tag) => ({ file: rel(file), busy: /\sbusy=/.test(tag) }))
   );
 
   it('passes busy, or is a listed launch sheet', () => {
@@ -545,6 +545,39 @@ describe('every FormSheet holds itself open during its write (#880)', () => {
 
   it('lists no exception that no longer needs one', () => {
     const stale = Object.keys(CLOSABLE).filter((file) => !sheets.some((s) => s.file === file && !s.busy));
+    expect(stale).toEqual([]);
+  });
+});
+
+/**
+ * #1043: a confirmation whose accept shares a `useAction` guard with other controls was dropped while one of them was out, and closed all the same — the stop
+ * or the delete the person had confirmed never went. `ui/Confirm`'s `held` keeps that accept from being pressed, but only for a composer that passes it. So
+ * every `Confirm` passes `held`, or is listed with its reason. Read from source for `FormSheet`'s reason above: one that forgets looks right until two
+ * requests overlap.
+ */
+describe('every Confirm is held while its guard is busy (#1043)', () => {
+  /** Nothing else can be in flight while such a question is open: the guard is the component's own, and its one other control is the chip the question replaces. */
+  const OWN_GUARD = 'the guard serves this question alone, and the chip that opens it is disabled while a request is out';
+  const UNSHARED: Readonly<Record<string, string>> = {
+    'client/src/components/board/ClaimRelease.tsx': OWN_GUARD,
+    'client/src/components/board/GroomGroupLines.tsx': 'a running line draws Stop alone; dismiss and finish share its guard but appear only once the group has ended',
+    'client/src/components/board/HoldClear.tsx': OWN_GUARD,
+    'client/src/components/board/PlanApprove.tsx': OWN_GUARD,
+    'client/src/components/board/ReviewLift.tsx': OWN_GUARD
+  };
+
+  const questions = sourceFiles(join(CLIENT, 'components')).flatMap((file) =>
+    openings('Confirm', stripComments(readFileSync(file, 'utf8'))).map((tag) => ({ file: rel(file), held: /\sheld=/.test(tag) }))
+  );
+
+  it('passes held, or is a listed question with a guard of its own', () => {
+    expect(questions.length).toBeGreaterThan(0);
+    const silent = questions.filter((q) => !q.held && UNSHARED[q.file] === undefined).map((q) => `${q.file} draws a Confirm without held`);
+    expect(silent).toEqual([]);
+  });
+
+  it('lists no exception that no longer needs one', () => {
+    const stale = Object.keys(UNSHARED).filter((file) => !questions.some((q) => q.file === file && !q.held));
     expect(stale).toEqual([]);
   });
 });

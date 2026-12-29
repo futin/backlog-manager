@@ -208,7 +208,7 @@ const SURFACES: Surface[] = [
   },
   {
     name: 'JiraSessionCard',
-    el: <JiraSessionCard link={SKILL_LINK} now={NOW} busy={false} onUnlink={noop} onStop={noop} agentsOn />,
+    el: <JiraSessionCard link={SKILL_LINK} now={NOW} busy={false} onUnlink={noop} onStop={() => true} agentsOn />,
     loading: 'a skill',
     unreadable: 'a skill',
     empty: 'deleted skill'

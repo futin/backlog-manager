@@ -447,6 +447,51 @@ describe('prs-api', () => {
     }
   });
 
+  /**
+   * #1043: a client rebuilt against an API that is not yet. `checkCounts`, `checksDetail`, `origin`, `createdAt` and `access` all joined the payload after the
+   * route shipped, and the page dereferences or sorts by each, so an answer without them must read as one that says "not known", never throw.
+   */
+  describe.each([
+    ['the poll', () => fetchPullRequests()],
+    ['the refresh press', () => refreshPullRequests()]
+  ])('%s fills what an older API leaves out', (_name, call) => {
+    const row = { number: 4, title: 'four', updatedAt: '2026-10-29T09:00:00Z' };
+    const repoWith = (over: object) => {
+      const { access: _access, checksDetail: _checksDetail, ...older } = payload('futin/x').repos[0];
+      return { ...older, prs: [row], total: 1, ...over };
+    };
+    const answer = (repo: object): void => {
+      global.fetch = jest.fn(() => Promise.resolve(res(200, { token: true, repos: [repo] }))) as unknown as typeof fetch;
+    };
+
+    it('gives a row null counts, a null origin and its update time as its creation time', async () => {
+      answer(repoWith({}));
+      const { repos } = await call();
+      expect(repos[0].prs[0]).toEqual({ ...row, checkCounts: null, origin: null, createdAt: '2026-10-29T09:00:00Z' });
+      expect(repos[0].checksDetail).toBeNull();
+    });
+
+    it('reads a repo without access as ok when it says nothing is wrong, and as an error when it does', async () => {
+      answer(repoWith({ detail: null }));
+      expect((await call()).repos[0].access).toBe('ok');
+      answer(repoWith({ detail: 'rate limited until 11:00' }));
+      expect((await call()).repos[0].access).toBe('error');
+    });
+
+    it('leaves what a current API sends as it came', async () => {
+      const sent = {
+        ...row,
+        createdAt: '2026-10-28T09:00:00Z',
+        checkCounts: { total: 3, failing: 1, running: 0 },
+        origin: { session: 's-1', machine: 'pro', items: [] }
+      };
+      answer(repoWith({ prs: [sent], access: 'forbidden', detail: 'no access', checksDetail: 'Checks not readable' }));
+      const { repos } = await call();
+      expect(repos[0].prs[0]).toEqual(sent);
+      expect(repos[0]).toMatchObject({ access: 'forbidden', checksDetail: 'Checks not readable' });
+    });
+  });
+
   it('a 200 whose body is not a write result goes down the error path, never resolving a garbage outcome', async () => {
     // A proxy's HTML page: the body does not parse as JSON at all.
     global.fetch = jest.fn(() =>

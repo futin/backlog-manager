@@ -244,9 +244,9 @@ export function ModesStep({ draft }: StepProps) {
         </div>
       )}
 
-      {/* Reviewer coverage task 11: who reviews each item, seeded from Settings' Reviewer card and sent only when changed here. Drawn only once that read
-          has landed — with no seed there is nothing to compare a pick against, and a pick the request would then drop must never be offered. Placed after
-          every note above rather than under the selects row: those notes (base, question mode, merge hint) each explain a select in that row, and
+      {/* Reviewer coverage task 11: who reviews each item, seeded from Settings' Reviewer card and sent only when changed here or for
+          another machine. Drawn only once that read has landed — with no seed there is nothing to compare a pick against, and a pick the request would then
+          drop must never be offered. Placed after every note above rather than under the selects row: those notes (base, question mode, merge hint) each explain a select in that row, and
           /ui-verify found the section drawn between the Question mode select and its own note, which read as the note describing the reviewer.
           #509: the number fields report whether both drafts parse, and the sheet's Start waits while one does not. */}
       {review !== null && (

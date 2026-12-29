@@ -210,10 +210,11 @@ export function JiraTicketBody({
     });
   };
 
-  /** A Stop or an Unlink, through the same guard: a landed one reloads the status and the sessions payload, and nudges the board — no detail re-read. */
-  const sessionWrite = (send: (key: string) => Promise<void>): void => {
+  /** A Stop or an Unlink, through the same guard: a landed one reloads the status and the sessions payload, and nudges the board — no detail re-read. Answers whether
+   *  it started, which is what closes the Stop's question (#1043). */
+  const sessionWrite = (send: (key: string) => Promise<void>): boolean => {
     const asked = issue.key;
-    run(() => send(asked), {
+    return run(() => send(asked), {
       onSuccess: () => {
         reload();
         void reloadSessions();

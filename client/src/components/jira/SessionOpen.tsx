@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 
+import { REQUEST_IN_FLIGHT } from '../../hooks/useAction';
 import { useNarrow } from '../../hooks/useNarrow';
 import { useSettings } from '../../hooks/useSettings';
 import { openTarget, type OpenButton, type OpenButtons, type SessionLink } from '../../lib/jira-sessions';
@@ -23,7 +24,8 @@ import { SplitChip } from '../ui/SplitChip';
  * live transcript, the guarded `jira-open-desktop` POST for a dashboard session at rest) is decided in one place whichever shape draws it.
  *
  * **Stop swaps the split for `Confirm`** in place, as `StopSession` did for its chip: the question replaces the control, the safe answer holds the focus, the
- * menu closes first. The POST itself is the parent's.
+ * menu closes first. The POST itself is the parent's, and so is the guard it shares with Unlink and the page's other writes: `onStop` answers whether the
+ * stop started, and the question closes only then. While `busy` its accept is held (`Confirm`'s `held`), because the guard would drop it (#1043).
  *
  * **Where the focus goes once the question closes depends on the answer** (#475). `Keep running` hands it back to the chevron that opened the menu. An
  * accepted Stop cannot: the parent's write guard turns `busy` on in the same render, a disabled button cannot take focus, and the browser drops it to the page,
@@ -53,7 +55,8 @@ export function SessionOpen({
   buttons: OpenButtons;
   onHandover: (sessionId: string) => void;
   onUnlink?: (sessionId: string) => void;
-  onStop?: (sessionId: string) => void;
+  /** Sends the stop. `false` when the parent's guard dropped it because another write is out. */
+  onStop?: (sessionId: string) => boolean;
   busy?: boolean;
   /** The card to focus after an accepted Stop (see the header); without one the focus is aimed at the chevron, as for `Keep running`. */
   cardRef?: RefObject<HTMLElement | null>;
@@ -92,14 +95,15 @@ export function SessionOpen({
   if (asking)
     return (
       <StopConfirm
+        busy={busy}
         onDismiss={() => {
           refocus.current = 'chevron';
           setAsking(false);
         }}
         onAccept={() => {
+          if (onStop?.(sessionId) !== true) return;
           refocus.current = 'card';
           setAsking(false);
-          onStop?.(sessionId);
         }}
       />
     );
@@ -194,7 +198,7 @@ function PlainActions({
   sessionId: string;
   busy: boolean;
   onUnlink?: (id: string) => void;
-  onStop?: (id: string) => void;
+  onStop?: (id: string) => boolean;
   cardRef?: RefObject<HTMLElement | null>;
 }) {
   const [asking, setAsking] = useState(false);
@@ -207,11 +211,12 @@ function PlainActions({
   if (asking)
     return (
       <StopConfirm
+        busy={busy}
         onDismiss={() => setAsking(false)}
         onAccept={() => {
+          if (onStop?.(sessionId) !== true) return;
           refocus.current = true;
           setAsking(false);
-          onStop?.(sessionId);
         }}
       />
     );
@@ -236,9 +241,17 @@ function PlainActions({
  * id, both button names and the sentence — and those copies must change together; they had already drifted once, so the words live here and nowhere else.
  * It decides nothing about focus: where the focus goes once the question closes is each caller's (`refocus` above, #475), passed in through the two handlers.
  */
-function StopConfirm({ onDismiss, onAccept }: { onDismiss: () => void; onAccept: () => void }) {
+function StopConfirm({ busy, onDismiss, onAccept }: { busy: boolean; onDismiss: () => void; onAccept: () => void }) {
   return (
-    <Confirm label="confirm stop" testId="jira-stop-confirm" acceptLabel="Stop session" dismissLabel="Keep running" onDismiss={onDismiss} onAccept={onAccept}>
+    <Confirm
+      label="confirm stop"
+      testId="jira-stop-confirm"
+      acceptLabel="Stop session"
+      dismissLabel="Keep running"
+      held={busy ? REQUEST_IN_FLIGHT : null}
+      onDismiss={onDismiss}
+      onAccept={onAccept}
+    >
       Stop this session? It ends mid-work; its edits stay where it left them.
     </Confirm>
   );

@@ -317,13 +317,81 @@ describe('BoardView plan-review filter', () => {
     expect(screen.getByTestId('plan-review-chip')).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('with Status Done it is honestly empty, and says so', async () => {
+  // #1043: the band beside this sentence says `2 plans awaiting review`, so an empty board under another filter must not say there are none.
+  it('with Status Done it is empty, and says no matches while plans still wait', async () => {
     render(<OrchestratorRunsProvider><BoardView source="files" /></OrchestratorRunsProvider>);
     await userEvent.click(await screen.findByTestId('plan-review-chip'));
     await pickStatus('Done');
     expect(titles()).toEqual([]);
-    expect(screen.getByText('no plans awaiting review')).toBeInTheDocument();
+    expect(screen.getByTestId('plan-review-chip')).toHaveTextContent('2 plans awaiting review');
+    expect(screen.getByText('no matches')).toBeInTheDocument();
+    expect(screen.queryByText('no plans awaiting review')).toBeNull();
     expect(screen.getByRole('button', { name: 'Filters, 2 set' })).toBeInTheDocument();
+  });
+
+  it('a search that hides the one waiting plan says no matches', async () => {
+    items = ALPHA.filter((item) => item.id !== '#1');
+    render(<OrchestratorRunsProvider><BoardView source="files" /></OrchestratorRunsProvider>);
+    await userEvent.click(await screen.findByTestId('plan-review-chip'));
+    await userEvent.type(screen.getByLabelText('Search items'), 'nothing is called this');
+    expect(titles()).toEqual([]);
+    expect(screen.getByText('no matches')).toBeInTheDocument();
+  });
+
+  it('a waiting plan that aged into Archive says no matches: the band still counts it', async () => {
+    items = [card('alpha', '#1', 'marked bug', { section: 'bugs', planReview: true, created: daysAgoDate(90) }), card('alpha', '#3', 'plain task one')];
+    render(<OrchestratorRunsProvider><BoardView source="files" /></OrchestratorRunsProvider>);
+    await userEvent.click(await screen.findByTestId('plan-review-chip'));
+    expect(titles()).toEqual([]);
+    expect(screen.getByTestId('plan-review-chip')).toHaveTextContent('1 plan awaiting review');
+    expect(screen.getByText('no matches')).toBeInTheDocument();
+  });
+
+  it('with no plan waiting it says there are none', async () => {
+    items = ALPHA.map((item) => ({ ...item, planReview: undefined }));
+    render(<OrchestratorRunsProvider><BoardView source="files" /></OrchestratorRunsProvider>);
+    await waitFor(() => expect(titles()).toEqual(ALL_OPEN));
+    await userEvent.click(screen.getByRole('button', { name: 'Filters' }));
+    await userEvent.click(panelChip());
+    expect(titles()).toEqual([]);
+    expect(screen.getByText('no plans awaiting review')).toBeInTheDocument();
+  });
+
+  // #1043: a repo no poll has read yet lists no items, so an empty pile there is not a pile known to be empty.
+  describe('with a repo no poll has read yet', () => {
+    const tracked = (name: string, polledAt: string | null): ProjectSummary => ({
+      ...project(name),
+      source: 'github',
+      repo: `futin/${name}`,
+      polledAt,
+      access: polledAt === null ? null : 'ok',
+      interval: '1m'
+    });
+    const openOnlyWaiting = async (scope: string | null): Promise<void> => {
+      items = ALPHA.map((item) => ({ ...item, planReview: undefined }));
+      projects = [tracked('alpha', new Date().toISOString()), tracked('beta', null)];
+      render(<OrchestratorRunsProvider><BoardView source="github" /></OrchestratorRunsProvider>);
+      await waitFor(() => expect(titles()).toEqual(ALL_OPEN));
+      if (scope !== null) await pickProject(scope);
+      else await userEvent.click(screen.getByRole('button', { name: /^Filters/ }));
+      await userEvent.click(panelChip());
+      expect(titles()).toEqual([]);
+    };
+
+    it('says no matches with that repo picked', async () => {
+      await openOnlyWaiting('beta');
+      expect(screen.getByText('no matches')).toBeInTheDocument();
+    });
+
+    it('says no matches over all projects while one of them is unread', async () => {
+      await openOnlyWaiting(null);
+      expect(screen.getByText('no matches')).toBeInTheDocument();
+    });
+
+    it('says there are none with a repo picked that has been read', async () => {
+      await openOnlyWaiting('alpha');
+      expect(screen.getByText('no plans awaiting review')).toBeInTheDocument();
+    });
   });
 
   it('Clear all turns it off along with the status', async () => {

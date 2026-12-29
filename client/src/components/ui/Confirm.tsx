@@ -25,6 +25,12 @@ import { Chip } from './Chip';
  * then decides the outcome, so the dismissal holds it and the destructive answer has to be reached for. Focused through the container rather than a ref
  * on the chip: `Chip` passes through `data-*` and `aria-*` alone, deliberately, and a `ref` channel is not worth widening that for one caller.
  *
+ * **An accept that cannot act yet is held, and says why (#1043).** `held` is the reason: the accept chip becomes `aria-disabled` with it as its title and a
+ * press does nothing, while the dismissal always works. Never the native attribute, for `RunControls`' Resume's reason: the chip has to stay reachable for its
+ * title to be read. A composer whose `useAction` guard serves other controls too passes `REQUEST_IN_FLIGHT` while it is busy, because an accept that lands
+ * then is dropped, and closes the question only when `run` answers that the write started. `test/guards/one-home.test.ts` fails a composer that passes no
+ * `held`, save the ones it lists.
+ *
  * The accept chip is `danger`, the dismissal `flat` — §8.4.1's rule that a control that destroys nothing must not read as one, applied both ways.
  */
 export function Confirm({
@@ -34,7 +40,7 @@ export function Confirm({
   dismissLabel,
   onAccept,
   onDismiss,
-  acceptDisabled = false,
+  held = null,
   testId
 }: {
   /** The group's accessible name — what a screen reader announces before the question itself. */
@@ -45,8 +51,8 @@ export function Confirm({
   dismissLabel: string;
   onAccept: () => void;
   onDismiss: () => void;
-  /** Holds the destructive answer alone, for a question already open when its write stopped being possible. Dismissing always works. */
-  acceptDisabled?: boolean;
+  /** Why the destructive answer cannot be given right now, or `null` when it can. Dismissing always works. */
+  held?: string | null;
   /** The group's `data-testid`; the two answers carry `<testId>-accept` and `<testId>-dismiss`. */
   testId: string;
 }) {
@@ -60,7 +66,16 @@ export function Confirm({
   return (
     <span ref={root} className="ui-confirm" role="group" aria-label={label} data-testid={testId}>
       <span className="ui-confirm-text">{children}</span>
-      <Chip size={28} variant="danger" data-testid={`${testId}-accept`} disabled={acceptDisabled} onClick={onAccept}>
+      <Chip
+        size={28}
+        variant="danger"
+        data-testid={`${testId}-accept`}
+        aria-disabled={held !== null || undefined}
+        title={held ?? undefined}
+        onClick={() => {
+          if (held === null) onAccept();
+        }}
+      >
         {acceptLabel}
       </Chip>
       <Chip size={28} variant="flat" data-testid={`${testId}-dismiss`} data-confirm-dismiss="" onClick={onDismiss}>

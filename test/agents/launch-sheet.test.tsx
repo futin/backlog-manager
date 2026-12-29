@@ -1022,6 +1022,26 @@ describe('LaunchSheet', () => {
       expect(body).toMatchObject({ machine: 'Pro', finish: 'pr', base: 'main', autoMerge: true, fix: true });
     });
 
+    // #1043: the machine reads its own review.json, so the reviewer on screen reaches it only in the request — and the prompt preview says so.
+    it('sends an untouched reviewer to another machine, and not to Home', async () => {
+      const calls = stub({ review: DEFAULT_REVIEW_CONFIG, offers: proSuggested() });
+      renderSheet({ item: ITEM, onClose: () => {} });
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Start on Pro' })).toBeEnabled());
+      await screen.findByRole('group', { name: 'Reviewer' });
+      expect(screen.getByText(finishClause('execute', 'pr', 'main', { review: DEFAULT_REVIEW_CONFIG }))).toBeInTheDocument();
+      expect((await launchBody(calls, 'Start on Pro')).review).toEqual(DEFAULT_REVIEW_CONFIG);
+    });
+
+    it('sends no reviewer for the same untouched pick once the person goes back to Home', async () => {
+      localStorage.setItem('backlog-manager.settings', JSON.stringify({ executeDefaultFinish: 'pr' }));
+      const calls = stub({ review: DEFAULT_REVIEW_CONFIG, offers: proSuggested() });
+      renderSheet({ item: ITEM, onClose: () => {} });
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Start on Pro' })).toBeEnabled());
+      await userEvent.click(screen.getByRole('button', { name: /^Home\b/ }));
+      await screen.findByRole('group', { name: 'Reviewer' });
+      expect('review' in (await launchBody(calls, 'launch'))).toBe(false);
+    });
+
     // Review Focus 5.
     it('gives Finish back and keeps the narrowed model on the Settings default when the person switches back to home', async () => {
       localStorage.setItem('backlog-manager.settings', JSON.stringify({ dispatchDefaultModel: 'opus' }));

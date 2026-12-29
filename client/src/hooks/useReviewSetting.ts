@@ -60,8 +60,8 @@ function stripFileError({ fileError: _fileError, ...config }: ReviewConfig & { f
 
 /**
  * A launch sheet's reviewer pick: seeded ONCE from the saved setting the moment it lands, then the person's own. `seed` is what `reviewOverride` compares the
- * pick against, so an untouched sheet sends no `review` key. Both stay `null` until the read lands — and forever if it fails — and the sheets draw no section
- * while they are, so a pick can never be made that the request would then silently drop. The seed is never re-taken from a later read: board.md's rule for the
+ * pick against, so an untouched sheet sends no `review` key for Home. Both stay `null` until the read lands — and forever if it fails — and the sheets draw
+ * no section while they are, so a pick can never be made that the request would then silently drop. The seed is never re-taken from a later read: board.md's rule for the
  * sheet's model and effort, seeded from Settings and never moved under the person.
  *
  * `enabled` means "start reading once this is first true", not "read while true" (#534). The hook latches it: the first render it is true sets `asked`, which

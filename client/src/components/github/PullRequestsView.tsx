@@ -16,7 +16,7 @@ import { useOrchestratorRunsContext } from '../../hooks/OrchestratorRunsContext'
 import { usePersistedState } from '../../hooks/usePersistedState';
 import { usePullRequestsContext } from '../../hooks/PullRequestsContext';
 import { useTrackersContext } from '../../hooks/TrackersContext';
-import { byRepoName, emptyRepoNote, openPrCount, parseLayout, prGroup, PR_LAYOUT_KEY, PR_LAYOUT_OPTIONS, splitReach, type PrLayout } from '../../lib/pr-layouts';
+import { byRepoName, emptyRepoNote, openPrCount, parseLayout, prGroup, PR_LAYOUT_KEY, PR_LAYOUT_OPTIONS, splitReach, type PrGroup, type PrLayout } from '../../lib/pr-layouts';
 import { FOLD_MIN_HOLD_MS, lastLanding, MERGE_ANSWER_CAP_MS, receiptsBlock, recordRepos, shouldFold, type MergeRecord } from '../../lib/pr-merge-flow';
 import { resolveGateFor, resolveIndex } from '../../lib/pr-resolve';
 import type { PrRunContext } from '../../lib/pr-run';
@@ -90,7 +90,7 @@ const WARNING_CLOCK_MS = 15_000;
  * timer re-reads once and judges THAT answer: a new head is `branch updated`, the same head (or a failed read) drops the mark and the `updating…` line, so a
  * slow update does not leave the row waiting forever. What each read means is `updateTransition`'s (`lib/prs.ts`), the rule's one home; this page only acts on
  * the answer. The timer's verdict lands only while the page is mounted. Marks, outcomes and timers are this page's, not a layout's, so switching layout
- * mid-update keeps the mark.
+ * mid-update keeps the mark. The List's Show filter is the page's for the same reason, for as long as the page is mounted and no longer.
  *
  * **Merge at once, hold, fold** (spec 2026-12-02-prs-track-redesign-design.md §4.3, §4.6; `lib/pr-merge-flow.ts`). A row's `Merge` (or a menu's method
  * row) calls `onMerge` with the method it names, and the merge leaves at once — no Confirm, since the only question the Confirm asked was the method. The key
@@ -369,6 +369,9 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
   const open = openPrCount(data);
 
   const [stored, setStored] = usePersistedState<PrLayout>(PR_LAYOUT_KEY, 'list');
+  // The List's Show filter, held here because a switch to Cards unmounts the List (#1043). Not stored beside the layout on purpose, as the Board's `Awaiting
+  // review` is not (#387): a filter remembered from the last visit would hide what became ready since.
+  const [group, setGroup] = useState<PrGroup | null>(null);
   const layout = parseLayout(stored);
   // A repo with a held row or a receipt is a card, not an empty repo (edge 23), so the count never names a repo the cards still draw.
   const kept = useMemo(() => recordRepos(flow.held, flow.receipts), [flow]);
@@ -471,7 +474,7 @@ export default function PullRequestsView({ onOpenSettings }: { onOpenSettings?: 
               {shown.length === 0 ? (
                 <p className="prs-status">no repo this token can read</p>
               ) : layout === 'list' ? (
-                <PrList {...props} />
+                <PrList {...props} filter={group} onFilter={setGroup} />
               ) : (
                 <PrCards {...props} />
               )}

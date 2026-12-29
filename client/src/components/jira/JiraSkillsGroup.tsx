@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { useJiraContext } from '../../hooks/JiraContext';
-import { useAction } from '../../hooks/useAction';
+import { REQUEST_IN_FLIGHT, useAction } from '../../hooks/useAction';
 import { useDialogEscape } from '../../hooks/useDialogEscape';
 import { useLastReadConfig } from '../../hooks/useLastReadConfig';
 import { useMountedRef } from '../../hooks/useMountedRef';
 import { EFFORT_OPTIONS, MODEL_OPTIONS } from '../../lib/agents';
 import { skillCommand } from '../../lib/jira-actions';
-import type { JiraFacts } from '../../lib/jira-config';
+import { jiraUnreadLine, type JiraFacts } from '../../lib/jira-config';
 import { knownPair, pairLabel } from '../../lib/jira-model-effort';
 import { JIRA_BUILTIN_LABELS, JIRA_SKILL_NAME_MAX_CHARS, JIRA_SKILL_PROMPT_MAX_CHARS } from '../../../../shared/types';
 import type {
@@ -190,6 +190,9 @@ export function JiraSkillsGroup() {
   const { skills, builtinModels } = config;
   // What a control that writes waits on; a text field waits on `busy` alone.
   const held = busy || storeDown !== null;
+  // The same wait as a sentence, for the remove question, whose accept stays reachable and says why it does nothing (`Confirm`'s `held`, #1043).
+  const heldReason =
+    storeDown === null ? (busy ? REQUEST_IN_FLIGHT : null) : storeDown.state === 'unreadable' ? jiraUnreadLine(storeDown.reason) : 'loading the Jira settings';
   const limit = skillLimitWhy(name, prompt);
   const ready = name.trim() !== '' && prompt.trim() !== '' && limit === null;
   const order = [...new Set(skills.map((k) => k.id))];
@@ -204,10 +207,11 @@ export function JiraSkillsGroup() {
   /**
    * POST one write through the card's one `useAction`; the sentence for a refusal goes in the card's alert row. `onLanded` runs when the server stored it and
    * the card is still mounted, before `busy` clears and in the same batch of updates, so no frame draws the arrows enabled and unheld. Add, Save and `×`
-   * pass one to reset what was typed; only `move()`'s records a hold, since only it posts a list derived from what is drawn.
+   * pass one to reset what was typed; only `move()`'s records a hold, since only it posts a list derived from what is drawn. Answers whether the write
+   * started: `false` when another of the card's is still out.
    */
-  function write<P extends keyof JiraSkillsWriteBodies>(path: P, body: JiraSkillsWriteBodies[P], fallback: string, onLanded?: () => void): void {
-    run(() => postJiraSkillsWrite(path, body, fallback), {
+  function write<P extends keyof JiraSkillsWriteBodies>(path: P, body: JiraSkillsWriteBodies[P], fallback: string, onLanded?: () => void): boolean {
+    return run(() => postJiraSkillsWrite(path, body, fallback), {
       onSuccess: () => {
         if (mounted.current) onLanded?.();
         reload();
@@ -252,8 +256,8 @@ export function JiraSkillsGroup() {
   }
 
   function remove(skill: JiraSkill): void {
-    setAsking(null);
-    write('skills/delete', { id: skill.id } satisfies JiraIdRequest, 'the skill was not removed');
+    // A Remove the guard dropped was not sent, so its question stays (#1043).
+    if (write('skills/delete', { id: skill.id } satisfies JiraIdRequest, 'the skill was not removed')) setAsking(null);
   }
 
   /**
@@ -398,7 +402,7 @@ export function JiraSkillsGroup() {
           testId={`jira-skill-delete-${skill.id}`}
           onAccept={() => remove(skill)}
           onDismiss={() => setAsking(null)}
-          acceptDisabled={held}
+          held={heldReason}
         >
           Remove {skill.name}? {copy.stops}
         </Confirm>

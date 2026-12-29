@@ -377,6 +377,7 @@ describe('buildStartRequest', () => {
     effort: '',
     mergeMode: 'merge',
     machine: {},
+    remote: false,
     questionMode: 'park',
     fixLoopLimit: 2,
     base: 'main',
@@ -432,5 +433,12 @@ describe('buildStartRequest', () => {
     // A mode switch is a change even with every pair untouched: the flags it hands the skill differ.
     const same = { ...DEFAULT_REVIEW_CONFIG, mode: 'same' as const };
     expect(buildStartRequest(inputs({ reviewSeed: DEFAULT_REVIEW_CONFIG, review: same })).review).toEqual(same);
+  });
+
+  // #1043: another machine reads its OWN review.json, so "same as Settings" there is not what the sheet showed.
+  it('sends an untouched pick to another machine, and still nothing before the seed lands', () => {
+    const remote = { machine: { machine: 'Pro' }, remote: true };
+    expect(buildStartRequest(inputs({ ...remote, reviewSeed: DEFAULT_REVIEW_CONFIG, review: { ...DEFAULT_REVIEW_CONFIG } })).review).toEqual(DEFAULT_REVIEW_CONFIG);
+    expect('review' in buildStartRequest(inputs(remote))).toBe(false);
   });
 });

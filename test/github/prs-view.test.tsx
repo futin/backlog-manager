@@ -1071,6 +1071,30 @@ describe('PullRequestsView — the merge flow', () => {
     expect(screen.getByTestId('pr-receipt-futin/a#1')).toBeInTheDocument();
   });
 
+  // #1043: the filter was the List's own state, so a look at Cards and back dropped it. It is the page's, like the holds and the outcomes above.
+  it('keeps the Show filter across a switch to Cards and back, and a new mount opens on every group', async () => {
+    storeLayout('list');
+    stubMerges();
+    payload = flowPayload([A1, { ...A3, checks: 'failure' }], [B2, B4]);
+    const { unmount } = await mount();
+    const needs = (): HTMLElement => within(screen.getByRole('group', { name: 'Show' })).getByRole('button', { name: /^Needs you/ });
+    await clickAndSettle(needs());
+    expect(screen.queryByTestId('pr-group-ready')).toBeNull();
+
+    await clickAndSettle(within(switcher()).getByRole('button', { name: 'Cards' }));
+    expect(screen.queryByTestId('pr-list')).toBeNull();
+    await clickAndSettle(within(switcher()).getByRole('button', { name: 'List' }));
+    expect(needs()).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('pr-group-needs-you')).toBeInTheDocument();
+    expect(screen.queryByTestId('pr-group-ready')).toBeNull();
+
+    // Not stored, on purpose: a filter remembered from yesterday would hide what became ready since.
+    unmount();
+    await mount();
+    expect(needs()).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByTestId('pr-group-ready')).toBeInTheDocument();
+  });
+
   it('already-merged shows no method', async () => {
     answerPost = () => ({ status: 200, body: { ok: true, outcome: 'already-merged', pr: null, reread: true } });
     await mount();

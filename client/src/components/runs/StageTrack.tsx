@@ -1,7 +1,8 @@
 import { itemStageSpans } from '../../lib/run-stats';
-import { formatClock, formatSpan, inStageMs, stepperDots, stepperTerminal } from '../../lib/run-time';
+import { formatClock, formatSpan, inStageMs, stepperDots, stepperStages, stepperTerminal } from '../../lib/run-time';
 import type { StageSpan } from '../../lib/run-stats';
 import type { StepperDot } from '../../lib/run-time';
+import { isNotRun } from '../../../../shared/agent';
 import type { MergeMode, RunQueueItem } from '../../../../shared/types';
 import { useTimeZone } from '../../hooks/TimeZoneContext';
 
@@ -101,9 +102,9 @@ import { useTimeZone } from '../../hooks/TimeZoneContext';
  * attribute selector is app-global, and an unscoped one here would be a
  * trap for the next feature that happens to reach for the same names.
  *
- * `null` only for `ungroomed` — matching `RowStepper`'s own rule: an item
- * that never entered the pipeline has no progress to draw, and seven hollow
- * dots would draw a track for a run that was never happening.
+ * `null` for an item the run let go of (`isNotRun`: `ungroomed`, `skipped`) that never reached one of the track's own stages: seven hollow dots would draw a
+ * track for work that was never happening. One the run dispatched first keeps its track, because the stages it reached are a fact (#1043), and so does an item
+ * only waiting in a run, whose hollow track is the work still to come.
  *
  * FOUR STATES, TOLD APART BY FILL **AND** RING (task-38, DESIGN.md §8.4.3).
  * The redraw keeps every reading this component already computed and changes
@@ -277,14 +278,13 @@ export function StageTrack({
   fixLoopLimit: number | undefined;
 }): JSX.Element | null {
   const { zone } = useTimeZone();
-  if (item.stage === 'ungroomed') return null;
-
   // The run's own success exit — usually, but this item's OWN exit when it
   // has already reached one. See this file's header comment and
   // `stepperTerminal`'s own doc comment (run-time.ts) for the full rule and
   // why an already-finished item must not be relabelled by a run that later
   // moved on to the other mode.
   const terminal = stepperTerminal(item, mergeModeEffective);
+  if (isNotRun(item.stage) && !stepperStages(terminal).some((stage) => item.stageAt[stage] !== undefined)) return null;
 
   const dots = stepperDots(item, live, terminal, zone);
   const spans = itemStageSpans(item);

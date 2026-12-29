@@ -298,8 +298,9 @@ threshold, so the rail appears only with content width set to full. Watchdog ren
   — and on a crashed run too, which is the run a person most needs to end — Resume for a paused run with Stop beside it (#305, drawn even when the environment
   ladder hides the Resume), and Resume for a crashed one exactly when `watchdogStoodDown` says the sweeper will not. Stop asks first (bug-53): the chip is
   replaced in place by `ui/Confirm` naming the item it abandons and saying the run cannot be resumed — or, with nothing in flight and items parked, that the
-  parked items keep their worktree and branch — and only its `Stop run` sends the request; `Keep running` and Escape send nothing. A run with a stop on file
-  drops to the `Stopping` reading and offers no control at all — no withdrawal, because the `--abort` session has already been spawned, and no Resume in any
+  parked items keep their worktree and branch — and only its `Stop run` sends the request; `Keep running` and Escape send nothing. While a Pause, Cancel or
+  Resume is out, Stop and `Stop run` are held with that reason as their title, and the question closes only once the stop has gone out (#1043). A run with a
+  stop on file drops to the `Stopping` reading and offers no control at all — no withdrawal, because the `--abort` session has already been spawned, and no Resume in any
   branch. When the run file carries a `prUrl` that passes `isPrUrl`, the sheet closes on `PR opened · <base> → <prTarget> · #<n>`, a link-out opened with
   `rel="noopener noreferrer"`. `mergeModeLabel`'s pill reads `PR mode` for an effective `pr` run and `branch mode (downgraded)` for a degraded one. Items the
   run let go of without working them (`ungroomed`, `skipped`; `isNotRun`, `shared/agent.ts`) are the exception to pipeline order: `notRunLast` moves them
@@ -315,7 +316,8 @@ threshold, so the rail appears only with content width set to full. Watchdog ren
   and a line under the items says the ones the run has not claimed yet are not visible from here. A LOCAL run of a tracker project that has claimed nothing yet
   says `Not visible from other machines: this run has not claimed an issue yet.` — `lib/remote-run.ts` holds these derivations, and
   `hooks/useProjectSources.ts` reads the project sources once on mount. A remote run's row and the `completed / queued` tile count over the queue length its
-  claims publish (`queueTotalOf`); one from a driver too old to publish it reads `N of M claimed` on its Live card, since M is then only what it has reached.
+  claims publish (`queueTotalOf`); one from a driver too old to publish it reads `N of M claimed` on its Live card and
+  `N / M claimed` on its History row (#1043), since M is then only what it has reached.
 - **The parked block** (`ResolveParkedBlock`, #251) stands between the branch list and the items on an ended run of this machine that left items parked in a
   tracker project: each item with its reason and what a session would do with it, and one `Resolve parked` button that starts one `backlog-resolve` session for
   all of them ([skills.md](skills.md)). While that session is live the button is `Open session`, the head counts (`checking 4 items`, `3 questions are waiting
@@ -475,8 +477,10 @@ whole config, so after a save with no answer the pickers are disabled until a re
 that the file was ignored and the defaults are shown. The pickers are one component,
 `ReviewerFields`, drawn here and in two launch sheets: the execute sheet when its finish is a PR (a groom's PR gets none) and the Orchestrate sheet's modes
 step. Each sheet seeds them once from the saved setting (`useReviewPick`), reading it once per open — the execute sheet starts the read at its first PR finish
-and keeps it across Finish flips (#534) — and sends a `review` override only when the pick differs from that seed (`reviewOverride`, `lib/agents.ts`) — never
-`review: null`, which the server refuses. The two number fields commit only a value that parses and report through one callback whether both drafts parse
+and keeps it across Finish flips (#534) — and on Home sends a `review` override only when the pick differs from that seed (`reviewOverride`,
+`lib/agents.ts`) — never `review: null`, which the server refuses. A launch on another machine always carries the pick, untouched or not (#1043): that machine reads its own
+`review.json`, so without it the reviewer there would not be the one the sheet shows. The two number fields commit only a value that
+parses and report through one callback whether both drafts parse
 (`onLimitValidChange`), so both sheets' Launch / Start stay disabled while either is drawn red rather than sending the last valid pick (#509); a field's
 unmount reports it valid, so leaving PR or stepping back from the modes step unlocks the sheet, and so does picking `Same for all groups` when only the
 small-group limit was red. The Runs detail sheet reads who reviewed a run as `Reviewer: …` (`reviewerLabel`,
@@ -530,7 +534,9 @@ One shell-level chip and two item readings (task-45, [spec](../superpowers/specs
 - **The PRs page** (GitHub › PRs, [spec](../superpowers/specs/2026-10-29-source-sections-design.md) Goal 2, reshaped by [the fixes
   spec](../superpowers/specs/2026-10-30-prs-page-fixes-design.md); `.claude/DESIGN.md` §8.11 draws it). `PullRequestsView` lists every open pull request of the
   registered GitHub repos — forks and other authors included — as a List or Cards (`PrRow` under both; the layout is a per-device `Segmented`, `PR_LAYOUT_KEY`,
-  an unknown or retired word reads as List). Its one read is `usePullRequests` (`GET /api/prs`, every 60 s after the last answer, plus mount and focus), mounted
+  an unknown or retired word reads as List). The List's `Show` filter is the page's state, so it survives a look at Cards and back (#1043); it is not stored
+  across a reload, on purpose, as the Board's `Awaiting review` is not: a remembered filter would hide what became ready since. Its one read is
+  `usePullRequests` (`GET /api/prs`, every 60 s after the last answer, plus mount and focus), mounted
   once by the shell's `PullRequestsProvider` and read through `usePullRequestsContext`: the server's PR cache has no timer, so with no GitHub project registered
   there are no PR reads at all. The same tick reads `GET /api/agents/pr-resolve` into `resolves`; only the PR read decides `error` and what `refresh` resolves.
   A repo the token cannot read (`forbidden`/`not-found`, `splitReach`) is handed to no layout and counted as `N repos hidden — no access` with a link to GitHub
@@ -664,7 +670,9 @@ cap and ` · tick blocked` once a tick has recorded its caps (`TickProject.lastD
 Board's filter all call. Since #387 a click flips the Board's `Awaiting review` filter (`Plan review`, one pick chip in the Filters panel, not a fifth Status
 pill), which composes with project, status and search and counts in the Filters badge. It is deliberately NOT persisted: the pile is transient, and a remembered
 toggle would reload into a board narrowed to plans someone has since approved. `leavesBoard` still applies on top, so a plan-review bug aged into Archive is
-missing from the filtered board and the chip can read one more than it shows. It is approved from Archive (#848): `ArchiveView` hands its `ItemModal`
+missing from the filtered board and the chip can read one more than it shows. The empty board says `no plans awaiting review` only when `noPlansWait` answers
+true — the chip counts none in scope and every repo in scope has been read at least once — and `no matches` otherwise (#1043). A plan-review bug aged into
+Archive is approved there (#848): `ArchiveView` hands its `ItemModal`
 `onApproved`, `onLifted` and `onCleared` as `BoardView` does, so `PlanApprove`, `ReviewLift` and `HoldClear` draw there too, and only the claim control stays
 the Board's alone. Runs ›
 Ticks prints the same caps per project row.

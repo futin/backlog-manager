@@ -33,6 +33,23 @@ function isPayload(data: unknown): data is PullRequestsPayload {
   );
 }
 
+/**
+ * Fills the fields added since the route shipped where an older API leaves them out — a client rebuilt against a stack that is not yet, or the reverse
+ * mid-`docker:sync` (#1043; `withOlderApiDefaults` in `hooks/useGitlab.ts` is the same for GitLab). The page reads each one without asking whether it came:
+ * `checkCounts` and `checksDetail` are tested `!== null` and then dereferenced, `createdAt` sorts every row, and `access` decides whether a repo is drawn at
+ * all. `null` is what a current API sends for "no tallies", "nothing refused" and "no session stamp", so every reader already draws it; an unknown creation
+ * time is the update time, the only date the row has; and a repo without `access` failed exactly when it says why in `detail`.
+ */
+function withOlderApiDefaults(data: PullRequestsPayload): PullRequestsPayload {
+  const repos = data.repos.map((repo) => ({
+    ...repo,
+    access: repo.access ?? (repo.detail == null ? 'ok' : 'error'),
+    checksDetail: repo.checksDetail ?? null,
+    prs: repo.prs.map((pr) => ({ ...pr, checkCounts: pr.checkCounts ?? null, origin: pr.origin ?? null, createdAt: pr.createdAt ?? pr.updatedAt }))
+  }));
+  return { ...data, repos };
+}
+
 /** `GET /api/prs`. Rejects with the abort's reason when `signal` aborts (the poller's deadline, #758). */
 export async function fetchPullRequests(signal?: AbortSignal): Promise<PullRequestsPayload> {
   return sendGet(
@@ -41,7 +58,7 @@ export async function fetchPullRequests(signal?: AbortSignal): Promise<PullReque
       if (!res.ok) throw await readError(res, `could not read pull requests (${res.status})`);
       const data: unknown = await res.json().catch(() => null);
       if (!isPayload(data)) throw new Error('unexpected /api/prs response');
-      return data;
+      return withOlderApiDefaults(data);
     },
     signal
   );
@@ -60,7 +77,7 @@ export async function refreshPullRequests(repo?: string, signal?: AbortSignal): 
       if (!res.ok) throw await readError(res, `could not refresh pull requests (${res.status})`);
       const data: unknown = await res.json().catch(() => null);
       if (!isPayload(data)) throw new Error('unexpected /api/prs/refresh response');
-      return data;
+      return withOlderApiDefaults(data);
     },
     signal
   );

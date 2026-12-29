@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
-import { useAction } from '../../hooks/useAction';
+import { REQUEST_IN_FLIGHT, useAction } from '../../hooks/useAction';
 import { useAgents } from '../../hooks/useAgents';
 import { useDashboards } from '../../hooks/useDashboards';
 import { useMachines } from '../../hooks/useMachines';
@@ -126,10 +126,10 @@ export function DashboardsPage() {
 
   /**
    * One write at a time. `landed` runs when the server stored it and the page is still mounted; the sentence for a refusal goes where `scope` says.
-   * A write while one is out sends nothing and leaves the notice on screen as it is.
+   * A write while one is out sends nothing, leaves the notice on screen as it is and answers `false`; one that started answers `true`.
    */
-  function write(scope: Scope, send: () => Promise<DashboardsView>, on: { landed?: () => void } = {}): void {
-    run(
+  function write(scope: Scope, send: () => Promise<DashboardsView>, on: { landed?: () => void } = {}): boolean {
+    return run(
       () => {
         setNotice(null);
         return send();
@@ -184,8 +184,9 @@ export function DashboardsPage() {
   };
 
   const remove = (name: string): void => {
-    setAsking(null);
-    write('list', () => deleteEntry(name), { landed: () => setEditing((cur) => (cur?.kind === 'edit' && cur.name === name ? null : cur)) });
+    const started = write('list', () => deleteEntry(name), { landed: () => setEditing((cur) => (cur?.kind === 'edit' && cur.name === name ? null : cur)) });
+    // A Remove the guard dropped was not sent, so its question stays (#1043).
+    if (started) setAsking(null);
   };
 
   const choose = (id: string): void => {
@@ -215,7 +216,8 @@ export function DashboardsPage() {
           acceptLabel="Remove"
           dismissLabel="Keep"
           testId={`dashboard-delete-${id}`}
-          onAccept={() => void remove(id)}
+          held={busy ? REQUEST_IN_FLIGHT : null}
+          onAccept={() => remove(id)}
           onDismiss={() => setAsking(null)}
         >
           Remove {label}? Launches can no longer go there; its token stays in .env.

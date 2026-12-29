@@ -27,7 +27,7 @@ export interface LaunchDraft {
   fix: boolean;
   /** The low-risk switch's stored value, whatever Auto-merge says — `lowRiskArmed` decides what it is worth. */
   lowRisk: boolean;
-  /** `reviewOverride`'s answer: `{}` unless an execute's PR pick differs from Settings. */
+  /** `reviewOverride`'s answer: `{}` unless an execute's PR pick differs from Settings or goes to another machine. */
   reviewer: { review?: ReviewConfig };
   /** `useRunOn`'s: the picked machine, or `{}` for home. */
   machine: { machine?: string };

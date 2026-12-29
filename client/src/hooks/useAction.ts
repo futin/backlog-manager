@@ -19,9 +19,13 @@ export interface ActionHandlers<T> {
 export interface Action {
   busy: boolean;
   error: string | null;
-  run: <T>(call: () => Promise<T>, on?: ActionHandlers<T>) => void;
+  /** Starts `call`, or drops it while another is in flight. `true` when it started. */
+  run: <T>(call: () => Promise<T>, on?: ActionHandlers<T>) => boolean;
   clearError: () => void;
 }
+
+/** Why a control is held while another request of its guard is out. One wording, so no two surfaces explain the same hold differently. */
+export const REQUEST_IN_FLIGHT = 'waiting for the request in flight';
 
 /** The message a rendered error shows for a rejection: an `Error`'s own text (an `ApiError` carries the server's), anything else through `String`. */
 export function errorMessage(err: unknown): string {
@@ -37,6 +41,9 @@ export function errorMessage(err: unknown): string {
  * `run` takes a thunk per call rather than a function bound when the hook is created, because `RunControls` fires pause, cancel, resume and stop through
  * ONE guard and ONE error slot. A hook per mutation would give it a guard per mutation, and a pause and a resume could then overlap — which is exactly what
  * bug-19's layer 1 forbids.
+ *
+ * `run` answers whether it started, for a site whose click also closes something. A confirmation that closed on every accept closed on the dropped one too, and
+ * a stop or a delete the person had confirmed was lost without a word (#1043): close only on `true`, and hold the accept (`Confirm`'s `held`) while `busy`.
  *
  * Unmount: `OrchestrateSheet` closes itself from `onSuccess`, so the component is routinely gone by the time the settle path runs. Every setState here is
  * skipped once `useMountedRef` reads false; the ref is cleared regardless (harmless, and it keeps the guard honest if StrictMode reuses the fiber). The
@@ -62,8 +69,8 @@ export function useAction(): Action {
   const [error, setError] = useState<string | null>(null);
   const mounted = useMountedRef();
 
-  const run = useCallback(<T>(call: () => Promise<T>, on: ActionHandlers<T> = {}): void => {
-    if (busyRef.current) return;
+  const run = useCallback(<T>(call: () => Promise<T>, on: ActionHandlers<T> = {}): boolean => {
+    if (busyRef.current) return false;
     busyRef.current = true;
     setBusy(true);
     setError(null);
@@ -81,6 +88,7 @@ export function useAction(): Action {
         busyRef.current = false;
         if (mounted.current) setBusy(false);
       });
+    return true;
   }, []);
 
   const clearError = useCallback((): void => setError(null), []);

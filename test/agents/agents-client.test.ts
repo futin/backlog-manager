@@ -17,7 +17,8 @@ import {
   REVIEW_EFFORT_OPTIONS,
   REVIEW_MODEL_OPTIONS,
   sessionUrl,
-  startOrchestrate
+  startOrchestrate,
+  unwrap
 } from '../../client/src/lib/agents';
 import {
   REVIEW_EFFORTS,
@@ -326,6 +327,37 @@ describe('the orchestrator calls', () => {
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).status).toBe(409);
     expect((err as ApiError).message).toContain('no running run to pause');
+  });
+});
+
+/**
+ * #1043: a 200 whose body is not JSON — a proxy's page, an answer cut off halfway — reached the caller as `null` under the type it asked for, and threw
+ * wherever that was first read. It is a failed read. A body that IS JSON `null` is the server's own answer and still comes through.
+ */
+describe('unwrap — a 200 that is not JSON', () => {
+  const html = (status = 200): Response =>
+    ({ ok: status < 400, status, json: () => Promise.reject(new SyntaxError('Unexpected token < in JSON')) }) as unknown as Response;
+
+  it('rejects, and is no ApiError: the server refused nothing', async () => {
+    const err = await unwrap(html()).catch((e: unknown) => e);
+    expect(err).toEqual(new Error('malformed response'));
+    expect(err).not.toBeInstanceOf(ApiError);
+  });
+
+  it('keeps the status of a failure whose body is not JSON', async () => {
+    await expect(unwrap(html(502))).rejects.toMatchObject({ status: 502, message: 'request failed (502)', worded: false });
+  });
+
+  it('passes a JSON null through', async () => {
+    await expect(unwrap({ ok: true, status: 200, json: () => Promise.resolve(null) } as Response)).resolves.toBeNull();
+  });
+
+  it.each([
+    ['fetchArchivedRun', () => fetchArchivedRun('/abs/alpha', 'run-1')],
+    ['readHeld', () => readHeld('/abs/alpha', '#5')]
+  ])('%s rejects', async (_name, call) => {
+    global.fetch = jest.fn(() => Promise.resolve(html())) as jest.Mock;
+    await expect(call()).rejects.toThrow('malformed response');
   });
 });
 

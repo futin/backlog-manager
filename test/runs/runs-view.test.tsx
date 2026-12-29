@@ -2957,6 +2957,22 @@ describe('RunsView · a remote run (task-48)', () => {
     expect(screen.getByTestId(`runs-row-remote-${remote.runId}`)).toBeInTheDocument();
   });
 
+  // #1043: `3 / 3` on a run whose size nobody published reads as a whole queue done, when it is only every item that run got as far as claiming.
+  it('U-2a: a finished remote run with no published total says its count is of claimed items', async () => {
+    const remote = { ...remoteRun('done', false), queueTotal: null };
+    await renderRunsView([], [], [], [remote]);
+    const total = screen.getByTestId(`runs-row-${remote.runId}`).querySelector('.runs-count-total');
+    expect(total?.textContent).toBe(` / ${remote.queue.length} claimed`);
+  });
+
+  it('U-2b: a finished remote run with a published total counts over it and says nothing about claims', async () => {
+    const remote = { ...remoteRun('done', false), queueTotal: 10 };
+    await renderRunsView([], [], [], [remote]);
+    const row = screen.getByTestId(`runs-row-${remote.runId}`);
+    expect(row.querySelector('.runs-count-total')?.textContent).toBe(' / 10');
+    expect(row).not.toHaveTextContent('claimed');
+  });
+
   /*
     Multi-dashboard task 10. `host` is what the claims carry, `DashboardsView.dashboards[].host` is what ties it to a configured remote, and the row and the sheet
     both say the remote's NAME — `Pro`, not `pro-mac`. A host nobody configured is printed raw (a name the person did not choose is still better than nothing), and

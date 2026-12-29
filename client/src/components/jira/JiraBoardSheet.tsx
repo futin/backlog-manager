@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useJiraContext } from '../../hooks/JiraContext';
-import { useAction } from '../../hooks/useAction';
+import { REQUEST_IN_FLIGHT, useAction } from '../../hooks/useAction';
 import { useMountedRef } from '../../hooks/useMountedRef';
 import { useNow } from '../../hooks/useNow';
 import { JIRA_CUSTOM_QUERY, JIRA_QUERY_PRESETS, type JiraQueryPreset } from '../../lib/jira';
@@ -151,8 +151,9 @@ export function JiraBoardSheet({
 
   // No hand-rolled guard here: `useAction`'s ref is assigned and read in the same synchronous turn, so a second click in one tick is dropped (bug-19, #642).
   // Every failure is thrown as the sentence the sheet shows, so `useAction`'s `errorMessage` renders it unchanged. `doing` is set as the thunk's FIRST
-  // statement, never before `run`: `run` calls the thunk synchronously only once its guard has accepted the call, so a click the guard drops — the delete
-  // Confirm's accept while a save is out — cannot relabel the action that IS in flight (`deleting…` over a save that then closes the sheet, nothing deleted).
+  // statement, never before `run`: `run` calls the thunk synchronously only once its guard has accepted the call, so a click the guard drops cannot relabel the
+  // action that IS in flight (`deleting…` over a save that then closes the sheet, nothing deleted). The delete Confirm is held while a save is out, and closes
+  // only once its own delete has started (#1043).
   const save = (): void => {
     run(
       async () => {
@@ -181,8 +182,7 @@ export function JiraBoardSheet({
 
   const remove = (): void => {
     if (board === null) return;
-    setConfirming(false);
-    run(
+    const started = run(
       async () => {
         setDoing('delete');
         await deleteJiraBoard(board.id);
@@ -195,6 +195,7 @@ export function JiraBoardSheet({
         }
       }
     );
+    if (started) setConfirming(false);
   };
 
   const unresolved = JIRA_QUERY_PRESETS.find((p) => p.label.includes('<KEY>'));
@@ -220,6 +221,7 @@ export function JiraBoardSheet({
                   testId="jira-board-delete"
                   acceptLabel="Delete"
                   dismissLabel="Keep"
+                  held={busy ? REQUEST_IN_FLIGHT : null}
                   onAccept={remove}
                   onDismiss={() => setConfirming(false)}
                 >

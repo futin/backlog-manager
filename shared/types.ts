@@ -2136,7 +2136,8 @@ export interface AgentDispatchRequest {
    */
   lowRiskAutoMerge?: boolean;
   /**
-   * The sheet's Reviewer picker, sent only when it differs from the saved setting (`review.json`). Legal only for an `execute` whose DERIVED finish is `pr` —
+   * The sheet's Reviewer picker. On Home it is sent only when it differs from the saved setting (`review.json`); a launch on another machine sends it either
+   * way, because the skill there reads that machine's own `review.json` (#1043). Legal only for an `execute` whose DERIVED finish is `pr` —
    * a remote execute derives `pr` without sending `finish` — and a 400 on any other launch, groom included. Validated with `parseReviewConfig` and composed
    * into the finish clause's backticks by `reviewFlags`, never copied from caller text; absent leaves the clause byte-identical to what it was before.
    */
@@ -2301,7 +2302,8 @@ export interface StartOrchestrateRequest {
    */
   machine?: string;
   /**
-   * The sheet's Reviewer picker, sent only when it differs from the saved setting. The server validates it with `parseReviewConfig` (a 400 naming the bad
+   * The sheet's Reviewer picker. On Home it is sent only when it differs from the saved setting; a run on another machine sends it either way, because the
+   * skill there reads that machine's own `review.json` (#1043). The server validates it with `parseReviewConfig` (a 400 naming the bad
    * member otherwise) and appends `reviewFlags` after the ids, the mode flags and `--base` — the second caller-derived value in the prompt beside `base`, and
    * like it composed from a validated value, never from caller text. Absent appends nothing, so the prompt is byte-identical to what it was before.
    */

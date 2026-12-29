@@ -2052,10 +2052,11 @@ local branches — before anything is composed. Its default `'main'` appends not
 swallow the first one. The rest is a fixed order the tests pin and no parser depends on. `--fix-loops` stands with the other run-scoped choices, ahead of the
 older `--base`; since its default appends nothing, every request written before the field existed still composes the prompt it always did.
 
-The review flags are the third caller-derived value, beside `base` and the fix-loop limit. The Reviewer picker sends `review`, a `ReviewConfig`, only when it
-differs from the saved setting; `parseReviewConfig` validates it (a 400 `review: <member> is not a valid reviewer setting` otherwise), and what is appended is
-`reviewFlags` of the validated config — fixed `--review-*` names and values from closed lists or an integer range — never the caller's text. Absent appends
-nothing.
+The review flags are the third caller-derived value, beside `base` and the fix-loop limit. On Home the Reviewer picker sends `review`, a `ReviewConfig`, only
+when it differs from the saved setting. For another machine it always sends it: the skill there reads that machine's own `review.json`, so an untouched pick
+left out would run a reviewer the sheet never showed (#1043). `parseReviewConfig` validates it (a 400 `review: <member> is not a valid reviewer setting`
+otherwise), and what is appended is `reviewFlags` of the validated config — fixed `--review-*` names and values from closed lists or an integer range — never
+the caller's text. Absent appends nothing.
 
 **The Jira prompt (phase 5) is the second composed prompt, and the first whose subject is text written by a stranger.** Unless the person edits it (below),
 the session is told whatever `composeJiraPrompt` (`server/src/jira/prompt.util.ts`) returns, and that is ONE function with two callers — `GET /api/jira/prompt`

@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 
 import { useAction } from '../../hooks/useAction';
 import { useCopy } from '../../hooks/useCopy';
+import { useDoneNote } from '../../hooks/useDoneNote';
 import type { ItemBody } from '../../hooks/useItemBody';
 import { approvePlan } from '../../lib/agents';
 import { awaitsPlanReview, planApprovePrompt } from '../../lib/plan-review';
@@ -22,7 +23,8 @@ import type { BacklogItem } from '../../../../shared/types';
  *
  * - **Tracker** — `Approve plan` → a confirm → `POST /api/items/plan-review` with `planReview: false`, one of the guarded item write routes. Success draws a
  *   `plan approved` note in place of the chip and asks the board to re-read (`onApproved`), so the dispatch chip above stops reading `Review plan` once the
- *   fresh item lands. A refusal prints the server's sentence verbatim and the chip comes back.
+ *   fresh item lands. The note ends when the item asks again: the mark is back, or it stands over another text than the approved one (`useDoneNote`, #1043). A
+ *   refusal prints the server's sentence verbatim and the chip comes back.
  * - **Files** — no request at all. A line saying why, and `Copy prompt`, which copies a sentence a Claude session can act on (`planApprovePrompt`). It reads
  *   `Copied` for 2 s; with no clipboard API, or a refused write, the prompt is drawn below so it can be selected by hand — `WorktreeRow`'s posture, and `useCopy`'s state machine.
  *
@@ -49,7 +51,8 @@ export function PlanApprove({
 }) {
   const bodyHash = plan.hash;
   const holdId = useId();
-  const [stage, setStage] = useState<'idle' | 'confirm' | 'done'>('idle');
+  const [stage, setStage] = useState<'idle' | 'confirm'>('idle');
+  const note = useDoneNote(awaitsPlanReview(item), bodyHash);
   // Compared during render, not in an effect: an effect would paint one frame of the old question over the new text, and that frame can be clicked.
   const [askedOf, setAskedOf] = useState(bodyHash);
   if (askedOf !== bodyHash) {
@@ -61,7 +64,7 @@ export function PlanApprove({
 
   // The note is checked FIRST: the board hands the modal the fresh item once its re-read lands (#367, BoardView's `openItem`), and that item no longer
   // carries the mark — gating on the mark first would drop the note the moment the approval it reports took effect.
-  if (stage === 'done') {
+  if (note.done) {
     return (
       <p className="item-claim-note" data-testid="plan-approved">
         plan approved
@@ -79,7 +82,7 @@ export function PlanApprove({
     if (bodyHash === null) return;
     run(() => approvePlan(item.projectPath, item.id, bodyHash), {
       onSuccess: () => {
-        setStage('done');
+        note.finish(bodyHash);
         onApproved?.();
       }
     });
