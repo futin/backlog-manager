@@ -96,11 +96,42 @@ stop, and say that a `pr` groom takes one item per session.
 - **Every item gets the full procedure of its verdict, and a plan as deep as it would get alone**: the same headings, `file:line` references, exact test cases
   and `## Verify` lines. If the later items would come out thinner, stop after the one in hand and name the ids that are left.
 - **The trigger confirms Promote and Plan the fix for every item it covers, but never a Reject it did not ask for.** Leave an item that you think should be
-  rejected, or whose shape only the user can settle, unclaimed; go on with the others, and ask about all of those in one round at the end.
+  rejected, or whose shape only the user can settle, unclaimed; go on with the others, and ask about all of those in one round at the end. A prompt from the
+  board that carries a group marker says otherwise ("Started from the board" below).
 - **After a context compaction, trust the store and not the summary.** Run `board` again to see what is done, and before a promote check that no task from that
   item exists yet.
 
 End with one line per item: its id, its verdict, and the new task's id for a promote.
+
+### Started from the board: `[backlog-group]` and `[backlog-group-finish]`
+
+The board writes one of these markers into the prompt of a group, and it holds for one item as for twenty. Everything above still applies, except where the
+marker's own rule says something else. A prompt with neither marker is a typed one, and nothing here applies to it.
+
+**`[backlog-group]` — the user may be away.** Questions would expire unanswered, so nobody is asked anything:
+
+- **Never call AskUserQuestion**, and do not invoke `superpowers:brainstorming` or `superpowers:writing-plans`, which ask. Settle an item's open questions from
+  the item and the code. A choice with an obvious default is made and written into the plan, with the reason, so the user can see it was a choice.
+- **Work the ids in the order given; do not reorder them.** The server already put items that cite the same files next to each other.
+- **Leave an unclear item unclaimed**, go on with the next one, and name it with its question in your last message. Unclear means one of three things: it has an
+  open question whose answers lead to different plans, and neither the item nor the code settles it; or you think it should be rejected; or it is clearly
+  project-sized, so it needs a design document the user has to approve. **Here a doubt about size is settled as not project-sized**, the reverse of Promote
+  step 2's own rule, which would leave most refactors behind. An item that turns out unclear after its `start` is released with `stop <id> --abandon` and left.
+- The board offers the left items again under **Answer and finish**, so nothing is lost by leaving one. A guessed plan is what costs.
+
+**`[backlog-group-finish]` — the user is there, and pressed the button to answer:**
+
+- **Look at every id first** (`show`, and the code it names), then ask everything you need in one round before the first claim, with AskUserQuestion. Then groom,
+  one claim at a time, with the answers. Do not open a second round, and do not invoke `superpowers:brainstorming`: a detail that comes up later is settled as in
+  a group and written into the plan.
+- An item that is clear already is groomed without a question. An item you think should be rejected is asked about, and rejected only on a yes that comes with a
+  reason and a condition that would change the answer.
+- An item nobody answered for stays unclaimed. Name it with its question in your last message.
+- A project-sized item is not worked here. Name it as one that needs a groom of its own.
+
+**An id that is already groomed, or that somebody else holds, is skipped and named, in all three cases** — both markers and a typed prompt. Under a marker that
+includes an "already in progress" refusal you would otherwise ask the user about: never take over a `started:` stamp you did not set. A tracker claim older than
+15 minutes needs no question, because `start` retires it.
 
 ## In a tracker project
 
@@ -110,10 +141,19 @@ every WRITE goes through the API instead of through a file. The differences are 
 **`show <id>` prints the body.** In a files project it deliberately prints the path and the frontmatter only, and you open the file yourself; here there is no
 file, so `show` is the whole item. Use `show <id> --json` when you are about to patch the body — you need the `updatedAt` it carries.
 
+**Every text you hand to a command goes through a file in this session's own directory.** Make it once, before the first one:
+
+```bash
+mktemp -d
+```
+
+The path it prints is `<tmp>` in every command below. Type that literal path each time: a shell variable does not survive from one Bash call to the next. Never
+use a fixed path instead. Two groom sessions on one machine would overwrite each other's file, and one item's plan would land on another's issue.
+
 **Only groom patches a body, and it does so through one command:**
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" body <id> --body /tmp/item.md --if-updated-at <updatedAt from show --json>
+node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" body <id> --body <tmp>/item.md --if-updated-at <updatedAt from show --json>
 ```
 
 `--if-updated-at` is not ceremony. It is what stops two machines' grooms from silently overwriting each other: the server re-reads the issue and refuses if its
@@ -128,15 +168,18 @@ comment on the issue that is never deleted. **A `body` that exits `6`** — the 
 (`"unvetted":true` in `show --json`): no execute gate runs one until a groom of ours has pinned it. Without a live claim of this session's the write still
 lands, unpinned; a pin that was due and failed is one `warning:` line on stderr, and `body` still exits `0`.
 
-**Promote** is two calls rather than a write-then-move: file the new task with `new tasks "<title>" --body /tmp/task.md --from #<n>`, then close the original
-with `move #<n> done --outcome /tmp/promoted.md`, whose text is `Promoted to #45.` The closing comment is what `promoted-to:` was in frontmatter; the server
+**Promote** is two calls rather than a write-then-move: file the new task with `new tasks "<title>" --body <tmp>/task.md --from #<n>`, then close the original
+with `move #<n> done --outcome <tmp>/promoted.md`, whose text is `Promoted to #45.` The closing comment is what `promoted-to:` was in frontmatter; the server
 prepends the matching `_From #<n>._` line to the new issue.
 
-**Reject** is `move <id> out-of-scope --outcome /tmp/rejection.md`, carrying the three rejection headings as the closing comment — and it does **not** rewrite
+**Reject** is `move <id> out-of-scope --outcome <tmp>/rejection.md`, carrying the three rejection headings as the closing comment — and it does **not** rewrite
 the body. That is deliberate: the body is what was asked for, the comment is the decision about it, and a rejection that edited the original would destroy the
 record it exists to make.
 
 **Plan the fix** is `body`, above, and then the score.
+
+**`plan-check` comes after the score and before `stop`** ("Check the plan before you release"). On a promote its `<id>` is the number `new` printed, and a gap
+there is filled with `body` on that same number. `plan-check` only reads. Exit `5` or `6` means the API did not answer, which says nothing about the plan.
 
 **The score is a label, set by a command of its own** (`references/points.md`): `points <id> <n>`, after `body` or `new` exits `0` and before `stop`. On a
 promote `<id>` is the number `new` printed. It touches the label and never the body, so it cannot make a later `body` refuse. A failed one is reported and never holds
@@ -147,8 +190,8 @@ frontmatter (see both verdicts below for exactly when that judgement applies —
 there is no file to write a line into:
 
 ```bash
-node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" body <id> --body /tmp/item.md --if-updated-at <updatedAt> --runner-fix
-node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" new tasks "<title>" --body /tmp/task.md --from #<n> --runner-fix
+node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" body <id> --body <tmp>/item.md --if-updated-at <updatedAt> --runner-fix
+node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" new tasks "<title>" --body <tmp>/task.md --from #<n> --runner-fix
 ```
 
 `--no-runner-fix` removes it, for the groom that decides an item no longer repairs the runner. **Passing neither leaves the label exactly as it is** — which
@@ -323,7 +366,8 @@ exactly one such place, step 1's headings.
      both files together, not a contradiction between them.
 
    When the size is in doubt between a small change and a project, take the project: reaching for the smaller size to skip the document is the doubt itself, and
-   the document is what the person reviewing the groom reads. A groom never takes brainstorming's spike route — a spike builds, and a groom never builds.
+   the document is what the person reviewing the groom reads. Under `[backlog-group]` the doubt goes the other way, and a clearly project-sized item is left
+   unclaimed ("Several items in one session"). A groom never takes brainstorming's spike route — a spike builds, and a groom never builds.
 
    These are superpowers 7's size names. Earlier versions called the two routes **Architectural** (the project route) and **Bounded** (the small-change route);
    if the brainstorming skill you loaded still uses those words, map them the same way.
@@ -405,6 +449,12 @@ exactly one such place, step 1's headings.
 
    A failure here is reported and the groom goes on; the task is simply not scored.
 
+   **Then check the new task's body**, and fill what is missing before you go on ("Check the plan before you release" below):
+
+   ```bash
+   node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" plan-check task-N
+   ```
+
 5. Only now edit the idea: add a `promoted-to: task-N` line inside its existing frontmatter block, before the closing `---`, leaving every other line untouched.
 6. Release the marker on the idea — not on the task step 3 just created; nobody has started working that yet:
 
@@ -485,10 +535,12 @@ one.
    It is a judgement, which is why it is asked here and not derived from paths: most `skills/` edits do not affect a running orchestrator, and a dispatch-route
    fix that does need not name any of those paths.
 
-4. Set the score — a failure is reported and the groom goes on — and then release the marker, each as a command of its own:
+4. Set the score — a failure is reported and the groom goes on — then check the body and fill what is missing ("Check the plan before you release" below), and
+   then release the marker, each as a command of its own:
 
    ```bash
    node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" points <id> <n>
+   node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" plan-check <id>
    node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" stop <id>
    ```
 
@@ -550,6 +602,16 @@ arise there.
 
 The commit a plan was written against is stamped for you: `new` writes `groomed-at:` for a bug or task, and a groom `stop` re-stamps it, so
 `backlog-execute` can measure how far the code has moved under that plan since — never write the key, or the tracker footer, by hand.
+
+## Check the plan before you release
+
+Run `plan-check <id>` before you release any item you planned, in a group or alone: the new task's id after a promote, the item's own after a plan, never for a
+reject. It reads the body and prints one line per thing it lacks: the plan (a bug's cause and fix), a reference to a real file, `## Verify`, `## Points`.
+
+- **Exit `0`** — complete. Release.
+- **Exit `4`** — something is missing: fill the gaps and run it again. Fill them for real, because the check only sees that a section is there. When you cannot
+  fill one, name it in your last message and release the item all the same: a claim is never held for it.
+- **Any other non-zero exit** is a failed check, not a thin plan. Say so in your last message, and release.
 
 ## Groomed on disk only
 

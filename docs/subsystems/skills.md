@@ -111,6 +111,13 @@ would get alone, and never a reject without asking. `--finish pr` and a tick sta
 billable tokens in a session that worked several in sequence, about 107k in a session of its own, where 60% is the start-up context, and 153k when one session
 handed its 22 bugs to six subagents. That last figure is one run, and nothing controlled for how hard the items were.
 
+The board can start the same kind of session, and its prompt then carries a marker. `[backlog-group]` means the user may be away: the session never asks, keeps
+the order it was given, and leaves an unclear item unclaimed with its question in the last message. Unclear is an open question whose answers lead to different
+plans, an item it would reject, or one that is clearly project-sized, and a doubt about size counts as not project-sized. `[backlog-group-finish]` is the session
+**Answer and finish** starts over the left items, with the user there: it looks at all of them, asks in one round before its first claim, and then grooms. An item
+already groomed or held elsewhere is skipped and named. Every groom, grouped or not, runs `plan-check` before it releases an item, and hands its texts to
+`backlog.mjs` through a directory `mktemp -d` made for that session, because two sessions sharing a fixed path can put one item's plan on another's issue.
+
 A groom that writes a plan also gives it story points, one of `1, 2, 3, 5, 8, 13`: it compares the plan with finished items of the same project
 (`backlog.mjs points-refs`), writes one line saying why under `## Points`, and sets the number with `backlog.mjs points` before it releases the item. A failed
 `points` is reported and never holds the groom up. **Score only** ("score the backlog") is the one other thing the skill does with points: asked for by a
