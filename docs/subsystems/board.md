@@ -670,7 +670,8 @@ cap and ` · tick blocked` once a tick has recorded its caps (`TickProject.lastD
 Board's filter all call. Since #387 a click flips the Board's `Awaiting review` filter (`Plan review`, one pick chip in the Filters panel, not a fifth Status
 pill), which composes with project, status and search and counts in the Filters badge. It is deliberately NOT persisted: the pile is transient, and a remembered
 toggle would reload into a board narrowed to plans someone has since approved. `leavesBoard` still applies on top, so a plan-review bug aged into Archive is
-missing from the filtered board and the chip can read one more than it shows. It is approved from Archive (#848): `ArchiveView` hands its `ItemModal`
+missing from the filtered board and the chip can read one more than it shows. The empty board says `no plans awaiting review` only when `noPlansWait` answers
+true — the chip counts none in scope and every repo in scope has been read at least once — and `no matches` otherwise (#1043). It is approved from Archive (#848): `ArchiveView` hands its `ItemModal`
 `onApproved`, `onLifted` and `onCleared` as `BoardView` does, so `PlanApprove`, `ReviewLift` and `HoldClear` draw there too, and only the claim control stays
 the Board's alone. Runs ›
 Ticks prints the same caps per project row.

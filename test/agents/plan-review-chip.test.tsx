@@ -357,6 +357,43 @@ describe('BoardView plan-review filter', () => {
     expect(screen.getByText('no plans awaiting review')).toBeInTheDocument();
   });
 
+  // #1043: a repo no poll has read yet lists no items, so an empty pile there is not a pile known to be empty.
+  describe('with a repo no poll has read yet', () => {
+    const tracked = (name: string, polledAt: string | null): ProjectSummary => ({
+      ...project(name),
+      source: 'github',
+      repo: `futin/${name}`,
+      polledAt,
+      access: polledAt === null ? null : 'ok',
+      interval: '1m'
+    });
+    const openOnlyWaiting = async (scope: string | null): Promise<void> => {
+      items = ALPHA.map((item) => ({ ...item, planReview: undefined }));
+      projects = [tracked('alpha', new Date().toISOString()), tracked('beta', null)];
+      render(<OrchestratorRunsProvider><BoardView source="github" /></OrchestratorRunsProvider>);
+      await waitFor(() => expect(titles()).toEqual(ALL_OPEN));
+      if (scope !== null) await pickProject(scope);
+      else await userEvent.click(screen.getByRole('button', { name: /^Filters/ }));
+      await userEvent.click(panelChip());
+      expect(titles()).toEqual([]);
+    };
+
+    it('says no matches with that repo picked', async () => {
+      await openOnlyWaiting('beta');
+      expect(screen.getByText('no matches')).toBeInTheDocument();
+    });
+
+    it('says no matches over all projects while one of them is unread', async () => {
+      await openOnlyWaiting(null);
+      expect(screen.getByText('no matches')).toBeInTheDocument();
+    });
+
+    it('says there are none with a repo picked that has been read', async () => {
+      await openOnlyWaiting('alpha');
+      expect(screen.getByText('no plans awaiting review')).toBeInTheDocument();
+    });
+  });
+
   it('Clear all turns it off along with the status', async () => {
     render(<OrchestratorRunsProvider><BoardView source="files" /></OrchestratorRunsProvider>);
     await userEvent.click(await screen.findByTestId('plan-review-chip'));

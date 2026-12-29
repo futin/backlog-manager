@@ -1,4 +1,4 @@
-import { awaitsPlanReview, planApprovePrompt, planReviewReading, planReviewTally, planReviewTitle } from '../../client/src/lib/plan-review';
+import { awaitsPlanReview, noPlansWait, planApprovePrompt, planReviewReading, planReviewTally, planReviewTitle } from '../../client/src/lib/plan-review';
 import type { PlanReviewTally } from '../../client/src/lib/plan-review';
 import type { BacklogItem, TickProject } from '../../shared/types';
 
@@ -126,6 +126,24 @@ describe('planReviewReading', () => {
   });
   it('all projects, no tallies: null', () => {
     expect(planReviewReading([], null)).toBeNull();
+  });
+});
+
+describe('noPlansWait', () => {
+  const read = { path: '/abs/read', source: 'github' as const, polledAt: '2026-12-01T00:00:00.000Z' };
+  const unread = { path: '/abs/unread', source: 'github' as const, polledAt: null };
+  const files = { path: '/abs/files', source: 'files' as const, polledAt: null };
+  const waiting: PlanReviewTally = { projectPath: '/abs/read', name: 'read', count: 1, cap: null, blocked: false };
+
+  it.each([
+    ['nothing waits and every repo was read', [], [read, files], null, true],
+    ['a plan waits in scope', [waiting], [read, files], null, false],
+    ['the waiting plan is in another project', [waiting], [read, files], '/abs/files', true],
+    ['a repo in scope was never read', [], [read, unread], null, false],
+    ['the picked repo was never read', [], [read, unread], '/abs/unread', false],
+    ['the unread repo is out of scope', [], [read, unread], '/abs/read', true]
+  ])('%s', (_name, tallies, projects, scope, answer) => {
+    expect(noPlansWait(tallies, projects, scope)).toBe(answer);
   });
 });
 

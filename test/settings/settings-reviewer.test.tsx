@@ -15,7 +15,8 @@ import { homeOnly } from '../helpers/offers';
 /**
  * Reviewer coverage task 11 — the board side of the reviewer config (spec §7). Three surfaces:
  *  - Settings › General's `Reviewer` card, rendered bare: it reads and writes `/api/settings/review` through `useReviewSetting`, the TimeZoneGroup pattern.
- *  - The Orchestrate sheet's Reviewer section on its Modes step, seeded once from the same read; a launch carries `review` only when the pick differs.
+ *  - The Orchestrate sheet's Reviewer section on its Modes step, seeded once from the same read; on Home a launch carries `review` only when the pick
+ *    differs, and a launch on another machine always carries it (#1043).
  *  - The LaunchSheet's section under an execute PR finish is pinned in `test/agents/launch-sheet.test.tsx`, beside every other finish case.
  */
 

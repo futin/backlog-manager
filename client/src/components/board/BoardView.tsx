@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { useAgents } from '../../hooks/useAgents';
 import { useBoard } from '../../hooks/useBoard';
 import { useTicks } from '../../hooks/useTicks';
-import { awaitsPlanReview, planReviewReading, planReviewTally } from '../../lib/plan-review';
+import { awaitsPlanReview, noPlansWait, planReviewTally } from '../../lib/plan-review';
 import { useDashboards } from '../../hooks/useDashboards';
 import { useGroomGroups } from '../../hooks/useGroomGroups';
 import { SLOW_CLOCK_MS, useNow } from '../../hooks/useNow';
@@ -603,7 +603,7 @@ export default function BoardView({ source }: { source: SourceSection }) {
   // One tally for the band chip and for the empty board's sentence, so the two cannot say different things about the same pile (#1043).
   const planTallies = planReviewTally(all, ticks?.projects ?? []);
   const planScope = projectValue === ALL ? null : projectValue;
-  const plansWait = planReviewReading(planTallies, planScope) !== null;
+  const noneWait = noPlansWait(planTallies, registered, planScope);
 
   return (
     <div className="board">
@@ -746,8 +746,9 @@ export default function BoardView({ source }: { source: SourceSection }) {
         <div className="board-empty">{registered.length === 0 ? 'nothing registered yet' : 'no items yet'}</div>
       ) : visible.length === 0 ? (
         /* With `Awaiting review` on, the empty result names the pile rather than the controls, but only when the pile IS empty: the last plan was just approved.
-           While one waits, something else hides it — the search, the status, a `Max points` limit, an item aged into Archive — and the chip above still counts it. */
-        <div className="board-empty">{awaitingReview && !plansWait ? 'no plans awaiting review' : 'no matches'}</div>
+           While one waits, something else hides it — the search, the status, a `Max points` limit, an item aged into Archive — and the chip above still counts it.
+           Nor while a repo in scope has never been read (`noPlansWait`): its pile is unknown, not empty. */
+        <div className="board-empty">{awaitingReview && noneWait ? 'no plans awaiting review' : 'no matches'}</div>
       ) : (
         <div className="board-columns">
           {COLUMNS.map((col) => {

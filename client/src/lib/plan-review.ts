@@ -1,4 +1,4 @@
-import type { BacklogItem, TickProject } from '../../../shared/types';
+import type { BacklogItem, ProjectSummary, TickProject } from '../../../shared/types';
 
 /**
  * The board's reading of the plan-review pile (#367): how many plans a tick wrote unattended are waiting on a person, against the cap the tick grooms under,
@@ -68,6 +68,20 @@ export function planReviewReading(tallies: readonly PlanReviewTally[], projectVa
   const total = tallies.reduce((sum, t) => sum + t.count, 0);
   const blocked = tallies.filter((t) => t.blocked).map((t) => t.name);
   return `${total} ${plans(total)} awaiting review${blocked.length > 0 ? ` · tick blocked in ${blocked.join(', ')}` : ''}`;
+}
+
+/**
+ * Whether the board may say NO plan awaits review: the reading is empty and every repo in scope has been read at least once (#1043). A repo no poll has read
+ * yet (`polledAt` null, as after a server restart) lists no items, so its empty pile is unknown rather than empty. A files project has no poll to wait for.
+ * `projects` is the list the tallies' items came from, and `projectValue` the band's scope, as in `planReviewReading`.
+ */
+export function noPlansWait(
+  tallies: readonly PlanReviewTally[],
+  projects: readonly Pick<ProjectSummary, 'path' | 'source' | 'polledAt'>[],
+  projectValue: string | null
+): boolean {
+  if (planReviewReading(tallies, projectValue) !== null) return false;
+  return projects.every((p) => (projectValue !== null && p.path !== projectValue) || p.source !== 'github' || p.polledAt !== null);
 }
 
 /** The band chip's title: every tally as `<name>: N/cap`, or `<name>: N` with no cap known, one per line. */
