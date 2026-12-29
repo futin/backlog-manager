@@ -540,6 +540,27 @@ test('tracker: a live claim is busy, a stale one is not', async (t) => {
   assert.equal(v.id, '#12');
 });
 
+// Between two items a grooming session holds no claim, so its queue is all that says the project is not idle. `dispatched` changes nothing here: the board's
+// own group is as much in the pipeline as another machine's, and this tool cannot see the server's groups.
+test('tracker: an open item in a groom queue is busy, whoever started that groom', async (t) => {
+  const fx = project(t, { tracker: true });
+  const rows = (over, ...more) => [apiItem(fx, 4, { groomed: false, ...over }), apiItem(fx, 12), ...more];
+  for (const queuedGroom of [{ session: 's' }, { session: 's', dispatched: true }]) {
+    const v = await withApi(trackerRoutes(fx, rows({ queuedGroom })), (port) => decide(fx, ['--dry-run'], { port }));
+    assert.equal(v.verdict, 'busy');
+    assert.equal(v.reason, 'groom queue on #4');
+  }
+  // The claim names where the work is now, so it is said first, wherever its row stands.
+  const held = apiItem(fx, 5, { holder: { session: 's', heartbeat: ago(5 * MIN) } });
+  let v = await withApi(trackerRoutes(fx, rows({ queuedGroom: { session: 's' } }, held)), (port) => decide(fx, ['--dry-run'], { port }));
+  assert.equal(v.reason, 'live claim on #5');
+  for (const over of [{ status: 'done', queuedGroom: { session: 's' } }, {}]) {
+    v = await withApi(trackerRoutes(fx, rows(over)), (port) => decide(fx, ['--dry-run'], { port }));
+    assert.equal(v.verdict, 'execute');
+    assert.equal(v.id, '#12');
+  }
+});
+
 // --- execute candidate ---------------------------------------------------
 
 test('runner-fix item is picked first', async (t) => {

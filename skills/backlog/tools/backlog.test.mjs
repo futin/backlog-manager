@@ -1082,7 +1082,7 @@ test('CLI start with no id exits 1 and prints a usage line naming both verbs, ea
   // flag onto the wrong line fails clearly instead of just failing to match
   // at all.
   const lines = out.stderr.trim().split('\n')
-  assert.match(lines[0], /^usage: backlog\.mjs start <id> \[--as groom\|execute\]$/)
+  assert.match(lines[0], /^usage: backlog\.mjs start <id> \[--as groom\|execute\] \[--next "<ids>"\]$/)
   assert.match(lines[1], /^\s*backlog\.mjs stop <id> \[--abandon\] \[--keep-started\]$/)
   assert.doesNotMatch(lines[0], /--abandon/)
   assert.doesNotMatch(lines[1], /--as/)
@@ -1440,7 +1440,7 @@ test('CLI start --as with no value refuses with the start/stop usage text', () =
   const out = run(dir, 'start', 'bug-7', '--as')
 
   assert.equal(out.status, 1)
-  assert.match(out.stderr, /^usage: backlog\.mjs start <id> \[--as groom\|execute\]$/m)
+  assert.match(out.stderr, /^usage: backlog\.mjs start <id> \[--as groom\|execute\] \[--next "<ids>"\]$/m)
   assert.match(out.stderr, /^\s*backlog\.mjs stop <id> \[--abandon\] \[--keep-started\]$/m)
 })
 
@@ -1454,7 +1454,7 @@ test('CLI stop rejects --as with the usage text and leaves the file untouched', 
   const out = run(dir, 'stop', 'bug-7', '--as', 'groom')
 
   assert.equal(out.status, 1)
-  assert.match(out.stderr, /^usage: backlog\.mjs start <id> \[--as groom\|execute\]$/m)
+  assert.match(out.stderr, /^usage: backlog\.mjs start <id> \[--as groom\|execute\] \[--next "<ids>"\]$/m)
   assert.match(out.stderr, /^\s*backlog\.mjs stop <id> \[--abandon\] \[--keep-started\]$/m)
   assert.equal(fs.readFileSync(openBugPath, 'utf8'), before)
 })
@@ -1471,7 +1471,7 @@ test('CLI start rejects --abandon with the usage text and leaves the file untouc
   const out = run(dir, 'start', 'bug-7', '--abandon')
 
   assert.equal(out.status, 1)
-  assert.match(out.stderr, /^usage: backlog\.mjs start <id> \[--as groom\|execute\]$/m)
+  assert.match(out.stderr, /^usage: backlog\.mjs start <id> \[--as groom\|execute\] \[--next "<ids>"\]$/m)
   assert.match(out.stderr, /^\s*backlog\.mjs stop <id> \[--abandon\] \[--keep-started\]$/m)
   assert.equal(fs.readFileSync(openBugPath, 'utf8'), before)
 })
@@ -1830,7 +1830,7 @@ test('CLI stop --abandon --keep-started together is a usage error, file untouche
   const out = run(dir, 'stop', 'bug-7', '--abandon', '--keep-started')
 
   assert.equal(out.status, 1)
-  assert.match(out.stderr, /^usage: backlog\.mjs start <id> \[--as groom\|execute\]$/m)
+  assert.match(out.stderr, /^usage: backlog\.mjs start <id> \[--as groom\|execute\] \[--next "<ids>"\]$/m)
   assert.match(out.stderr, /^\s*backlog\.mjs stop <id> \[--abandon\] \[--keep-started\]$/m)
   assert.equal(fs.readFileSync(openBugPath, 'utf8'), before)
 })
@@ -1844,7 +1844,7 @@ test('CLI start rejects --keep-started with the usage text and leaves the file u
   const out = run(dir, 'start', 'bug-7', '--keep-started')
 
   assert.equal(out.status, 1)
-  assert.match(out.stderr, /^usage: backlog\.mjs start <id> \[--as groom\|execute\]$/m)
+  assert.match(out.stderr, /^usage: backlog\.mjs start <id> \[--as groom\|execute\] \[--next "<ids>"\]$/m)
   assert.match(out.stderr, /^\s*backlog\.mjs stop <id> \[--abandon\] \[--keep-started\]$/m)
   assert.equal(fs.readFileSync(openBugPath, 'utf8'), before)
 })
@@ -3447,6 +3447,9 @@ test('backlog-groom works several items in one session, in sequence, one claim a
     ['a plan as deep as it would get alone', 'a batch does not thin the plans'],
     ['never a Reject', 'a section-wide trigger is not consent to reject an item'],
     ['ask about all of those in one round at the end', 'the open questions wait, and come together'],
+    ['--as groom --next "', 'the ids still to come are published, or no other machine shows them as queued'],
+    ['not come to yet', 'the list is what is left, not the whole group'],
+    ["The last item's `start` leaves `--next` out", 'a list with nothing in it is not sent'],
     ['trust the store and not the summary', 'a compacted session re-reads what is done'],
     ['Under `[backlog-tick]` it never applies', 'a tick stays at one unit of work'],
     ['a `pr` groom takes one item per session', 'pr mode cuts one tree and one PR for one item'],
@@ -5426,6 +5429,79 @@ test('API mode: start without --as is a usage error and makes no request', async
   assert.equal(out.status, 1)
   assert.match(out.stderr, /--as/)
   assert.deepEqual(requests, [])
+})
+
+// --- start --next: the ids a grooming session has not come to yet, published on the claim so that every board shows them as queued -------------------
+
+const CLAIM_ROUTE = { '/api/items/claim': { status: 201, body: { commentId: 100, record: {} } } }
+const startNext = async (routes, ...args) => {
+  const { dir } = trackerFixture()
+  return withApi(routes, (port) => runNode(dir, apiEnv(port, { CLAUDE_CODE_SESSION_ID: 'sess-abc' }), ...args))
+}
+
+test('API mode: start --next sends the ids as issue numbers, however they are separated', async () => {
+  for (const ids of ['1042,1043', '#1042, #1043', '#1042 1043']) {
+    const { out, requests } = await startNext(CLAIM_ROUTE, 'start', '31', '--as', 'groom', '--next', ids)
+    assert.equal(out.status, 0, `${ids}: ${out.stderr}`)
+    assert.deepEqual(requests[0].body.next, [1042, 1043], ids)
+  }
+})
+
+test('API mode: start with an empty --next, or none, sends no list at all', async () => {
+  for (const flag of [['--next', ''], ['--next', ' '], []]) {
+    const { out, requests } = await startNext(CLAIM_ROUTE, 'start', '31', '--as', 'groom', ...flag)
+    assert.equal(out.status, 0, out.stderr)
+    assert.equal(Object.hasOwn(requests[0].body, 'next'), false, JSON.stringify(flag))
+  }
+})
+
+test('API mode: start --next refuses what is no issue number by name, before any request', async () => {
+  const { out, requests } = await startNext({}, 'start', '31', '--as', 'groom', '--next', '1042,task-3')
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /task-3/)
+  assert.deepEqual(requests, [])
+})
+
+// A list only means something on a groom's claim. Taken silently anywhere else, it would be a queue its author believes is published.
+test('--next with no value, on another verb or without --as groom is a usage error in both kinds of project', async () => {
+  const wrong = [
+    ['start', '31', '--as', 'groom', '--next'],
+    ['start', '31', '--as', 'execute', '--next', '1042'],
+    ['start', '31', '--next', '1042'],
+    ['stop', '31', '--next', '1042'],
+  ]
+  for (const args of wrong) {
+    const { out, requests } = await startNext({}, ...args)
+    assert.equal(out.status, 1, args.join(' '))
+    assert.match(out.stderr, /^usage: backlog\.mjs start <id> \[--as groom\|execute\] \[--next "<ids>"\]$/m)
+    assert.deepEqual(requests, [])
+
+    const { dir, openBugPath } = boardFixture()
+    const before = fs.readFileSync(openBugPath, 'utf8')
+    const files = run(dir, ...args.map((a) => (a === '31' ? 'bug-7' : a)))
+    assert.equal(files.status, 1, args.join(' '))
+    assert.match(files.stderr, /^usage: backlog\.mjs start <id>/m)
+    assert.equal(fs.readFileSync(openBugPath, 'utf8'), before)
+  }
+})
+
+test('API mode: start --next leaves the rules about the list to the route, and prints its refusal', async () => {
+  const refusal = { '/api/items/claim': { status: 400, body: { error: 'next names #31, the item being claimed' } } }
+  const { out, requests } = await startNext(refusal, 'start', '31', '--as', 'groom', '--next', '31,1042,1042')
+  assert.equal(out.status, 1)
+  assert.match(out.stderr, /next names #31, the item being claimed/)
+  assert.deepEqual(requests[0].body.next, [31, 1042, 1042])
+})
+
+// One command line serves both kinds of project, so the skill needs no second one: a files project has no other machine to tell.
+test('CLI start --next in a files project writes the same file as without it', () => {
+  const written = (...flag) => {
+    const { dir, openBugPath } = boardFixture()
+    const out = run(dir, 'start', 'bug-7', '--as', 'groom', ...flag)
+    assert.equal(out.status, 0, out.stderr)
+    return fs.readFileSync(openBugPath, 'utf8').replace(/^(started|updated): .*$/gm, '$1: <stamp>')
+  }
+  assert.equal(written('--next', 'bug-8,bug-9'), written())
 })
 
 // Without a session id the identity is `<user>@<host>` — stable across the two PROCESSES `start` and `stop` run in, and honest about who it names.

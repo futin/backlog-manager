@@ -722,6 +722,11 @@ function busyReason({ root, tracker, repo }, runs, mine, now) {
     const beat = it.holder && typeof it.holder.heartbeat === 'string' ? Date.parse(it.holder.heartbeat) : Number.NaN;
     if (!Number.isNaN(beat) && now - beat < CLAIM_STALE_MS) return `live claim on ${it.id}`;
   }
+  // A grooming session holds one claim at a time, and none while it moves from one item to the next. What says that it is not over is the list of items it
+  // will still come to: the server's `queuedGroom`, derived from that session's newest claim and gone 15 minutes after its last heartbeat. `dispatched` is not
+  // looked at. It tells the board that its own group list answers for the item, and no such list reaches this tool.
+  const queued = mine.find((it) => it.status === 'open' && it.queuedGroom);
+  if (queued) return `groom queue on ${queued.id}`;
   return null;
 }
 

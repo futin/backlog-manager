@@ -87,6 +87,7 @@ The commands and flags that exist only here, one line each:
 - `move <id> done|out-of-scope [--outcome <file>]` — the outcome file becomes the issue's closing comment. A bare or repeated `--outcome`, or any other
   token, is usage exit `1` and sends nothing: the issue stays open.
 - `start <id> --as groom|execute` takes the item by posting a claim comment; `--as` is required, because the claim records which phase is running.
+  `--next "<ids>"`, beside `--as groom` only, puts the ids a session has not come to yet on the claim, and every board shows them as queued for groom.
 - `heartbeat <id>` says this session is still alive. **A claim reads stale after 15 minutes without one**, at which point the next session to contest the item
   retires it — so heartbeat between long steps. It is NOT a test of whether the item is yours: only the holder may beat, so a heartbeat on somebody else's
   claim is refused naming both sessions. To ask who holds an item, read `show`'s `claim-session:`/`claim-host:` and `this-session:`/`this-host:` lines. A
