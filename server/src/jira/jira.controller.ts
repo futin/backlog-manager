@@ -208,13 +208,21 @@ export class JiraController {
    * `GET /api/jira/jql/check?jql=` — the board sheet's check line. A JQL Jira rejects is `200 { ok: false, message }`, not a 4xx: the sheet shows it inline
    * as an answer, and a 4xx would read as the check itself having failed. The person's text goes through verbatim (§10) — only its length is bounded, by
    * `JIRA_JQL_MAX_CHARS` (P11), because a query that long is a paste accident, not a filter.
+   *
+   * The response closing before it finished writing means the browser aborted (the sheet does, on every edit), and the poller then skips the second Jira call
+   * (#1049). `close` also follows every response that was sent whole, hence the `writableFinished` test. Vite's proxy closes its upstream request with the
+   * browser's, so this holds on the web port too.
    */
   @Get('jql/check')
-  async checkJql(@Query('jql') jql: unknown): Promise<JiraJqlCheckResult> {
+  async checkJql(@Query('jql') jql: unknown, @Res({ passthrough: true }) res: Response): Promise<JiraJqlCheckResult> {
     if (typeof jql !== 'string' || jql.trim() === '') throw new HttpException({ error: 'jql is required' }, 400);
     if (jql.length > JIRA_JQL_MAX_CHARS) throw new HttpException({ error: `jql is too long (max ${JIRA_JQL_MAX_CHARS})` }, 400);
     this.requireConfigured();
-    return unwrapJira(await this.poller.checkJql(jql));
+    const gone = new AbortController();
+    res.once('close', () => {
+      if (!res.writableFinished) gone.abort();
+    });
+    return unwrapJira(await this.poller.checkJql(jql, gone.signal));
   }
 
   /**

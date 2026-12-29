@@ -37,10 +37,13 @@ import {
  *
  * The fallback is per ENTRY, one level finer than spec §2 by design: a board with a mistyped id is not a reason to lose the next one, and a bad ROOT costs the
  * root and a bad QUERY the query, not the board they sit in. `readBoard`, `readQuery`, `readRepos`, `readRepoDefaults` and `readSkill` each validate one
- * entry kind and warn once per dropped entry, naming the collection and the entry's id (the first argument is the label a warning prints, which was the file's
- * path when these read a file). The write-side parsers (`parseBoardWrite`, `parseReposWrite`, …) validate with the same helpers (`isJiraKey`,
- * `isSyncInterval`, `JIRA_PROJECT_KEY_RE`, `JIRA_JQL_MAX_CHARS`) and add spec §5's stricter WRITE-time rules (lengths, counts) on top — the reader accepts
- * whatever is well-formed, because refusing a long-but-valid entry on read would make a hand-edit the writers would also have accepted vanish from the board.
+ * entry kind and hand one line per dropped entry to `warn`, naming the collection and the entry's id (the first argument is the label a warning prints, which
+ * was the file's path when these read a file). Unless a caller passes its own `warn` the line is logged on every call; `JiraConfigRepository.read()`, the one
+ * caller that repeats, passes one and logs each fault once (#1049).
+ *
+ * The write-side parsers (`parseBoardWrite`, `parseReposWrite`, …) validate with the same helpers (`isJiraKey`, `isSyncInterval`, `JIRA_PROJECT_KEY_RE`,
+ * `JIRA_JQL_MAX_CHARS`) and add spec §5's stricter WRITE-time rules (lengths, counts) on top — the reader accepts whatever is well-formed, because refusing
+ * a long-but-valid entry on read would make a hand-edit the writers would also have accepted vanish from the board.
  */
 
 /** The import's source file, or `BM_JIRA_FILE` when set — `syncConfigFile()`'s shape, `env` a parameter for the same reason. */
@@ -95,17 +98,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function drop(file: string, what: string, why: string): null {
-  console.warn(`${file}: ${what} dropped — ${why}`);
+/** Where a dropped entry's line goes. */
+export type Warn = (line: string) => void;
+
+/** The default of every reader here. `console.warn` is looked up per call, not captured when this module loads, so a test's spy on it is the one called. */
+export const warnNow: Warn = (line) => console.warn(line);
+
+function drop(warn: Warn, file: string, what: string, why: string): null {
+  warn(`${file}: ${what} dropped — ${why}`);
   return null;
 }
 
 /** One saved query, or `null` (warned) when its id is not a `q_` id or its label or JQL is empty or not a string. `where` names the entry for the warning. */
-export function readQuery(value: unknown, file: string, where: string): JiraQuery | null {
-  if (!isRecord(value)) return drop(file, where, 'not an object');
-  if (!isJiraId('q', value.id)) return drop(file, where, 'its id is not a q_ id');
-  if (!nonEmptyString(value.label)) return drop(file, where, 'its label is empty');
-  if (!nonEmptyString(value.jql)) return drop(file, where, 'its jql is empty');
+export function readQuery(value: unknown, file: string, where: string, warn: Warn = warnNow): JiraQuery | null {
+  if (!isRecord(value)) return drop(warn, file, where, 'not an object');
+  if (!isJiraId('q', value.id)) return drop(warn, file, where, 'its id is not a q_ id');
+  if (!nonEmptyString(value.label)) return drop(warn, file, where, 'its label is empty');
+  if (!nonEmptyString(value.jql)) return drop(warn, file, where, 'its jql is empty');
   return { id: value.id, label: value.label, jql: value.jql };
 }
 
@@ -114,21 +123,21 @@ export function readQuery(value: unknown, file: string, where: string): JiraQuer
  * that are not issue keys and queries that fail `readQuery` are dropped one by one, a `roots` or `queries` that is not an array reads as none, and an
  * interval that is missing or not one of the four tokens reads as `DEFAULT_JIRA_INTERVAL`.
  */
-export function readBoard(value: unknown, file: string, where: string): JiraBoard | null {
-  if (!isRecord(value)) return drop(file, where, 'not an object');
-  if (!isJiraId('b', value.id)) return drop(file, where, 'its id is not a b_ id');
-  if (!nonEmptyString(value.name)) return drop(file, where, 'its name is empty');
+export function readBoard(value: unknown, file: string, where: string, warn: Warn = warnNow): JiraBoard | null {
+  if (!isRecord(value)) return drop(warn, file, where, 'not an object');
+  if (!isJiraId('b', value.id)) return drop(warn, file, where, 'its id is not a b_ id');
+  if (!nonEmptyString(value.name)) return drop(warn, file, where, 'its name is empty');
   const roots: string[] = [];
   if (Array.isArray(value.roots)) {
     value.roots.forEach((root, i) => {
       if (isJiraKey(root)) roots.push(root);
-      else drop(file, `${where} root #${i}`, 'not an issue key');
+      else drop(warn, file, `${where} root #${i}`, 'not an issue key');
     });
   }
   const queries: JiraQuery[] = [];
   if (Array.isArray(value.queries)) {
     value.queries.forEach((query, i) => {
-      const read = readQuery(query, file, `${where} query #${i}`);
+      const read = readQuery(query, file, `${where} query #${i}`, warn);
       if (read !== null) queries.push(read);
     });
   }
@@ -147,25 +156,25 @@ export function readBoard(value: unknown, file: string, where: string): JiraBoar
  * `__proto__` is skipped by name — `JSON.parse` makes it an own key, and assigning it would set the result's prototype instead of adding an entry — though the
  * key regex would refuse it anyway; the explicit skip keeps that safety from resting on a regex someone may later loosen.
  */
-export function readRepos(value: unknown, file: string): Record<string, string[]> {
+export function readRepos(value: unknown, file: string, warn: Warn = warnNow): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   if (!isRecord(value)) return out;
   for (const [key, list] of Object.entries(value)) {
     if (key === '__proto__') continue;
     if (!JIRA_PROJECT_KEY_RE.test(key)) {
-      drop(file, `repos entry "${key}"`, 'not a project key');
+      drop(warn, file, `repos entry "${key}"`, 'not a project key');
       continue;
     }
     if (!Array.isArray(list)) {
-      drop(file, `repos entry "${key}"`, 'not an array of paths');
+      drop(warn, file, `repos entry "${key}"`, 'not an array of paths');
       continue;
     }
     const paths: string[] = [];
     for (const path of list) {
-      if (!nonEmptyString(path)) drop(file, `repos entry "${key}" path`, 'not a non-empty string');
+      if (!nonEmptyString(path)) drop(warn, file, `repos entry "${key}" path`, 'not a non-empty string');
       else if (!paths.includes(path)) paths.push(path);
     }
-    if (paths.length === 0) drop(file, `repos entry "${key}"`, 'no usable path');
+    if (paths.length === 0) drop(warn, file, `repos entry "${key}"`, 'no usable path');
     else out[key] = paths;
   }
   return out;
@@ -179,46 +188,46 @@ export function readRepos(value: unknown, file: string): Record<string, string[]
  * dropped. Each drop is warned once. A `repoDefaults` that is not an object reads as `{}`. `__proto__` is skipped by name, as `readRepos` does, though the
  * absolute-path test would refuse it anyway.
  */
-export function readRepoDefaults(value: unknown, file: string): Record<string, JiraRepoDefaults> {
+export function readRepoDefaults(value: unknown, file: string, warn: Warn = warnNow): Record<string, JiraRepoDefaults> {
   const out: Record<string, JiraRepoDefaults> = {};
   if (!isRecord(value)) return out;
   for (const [path, entry] of Object.entries(value)) {
     if (path === '__proto__') continue;
     const what = `repoDefaults entry "${path}"`;
     if (!path.startsWith('/') || normaliseRepoPath(path, '') !== path) {
-      drop(file, what, 'not an absolute normalised path');
+      drop(warn, file, what, 'not an absolute normalised path');
       continue;
     }
     if (!isRecord(entry)) {
-      drop(file, what, 'not an object');
+      drop(warn, file, what, 'not an object');
       continue;
     }
     const defaults: JiraRepoDefaults = {};
     if (entry.base !== undefined) {
       const problem = typeof entry.base !== 'string' ? 'is not a string' : defaultBaseProblem(entry.base);
       if (problem === null) defaults.base = entry.base as string;
-      else drop(file, `${what} base`, problem);
+      else drop(warn, file, `${what} base`, problem);
     }
     if (entry.namePattern !== undefined) {
       const problem = typeof entry.namePattern !== 'string' ? 'is not a string' : patternProblem(entry.namePattern);
       if (problem === null) defaults.namePattern = entry.namePattern as string;
-      else drop(file, `${what} namePattern`, problem);
+      else drop(warn, file, `${what} namePattern`, problem);
     }
-    if (defaults.base === undefined && defaults.namePattern === undefined) drop(file, what, 'no usable value');
+    if (defaults.base === undefined && defaults.namePattern === undefined) drop(warn, file, what, 'no usable value');
     else out[path] = defaults;
   }
   return out;
 }
 
 /** One skill, or `null` (warned) when its id is not an `s_` id or its name or prompt is empty or not a string. */
-export function readSkill(value: unknown, file: string, where: string): JiraSkill | null {
-  if (!isRecord(value)) return drop(file, where, 'not an object');
-  if (!isJiraId('s', value.id)) return drop(file, where, 'its id is not an s_ id');
-  if (!nonEmptyString(value.name)) return drop(file, where, 'its name is empty');
-  if (!nonEmptyString(value.prompt)) return drop(file, where, 'its prompt is empty');
+export function readSkill(value: unknown, file: string, where: string, warn: Warn = warnNow): JiraSkill | null {
+  if (!isRecord(value)) return drop(warn, file, where, 'not an object');
+  if (!isJiraId('s', value.id)) return drop(warn, file, where, 'its id is not an s_ id');
+  if (!nonEmptyString(value.name)) return drop(warn, file, where, 'its name is empty');
+  if (!nonEmptyString(value.prompt)) return drop(warn, file, where, 'its prompt is empty');
   // An absent group is a run skill: every file written before groups existed keeps working with no migration, and nothing is rewritten on read. A PRESENT
   // group that is not one of the two words is a damaged entry and dropped like any other bad field, rather than guessed at.
-  if (value.group !== undefined && !isSkillGroup(value.group)) return drop(file, where, 'its group is not run or review');
+  if (value.group !== undefined && !isSkillGroup(value.group)) return drop(warn, file, where, 'its group is not run or review');
   // model and effort are NOT a drop reason, unlike group: they are preferences layered on a working skill, and an alias that later leaves `MODELS` must not
   // make the skill vanish from the board. A bad one reads as absent, silently.
   return { id: value.id, name: value.name, prompt: value.prompt, group: value.group === undefined ? 'run' : value.group, ...readModelEffort(value) };

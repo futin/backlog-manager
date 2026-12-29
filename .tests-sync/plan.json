@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "suites": [
+    {
+      "name": "jest",
+      "command": "pnpm exec jest --coverage --coverageReporters=lcov --coverageDirectory=\"$(dirname {lcov})\"",
+      "tests": [
+        "test/**/*.test.ts",
+        "test/**/*.test.tsx"
+      ],
+      "scoped": "pnpm exec jest --runTestsByPath {files}"
+    },
+    {
+      "name": "skills",
+      "command": "node scripts/test-tmpdir.mjs --experimental-test-coverage --test-coverage-exclude='**/*.test.mjs' --test-reporter=lcov --test-reporter-destination={lcov} --test-reporter=dot --test-reporter-destination=stderr skills/*/tools/*.test.mjs scripts/*.test.mjs",
+      "tests": [
+        "skills/*/tools/*.test.mjs",
+        "scripts/*.test.mjs"
+      ],
+      "scoped": "node scripts/test-tmpdir.mjs {files}"
+    }
+  ],
+  "setup": "pnpm install --frozen-lockfile",
+  "sources": [
+    "server/src/**/*.ts",
+    "client/src/**/*.{ts,tsx}",
+    "shared/**/*.ts",
+    "skills/**/*.mjs",
+    "scripts/**/*.mjs"
+  ],
+  "exclude": [
+    "server/src/main.ts",
+    "client/src/main.tsx",
+    "server/src/hub/lookout-widgets.d.ts",
+    "server/src/database/store-importer.ts",
+    "client/src/components/board/orchestrate/types.ts",
+    "client/src/components/github/pr-layout-props.ts",
+    "scripts/test-all.mjs"
+  ],
+  "config": [
+    "package.json",
+    "pnpm-lock.yaml",
+    "jest.config.ts",
+    "tsconfig.json",
+    "vite.config.ts",
+    "scripts/test-tmpdir.mjs"
+  ]
+}

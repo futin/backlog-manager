@@ -12,7 +12,8 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   was written`. Until the import has settled, and while Mongo is unreachable, the store raises `DatabaseUnavailableError` (503 `database unavailable`);
   `GET /api/jira` carries that as `configUnreadable` — and the sweep prunes no board cache while it says so. The fallback is per ENTRY: `readBoard`,
   `readQuery`, `readRepos`, `readRepoDefaults` and `readSkill` each skip only the document that fails (a board whose id is not a `b_` id or whose name is empty,
-  a root that fails `isJiraKey`, a query, a repos key or path, a skill), with one `console.warn` naming the collection and the id; a missing or unknown `interval`
+  a root that fails `isJiraKey`, a query, a repos key or path, a skill), with one `console.warn` naming the collection and the id
+  — once per fault, not once per read: `JiraConfigRepository.read()` logs only the lines its previous read did not have; a missing or unknown `interval`
   reads `DEFAULT_JIRA_INTERVAL`. Boards, repos and skills carry an `order` number and are served sorted by it, the file's order at import. The eight writers are
   `writeBoard`, `deleteBoard`, `writeRepos`, `writeRepoDefaults`, `writeSkill`, `deleteSkill`, `writeSkillOrder` and `writeBuiltinModels`, called by `POST /api/jira/boards`,
   `/boards/delete`, `/repos`, `/repo-defaults`, `/skills`, `/skills/delete`, `/skills/order` and `/builtin-models` (`jira-write.controller.ts`) and by nothing else. Each touches ONE

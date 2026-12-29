@@ -3545,7 +3545,8 @@ reads and parses one only when its `ino`, `size`, `mtimeMs` or `ctimeMs` moved �
 hand edit that restores the mtime still moves it. It holds only what a row derives from the file alone; `lastCommit` (git) and `project`/`projectPath` (the
 registry) are applied on every scan. The commit-date memo exists because the call costs 84–396ms per project and `scanProject` runs on both `/api/items` and
 `/api/projects`; the parse memo because those two routes, both hub tiles and every dispatch's `FilesSource.find` used to read and parse every item file of
-every store, `done/` included, each time.
+every store, `done/` included, each time. The stats themselves stay synchronous, by measurement (#1049): `statSync` over 5,000 item files takes 12–17 ms, while
+the async form takes 214–282 ms and holds the event loop for 202–271 ms of it, and batches of 64 take 263–278 ms; look again only at tens of thousands of files.
 
 ## A project's source is a committed marker, resolved per request, and an unsupported one never falls back to files
 
@@ -4550,6 +4551,11 @@ readers share was chosen over each reader filtering: "ignore a claim with a lowe
 releases, since it is then the lowest unreleased claim. A periodic full resync was rejected too — a ghost would live a whole resync period, at a cost that
 scales with the repo's comment count rather than with what is held.
 
+**A closed issue whose unreleased claims have all lapsed is the one exception (#1049).** Nobody releases such a claim, because its session is gone, so the issue
+used to cost a request on every sync for good. "Closed" alone would be too early: a session may close its issue before it releases, and a race loser deleted in
+that window would stay cached as a fresh remote run, which is the ghost above. An issue missing from the cache counts as open. What is accepted: a claim deleted
+on another machine after its issue closed and its heartbeat lapsed stays cached until a restart.
+
 That is also why `readClaim` does not trust a cache MISS. A miss means "this process has not seen it", never "nobody holds it" — a server that started after
 the claim, or a second machine's server, has every right to one — so it falls back to a single fresh per-issue read. The cache stays the fast path and the
 common one; the fallback is what makes the answer safe to act on.
@@ -4613,7 +4619,9 @@ so the route answers 200 with the board either way.
 **The fallback is per entry, because the data is hand-written.** One bad value costs its own entry: a board with a mistyped id, a root that is not an issue
 key, a query with an empty label, a repos path that is not a string. Spec §2 drew the line at the board; the reader goes one level finer — a bad root or
 query costs itself, not the board it sits in — because a board that vanishes over one lower-case key is the more surprising failure. Every drop is warned
-once, naming the collection and the entry, so a vanished entry leaves a trace in the server log. The mechanism is `server/src/jira/config.util.ts`.
+once, naming the collection and the entry, so a vanished entry leaves a trace in the server log. Once per fault, not once per read (#1049): every poll reads the
+configuration, so one bad document used to log the same line on each of them, and `JiraConfigRepository` now logs only what its previous read did not have. The
+mechanism is `server/src/jira/config.util.ts`.
 
 **`repoDefaults` joined under the same contract** (Jira repo/branch, spec §5.1, §6). It maps a mapped path — absolute, normalised — to the base a New worktree
 is cut from and the pattern its branch is named by, and it is keyed by PATH rather than by project because one checkout can be mapped to two Jira projects and

@@ -37,7 +37,8 @@ import type { ClaimRecord, ClaimResult, ClaimRun, ItemsIndex } from '../../share
  * on 2026-09-22, twice, once per lost race.
  *
  * The fix re-reads, once per tick, the comments of every issue the cache holds
- * an UNRELEASED claim on, and lets that list be the truth for that issue. Every
+ * an UNRELEASED claim on, and lets that list be the truth for that issue (a closed
+ * issue whose claims have all lapsed is left out, #1049, below). Every
  * case here is against the in-memory GitHub (`helpers/github.ts`), so "the
  * other machine deleted it" is one `gh.comments.delete(id)`.
  */
@@ -237,6 +238,102 @@ describe('what the reconcile costs', () => {
     const before = issueReads().length;
     await sweep();
     expect(issueReads()).toHaveLength(before);
+  });
+});
+
+/**
+ * A closed issue nobody released its claim on was asked about on every sync, for good (#1049): nothing ever takes that claim out of the cache. Once every
+ * unreleased claim on it has lapsed there is no holder left to be wrong about, so the issue leaves the list. "Closed" alone is not enough — a session may
+ * close its issue before it releases.
+ *
+ * #7 is the issue under test and only its own reads are counted, as none or at least one: how many sweeps ran is another case's subject.
+ */
+describe('a closed issue with a lapsed claim', () => {
+  const minutesAgo = (n: number): string => new Date(Date.now() - n * 60_000).toISOString();
+  const lapsed = (): ClaimRecord => record({ session: 'gone', at: minutesAgo(30), heartbeat: minutesAgo(16) });
+  const live = (): ClaimRecord => record({ session: 'finishing', at: minutesAgo(30) });
+  const readsOf7 = () => issueReads().filter((c) => c.url.includes('/issues/7/comments'));
+
+  function seven(state: 'open' | 'closed', updated_at = '2026-09-22T20:00:00Z'): void {
+    gh.issue({ number: 7, title: 'closed, never released', state, state_reason: state === 'closed' ? 'completed' : null, updated_at });
+  }
+
+  it('is not read, and the claim stays cached', async () => {
+    seven('closed');
+    gh.claim(lapsed(), 7, 300);
+
+    await sweep();
+    await sweep();
+
+    expect(readsOf7()).toEqual([]);
+    expect(cachedIds()).toContain(300);
+  });
+
+  it('is read while the claim is live, and a second claim deleted on GitHub leaves the cache', async () => {
+    seven('closed');
+    gh.claim(live(), 7, 300);
+    gh.claim(live(), 7, 301);
+    await sweep();
+    expect(readsOf7().length).toBeGreaterThan(0);
+    expect(cachedIds()).toEqual(expect.arrayContaining([300, 301]));
+
+    otherMachineDeletes(301);
+    await sweep();
+
+    expect(cachedIds()).toContain(300);
+    expect(cachedIds()).not.toContain(301);
+  });
+
+  it('is read when one claim has lapsed and another is live', async () => {
+    seven('closed');
+    gh.claim(lapsed(), 7, 300);
+    gh.claim(live(), 7, 301);
+
+    await sweep();
+
+    expect(readsOf7().length).toBeGreaterThan(0);
+  });
+
+  it('an OPEN issue with a lapsed claim is still read', async () => {
+    seven('open');
+    gh.claim(lapsed(), 7, 300);
+
+    await sweep();
+
+    expect(readsOf7().length).toBeGreaterThan(0);
+  });
+
+  it('reopened, is read in full: the ETag of its last read went when it left the list', async () => {
+    seven('closed');
+    gh.claim(live(), 7, 300);
+    await sweep();
+    const whileLive = readsOf7().length;
+    expect(whileLive).toBeGreaterThan(0);
+
+    // The same claim, sixteen minutes later: the heartbeat is an edit nobody makes any more, so it is set back instead of the clock forward.
+    gh.comments.set(300, { ...gh.comments.get(300)!, body: renderClaim(lapsed()), updated_at: new Date().toISOString() });
+    await sweep();
+    expect(readsOf7()).toHaveLength(whileLive);
+
+    seven('open', new Date().toISOString());
+    await sweep();
+
+    const reopened = readsOf7().slice(whileLive);
+    expect(reopened.length).toBeGreaterThan(0);
+    expect(reopened[0].ifNoneMatch).toBeUndefined();
+  });
+
+  it('a heartbeat that does not parse counts as lapsed', async () => {
+    seven('closed');
+    const claim = gh.claim(record({ session: 'garbled', heartbeat: 'not a date' }), 7, 300);
+    gh.comments.set(300, { ...claim, updated_at: minutesAgo(1) });
+
+    await sweep();
+    await sweep();
+
+    expect(readsOf7()).toEqual([]);
+    expect(cachedIds()).toContain(300);
+    expect((await poller().summary(FAKE_REPO)).access).toBe('ok');
   });
 });
 
