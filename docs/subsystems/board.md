@@ -696,7 +696,11 @@ becomes of the items not reached. A group on a machine that was taken out of Set
 command for each item it left stamped, a done one included, because the server writes no item file. Cards show the
 rest: an item the session has not reached wears the queued band as `queued for groom` and its launch button is disabled with the reason, and the item modal's
 Stop & release says how many more items that session was still to reach. Archive reads no groups, and the server refuses such a launch anyway. The words and the
-readings are `lib/groom-groups.ts`'s, over states the server decides. Why:
+readings are `lib/groom-groups.ts`'s, over states the server decides.
+
+On a tracker project the same band and the same refusal reach the other machines, and cover a groom typed into a terminal, through `BacklogItem.queuedGroom`:
+the band then reads `queued for groom · on <machine>` when Settings names the host, and there is no line, because this server has no session to follow. An item
+in one of this server's own groups never reads it, and nor does one whose entry says `dispatched`, so an item an ended group left is free here at once. Why:
 [invariants.md](invariants.md#a-groom-group-is-a-plan-in-memory-never-a-claim).
 
 ## Interfaces

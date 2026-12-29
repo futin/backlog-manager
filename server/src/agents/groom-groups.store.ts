@@ -55,7 +55,8 @@ export function groomLive(group: StoredGroom, now: number): boolean {
 
 /**
  * The groom groups started from this board, in memory and nowhere else, like `StartingRunsService` and for its reason: a group is a view of work the items
- * themselves record. A restart forgets the lines and the queued marks, and loses no work: each item's own claim or stamp still says it is being groomed.
+ * themselves record. A restart forgets the lines and loses no work: each item's own claim or stamp still says it is being groomed, and on a tracker project
+ * that session's claim also lists the items still queued (`groomQueueByIssue`), so those marks come back, read as any other machine reads them.
  *
  * State only. Which items are done, and whether a session has ended, is read elsewhere and written here, so this class makes no request and injects nothing.
  */

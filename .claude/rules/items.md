@@ -14,7 +14,9 @@ paths: ["server/src/items/**", "server/src/git-run.util.ts", "server/src/release
   429 · anything else 502. `heartbeat` also takes `finished: { at, status }` (task-48), validated field by field and accepted on a RELEASED claim, where it
   sets `finished` and nothing else — `finish` stamps a claim its terminal stage already released. `claim` takes an optional `host` (bug-46), validated by
   `optional()` as a non-empty string or a 400 naming the field: absent is a value (a caller that sends none writes no `host` key at all), but a blank or a
-  non-string is a mistake worth hearing about. It is never derived here — a hostname read in the compose stack is a container id. `release` takes the same
+  non-string is a mistake worth hearing about. It is never derived here — a hostname read in the compose stack is a container id. `claim` also takes an
+  optional `next` (`nextOf`), the issue numbers a groom has not come to yet: refused with a 400 beside any phase but `groom`, when it is not a non-empty array of
+  distinct positive integers (`null` included), or when it names the claimed issue. `release` takes the same
   optional `host` through the same `optional()` (bug-48), as the assertion behind the release rule's third clause; the liveness proof that makes it narrow lives
   in `backlog.mjs abort`, never here, because this process can see neither the caller's filesystem nor its process table. `body` takes an optional `session`
   (#341) through the same `optional()` — `backlog.mjs body` always sends its own: when that session holds a LIVE claim on the issue, `GithubSource.pinBody`

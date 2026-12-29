@@ -420,7 +420,8 @@ tick skip the item. It is bounded to one release in a row because an execute can
 **Only when idle.** Anything already happening to this project's pipeline is `busy`, and the tick exits: a `running` or `paused` orchestrator run; a
 board-started run that has no run file yet (server memory, so readable only while the stack is up — with it down there is no board to have started one, and the
 check is skipped); a `started:` marker on any open item in the main checkout or a linked worktree, since an in-place groom or execute in a linked worktree
-writes its marker there; a live claim; and, on a tracker project, a fresh remote run, because between items such a run holds no claim and the claim race alone
+writes its marker there; a live claim; an open item still waiting in a groom of several (`queuedGroom`), whoever started it, because between two items that
+session holds no claim; and, on a tracker project, a fresh remote run, for the same reason: between items such a run holds none either, and the claim race alone
 would let a tick slip an item in under it. A remote run that is `paused` counts too, while its last stamp is younger than fifteen minutes: the server calls no
 finished status fresh (#878), so the tick reads its `updatedAt`, and the bound is there because nothing on this machine can end another machine's run.
 The orchestrator's own `.worktrees/<id>` trees, execute's `.worktrees/execute-<id>` trees and a PR-mode groom's
@@ -2896,9 +2897,26 @@ One session can groom several items, and a person can pick them on the board. Be
 for the last one, nothing on the item says it is taken. The group fills that gap: a record in `GroomGroupsStore` of which session was asked to groom which items.
 
 **Why it is in memory and never on disk.** The items already record the work. A claim or a `started:` stamp says an item is being groomed, and a filled plan says it
-is done. A stored group would be a second account of the same facts, free to disagree with the first after a crash. A restart forgets the lines and the queued
-marks and loses no work; what it costs is that a second launch of an item the group had not reached is no longer refused here, and the claim protocol then
-settles it.
+is done. A stored group would be a second account of the same facts, free to disagree with the first after a crash. A restart forgets the lines and loses no
+work. On a tracker project the queued marks survive it from the session's first claim on, because the claim lists them (next paragraph); what is lost is that
+this server knows the session as its own, so the items the group leaves stay refused until that list runs out, not free at once. On a files project, and
+before a first claim, a second launch of an item the group had not reached is no longer refused, and the claim or the stamp then settles it.
+
+**Why the waiting items are also listed on the session's claim.** Another machine cannot read this server's memory, so an item that waited in a groom on one
+laptop looked free on the next, and both groomed it. The grooming session therefore writes the ids it has not come to yet into its claim comment
+(`ClaimRecord.next`), and every server derives `BacklogItem.queuedGroom` from the comments it already polls. The claim is the right place for three reasons. It
+has an owner, so each new claim of that session replaces the list and nobody edits an old comment. It has an age, so a session that crashed stops beating and
+its list runs out with it, where a label would need a sweep. And it costs no extra request. The session is also the only one that knows the list: it skips
+items and leaves unclear ones, so a list written at the launch would be wrong by the second item.
+
+**Why a released claim keeps its list for 15 minutes.** A session releases one item before it claims the next, so between two items its newest claim is a
+released one. A list that ended with the release would show every waiting item free at each step, which is when another machine would take one. A release that
+says the session is gone (`aborted`, `stale`) ends the list at once.
+
+**Why the machine that started the group ignores the list.** It knows more: it asks the dashboard whether the session still runs, and what an ended group left is
+free the moment it ends. The list would go on naming those items for up to 15 minutes. So the entry carries `dispatched: true` there, as `holder` does, and the
+board and the launches answer from the group alone. The tick is the one reader that does not look at `dispatched`: it asks whether the project is idle, and a
+group of our own is as much a reason to wait as somebody else's.
 
 **Why progress is derived.** The session reports nothing to the server. `GroomProgressService` reads the items and asks the dashboard whether the session's process
 is alive, so a session that crashed, or was ended by hand, leaves a line that is still true: everything it did not finish is `left` and can be groomed again at
@@ -2910,8 +2928,9 @@ Settings will not be asked again: a group left `running` for it could not end, b
 So it gets the ending of a group nobody can vouch for, a dismiss at once and an age of `RUN_STALE_MS`, and its own session's claim holds an item only while the
 heartbeat is live. Only a list that was read says a machine is gone. A settings store that is down answers home alone, which would take every remote away.
 
-**Why `queued` refuses a launch and is still no claim.** `groomQueuedReason` is asked by this server's own launches alone. No label is written, no other machine sees
-it, and the skill never reads it: a session that starts on such an item from a terminal wins the claim as it always did, and the group's session skips it. It is
+**Why `queued` refuses a launch and is still no claim.** Both halves, `groomQueuedReason` for this server's groups and `groomElsewhereReason` for the published
+list, are asked by board launches alone. No label is written, and `backlog.mjs start` reads neither: a session that starts on such an item from a terminal wins
+the claim as it always did, and the group's session skips it. It is
 the same split `orchestrator:queued` makes, kept one step smaller, because a group lasts minutes to hours and its whole queue is on the screen of the person who
 started it. The launches ask for the progress first, since a group whose session is over must not refuse anything and nobody may have a board open to notice.
 

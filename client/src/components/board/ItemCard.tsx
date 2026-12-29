@@ -126,7 +126,7 @@ export function ItemCard({
    * card that has left the Board is not in anyone's queue worth reading.
    */
   queued?: 'live' | 'stale' | 'groom' | null;
-  /** The label of the other machine whose groom has the item queued; null for this board's own group and for a machine nobody can name. Ends the `groom` band. */
+  /** The label of the other machine whose groom has the item queued; null for this board's own group or a machine nobody can name. Ends the `groom` band. */
   queuedMachine?: string | null;
   /**
    * Which remote machine holds or is starting this card (multi-dashboard task 10): `running on Pro` or `Starting on Pro`, decided by BoardView (`remoteBadge`
