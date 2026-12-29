@@ -759,6 +759,74 @@ test('init --ids with an empty value queues nothing, while init without the flag
   assert.deepEqual(queued(), ['bug-1', 'task-1']);
 });
 
+// A limit that is dropped starts the WHOLE queue, unattended — so a mistyped flag, a stray word and a narrowing flag with nothing after it are all refused.
+test('plan and init refuse an argument they do not know, and init writes nothing', (t) => {
+  const fx = orchFixture(t);
+  seedReadyTask(fx.project, 'task-1', 'Thing');
+
+  for (const command of ['plan', 'init']) {
+    for (const [args, named] of [
+      [['--max-points', '1'], '--max-points'],
+      [['--mx', '1'], '--mx'],
+      [['--max=1'], '--max=1'],
+      [['task-1'], 'task-1']
+    ]) {
+      const out = run(fx.project, fx.home, command, '--project', fx.project, ...args);
+      const call = `${command} ${args.join(' ')}`;
+      assertRefused(out, 1, new RegExp(`^unknown argument: ${named}\\nusage: orchestrate\\.mjs ${command} `, 'm'), call);
+      assert.equal(out.stdout, '', call);
+    }
+  }
+  assert.equal(fs.existsSync(projStateDir(fx.home, fx.project)), false);
+});
+
+test('plan and init refuse --ids, --max and --base with no value, and init writes nothing', (t) => {
+  const fx = orchFixture(t);
+  seedReadyTask(fx.project, 'task-1', 'Thing');
+
+  for (const command of ['plan', 'init']) {
+    for (const flag of ['--ids', '--max', '--base']) {
+      const out = run(fx.project, fx.home, command, '--project', fx.project, flag);
+      assertRefused(out, 1, new RegExp(`^${flag} needs a value\\nusage: orchestrate\\.mjs ${command} `, 'm'), `${command} ${flag}`);
+      assert.equal(out.stdout, '', `${command} ${flag}`);
+    }
+  }
+  assert.equal(fs.existsSync(projStateDir(fx.home, fx.project)), false);
+});
+
+// The refusal above must never refuse what SKILL.md tells a driver to type. The flags `shown.init` starts with are the ones it adds in prose, outside a fence.
+test('every flag SKILL.md shows for plan and init is accepted by that command', (t) => {
+  const skill = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'SKILL.md'), 'utf8');
+  const shown = { plan: new Set(), init: new Set(['--merge-mode', '--question-mode', '--fix-loops', '--review-config']) };
+  for (const [, command, rest] of skill.matchAll(/orchestrate\.mjs" (init|plan)\b(.*)/g)) {
+    for (const [flag] of rest.matchAll(/--[a-z-]+/g)) shown[command].add(flag);
+  }
+  assert.ok(shown.init.has('--base') && shown.plan.has('--ids') && shown.plan.has('--json'), 'the extraction found the fenced commands');
+  const { project, home } = planGitFixture(t);
+  seedReadyTask(project, 'task-1', 'Thing');
+  commitEverything(project, 'seed');
+  const values = {
+    '--ids': ['task-1'],
+    '--max': ['2'],
+    '--base': ['main'],
+    '--merge-mode': ['merge'],
+    '--question-mode': ['park'],
+    '--fix-loops': ['2'],
+    '--review-config': ['{}'],
+    '--json': []
+  };
+
+  for (const [command, flags] of Object.entries(shown)) {
+    flags.delete('--project');
+    const args = [...flags].flatMap((flag) => {
+      assert.ok(flag in values, `SKILL.md shows ${flag} on ${command}; give it a value here`);
+      return [flag, ...values[flag]];
+    });
+    const out = run(project, home, command, '--project', project, ...args);
+    assert.equal(out.status, 0, `${command} ${args.join(' ')}: ${out.stderr}`);
+  }
+});
+
 // Fix round 1 (Minor): confirms the reordering also kills the stray-empty-
 // directory symptom on a project with no PRIOR run at all — there is
 // nothing to archive here, so this is a distinct assertion from the two

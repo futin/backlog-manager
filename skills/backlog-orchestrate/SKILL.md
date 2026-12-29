@@ -208,6 +208,9 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" pl
 - **`--max N`** bounds how much of the queue this run will look at at all: counting from the top, once `N` ready items have been placed, every item after that
   is dropped from the run — including ones that would have read `ungroomed`. It is a cap on the run, not a cap on dispatches within a longer queue.
 
+An argument `plan` or `init` does not know, or `--ids`, `--max` or `--base` with nothing after it, exits `1` naming it, and `init` writes nothing. Relay that
+line; never drop the flag and run again, because without it the run takes the whole queue.
+
 Show the user this table and get agreement on it before starting a run, unless the trigger already named ids explicitly. A run is a long, expensive,
 mostly-unattended thing; the preview is the last cheap moment to notice that half the queue is ungroomed.
 
