@@ -46,6 +46,11 @@ const LEAVES: { section: Section; status: ItemStatus; rel: string }[] = [
  *
  * Outer key: the project path. Each scan builds a fresh inner map from the files it saw and swaps it in, so a deleted or moved file's entry is gone after the
  * next scan. A project dropped from the registry leaves its last map behind; that is bounded by the projects ever registered in this process and accepted.
+ *
+ * The stat stays synchronous, and that was measured (#1049; 2026-12-29, WSL2, 5,000 files in one directory). `statSync` over all of them takes 12–17 ms.
+ * `fs/promises` `stat` through one `Promise.all` takes 214–282 ms and holds the event loop for 202–271 ms of it, so it is worse on both counts; in batches of
+ * 64 it takes 263–278 ms with stalls of at most 5 ms, which makes every board load about 260 ms slower to save about 15 ms of blocking. Measure again when a
+ * store holds tens of thousands of item files.
  */
 type MemoRow = Omit<BacklogItem, 'lastCommit' | 'project' | 'projectPath'>;
 interface Entry {

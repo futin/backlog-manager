@@ -1379,6 +1379,51 @@ describe('checkJql', () => {
       value: { ok: false, message: 'Unbounded JQL queries are not allowed here. Please add a search restriction to your query.' }
     });
   });
+
+  /** Aborts while the parse call is out, so the signal is already aborted when its answer is handled. */
+  function abortDuringParse(): AbortSignal {
+    const abort = new AbortController();
+    fake.failNext = (c) => {
+      if (c.url.includes('/jql/parse')) abort.abort();
+      return null;
+    };
+    return abort.signal;
+  }
+
+  it('a caller gone by the time the parse answers gets no count call, and the poller state does not move', async () => {
+    const before = await poller.status();
+    const res = await poller.checkJql('assignee = currentUser()', abortDuringParse());
+    expect(res).toMatchObject({ ok: false, response: { status: 0, message: 'the check was abandoned' } });
+    expect(labels()).toEqual(['jql/parse']);
+    const after = await poller.status();
+    expect(before.access).toBe('ok');
+    expect({ access: after.access, detail: after.detail, last429At: after.calls.last429At }).toEqual({
+      access: before.access,
+      detail: before.detail,
+      last429At: before.calls.last429At
+    });
+  });
+
+  it('a signal that is never aborted changes nothing: both calls, and the count', async () => {
+    expect(await poller.checkJql('assignee = currentUser()', new AbortController().signal)).toEqual({ ok: true, value: { ok: true, count: 875 } });
+    expect(labels()).toEqual(['jql/parse', 'search/approximate-count']);
+  });
+
+  it('an abandoned check whose parse found an error still answers that error, with no count call', async () => {
+    expect(await poller.checkJql('sprnt = 1', abortDuringParse())).toEqual({
+      ok: true,
+      value: { ok: false, message: "Field 'sprnt' does not exist or you do not have permission to view it." }
+    });
+    expect(labels()).toEqual(['jql/parse']);
+  });
+
+  it('a 401 on the parse of an abandoned check is still a fact about the site', async () => {
+    const abort = new AbortController();
+    abort.abort();
+    fake.failNext = (c) => (c.url.includes('/jql/parse') ? { status: 401 } : null);
+    expect(await poller.checkJql('assignee = currentUser()', abort.signal)).toMatchObject({ ok: false, response: { status: 401 } });
+    expect((await poller.status()).access).toBe('unauthorized');
+  });
 });
 
 describe('route verdicts against the sweep (review round 1)', () => {

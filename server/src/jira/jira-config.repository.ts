@@ -30,7 +30,9 @@ import {
   readRepoDefaults,
   readRepos,
   readSkill,
-  type JiraConfig
+  warnNow,
+  type JiraConfig,
+  type Warn
 } from './config.util';
 import {
   JIRA_BOARD_MODEL,
@@ -86,10 +88,14 @@ const SKILLS = 'jiraSkills';
  *
  * Each document is one entry, so a write touches only the entry it targets: a malformed neighbour (or a key this code does not know on an entry) is never
  * rewritten or dropped, which is the file writers' "keep everything else" rule by construction. Validity stays `readBoard` / `readSkill` / `readRepos` /
- * `readRepoDefaults` — a document edited into something invalid is skipped on read with one warning naming the collection and the id.
+ * `readRepoDefaults` — a document edited into something invalid is skipped on every read, with one warning naming the collection and the id when the fault
+ * appears, not one per read (`logNewFaults`).
  */
 @Injectable()
 export class JiraConfigRepository implements OnModuleInit {
+  /** The lines the last completed `read()` produced (`logNewFaults`). Memory only: a restart logs every fault that still stands once more. */
+  private lastFaults: ReadonlySet<string> = new Set();
+
   constructor(
     @InjectModel(JIRA_BOARD_MODEL) private readonly boards: Model<JiraEntryDoc>,
     @InjectModel(JIRA_REPO_MODEL) private readonly repos: Model<JiraRepoDoc>,
@@ -129,20 +135,42 @@ export class JiraConfigRepository implements OnModuleInit {
         this.builtins.find().lean<JiraBuiltinModelsDoc[]>().exec()
       ])
     );
+    // Nothing below awaits, so collecting this read's faults and comparing them with the last read's is one step no overlapping read can land inside.
+    const faults = new Set<string>();
+    const warn: Warn = (line) => faults.add(line);
     const boards: JiraBoard[] = [];
-    for (const doc of sortEntries(boardDocs, BOARDS)) {
-      const board = readBoard(entryOf(doc), BOARDS, `board "${doc._id}"`);
+    for (const doc of sortEntries(boardDocs, BOARDS, warn)) {
+      const board = readBoard(entryOf(doc), BOARDS, `board "${doc._id}"`, warn);
       if (board !== null) boards.push(board);
     }
     const skills: JiraSkill[] = [];
-    for (const doc of sortEntries(skillDocs, SKILLS)) {
-      const skill = readSkill(entryOf(doc), SKILLS, `skill "${doc._id}"`);
+    for (const doc of sortEntries(skillDocs, SKILLS, warn)) {
+      const skill = readSkill(entryOf(doc), SKILLS, `skill "${doc._id}"`, warn);
       if (skill !== null) skills.push(skill);
     }
-    const repoMap = Object.fromEntries(usable(repoDocs, REPOS, (d) => d.project).map((d) => [d.project, d.paths]));
+    const repoMap = Object.fromEntries(usable(repoDocs, REPOS, (d) => d.project, warn).map((d) => [d.project, d.paths]));
     const defaultMap = Object.fromEntries(defaultDocs.map((d) => [d.path, d.value]));
     const builtinMap = Object.fromEntries(builtinDocs.map((d) => [d.builtin, d.value]));
-    return { boards, repos: readRepos(repoMap, REPOS), repoDefaults: readRepoDefaults(defaultMap, DEFAULTS), skills, builtinModels: readBuiltinModels(builtinMap) };
+    const read: JiraConfig = {
+      boards,
+      repos: readRepos(repoMap, REPOS, warn),
+      repoDefaults: readRepoDefaults(defaultMap, DEFAULTS, warn),
+      skills,
+      builtinModels: readBuiltinModels(builtinMap)
+    };
+    this.logNewFaults(faults);
+    return read;
+  }
+
+  /**
+   * Logs only the faults the previous completed read did not have, then remembers this read's in its place (#1049). Every sweep, route and dispatch reads the
+   * settings, so a line per read repeated for as long as a document stayed bad. Replacing the set is what forgets a repaired document, so the same fault
+   * coming back is logged again — `RunFileWarnings`' rule for run files. A read that throws never gets here and leaves the memory as it was. The writers read
+   * one document per press of a button and keep the readers' own default, a line each time.
+   */
+  private logNewFaults(faults: ReadonlySet<string>): void {
+    for (const line of faults) if (!this.lastFaults.has(line)) warnNow(line);
+    this.lastFaults = faults;
   }
 
   /**
@@ -425,20 +453,20 @@ function byOrder(a: { order?: unknown }, b: { order?: unknown }, aKey: string, b
 }
 
 /**
- * Keeps the documents whose key field is a string (a hand insert in mongosh gets an ObjectId `_id`, or no `project`), warning once each with the collection and
- * the document's id, then sorts them. Validation comes first so the comparator never sees a value it cannot compare.
+ * Keeps the documents whose key field is a string (a hand insert in mongosh gets an ObjectId `_id`, or no `project`), handing `warn` one line each with the
+ * collection and the document's id, then sorts them. Validation comes first so the comparator never sees a value it cannot compare.
  */
-function usable<T extends { order?: unknown }>(docs: T[], collection: string, keyOf: (d: T) => unknown): T[] {
+function usable<T extends { order?: unknown }>(docs: T[], collection: string, keyOf: (d: T) => unknown, warn: Warn = warnNow): T[] {
   const kept = docs.filter((d) => {
     if (typeof keyOf(d) === 'string' && keyOf(d) !== '') return true;
-    console.warn(`${collection}: document "${String((d as { _id?: unknown })._id)}" dropped — it has no usable key`);
+    warn(`${collection}: document "${String((d as { _id?: unknown })._id)}" dropped — it has no usable key`);
     return false;
   });
   return kept.sort((a, b) => byOrder(a, b, String(keyOf(a)), String(keyOf(b))));
 }
 
-function sortEntries(docs: JiraEntryDoc[], collection: string): JiraEntryDoc[] {
-  return usable(docs, collection, (d) => d._id);
+function sortEntries(docs: JiraEntryDoc[], collection: string, warn: Warn = warnNow): JiraEntryDoc[] {
+  return usable(docs, collection, (d) => d._id, warn);
 }
 
 function mintUnique(kind: 'b' | 'q' | 's', taken: Set<string>): string {

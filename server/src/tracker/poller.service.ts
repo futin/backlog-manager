@@ -15,6 +15,7 @@ import { writerLogins, type WriterLookup } from './trust.util';
 import { TRACKER_SOURCE_KINDS, resolveSource } from '../items/sources/resolve.util';
 import { RegistryService } from '../registry/registry.service';
 import type { SourceSummary } from '../items/sources/source';
+import { claimHeartbeatLive } from '../../../shared/agent';
 import { CLAIM_MARKER, GITHUB_SWEEP_WAIT_MS, TICK_OUTCOME_MARKER, SYNC_INTERVALS, TRACKER_POLL_MS, type SyncInterval } from '../../../shared/types';
 import { boundedWait } from '../outbound.util';
 import { PollChain } from '../poll-chain.util';
@@ -1532,7 +1533,8 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
 
   /**
    * Re-read the comments of every issue the cache holds an UNRELEASED claim on,
-   * and let that fresh list be the truth for that issue (bug-55).
+   * and let that fresh list be the truth for that issue (bug-55) — except a
+   * closed issue whose claims have all lapsed (**Cost**, below).
    *
    * The repo-wide read above can never see a deletion — `since` returns what
    * was created or edited, and a deleted comment is neither — so a claim that
@@ -1554,6 +1556,13 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * remembered ids then deleted them from the cache. The spec's
    * two-requests-per-tick arithmetic (`TRACKER_POLL_MS`) is therefore unchanged
    * for everything but the budget-free `304`s and the tick after a claim moves.
+   *
+   * An issue cached as CLOSED whose unreleased claims have ALL lapsed (`claimHeartbeatLive`) is not asked about (#1049). Nobody releases such a claim — its
+   * session is gone, and the server does not write one off on its own — so the issue used to cost a request per sync for good. "Closed" alone would be too
+   * early: a session may close its issue before it releases, and a race loser deleted in that window would stay cached as a fresh remote run, the very ghost
+   * this method exists for. A number missing from `issues` counts as open. The claim stays cached, a release still arrives as an edit through the repo-wide
+   * read, and leaving the list drops the issue's `issueChecks` entry, so a reopened one is read in full. Accepted: a claim deleted elsewhere after its issue
+   * closed AND its heartbeat lapsed stays until a restart, which takes a server that slept through that whole window, since a loser is deleted in seconds.
    *
    * **Absent means deleted — except when young.** A cached comment on the issue
    * that the list does not carry is dropped, unless its `created_at` is within
@@ -1582,8 +1591,10 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    */
   private async reconcileClaimedIssues(repo: string, token: string, state: RepoState): Promise<boolean> {
     const claimed: number[] = [];
+    const nowMs = Date.now();
     for (const [number, claims] of claimsByIssue(state.comments.values(), this.writerLookup(repo))) {
-      if (claims.some((c) => c.record.released === undefined)) claimed.push(number);
+      const closed = state.issues.get(number)?.state === 'closed';
+      if (claims.some((c) => c.record.released === undefined && (!closed || claimHeartbeatLive(c.record.heartbeat, nowMs)))) claimed.push(number);
     }
     claimed.sort((a, b) => a - b);
     for (const number of state.issueChecks.keys()) {
