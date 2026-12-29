@@ -58,8 +58,9 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   and the group is stored before those entries go. `groomQueuedReason` (`shared/agent.ts`) refuses every item launch of this server while a LIVE group has the
   item `queued`; each launch asks `GroomProgressService.refreshOpen` first, and `startingBlock` asks it again. States are DERIVED there from the items and the
   session's row, and a failed read changes nothing; `left` exists only once the group has `ended`. An `unsure` group ends `RUN_STALE_MS` after its last change
-  with nothing in progress. A `group` is one-shot; a `finish` is not, has remote control on, and drops a refused item instead of refusing. A files project takes
-  one group at a time. Stop releases through `ItemsAbortService`, looks once more after the session ended, and is a 409 on an `ended` or `unsure` group. Why:
+  with nothing in progress; a running one whose machine is confirmed gone from Settings turns `unsure`, and back once it is configured again. A `group` is
+  one-shot; a `finish` is not, has remote control on, and drops a refused item instead of refusing. A files project takes one group at a time. Stop releases
+  through `ItemsAbortService`, looks once more after the session ended, and is a 409 on an `ended` or `unsure` group. Why:
   [invariants.md](docs/subsystems/invariants.md#a-groom-group-is-a-plan-in-memory-never-a-claim)
 - **`isItemId` accepts three shapes, and `#` is the one metacharacter among them.** `[a-z]+-\d+` (a files id), `#\d+` and the URN
   `gh:<owner>/<repo>#\d+` — still no whitespace, no newline, no quote, no `;`, no `$`. `#` is safe because nothing this predicate guards reaches a shell: the

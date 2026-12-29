@@ -17,7 +17,7 @@ export function liveGroups(groups: readonly GroomGroup[]): GroomGroup[] {
 }
 
 /**
- * The line's text: how many items, then where they are, a part that is 0 left out. A group whose launch was not vouched for says so at the end while it lasts,
+ * The line's text: how many items, then where they are, a part that is 0 left out. A group nobody can vouch for says why at the end while it lasts,
  * and when it ended with nothing ever claimed or finished the line says only that, because the counts would claim more than the server knows.
  */
 export function groupLine(group: GroomGroup): string {
@@ -33,7 +33,8 @@ export function groupLine(group: GroomGroup): string {
   return [
     `${group.phase === 'ended' ? 'Groomed' : 'Grooming'} ${total}`,
     ...parts.filter(([n]) => n > 0).map(([n, word]) => `${n} ${word}`),
-    ...(group.note === 'may-have-started' ? ['may have started'] : [])
+    ...(group.note === 'may-have-started' ? ['may have started'] : []),
+    ...(group.note === 'machine-gone' ? [`${group.machine} is no longer configured`] : [])
   ].join(' · ');
 }
 

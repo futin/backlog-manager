@@ -2872,6 +2872,11 @@ is alive, so a session that crashed, or was ended by hand, leaves a line that is
 once. A reading that failed is not evidence. An unreadable dashboard ends no group, and an item that cannot be read keeps the state it had, because calling
 either one finished would free items a session is still working through.
 
+**Why a removed machine makes a group `unsure`.** An unreachable dashboard may answer the next read, so its group waits. One that was renamed or removed in
+Settings will not be asked again: a group left `running` for it could not end, be stopped or be dismissed, and its queued items stayed blocked until a restart.
+So it gets the ending of a group nobody can vouch for, a dismiss at once and an age of `RUN_STALE_MS`, and its own session's claim holds an item only while the
+heartbeat is live. Only a list that was read says a machine is gone. A settings store that is down answers home alone, which would take every remote away.
+
 **Why `queued` refuses a launch and is still no claim.** `groomQueuedReason` is asked by this server's own launches alone. No label is written, no other machine sees
 it, and the skill never reads it: a session that starts on such an item from a terminal wins the claim as it always did, and the group's session skips it. It is
 the same split `orchestrator:queued` makes, kept one step smaller, because a group lasts minutes to hours and its whole queue is on the screen of the person who

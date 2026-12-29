@@ -10,7 +10,10 @@ export interface StoredGroom {
   id: string;
   project: string;
   kind: GroomGroupKind;
-  /** `unsure`: the spawn's outcome is unknown, so a session may or may not be working these items. `ended`: there is no session any more. */
+  /**
+   * `unsure`: a session may or may not be working these items, and nothing can say. Either the spawn's outcome is unknown (no `sessionId`), or the machine the
+   * session runs on is not in Settings any more. `ended`: there is no session any more.
+   */
   phase: 'running' | 'unsure' | 'ended';
   /** The dashboard's id, `null` when the spawn answered none. */
   sessionId: string | null;
@@ -21,7 +24,7 @@ export interface StoredGroom {
   startedAt: number;
   /** When the session was found to be over, or was stopped. */
   endedAt: number | null;
-  /** The last time an item's state moved. What an `unsure` group's age is measured from. */
+  /** The last time an item's state moved, or the machine was found gone. What an `unsure` group's age is measured from. */
   changedAt: number;
   /** Whether any item was ever seen claimed or finished. Without it, an `unsure` group that ended says there was no sign of a session. */
   seen: boolean;
@@ -92,9 +95,9 @@ export class GroomGroupsStore {
     this.groups.delete(id);
   }
 
-  /** A group whose session is over is worth a line only while it has an item to finish. */
+  /** A group whose session is over is worth a line only while it has an item to finish, or a stamp a person has to clear. */
   dropIfSpent(group: StoredGroom): void {
-    if (group.phase === 'ended' && !group.items.some((i) => i.state === 'left')) this.remove(group.id);
+    if (group.phase === 'ended' && group.stamped.length === 0 && !group.items.some((i) => i.state === 'left')) this.remove(group.id);
   }
 
   /** Oldest first. */

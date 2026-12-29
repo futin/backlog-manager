@@ -71,6 +71,11 @@ describe('groupLine', () => {
       group({ phase: 'unsure', note: 'may-have-started', sessionId: null, items: [...some(1, 'done'), ...some(2, 'queued', 2)] }),
       'Grooming 3 · 1 done · 2 queued · may have started'
     ],
+    [
+      'on a machine that is not configured any more',
+      group({ phase: 'unsure', note: 'machine-gone', machine: 'Pro', items: [...some(1, 'done'), ...some(2, 'queued', 2)] }),
+      'Grooming 3 · 1 done · 2 queued · Pro is no longer configured'
+    ],
     ['ended with no sign of a session', ended(0, 11, { note: 'no-sign', sessionId: null }), 'Groom of 11 · no sign of a session']
   ])('%s', (_name, given, expected) => {
     expect(groupLine(given)).toBe(expected);
@@ -267,6 +272,14 @@ describe('the line’s buttons', () => {
 
   it('one nobody can vouch for: dismiss alone, no link', async () => {
     world.groups = [group({ phase: 'unsure', note: 'may-have-started', sessionId: null })];
+    await board();
+
+    expect(link()).toBeNull();
+    expect(within(line()).getAllByRole('button').map((b) => b.textContent)).toEqual(['dismiss']);
+  });
+
+  it('one on a machine that is not configured any more: dismiss alone, no link', async () => {
+    world.groups = [group({ phase: 'unsure', note: 'machine-gone', machine: 'Gone' })];
     await board();
 
     expect(link()).toBeNull();

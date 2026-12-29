@@ -2167,10 +2167,13 @@ export interface GroomGroup {
   project: string;
   /** `finish` is the session that asks about what a `group` left. */
   kind: 'group' | 'finish';
-  /** `unsure`: the launch was not answered, so a session may or may not be working. It has no session to link or to stop, and it never gets one. */
+  /**
+   * `unsure`: a session may or may not be working, and nothing can say. After a launch that was not answered it has no session to link or to stop, and it never
+   * gets one. A group whose machine was taken out of Settings keeps its `sessionId`, and is `running` again once that machine is configured again.
+   */
   phase: 'running' | 'unsure' | 'ended';
-  /** What an `unsure` group's line says, while it lasts and after it ended with nothing ever claimed or finished. */
-  note: 'may-have-started' | 'no-sign' | null;
+  /** Why a group is `unsure`, or `no-sign` for one that ended without a session and with nothing ever claimed or finished. */
+  note: 'may-have-started' | 'machine-gone' | 'no-sign' | null;
   sessionId: string | null;
   /** The machine's id, `home` for this one. */
   machine: string;

@@ -462,7 +462,9 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
 - `GET /api/agents/groom-groups` — `{ groups: GroomGroup[] }`, newest first and always a 200: the groups this server started, from memory, brought level first
   with their items and with one session row per running group. An item is `done` once its next step is no longer a groom or the project no longer lists it,
   `in-progress` while a live claim or a `started:` stamp is on it, `queued` until then, and `left` when the session ended without finishing it. What cannot be
-  read stays as it was last known. An ended group with nothing left is dropped.
+  read stays as it was last known. An ended group is dropped once it has nothing left and no stamp to clear. `phase` is `unsure`, with the reason in `note`,
+  for a launch nobody answered for (`may-have-started`) and for a running group whose machine was taken out of Settings (`machine-gone`), which runs on once
+  that machine is configured again; either ends 15 minutes after its last change with nothing in progress.
 - `POST /api/agents/groom-stop`, `groom-dismiss` and `groom-finish`, each `{ groupId }` behind `SameOriginPostGuard`; 404 for a group this server does not have.
   **Stop** ends the group's session and releases the claim it holds, through `POST /api/items/abort`'s own service and proofs, and answers
   `{ stopped, released }`; 409 for a group that ended or whose launch was never vouched for, with sync off, with agents off, and for a machine no longer

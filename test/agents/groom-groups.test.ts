@@ -5,6 +5,7 @@ import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 
+import { DashboardsRepository } from '../../server/src/agents/dashboards/dashboards.repository';
 import { AppModule } from '../../server/src/app.module';
 import { ItemsService } from '../../server/src/items/items.service';
 import { GithubSource } from '../../server/src/items/sources/github.source';
@@ -29,6 +30,7 @@ const HOME = 'http://dash.test:4173';
 const PRO = 'http://pro.test:4173';
 const PRO_BOARD = 'http://pro-board.test:4322';
 const REMOTE_PATH = '/Users/p/bm';
+const WITH_PRO = { dashboards: [{ name: 'Pro', url: PRO, bmUrl: PRO_BOARD, host: 'pro-mac', models: ['opus', 'sonnet'] }] };
 const MINUTE = 60_000;
 
 const RAW = '## Symptom\n\nx\n\n## Cause\n\nunknown\n\n## Fix\n\nunknown\n';
@@ -211,7 +213,7 @@ beforeEach(async () => {
   app = moduleRef.createNestApplication();
   await app.init();
   await listenLoopback(app);
-  await readyStore(app, 'dashboards', { dashboards: [{ name: 'Pro', url: PRO, bmUrl: PRO_BOARD, host: 'pro-mac', models: ['opus', 'sonnet'] }] });
+  await readyStore(app, 'dashboards', WITH_PRO);
   await readyStore(app, 'tracker-sync');
   app.get(GithubSource).settleMs = 0;
   await sync();
@@ -387,6 +389,98 @@ describe('following a group whose session is known', () => {
     later(MINUTE);
     stampFile(2);
     expect((await only()).stamped).toEqual(['bug-1']);
+  });
+
+  it('stays for the stamp of an item that is done, until the stamp is cleared', async () => {
+    await start(alpha, ['bug-1']).expect(201);
+    writeFileSync(bugFile(1), item('bug-1', 'b1', GROOMED, `started: ${stamp()}\nphase: groom\n`));
+    await verb('stop', (await only()).id).expect(200);
+    const group = await only();
+    expect(group).toMatchObject({ phase: 'ended', stamped: ['bug-1'] });
+    expect(states(group)).toEqual({ 'bug-1': 'done' });
+    writeFileSync(bugFile(1), item('bug-1', 'b1', GROOMED));
+    expect(await groups()).toEqual([]);
+  });
+
+  it('does not name the stamp of a session that executes an item the group had finished', async () => {
+    await start(alpha, ['bug-1', 'bug-2']).expect(201);
+    writeFileSync(bugFile(1), item('bug-1', 'b1', GROOMED, `started: ${stamp()}\nphase: execute\n`));
+    endSession('sess-1');
+    expect(await only()).toMatchObject({ phase: 'ended', stamped: [] });
+  });
+});
+
+describe('a group whose machine is taken out of Settings', () => {
+  const configure = (value: object): Promise<void> => readyStore(app, 'dashboards', value);
+
+  beforeEach(async () => {
+    await start(tracker, ['#41', '#40'], { machine: 'Pro' }).expect(201);
+    later(3 * MINUTE);
+  });
+
+  it('says so, cannot be stopped, and lets its items go when it is dismissed', async () => {
+    expect((await only()).phase).toBe('running');
+    await configure({ dashboards: [] });
+    const group = await only();
+    expect(group).toMatchObject({ phase: 'unsure', note: 'machine-gone', machine: 'Pro', sessionId: 'sess-1' });
+    expect(states(group)).toEqual({ '#41': 'queued', '#40': 'queued' });
+    expect((await single(tracker, '#40')).body).toEqual({ error: '#40 is queued in a groom of 2 items' });
+    const stop = await verb('stop', group.id);
+    expect([stop.status, stop.body]).toEqual([409, { error: 'this groom runs on Pro, which is no longer configured' }]);
+    await verb('dismiss', group.id).expect(200);
+    await single(tracker, '#40').expect(201);
+  });
+
+  it('ends 15 minutes after that was first seen, however long nothing had moved before', async () => {
+    later(60 * MINUTE);
+    await configure({ dashboards: [] });
+    expect((await only()).phase).toBe('unsure');
+    later(14 * MINUTE);
+    expect((await only()).phase).toBe('unsure');
+    later(MINUTE);
+    const group = await only();
+    expect(group).toMatchObject({ phase: 'ended', note: null });
+    expect(states(group)).toEqual({ '#41': 'left', '#40': 'left' });
+  });
+
+  it('is not kept by the claim of its own session once that heartbeat is stale', async () => {
+    claimBy('sess-1', 41, { host: 'pro-mac' });
+    await sync();
+    await configure({ dashboards: [] });
+    const group = await only();
+    expect(group.phase).toBe('unsure');
+    expect(states(group)).toEqual({ '#41': 'in-progress', '#40': 'queued' });
+    later(16 * MINUTE);
+    expect(states(await only())).toEqual({ '#41': 'queued', '#40': 'queued' });
+    later(15 * MINUTE);
+    expect((await only()).phase).toBe('ended');
+  });
+
+  it('runs on when the machine is configured again', async () => {
+    await configure({ dashboards: [] });
+    expect((await only()).phase).toBe('unsure');
+    await configure(WITH_PRO);
+    expect(await only()).toMatchObject({ phase: 'running', note: null });
+    endSession('sess-1');
+    expect((await only()).phase).toBe('ended');
+  });
+
+  it('is running again as soon as the machine is configured, whether its dashboard answers or not', async () => {
+    await configure({ dashboards: [] });
+    expect((await only()).phase).toBe('unsure');
+    rows.set('sess-1', refusedConnection);
+    await configure(WITH_PRO);
+    expect(await only()).toMatchObject({ phase: 'running', note: null });
+  });
+
+  it('changes nothing while the settings cannot be read', async () => {
+    const down = jest.spyOn(app.get(DashboardsRepository), 'read').mockResolvedValue({ source: 'unavailable', error: new Error('down') } as never);
+    expect(await only()).toMatchObject({ phase: 'running', note: null });
+    down.mockRestore();
+    await configure({ dashboards: [] });
+    expect((await only()).phase).toBe('unsure');
+    jest.spyOn(app.get(DashboardsRepository), 'read').mockResolvedValue({ source: 'unavailable', error: new Error('down') } as never);
+    expect(await only()).toMatchObject({ phase: 'unsure', note: 'machine-gone' });
   });
 });
 

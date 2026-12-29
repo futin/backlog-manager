@@ -52,7 +52,8 @@ function parseGroomBody(body: unknown): GroomDispatchRequest {
 function lineOf(group: StoredGroom): GroomGroup {
   const { id, project, kind, phase, sessionId, machine, startedAt, stamped } = group;
   const silent = phase === 'ended' && sessionId === null && !group.seen;
-  const note = phase === 'unsure' ? 'may-have-started' : silent ? 'no-sign' : null;
+  const unsure = sessionId === null ? 'may-have-started' : 'machine-gone';
+  const note = phase === 'unsure' ? unsure : silent ? 'no-sign' : null;
   return { id, project, kind, phase, note, sessionId, machine, startedAt, items: group.items.map((i) => ({ ...i })), stamped: [...stamped] };
 }
 
@@ -113,7 +114,7 @@ export class GroomGroupsService {
     return this.ended(group, { stopped, released: null });
   }
 
-  /** Forget a group nobody is working, or one that may not have started, whose items are free from here on. */
+  /** Forget a group nobody is working, or one nobody can vouch for, whose items are free from here on. */
   dismiss(body: unknown): GroomGroupRequest {
     const group = this.named(body);
     if (group.phase === 'running') return refuse('this groom is still running, so stop it first', 409);

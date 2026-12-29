@@ -684,7 +684,8 @@ disabled and its reason in words, while a run is live or starting in the project
 
 A line per group stands between the band and the columns (`GroomGroupLines`), on whichever source page holds its project: how many items, then how many are done,
 in progress, queued and left, with `open session`, `stop`, `dismiss` and `Answer and finish` as its phase allows. Stop asks first, and the question says what
-becomes of the items not reached. An ended files group names the command for each item it left stamped, because the server writes no item file. Cards show the
+becomes of the items not reached. A group on a machine that was taken out of Settings says so and offers `dismiss` alone. An ended files group names the
+command for each item it left stamped, a done one included, because the server writes no item file. Cards show the
 rest: an item the session has not reached wears the queued band as `queued for groom` and its launch button is disabled with the reason, and the item modal's
 Stop & release says how many more items that session was still to reach. Archive reads no groups, and the server refuses such a launch anyway. The words and the
 readings are `lib/groom-groups.ts`'s, over states the server decides. Why:
