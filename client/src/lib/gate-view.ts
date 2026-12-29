@@ -10,7 +10,7 @@ import type { DispatchGate } from '../../../shared/agent';
  * the one home of that rule now, and it is DispatchButton's.
  *
  * Hidden is NOT modelled here. Each caller still decides hide before rendering anything, because the hide rules genuinely differ: both hide for the
- * environment ladder in `shared/agent.ts`, and the Orchestrate chip also hides for an unfiltered board and for a project with a fresh run. Nor is the
+ * environment ladder in `shared/agent.ts`, and the Orchestrate chip also hides for an unfiltered board. Nor is the
  * policy — which gate each caller runs, and what its other blocks are — which stays with the callers; only the mechanics they shared live here.
  *
  * Imports nothing from React and nothing from `components/`, so `test/orchestrator/gate-view.test.ts` pins it under jest's default `node` environment with no render.

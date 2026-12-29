@@ -138,7 +138,8 @@ describe('dispatch-pr-resolve answers the shared AgentDispatchResult', () => {
     join('client', 'src', 'lib', 'resolve-parked-api.ts'),
     // `dispatch-groom` too.
     join('server', 'src', 'agents', 'groom-groups.controller.ts'),
-    join('server', 'src', 'agents', 'groom-groups.service.ts')
+    join('server', 'src', 'agents', 'groom-groups.service.ts'),
+    join('client', 'src', 'lib', 'groom-groups-api.ts')
   ];
 
   it.each(SIDES)('%s carries no inline { sessionId: string } type', (file) => {
@@ -193,6 +194,7 @@ const TYPED_VARIABLES: readonly TypedVariable[] = [
   { file: PRS_API, name: 'request', type: 'PrMergeRequest | PrAutoMergeRequest | PrUpdateBranchRequest' },
   { file: PRS_API, name: 'req', type: 'PrResolveRequest' },
   { file: 'client/src/lib/resolve-parked-api.ts', name: 'req', type: 'ResolveParkedRequest' },
+  { file: 'client/src/lib/groom-groups-api.ts', name: 'req', type: 'GroomDispatchRequest' },
   { file: API, name: 'req', type: 'JiraDispatchRequest' },
   { file: API, name: 'write', type: 'JiraBoardWrite' },
   { file: API, name: 'write', type: 'JiraReposWrite' },

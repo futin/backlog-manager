@@ -255,6 +255,7 @@ describe('one home per copied behaviour (#658)', () => {
     expect(calls.sort()).toEqual([
       'client/src/components/board/LaunchSheet.tsx: runOn.ceiling',
       'client/src/components/jira/JiraLaunchSheet.tsx: ceiling',
+      'client/src/hooks/useGroomDraft.ts: runOn.ceiling',
       'client/src/hooks/useOrchestrateDraft.ts: runOn.ceiling'
     ]);
   });

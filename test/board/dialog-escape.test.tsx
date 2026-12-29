@@ -303,7 +303,7 @@ describe('the six dialogs on the stack', () => {
     const views = [
       render(<ItemModal item={item} hues={HUES} onClose={close[0]} />),
       render(<LaunchSheet item={item} onClose={close[1]} />),
-      render(<OrchestrateSheet project="/abs/alpha" projectName="alpha" source="files" items={[item]} spawnMaxPermission="acceptEdits" now={Date.now()} onClose={close[2]} refresh={() => {}} />),
+      render(<OrchestrateSheet project="/abs/alpha" projectName="alpha" source="files" items={[item]} spawnMaxPermission="acceptEdits" now={Date.now()} executeBlock={null} groomBlockFor={() => null} starting={false} onClose={close[2]} refresh={() => {}} />),
       render(
         <JiraContext.Provider value={jira}>
           <JiraDetail issue={JIRA_CARD} childrenOf={null} onOpenIssue={() => {}} back={null} onBack={() => {}} onWrote={() => {}} onRun={() => {}} onClose={close[3]} />

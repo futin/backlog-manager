@@ -1,8 +1,12 @@
 import { useState } from 'react';
 
+import { useGroomDraft } from '../../hooks/useGroomDraft';
 import { useOrchestrateDraft } from '../../hooks/useOrchestrateDraft';
 import { Chip } from '../ui/Chip';
 import { FormSheet } from '../ui/FormSheet';
+import { Segmented } from '../ui/Segmented';
+import { GroomItemsStep } from './orchestrate/GroomItemsStep';
+import { GroomModesStep } from './orchestrate/GroomModesStep';
 import { ItemsStep } from './orchestrate/ItemsStep';
 import { ModesStep } from './orchestrate/ModesStep';
 import { OrderStep } from './orchestrate/OrderStep';
@@ -17,9 +21,20 @@ import type { BacklogItem, PermissionMode, ProjectSummary } from '../../../../sh
 const STEPS = ['items', 'order', 'modes'] as const;
 type Step = 1 | 2 | 3;
 
+/** The Groom side's steps. No order step: the server sets the order, by the files the items cite. */
+const GROOM_STEPS = ['items', 'modes'] as const;
+
+type Side = 'execute' | 'groom';
+
 /**
  * OrchestrateSheet — the toolbar's "drain this project's whole groomed
- * queue" control, opened by BoardView's own Orchestrate button.
+ * queue" control, opened by BoardView's own Orchestrate button
+ * (.claude/DESIGN.md §8.7 Overlays).
+ *
+ * Two sides since groom groups, switched at the left of the steps row: Execute, which everything below describes and which is unchanged, and Groom, which starts
+ * ONE session on the ungroomed items a person ticks. They share the shell and nothing else — each side's state is its own hook's and its step its own — so a
+ * look at the other side loses no pick. Groom is on this sheet rather than on one of its own because both answer the same question, what should a session do
+ * with this project's items, and because an eleventh dialog would be one more way in to learn.
  *
  * Sibling of LaunchSheet, not a mode grafted onto it — Task 13's brief asks
  * for that decision to be made by reading LaunchSheet first and judging how
@@ -80,6 +95,9 @@ export function OrchestrateSheet({
   items,
   spawnMaxPermission,
   now,
+  executeBlock,
+  groomBlockFor,
+  starting,
   onClose,
   refresh
 }: {
@@ -109,6 +127,13 @@ export function OrchestrateSheet({
   spawnMaxPermission: PermissionMode | null;
   /** `BoardView`'s own clock, so an item in progress on its card is in progress here (`splitInProgress`, lib/orchestrate-draft.ts). */
   now: number;
+  /** Why no execute run can start here now, or `null`: one is live, or one is starting (`executeBlock`, lib/groom-draft.ts). The sheet then opens on Groom with
+   *  Execute disabled; on a sheet already open on Execute it holds Start, so a run started from another tab cannot be raced from this one. */
+  executeBlock: string | null;
+  /** Why one item cannot join a groom, or `null`. `BoardView`'s, because the runs, the sync state and the other machines' launches are its reads. */
+  groomBlockFor: (item: BacklogItem) => string | null;
+  /** A run is starting here: every item is held until it has, and the Groom side says so in place of its list. */
+  starting: boolean;
   onClose: () => void;
   /** `useOrchestratorRuns()`'s own refresh — called after both a
    *  successful start (so the strip has the new run before the next
@@ -133,6 +158,13 @@ export function OrchestrateSheet({
    * length is the size of the project's queue.
    */
   const [step, setStep] = useState<Step>(1);
+  const groom = useGroomDraft({ project, items, blockFor: groomBlockFor, spawnMaxPermission, refresh, onClose });
+  const [groomStep, setGroomStep] = useState<1 | 2>(1);
+  // The opening side only: a block that arrives later must not move a person off the screen they are filling in.
+  const [side, setSide] = useState<Side>(executeBlock === null ? 'execute' : 'groom');
+  const words: readonly string[] = side === 'groom' ? GROOM_STEPS : STEPS;
+  const current = side === 'groom' ? groomStep : step;
+  const nothingToGroom = starting || groom.ids.length === 0;
 
   // Escape is `FormSheet`'s, not this file's — see its header, and
   // hooks/useDialogEscape.ts for the stack it registers with.
@@ -154,13 +186,25 @@ export function OrchestrateSheet({
          current — and `aria-current="step"` is the attribute a screen reader
          already knows how to announce for exactly this. */
       steps={
-        <ol className="orchestrate-steps" aria-label="orchestrate steps">
-          {STEPS.map((word, i) => (
-            <li key={word} className={`orchestrate-step${i + 1 === step ? ' current' : ''}`} aria-current={i + 1 === step ? 'step' : undefined}>
-              {i + 1} · {word}
-            </li>
-          ))}
-        </ol>
+        <div className="orchestrate-head-row">
+          <Segmented<Side>
+            skin="track"
+            label="what the session does"
+            value={side}
+            onChange={setSide}
+            options={[
+              { value: 'execute', label: 'Execute', disabled: executeBlock !== null, title: executeBlock ?? undefined },
+              { value: 'groom', label: 'Groom' }
+            ]}
+          />
+          <ol className="orchestrate-steps" aria-label={side === 'groom' ? 'groom steps' : 'orchestrate steps'}>
+            {words.map((word, i) => (
+              <li key={word} className={`orchestrate-step${i + 1 === current ? ' current' : ''}`} aria-current={i + 1 === current ? 'step' : undefined}>
+                {i + 1} · {word}
+              </li>
+            ))}
+          </ol>
+        </div>
       }
       onClose={onClose}
       /* One actions row for all three steps rather than one per step: cancel
@@ -175,12 +219,27 @@ export function OrchestrateSheet({
           <Chip size={28} variant="flat" onClick={onClose}>
             cancel
           </Chip>
-          {step > 1 && (
+          {side === 'groom' && groomStep === 1 && (
+            <Chip size={28} onClick={() => setGroomStep(2)} disabled={nothingToGroom}>
+              next
+            </Chip>
+          )}
+          {side === 'groom' && groomStep === 2 && (
+            <>
+              <Chip size={28} onClick={() => setGroomStep(1)}>
+                back
+              </Chip>
+              <Chip size={28} variant="ink" onClick={groom.start} disabled={groom.busy || nothingToGroom || groom.runOn.blocked}>
+                {groom.busy ? 'starting…' : groom.runOn.remote ? `Start on ${groom.runOn.label}` : 'start'}
+              </Chip>
+            </>
+          )}
+          {side === 'execute' && step > 1 && (
             <Chip size={28} onClick={() => setStep((s) => (s === 3 ? 2 : 1))}>
               back
             </Chip>
           )}
-          {step < 3 && (
+          {side === 'execute' && step < 3 && (
             <Chip
               size={28}
               onClick={() => setStep((s) => (s === 1 ? 2 : 3))}
@@ -193,17 +252,26 @@ export function OrchestrateSheet({
               next
             </Chip>
           )}
-          {step === 3 && (
-            <Chip size={28} variant="ink" onClick={start} disabled={busy || emptySelection || runOn.blocked || reviewLimitInvalid}>
+          {side === 'execute' && step === 3 && (
+            <Chip
+              size={28}
+              variant="ink"
+              onClick={start}
+              disabled={busy || emptySelection || runOn.blocked || reviewLimitInvalid || executeBlock !== null}
+            >
               {busy ? 'starting…' : runOn.remote ? `Start on ${runOn.label}` : 'start'}
             </Chip>
           )}
         </>
       }
     >
-      {step === 1 && <ItemsStep draft={draft} />}
-      {step === 2 && <OrderStep draft={draft} />}
-      {step === 3 && <ModesStep draft={draft} />}
+      {/* In words as well as on the disabled half's `title`, which a phone never shows. Not while the Groom side already says a run is starting. */}
+      {executeBlock !== null && !(starting && side === 'groom') && <div className="sheet-note">Execute waits: {executeBlock}.</div>}
+      {side === 'execute' && step === 1 && <ItemsStep draft={draft} />}
+      {side === 'execute' && step === 2 && <OrderStep draft={draft} />}
+      {side === 'execute' && step === 3 && <ModesStep draft={draft} />}
+      {side === 'groom' && groomStep === 1 && <GroomItemsStep draft={groom} starting={starting} />}
+      {side === 'groom' && groomStep === 2 && <GroomModesStep draft={groom} />}
     </FormSheet>
   );
 }

@@ -96,11 +96,8 @@ const PROJECTS: ProjectSummary[] = [
   }
 ];
 
-// Two projects, for the run-drawer exclusion case below: it needs a FRESH
-// run to open RunDrawer from, but test case 4 already pins that a project's
-// own fresh run hides ITS OWN Orchestrate button — so the run has to belong
-// to a project other than the one the board is narrowed to, or there would
-// be no button left to click at all.
+// Two projects, for the run-drawer exclusion case below: it needs a FRESH run, and one on the narrowed project itself would open the sheet on its Groom side
+// (test case 4), so the run belongs to a project other than the one the board is narrowed to.
 const PROJECTS_TWO: ProjectSummary[] = [
   ...PROJECTS,
   {
@@ -150,7 +147,13 @@ describe('toolbar Orchestrate button', () => {
 
   /** Same URL-branching shape board.test.tsx / board-live-cards.test.tsx
    *  already use, with every endpoint BoardView now calls on mount. */
-  function stub(opts: { agents?: AgentsStatus; runs?: RunPayload[]; items?: BacklogItem[]; projects?: ProjectSummary[] }): jest.Mock {
+  function stub(opts: {
+    agents?: AgentsStatus;
+    runs?: RunPayload[];
+    starting?: OrchestratorRunsPayload['starting'];
+    items?: BacklogItem[];
+    projects?: ProjectSummary[];
+  }): jest.Mock {
     AGENTS = opts.agents ?? READY;
     const runs = opts.runs ?? [];
     const items = opts.items ?? [];
@@ -182,7 +185,7 @@ describe('toolbar Orchestrate button', () => {
       const payload: unknown = url.includes('/api/agents/status')
         ? AGENTS
         : url.includes('/api/orchestrator/runs')
-          ? ({ runs, starting: [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload)
+          ? ({ runs, starting: opts.starting ?? [], remote: [], remoteStarting: [], usageHold: null } satisfies OrchestratorRunsPayload)
           : url.includes('/api/agents/merge-check')
             ? { covered: true, source: null, missing: [] }
             : // task-32: the sheet fires this on mount, unconditionally (unlike
@@ -269,13 +272,35 @@ describe('toolbar Orchestrate button', () => {
   });
 
   // --- Test case 4 -----------------------------------------------------
-  it('renders no button once a fresh run exists for the project', async () => {
-    stub({ runs: [{ ...fixture, project: '/abs/alpha', fresh: true, pastRuns: 0, pauseRequested: false, stopRequested: false }] });
+  // The control used to hide here. The sheet has a Groom side now, which a run on the groomed queue does not stop, so the run blocks Execute alone.
+  it('opens the sheet on Groom, with Execute disabled, once a fresh run exists for the project', async () => {
+    stub({
+      runs: [{ ...fixture, project: '/abs/alpha', fresh: true, pastRuns: 0, pauseRequested: false, stopRequested: false }],
+      items: [fakeItem({ id: 'task-77', groomed: false }), fakeItem({ id: 'task-78', groomed: false, started: daysAgoStamp(0), phase: 'groom' })]
+    });
     await renderNarrowed();
-    // Nothing on the band shows the run any more (the Runs page owns that), so the proof the run landed is the runs fetch itself: wait for it, then
-    // the button's absence is the hide rule at work rather than a render that simply has not reached the button yet.
-    await waitFor(() => expect((global.fetch as jest.Mock).mock.calls.some(([u]) => String(u).includes('/api/orchestrator/runs'))).toBe(true));
-    expect(screen.queryByRole('button', { name: 'Orchestrate' })).not.toBeInTheDocument();
+    const chip = await screen.findByRole('button', { name: 'Orchestrate' });
+    await waitFor(() => expect(chip).toHaveAttribute('title', "groom alpha's items in a Claude session — a run is on its groomed queue"));
+    await userEvent.click(chip);
+    const sheet = await screen.findByRole('dialog', { name: 'orchestrate alpha' });
+    expect(within(sheet).getByRole('button', { name: 'Groom' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(sheet).getByRole('button', { name: 'Execute' })).toBeDisabled();
+    expect(within(sheet).getByText('Execute waits: an orchestrator run is live for this project.')).toBeInTheDocument();
+    expect(within(sheet).getByRole('checkbox', { name: 'select task-77' })).toBeChecked();
+    // A session is on this one, which the card's own button says too.
+    expect(within(sheet).getByRole('checkbox', { name: 'select task-78' })).toBeDisabled();
+  });
+
+  it('says why in the sheet, in place of the list, while a run is starting', async () => {
+    stub({ starting: [{ project: '/abs/alpha', requestedAt: new Date().toISOString() }], items: [fakeItem({ id: 'task-77', groomed: false })] });
+    await renderNarrowed();
+    const chip = await screen.findByRole('button', { name: 'Orchestrate' });
+    await waitFor(() => expect(chip).toHaveAttribute('title', expect.stringContaining('a run is on')));
+    await userEvent.click(chip);
+    const sheet = await screen.findByRole('dialog', { name: 'orchestrate alpha' });
+    expect(within(sheet).getByRole('button', { name: 'Execute' })).toBeDisabled();
+    expect(within(sheet).getByText(/^An orchestrator run is starting/)).toBeInTheDocument();
+    expect(within(sheet).queryByRole('checkbox')).not.toBeInTheDocument();
   });
 
   // A stale run must NOT hide the button — a run that has gone silent is not
@@ -604,6 +629,9 @@ describe('OrchestrateSheet', () => {
           items={[]}
           spawnMaxPermission="acceptEdits"
           now={Date.now()}
+          executeBlock={null}
+          groomBlockFor={() => null}
+          starting={false}
           onClose={onClose}
           refresh={refresh}
           {...props}

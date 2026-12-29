@@ -2808,6 +2808,27 @@ button.rail-count { cursor: pointer }
   color: var(--ink3);
 }
 .orchestrate-step.current { color: var(--accent) }
+/* The sheet's two sides at the left of the steps row, the steps of the one on screen at its right. It wraps on a phone, where three steps and the switch are
+   wider than the sheet. */
+.orchestrate-head-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px }
+
+/* The Groom side's section boxes and count, pinned while the rows scroll under them: the count is what a person reads while they tick. On `--strip`, the
+   sheet's own fill, so a row passing below is hidden rather than drawn through. */
+.groom-pinned {
+  position: sticky; top: -16px; z-index: 1; background: var(--strip); padding: 6px 0;
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px;
+}
+.groom-sections { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px }
+.groom-section { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink); cursor: pointer }
+.groom-section.off { color: var(--ink3); cursor: not-allowed }
+.groom-section-count { font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums }
+.groom-section.off .groom-section-count { color: var(--ink3) }
+.groom-warning { font-size: 12px; line-height: 1.5; color: var(--amber-ink) }
+/* One line of id, title and `groom` whatever the title is: it wraps inside its own column, an unbroken 120-character word included. */
+.groom-queue .run-drawer-item-head { flex-wrap: nowrap }
+.groom-queue .run-drawer-item-title { min-width: 0; overflow-wrap: anywhere }
+.groom-queue .orchestrate-preview-action { flex: none }
+.groom-refused { margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.5; color: var(--ink2); overflow-wrap: anywhere }
 /* Each step's own body owns the column gap the sheet body used to provide
    directly, now that one of three children is a step rather than all of them
    being content. (That body is `FormSheet`'s `.ui-form-sheet-body` since
