@@ -7,9 +7,10 @@ Date: 2026-12-29. Status: draft, checked by a builder review, waiting for approv
 
 The board can start work on many groomed items at once (Orchestrate), but it grooms one item at a time: one sheet and one session each. The user asked for the
 groom counterpart: pick whole sections (bugs, refactors, ideas) or individual items, and choose between one session, "automatic", and a maximum number of
-agents.
+agents. Tasks that have no plan yet are offered as a fourth section, because they are groomed the same way.
 
-Why it matters, from 82 groom sessions between 2026-08-26 and 2026-12-25 (item difficulty was not controlled for):
+Why it matters, from a review of 82 groom sessions between 2026-08-26 and 2026-12-25. The samples below are the runs whose cost per item could be read, item
+difficulty was not controlled for, and the source is `docs/subsystems/skills.md`:
 
 | Way of working | Billable tokens per item | Sample |
 | --- | --- | --- |
@@ -57,8 +58,8 @@ rebuilding its context was 47% of its bill. So the number of items per session i
 
 ## How it works today
 
-- `POST /api/agents/dispatch` takes one `itemPath`. The server derives the action, runs every per-item check, composes the prompt, and starts one session on the
-  dashboard. A launch reserves its item in server memory until the spawn has answered.
+- `POST /api/agents/dispatch` takes one `itemPath`. The server derives the action, runs every per-item check, and starts one session on the dashboard
+  with the prompt the sheet sent, which `plan` composed and the user could edit. A launch reserves its item in server memory until the spawn has answered.
 - `skills/backlog-groom/SKILL.md` has a section, "Several items in one session": in sequence, no subagents, one claim at a time, and questions in one round at
   the end. Only a typed prompt reaches it.
 - A tracker item is claimed by a comment on its issue when its turn comes, never earlier.
@@ -74,7 +75,7 @@ The project's Orchestrate sheet gets a switch at the top, **Execute** or **Groom
  orchestrate  backlog-manager                                   ✕
  [ Execute ]  [ Groom ]                    1 · items   2 · modes
  ─────────────────────────────────────────────────────────────────
- Sections   [x] Bugs 0   [x] Refactors 11   [ ] Ideas 17   [ ] Tasks 0
+ Sections   [-] Bugs 0   [-] Refactors 10/11   [ ] Ideas 0/17   [-] Tasks 0
 
  [x] #1041  Client and server suites: gaps from the audit
  [x] #1040  Skill and script suites: gaps from the audit
@@ -86,16 +87,21 @@ The project's Orchestrate sheet gets a switch at the top, **Execute** or **Groom
                                             [ cancel ]  [ next ]
 ```
 
-- **Section boxes** select or clear every eligible item of that section. Each row can be changed on its own afterwards. The sheet opens with bugs and refactors
-  selected and ideas not, because ideas most often need the user. A section with no eligible item is disabled.
+- **Section boxes** select or clear every eligible item of that section, and a box is ticked only while all of them are selected. Each row can be changed on its
+  own afterwards. The sheet opens with bugs, refactors and tasks selected and ideas not, because ideas most often need the user. A section with no eligible item
+  is disabled and unticked.
 - **Eligible** means the server would derive `groom` for the item and nothing blocks it: open, not already groomed, not claimed, not starting, not in another
   group. A blocked item stays in the list, disabled, with its reason.
 - **Modes** is what a single groom launch offers today: machine, model, effort, permission mode and remote control. There is no finish picker (always in place),
   no desktop launch, and no editable prompt.
 - While an orchestrator run is live, the sheet still opens, on Groom, with Execute disabled and the reason shown. Items that run holds are blocked by the
   existing run check. In the few minutes while a run is still starting, that check blocks every item of the project, and the sheet says so in place of the list.
+  This changes a written rule: `.claude/rules/board.md` and `docs/subsystems/invariants.md` say the toolbar control hides on a starting entry, and it hides on a
+  live run too. The control now stays, for Groom. Starting a second run is refused exactly as before, and both texts are changed in the same pull request.
 
-The sketch settles content, not looks. The plan is written against mockups the user has picked.
+The sketch settles content, not looks. The looks are in two mockups drawn over the live board: [the sheet's items
+step](2026-12-29-multi-groom-mockups/groom-sheet-items.jpg) and [the group lines and queued mark on the
+board](2026-12-29-multi-groom-mockups/board-group-lines.jpg). The user handed the pick of the look to the author together with the unattended build.
 
 ### Starting a group
 
@@ -106,13 +112,18 @@ A new route, `POST /api/agents/dispatch-groom`, takes the project, the item ids 
 - **All items are reserved together** before the spawn, by the same reservation a single launch uses, and all are let go if the spawn is refused.
 - **A spawn nobody can vouch for** (it timed out and may have started) still makes a group. Its line reads `may have started`, with no link and no Stop. The
   items stay reserved for 15 minutes, today's limit. If one of them is claimed in that time by a session this server did not start, that session becomes the
-  group's, and the link and Stop appear. If none is, the items are let go and the line reads `did not start`. Dismissing the line lets them go at once.
+  group's, and the link and Stop appear. If none is, the items are let go and the line reads `no sign of a session`, which claims no more than the server knows.
+  A file-based item's `started:` stamp names no session, so there a stamp only shows that something started: the line then reads `started, session unknown`,
+  counts progress as usual, and never gets a link or Stop. Dismissing the line lets the items go at once.
 - **Sections are resolved to ids on the client.** The server only ever sees ids, so an item filed after the sheet opened is never swept in.
 - An empty list, a repeated id, or an id from another project is a 400.
+- **A single launch of an item that is queued in a live group is refused** with a 409 that names the group, and the card's groom button is disabled with the same
+  reason. It is let through again once the group has ended or the item has been let go.
 - The server composes the prompt: it names the groom skill and every id in order, says it is a group started from the board, and ends with the in-place commit
-  rule. Titles are left out, which keeps a large group far below the dashboard's prompt limit. A prompt that is still too long gets the dashboard's own refusal,
-  relayed as it is today; this server keeps no copy of that number.
-- The session's name says it is a group and how many items it has, for example `groom 11 items 1041 1040 1039`, within the dashboard's 60-character rule.
+  rule. Titles are left out, which keeps a large group far below the dashboard's prompt limit of 4,000 characters. This server already holds that number for
+  Jira prompts, so the group's prompt is measured against it before anything is reserved, and one that is too long is a 400, `prompt too long`.
+- The session's name says it is a group and how many items it has, for example `groom 11 items 1041 1040 1039`, within the dashboard's 60-character rule. An id is
+  added only while it fits whole.
 
 ### Order
 
@@ -125,9 +136,12 @@ item bodies it already holds. No model call is made for it. Without shared paths
   queued band, because no run is involved. Like that band it is a plan and not a claim: only this server's launch checks read it.
 - Once the session claims an item, the card shows what it shows today for any groom.
 - The project's board shows one line per group: `Grooming 11 · 4 done · 1 in progress · 6 queued`, with a link to each session and **Stop**.
-- **Done** is read from the items, not reported by the session: a bug or task that is now groomed, or an idea or refactor that was closed.
+- **Done** is read from the items, not reported by the session: the server would no longer derive `groom` for the item. That covers a bug or task that is now
+  groomed, an idea or refactor that was closed, and an item somebody rejected or closed meanwhile.
 - **Stop** ends the group's session, then releases the claim it holds, if any, under the rules Stop & release has today for a session the board started. Between
   two items a session holds no claim, and today's route refuses that case, so the group needs its own way to stop a session. Items not reached lose their mark.
+- **Stop on a file-based project** ends the session and releases nothing, because the server may not write an item file. An item that still carries its `started:`
+  stamp is named on the group line with the command that clears it, `backlog.mjs stop <id> --abandon`. The confirmation says this before the user agrees.
 - **Stop & release** on one card of a group ends that whole session, so its confirmation says how many other items that affects.
 
 ### Where the group is remembered
@@ -135,7 +149,8 @@ item bodies it already holds. No model call is made for it. Without shared paths
 In server memory only, like a starting run and like the record of which session the board started. A server restart loses the group line and the queued marks;
 the session goes on, and claims still keep two sessions off one item. This is deliberate: a stored group would be a second record of what the items already say.
 
-A group ends when its session has ended; every item is then done or left. The line stays until the user dismisses it or starts another group with those items.
+A group ends when its session has ended; every item is then done or left. The line stays until the user dismisses it or no left item
+remains in it. An item belongs to its newest group only, so a new group that takes some of the left items removes just those from the older line.
 
 ### Unclear items, and Answer and finish
 
@@ -157,6 +172,10 @@ more session with the left items, which looks at them, asks everything in one ro
 presses it, so they are there to answer. It always starts with remote control on, because that is what brings its questions to the user. An item nobody answered
 for stays left, and the button stays. A project-sized item is named as needing a groom of its own and is not worked there.
 
+The finishing session reuses the group's machine, model, effort and permission mode, with no sheet in between. Left items that can no longer be groomed when the
+button is pressed (claimed, held by a run, already groomed) are dropped, and the answer names them with their reasons. This differs from Start, which refuses the
+whole request, because here the user picked no list. If none remains, nothing starts and the button's place says why.
+
 The list of left items is read from the items themselves. That also covers items never reached because the session was stopped or crashed: the finishing session
 grooms those without asking when they are clear. The cost is one more start-up, about 64k tokens, and only when something was left.
 
@@ -164,9 +183,12 @@ grooms those without asking when they are clear. The cost is one more start-up, 
 
 Tasks promoted in batches had plans about a quarter as long as those promoted alone. The groom skill already asks for full depth, and nothing checks it.
 
-`backlog.mjs` gets a read-only command, `plan-check <id>`, that prints what a groomed item lacks and exits non-zero when something is missing: a filled plan (or
-cause and fix, for a bug), at least one reference to a file that exists, at least one `## Verify` line, and a `## Points` line. The groom skill runs it before
-it releases **any** item, in a group or alone, and fills the gaps first. It checks presence and not length, because a minimum length would only be padded.
+`backlog.mjs` gets a read-only command, `plan-check <id>`, that prints what a groomed item lacks: a filled plan (or cause and fix, for a bug), at least one
+reference to a file that exists or to a new file in a directory that exists, at least one `## Verify` line, and a `## Points` line. "Something is missing" has an
+exit code of its own, so a caller never mistakes a failed command (codes 1, 2, 3, 5 and 6 are taken) for a thin plan. After a promote the id is the new task's;
+after a bug or task is planned it is the item's own; a reject is not checked. The groom skill runs it before it releases **any** item, in a group or alone, and
+fills the gaps first. A gap it cannot fill is named in its last message, and the item is still released, so a claim is never held for it. The command checks
+presence and not length, because a minimum length would only be padded.
 
 ## Step 2: automatic and max agents
 
@@ -179,6 +201,9 @@ The modes step gains one control, **Sessions**: `Auto` (default), `One`, or `Max
 | One | 1 |
 | Auto | `ceil(n / 8)`, at most 5 |
 | Max `m` | `ceil(n / 8)`, at most `m` |
+
+The server works out the count and the split, and the sheet shows what the server answered. A choice that is not `one`, `auto` or a whole number from 1 is a
+400, and so is a choice that would start more than one session on a file-based project.
 
 So 11 refactors start 2 sessions, under Auto and under Max 20 alike, and 28 items start 4. `m` is any whole number from 1. It is a ceiling: it never makes
 sessions smaller than the items justify. The sheet shows the result before Start: `28 items → 4 sessions, 7 each`. When the ceiling leaves more than 8 items per
@@ -202,8 +227,8 @@ can take the same number. The Sessions control is therefore fixed at One there, 
 
 Every item is checked and reserved first. The sessions are then started one after another, and the group line shows `starting 3 of 5` meanwhile, so the sheet
 does not wait for all of them. The dashboard refuses a launch while four earlier ones have not shown up yet, about three seconds each, so a refusal for that
-reason is waited out and tried again, for a minute at most. If a session still fails to start, the ones already running go on, its items are let go and count as
-left, and the line says so.
+reason is waited out and tried again, for a minute at most. If a session still fails to start, the remaining ones are started all the same, its items are
+let go and count as left, and the line says so. A start nobody can vouch for is treated as in step 1, for that session's items only.
 
 ### Questions, once for the whole group
 
@@ -212,7 +237,7 @@ questions however many sessions groomed.
 
 ### Stop
 
-Stop ends every session of the group and releases each claim. A session that cannot be stopped is named, and its claim stays, as today.
+Stop also cancels the sessions not started yet. It ends every session of the group and releases each claim. A session that cannot be stopped is named, and its claim stays, as today.
 
 ## Rules that must keep holding
 
@@ -220,8 +245,10 @@ Stop ends every session of the group and releases each claim. A session that can
 - An item is claimed when its turn comes, one at a time per session, and the lowest live claim comment wins.
 - The server writes no item file and makes no git write.
 - A repo whose sync is off refuses a group, as it refuses a single launch.
-- The tick and the orchestrator do not know about groups. If either takes a queued item first, the groom session finds it claimed or groomed, skips it and says
-  so.
+- The tick and the orchestrator do not know about groups. If either takes a queued item first (the tick can only do so between two items of a session, when no
+  claim is live), the groom session finds it claimed or groomed, skips it and says so.
+- Every launch of this server handles a failed or unknown spawn the same way. `test/agents/spawn-outcome.test.ts` runs one table of failures through all six
+  launches, and the group route joins it as the seventh.
 
 ## Checking it worked
 
