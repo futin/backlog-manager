@@ -1044,14 +1044,16 @@ counterexample that decides the wording, and it is the very command this bug is 
 with no `--merged-into` the only thing it can measure reachability from is the invoking tree's HEAD. `branch --merged`, `branch --contains`, a bare `diff` and
 a `status` are the same shape. A criterion of "names HEAD" would license every one of them at the project root, which is bug-38 reinstated. The commands that
 genuinely may stay there are HEAD-independent by construction, and the list is short: `show-ref --verify refs/heads/…` (a ref lookup by full name), every
-`worktree` verb (repo-wide administration), and a `diff`/`log` given an explicit `<base>...backlog/<id>` range — the range being part of what makes it safe,
-not incidental to it.
+`worktree` verb (repo-wide administration), a `diff`/`log` given an explicit `<base>...backlog/<id>` range — the range being part of what makes it safe,
+not incidental to it — and an abort's own `branch -D backlog/<id>` (`references/recovery.md`): `-D` skips the merged check, and that check is the only part
+of `branch -d` that reads HEAD.
 
 So `orchestrate-prompts.test.mjs` guards that list as a **closed allowlist** rather than hunting the bad shape: a text guard cannot decide HEAD-dependence, which is a
-fact about git's semantics and not about the string, but it can fail closed. Every `git -C "$PWD"` line in SKILL.md must match one of the four permitted
-shapes, each recorded there with the reason it is HEAD-independent, and anything else goes red until whoever added it works out which side of the line it
-falls on. That is the honest generality available here, and it is the one that catches the command nobody has written yet — the first version of the guard
-looked for `$PWD` lines mentioning `HEAD`, which the reverted `branch -d` passed.
+fact about git's semantics and not about the string, but it can fail closed. It judges every `git` word in the fenced commands of SKILL.md and of every file in
+`references/`, wherever on the line it stands. One that runs in the project root, bare or behind `-C "$PWD"`, must match a permitted shape, each recorded there
+with its reason, and a `-C` value that is not a tree the guard knows is an offender too, since it may be the root under another spelling (#1061). Anything else
+goes red until whoever added it works out which side of the line it falls on. That is the honest generality available here, and it is the one that catches the
+command nobody has written yet — the first version of the guard looked for `$PWD` lines mentioning `HEAD`, which the reverted `branch -d` passed.
 
 Both halves of the base's own validity are checked twice, in the same order, by `resolveBase` (`orchestrate-args.service.ts`) on the way in and `assertUsableBase`
 (`orchestrate.mjs`) at `init`. Neither copy is redundant: the endpoint's exists to refuse a bad request **before** it spawns a headless session, and the tool's

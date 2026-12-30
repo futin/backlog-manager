@@ -338,6 +338,59 @@ test('merge-check: a base tree whose HEAD could not be read in time is not calle
   assert.doesNotMatch(out.detail, /detached/);
 });
 
+// The overlap check is three diffs, and one that gave no answer is not an empty one (#1061). A person's edit to `src/a.ts` overlaps the branch in each case, so
+// a check that went missing would answer `merge` or `overlap`; only the park says that nothing was compared.
+for (const { what, patterns, first, said } of [
+  { what: 'a diff of the branch that hangs', patterns: ['refs/heads/main...'], said: /^git .* did not finish within 2 s\)/ },
+  { what: 'a diff of the staged paths that hangs', patterns: ['-z --cached'], said: /^git .* did not finish within 2 s\)/ },
+  {
+    what: 'a diff of the branch that fails',
+    patterns: ['refs/heads/main...'],
+    first: "echo 'fatal: bad object backlog/task-1' >&2; exit 128",
+    said: /^fatal: bad object backlog\/task-1\)/
+  }
+]) {
+  test(`merge-check: ${what} parks the item as not compared, never as no overlap`, (t) => {
+    const fx = mergeCheckFixture(t);
+    fs.writeFileSync(path.join(fx.project, 'src', 'a.ts'), 'a person is editing this\n');
+
+    const out = jsonOf(runHanging(fx, { patterns, first }, 'merge-check', MC_ID));
+
+    assert.equal(out.verdict, 'park');
+    assert.equal(stageOf(fx), 'parked');
+    const opening = `could not compare backlog/${MC_ID} with the uncommitted paths in ${fx.project} (git: `;
+    assert.ok(out.detail.startsWith(opening), out.detail);
+    assert.match(out.detail.slice(opening.length), said);
+  });
+}
+
+test('merge-check: a base worktree add that hit its limit parks, names the partial checkout and records no base tree', (t) => {
+  const fx = mergeCheckFixture(t, { base: 'feature/x' });
+
+  const out = jsonOf(runHanging(fx, { patterns: ['worktree add'] }, 'merge-check', MC_ID));
+
+  assert.deepEqual([out.verdict, out.baseTree, out.created], ['park', null, false]);
+  assert.ok(out.detail.startsWith('git worktree add for feature/x did not finish within 2 s'), out.detail);
+  assert.ok(out.detail.includes(`${treeOf(fx, '_base-feature-x')} may hold a partial checkout`), out.detail);
+  assert.equal(stageOf(fx), 'parked');
+  assert.equal(readRunJson(fx).baseTree, undefined, 'a tree nobody proved was recorded as the merge site');
+});
+
+test('worktree: a worktree add that hit its limit is an error naming the partial checkout, and nothing is recorded', (t) => {
+  const fx = basedFixture(t);
+  seedReadyTask(fx.project, MC_ID, 'Item');
+  commitEverything(fx.project, 'seed');
+  assert.equal(run(fx.project, fx.home, 'init', '--project', fx.project).status, 0);
+  const before = fs.readFileSync(runFile(fx.home, fx.project), 'utf8');
+
+  const out = runHanging(fx, { patterns: ['worktree add'] }, 'worktree', MC_ID);
+
+  assertRefused(out, 1, /git worktree add did not finish within 2 s/);
+  assert.match(out.stderr, /Nothing was recorded/);
+  assert.ok(out.stderr.includes(`${treeOf(fx)} may hold a partial checkout`), out.stderr);
+  assert.equal(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'), before);
+});
+
 test('plan: a drift read that hit its limit ends the command with its sentence, never as "no drift" and never as a stack trace', (t) => {
   const fx = basedFixture(t);
   seedReadyTask(fx.project, MC_ID, 'Item');

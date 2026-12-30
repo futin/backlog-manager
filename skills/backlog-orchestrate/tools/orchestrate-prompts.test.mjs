@@ -199,9 +199,12 @@ test('no command anywhere under skills/ passes --dangerously-skip-permissions', 
 // bug-3` turned `$1` into `bug-3`. An earlier version of this guard skipped `$0` as "the shell itself", and §9's base-tree awk program, which reads `$0` twice,
 // arrived in a run started as `/backlog-orchestrate 172` as `substr(172,10)` — printing nothing, so a reviewed item parked instead of merging. awk's `$0` is
 // the record, not a shell positional, and it is rewritten all the same: the pass knows nothing about languages.
+//
+// A digit after `$` or `${` is an offender whatever follows it, and so is `$ARGUMENTS`, which the same pass fills in (#1061). A `\b` after ONE digit let
+// `$10` and `$1_x` through. Nothing in a skill's fences needs either today, so there is no exception to carry.
 function positionalOffenders(file, text) {
   return fencedLines(text)
-    .filter((l) => /\$\{?[0-9]\b/.test(l.text))
+    .filter((l) => /\$\{?(?:[0-9]|ARGUMENTS)/.test(l.text))
     .map((l) => `${file}:${l.line}: ${l.text.trim()}`);
 }
 
@@ -209,6 +212,13 @@ test('positionalOffenders catches a positional in an indented block, and lets pr
   const block = ['1. Print it:', '', '   ```bash', '   echo $1', '   ```'].join('\n');
   assert.deepEqual(positionalOffenders('a.md', block), ['a.md:4: echo $1']);
   assert.deepEqual(positionalOffenders('a.md', ['1. Print it:', '', '   echo $1'].join('\n')), []);
+});
+
+test('positionalOffenders catches every spelling of a positional and $ARGUMENTS, and no other variable', () => {
+  const bad = ['$1', '$10', '${10}', '$1_x', '${1:-x}', '$ARGUMENTS', '${ARGUMENTS}'];
+  for (const word of bad) assert.deepEqual(positionalOffenders('a.md', ['```bash', `echo ${word}`, '```'].join('\n')), [`a.md:2: echo ${word}`]);
+  assert.deepEqual(positionalOffenders('a.md', ['```bash', 'echo "$PWD" $?', '```'].join('\n')), []);
+  assert.deepEqual(positionalOffenders('a.md', bad.join('\n')), [], 'prose has to be able to name them');
 });
 
 test('no fenced block under skills/ reads a positional parameter', () => {
@@ -1023,19 +1033,15 @@ test('references/usage-limit.md keeps the continuation rules', () => {
 
 // The scan behind the no-history guard below, factored out so its pattern is proved on synthetic text (the self-tests after it) rather than only on whatever
 // SKILL.md happens to contain today — a guard whose only input is the file it guards cannot show it would catch the next offender. Returns each offending line
-// as `"<lineNo>: <trimmed line>"`, 1-based. A fence opens and closes on a line whose first non-blank characters are three backticks or three tildes; the
-// fence lines and everything between them are exempt. History is `bug-N` / `task-N`, `#N` with one digit or more (a single-digit `#3` is the same backstory as
-// `#226`), or a run id, `run-` + 8 digits + `-` + 6 digits — the full shape only, so `run-2026` or `run-id` prose stays clean. A line containing any
-// allowlisted substring is exempt.
+// as `"<lineNo>: <trimmed line>"`, 1-based. What is inside a fence is `fencedLines`' answer and is exempt: a toggle of this function's own took an inline
+// ```span``` for an opener and a ``` inside a ```` block for its end, and read nothing from there on (#1061).
+// History is `bug-N` / `task-N`, `#N` with one digit or more (a single-digit `#3` is the same backstory as `#226`), or a run id, `run-` + 8 digits + `-` +
+// 6 digits — the full shape only, so `run-2026` or `run-id` prose stays clean. A line containing any allowlisted substring is exempt.
 function historyOffenders(text, allowed) {
   const offenders = [];
-  let inFence = false;
+  const fenced = new Set(fencedLines(text).map((l) => l.line));
   text.split('\n').forEach((line, i) => {
-    if (/^\s*(```|~~~)/.test(line)) {
-      inFence = !inFence;
-      return;
-    }
-    if (inFence) return;
+    if (fenced.has(i + 1)) return;
     if (/\b(bug|task)-[0-9]+|#[0-9]+|\brun-[0-9]{8}-[0-9]{6}\b/.test(line) && !allowed.some((a) => line.includes(a))) {
       offenders.push(`${i + 1}: ${line.trim().slice(0, 140)}`);
     }
@@ -1060,6 +1066,12 @@ test('historyOffenders exempts backtick and tilde fences, indented openers inclu
   assert.deepEqual(historyOffenders(tilde, []), ['4: bug-4']);
   const indented = ['   ```bash', 'echo bug-4', '   ```'].join('\n');
   assert.deepEqual(historyOffenders(indented, []), []);
+});
+
+test('historyOffenders is not switched off by an inline span that opens a line, or by a fence quoted inside a longer one', () => {
+  assert.deepEqual(historyOffenders(['```span``` opens the line', 'see bug-7 for why'].join('\n'), []), ['2: see bug-7 for why']);
+  const four = ['````md', '```bash', 'echo bug-4', '````', 'see bug-7 for why'].join('\n');
+  assert.deepEqual(historyOffenders(four, []), ['5: see bug-7 for why']);
 });
 
 test('historyOffenders honours the allowlist and reports 1-based line numbers with the line trimmed', () => {
@@ -1108,15 +1120,20 @@ test('the SKILL.md body size is reported against its baselines — informational
   );
 });
 
+// Every `references/*.md`, as absolute paths, read from the directory for the reason the next comment gives.
+function referenceFiles() {
+  return fs
+    .readdirSync(REFERENCES)
+    .filter((f) => f.endsWith('.md'))
+    .sort()
+    .map((f) => path.join(REFERENCES, f));
+}
+
 // The whole text a tracker run reads: the body, then every `references/*.md`. Read from the directory rather than a list, so a reference added later is
 // picked up by every case that calls this without anybody remembering to add it here. A case whose needle may live in either place reads it; a case whose
 // needle must stay in the body (a literal git call, a launch line) keeps reading `SKILL_MD` on its own.
 function skillText() {
-  const files = fs
-    .readdirSync(REFERENCES)
-    .filter((f) => f.endsWith('.md'))
-    .sort();
-  return [fs.readFileSync(SKILL_MD, 'utf8'), ...files.map((f) => fs.readFileSync(path.join(REFERENCES, f), 'utf8'))].join('\n');
+  return [SKILL_MD, ...referenceFiles()].map((f) => fs.readFileSync(f, 'utf8')).join('\n');
 }
 
 test('the body and recovery.md both send a github-source run to references/tracker.md, in a sentence that names github', () => {
@@ -1288,8 +1305,7 @@ test('no text a run reads still says an item gets two fix loops', () => {
   const root = path.join(REFERENCES, '..', '..', '..');
   const files = [
     SKILL_MD,
-    path.join(REFERENCES, 'check-failures.md'),
-    path.join(REFERENCES, 'merge-failures.md'),
+    ...referenceFiles(),
     path.join(root, 'agents', 'backlog-reviewer.md'),
     path.join(root, 'agents', 'backlog-finding-checker.md'),
     path.join(root, 'skills', 'backlog-review', 'references', 'procedure.md')
@@ -2397,6 +2413,36 @@ test('the retry name differs from the dispatch name for the same item', () => {
 //   - 'step 9 resolves the merge site from git ...' kept only its merge-line needle, below. Its `worktree list --porcelain` and
 //     `symbolic-ref HEAD` needles are merge-check 1-5.
 
+// The lines of a tool's source where `merge` or `push` is an element of an array literal, which is how every runner in these tools is handed its git verb. Tied
+// to the ARGUMENT and not to the function that takes it (#1061): the guard this replaced looked for `spawnSync('git'`, and went blind the day the last of those
+// calls became `runBounded('git'`. A word between two commas of a plain call reads the same and is caught too: a false alarm somebody sees, where a miss would
+// be silence. Comments go first, since they name both commands to say who runs them; a comment's lines are kept as blank ones, so the numbers hold.
+function gitMergeOrPushOffenders(source) {
+  const allowed = [
+    // The run's merge MODES, a vocabulary compared against `--merge-mode`. Nothing hands this list to a program.
+    "const MERGE_MODES = ['merge', 'branch', 'pr'];"
+  ];
+  const code = source.replace(/^[ \t]*\/\*[\s\S]*?\*\//gm, (c) => c.replace(/[^\n]/g, '')).replace(/(^|\s)\/\/.*$/gm, '$1');
+  const rows = code.split('\n');
+  return [...code.matchAll(/(?<=[[,]\s*)(['"`])(?:merge|push)\1(?=\s*[,\]])/g)]
+    .map((m) => code.slice(0, m.index).split('\n').length)
+    .filter((line) => !allowed.includes(rows[line - 1].trim()))
+    .map((line) => `${line}: ${rows[line - 1].trim()}`);
+}
+
+test('gitMergeOrPushOffenders catches the verb in any argument array, whoever is called, and nothing else that says merge or push', () => {
+  for (const verb of ['merge', 'push']) {
+    const call = `runBounded('git', ['-C', tree, '${verb}'], {})`;
+    assert.deepEqual(gitMergeOrPushOffenders(call), [`1: ${call}`]);
+    const first = `spawnSync("git", ["${verb}", "origin"])`;
+    assert.deepEqual(gitMergeOrPushOffenders(first), [`1: ${first}`]);
+    const spread = ["runBounded('git', [", "  '-C', // the tree", '  tree,', `  '${verb}',`, "  'origin'", '], {});'].join('\n');
+    assert.deepEqual(gitMergeOrPushOffenders(spread), [`4: '${verb}',`]);
+  }
+  const clean = ["if (mode === 'merge') return;", 'list.push(x);', "let mode = 'merge';", "// never ['push', 'origin']", "/* nor ['merge',", "   'push'] */"];
+  assert.deepEqual(gitMergeOrPushOffenders(clean.join('\n')), []);
+});
+
 test('step 9 merges in the base tree explicitly, never wherever cwd happens to be', () => {
   const text = fs.readFileSync(SKILL_MD, 'utf8');
   // The merge itself must carry `-C`. Without it the command lands wherever
@@ -2406,9 +2452,9 @@ test('step 9 merges in the base tree explicitly, never wherever cwd happens to b
   assert.ok(text.includes('git -C "<base tree>" merge --no-ff --no-edit backlog/<id>'), 'the merge no longer names the base tree explicitly');
   // The merge stays a literal Bash call in the body and `merge-check` never runs it: one classifier verdict per call.
   assert.ok(text.includes('merge-check <id>'), 'step 9 no longer calls merge-check before the merge');
-  assert.doesNotMatch(
-    fs.readFileSync(SCRIPT, 'utf8').replace(/\/\/.*$/gm, ''),
-    /spawnSync\('git',\s*\[[^\]]*'(merge|push)'/,
+  assert.deepEqual(
+    gitMergeOrPushOffenders(fs.readFileSync(SCRIPT, 'utf8')),
+    [],
     'orchestrate.mjs runs git merge or git push itself — those stay literal Bash calls in the skill body'
   );
 });
@@ -2528,8 +2574,8 @@ test('SKILL.md reads a branch -d refusal against the tree it was run in', () => 
   );
 });
 
-// The git commands in `text`'s fenced blocks that run in the project root and are not on the allowlist, each as its whole line. See the test below for why it
-// is an allowlist.
+// The git commands in `text`'s fenced blocks that run in the project root, or in a tree the guard does not know, and are not on the allowlist, each as its
+// whole line. The comment inside says why it is an allowlist.
 function projectRootOffenders(text) {
   // The general guard, and it is an ALLOWLIST rather than a search for the
   // bad shape — because the property that matters cannot be seen in the
@@ -2558,6 +2604,14 @@ function projectRootOffenders(text) {
   // middle of a sentence, is not checked: the prose has to be able to name
   // the wrong command in order to forbid it.
   //
+  // Inside a fence it judges every `git` word, wherever on the line it
+  // stands (#1061). Looking only after `;`, `&`, `|` and `(` missed one behind
+  // a variable assignment, `!`, `if`, `env` or `timeout`, and a list of those
+  // openers would miss the next one. A `git` that is no command is then a
+  // false alarm somebody sees. The `-C` value is held to a closed list for
+  // the same reason: a value that is not known to be another tree may be
+  // this one under a different spelling, so it is an offender.
+  //
   // That is the whole claim. This guard does not detect HEAD-dependence and
   // is not a substitute for the `cleanup` cases, which run the two specific
   // commands bug-38 moved, and the test above it, which pins the prose that reads their refusals.
@@ -2575,6 +2629,11 @@ function projectRootOffenders(text) {
     // HEAD-relative and must fail this guard.
     { why: 'diff over an explicit <base>...branch range', re: /^diff --name-only refs\/heads\/<base>\.\.\.backlog\/<id>(?=\s|$)/ },
     { why: 'log over an explicit <base>..branch range', re: /^log --oneline refs\/heads\/<base>\.\.backlog\/<id>(?=\s|$)/ },
+    // An abort's own clean-up (references/recovery.md). `-D` skips the
+    // merged check, and that check is the only part of `branch -d` that reads
+    // HEAD — so `-d` stays off this list, and `-D` is on it for this one
+    // branch name and nothing after it.
+    { why: 'forced delete of the item branch, which asks nothing of HEAD', re: /^branch -D backlog\/<id>$/ },
   ];
 
   // A bare `git …` runs in the project root too: the driver never leaves it. It is held to the same list, and to these besides — bare forms only.
@@ -2583,22 +2642,35 @@ function projectRootOffenders(text) {
     { why: '§2 tracker merge probe: the same question in the tracker merge\'s shape', re: /^merge --no-ff( -m "")+ HEAD$/ },
     { why: '§10 summary: printed for the person to run later, never run by the driver', re: /^merge --no-ff backlog\/<id>$/ },
   ];
+  // Which tree a `-C` value names. Anything not listed is `unknown`, a variable and an unquoted `$PWD` included.
+  const treeNamed = (value) => {
+    if (['"$PWD"', '.', '"$(pwd)"'].includes(value)) return 'root';
+    return value === '"<base tree>"' || /^"\$PWD\/\.worktrees\/[^"/.][^"/]*"$/.test(value) ? 'other' : 'unknown';
+  };
   const offenders = [];
   for (const command of fencedCommands(text)) {
-    // Quoted strings are blanked first, so a `;` or a `git` inside a -m message is text. `"$PWD"` alone is kept: it is what says which tree this is.
-    const bare = command.replace(/"[^"]*"/g, (q) => (q === '"$PWD"' ? q : '""')).replace(/'[^']*'/g, "''");
-    for (const [, , rest] of bare.matchAll(/(^|[(;&|])\s*git\s+([^;&|)]*)/g)) {
-      const root = /^-C "\$PWD"\s+(.*)$/.exec(rest);
-      if (!root && /^-C\s/.test(rest)) continue; // another tree, named
-      const list = root ? allowed : [...allowed, ...bareAllowed];
-      if (!list.some((a) => a.re.test((root?.[1] ?? rest).trim()))) offenders.push(command);
+    // The `-C` value is read first, while its quotes still say what it is. Then a -m message is blanked, since a `;` or a `git` in one is text. Any other
+    // quoted string is blanked only when it holds no `git` word: `sh -c 'git …'` and `"$(git …)"` are commands, so they keep their words and lose their quotes.
+    const bare = command
+      .replace(/(?<![\w.-])git\s+-C\s+("[^"]*"|'[^']*'|[^\s;&|)]+)/g, (_, value) => `git -C @${treeNamed(value)}`)
+      .replace(/(\s-m\s+)("[^"]*"|'[^']*')/g, '$1""')
+      .replace(/"[^"]*"|'[^']*'/g, (q) => (/(?<![\w.-])git(?=\s|$)/.test(q.slice(1, -1)) ? ` ${q.slice(1, -1)} ` : '""'));
+    for (const [, words] of bare.matchAll(/(?<![\w.-])git(?=\s|$)([^;&|)]*)/g)) {
+      const [, tree, rest] = /^\s+-C @(\w+)(.*)$/.exec(words) ?? [null, null, words];
+      const asked = rest.trim();
+      // Another tree, unless a second `-C` or a `--git-dir` right after it moves the command again.
+      if (tree === 'other' && !asked.startsWith('-')) continue;
+      const list = tree === null ? [...allowed, ...bareAllowed] : tree === 'root' ? allowed : [];
+      if (!list.some((a) => a.re.test(asked))) offenders.push(command);
     }
   }
   return offenders;
 }
 
-test('every project-root git command in SKILL.md is on the HEAD-independent allowlist', () => {
-  const offenders = projectRootOffenders(fs.readFileSync(SKILL_MD, 'utf8'));
+test('every project-root git command in SKILL.md and references/ is on the HEAD-independent allowlist', () => {
+  const offenders = [SKILL_MD, ...referenceFiles()].flatMap((file) =>
+    projectRootOffenders(fs.readFileSync(file, 'utf8')).map((command) => `${path.basename(file)}: ${command}`)
+  );
   assert.deepEqual(
     offenders,
     [],
@@ -2617,10 +2689,32 @@ test('projectRootOffenders judges a git command with and without -C "$PWD", and 
     'git merge --no-ff backlog/other',
     'git -C "$PWD" merge --no-ff --no-edit HEAD',
     'echo ok; git -C "$PWD" status',
+    'GIT_TERMINAL_PROMPT=0 git branch -d x',
+    '! git branch -d x',
+    'if git branch -d x; then',
+    'env A=1 git status',
+    'timeout 60 git status',
+    'git -C . branch -d x',
+    'git -C "$(pwd)" branch -d x',
+    'git -C "$OTHER" status',
+    'git -C "$PWD/.worktrees/.." status',
+    'git -C "<base tree>" -C "$PWD" status',
+    'sh -c \'git branch -d x\'',
+    'test -z "$(git -C "$PWD" status --porcelain)"',
+    'git -C "$PWD" branch -D backlog/<id> main',
   ]) {
     assert.deepEqual(projectRootOffenders(fenced(bad)), [bad]);
   }
-  const good = ['git -C "$PWD" worktree list', 'git worktree list', 'git merge --no-ff --no-edit HEAD', 'git -C "<base tree>" branch -d backlog/<id>', 'git -C "$PWD/.worktrees/<id>" status'];
+  const good = [
+    'git -C "$PWD" worktree list',
+    'git worktree list',
+    'git merge --no-ff --no-edit HEAD',
+    'git -C "<base tree>" branch -d backlog/<id>',
+    'git -C "$PWD/.worktrees/<id>" status',
+    'git -C "$PWD" branch -D backlog/<id>',
+    'git -C "<base tree>" commit -m "one; git branch -d x"',
+    'cat .git/HEAD',
+  ];
   assert.deepEqual(projectRootOffenders(fenced(...good)), []);
   assert.deepEqual(projectRootOffenders('Never run `git branch -d backlog/<id>` there.'), []);
 });
@@ -2696,13 +2790,17 @@ test('SKILL.md says a classifier-denied PUSH parks, in the push paragraph itself
   // degrades the run to branch mode because nothing landed, while a denied
   // PUSH follows a merge that HAS landed, so `branched` would be a falsehood
   // written into the run file and into the summary a person reads afterwards.
-  const flat = fs.readFileSync(SKILL_MD, 'utf8').replace(/\s*\n\s*/g, ' ');
-  const at = flat.indexOf('push origin refs/heads/<base>');
+  //
+  // The bullet's own words, read from the list right under the push (#1061):
+  // "park" and "branched" anywhere near the command are there in a bullet
+  // that says the opposite too.
+  const text = fs.readFileSync(SKILL_MD, 'utf8');
+  const at = text.indexOf('git -C "<base tree>" push origin refs/heads/<base>\n```');
   assert.ok(at !== -1, 'the push command is gone');
-  const paragraph = flat.slice(at, at + 1600);
-  assert.match(paragraph, /denied by the auto-mode classifier/i);
-  assert.match(paragraph, /park/i);
-  assert.match(paragraph, /branch mode|branched/i);
+  const outcomes = text.slice(at).split(/\n\s*\n/)[1].split(/\n(?=- )/).map((b) => b.replace(/\s*\n\s*/g, ' '));
+  const denied = outcomes.filter((b) => /denied by the auto-mode classifier/i.test(b));
+  assert.equal(denied.length, 1, `expected one bullet for a denied push under the push itself, found ${denied.length}:\n${outcomes.join('\n')}`);
+  assert.match(denied[0], /→ \*\*park it too\*\*, never `branched`/);
 });
 
 // --- #222: the merge is one Bash call of its own, and the probe asks what it will ask ---
@@ -2726,9 +2824,12 @@ test('the tracker merge snippet names its branch and carries the review provenan
 
 test('no snippet chains a git merge with anything else, and the rule says why', () => {
   const text = fs.readFileSync(SKILL_MD, 'utf8');
-  const merges = fencedCommands(text).filter((l) => /^git\b.*\bmerge --no-ff\b/.test(l));
-  assert.ok(merges.length >= 4, `only ${merges.length} merge snippets found — the scan is no longer reaching them`);
+  // Selected by the merge alone, wherever it stands: a scan for lines that begin with `git` drops the one somebody put a `cd … &&` in front of, and "at least"
+  // this many hides that it did (#1061). The count is exact, so a snippet added on purpose changes it here.
+  const merges = fencedCommands(text).filter((l) => l.includes('merge --no-ff'));
+  assert.equal(merges.length, 5, `expected 5 merge snippets, found ${merges.length}:\n${merges.join('\n')}`);
   for (const line of merges) {
+    assert.match(line, /^git\s/, `a merge snippet does not start with git: ${line}`);
     // Quotes stripped first: a `;` or `|` inside a -m message is text, not a chain.
     const bare = line.replace(/"[^"]*"/g, '""');
     assert.ok(!/;|&&|\|\||\|/.test(bare), `a merge snippet chains another command: ${line}`);
