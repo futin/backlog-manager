@@ -136,6 +136,38 @@ test('config with an invalid file value warns once and prints defaults', () => {
   }
 });
 
+// The limits themselves, each way a value comes in: the flag has a comparison of its own, the file and --review-config share `validateConfig`'s (#1064).
+test('smallMaxLines takes 1 and 10000 from the flag, the file and --review-config', () => {
+  for (const n of [1, 10000]) {
+    const given = { ...DEFAULTS, smallMaxLines: n };
+    for (const [way, r] of [
+      ['flag', run(['config', '--review-mode', 'split', '--review-small-max-lines', String(n)])],
+      ['file', run(['config'], given)],
+      ['--review-config', run(['config', '--review-config', JSON.stringify(given)])],
+    ]) {
+      assert.equal(r.status, 0, `${way} ${n}: ${r.stderr}`);
+      assert.equal(r.stderr, '', `${way} ${n}`);
+      assert.deepEqual(JSON.parse(r.stdout), given, `${way} ${n}`);
+    }
+  }
+});
+
+test('smallMaxLines 0 and 10001 are one warning and the defaults from a file, and exit 1 from --review-config', () => {
+  for (const smallMaxLines of [0, 10001]) {
+    // `mode` differs from the default, so printing them proves the whole file was dropped.
+    const bad = { ...DEFAULTS, mode: 'same', smallMaxLines };
+    const file = run(['config'], bad);
+    assert.equal(file.status, 0);
+    assert.equal(file.stderr.trim().split('\n').length, 1, file.stderr);
+    assert.ok(file.stderr.includes('smallMaxLines must be an integer 1-10000'), file.stderr);
+    assert.deepEqual(JSON.parse(file.stdout), DEFAULTS);
+    const arg = run(['config', '--review-config', JSON.stringify(bad)]);
+    assert.equal(arg.status, 1);
+    assert.ok(arg.stderr.includes('--review-config is invalid: smallMaxLines must be an integer 1-10000'), arg.stderr);
+    assert.equal(arg.stdout, '');
+  }
+});
+
 test('an invalid flag exits 1 naming it', () => {
   const cases = [
     [['--review-model', 'gpt'], '--review-model'],
