@@ -37,7 +37,9 @@ const SCENARIOS: Scenario[] = [
   { name: 'bytes match', before: { kind: 'file', body: '{"at":"old"}' }, judgedRaw: '{"at":"old"}' },
   { name: 'bytes differ', before: { kind: 'file', body: '{"at":"fresh"}' }, judgedRaw: '{"at":"old"}' },
   { name: 'bytes differ, newer lock already back', before: { kind: 'file', body: '{"at":"fresh"}' }, judgedRaw: '{"at":"old"}', racer: '{"at":"newest"}' },
-  { name: 'unreadable, judged unreadable', before: { kind: 'dir' }, judgedRaw: null }
+  { name: 'unreadable, judged unreadable', before: { kind: 'dir' }, judgedRaw: null },
+  // `null` means "could not be read", never "matches anything": a readable lock found at claim time is a fresh one, and must be given back (#1065).
+  { name: 'readable, judged unreadable', before: { kind: 'file', body: '{"at":"fresh"}' }, judgedRaw: null }
 ];
 
 const BODY = `
@@ -103,7 +105,8 @@ describe('claimStale (pr-resolve, backlog-resolve) twins claimStaleLock (backlog
       claimedBody: '<dir>',
       lock: null,
       entries: ['lock.recover-<pid>-<hex>']
-    }
+    },
+    'readable, judged unreadable': { claimed: false, claimedName: null, claimedBody: null, lock: '{"at":"fresh"}', entries: ['lock'] }
   };
 
   it.each(SCENARIOS.map((s) => [s.name, s] as const))('%s', (name, s) => {

@@ -2595,6 +2595,41 @@ describe('session usage', () => {
     expect(screen.queryByTestId('run-detail-usage')).not.toBeInTheDocument();
     expect(document.querySelector('[data-testid^="run-detail-usage-"]')).toBeNull();
   });
+
+  it('leaves an unmeasured cost or turn count out of the row and the item lines, never as a zero', async () => {
+    // #1065: the sessions ran and were recorded, but their transcripts gave no figure. Different from the case above, where no entry exists at all:
+    // here the totals are objects holding `null`, so each reader needs its own null check.
+    const base = runWithUsage();
+    await renderRunsView([
+      {
+        ...base,
+        queue: [
+          { ...item('bug-1', 'merged'), usage: [usageEntry({ costUsd: null, turns: 20 })] },
+          { ...item('task-2', 'merged'), usage: [usageEntry({ costUsd: null, turns: null })] }
+        ]
+      }
+    ]);
+
+    const foot = screen.getByTestId('runs-row-foot-run-20260831-140000');
+    expect(foot).toHaveTextContent('40m');
+    expect(foot).not.toHaveTextContent('$');
+
+    await userEvent.click(screen.getByTestId('runs-row-run-20260831-140000'));
+
+    expect((await screen.findByTestId('run-detail-usage-bug-1')).textContent).toBe('20 turns');
+    expect(screen.queryByTestId('run-detail-usage-task-2')).not.toBeInTheDocument();
+  });
+
+  it('prints a cost measured as zero, and still leaves out the turns nobody measured', async () => {
+    const base = runWithUsage();
+    await renderRunsView([{ ...base, queue: [{ ...item('bug-1', 'merged'), usage: [usageEntry({ costUsd: 0, turns: null })] }] }]);
+
+    expect(screen.getByTestId('runs-row-foot-run-20260831-140000')).toHaveTextContent('40m · $0.00');
+
+    await userEvent.click(screen.getByTestId('runs-row-run-20260831-140000'));
+
+    expect((await screen.findByTestId('run-detail-usage-bug-1')).textContent).toBe('$0.00');
+  });
 });
 
 /**

@@ -33,7 +33,7 @@ const MIN = 60_000;
 const RUN_ID = 'run-20260901-090000';
 const PROJECT = '/abs/proj';
 
-function usageEntry(costUsd: number, turns: number): RunSessionUsage {
+function usageEntry(costUsd: number | null, turns: number | null): RunSessionUsage {
   return {
     sessionId: null,
     kind: 'execute',
@@ -307,6 +307,19 @@ describe('runDetailModel — the head and the facts strip', () => {
     const none = runDetailModel({ summary: summary([]), live: live([liveItem('a-1', 'merged')]), fetchedRun: null }, NOW, ZONE);
     expect(none.runUsage).toBeNull();
     expect(none.usageLine).toBeNull();
+  });
+
+  // #1065: `null` is "nobody measured it" and drops its part; `0` is a measurement and prints. The expected strings are literals because
+  // the words on screen are what is pinned here, a `$0.00` or its absence.
+  it.each<[string, [number | null, number | null][], string]>([
+    ['an unmeasured cost', [[null, 40]], '40 turns · 1 session'],
+    ['unmeasured turns', [[1.25, null]], '$1.25 · 1 session'],
+    ['neither measured', [[null, null]], '1 session'],
+    ['both measured as zero', [[0, 0]], '$0.00 · 0 turns · 1 session'],
+    ['one item measured, one not', [[1.25, 40], [null, null]], '$1.25 · 40 turns · 2 sessions']
+  ])('11b. the cost line prints a measured zero and never an unmeasured one: %s', (_name, entries, expected) => {
+    const queue = entries.map(([cost, turns], i) => liveItem(`a-${i + 1}`, 'merged', { usage: [usageEntry(cost, turns)] }));
+    expect(runDetailModel({ summary: summary([]), live: live(queue), fetchedRun: null }, NOW, ZONE).usageLine).toBe(expected);
   });
 
   it('12. the controls get the live entry by reference, or an honest stand-in without one', () => {
