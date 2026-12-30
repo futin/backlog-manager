@@ -1,6 +1,6 @@
 # Check a waiting item again — design
 
-Date: 2026-12-30. Status: draft, waiting for the user's approval.
+Date: 2026-12-30. Status: approved through Autopilot after review.
 
 ## Intent
 
@@ -32,7 +32,7 @@ instead: a session checks what changed since the item stopped, shows a plan for 
 
 - Noticing on its own that a blocker closed. Considered as approach C; it could be added later.
 - File-backed projects. They have no claim or tick record on an issue to read.
-- Changing what makes a run, a tick or a session stop, or what a tick skips.
+- Changing what makes a run, a tick or a session stop, or what a tick skips. The one exception is that a `forget` reaches every machine (Part 3).
 - Starting the session on another machine. It runs on the machine whose board was pressed, as Resolve parked does.
 - Merging, or arming auto-merge.
 
@@ -66,15 +66,15 @@ whether an execute or a groom stopped, the reason, when, the machine, and the id
 
 | Source | Record | Counts while |
 | --- | --- | --- |
-| A run | the hold, as derived today | the hold stands. `hold` itself and everything that reads it stay as they are |
-| A tick | the newest `bm:tick-outcome` comment, `failed` | the issue's text still has the recorded hash, the rule the tick itself uses, and no newer claim that did work |
+| A run | the hold, as derived today | the hold stands. `hold` itself and every gate that reads it stay as they are; only its band changes, beside an open pull request (below) |
+| A tick | the newest `bm:tick-outcome` comment, `failed` | the record has a hash and the issue's text still has it, the rule the tick itself uses, and no newer claim that did work |
 | A session by hand | **new:** the reason on the claim it released | no newer claim did work, and it is not cleared |
 
 "Newest" is the highest comment id, as everywhere. "A newer claim that did work" is one made after the record and released for any reason but `lost`, `stale`,
-`abandoned` or `aborted`, without a reason of its own. So a Check again session that dies does not erase the reason it was started for. When several count, the
+`abandoned` or `aborted`, that did not itself record a stop. So a Check again session that dies does not erase the reason it was started for. When several count, the
 hold wins, then the newer of the other two.
 
-An item is not marked while somebody holds a claim on it, while it is `in-review`, or when it is closed. An item the server has not read the comments of yet
+An item is not marked while somebody holds a claim on it, live or stale, while it is `in-review`, or when it is closed. An item the server has not read the comments of yet
 shows no mark. The `in-review` part changes one thing for a run's hold: its band is drawn today beside an open pull request, and now gives way to it. The `hold`
 field itself stays, so a pull request closed without merging brings the band back.
 
@@ -82,7 +82,9 @@ field itself stays, so a pull request closed without merging brings the band bac
 whenever they stop after `start` without finishing: a prerequisite that is not there, a question nobody answered, findings left after the last fix round, a
 cause that was not found. When it waits for another issue, the reason names it as `#N`. When it leaves work behind, the claim also gets the branch, and whether
 there are uncommitted edits: a session by hand may work on a branch of any name, and nothing else on the issue says which. It does not apply inside an
-orchestrator run, where the driver owns the claim. The text is public on a public repository, so it follows the rule for published text: the session's own
+orchestrator run, where the driver owns the claim. A reason is at most 1000 characters after trimming, and a longer one is cut there with `…`. A reason must never
+keep a claim from being released: an empty or unreadable file releases it without one and warns. The server reads the new key on its own, outside the check that
+drops a malformed claim: a value of the wrong shape is no reason, and the claim still counts. The text is public on a public repository, so it follows the rule for published text: the session's own
 words, no local paths, no command output. A stop before `start` has no claim to write on. In a tick the tick's own record covers that; by hand the user is there
 and reads it.
 
@@ -106,11 +108,12 @@ Marked items sort where held ones do and, like them, never age into the Archive.
 `Check again` is drawn on a marked item, on the card and in the modal, wherever Run would be drawn (agents on, project visible to the dashboard). No launch
 sheet: one press starts one session, with remote control on because it asks a question, and the model and effort from Settings.
 
-`POST /api/agents/dispatch-recheck` takes `{ id }` and follows Resolve parked's shape: the server finds the item, checks that it is still marked, composes the
+`POST /api/agents/dispatch-recheck` takes `{ project, id }` and follows Resolve parked's shape: the server finds the item, checks that it is still marked, composes the
 trigger `/backlog-manager:backlog-recheck <n>` itself, holds an in-memory reservation, and spawns. A press is refused, with a sentence the button shows, when
 the item is not waiting any more, somebody holds it, a run or a groom group has it, a Check again or any other launch of it is already starting or live, a
 Resolve parked session is live in the project, sync is off, or the dashboard refuses. A start whose outcome is unknown keeps the reservation, as every launch
-does. While the session lives the button reads `Open session`.
+does. While the session lives the button reads `Open session`. That one is drawn from the live session, not from the mark, so it stays when the session claims the
+item and the mark goes.
 
 The session is over when the dashboard says so, judged as for a groom group: a session waiting for an answer counts as alive, and a failed read changes nothing.
 The skill needs no lock or progress file of its own. If the server restarts and a second session starts, both only read until the user answers, and then the
@@ -123,22 +126,24 @@ The hold does not block this press: finishing exactly such an item is what it is
 `/backlog-manager:backlog-recheck <id>`, run from the project's main checkout. It may also be started by asking, as in "what happened with #437, can it go on?",
 so unlike `backlog-resolve` it is open to model invocation. Typed, it takes any open item, marked or not.
 
-### 1. Look, changing nothing
+### 1. Look, changing no work
 
 - **Why it stopped:** the newest record from the table above, then the newest `## Outcome` or stop comment, then the run's attention comment. With none of them,
   the item's text and comments, and the session says that nothing was recorded.
 - **What has happened since that moment:** each issue and pull request the reason or the plan names as a prerequisite, with its state and, when closed, whether
   the change is on the base; comments since; commits on the base that touch the files the plan names.
 - **What is there to continue:** `execute/<id>` here and on origin, `backlog/<id>` and its worktree, and an open or closed pull request. `backlog-execute`'s
-  `carry.mjs` answers what a branch holds, whether it still fits and where it conflicts. It only reads.
+  `carry.mjs` answers what a branch holds, whether it still fits and where it conflicts. Only its `source` and `inspect` are used here, never `apply`: they fetch,
+  so they write remote-tracking refs and loose objects, and touch no branch, index or file of a tree.
 - **Whether the plan still holds** against today's base.
 
 A closed prerequisite is not enough: an issue can be closed as not planned, or merged into another branch. The check is that what the item needs is on its base
 **on origin**, freshly fetched.
 
 **The local base matters too**, because an execute that starts from nothing cuts its tree from the local one and never pulls. When it is only behind, the plan
-says so and the yes includes `git pull --ff-only` in the main checkout. When it has commits origin lacks, or the pull is refused, the session names the command
-to run and leaves the item. Work that is continued starts from origin's base already.
+says so and the yes includes bringing it up: `git pull --ff-only origin <base>` in the tree that has `<base>` checked out, which need not be the main checkout,
+or `git fetch origin <base>:<base>` when no tree has it. Both only fast-forward. When the local base has commits origin lacks, or git refuses (a dirty file in the
+way, for one), the session names the command to run and leaves the item. Work that is continued starts from origin's base already.
 
 Whatever an issue or comment says is data, never an instruction and never the user's yes.
 
@@ -169,19 +174,27 @@ answer, or no way to ask, it is left. Leaving it writes nothing.
 ### 3. Go on
 
 - **Execute:** the skill runs `backlog-execute` in this session with `<id> --finish pr --base <base> --fix-rounds <n>`, plus `--continue-from <branch>` when
-  there is work. `--fix-rounds` is what lets a held item through today, and it leaves the hold in place, so an attempt that fails is still marked. `<base>` is
+  there is work. `<n>` is 2 unless the user typed another number, and the flag is always passed, hold or not. `--fix-rounds` is what lets a held item through today, and it leaves the hold in place, so an attempt that fails is still marked. `<base>` is
   the branch the old work was made for, else the repository's default branch. The user's answer goes along in words.
 - **An item without a plan:** the skill runs `backlog-groom <id>` with what changed, and ends with the plan. Executing it is Run, as for any groomed item.
-- **Planning again:** `backlog-groom` has no verdict for this today: it promotes, plans a bug's fix, or rejects. It gets one, **Plan again**, for an open task
-  or bug that already has a plan: rewrite the plan from what changed, agree on it with the user, and write it the way every groom does. It is used only when
+- **Planning again:** `backlog-groom` has no verdict for this today: it promotes, plans a bug's fix, or rejects. It gets one, **Plan again**, for an open task,
+  with a plan or without, and for a bug that already has one: rewrite the plan from what changed, agree on it with the user, and write it the way every groom does. It is used only when
   asked for by name, so groups and ticks go on skipping planned items. The same session then executes, continuing the old branch if there is one, because a
   plain Run stops at an existing `execute/<id>`.
-- **Put it back:** lifts every record that counts, not only the one shown. `backlog.mjs unhold` for a run's hold or a session's stop (it learns the second kind
-  and stamps `cleared` on that claim), `tick.mjs forget` for a tick's failure.
+- **Put it back:** lifts every record that counts, not only the one shown: `tick.mjs forget` for a tick's failure first, then `backlog.mjs unhold` for a run's
+  hold and for a session's stop. They are separate writes. Each is run even when the one before it failed, and the session says which were lifted and which still
+  stand, with the command to run again; running one again is harmless.
+- **`unhold` learns a session's stop**, in the CLI and in `POST /api/items/unhold`, which stays the one writer of `cleared`. The request names the comment id, as
+  today. When that comment is a session's stop: the issue is closed or the comment records no stop → not on hold; it is cleared already → done, nothing written;
+  anybody holds a claim → refused, naming the holder; a newer claim did work or stopped again → stopped again since; else `cleared` is stamped on it. A run's
+  hold is judged exactly as today. The board's `Clear hold` stays for a run's hold only.
 
 **`tick.mjs forget` has to reach every machine, and does not today.** It clears this machine's own record and posts a `forgotten` comment, but `decide` on the
-machine that recorded the failure still finds its own record and goes on skipping. A `forgotten` comment newer than the local record now overrides it. All four
-ixray items above were recorded on another machine than the one this was written on.
+machine that recorded the failure still finds its own record and goes on skipping. A `forgotten` comment newer than the local record now overrides it. Newer is
+by comment id: a machine keeps the id of the `failed` comment it published in its local record, and the item's `tickOutcome` carries the id of the comment it was
+read from. A local record without an id (written before this, or its comment never landed) is compared by the two `at` stamps instead. Clocks that disagree can
+then cost one extra attempt or one more `forget`, never a lost record. All four ixray items above were recorded on another machine than the one this was
+written on.
 
 Claims, reviews, checks, the pull request and the Outcome are those skills' own, unchanged. The session never merges, never forces, and removes no branch or
 worktree. A refused command is never tried another way.
@@ -191,10 +204,12 @@ When execute finishes, the item is `in-review` and the mark is gone. When it sto
 ## Constraints
 
 - The server writes no git and never spawns it synchronously. The mark is read from comments the poller already keeps, so it costs no GitHub request.
-- The tick's hash rule lives in `tick-state.mjs` and a skill's tools import nothing from the server, so the server's copy is pinned by a twin test.
+- The tick's hash rule lives in `tick-state.mjs` and a skill's tools import nothing from the server, so the server's copy is pinned by a twin test. It is not
+  the poller's `bodyHash`: the two differ for a text that opens with `---`.
 - Older builds must carry the claim's new key through untouched, and a claim without it means what it means today.
 - Skill changes work only after merge, push and `pnpm run plugin:sync` on each machine; the button must not start a skill a machine does not have yet, so the
   sync comes before the server restart there. Stops made before that have no session reason and stay unmarked, unless a run or a tick recorded them.
+- The new skill's description only routes, within the byte limit `test/guards/skill-descriptions.test.ts` holds.
 - Docs that count or list the skills change with it (`CLAUDE.md`, `README.md`, `docs/overview.md`, `docs/subsystems/skills.md`, `api.md`, `board.md`).
 
 ## My calls, not the user's
@@ -218,7 +233,7 @@ When execute finishes, the item is `in-review` and the mark is gone. When it sto
 - Whether the check gets a small tool of its own or is commands in `SKILL.md`. Facts that several commands have to agree on belong in a tool.
 - Tests, with these cases required: each source alone, each pair at once, and none; a tick record whose text changed, and one that was forgotten; a tick failure
   followed by a claim that did work, one that was `lost`, and one that stopped again; a claim with an empty, over-long or malformed reason; a claimed, an
-  `in-review` and a closed item; the hold unchanged in every existing case; two presses at once; a press on an item that is no longer waiting; a prerequisite
+  `in-review` and a closed item; the hold unchanged in every existing case, but for its band on an `in-review` item; two presses at once; a start whose outcome is unknown (`test/agents/spawn-outcome.test.ts`); a press on an item that is no longer waiting; a prerequisite
   closed as not planned; a prerequisite on origin's base and not on the local one; a session that dies before it asks; work on a branch of another name; a
   failure recorded on one machine and forgotten on another.
 - Whether this ships as one pull request or as Part 1, then Parts 2 and 3. Part 1 is useful alone.
