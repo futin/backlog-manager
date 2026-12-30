@@ -4754,8 +4754,7 @@ button.rail-count { cursor: pointer }
 .ui-spread-caption { font-size: 12px; font-weight: 400; color: var(--ink3) }
 
 /* Meter — the line meter (§7's meter row; built for the strip chip, the tracker strip spec, §3). Label over value, both 11 px — guard 3's
-   floor, where the dashboard draws 9.5 — and a 3.5 px flat --steel track. The fill has NO transition: it advances once a second, and a tween would draw
-   the clock a second late forever. Tone is the root's `data-tone`, one of the three accents every theme declares. */
+   floor, where the dashboard draws 9.5 — and a 3.5 px flat --steel track. The fill has no transition (ui/Meter.tsx says why). Tone is the root's `data-tone`, one of the three accents every theme declares. */
 .ui-meter { display: inline-flex; flex-direction: column; gap: 3px; flex: none }
 /* The head may wrap: a popover row's value can be a whole access sentence in a 120 px meter, and it breaks onto its own lines there rather than
    running out of the track. The chip keeps its meters on one line by letting them grow instead (the old meters). */
