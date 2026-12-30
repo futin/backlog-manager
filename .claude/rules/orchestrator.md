@@ -145,9 +145,11 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   refusal is evidence of a missing merge ONLY from the base tree; from anywhere else it is evidence of a misaimed command, and `git branch --merged <base>`
   settles which. The line is whether a command **depends on** the HEAD of the tree it runs in, NEVER whether it names it — `branch -d` names no HEAD and is
   wholly HEAD-relative, as are `branch --merged`, `branch --contains`, a bare `diff` and a `status`, so a "names HEAD" criterion would reinstate this bug. The
-  three shapes that may stay at the project root are HEAD-independent by construction: `show-ref --verify refs/heads/…`, the `worktree` verbs, and a
-  `diff`/`log` given an explicit `<base>...backlog/<id>` range. `orchestrate-prompts.test.mjs` pins exactly that list as a closed allowlist — a text guard cannot
-  decide HEAD-dependence, so it fails closed and a new `git -C "$PWD"` line goes red until someone adds it with its reason. `base` is required on
+  four shapes that may stay at the project root are HEAD-independent by construction: `show-ref --verify refs/heads/…`, the `worktree` verbs, a
+  `diff`/`log` given an explicit `<base>...backlog/<id>` range, and an abort's `branch -D backlog/<id>` (`-D` skips the merged check, the only part of
+  `branch -d` that reads HEAD). `orchestrate-prompts.test.mjs` pins exactly that list as a closed allowlist, over every `git` word in the fenced commands of
+  SKILL.md and every `references/` file — a text guard cannot decide HEAD-dependence, so it fails closed: a new project-root command, bare or `-C "$PWD"`, and
+  a `-C` value that is not a tree it knows go red until someone adds it with its reason. `base` is required on
   `OrchestratorRun`, carried spawn → prompt → `init` → run file, and an older run file's absent `base` is resolved to `'main'` **once**, in
   `sanitizeMergeFields`. Validity is checked twice, same
   order both times (`resolveBase`, `assertUsableBase`): legal ref name first — the shell-inert shape `[A-Za-z0-9._/-]`, no leading `-` (#343;

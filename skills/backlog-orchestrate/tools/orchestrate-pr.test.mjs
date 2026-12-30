@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 // than the whole file's link step.
 import * as orch from './orchestrate.mjs';
 import {
+  GROOMED_BUG_BODY,
   GROOMED_TASK_BODY,
   INSPECT_ID,
   MC_ID,
@@ -585,6 +586,8 @@ test('pr 4.2: a breaking subject puts ! on a releasing type only', () => {
   assert.equal(title('feat(b)!: y', 'fix(a): x'), 'feat(backlog)!: 2 items');
   assert.equal(title('refactor!: y'), 'chore(backlog): 1 item');
   assert.equal(title('fix!: y'), 'fix(backlog)!: 1 item');
+  // The breaking subject is not the one that wins the type (#1061): the type is the highest-ranked subject's, the `!` is read from every subject.
+  assert.equal(title('feat(b): y', 'fix(a)!: x'), 'feat(backlog)!: 2 items');
 });
 
 // 4.3
@@ -1247,6 +1250,13 @@ function writeStaleTask(project, plan, { id = STALE_ID, extra = '' } = {}) {
   return file;
 }
 
+function writeStaleBug(project, fix, id) {
+  const file = path.join(project, 'backlog', 'bugs', 'open', `${id}-fixture.md`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const body = `## Symptom\n\nx\n\n## Cause\n\na real diagnosed cause\n\n## Fix\n\n${fix}`;
+  fs.writeFileSync(file, `---\nid: ${id}\ntitle: Some bug\ncreated: 2026-08-01\n---\n\n${body}`);
+}
+
 // A files run on a real git store whose one queue item is a ready task, committed on `main`.
 function staleRun(t, plan = 'Edit the handler and add a case for it, in enough detail to count as groomed.\n') {
   const fx = orchFixture(t);
@@ -1260,20 +1270,24 @@ function staleRun(t, plan = 'Edit the handler and add a case for it, in enough d
 
 // The session's half: an Outcome in the item's conventional worktree, `.worktrees/<id>`, which is where `inspect` and `stage --plan-stale` both
 // read it when the run recorded no worktree of its own. Excluded from git so a later `commitEverything` never carries it onto `main`.
-function writeStaleOutcome(fx, firstLine, id = STALE_ID) {
+function writeStaleOutcome(fx, firstLine, id = STALE_ID, section = 'tasks') {
   fs.appendFileSync(path.join(fx.project, '.git', 'info', 'exclude'), '.worktrees/\n');
-  const file = path.join(fx.project, '.worktrees', id, 'backlog', 'tasks', 'open', `${id}-fixture.md`);
+  const file = path.join(fx.project, '.worktrees', id, 'backlog', section, 'open', `${id}-fixture.md`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `---\nid: ${id}\ntitle: Some task\ncreated: 2026-08-01\n---\n\n## Plan\n\nx\n\n## Outcome\n\n${firstLine}\n\nEvidence: abc1234\n`);
 }
 
 const markStale = (fx, id = STALE_ID) => run(fx.project, fx.home, 'stage', id, 'ungroomed', '--plan-stale');
 
-function planJson(fx, id = STALE_ID) {
-  const out = run(fx.project, fx.home, 'plan', '--project', fx.project, '--json');
+function planRows(fx, ...flags) {
+  const out = run(fx.project, fx.home, 'plan', '--project', fx.project, '--json', ...flags);
   assert.equal(out.status, 0, out.stderr);
-  return JSON.parse(out.stdout).find((item) => item.id === id);
+  return JSON.parse(out.stdout);
 }
+
+const planJson = (fx, id = STALE_ID, ...flags) => planRows(fx, ...flags).find((item) => item.id === id);
+
+const readMarks = ({ home, project }) => JSON.parse(fs.readFileSync(staleMarks(home, project), 'utf8'));
 
 test('#322 inspect 15: a worktree Outcome whose first line is the marker reports planStale; any other Outcome reports null', (t) => {
   const stale = inspectFixture(t, { state: 'open', outcome: false });
@@ -1358,6 +1372,84 @@ test('#322 stage 17 + plan 18: the mark is the plan hash AT BASE, and plan then 
   assert.equal(item.gate, 'ungroomed');
   assert.match(item.reasons[0], new RegExp(`^plan no longer holds \\(run ${fx.runId}, \\d{4}-\\d{2}-\\d{2}\\): `));
   assert.ok(item.reasons[0].endsWith("): the handler's `$(gone)` was deleted — re-groom it"), item.reasons[0]);
+});
+
+// A bug has no `## Plan`: its mark is the hash of `## Fix`, and one filed against an empty plan would match nothing the gate ever reads (#1061).
+test('#322 stage 17b: the mark on a bug is the hash of its ## Fix, and plan then reads the bug ungroomed', (t) => {
+  const id = 'bug-5';
+  const fix = 'Guard the empty list in the handler, with a case for it.\n';
+  const fx = orchFixture(t);
+  writeStaleBug(fx.project, fix, id);
+  commitEverything(fx.project, 'seed');
+  assert.equal(run(fx.project, fx.home, 'init', '--project', fx.project).status, 0);
+  assert.equal(planJson(fx, id).gate, 'ready');
+
+  writeStaleOutcome(fx, 'Plan no longer holds: X', id, 'bugs');
+  const out = markStale(fx, id);
+  assert.equal(out.status, 0, out.stderr);
+
+  assert.equal(readMarks(fx)[id].planHash, stalePlanHash(fix));
+  assert.equal(planJson(fx, id).gate, 'ungroomed');
+});
+
+test("#322 stage 17c: the mark is read at the run's own --base, never at main", (t) => {
+  const onBase = 'The plan feature/x holds, in enough detail to count as groomed.\n';
+  const fx = orchFixture(t);
+  writeStaleTask(fx.project, 'The plan main holds, in enough detail to count as groomed.\n');
+  commitEverything(fx.project, 'seed');
+  gitOk(fx.project, 'checkout', '-q', '-b', 'feature/x');
+  writeStaleTask(fx.project, onBase);
+  commitEverything(fx.project, 'another plan');
+  gitOk(fx.project, 'checkout', '-q', 'main');
+  const init = run(fx.project, fx.home, 'init', '--project', fx.project, '--base', 'feature/x');
+  assert.equal(init.status, 0, init.stderr);
+
+  writeStaleOutcome(fx, 'Plan no longer holds: X');
+  const out = markStale(fx);
+  assert.equal(out.status, 0, out.stderr);
+
+  assert.equal(readMarks(fx)[STALE_ID].planHash, stalePlanHash(onBase));
+  assert.equal(planJson(fx, STALE_ID, '--base', 'feature/x').gate, 'ungroomed');
+  assert.equal(planJson(fx).gate, 'ready', 'nobody reported the plan main holds');
+});
+
+// A files run over three ready tasks, `task-5` to `task-7`, with `task-5` marked stale already.
+function threeTaskRun(t) {
+  const fx = orchFixture(t);
+  for (const id of ['task-5', 'task-6', 'task-7']) writeStaleTask(fx.project, `Edit the handler for ${id}, in enough detail to count as groomed.\n`, { id });
+  commitEverything(fx.project, 'seed');
+  assert.equal(run(fx.project, fx.home, 'init', '--project', fx.project).status, 0);
+  writeStaleOutcome(fx, 'Plan no longer holds: X', 'task-5');
+  const marked = markStale(fx, 'task-5');
+  assert.equal(marked.status, 0, marked.stderr);
+  return fx;
+}
+
+test('#322 stage 17d: a second mark is filed beside the first, which stays as it was', (t) => {
+  const fx = threeTaskRun(t);
+  const first = readMarks(fx)['task-5'];
+
+  writeStaleOutcome(fx, 'Plan no longer holds: Y', 'task-6');
+  const out = markStale(fx, 'task-6');
+  assert.equal(out.status, 0, out.stderr);
+
+  const marks = readMarks(fx);
+  assert.deepEqual(Object.keys(marks), ['task-5', 'task-6']);
+  assert.deepEqual(marks['task-5'], first);
+  assert.equal(marks['task-6'].detail, 'Y');
+});
+
+// `init` builds its queue with the function `plan` previews with, so a mark that took a slot here would cost a capped run one item of real work.
+test('#322 plan 18c: a marked item takes no --max slot', (t) => {
+  const rows = planRows(threeTaskRun(t), '--max', '1');
+  assert.deepEqual(
+    rows.map((item) => [item.id, item.gate, item.beyondMax]),
+    [
+      ['task-5', 'ungroomed', false],
+      ['task-6', 'ready', false],
+      ['task-7', 'ready', true]
+    ]
+  );
 });
 
 // The other verdict that would let the item through: answering the question would still dispatch a plan its last session reported broken, so the mark has
@@ -1487,6 +1579,24 @@ test('#322 tracker: the mark is the API body\'s plan hash, a footer-only re-stam
 
     bodies[3] = GROOMED_TASK_BODY.replace('Do the real work', 'Do different real work');
     assert.equal(gateOf(await runApi(project, home, port, 'plan', '--project', project, '--json')).gate, 'ready');
+  });
+});
+
+test('#322 tracker: the mark on a bug is the hash of its ## Fix, and plan then reads the bug ungroomed', async (t) => {
+  const { home, project } = trackerFixture(t);
+  const routes = claimRoutes(project, gateRoutes([apiItem(project, 4, { section: 'bugs' })], { 4: GROOMED_BUG_BODY }));
+
+  await withApi(routes, async (port) => {
+    const init = await runApi(project, home, port, 'init', '--project', project);
+    assert.equal(init.status, 0, init.stderr);
+    seedSidecar(home, project, path.join('outcomes', '4.md'), '## Outcome\n\nPlan no longer holds: X\n');
+    const staged = await runApi(project, home, port, 'stage', '4', 'ungroomed', '--plan-stale');
+    assert.equal(staged.status, 0, staged.stderr);
+    assert.equal(readMarks({ home, project })['4'].planHash, stalePlanHash('the real fix'));
+
+    const listed = await runApi(project, home, port, 'plan', '--project', project, '--json');
+    assert.equal(listed.status, 0, listed.stderr);
+    assert.equal(JSON.parse(listed.stdout).find((item) => item.id === '4').gate, 'ungroomed');
   });
 });
 
