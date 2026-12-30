@@ -36,10 +36,11 @@
   --cyan:#55d0dd;             /* the one interactive accent */
   --red:#e0533f;              /* danger thresholds */
   /* --magenta has a job in BOTH apps, and the trailing comment below states only the sibling's — which is exactly the reading that makes deleting the token
-     look free from inside this repo (ref-4). HERE it is the capture dispatch control's tone: `.dispatch-word.capture` in client/src/styles.css, this app's one
-     reader of it, which is why the token is declared in all five palettes rather than wherever the dashboard happens to need it. It lost its COLUMN job when
-     task-39 moved Archive onto BoardColumn and the section ticks went with it; that is not the same as losing every job, which is what the prose ref-4 was
-     filed against said. test/guards/design-guards.test.ts's guard 8 pins both halves — the reader exists, and every theme block declares the token. */
+     look free from inside this repo (ref-4). HERE it is the capture dispatch control's tone: `.dispatch-word.capture` in client/src/styles.css, one of its
+     readers there and the one guard 8 pins, which is why the token is declared in all five palettes rather than wherever the dashboard happens to need it.
+     It lost its COLUMN job when task-39 moved Archive onto BoardColumn and the section ticks went with it; that is not the same as losing every job, which
+     is what the prose ref-4 was filed against said. test/guards/design-guards.test.ts's guard 8 pins both halves — the reader exists, and
+     every theme block declares the token. */
   --magenta:#cf6f9e;          /* Task subagent / kaizen */
   /* GitHub › PRs' merged-in-place row and receipt (spec 2026-12-02-prs-track-redesign-design.md §4.3): its own token, per palette, because `--magenta` is
      pink here, in graphite and in nightshift, and "merged" reads as GitHub's purple. Amber is the one palette that keeps its warm accent for it (its whole
@@ -156,8 +157,8 @@
   --board:#f4f4f3;--steel:#ededec;--strip:#ffffff;--strip-hi:#f2f2f1;
   /* Not --strip-hi: on the dark boards that tone is lighter than the paper, so a hovered control on the board lifts; here it is a tint between white paper
      and grey board, 1.02:1 against the board, so a hovered band chip or segment dissolved into the page — §8's "nothing on --board uses --strip-hi"
-     rule, broken by the hover state alone. A grey a step darker than the board keeps it a control. --strip-hi itself stays: it fills the rail's active
-     row, popover rows and pressed chips, which sit on paper and read fine there. test/guards/daylight-contrast.test.ts holds the pair on every palette. */
+     rule, broken by the hover state alone. A grey a step darker than the board keeps it a control. --strip-hi itself stays: it fills popover rows
+     and pressed chips, which sit on paper and read fine there. test/guards/daylight-contrast.test.ts holds the pair on every palette. */
   --tile-hover:#e8e8e6;
   --card-hover:var(--steel);--card-hover-steel:#f6f6f5;
   --frame:#e8e8e6;

@@ -55,7 +55,7 @@ describe('live strip stylesheet rules', () => {
 
   /**
    * The texture is `.hatch`, the sheet's one utility rule over any fill
-   * (DESIGN.md §8.2), composed as a second class on the element rather than
+   * (DESIGN.md §2), composed as a second class on the element rather than
    * restated as a gradient inside the strip's own rule. A second copy would be
    * a second 45°/1px/4px triple to keep in step with the design's signature
    * texture everywhere else it appears.

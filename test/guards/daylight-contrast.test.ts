@@ -433,7 +433,7 @@ describe('the split reaches every rule', () => {
  * and plan-review chips, and every `Chip` and `Segmented` a `Band` holds — was `--strip-hi`, which on the four dark palettes is lighter than the paper, so
  * the control lifts; on daylight it is #f2f2f1, a tint between the white paper and the #f4f4f3 board, 1.02:1 against the board, so a hovered white chip
  * looked transparent. `--tile-hover` is the token those rules read now: `--strip-hi`'s own value on the dark palettes, its own grey on daylight.
- * `--strip-hi` is not retuned, because it also fills the rail's active row, popover rows and pressed chips — all on paper, where it reads.
+ * `--strip-hi` is not retuned, because it also fills popover rows and pressed chips — all on paper, where it reads.
  */
 describe('a hovered control on the board stays distinct from it', () => {
   const PALETTES = [...DARK, 'daylight'] as const;

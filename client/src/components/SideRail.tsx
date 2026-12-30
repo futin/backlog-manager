@@ -166,9 +166,9 @@ export function SideRail({ section, onChange, chipSlot, working, releases, provi
   const [githubPage, setGithubPage] = useGithubPage();
 
   /*
-    The wordmark (§8.8): `backlog manager▌`, a terminal prompt in the one UI face, over a `this machine` kicker — the dashboard's own, so the two neighbouring tabs
-    still draw one sidebar. The cursor is the only part that moves: it blinks while a run on this machine is working and stands solid otherwise, which
-    makes it a hint and never the record — the Runs page says it in words. Reduced motion stops the blink, not the cursor.
+    The wordmark: `backlog manager▌`, a terminal prompt in the one UI face, over a `this machine` kicker. The cursor (§8.8) is the only part that moves: it
+    blinks while a run on this machine is working and stands solid otherwise, which makes it a hint and never the record — the Runs page says it in words.
+    Reduced motion stops the blink, not the cursor.
 
     Rendered once, in whichever home the width picks (the rail's head, or the phone bar), so the document has exactly one <h1>. It carries the app's name
     as its `aria-label` and hides its drawn parts, because read verbatim they would be "backlog manager" and "this machine" with an empty box between.
@@ -427,7 +427,7 @@ function RailTree<T extends string>({
  * One pending-count pill (§8.0 "The counts"), for a top row and a sub-row alike — one component so the two cannot drift. Hung over its row's right edge by
  * the `.rail-group` around it. Three shapes:
  *
- * - with `onOpen`, a real `<button>` (today Jira › Sessions: open what needs me), a sibling of the row's own button;
+ * - with `onOpen`, a real `<button>` (today Jira › Mentions and Sessions: open what needs me), a sibling of the row's own button;
  * - without, a `role="img"` span named by the count's label, which `.rail-count:not(button)` lets a click through to the row beneath;
  * - `silent`, a plain span hidden from assistive tech — the top row's sum while its tree is drawn, where the sub-row pills already carry the names and the
  *   click, so a screen reader never hears one count twice and Jira never has two same-named buttons.

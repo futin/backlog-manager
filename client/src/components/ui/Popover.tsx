@@ -28,7 +28,7 @@ import { useNarrow } from '../../hooks/useNarrow';
  *
  * **It is not a dialog, whatever its role says.** `role="dialog"` names it for a screen reader (the opening button carries `aria-haspopup="dialog"` and
  * `aria-expanded`), but it paints no scrim, traps no focus and is not counted among the dialogs `useDialogEscape` ranks — the same standing `Confirm` has. §8.7
- * draws these panels with the smaller lift and no scrim for that reason.
+ * gives them the smaller lift.
  *
  * **The width travels as a custom property, never as an inline `width`.** `--ui-popover-width` is read by the base rule, and the phone rule
  * (`.ui-popover-narrow`, applied from `useNarrow` — the one place JS knows the 700 px breakpoint, so no `@media` rule of this family's own) sets

@@ -173,8 +173,8 @@ as a bug on the first side by side (2026-10-01). Its rows and sub-nav follow the
 **The rail and the shell strip are one `--frame` surface,** and the page well is the lighter sheet set into it. Rejected: a white strip over a grey rail
 (decision 63), where the well's corner read as a notch between two greys (2026-11-06).
 
-**The open row is a white card** on the frame, never a colour change in the label alone (§5). Hover changes the label only, so a hovered row and a selected one
-never read as one fill.
+**The open row is a `--strip` card** on the frame (white on daylight), never a colour change in the label alone (§5). Hover changes the label only, so a hovered
+row and a selected one never read as one fill.
 
 **Five sections** (Files, GitHub, Jira, Runs, Settings), and the Files, GitHub and Jira rows are drawn only when they have something to show (§8.9 for Jira).
 While that answer is still unknown, such a row is drawn only if its section is the one on screen and the reader chose it: a row drawn on a guess and taken back
@@ -191,9 +191,9 @@ the reader and grey when it is only a quantity.
 **The shell strip** holds what is true of the machine wherever you stand, the dashboard's rule for its account header: the GitHub and Jira status pills, each
 drawn only while its service is set up. It keeps its height when empty, so the well's top edge never moves. Below 700 px the pills sit in the rail bar.
 
-**The status pills** say alive or not and, at desktop width, how fresh. A poll age and an API budget are things you look up, not things you glance at, so those
-numbers are in the pill's popover (`Popover`, §8.7). Rejected: the popover as "a reading with no links and no buttons", which spec §3 overrides: it carries the
-sync buttons and one link, and the link goes through the shell, never a switch of the popover's own.
+**The status pills** say alive or not and, at desktop width, how long ago the newest repo or board was polled. Each repo's or board's own age and GitHub's API
+budget are things you look up, not things you glance at, so they are in the pill's popover (`Popover`, §8.7). Rejected: the popover as "a reading with no links
+and no buttons", which spec §3 overrides: it carries the sync buttons and one link, and the link goes through the shell, never a switch of the popover's own.
 
 **One disclosure mark:** `ui/Chevron`, not a text triangle; `test/guards/chevrons.test.ts` fails a triangle in a component or in a `content:` rule.
 
@@ -206,7 +206,7 @@ sync buttons and one link, and the link goes through the shell, never a switch o
 | Row name (a column header's name) | 15/500 |
 | Card title | 14/500, 1.35 |
 | Subtitle / hint | 13/400 |
-| Body, chip and button label | 13 (500 on buttons) |
+| Body, chip and button label | 13 (500 on chips and buttons) |
 | Meta / axis / caption | 12/400 |
 | Pill, badge, status | 11/500 |
 
@@ -237,8 +237,8 @@ another origin, and a phone on the tailnet should make no third-party fetch.
 project hue. Rejected: the reference palette's own greys and the first daylight status hues, which failed it on paper. `test/guards/daylight-contrast.test.ts`
 recomputes the pairs from the stylesheets.
 
-**A chip or segment in a `Band` hovers to `--tile-hover`,** as the board's plan-review chip does. Rejected: `--strip-hi`, which on daylight is 1.02:1 against
-the board, so a hovered chip looked transparent.
+**In a `Band`, a hovered chip or default-skin segment takes `--tile-hover`,** as the board's plan-review chip does; an ink, warn or blocked chip and the pill
+and track segment skins keep their own hover. Rejected: `--strip-hi`, which on daylight is 1.02:1 against the board, so a hovered chip looked transparent.
 
 **Green and amber split into a mark token and a text token,** under the dashboard's names so the two repos keep one vocabulary: `--green` is the text and
 `--green-solid` the mark, and `--amber-solid` is amber's mark. An amber word takes `--amber-text`, the plain ink, where a neighbouring amber mark already warns,
@@ -371,8 +371,8 @@ contents are defined by staleness and rejection, and the month grouping is alrea
 ### 8.6 Settings
 
 Settings uses the dashboard's §8.2 card language (`../claude-agents-dashboard/.claude/DESIGN.md:225-246`) rather than a second one: a band, then borderless
-`--strip` cards at 16 px radius. Rows are boxless, with a hairline between them. `Select`, `NumberField`, `Segmented`, `Switch` and `.set-link` are one 36 px
-control family.
+`--strip` cards at 16 px radius. Rows are boxless, with a hairline between them. `Select`, `NumberField`, `Segmented`, `Switch`, `.set-text` and `.set-link` are
+one 36 px control family.
 
 Two pages, General and Dashboards, picked from the rail's tree (§8.0) and from a `Segmented` in the band. This page alone overrides "the rail is the only
 switch", because a switch inside the page is one tap fewer than the phone's menu. Both write the one stored `settingsScope`.
@@ -428,7 +428,8 @@ construction.
 
 **The movers include** a live `Dot`, which breathes a ring (`Dot`'s own `breathe` flag, so the motion is not rebuilt per surface), the stage track's current
 node, which pulses (§8.4.3), a needs-you control, which fades into a slot the layout already reserves, the wordmark's cursor, which blinks while a run on this
-machine is working, and on the PRs page (§8.11) a check's `run` cell, whose stripes slide, and `.prs-spin`, which turns for a merge or a refresh in flight.
+machine is working, and on the PRs page (§8.11) a track cell in the `run` state (Checks, Base or Merge), whose stripes slide, and `.prs-spin`, which turns for a
+merge or a refresh in flight.
 
 **Under reduced motion, shortening is not always cancelling.** The quality floor's blanket rule runs an animation once, instantly, which parks it on its last
 keyframe; where that is not the resting state, the element needs `animation: none` of its own, with `!important` only where the rule it corrects outranks it.
@@ -619,8 +620,8 @@ its switch reads as theirs. Both layouts are offered at every width: the List st
 cards beside a matrix table, two ways to read one fact. Inside a group, and inside a card, rows are oldest first, and repos are ordered by name, so an update
 alone does not reorder them; a PR whose next move changes does change group.
 
-**Cards.** One card per repo, not a kicker over one long list, because what a person can do differs by repo: merge methods, auto-merge, sync. They flow two-up
-where the pane is wide enough (user override, 2026-11-06).
+**Cards.** One card per repo, not a kicker over one long list, because what a person can do differs by repo: merge methods, auto-merge, sync. As many go to a
+row as fit at 520 px, two on the usual desktop pane (user override, 2026-11-06).
 
 **Repo heading** (Cards). The tile is a plain dark branch mark, not a checks tone of the repo's worst row: a failing row already says so (user override,
 2026-11-06).

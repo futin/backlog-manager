@@ -290,8 +290,8 @@ button.rail-count { cursor: pointer }
      forbids restating a `ui-status` token outside the primitives block; a pill with no age has no third span and the rule matches nothing. */
   .rail-menu { flex: none }
   .rail-bar .tracker-chip > span > span:nth-child(3) { display: none }
-  /* In a bar the wordmark is a label rather than a page heading: the prompt drops to 17 px and the cursor scales with it (8 × 17, 6 px from the
-     word). The kicker stays at 11 px where the dashboard's bar draws 10 — guard 3's floor (test/guards/design-guards.test.ts), which this board keeps. */
+  /* In the phone bar the brand loses its padding. The kicker stays at 11 px where the dashboard's bar draws 10 — guard 3's floor
+     (test/guards/design-guards.test.ts), which this board keeps. */
   .rail-brand { padding: 0 }
   /* The mock's full 44 px row, kept for the phone alone: here the row is a
      thumb target rather than a pointer one. */
@@ -951,8 +951,8 @@ button.rail-count { cursor: pointer }
 .set-label { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 240px }
 /* 15/500 over a 13 px hint (§8.6/§8.1's "row name"), scoped to a settings row
    rather than declared on `.set-name` itself: the launch and orchestrate sheets
-   borrow that bare class for their own field labels, which §8.1 sizes at 13 as
-   a control label, and those two surfaces are task 5's to redraw. Scoping keeps
+   borrow that bare class for their own field labels at 13, the size §8.1 gives
+   a subtitle or hint, and those two surfaces are task 5's to redraw. Scoping keeps
    this task's figures inside this task's surface. */
 /* The bare class, left at the figures it has always had: `LaunchSheet` and
    `OrchestrateSheet` draw their field labels with it, and those two surfaces
@@ -1143,8 +1143,8 @@ button.rail-count { cursor: pointer }
    still drawing the header they belonged to; task-39 put Archive on
    `BoardColumn` too, and all six went with the surface that was still asking
    for them. That leaves `--magenta` with no column job at all — the capture
-   dispatch control (`.dispatch-word.capture`) is now its one reader, which
-   §8.2 already recorded as where the tick's hue was heading.
+   dispatch control (`.dispatch-word.capture`) is now one of its readers, and
+   the one guard 8 pins.
    `align-items: center` where the old header baselined: a dot has no baseline
    worth aligning to, and the pill beside the name is a box rather than a word. */
 .board-col-head { display: flex; align-items: center; gap: 8px; min-width: 0 }
@@ -1318,7 +1318,7 @@ button.rail-count { cursor: pointer }
    look. */
 .item-facts { display: flex; flex-direction: column; gap: 14px }
 .item-facts-proj { display: flex; align-items: center; gap: 8px }
-/* 12/400 — §8.1's "project name beside its dot", the same reading the card's
+/* 12/400, §8.1's meta role, the same reading the card's
    foot gives the same pair. */
 .item-facts-proj-name { font-size: 12px; color: var(--ink2) }
 .item-facts-list { display: flex; flex-direction: column; gap: 10px; margin: 0 }
@@ -5093,7 +5093,7 @@ button.rail-count { cursor: pointer }
 
 /* Popover — the panel under a control (§8.7). Absolute against the caller's `position: relative` wrapper, which also holds the opening control, so it hangs
    8 px below it with the right edges together and nothing is measured in JS. A hairline border and the SMALL lift (`0 8px 24px`) rather than the dialogs'
-   `0 24px 64px`: those mean "this is over the page", and a panel that hides nothing and has no scrim must not borrow the same word. `z-index: 20` clears the
+   `0 24px 64px`: those mean "this is over the page", and a panel with no scrim must not borrow the same word. `z-index: 20` clears the
    page's own stacking — Archive's sticky month kickers are 1 and the rail is 5 — and stays below both dialog scrims (60, 70).
 
    `width` reads `--ui-popover-width`, which the component sets inline; an inline `width` would outrank the phone rule below and keep the panel desktop-wide.
