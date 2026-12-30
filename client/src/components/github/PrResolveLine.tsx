@@ -22,7 +22,7 @@ import type { PrResolveState, PullRequestRow } from '../../../../shared/types';
  *
  * Which outcome still shows is `shownOutcome`'s call, never re-derived here (`.claude/rules/board.md`: every derivation has one home in `lib/`). Every shape
  * is a line of text in the why-line's look (`.prs-why`), never a `Chip`: the line sits right under the Merge split and the Open icon, and a 28 px outline
- * chip there read as one more button even as a `<label>` (user report, 2026-11-24). A state draws as a dot and a word, as the Jira card's status does
+ * chip there read as one more button even as a `<label>` (#618). A state draws as a dot and a word, as the Jira card's status does
  * (§8.9), and the one thing to click is the `session ↗` text link. The dot is `aria-hidden`, so the line still reads as its words alone.
  *
  * Every shape carries `role="status"`, as `PrOutcomeLine` does: a Resolve click that stood records no outcome line by design, so this line appearing is the
