@@ -16,7 +16,7 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
 - **`~/.backlog-manager/pr-resolve/` has exactly one writer, `pr-resolve.mjs`; the server only reads it.** The server writes neither outcome nor lock. Its
   copies of the tool's rules (`server/src/agents/pr-resolve.util.ts`) change with the tool. Why:
   [invariants.md](docs/subsystems/invariants.md#backlog-managerpr-resolve-has-exactly-one-writer-and-the-server-only-reads-it)
-- - **`~/.backlog-manager/resolve-parked/` has exactly one writer, `resolve.mjs`; the server only reads it.** Write every file by temp file plus rename, under
+- **`~/.backlog-manager/resolve-parked/` has exactly one writer, `resolve.mjs`; the server only reads it.** Write every file by temp file plus rename, under
   the project's lock and `pr-resolve`'s lock rules: every write renews it, a session without it writes nothing. Never write the run file.
   `$BM_RESOLVE_PARKED_HOME` overrides the home. The writer is `skills/backlog-resolve/tools/resolve.mjs`; the states are in `docs/subsystems/skills.md`.
 - **A tick does at most one unit of work, only when the project is idle, and never executes a plan that still carries `plan-review`.** A new way of being busy
@@ -27,22 +27,22 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
 - **A tick halt is derived from `state.json`'s `recent` and the reset time, never stored, and only a person's Reset clears it.** Change `streakOf` or the
   `tick.json` reader in both copies, `skills/backlog-tick/tools/tick-breaker.mjs` and `server/src/tick/tick-breaker.util.ts`
   (`test/guards/tick-breaker-twin.test.ts`).
-- - **`backlog.mjs` in a tracker project and `jira.mjs` always need the stack up, and say so with exit `5` — save `jira.mjs worktree`.** Read the mode from the
+- **`backlog.mjs` in a tracker project and `jira.mjs` always need the stack up, and say so with exit `5` — save `jira.mjs worktree`.** Read the mode from the
   marker alone; an unreadable one is exit `1`, never a fallback to files. Queue no write offline. Exits: `5` stack down, `6` no answer (say whether a write may
   have landed). `jira.mjs worktree` alone makes no request: never `--force`, `-D`, `prune`, `reset` or a non-`--ff-only` merge there
   (`skills/backlog/tools/backlog.mjs`, `skills/jira/tools/jira.mjs`). Why:
   [invariants.md](docs/subsystems/invariants.md#backlogmjs-in-a-tracker-project-needs-the-stack-up)
-- - **`import` writes the marker first and deletes the files last, and the `bm:imported` footer is its idempotency key.** Delete files only after pass 2, and
+- **`import` writes the marker first and deletes the files last, and the `bm:imported` footer is its idempotency key.** Delete files only after pass 2, and
   nothing on a failure or unbilled counters; never commit. Believe a `bm:imported` footer only as the body's last lines on a `filedByUs` issue (#870). Bill
   counters before the close; put the plan-review mark on the `create`. A new frontmatter key goes into `IMPORT_KEYS` (`skills/backlog/tools/import-lib.mjs`).
   Why: [invariants.md](docs/subsystems/invariants.md#import-writes-the-marker-first-and-deletes-the-files-last)
-- - **`refactors/` is a peer section, not a facet on ideas** Prefix `ref`, the lifecycle of ideas. `kind: chore | debt` passes through the CLI and API
-  untouched, and the client badges only `REFACTOR_KINDS`. `backlog-execute` refuses the section by directory. Why:
-  [invariants.md](docs/subsystems/invariants.md#refactors-is-a-peer-section-not-a-facet-on-ideas)
-- - **`started:` and `phase:` are the lifecycle keys allowed in frontmatter, and neither is a status** Only `start`/`stop` write them, keeping unknown keys and
-  body byte for byte and stamping `updated:`; `move` never does, so `stop` first. A count with nothing to attribute writes no key, never `0`. Of the other
-  tool-written keys, `plan-review` gates by presence (any value but `false`), `points:` is set only by `backlog.mjs points` without restamping `updated:`, and
-  `drift` derives from `groomed-at:`. Enforced by `skills/backlog/tools/backlog.mjs`. Why:
+- **`refactors/` is a peer section, not a facet on ideas**: ideas are new, refactors are existing things to improve. Prefix `ref`, the lifecycle of ideas.
+  `kind: chore | debt` passes through the CLI and API untouched, and the client badges only `REFACTOR_KINDS`. `backlog-execute` refuses the section by
+  directory. Why: [invariants.md](docs/subsystems/invariants.md#refactors-is-a-peer-section-not-a-facet-on-ideas)
+- **`started:` and `phase:` are the lifecycle keys allowed in frontmatter, and neither is a status** — the `status:` ban stands. Only `start`/`stop` write them,
+  keeping unknown keys and body byte for byte and stamping `updated:`; `move` never does, so `stop` first. A count with nothing to attribute writes no key,
+  never `0`. Of the other tool-written keys, `plan-review` gates by presence (any value but `false`), `points:` is set only by `backlog.mjs points` without
+  restamping `updated:`, and `drift` derives from `groomed-at:`. Enforced by `skills/backlog/tools/backlog.mjs`. Why:
   [invariants.md](docs/subsystems/invariants.md#started-and-phase-are-the-lifecycle-keys-in-frontmatter-and-neither-is-a-status)
 - **Every skill CLI ends with `process.exitCode = main(...)`, never `process.exit(main(...))`.** `process.exit()` cuts a piped `--json` payload at 65,536 bytes.
   Never bring it back: whoever adds a timer, server or async child closes the handle. `await main(...)` is for `backlog.mjs`, `api-call.mjs`, `jira.mjs` and
@@ -57,7 +57,7 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
 - **A skill or agent `description:` carries routing only, as a `>-` block scalar with no `Trigger:` trailer; only `backlog-tick`, `backlog-retro` and
   `backlog-resolve` are typed-only.** Guarantees go in the SKILL.md body; `test/guards/skill-descriptions.test.ts` pins the shape and a byte ratchet. Why:
   [skills.md](docs/subsystems/skills.md#descriptions-carry-routing-only)
-- - **Editing `skills/` changes nothing until it is committed, pushed, and `pnpm run plugin:sync` runs.** An install is a copy of the pushed HEAD, never the
+- **Editing `skills/` changes nothing until it is committed, pushed, and `pnpm run plugin:sync` runs.** An install is a copy of the pushed HEAD, never the
   working tree; `scripts/sync-plugin.mjs` refuses dirty, unpushed and behind states. New skills load on the next Claude Code restart. Why:
   [invariants.md](docs/subsystems/invariants.md#editing-skills-changes-nothing-until-commit--push--pluginsync)
 - **`agents/` is part of the plugin's publish surface.** Publish a directory in both `PUBLISHED_PATHS` (`scripts/sync-plugin.mjs`) and the machine's
