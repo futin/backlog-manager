@@ -252,7 +252,7 @@ verdict after §2 cut the tree: a refusal, a stand-down on an item another sessi
 3. **Remove what §2 cut** — only that tree and that branch, and only while the branch has no commits beyond `<base>`:
 
    ```bash
-   git -C <root> rev-list --count <base>..groom/<id>
+   git -C <root> rev-list --count <base>..refs/heads/groom/<id>
    cd <tree> && git status --porcelain
    # files project where start and stop ran, and the item file is the only path listed:
    cd <tree> && git restore --source=HEAD --staged --worktree -- <item path>

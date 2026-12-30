@@ -96,8 +96,8 @@ A later press, or work another session of this skill left. **Never cut, never sq
    ```
 
    Exit `2` from the first → there is none, and the local branch is the whole story. Any other failure stops the session. When there is one and it holds commits
-   the local branch lacks, run §3's `Execute-Base:` proof over exactly those, `rev-list origin/execute/<id> --not execute/<id> origin/<base>` (without
-   `execute/<id>` when there is no local branch): one commit without the line stops the session with its sha.
+   the local branch lacks, run §3's `Execute-Base:` proof over exactly those, `rev-list origin/execute/<id> --not refs/heads/execute/<id> origin/<base>`
+   (without `refs/heads/execute/<id>` when there is no local branch): one commit without the line stops the session with its sha.
 2. Local and remote, where neither contains the other → stop and name both shas, before the claim: which of the two to continue is a question for whoever typed
    the flag. Judge it on the two tips as they are now, before step 4 commits anything. The one thing that answers it is the sentence
    `Merge both copies of execute/<id>.` among the words that came with the trigger: go on, and step 5's first merge joins them.

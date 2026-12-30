@@ -1306,7 +1306,7 @@ test('the body no longer carries the rare-path prose, and the four references ho
   }
   // What stays in the body, each with the reason it cannot leave.
   for (const [needle, rule] of [
-    ['git -C "<base tree>" merge --no-ff --no-edit backlog/<id>', 'the literal merge — the classifier judges the call it sees'],
+    ['git -C "<base tree>" merge --no-ff --no-edit refs/heads/backlog/<id>', 'the literal merge — the classifier judges the call it sees'],
     ['git revert -m 1', 'undoing a completed merge is a revert'],
     ['At most <limit> fix loops per item', 'the fix-loop ceiling, counted in the run file'],
     ['from `status --json` whenever you have not seen that line', 'a driver resumed mid-item has not seen the limit either'],
@@ -2467,7 +2467,7 @@ test('step 9 merges in the base tree explicitly, never wherever cwd happens to b
   // cwd happens to be — correct only while the base is `main`, which is why
   // this would pass every default run and fail exactly the runs the feature
   // exists for.
-  assert.ok(text.includes('git -C "<base tree>" merge --no-ff --no-edit backlog/<id>'), 'the merge no longer names the base tree explicitly');
+  assert.ok(text.includes('git -C "<base tree>" merge --no-ff --no-edit refs/heads/backlog/<id>'), 'the merge no longer names the base tree explicitly');
   // The merge stays a literal Bash call in the body and `merge-check` never runs it: one classifier verdict per call.
   assert.ok(text.includes('merge-check <id>'), 'step 9 no longer calls merge-check before the merge');
   assert.deepEqual(
@@ -2645,8 +2645,8 @@ function projectRootOffenders(text) {
     // HEAD. The range is part of the allowlisted shape, not incidental to
     // it: `git -C "$PWD" diff --name-only` with the range dropped would be
     // HEAD-relative and must fail this guard.
-    { why: 'diff over an explicit <base>...branch range', re: /^diff --name-only refs\/heads\/<base>\.\.\.backlog\/<id>(?=\s|$)/ },
-    { why: 'log over an explicit <base>..branch range', re: /^log --oneline refs\/heads\/<base>\.\.backlog\/<id>(?=\s|$)/ },
+    { why: 'diff over an explicit <base>...branch range', re: /^diff --name-only refs\/heads\/<base>\.\.\.refs\/heads\/backlog\/<id>(?=\s|$)/ },
+    { why: 'log over an explicit <base>..branch range', re: /^log --oneline refs\/heads\/<base>\.\.refs\/heads\/backlog\/<id>(?=\s|$)/ },
     // An abort's own clean-up (references/recovery.md). `-D` skips the
     // merged check, and that check is the only part of `branch -d` that reads
     // HEAD — so `-d` stays off this list, and `-D` is on it for this one
@@ -2658,7 +2658,7 @@ function projectRootOffenders(text) {
   const bareAllowed = [
     { why: '§2 merge probe: asks whether the project root may merge at all, and HEAD into itself changes nothing', re: /^merge --no-ff --no-edit HEAD$/ },
     { why: '§2 tracker merge probe: the same question in the tracker merge\'s shape', re: /^merge --no-ff( -m "")+ HEAD$/ },
-    { why: '§10 summary: printed for the person to run later, never run by the driver', re: /^merge --no-ff backlog\/<id>$/ },
+    { why: '§10 summary: printed for the person to run later, never run by the driver', re: /^merge --no-ff refs\/heads\/backlog\/<id>$/ },
   ];
   // Which tree a `-C` value names. Anything not listed is `unknown`, a variable and an unquoted `$PWD` included.
   const treeNamed = (value) => {
@@ -2774,7 +2774,7 @@ test('SKILL.md carries the tracker push and pull, and leaves the files merge lin
   // The files path is untouched, which is the other half of the claim: a
   // tracker-shaped edit that also rewrote the ordinary merge would pass every
   // assertion above.
-  assert.ok(text.includes('git -C "<base tree>" merge --no-ff --no-edit backlog/<id>'), 'the files merge line changed');
+  assert.ok(text.includes('git -C "<base tree>" merge --no-ff --no-edit refs/heads/backlog/<id>'), 'the files merge line changed');
   // The two below are the tracker ones; a third is a push no tracker rule covers.
   const pushes = pushesWithParagraph(text);
   assert.deepEqual(
@@ -2784,7 +2784,7 @@ test('SKILL.md carries the tracker push and pull, and leaves the files merge lin
   );
   // And each is under a paragraph that says whose it is. A push moved below a files paragraph keeps the list above intact.
   for (const { command, paragraph } of pushes) assert.match(paragraph, /tracker project/, `"${command}" is not introduced as a tracker project's: ${paragraph}`);
-  const filesMerge = fencedBlocks(text).filter((block) => block.includes('--no-ff --no-edit backlog/<id>'));
+  const filesMerge = fencedBlocks(text).filter((block) => block.includes('--no-ff --no-edit refs/heads/backlog/<id>'));
   assert.equal(filesMerge.length, 1, `expected one files merge block, found ${filesMerge.length}`);
   assert.doesNotMatch(filesMerge[0], /\bpush\b/, 'the files merge block pushes');
 });
@@ -2835,7 +2835,7 @@ test('the tracker merge snippet names its branch and carries the review provenan
   const tracker = lines.filter((l) => l.startsWith('git -C "<base tree>" merge --no-ff -m "Merge backlog/<n>'));
   assert.equal(tracker.length, 1, `expected exactly one tracker merge snippet, found ${tracker.length}`);
   const [merge] = tracker;
-  assert.ok(merge.endsWith(' backlog/<n>'), `the tracker merge does not name the branch it merges: ${merge}`);
+  assert.ok(merge.endsWith(' refs/heads/backlog/<n>'), `the tracker merge does not name the branch it merges: ${merge}`);
   assert.ok(merge.includes('-m "Fixes #<n>"'), 'the tracker merge lost its Fixes line');
   assert.match(merge, /-m "Reviewed: approve \(reviews\/<n>-<k>\.md\)"/, 'the tracker merge does not show the classifier the review it passed');
 });

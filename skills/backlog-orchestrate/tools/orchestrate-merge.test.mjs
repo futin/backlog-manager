@@ -564,6 +564,35 @@ test('leftover/worktree 1d: beside a tag of the base\'s name, the leftover probe
   assert.equal(fs.readFileSync(paths, 'utf8').trim(), 'extra.txt');
 });
 
+// The same lookup order on the item's side (#1066): `merge-check` answers about the branch, so the merge a session types after it has to name the branch too.
+// Beside a tag the base already holds, the short name prints `Already up to date.` and exits 0, and the run would record a merge that never happened. The line
+// is read out of SKILL.md, because that text is the command.
+test('leftover/worktree 1e: beside a tag of the item branch\'s name, merge-check answers merge and SKILL.md\'s merge line merges the branch', (t) => {
+  const fx = leftoverFixture(t);
+  gitOk(fx.project, 'tag', `backlog/${LW_ID}`);
+  seedItemBranch(fx, LW_ID);
+  const verdict = verdictOf(mergeCheck(fx, LW_ID));
+  assert.equal(verdict.verdict, 'merge');
+
+  const skill = fs.readFileSync(path.join(path.dirname(SCRIPT), '..', 'SKILL.md'), 'utf8');
+  const lines = skill.split('\n').filter((l) => l.startsWith('git -C "<base tree>" merge --no-ff --no-edit '));
+  assert.equal(lines.length, 1, `expected one files merge line, found ${lines.length}`);
+  const command = lines[0].replaceAll('<base tree>', verdict.baseTree).replaceAll('<id>', LW_ID);
+  const env = { ...process.env, GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com' };
+  const sh = (line) => spawnSync('bash', ['-c', line], { cwd: fx.project, env, encoding: 'utf8' });
+  const merged = path.join(verdict.baseTree, 'extra.txt');
+
+  // The short name first: exit 0 with nothing merged is what makes this fixture the reported one.
+  const short = sh(command.replace('refs/heads/', ''));
+  assert.equal(short.status, 0, short.stderr);
+  assert.ok(!fs.existsSync(merged), 'the short name merged the branch, so this fixture does not reproduce the tag case');
+
+  const full = sh(command);
+  assert.equal(full.status, 0, full.stderr);
+  assert.ok(fs.existsSync(merged), `the merge line left the item's work out of the base: ${command}\n${full.stdout}`);
+  assert.equal(gitOk(verdict.baseTree, 'rev-list', '--parents', '-n', '1', 'HEAD').trim().split(' ').length, 3, 'HEAD is not a merge of two parents');
+});
+
 test('leftover/worktree 2: a branch alone is `reattach`; worktree checks the existing branch out (extra commit present), created "reattached"', (t) => {
   const fx = leftoverFixture(t);
   seedItemBranch(fx, LW_ID);

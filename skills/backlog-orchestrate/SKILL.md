@@ -536,7 +536,7 @@ Act on `verdict`:
 
   ```bash
   git -C "$PWD/.worktrees/<id>" status
-  git -C "$PWD" log --oneline refs/heads/<base>..backlog/<id>
+  git -C "$PWD" log --oneline refs/heads/<base>..refs/heads/backlog/<id>
   ```
 
   — then ask, best-effort, exactly as pre-flight does, and take one of two answers:
@@ -1127,17 +1127,18 @@ three outcomes and why `--force` is never the way round.)
 On `merge`, merge:
 
 ```bash
-git -C "<base tree>" merge --no-ff --no-edit backlog/<id>
+git -C "<base tree>" merge --no-ff --no-edit refs/heads/backlog/<id>
 ```
 
 `--no-ff` so every item is one identifiable merge commit in the base's history even when it could have fast-forwarded; `--no-edit` so no editor opens in a
 session that has no terminal to open one in. The explicit `-C` is what makes this land in the base tree — the version of this command before run-scoped bases
-had none and relied on the main tree being the cwd, which is true only while the base is `main`.
+had none and relied on the main tree being the cwd, which is true only while the base is `main`. The branch is named by its full ref because beside a tag of
+the same name git merges the tag instead, prints `Already up to date.` and exits 0.
 
 **In a tracker project the merge carries `Fixes #<n>`, and `--no-edit` gives way to three `-m` flags:**
 
 ```bash
-git -C "<base tree>" merge --no-ff -m "Merge backlog/<n>: <title>" -m "Fixes #<n>" -m "Reviewed: approve (reviews/<n>-<k>.md)" backlog/<n>
+git -C "<base tree>" merge --no-ff -m "Merge backlog/<n>: <title>" -m "Fixes #<n>" -m "Reviewed: approve (reviews/<n>-<k>.md)" refs/heads/backlog/<n>
 ```
 
 `<k>` is the review that approved it — §7's count, `1` to `3`; the `Reviewed:` line is what shows the classifier the review (Tracker: `references/tracker.md` §9,
@@ -1293,7 +1294,7 @@ branch to run it on when the base is not `main`. **In a `pr` run that branch is 
 degraded or not), and when the run also opened a PR, name the PR first and say each branch merges only after it has landed, rebased onto `prTarget`:
 
 ```bash
-git merge --no-ff backlog/<id>
+git merge --no-ff refs/heads/backlog/<id>
 ```
 
 Then flag the pairs that will fight: two branches that touch a common path mean a conflict for whichever is merged second, regardless of which base commit
@@ -1303,7 +1304,7 @@ is merge-base relative, so it isolates each branch's own changes correctly regar
 `<base>` there as `prTarget`):
 
 ```bash
-git -C "$PWD" diff --name-only refs/heads/<base>...backlog/<id> | sort > "<dir>/verify/<id>.branch-paths"
+git -C "$PWD" diff --name-only refs/heads/<base>...refs/heads/backlog/<id> | sort > "<dir>/verify/<id>.branch-paths"
 comm -12 "<dir>/verify/<a>.branch-paths" "<dir>/verify/<b>.branch-paths"
 ```
 

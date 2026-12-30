@@ -133,7 +133,7 @@ If `show`, the refusal gate, the claim race at `start`, or any other stop before
 cut — only the tree and the branch this session made, and only while the branch has no commits beyond `<base>`:
 
 ```bash
-git -C <root> rev-list --count <base>..execute/<id>
+git -C <root> rev-list --count <base>..refs/heads/execute/<id>
 git -C <root> worktree remove <root>/.worktrees/execute-<id>
 git -C <root> branch -D execute/<id>
 ```
