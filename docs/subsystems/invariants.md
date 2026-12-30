@@ -2145,8 +2145,8 @@ carry the per-item reason (it names the path, and nothing else in the UI does), 
 one, a session in that repo or a higher `LOOKBACK_HOURS`. That reason states the missing path as fact and the lookback only as a likelihood ("the dashboard does
 not list X — most likely no Claude session there…"), because every reader of the string is one step removed from the dashboard's own answer: the server holds a
 project map for up to `PROJECT_TTL_MS`, and a browser tab holds a copy of that. It used to assert the lookback flatly, which is what made a stale block
-_confidently wrong_ rather than merely late — it sent people to open a session in a repo that already had one (bug-13, `client/src/lib/gate-view.ts`). Environment-level blocks render
-no button at all. Never derive a `dirName` from a path to route around this. The membership check behind it (`status.projectPaths.includes(item.projectPath)`,
+_confidently wrong_ rather than merely late — it sent people to open a session in a repo that already had one (bug-13, `client/src/lib/gate-view.ts`). Environment-level
+blocks render no button at all. Never derive a `dirName` from a path to route around this. The membership check behind it (`status.projectPaths.includes(item.projectPath)`,
 in `dispatchGate`, `shared/agent.ts`) is a raw string compare, not a realpath one, even though `agents.service.ts` already calls `realpathSync` elsewhere for
 its own item lookup and could afford one here too: `dispatchGate` is one implementation the board also runs in a browser, which has no filesystem to resolve a
 symlink with, so the server side stays just as literal rather than let the two sides risk giving different answers. Known consequence: a registered project

@@ -529,9 +529,7 @@ const RAIL_SUB_LABEL: Record<RunsMode, string> = {
 };
 
 /**
- * The Settings tree's labels, and — exactly like `RAIL_SUB_LABEL` above — the
- * only labels these two pages have: Settings draws no in-page switch at any
- * width, so there is no second wording for this one to fall out of step with.
+ * The Settings tree's labels. Settings also has a switch in its band (`SettingsView`, the one page that does), so its two labels must match these.
  *
  * Two pages, not three: the card is the scope now. Whether a change affects
  * anybody but yourself is answered by the card's own pill (`this browser` /

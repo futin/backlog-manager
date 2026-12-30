@@ -7,12 +7,12 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
 - **A starting entry blocks what a run file blocks, on every surface** (bug-21). Pass `starting` to `runClaimBlock` (`shared/agent.ts`), required, never a `[]`
   default; the block is project-wide. The toolbar Orchestrate control stays, its sheet disabling Execute alone (`executeBlock`, `lib/groom-draft.ts`). `POST
   /api/agents/orchestrate` refuses a starting project with `RUN_IN_PROGRESS_CODE`. `runHoldsItem` takes no `starting`.
-- **Escape has one owner, and the topmost dialog is the only one that closes.** No surface binds its own `window` listener (bug-23): a dialog joins through
+- **Escape has one owner, and the topmost dialog is the only one that closes.** No surface binds its own Escape listener (bug-23): a dialog joins through
   `ui/Modal` or `ui/FormSheet`, anything else calls `hooks/useDialogEscape.ts` (`ReleasesDrawer`, `closeOnEscape={false}`). While its write is out, a sheet
   passes `busy` (the Skills editors hold likewise) and a confirm whose guard serves other controls `held`; `test/guards/one-home.test.ts` lists the exceptions.
 - **ui-kit draws the version chip and the What's new drawer; this board only maps its tokens and places the chip.** Never restyle a `.uk-*` class or set a
-  non-public `--uk-*`; map tokens in `client/src/styles.css`, and pass no `renderNotes`. No ancestor of `.rail-foot` may clip.
-  `test/guards/ui-kit-guard.test.ts`, `ui-kit-tokens.test.ts`.
+  non-public `--uk-*`; map tokens in `client/src/styles.css`. Nothing may clip the chip's 44 px hit area: `.rail` clips on a phone, and `.rail-foot`'s margins
+  keep the overhang inside it. `test/guards/ui-kit-guard.test.ts`, `ui-kit-tokens.test.ts`.
 - **The strip's height and the well's gap are one token, `--main-gap`, read by the strip and the Runs page — never a px literal.** Design guard 9
   (`test/guards/design-guards.test.ts`) pins it. `App.tsx` renders the tracker chip in one home chosen by `useNarrow`, never two hidden by CSS.
 - **Board-versus-Archive is derived from `updated ?? lastCommit ?? created` and the run payload, never stored.** Use `isStale`/`leavesBoard`
@@ -60,15 +60,15 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
 - **"Queue wait is not work."** Read how long an item took from `itemDurationMs` (`client/src/lib/run-time.ts`), never by subtracting stamps yourself; machine
   time (`runStageTotals`) counts `MACHINE_STAGES` only, so `pending` is never added to a machine-time total.
 - **A client poller built on `useCoalescedFetch` never has two of its own requests in flight: its timer is armed by an answer, and a trigger that lands
-  mid-flight folds into one follow-up (`useTrackers`, `useJira` and `useJiraMentions` are the deliberate exceptions, #231).** No poller is a `setInterval`; use
-  `useRefreshing` or `useCoalescedFetch`/`Poll` (exceptions: `useNewestReadPoll`). Pass the signal to `sendGet`. Outside exceptions, a polled value's writer
-  calls `supersede`, checks `isCurrent()`.
-- **A settings save goes through `useSettingSave`, never a POST the hook sends itself (#1024).** Only a 4xx is a refusal (`writeFailure`); after any other
-  failure a whole-config card stays `locked` until a read succeeds. `useTicks().reset` is no settings save. `hooks/useSettingSave.ts`;
-  `test/guards/one-home.test.ts`.
+  mid-flight folds into one follow-up (`useTrackers`, `useJira` and `useJiraMentions` are the deliberate exceptions, #231).** No poller is a `setInterval`: use
+  `useRefreshing`, `useCoalescedFetch`/`Poll` or `useNewestReadPoll`. Pass `sendGet` the signal. Writing what it polls: `supersede` on install, `isCurrent()` in
+  the read (`useGitlab` by hand).
+- **A settings save goes through `useSettingSave`, never a POST the hook sends itself (#1024).** It covers the five writes `one-home.test.ts` lists; other
+  settings writes (sync intervals, table widths, dashboards, Jira's) keep their own. Only a 4xx is a refusal (`writeFailure`); after any other failure a
+  whole-config card stays `locked` until a read succeeds. `useTicks().reset` is no settings save. `hooks/useSettingSave.ts`.
 - **Every client GET goes out through `sendGet(url, read, signal?)` (`client/src/lib/http.ts`), the only file that calls `fetch` (#915).** Never call `fetch`
-  elsewhere. A caller's `signal` adds to the deadline; `sendJson` is the write twin. Abort a one-off read that a newer one or a close retires, unless surfaces
-  share it or it is a POST (`useFetched.ts`). `test/guards/one-home.test.ts`.
+  elsewhere. A caller's `signal` adds to the deadline; `sendJson` is the write twin. `useFetched` aborts a one-off read that a newer one or a close retires;
+  prefer it. A shared read or a POST runs on. `test/guards/one-home.test.ts`.
 - **`linkBase` becomes an href**, so `clampSettings` routes it through `clampOrigin` — URL-parsed, `http(s)` only. The one settings key a hand-edited
   localStorage value could turn into script execution.
 - **Every derivation has one home in `lib/`, and every look more than one surface draws has one home in `components/ui/`.** Twenty-one behaviours once copied
@@ -92,4 +92,4 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   checkbox is disabled under `HOLD_REASON`, its tick survives, and an untick narrows. With nothing else left, `ALL_ON_HOLD` refuses first.
 - **Every component cites its `.claude/DESIGN.md` subsection in a header comment.**
 - **A dashboard entry marked `local` is this machine, never a remote.** Judge it per read with `isThisMachine` (`shared/local-dashboard.ts`). A run on it still
-  sends `machine`. A local entry sends `accountId`, never account text; the claim and origin joins skip it (`lib/dashboards.ts`).
+  sends `machine`. A local entry sends `accountId`, never account text; the claim and origin joins skip it (`lib/dashboards.ts`, `shared/pr-origin.ts`).

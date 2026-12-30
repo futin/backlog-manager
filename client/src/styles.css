@@ -35,8 +35,8 @@
 :root {
   --body-pad: 24px;
   /* The shell strip's height, and the gap the well leaves above itself — ONE token, read by `.topstrip` and subtracted by `.runs-board`, `0px` in
-     the 700 px block where the strip is not drawn (design guard 9; the tracker strip spec, §1.1). Kept as literals, retuning one and not the other would give
-     the Runs page a scrollbar exactly the strip's height. The dashboard's own figure. */
+     the 700 px block where the strip is not drawn (design guard 9; the tracker strip spec, §1.1). Were they two literals, retuning one and not the other
+     would give the Runs page a scrollbar exactly the strip's height. The dashboard's own figure. */
   --main-gap: 50px;
   /* Split into three named edges, because the card's face is padded 14/16/12
      (DESIGN.md §8.3): the top edge is deeper than the bottom, since the title

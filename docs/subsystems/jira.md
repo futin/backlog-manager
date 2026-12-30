@@ -725,12 +725,12 @@ Setup maps a repo; an unreadable list (`markUnreachable`) or agents off leaves t
 
 The review sheet: `DeliveryPane.onReview` is threaded through `JiraDetail` into `JiraView`'s launch state, and `JiraLaunchSheet` takes a `review` prop — one
 pressed action tile, a locked `continue` branch (`useBranchState`'s `locked` argument) and the candidate repos only. `JiraRunMenu` never offers `review`; its
-label (`JIRA_BUILTIN_LABELS.review`, `Review the MR`) exists for the sessions list. The split (`ReviewRow`) is drawn by `NextRow` under every expanded target
-whose open lead MR's next step is a review (DESIGN.md §8.9.6).
+label (`JIRA_BUILTIN_LABELS.review`, `Review the MR`) exists for the sessions list. The split (`ReviewRow`) is drawn by `NextRow` under an expanded target
+whose open lead MR's next step is a review, where one can start (DESIGN.md §8.9.6).
 
 The look is DESIGN.md §8.9.1 (`Run ▾` and the strip), §8.9.2 (the modal's row), §8.9.3 (Skills) and §8.9.5 (the launch sheet). `Run ▾` is never hidden
-for the dashboard's sake (`JiraRunMenu`'s header), and `useDialogEscape`'s header says which dialogs share the Escape stack. The browser still never talks to Jira or the dashboard: every
-request below is to this server.
+for the dashboard's sake (`JiraRunMenu`'s header), and `useDialogEscape`'s header says which dialogs share the Escape stack. The browser still never talks
+to Jira or the dashboard: every request below is to this server.
 
 - **`Run ▾`** (`components/jira/JiraRunMenu.tsx`) is one component for the card's marker row and the Detail dialog's agent column. It decides nothing:
   `runChipState(issue, status, sessions)` (`lib/jira-actions.ts`) answers `no-repo` (a dashed chip that opens nothing, its title naming `Jira › Setup ›
