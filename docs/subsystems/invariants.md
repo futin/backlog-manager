@@ -3799,7 +3799,7 @@ sheet's draft) is the difference between two different INSTRUCTIONS — "drain t
 `ids` list into every
 launch that has one flagged row. Two costs follow. The queue snapshot freezes: an item committed while the sheet sat open would be dropped from a run the person
 believes is draining everything. And the board would be overruling the orchestrator's own gate on the strength of a preview that says outright it is not
-authoritative — the same reasoning `emptySelection`'s comment already gives for not refusing an empty queue.
+authoritative. (An empty queue is refused, and that is no exception: there is no launch there to freeze, only a session that would report nothing to do.)
 
 It also buys almost nothing. The run skips a flagged item at the cost of one gate verdict: no dispatch, no worktree, no session. What the person actually lacked
 was the information, so they get the chip, the run's own verdict string verbatim, and a `deselect uncommitted (N)` button that narrows the selection the same

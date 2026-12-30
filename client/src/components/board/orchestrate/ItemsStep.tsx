@@ -4,7 +4,7 @@ import { actionLabel, holdBlock } from '../../../../../shared/agent';
 import { Chip } from '../../ui/Chip';
 import { Pill } from '../../ui/Pill';
 import { Select } from '../../ui/Select';
-import { ALL_IN_PROGRESS, hiddenText, pointsSummary, pointsText, splitByPoints } from '../../../lib/orchestrate-draft';
+import { hiddenText, pointsSummary, pointsText, splitByPoints } from '../../../lib/orchestrate-draft';
 import { POINTS } from '../../../../../shared/types';
 import type { StepProps } from './types';
 
@@ -46,9 +46,9 @@ export function ItemsStep({ draft }: StepProps) {
     visible.filter(({ item }) => isSelected(item.id)),
     maxPoints
   );
-  // Nothing to list because sessions hold all of it: the empty state says so itself, so the refusal line below, the same sentence, stays out. A row on hold
-  // is something to list.
-  const allInProgress = listed.length === 0 && queue.length === 0 && inProgress > 0;
+  // Nothing to list, so the queue is empty and refused: the refusal is drawn as the empty state, and the line below, the same sentence, stays out. A row on
+  // hold is something to list, and so is a queue the limit hides, which still has its hidden count and chips.
+  const nothingListed = queue.length === 0 && listed.length === 0;
   const noteIds = useId();
   // The hold is asked of the rule itself rather than handed down as a list, so a row here and the item's own card cannot disagree.
   const rows = listed.map((row, index) => ({ ...row, held: holdBlock(row.item), noteId: `${noteIds}-${index}` }));
@@ -102,10 +102,9 @@ export function ItemsStep({ draft }: StepProps) {
           state is created; both phrases earn their place, as two
           sentences to two readers at two times. It is offered as the
           NAME of the usual case rather than asserted of all N rows
-          (review round 2, Minor): the queue preview deliberately lists
-          ungroomed bugs and tasks too — see `queue` above — so a
-          flagged-and-ungroomed row exists and "groomed on disk only"
-          is false of it. Keeping the shared phrase and scoping it
+          (review round 2, Minor): a row groomed at main and edited
+          since is flagged too, and "groomed on disk only" is false
+          of it. Keeping the shared phrase and scoping it
           costs one parenthesis; dropping it would cost the one link
           between this screen's words and the groom skill's.
 
@@ -135,8 +134,8 @@ export function ItemsStep({ draft }: StepProps) {
 
       {/* Absent over an empty queue, where there is nothing to limit —
           unless a limit is already set: the queue is polled and can empty
-          under an open sheet, and the refusal below then tells the person
-          to lift a limit this must still be here to lift. */}
+          under an open sheet and fill again, and a limit still in force
+          must stay on screen to be lifted. */}
       {(queue.length > 0 || maxPoints !== null) && (
         <div className="orchestrate-points-row">
           <label className="orchestrate-points-field">
@@ -156,8 +155,8 @@ export function ItemsStep({ draft }: StepProps) {
         </div>
       )}
 
-      {queue.length === 0 && listed.length === 0 ? (
-        <div className="drawer-empty">{allInProgress ? ALL_IN_PROGRESS : 'nothing groomed and open in this project'}</div>
+      {nothingListed ? (
+        <div className="drawer-empty">{refusal}</div>
       ) : (
         <>
           {/* Buttons rather than a tri-state header checkbox: an
@@ -198,10 +197,8 @@ export function ItemsStep({ draft }: StepProps) {
                   {/* Labelled by id, which is both unique in this
                       list and the exact string the request carries —
                       so the accessible name names the thing being
-                      selected rather than describing it. An
-                      ungroomed row is never disabled: the run
-                      really will queue it, gate it and report it.
-                      One on hold is, because the run refuses it
+                      selected rather than describing it. A row on
+                      hold is disabled, because the run refuses it
                       and a tick here would promise otherwise. */}
                   <input
                     type="checkbox"
@@ -226,8 +223,7 @@ export function ItemsStep({ draft }: StepProps) {
                         that to are the ones on this screen — and the run
                         really will queue this row, gate it and report
                         it, which is why the checkbox stays enabled and
-                        the row stays in the list, as an ungroomed
-                        row's does.
+                        the row stays in the list.
 
                         The word stays `uncommitted` rather than forking
                         into one word per fate (review round 1, Minor;
@@ -284,8 +280,8 @@ export function ItemsStep({ draft }: StepProps) {
           blocking it here means the state can never reach a screen
           that would have to explain itself all over again. The words are
           `selectionRefusal`'s: a points limit has two of its own, and
-          the one for a queue wholly in progress is drawn above. */}
-      {refusal !== null && !allInProgress && <div className="sheet-note">{refusal}</div>}
+          the one for an empty list is drawn above. */}
+      {refusal !== null && !nothingListed && <div className="sheet-note">{refusal}</div>}
     </div>
   );
 }

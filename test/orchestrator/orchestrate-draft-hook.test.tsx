@@ -189,11 +189,21 @@ describe('useOrchestrateDraft — the points limit', () => {
     const { limit, draft, rerender } = await open();
     limit(5);
     rerender({ items: [] });
-    expect(draft().refusal).toBe('nothing in this queue is scored 5 or below. Raise the limit, or pick any.');
+    expect(draft().refusal).toBe('nothing groomed and open in this project');
     expect(draft().emptySelection).toBe(true);
     act(() => draft().start());
     expect(draft().busy).toBe(false);
     expect(launches).toEqual([]);
+  });
+
+  it('refuses start when the only open items are ungroomed, and lets go once one is groomed', async () => {
+    const { draft, rerender, launch } = await open([{ ...scored(1, 2), groomed: false }]);
+    expect(draft().refusal).toBe('nothing groomed and open in this project');
+    act(() => draft().start());
+    expect(launches).toEqual([]);
+    rerender({ items: [scored(1, 2)] });
+    expect(draft().refusal).toBeNull();
+    expect('ids' in (await launch())).toBe(false);
   });
 
   it('ticks a newly groomed row under the limit, since the set was never narrowed', async () => {
@@ -243,9 +253,8 @@ describe('useOrchestrateDraft — the points limit', () => {
 /** An item a run stopped for a person is listed and can never be part of the run, whatever the ticks, the limit or the order say. */
 describe('useOrchestrateDraft — items on hold', () => {
   const HOLD: ItemHold = { kind: 'parked', at: daysAgoStamp(1), commentId: 9001, run: 'run-1' };
-  const FREE = [scored(1, 2), scored(2, 3), scored(3, 8), { ...scored(4, 1), groomed: false }];
-  /** `#4` is held too, but ungroomed: the run only reports such an item, so it stays a row like any other. */
-  const FOUR = FREE.map((i) => (i.id === '#2' || i.id === '#4' ? { ...i, hold: HOLD } : i));
+  const FREE = [scored(1, 2), scored(2, 3), scored(3, 8), scored(4, 1)];
+  const FOUR = FREE.map((i) => (i.id === '#2' ? { ...i, hold: HOLD } : i));
   const rowIds = (rows: { item: BacklogItem }[]): string[] => rows.map((r) => r.item.id);
 
   it('lists the held item in its place and counts it nowhere', async () => {

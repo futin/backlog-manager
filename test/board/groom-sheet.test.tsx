@@ -170,7 +170,7 @@ describe('the switch', () => {
 
   it('cannot start an execute run once one is live, on a sheet that was already open', async () => {
     stub();
-    const { rerender } = await renderSheet();
+    const { rerender } = await renderSheet({ items: [item('task-9', 'tasks', { groomed: true })] });
     await press('next');
     await press('next');
     expect(screen.getByRole('button', { name: 'start' })).toBeEnabled();

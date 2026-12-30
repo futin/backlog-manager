@@ -1,5 +1,6 @@
 import {
   ALL_IN_PROGRESS,
+  NOTHING_GROOMED,
   ALL_ON_HOLD,
   arrangeOrder,
   branchOptions,
@@ -63,16 +64,18 @@ function item(over: Partial<BacklogItem>): BacklogItem {
 const ids = (s: Set<string>): string[] => [...s].sort();
 
 describe('orchestrateQueue', () => {
-  it('keeps open bugs and tasks only, each with its action, in input order', () => {
+  it('keeps groomed open bugs and tasks only, each with its action, in input order', () => {
     const rows = orchestrateQueue([
       item({ id: 'idea-1', section: 'ideas', groomed: null, path: '/i1' }),
       item({ id: 'ref-1', section: 'refactors', groomed: null, path: '/r1' }),
       item({ id: 'task-9', section: 'tasks', status: 'done', path: '/t9' }),
       item({ id: 'bug-1', section: 'bugs', groomed: false, path: '/b1' }),
+      item({ id: 'bug-2', section: 'bugs', groomed: true, path: '/b2' }),
+      item({ id: 'task-1', section: 'tasks', groomed: false, path: '/t1' }),
       item({ id: 'task-2', section: 'tasks', groomed: true, path: '/t2' })
     ]);
     expect(rows.map((r) => [r.item.id, r.action])).toEqual([
-      ['bug-1', 'groom'],
+      ['bug-2', 'execute'],
       ['task-2', 'execute']
     ]);
   });
@@ -124,7 +127,7 @@ describe('splitInProgress', () => {
 describe('splitHeld', () => {
   const hold: ItemHold = { kind: 'parked', at: '2026-12-26T10:00:00Z', commentId: 9001, run: 'run-1' };
 
-  it('sets a held item apart in place, and keeps an ungroomed one, which the run only reports', () => {
+  it('sets a held item apart in place, and never sees an ungroomed one, held or not', () => {
     const { queue, held } = splitHeld(
       orchestrateQueue([
         item({ id: '#1', path: '/p1', points: 2 }),
@@ -133,7 +136,7 @@ describe('splitHeld', () => {
         item({ id: '#4', path: '/p4', points: 1, groomed: false, hold })
       ])
     );
-    expect(queue.map((r) => r.item.id)).toEqual(['#1', '#3', '#4']);
+    expect(queue.map((r) => r.item.id)).toEqual(['#1', '#3']);
     expect(held.map((r) => r.item.id)).toEqual(['#2']);
   });
 });
@@ -242,9 +245,8 @@ describe('pointsSummary', () => {
 });
 
 describe('selectionRefusal', () => {
-  it('says nothing is under the limit when nothing is visible, an empty queue included', () => {
+  it('says nothing is under the limit when the limit hides every row', () => {
     expect(selectionRefusal(6, 0, 0, 1, 0, 0)).toBe('nothing in this queue is scored 1 or below. Raise the limit, or pick any.');
-    expect(selectionRefusal(0, 0, 0, 5, 0, 0)).toBe('nothing in this queue is scored 5 or below. Raise the limit, or pick any.');
   });
 
   it('asks for one item when rows are visible and none is ticked', () => {
@@ -252,14 +254,19 @@ describe('selectionRefusal', () => {
     expect(selectionRefusal(6, 6, 0, null, 0, 0)).toBe('pick at least one item, or select all to drain the queue.');
   });
 
-  it('refuses nothing for a ticked row, or for an empty queue without a limit', () => {
+  it('refuses nothing for a ticked row', () => {
     expect(selectionRefusal(6, 3, 2, 5, 0, 0)).toBeNull();
     expect(selectionRefusal(6, 6, 6, null, 0, 0)).toBeNull();
-    expect(selectionRefusal(0, 0, 0, null, 0, 0)).toBeNull();
+  });
+
+  it('says nothing is groomed when the queue is empty for no other reason, limit or not', () => {
+    expect(NOTHING_GROOMED).toBe('nothing groomed and open in this project');
+    expect(selectionRefusal(0, 0, 0, null, 0, 0)).toBe(NOTHING_GROOMED);
+    expect(selectionRefusal(0, 0, 0, 5, 0, 0)).toBe(NOTHING_GROOMED);
   });
 
   it('says everything is being worked on when that is why the queue is empty, limit or not', () => {
-    expect(ALL_IN_PROGRESS).toBe('every open bug and task here is already being worked on.');
+    expect(ALL_IN_PROGRESS).toBe('every groomed bug and task here is already being worked on.');
     expect(selectionRefusal(0, 0, 0, null, 2, 0)).toBe(ALL_IN_PROGRESS);
     expect(selectionRefusal(0, 0, 0, 5, 2, 0)).toBe(ALL_IN_PROGRESS);
   });

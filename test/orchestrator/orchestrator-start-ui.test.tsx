@@ -341,7 +341,7 @@ describe('toolbar Orchestrate button', () => {
     ['github', ['Merge to main', 'Leave branches for me', 'Open a PR into main']],
     ['files', ['Merge to main', 'Leave branches for me']]
   ])('opens the sheet for a %s project with the merge modes that source offers', async (source, labels) => {
-    stub({ projects: [{ ...PROJECTS[0], source }] });
+    stub({ projects: [{ ...PROJECTS[0], source }], items: [fakeItem({ projectPath: PROJECTS[0].path })] });
     await renderNarrowed(source === 'github' ? 'github' : 'files');
     await userEvent.click(await screen.findByRole('button', { name: 'Orchestrate' }));
     await userEvent.click(await screen.findByRole('button', { name: 'next' }));
@@ -647,7 +647,8 @@ describe('OrchestrateSheet', () => {
           // A tracker project by default: the three-option picker is the shape most of this block's cases were written against, and the files / null /
           // unsupported shapes override it in the cases that pin the refusal.
           source="github"
-          items={[]}
+          // One groomed item, because a sheet with none cannot leave step 1. Untouched, it sends no `ids`, so a case about another field reads the same body.
+          items={[fakeItem()]}
           spawnMaxPermission="acceptEdits"
           now={Date.now()}
           executeBlock={null}
@@ -800,10 +801,9 @@ describe('OrchestrateSheet', () => {
   // orchestrate run can never touch (`GATE_SECTIONS = { bugs, tasks }`,
   // orchestrate.mjs). The expectation is inverted below; a refactor joins the
   // fixture so the other half of `deriveAction`'s 'groom' answer is pinned
-  // too, and the ungroomed BUG that was already here now carries the load of
-  // proving the fix was not over-applied into "groomed bugs and tasks only".
-  // Against the old code the two `queryByText` lines fail.
-  it('previews only the open bugs and tasks a run can actually queue, and labels itself a preview', async () => {
+  // too. The ungroomed bug is out as well since the sheet has a Groom side:
+  // that is where it is listed, and a run would only report it.
+  it('previews only the groomed open bugs and tasks, and labels itself a preview', async () => {
     // Every call overrides `path` along with `id`: `fakeItem`'s default path
     // names task-1 specifically, so leaving it unoverridden across the six
     // items here would collide `queue`'s own `key={item.path}` six ways.
@@ -855,9 +855,7 @@ describe('OrchestrateSheet', () => {
     await renderSheet({ items });
 
     expect(screen.getByText('Groomed task')).toBeInTheDocument();
-    // An ungroomed BUG stays: the run queues it, gates it, and reports it as
-    // ungroomed — which is exactly what this screen is for.
-    expect(screen.getByText('Ungroomed bug')).toBeInTheDocument();
+    expect(screen.queryByText('Ungroomed bug')).not.toBeInTheDocument();
     // Ideas and refactors do not: `deriveAction` says 'groom' for both, but
     // the run's own queue is bugs and tasks, so listing them here would
     // promise work that can never happen.
@@ -872,6 +870,12 @@ describe('OrchestrateSheet', () => {
   it('says so, rather than rendering an empty box, when nothing in the project is queueable', async () => {
     await renderSheet({ items: [fakeItem({ status: 'done' })] });
     expect(screen.getByText(/nothing groomed and open/i)).toBeInTheDocument();
+  });
+
+  it('disables next when every open bug and task is still ungroomed', async () => {
+    await renderSheet({ items: [fakeItem({ id: 'bug-1', section: 'bugs', groomed: false, path: '/abs/alpha/backlog/bugs/open/bug-1.md' })] });
+    expect(screen.getByText('nothing groomed and open in this project')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'next' })).toBeDisabled();
   });
 
   // The empty-state's other route, and the one the section filter opened: a
@@ -1218,12 +1222,9 @@ describe('OrchestrateSheet', () => {
     });
   });
 
-  /* An ungroomed item is a legal pick. The run really will queue it, gate
-     it and report it as ungroomed — information, not an error — which is the
-     same reasoning the preview itself is built on (see `queue`'s comment in
-     OrchestrateSheet.tsx). Disabling its checkbox would be this screen
-     claiming an authority over the gate that it explicitly does not have. */
-  it('lets an ungroomed row be selected like any other', async () => {
+  /* An ungroomed item is on the Groom side alone. Leaving it out is no pick of the reader's, so it must not turn the whole-queue request into a list: one
+     groomed before its turn is meant to join the run. */
+  it('offers no checkbox for an ungroomed item, and an untouched launch still sends no ids', async () => {
     const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
     await renderSheet({
       items: [
@@ -1238,22 +1239,12 @@ describe('OrchestrateSheet', () => {
       ]
     });
 
-    expect(boxFor('bug-2')).toBeEnabled();
-    await userEvent.click(screen.getByRole('button', { name: /select none/i }));
-    await userEvent.click(boxFor('bug-2'));
+    expect(boxFor('bug-1')).toBeChecked();
+    expect(screen.queryByRole('checkbox', { name: 'select bug-2' })).not.toBeInTheDocument();
     await toModes();
     await userEvent.click(screen.getByRole('button', { name: 'start' }));
-
     await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].body).toEqual({
-      project: '/abs/alpha',
-      permissionMode: 'acceptEdits',
-      mergeMode: 'merge',
-      questionMode: 'park',
-      fixLoopLimit: 2,
-      base: 'main',
-      ids: ['bug-2']
-    });
+    expect(calls[0].body).not.toHaveProperty('ids');
   });
 
   // --- Items somebody is already working on -------------------------------
@@ -1282,7 +1273,7 @@ describe('OrchestrateSheet', () => {
   it('refuses next when every item is in progress', async () => {
     await renderSheet({ items: THREE.map(stamped) });
     expect(screen.getByRole('button', { name: 'next' })).toBeDisabled();
-    expect(screen.getByText('every open bug and task here is already being worked on.')).toBeInTheDocument();
+    expect(screen.getByText('every groomed bug and task here is already being worked on.')).toBeInTheDocument();
   });
 
   it('refuses next once the only ticked item goes in progress, and starts nothing', async () => {
@@ -1380,29 +1371,14 @@ describe('OrchestrateSheet', () => {
     expect(screen.getByText(/pick at least one/i)).toBeInTheDocument();
   });
 
-  /* An empty queue is not an empty selection. There are no rows to check, so
-     there is nothing to narrow, and the sheet keeps its pre-selector
-     behaviour: start stays live and sends a plain whole-queue request. The
-     preview is only an approximation of the gate (its own disclaimer says
-     so), so refusing to start here would be the board overruling the tool on
-     the strength of a derivation it already admits is not authoritative. */
-  it('leaves start live for an empty queue, with no ids and no checkboxes', async () => {
-    const calls = stubOrchestrate({ ok: true, status: 201, body: { sessionId: 'sess-9' } });
-    await renderSheet({ items: [fakeItem({ status: 'done' })] });
-
+  /* An empty queue used to start a plain whole-queue run, on the ground that the preview is only an approximation of the gate. It is refused now: that run
+     spends a session to report that there was nothing to do, and an item the list is behind on arrives with the next poll, which is the second half here. */
+  it('disables next for an empty queue, and enables it once a groomed item arrives', async () => {
+    const { rerender } = await renderSheet({ items: [fakeItem({ status: 'done' })] });
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
-    // An empty queue is emphatically NOT the "nothing ticked" state task-20's
-    // Next guard refuses — there is nothing to tick — so the wizard has to
-    // walk all the way to a live Start.
+    expect(screen.getByRole('button', { name: 'next' })).toBeDisabled();
+    rerender({ items: [fakeItem()] });
     expect(screen.getByRole('button', { name: 'next' })).toBeEnabled();
-    await toModes();
-    expect(screen.getByRole('button', { name: 'start' })).toBeEnabled();
-    await userEvent.click(screen.getByRole('button', { name: 'start' }));
-
-    await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].body).toEqual({
-      project: '/abs/alpha', permissionMode: 'acceptEdits', mergeMode: 'merge', questionMode: 'park', fixLoopLimit: 2, base: 'main'
-    });
   });
 
   // =====================================================================

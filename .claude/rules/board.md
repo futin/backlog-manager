@@ -335,9 +335,12 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
 - **A points limit on the Orchestrate sheet always sends `ids`, even when every row passes it.** Without them the request is the whole queue, and an item
   groomed a minute later joins the run above the limit. A row the limit hides, unscored ones included, is not in the run; its tick survives. The limit opens on
   `any` and is stored nowhere. `resolveSelection` and every count take the VISIBLE queue (`splitByPoints`, `lib/orchestrate-draft.ts`).
+- **The Orchestrate sheet's Execute side lists groomed items only.** `orchestrateQueue` (`lib/orchestrate-draft.ts`) keeps the rows whose `deriveAction` is
+  `execute`; an ungroomed one is on the Groom side, so it is in no count and not in the hidden line. An untouched sheet still sends no `ids` for
+  it. An empty list refuses `next` and Start (`selectionRefusal`).
 - **The Orchestrate sheet leaves out what a session is grooming or executing, and counts it.** Its queue is `splitInProgress`'s `free`
   (`lib/orchestrate-draft.ts`), by the card's own `progressBlock` and `BoardView`'s `now`. The count comes first in the hidden line. It sends no `ids` for them:
-  the runner has the same gate. The ticks still cover every open row, so an untick survives, and `narrowed` reads the held ones. With everything in progress,
+  the runner has the same gate. The ticks still cover every groomed row, so an untick survives, and `narrowed` reads the held ones. With everything in progress,
   `ALL_IN_PROGRESS` refuses.
 - **A held item stays in the Orchestrate sheet's list and out of everything else.** `splitHeld` takes it out of `queue`; only `listed` has it, limit or not. Its
   checkbox is disabled under `HOLD_REASON`, its tick survives, and an untick narrows. With nothing else left, `ALL_ON_HOLD` refuses first.

@@ -629,7 +629,7 @@ is what a single groom offers, and refused items are listed there under the erro
 
 The orchestrate sheet's items step opens with the points row: `max points` and its 36 px `Select` (§8.6) at the left, the count of what is ticked and its points
 at the right, wrapping to two lines when the sheet is narrow. What the limit hides is one muted note on the line below, beside `select all`, drawn only when
-something is hidden. A groomed row on hold stays listed, its checkbox disabled and unticked (an ungroomed one is a row like any other, because a run only reports it), with the reason on a line of its own under the title, in the title's column, in 12 px `--ink2`. In a
+something is hidden. The list is the groomed items alone; an ungroomed one is on the Groom side. A row on hold stays listed, its checkbox disabled and unticked, with the reason on a line of its own under the title, in the title's column, in 12 px `--ink2`. In a
 row the score sits between the title and the action word, right-aligned at a fixed width in tabular digits, so the numbers read as a
 column; `—` is an item nobody scored. It is plain text and never a pill or a tone: a score is not a state. The `uncommitted` pill follows the title's last word
 and wraps with it, so nothing stands right of the action word and the column holds on a flagged row too.

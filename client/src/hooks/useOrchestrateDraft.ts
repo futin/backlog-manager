@@ -57,11 +57,11 @@ export interface OrchestrateDraft {
   setBase: (base: string) => void;
   branches: string[];
   mergeCoverage: MergeCheckResult | null;
-  /** The open bugs and tasks a run can take: nobody is working on them and none is on hold (`splitHeld`'s `queue`). What the steps count and order. */
+  /** The groomed bugs and tasks a run can take: nobody is working on them and none is on hold (`splitHeld`'s `queue`). What the steps count and order. */
   queue: QueueRow[];
-  /** The ids of ALL open bugs and tasks, the ones in progress included, because `selected` speaks about all of them. */
+  /** The ids of ALL groomed open bugs and tasks, the ones in progress included, because `selected` speaks about all of them. */
   queueIds: string[];
-  /** How many open bugs and tasks `queue` leaves out because a session holds them. */
+  /** How many groomed bugs and tasks `queue` leaves out because a session holds them. */
   inProgress: number;
   /** The `max points` pick, `null` for "any". */
   maxPoints: Points | null;
@@ -362,7 +362,7 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
   const { visible } = splitByPoints(queue, maxPoints);
   const visibleIds = visible.map(({ item }) => item.id);
   const listed = rows.filter((row) => held.includes(row) || visible.includes(row));
-  // The rows in progress and those on hold keep their ticks: `selected` speaks about every open row, so one that is released or cleared while the sheet is
+  // The rows in progress and those on hold keep their ticks: `selected` speaks about every groomed row, so one that is released or cleared while the sheet is
   // open comes back as the person left it. Only those the limit would show count here, so a row above it stays out of `select all`, `select none` and
   // `narrowed` whether a run could take it or not.
   const leftOutIds = splitByPoints([...inProgress, ...held], maxPoints).visible.map(({ item }) => item.id);

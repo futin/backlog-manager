@@ -9,7 +9,8 @@ import { OrchestrateSheet } from '../../client/src/components/board/OrchestrateS
 import { ReviewerGroup } from '../../client/src/components/settings/ReviewerGroup';
 import { SettingsProvider } from '../../client/src/hooks/useSettings';
 import { DEFAULT_REVIEW_CONFIG } from '../../shared/agent';
-import type { AgentsStatus, ReviewConfig, ReviewSetting } from '../../shared/types';
+import type { AgentsStatus, BacklogItem, ReviewConfig, ReviewSetting } from '../../shared/types';
+import { daysAgoDate } from '../helpers/dates';
 import { homeOnly } from '../helpers/offers';
 
 /**
@@ -27,6 +28,33 @@ const AGENTS_STATUS: AgentsStatus = {
   spawnAvailable: true,
   spawnMaxPermission: 'auto',
   projectPaths: []
+};
+
+/** The one item the Orchestrate sheet needs before it lets anyone past its first step. */
+const GROOMED: BacklogItem = {
+  id: 'task-1',
+  title: 'a task',
+  created: daysAgoDate(2),
+  started: '',
+  tags: [],
+  updated: '',
+  lastCommit: '',
+  phase: '',
+  groomElapsed: 0,
+  executeElapsed: 0,
+  groomTokens: 0,
+  executeTokens: 0,
+  kind: '',
+  section: 'tasks',
+  status: 'open',
+  project: 'alpha',
+  projectPath: '/abs/alpha',
+  groomed: true,
+  path: '/abs/alpha/backlog/tasks/open/task-1.md',
+  source: 'files',
+  url: null,
+  assignee: null,
+  untyped: false
 };
 
 const HINT = 'review.json could not be read — showing defaults. Saving replaces it.';
@@ -428,7 +456,7 @@ describe('the Orchestrate sheet Reviewer section', () => {
           project="/abs/alpha"
           projectName="alpha"
           source="github"
-          items={[]}
+          items={[GROOMED]}
           spawnMaxPermission="acceptEdits"
           now={Date.now()}
           executeBlock={null}
