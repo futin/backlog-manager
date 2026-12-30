@@ -39,16 +39,19 @@ A passage stays in a doc when it holds at least one of:
 
 and passes both of these:
 
-4. **It is not already said where it is enforced.** A reason the comment at the enforcing code gives, or a test's name and header give, is a restatement in
-   a doc.
+4. **It is not already said where it is enforced.** A reason the comment at the enforcing code gives, or a test's name and header give, is a restatement in a
+   doc.
 5. **It is today's reason, not the road to it.** Which change added which case, what a count used to be and which phase built what belong to git. The failure
    that made the rule stays, in one sentence, with its issue number.
 
 **Where a reason lives** follows from how many programs it binds:
 
 - **One place in the code enforces it** → a comment there. No section in `invariants.md`.
-- **It binds two or more programs** (skill CLIs, the server, the client, a spawned session, another machine, GitHub), so no single file can carry it → a section
-  in `invariants.md`.
+- **Hand-kept copies that a guard test compares** (the `*-twin` suites) → that test's header, which already names every copy. Rules each tool obeys on its own,
+  held by one guard, such as the time limit on every spawn, go the same way.
+- **It binds two or more programs and no test can hold it** (who writes a file and who only reads it, the order of a claim, who may merge) → a section in
+  `invariants.md`. The section states the contract and the reason in a few sentences, also when a comment somewhere gives part of it; test 4 then cuts only the
+  detail.
 
 ## Goals
 
@@ -101,8 +104,8 @@ in the wrong group moves to the other one, and the PR says so.
 
 - *Files with one writer:* `registry.json`, the run file, the usage-limit hold, `retro/`, `tick/`, `pr-resolve/`, `tick.json`, the dashboards setting, the Jira
   settings.
-- *The run and its controls:* pause, stop, the two merge sections, `git revert -m 1`, merge mode, `merged`/`branched`, PR mode, question mode, `runner-fix:`, a
-  board-started run, the watchdog, session cost, remote runs.
+- *The run and its controls:* pause, stop, the two merge sections, `git revert -m 1`, merge mode, `merged`/`branched`, PR mode, question mode, the fix-loop
+  limit, `runner-fix:`, a board-started run, the watchdog, session cost, remote runs.
 - *Backlog vocabulary and the skills:* what a tick does, `started:`/`phase:`, `refactors/`, publishing `skills/`, dispatch derives the action, the source
   marker, path-scoped rules in a worktree, `backlog.mjs` in a tracker project, `import`.
 - *The tracker:* the GitHub token, a repo whose sync is off, the five caches, no item files, the claim protocol, the `bm:` marker, an outsider's pin, a held
@@ -118,7 +121,8 @@ queue wait, the rail), the dispatch and resume internals, the Jira and GitLab mo
 skill-tool exit and timeout rules, the security headers, and the section that records why the file is one document (its decision becomes one line in the file's
 opening).
 
-A section title that stays keeps its wording, so its anchor holds. A link to a section that goes is removed or pointed at the enforcing file, wherever it is.
+A section title that stays keeps its wording, so its anchor holds. A twin rule among the sections above goes to its suite's header when `CLAUDE.md` does not
+link it, so the count may end below 47. A link to a section that goes is removed or pointed at the enforcing file, wherever it is.
 
 ### 3. `.claude/rules/`: short instructions
 
@@ -128,7 +132,8 @@ rules. Soft target: 41,000 words to about 12,000. `paths:` lines do not change.
 
 The rule in `CLAUDE.md` that says a rule file "is the one home of its rules' mechanism — never the reasoning" is reworded: the mechanism's home is the code, the
 rule file says what to obey, and the reason is at the code or, for a cross-program rule, in `invariants.md`. The *Rule files* and *Invariants* intros say the
-same.
+same. The headline stands byte-equal in `.claude/rules/tests.md`, so both change in one PR. `agents/backlog-reviewer.md` stays as it is: it reads the rule file
+whose `paths:` cover a changed file and rates a broken hard limit as Critical, and every rule keeps its headline there.
 
 ### 4. The other subsystem docs and the overview
 
@@ -161,8 +166,11 @@ most.
   `.claude/rules/` file or `.claude/DESIGN.md` that does not exist, or a section of one (`#anchor`, `§name`, `DESIGN.md §8.9.1`) that does not. Globs, templates
   and made-up fixture paths are skipped or listed as exceptions with a reason. It also checks the anchors in links between the reference docs. A reference that
   is already wrong is fixed in the PR that adds it.
+- **The new guard must run on docs-only PRs.** `scripts/ci-scope.mjs` picks suites by the quoted paths they contain, so the suite names `CLAUDE.md`,
+  `.claude/rules` and the docs folders literally, and `scripts/ci-scope.test.mjs` gets a case for each.
 - **`dialog-count-docs.test.ts` goes.** It keeps three copies of a count in step, and there will be one. Its one check on code, the hook's own comment, goes
-  with it; `dialog-escape.test.tsx` tests the behaviour.
+  with it; `dialog-escape.test.tsx` tests the behaviour. `scripts/ci-scope.test.mjs` expects the suite to be picked for `board.md` and `invariants.md`; those
+  two expectations go in the same PR.
 - **Other tests that read doc text** (the skill suites that pin a sentence of `invariants.md` or `skills.md`, `tracker-labels.test.ts`, the DESIGN readers) are
   checked one at a time. A test that pins a kept contract stays and follows the new wording. A test that only pins a copy goes with the copy, and the PR lists
   it.
@@ -172,13 +180,21 @@ most.
 One PR in audit-manager, independent of the ones here:
 
 - `references/trim.md` gains tests 4 and 5 above. Its "keep verbatim" line becomes: keep contracts verbatim; keep a decision's reason, not its history.
-- Its "edit only the doc" step stays for unattended runs. An attended run may move a reason to a comment at the enforcing code, with the user's yes.
-- The `docs` section of `skills/audit/references/dimensions.md` states the three tests a second time, for the auditors. It gains tests 4 and 5
-  in the same PR, or an audit would not flag what the trim removes. That repo changes the file only with a spec, so its PR carries a short one.
+- Its "edit only the doc" step stays for unattended runs. An attended run may move a reason to a comment at the enforcing code, with the user's yes. The step
+  forbids that today because a source edit makes other docs stale; a comment-only commit does so too, so the attended run restamps after it lands, as PR 8 does
+  here.
+- `references/authoring.md` states the three tests as well, and gains 4 and 5 with it.
+- The `docs` section of `skills/audit/references/dimensions.md` states the three tests a second time, for the auditors. It gains tests 4 and 5 in the same PR,
+  or an audit would not flag what the trim removes. That repo changes the file only with a spec, so its PR carries a short one.
 
-Here, `docs/.docs-sync.yml` loses the raised caps, except where a doc is still over 300 lines after the cut with only earning content; that needs the user's own
-reason. `remote-machine.md` and the PR template get their missing entries, which clears the two layout violations the checker reports today. The older copy of
-the skill in `~/claude-global` is already being retired on branches there and is not part of this.
+Here, `docs/.docs-sync.yml` loses the raised caps of `api.md`, `board.md`, `jira.md` and `skills.md`. Two raised caps stay: `README.md` at 550, since it is not
+cut, and `invariants.md`, from 7,000 to 700, because about 47 cross-program rules do not fit in 300 lines and the file stays one document. `development.md` is
+12 lines over today and is trimmed under 200 in PR 5. A doc that still does not fit is left over its cap and listed for the user; nobody writes a new exemption.
+
+The two layout violations the checker reports today go in PR 1: the PR template becomes an out-of-scope entry, and `remote-machine.md`, which has no stamp, is
+read in full, listed and stamped at the PR's base commit, before the first commit, so the stamp survives the squash. The file asks for bootstrap's sign-off
+before an edit; the user's approval of this spec is that sign-off. The older copy of the skill in `~/claude-global` is already being retired on branches there
+and is not part of this.
 
 ## Order
 
@@ -194,9 +210,13 @@ the skill in `~/claude-global` is already being retired on branches there and is
 | 8 | After 7 merges: every kept doc read in full is restamped, the raised caps go |
 
 - A PR takes a kept section when its rule file does, so no section waits on another PR. A PR too large to review is split by rule file.
-- PRs 2 to 7 run one after another, because they share `invariants.md` and `CLAUDE.md`. No board run should be live in this repo while one of them is open: a
-  run's items edit the same docs. The old branches `backlog/863`, `866`, `879`, `882` and `883` also hold edits to `invariants.md`; their issues are closed, so
-  they are leftovers and block nothing.
+- PRs 2 to 7 run one after another, because they share `invariants.md` and `CLAUDE.md`.
+- **`main` is not frozen.** Before each merge, `main` is merged into the branch, and every passage that `main` changed in a doc the PR cuts goes through the
+  move pass again. PRs are kept small enough to merge the day they open. Board runs and ticks in this repo are held while one is open, on both machines, because
+  their items edit the same docs; the user switches the ticks off and on.
+- `origin/execute/1045` is open work (issue #1045, no PR yet) that edits `rules/skills.md` and `skills.md`. PR 5 waits for it or takes its text in.
+- The old branches `backlog/863`, `866`, `879`, `882` and `883` also hold edits to `invariants.md`; their issues are closed, so they are leftovers and block
+  nothing.
 - Stamps wait for PR 8: `main` merges by squash, which orphans a stamp set on a branch.
 - Titles are `docs:` or `test:`, so none cuts a release. A comment moved into `skills/` reaches the installed plugin at the next `pnpm run plugin:sync`; nothing
   depends on it.
@@ -207,7 +227,8 @@ the skill in `~/claude-global` is already being retired on branches there and is
 - Every PR: `pnpm run typecheck`, the guards that read docs, and the suites that name a changed doc; CI runs the rest.
 - PRs 2 to 7: a script compares each changed source file with its base, comments left out, and finds no difference outside test files.
 - PRs 2 to 7: one fresh reviewer gets the deleted text and the move table, opens every row, and looks for a reason that is in neither the table nor a kept doc.
-- PR 8: docs-sync reports no dead link, no layout violation and no stale doc; the word counts are printed beside the ones above.
+- PR 8: docs-sync reports no dead link, no layout violation, no stale doc and nothing over its cap that was not listed for the user; the word counts are printed
+  beside the ones above.
 
 What this cannot prove is that no reason was lost. The table and the reviewer lower the risk, and git keeps every deleted section.
 
@@ -224,6 +245,9 @@ What this cannot prove is that no reason was lost. The table and the reviewer lo
 - `CLAUDE.md`'s headlines stay as they are. They are the floor every session pays for, and they already carry no mechanism.
 - Long code comments are left alone.
 - The 120-word cap on a linked rule bullet, and every target size.
+- Twin rules live in their guard's header, not in `invariants.md`.
+- `invariants.md` keeps a raised cap, 700 lines instead of 7,000, and `README.md` keeps its 550.
+- `main` is not frozen; only board runs and ticks in this repo are held while a cut PR is open.
 
 ## Left to the builder
 
