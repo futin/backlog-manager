@@ -620,7 +620,8 @@ test('`worktree remove --force` never enters a fenced block in any skill', () =>
   // worktree that is still registered. Nothing in the cleanup path may copy
   // it: after `failed to delete` the registration is already gone, so
   // `--force` answers `is not a working tree` and deletes nothing.
-  const skills = fs.readdirSync(path.join(path.dirname(SKILL_MD), '..'));
+  const root = path.join(path.dirname(SKILL_MD), '..');
+  const skills = fs.readdirSync(root);
   // The one legitimate forced remove: pr-resolve's second detached tree, which that session made itself a few lines earlier to re-run a failing check on
   // the base. It holds no work, only that check's output, which a plain remove would refuse over.
   const allowed = { 'pr-resolve/SKILL.md': ["git -C '<root>' worktree remove --force '<baseTree>'"] };
@@ -630,8 +631,10 @@ test('`worktree remove --force` never enters a fenced block in any skill', () =>
     // Equal, not a filter: a second copy of the excepted line fails, and so does a scanner that stops reaching it.
     assert.deepEqual(bad, allowed[file] ?? [], `${file} runs a forced worktree remove:\n${bad.join('\n')}`);
   }
+  // Against a second listing made another way, not a minimum count: a list that lost some skills still passes every check above and any minimum below the total.
   const read = texts.map(([file]) => file);
-  assert.ok(read.filter((f) => f.endsWith('/SKILL.md')).length >= 6, `expected to have read every skill body, read ${read.join(', ')}`);
+  const present = fs.readdirSync(root, { recursive: true }).filter((f) => /^[^/]+\/(SKILL|references\/[^/]+)\.md$/.test(f));
+  assert.deepEqual(read.sort(), present.sort(), 'the scan no longer reads every skill body and every reference');
   assert.ok(read.includes('backlog-orchestrate/references/recovery.md'), `expected to have read the references too, read ${read.join(', ')}`);
 });
 
