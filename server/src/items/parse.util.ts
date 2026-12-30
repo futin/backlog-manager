@@ -1,4 +1,5 @@
 import { POINTS, type Points, type Section } from '../../../shared/types';
+import { hasMarkerLine } from '../tracker/marker.util';
 
 /** Signals a malformed item file. The scanner catches exactly this type and
  *  reports the file instead of failing the whole index. */
@@ -139,6 +140,9 @@ export function headingLines(lines: string[]): number[] {
   return lines.flatMap((raw, i) => (readLine(top, expandTabs(raw.replace(/\r$/, ''))) && raw.trimStart().startsWith('## ') ? [i] : []));
 }
 
+// A tracker body's groom anchor, the comment `drift-lib.mjs` stamps on its last line.
+const GROOMED_AT_LINE = /^<!-- bm:groomed-at [0-9a-f]{7,64} -->[ \t]*$/;
+
 /**
  * The text under one `## Heading`, up to the next heading or end of body,
  * trimmed. Case-insensitive on the heading because these files are written by
@@ -153,6 +157,8 @@ export function headingLines(lines: string[]): number[] {
  * `extractSection` matches the START case-insensitively too (#639), so the readers — this one, the tick's twin and drift-lib's — agree on both ends.
  *
  * Both ends are picked from `headingLines`, so a `## ` line inside a code fence is content and neither starts nor ends a section (#1045).
+ *
+ * The groom anchor is no content: it sits in a tracker body's last section, and an empty one holding only that comment read as filled.
  */
 export function sectionText(body: string, heading: string): string {
   const lines = body.split('\n');
@@ -162,6 +168,7 @@ export function sectionText(body: string, heading: string): string {
   if (at === -1) return '';
   return lines
     .slice(headings[at] + 1, headings[at + 1])
+    .filter((line) => !hasMarkerLine(line, GROOMED_AT_LINE))
     .join('\n')
     .trim();
 }

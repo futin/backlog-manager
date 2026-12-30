@@ -62,8 +62,7 @@ export function parseGroomedAtFooter(body) {
 
 /**
  * The body with every `bm:groomed-at` footer line removed, CRLF normalised to LF and trailing whitespace trimmed. Applied before ANY section is read for
- * drift or hashing: when `## Plan` is the body's last heading, `extractSection` would otherwise carry the footer inside the plan, and a re-stamp alone would
- * change the plan's hash and its path list.
+ * drift or hashing. `extractSection` drops the line by itself, for the callers that hand it a whole body.
  */
 export function stripGroomedAtFooter(body) {
   return (typeof body === 'string' ? body : '').replace(/\r\n/g, '\n').replace(FOOTER_LINES, '').replace(/\s+$/, '')
@@ -166,6 +165,9 @@ export function headingLines(lines) {
  * written by skills following prose instructions, so a `## plan` the board calls groomed must not hash as an empty plan here, nor be refused by the gate as
  * "heading is missing" — that item would be offered every time and never drain (#639). Every gate caller (Plan, Fix, Done when, Outcome) wants the same
  * leniency.
+ *
+ * A `bm:groomed-at` line is no content: the gate gets a tracker body with its footer on, and an empty last section holding only that comment passed as filled.
+ * Both `sectionText` twins drop the line too.
  */
 export function extractSection(body, heading) {
   const lines = body.split('\n')
@@ -173,7 +175,10 @@ export function extractSection(body, heading) {
   const headings = headingLines(lines)
   const at = headings.findIndex((i) => lines[i].trim().toLowerCase() === wanted)
   if (at === -1) return undefined
-  return lines.slice(headings[at] + 1, headings[at + 1]).join('\n')
+  return lines
+    .slice(headings[at] + 1, headings[at + 1])
+    .filter((line) => !FOOTER_LINE.test(line))
+    .join('\n')
 }
 
 /** The section the gate reads for this item: `## Plan` for a task, `## Fix` for a bug. Footer stripped, CRLF normalised. `undefined` for any other section. */

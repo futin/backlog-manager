@@ -111,6 +111,25 @@ const FENCED_CASES: Case[] = [
   )
 ];
 
+/**
+ * A tracker body keeps its groom anchor as an HTML comment on its last line, so it lands in the last section, and the readers are handed the body with it. The
+ * comment draws as nothing: counted as content, an empty `## Plan` or `## Fix` passed the gate and every `deriveGroomed`.
+ */
+const ANCHOR = '\n<!-- bm:groomed-at abcdef1 -->\n';
+const anchored = (name: string, section: Case['section'], body: string, groomed: boolean): Case[] =>
+  [body, crlf(body)].map((text, i) => ({
+    name: `${name}${i === 1 ? ', in CRLF' : ''}`,
+    section,
+    text: `---\ntitle: t\n---\n${text}`,
+    want: { title: 't', runnerFix: false, planReview: false, groomed, body },
+    keys: ['title']
+  }));
+const ANCHORED_CASES: Case[] = [
+  ...anchored('a task whose last section is an empty ## Plan over the groom anchor', 'tasks', `## Plan\n${ANCHOR}`, false),
+  ...anchored('a bug whose last section is an empty ## Fix over the groom anchor', 'bugs', `## Cause\n\nA loop.\n\n## Fix\n${ANCHOR}`, false),
+  ...anchored('a task whose filled ## Plan is over the groom anchor', 'tasks', `## Plan\n\n1. Do the work.\n${ANCHOR}`, true)
+];
+
 const CASES: Case[] = [
   { name: 'an LF task with both marks', section: 'tasks', text: TASK_FRONT + TASK_BODY, want: TASK, keys: KEYS },
   { name: 'the same task in CRLF', section: 'tasks', text: crlf(TASK_FRONT + TASK_BODY), want: TASK, keys: KEYS },
@@ -143,7 +162,8 @@ const CASES: Case[] = [
   { name: 'a byte-order mark before the opening ---', section: 'tasks', text: `\uFEFF${TASK_FRONT}${TASK_BODY}`, want: 'refused', keys: [] },
   { name: 'no closing ---', section: 'tasks', text: TASK_FRONT.replace(/---\n$/, '') + TASK_BODY, want: 'refused', keys: KEYS },
   { name: 'no closing --- in CRLF', section: 'tasks', text: crlf(TASK_FRONT.replace(/---\n$/, '') + TASK_BODY), want: 'refused', keys: KEYS },
-  ...FENCED_CASES
+  ...FENCED_CASES,
+  ...ANCHORED_CASES
 ];
 
 const FULL_READERS = ['server parseFrontmatter', 'backlog.mjs parseFrontmatter', 'orchestrate.mjs parseItemForGate', 'tick-lib.mjs readFrontmatter'] as const;

@@ -344,6 +344,7 @@ A plan is written against one commit and executed against a later one. Four piec
   A `## ` line inside a code fence is content and neither starts nor ends a section (#1045): the hash covers a plan past a `## install` shell comment, and a
   quoted item template grooms nothing. That rule is `headingLines`, one copy each in `import-lib.mjs`, both `drift-lib.mjs` files, `tick-lib.mjs` and the
   server's `parse.util.ts`, run over one table by `test/guards/item-reader-twin.test.ts`; the board, the tick and the gate therefore read the same sections.
+  A `bm:groomed-at` line is not content either, so an empty last section over that footer still reads as empty.
 - **The marker.** `backlog-execute`'s Task path runs `drift` before `executing-plans`. On `drifted`/`unknown` it checks every step: minor drift is adapted and
   listed under `Plan adapted:` in the Outcome; a plan that no longer holds changes no code and writes an Outcome whose first line is exactly
   `Plan no longer holds: <what broke>`, on the existing "nothing moves" path.

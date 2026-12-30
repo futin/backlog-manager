@@ -23,7 +23,10 @@ type Role = 'defines' | 'writes' | 'reads' | 'refuses' | 'exception';
 
 interface Entry {
   roles: readonly Role[];
-  /** The `const` patterns this file may declare — each is handed to the reader, never run by the file itself. */
+  /**
+   * The `const` patterns this file may declare — each is handed to the reader, never run by the file itself. `tick-lib.mjs` runs its one, because a skill's tool
+   * cannot import the reader and the line is in an ISSUE BODY, not a comment. An `exception` would lift the checks on that file's comment marker as well.
+   */
   patterns?: readonly string[];
   /** Required on an exception: why this file may look at a marker without the reader. */
   why?: string;
@@ -36,12 +39,13 @@ const FILES: Readonly<Record<string, Entry>> = {
   'server/src/tracker/claim.ts': { roles: ['writes', 'reads'] },
   'server/src/tracker/tick-outcome.ts': { roles: ['reads'] },
   'server/src/items/items-write.controller.ts': { roles: ['refuses'] },
+  'server/src/items/parse.util.ts': { roles: ['reads'], patterns: ['GROOMED_AT_LINE'] },
   'server/src/tracker/poller.service.ts': {
     roles: ['exception'],
     why: '`keepsBody` decides which comment texts the cache keeps, not what one means: it may keep too many and must never keep too few'
   },
   'skills/backlog-orchestrate/tools/orchestrate.mjs': { roles: ['writes'] },
-  'skills/backlog-tick/tools/tick-lib.mjs': { roles: ['defines', 'writes'] },
+  'skills/backlog-tick/tools/tick-lib.mjs': { roles: ['defines', 'writes'], patterns: ['GROOMED_AT_LINE'] },
   'skills/backlog/tools/import-lib.mjs': {
     roles: ['exception'],
     why: '`bm:imported` is the last line of an ISSUE BODY, not of a comment; whose issues a resumed import may trust is #870’s rule'

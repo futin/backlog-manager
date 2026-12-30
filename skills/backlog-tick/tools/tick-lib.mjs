@@ -243,10 +243,14 @@ export function headingLines(lines) {
   return lines.flatMap((raw, i) => (readLine(top, expandTabs(raw.replace(/\r$/, ''))) && raw.trimStart().startsWith('## ') ? [i] : []));
 }
 
+// Twin: `GROOMED_AT_LINE` in server/src/items/parse.util.ts, a tracker body's groom anchor. Multiline, so that a CRLF line's `\r` does not hide it.
+const GROOMED_AT_LINE = /^<!-- bm:groomed-at [0-9a-f]{7,64} -->[ \t]*$/m;
+
 // Twin: `sectionText` in server/src/items/parse.util.ts. The text under one `## Heading`, up to the next heading or end of body, trimmed; case-insensitive on
 // the heading; `''` for a missing heading and an empty section alike — callers cannot tell the two apart, and for grooming they mean the same. The end boundary
 // may be indented (#348), so an indented `  ## Fix` ends the section above it instead of being swallowed by it. What is a heading is `headingLines`' answer at
-// both ends, so a `## ` line inside a code fence is content (#1045).
+// both ends, so a `## ` line inside a code fence is content (#1045). A `bm:groomed-at` line is none: an empty last section holding only that comment read as
+// filled.
 function sectionText(body, heading) {
   const lines = body.split('\n');
   const wanted = `## ${heading}`.toLowerCase();
@@ -255,6 +259,7 @@ function sectionText(body, heading) {
   if (at === -1) return '';
   return lines
     .slice(headings[at] + 1, headings[at + 1])
+    .filter((line) => !GROOMED_AT_LINE.test(line))
     .join('\n')
     .trim();
 }
