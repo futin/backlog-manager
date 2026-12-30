@@ -7,7 +7,7 @@ interface Note {
 }
 
 /**
- * useDoneNote — how long an item modal's `plan approved` / `review lifted` / `claim released` note stands (#1043, .claude/DESIGN.md §8.7).
+ * useDoneNote — how long an item modal's `plan approved` / `review lifted` / `claim released` note stands (#1043).
  *
  * The three controls that draw one (`PlanApprove`, `ReviewLift`, `ClaimRelease`) each remove a MARK from the item: the plan-review label, the in-review
  * label, the claim. The note has to outlive the mark, because the board hands the modal the re-read item as soon as the write's own re-read lands. It also

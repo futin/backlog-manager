@@ -435,116 +435,57 @@ contents are defined by staleness and rejection, and the month grouping is alrea
 
 ### 8.6 Settings
 
-Settings restates the dashboard's own §8.2 rather than deriving a second version of the same card language
-(`../claude-agents-dashboard/.claude/DESIGN.md:225-246`), and the shell restyle (spec §4.10) draws it the way the shell mock does: a band header — the 19/500
-title over a 13 px line that says where the page saves, the same band every other page on this board opens with (§8.3), with the page switch at its right —
-above borderless `--strip` cards at 16 px radius and 24 px padding, each a title with a scope pill. `SettingsGroup` takes `title` and `pill` separately, because
-the pill answers a different question from the name — whether changing this setting affects anybody but the person changing it — and it now sits on the card,
-where a card that wrote somewhere else would say so, rather than once in the band. General's six cards are `Sources` (`this machine`), `Display`, `Board` and `Dispatch` (`this browser`), then `Time zone` and `Reviewer` (`this machine`); the product cards moved to their
-product's page — Runs › Settings holds `Orchestrator` (`this browser`), `Orchestrator watchdog`, `Backlog tick` and `Orchestrator plugins` (`this machine`), and Jira › Setup holds `Launch defaults` (`this browser`).
-`WatchdogGroup.tsx`'s card is a distinct card from `Orchestrator` beside it, not a second rendering of it, and is rendered from its own file. The redesign restyles the cards,
-not what they group.
+Settings uses the dashboard's §8.2 card language (`../claude-agents-dashboard/.claude/DESIGN.md:225-246`) rather than a second one: a band, then borderless
+`--strip` cards at 16 px radius, each a title with its own scope pill. Rows are boxless, a hairline between them, and a row's control comes from the 36 px
+family.
 
-Rows inside stay boxless: 16 px of vertical padding and a hairline between them, name at 15/500 over a 13 px hint on the left, the control on the right. One 36
-px control family carries every row's control at 12 px radius with a `--hairline2` stroke — `Select`, `NumberField`, a text field and a button. Every choice
-among a few named things is a `Segmented` in its `pill` skin, a recessed `--steel` track under a raised `--strip` option: density, text size, content width,
-`Opens on` (decision 64 — it was a native select, which draws blank when its value matches no option; a `Segmented` marks none of them instead and the row still
-says what is stored), and the page switch in the band. The Runs band's range control is the same component and §8.4.1 asks it for a stroked chip, and the PR
-layout switch asks for `track` (§8.11), so the surfaces disagree through a prop (the design spec's §12.1) and not through a second class family. The on/off rows
-take `Switch`. A number is a stepper: `NumberField`'s ladder mode, `−` and `+` over a fixed ladder with no textbox — the watchdog's three knobs and the tick
-card's four, the last of them (`Largest item to execute`) over the six story-point scores and paired with an off `Switch` — because the server clamps
-or refuses what it is sent and a free field would offer values it will not keep. The one exception is the tick card's
-`Five-hour usage cap` row: a free 1–100 `NumberField` paired with an off `Switch`, because a percentage does not fit a ladder, and the row clamps and rounds
-what it posts. A hint longer than one line goes behind an `ⓘ
-more` button on the row (`SettingsRow`'s `more`: closed by default, `aria-expanded`, the text revealed under the row); the merge-mode doctrine and the PR
-defaults live there. Two choices are not a row: the theme picker is a full-width track of picture cards under its own label (`.set-themes`), each a miniature of
-the board in that theme (`.set-theme-board`) over its name, and the default merge mode is three icon cards (`.set-merge-cards`: a glyph, a title and one line
-each, in `MERGE_MODES` order), because a choice that changes what a run does is worth seeing whole before it is made.
+Two pages, General and Dashboards, picked from the rail's tree (§8.0) and from a `Segmented` in the band. This page alone overrides "the rail is the only
+switch", because a switch inside the page is one tap fewer than the phone's menu. Both write the one stored `settingsScope`.
 
-**One column.** General draws one readable `.set-col`, top to bottom at every width (spec §4.10): the two hand-balanced columns and their 1100 px
-fold are gone, because a row is a label, a one-line description and a control, and a single column of those reads the same on a phone and a desktop. General runs
-`Sources` first — the one report, which every card after it presumes — then `Display`, `Board`, `Dispatch`, `Time zone` and `Reviewer`. The reading order that carried meaning in the columns is kept on Runs › Settings: the watchdog follows the orchestrator pair's subject (what a run
-is started with, then what happens to one that has crashed), on one page again. The two-column `.set-cols` that folds at 1100 px survives where a page has
-two cards that read side by side — GitHub › Settings, Jira › Setup and Runs › Settings — and nowhere on Settings itself.
+The card is the scope, so a card never mixes backends, and the pill sits on the card (`this browser`, `this machine`), not once in the band: whether a change
+affects anybody else differs card by card. It is the neutral `Pill`, the word carrying the distinction. Rejected: a tone of its own, since each of `PillTone`'s
+members names a reading, and a second pill look in the settings block (§12.1).
 
-Settings is TWO pages — General (the old Local and Shared, merged) and Dashboards — picked from the rail's sub-nav tree (§8.0) and from the `General |
-Dashboards` `Segmented` in the band's right slot (spec §3 and §4.10, overriding "the rail is the only switch" for this one page). The two write the one stored
-`settingsScope` — the tree through `setSettingsScope`, the switch through `update` — so they cannot disagree, and the switch is drawn at every width, because
-the phone's rail trees stand open but a switch inside the page is one tap fewer than the menu. The band's subtitle changes with the page and says where it saves
-(Dashboards says `saved on this machine`; General holds both kinds of card, so its line names no single place), which is the one word the old band pill said; the scope pill moved onto each card (`this browser` on
-the browser cards, `this machine` on the host cards and the Dashboards page), all of them the existing `Pill` primitive at `tone="neutral"` with the word carrying the
-distinction, because `PillTone`'s five members each name a *reading* (`live`, `warn`, `bad`, `done`, `neutral`), none of them means "shared", and minting a
-second pill look inside the settings block would be a second home for a primitive, which §12.1 forbids and `test/guards/design-guards.test.ts`'s guard 7 pins. The card
-is the scope, so a card never mixes backends. `Sources` is read-only — one row per source, Files, GitHub, Jira and GitLab,
-each a `StatusPill` (green, or the service's
-own tone for GitHub and Jira, grey while unanswered) over what this machine reaches — and its `.set-link`s are `Open` (Files), `GitHub page` and `Jira setup`,
-drawn only while the section each opens is drawn, so the card never offers a page the rail would refuse. The card's foot says when all four sources last
-answered and carries `Read again`, which sweeps GitHub, Jira and GitLab (`POST /api/github/sweep`, `POST /api/jira/sweep`,
-`POST /api/gitlab/sweep`; a 429's sentence stands under it until the window it names ends, a 409 means nothing is armed and is not an
-error on a card whose job is to say what the machine has) and then re-reads every context. The sync interval the old `Trackers` card carried (task-45, #17) is GitHub › Settings' now: a `Settings` band with a `this machine` pill over a `Sync` card, a `Segmented` `pill` per GitHub repo in the row's right slot, showing the server's answer rather than the click, disabled until the save's refetch has settled (#884), and putting a refusal in the row's hint — a host card on a source's own page, as Jira › Setup's are. Beside it, in the second of the page's two columns (folding to one at 1100 px with the rest), the `Access` card (`GithubAccessGroup`): drawn only while a repo is one the token cannot read, or one whose checks it cannot (`PrRepoView.checksDetail`), never before the first answer and never with no token. Its head carries a `bad` `Pill`, `N without access`, and a `warn` one, `N without checks`, each only while its count is non-zero; its rows are a lead (the PRs page leaves these repos out; each comes back on its own once it can), one row per unreadable repo with GitHub's own `detail` in `--red` (`.set-error`) and no age — `PrRepoView` records no attempt time, so a `checked … ago` would be a guess — then a second lead, `Checks not readable` (the token reads these repos' pull requests but not their check runs or commit statuses, so every PR there shows `checks unknown`), one row per such repo with its `checksDetail` in the same red, a fix note naming the fine-grained token's repository access, **Pull requests: Read and write** (list, update branch, auto-merge), **Contents: Read and write** (merge), **Actions: Read-only** and **Commit statuses: Read-only** (a private repo's checks) and the `BM_GITHUB_TOKEN` variable, never a value, and a muted `N repos readable.`. The second list is warn and not bad because those PRs are drawn and their merge works; only the checks column says `unknown`. It reads `usePullRequestsContext`, the shell's one pull-request read (`PullRequestsProvider`), so it adds no request and the Access card and the rail's GitHub count are one answer. The dispatch status line that used to head a card here is Home's detail on the Dashboards page now. The in-page switch is Settings' alone: Runs' four pages, Jira's and every source's are still switched by the rail's tree or a link threaded down from it. The `Claude Agents` card splits to make the arrangement honest — its three per-device rows become `Dispatch · this device` on General, carrying `open dashboard ↗` onto the `Dashboard link` row that supplies its href, and the status row that stays behind has no control in its right slot at all (it is Home's first line on the Dashboards page now).
+General is one column at every width. Rejected: two hand-balanced columns folding at 1100 px, since a row is a label, a line and a control and reads the same
+down one column on any screen. Two columns stay where two cards read side by side: GitHub › Settings, Jira › Setup, Runs › Settings.
 
-**The GitLab row** (GitLab connection spec §5.2). Read-only like the rest, and with no `.set-link`: GitLab has no page of its own here, and what it polls
-is set in Jira › Setup › Repositories. Its `StatusPill` says `checking…` before the first answer and `unavailable` when that read failed, `not configured`
-(grey) without both variables, `checking…` (grey) while the identity is unanswered, and otherwise the card's word for its tone — red when the site refused the
-token or did not answer, grey for `idle` (connected, but no mapped repo is on the site), amber inside a 429 window, green otherwise (`gitlabTone`,
-`lib/service-status.ts`). The hint's lines (`gitlabLines`) name the variables to set or say the site is not a hostname; `<site> refused the token (<code>) —
-<reason>` or `<site> did not answer — <reason>`; for `idle`, `<user> · <site>` and `no mapped repository is on <site> — found <hosts>`; for `connected`,
-`<user> · <site>`, `N repos mapped via Jira › Setup › Repositories`, one line per problem (`cannot read <path> (403)`, `<repo>: could not read origin`,
-`<path>: first N shown`) and `rate limited — next read in <age>` inside the window. Never the token, never a remote's userinfo.
+Settings' `Segmented`s take the `pill` skin; a surface that wants another look asks through the `skin` prop, not a second class family. The watchdog's and the
+tick card's numbers are steppers over a fixed ladder, because the server clamps or refuses what it is sent and a free field would offer values it will not keep.
+The one exception among them is the tick card's `Five-hour usage cap`, a free 1–100 field beside an off switch: a percentage does not fit a ladder. The theme
+and the default merge mode are pictured cards, not rows.
 
-**Dashboards (the second page).** Not cards in a column but a page of its own, `saved on this machine` in the band, because the machine list, its
-selection and each machine's health and usage outgrew a card. From the top, the Suggest card (`SuggestCard` — the three strategies as a radio group and the
-threshold) spans the well; under it two panes, a list column of 360 px beside the selected machine's detail, which takes the rest; under both a footer carrying
-the file's path and the lead line. A list row reads at a glance — its place in prefer order, a health dot, the name, the account, two usage meters drawn by the
-same `ui/` primitives every other meter uses, labelled `5 h` and `week` — each row its own `--strip` card standing on the well with no enclosing `Sheet`,
-and the selected row keeps that paper with an ink edge. The detail is a `Sheet`: the head with the machine's
-controls, the dispatch status line for Home (setup steps under it while it is unhealthy), the two usage tiles, the models and efforts as pills, and one facts
-list. The facts list is where the account lives — the account pill is the `Account` fact, not the head's — and it is two kinds: Home draws three, `Dashboard`
-(its URL and the `BM_AGENTS_URL` pill), `Account` and `Token`; a remote draws five, adding `Board` and `Machine name` (the claim's `host`) between the URL and
-the account, and its `Token` is `BM_AGENTS_TOKEN_<NAME>`. `Token` is the variable's NAME and `✓ set`, or the not-set sentence — never a value, and never drawn
-as a fault. Every machine but Home has an on/off `Switch` named `Use <name>`, first among the head's controls: a raised control for a state, before the chips
-that act. Off, the list row gains an `off` pill beside the account's, its dot goes quiet and its meters go; the detail's status line reads `turned off — not
-contacted, and not offered for launches`, the usage block is not drawn at all, and the pills and facts stay, because they are still what is stored. The word is
-on the row only — in the head the switch already says it.
-Add and Edit open `DashboardSheet` (§8.7); Remove stays an inline `Confirm` in place of the detail head's controls. The list and the detail draw
-from the file's answer at once; the dots, meters and usage area wait on the separate health-and-usage read and say `checking…` until it lands, so a dead remote
-can never hold the config. The page folds to one column at 1100 px — the list above the detail, the three strategies stacked — and its CSS is own `.dash-page*`
-classes only, so no `.ui-*` primitive is restyled from here (guard 7).
-
-The watchdog group keeps its four rows exactly as `WatchdogGroup.tsx` already writes them — Enabled, Check every, Leave a resumed run alone for, Give up after. What changes is the orientation row above them: the `Live view` line was prose with no control; `task-39` made it a real link, opening Runs › Watchdog through the same pair the rail's sub-nav tree calls (§8.0) — `setRunsMode` and then the shell's own section setter, both handed down from `App` as one prop so the link and the rail cannot come to disagree about the destination. The status line above that link is the phase word only (`stateWord`: `Idle`, `Watching N`, `Off · <reason>`, a `Dot` that is live only while armed) and carries no `checked 12 s ago`: `WatchdogStatus` serves no last-check time, so an age there would be a guess (decision 65). The three ladders are `NumberField` steppers.
+**Dashboards** is a page of its own, not a card in a column: the machine list, its selection and each machine's health and usage outgrew one. The Suggest card
+spans the top, under it a list beside the selected machine's detail; add and edit open a sheet (§8.7), Remove asks inline. A remote machine's on/off is a
+`Switch` first among the detail head's controls, a raised control for a state ahead of the chips that act.
 
 ### 8.7 Overlays
 
-Three shapes, all the dashboard's own. The first two were chosen there after five drawings each (`../claude-agents-dashboard/.claude/DESIGN.md:355-444`) — this board adopts them rather than re-running the comparison — and the third, the drawer, is the dashboard's releases drawer, copied with the version chip it opens from (§8.10).
+Three shapes, all the dashboard's own. The first two were chosen there after five drawings each (`../claude-agents-dashboard/.claude/DESIGN.md:355-444`), and
+this board adopts them rather than re-running the comparison; the third, the drawer, is the dashboard's releases drawer (§8.10).
 
-**Sidecar modal.** `Modal` composes what was `ItemDrawer`'s panel into a modal with air around it — the item modal, since Jira phase 2 the Jira issue modal (§8.9.2), since Jira mentions the mention modal (§8.9.7), and since the reply editor the Write/Preview editor the mention modal's draft box opens (§8.9.7), its four composers: there is no run modal, and none is added here. `--scrim` covers everywhere the drawer used to reserve for desktop alone; the shell is `--strip` at 16 px radius carrying the design's one shell lift, `0 24px 64px` at `--shadow2`; inside it a 290 px facts column sits left of a body with a clean top edge. Max width 1080 px, `calc(100vw / var(--font-scale) - 48px)` below that, full-screen under 700 px with the facts column folding above the body instead of beside it — the dashboard's own sidecar geometry, untouched here because it was never sized for a run in the first place. A composer that passes `head` and `facts` gets the split shape instead (`.ui-modal-split`, the mention modal and the reply editor do; the mention modal also passes `lead`, which weights the columns 1.6 : 1 toward the facts slot, its thread): a full-width head band on `--strip` over two equal-ish columns on `--board`, 1320 px max, the facts slot left and the body right, each scrolling on its own; under 700 px it folds to one column and the whole panel scrolls. `head` with no `facts` is the single shape (`.ui-modal-single`, Jira Detail's alone since the detail tabs, §8.9.2): the same head band over one body column on `--board`, at the split shape's width, the body scrolling under the head.
+**Sidecar modal.** `Modal`: the scrim, a `--strip` panel at 16 px radius with the one shell lift (§5), a 290 px facts column left of a body with a clean top
+edge, full-screen under 700 px with the facts folding above the body. The Jira surfaces pass a `head`, which splits it or draws one column (`Modal`'s header).
+It has four composers, the item, the Jira issue, a mention and the reply editor; a fifth is a design change, not a reuse. The item's facts column also carries
+its actions, a write among them confirmed inline in its place, and the body draws code spans on `--steel`.
 
-Facts: project dot plus name, id, section, created / updated / last commit, `groomed`, tags, `in progress since <started>` with its elapsed reading while a session holds the item (or, once a tracker claim's heartbeat is past the window, `stale claim` — `no heartbeat <age> (since <heartbeat>) · <host>` — in its place, #227), elapsed and token counters when present, the file path, the dispatch control — and under it, for a tracker claim that is not a run's, live or stale, **Stop & release** or **Release claim** (#225, #227, `ClaimRelease`), a 28 px chip whose confirmation is `ui/Confirm` drawn inline in its place, never a second overlay. Between the dispatch control and that one, for an open item carrying the plan-review mark, **Approve plan** (#367, `PlanApprove`): on a tracker item the same 28 px chip and inline confirm — `Approve the plan on <id>? The next tick, or Execute here, can then run it.`, `Approve` / `Keep in review` — then a `plan approved` note in the claim note's 12 px `--ink3`; while the modal shows no text, or a text the server named no hash for, the chip is disabled over a sentence in that same note saying why and what to do (#884); on a files item no request, the line `Approve from a Claude session — the board never writes item files.` over a `Copy prompt` chip that reads `Copied` for two seconds, the prompt drawn below in 12 px `--ink2` for selection by hand when the clipboard is missing or refuses. Between the dispatch control and `Approve plan`, for an open tracker item whose `in-review` label no open PR answers (`inReviewNoPr`), **Lift review** (`ReviewLift`, the in-review-without-PR spec), under the block's whole sentence as visible text in the claim note's 12 px `--ink3` — `in review, but no open PR references this item — execute/<n> is not on origin, last executed on <host>` (#995), since elsewhere it is only a tooltip — and gone once the lift succeeds: the same 28 px chip, titled `remove the in-review label so this item can be executed again`, and the same inline confirm, `Lift review` / `Keep in review`, whose sentence is read off `GET /api/items/held` when it opens — `Checking this machine for execute/<n>…` while the read is out, `execute/<n> still holds work for <id> on this machine — push it and open a PR instead. Lift anyway?` when a branch or worktree is found, `No execute/<n> branch or worktree here. Work left uncommitted in a checkout, or on another machine, does not show up — lift only once you know it is gone or pushed.` when neither is, and `Could not check this machine for execute/<n>. Lift only once you know the work is gone or pushed.` when git could not be asked or the read failed, those last two with `It was last executed on <host>.` after their first sentence when a machine is recorded — Lift enabled in every one of them, since the read informs and never decides; then a `review lifted` note in the claim note's 12 px `--ink3`. After the dispatch control, for an item on hold (`HoldClear`), the hold in the facts' own list — `on hold` with the run's reason as plain text keeping its line breaks (`the run recorded no reason` when it left none), then the run, the machine, the worktree and the branch, each only when the claim recorded it — and under it **Clear hold**: the same 28 px chip and inline confirm, whose sentence says what clearing means for a parked item and for one with questions, `Confirm` / `Keep on hold`, then a `hold cleared` note in the claim note's 12 px `--ink3`. Body: the rendered Markdown at §8.1's scale — 15/400 body, 19/500 headings, code spans on `--steel` — and over it, only when it applies, a `role="status"` line (`.item-body-notice`): `the plan changed while this was open`, or that the item changed and its text could not be read again (#884). That line, and `item file unavailable` when there is no text at all, each stand over a 28 px `Read again` chip.
+There is no run modal. A run's reading is the detail sheet (§8.4.1), always beside the list, which is also the one surface able to hold Pause and Resume for the
+length of a run: a modal a reader opens and closes has no standing place for them.
 
-There is no run modal, and the reason is where the run's own reading already lives. Everything a run modal would have drawn is §8.4.1's detail sheet, always beside the list rather than behind a click — which is also why that sheet, and not a modal, is the one surface able to carry `RunControls` at all: a modal a reader opens and closes has no standing place to hold a Pause or a Resume across the length of a run the way an always-visible sheet does. Its contents stay §8.4.1's alone; this section names it only to say why `Modal` is composed by the four surfaces that need opening and closing, the item, the Jira issue, the mention and the reply editor, and not by the run. The Jira issue modal is the second composer and not a second design (the mention modal is the third, on the same terms, and the reply editor the fourth), and it is right for the reason the run is wrong: it is the same sidecar reading — a facts column and a body — of a ticket instead of an item, opened, read and closed, and it holds no run state, so there is nothing in it that needs a standing place across the length of a run. The Stop's confirmation (bug-53) is not a second modal either: `Confirm` draws inline, in place of the chip that opened it, with no scrim and no lift — a box over the Runs page would sit on top of the very run it is asking about; its composers are the run's Stop, a groom group's stop (§8.3), the item modal's claim release, Clear hold, Lift review and plan approval, Settings' Dashboards page, the board sheet's `Delete board` (§8.9.3), the Skills card's `×` (`JiraSkillsGroup`, §8.9.3) and the Jira modal's `Stop session` (§8.9.2). `Popover` — eleven composers since Jira review skills: the tracker strip's panel, the band's two, the Jira chip's (§8.9.4), the Jira board's picker (§8.9.1), the board sheet's roots search (§8.9.3) `Run ▾`'s panel (§8.9.1) the Jira modal's Move-to panel (§8.9.2) `SessionOpen`'s `Session actions` menu (§8.9.1's deck card and §8.9.2's session card) and `PrActions`' `Merge menu` (§8.11, the split Merge beside every pull request) and the Delivery row's `Review menu` (§8.9.6, the split's `More reviewers` chevron or the ghost `Review ▾`) — is the one other thing that floats, and it is not a modal either: it hangs under the control that opened it with no scrim, a hairline border and the tooltip's small `0 8px 24px` lift (§5) rather than the shell's, and it joins `useDialogEscape` without being counted among the ten dialogs, as `Confirm` does.
+**Confirm and popover.** `Confirm` draws inline, in place of the chip that opened it, with no scrim: a box over the Runs page would cover the run it asks about.
+`Popover` hangs under its control with a hairline border and the tooltip's small lift (§5), no scrim. Neither hides the page it floats over.
 
-**Sheet.** `FormSheet` is `LaunchSheet` and `OrchestrateSheet`'s shell, both keeping every step and field they already have, and since Jira phase 2 `JiraBoardSheet`'s, its third composer (§8.9.3), which draws no steps, since Jira phase 5 `JiraLaunchSheet`'s, its fourth (§8.9.5), which draws none either, and since the Dashboards card stopped editing in place `DashboardSheet`'s, its fifth (§8.6's add and edit forms — an `add dashboard` / `edit dashboard` / `edit home` kicker over the name, the fields in the body, a note, Cancel and Save in the footer), with no steps: scrim, air on every side, 620 px wide, the same shell lift as the sidecar modal, full-screen under 700 px. Controls are §8.6's 36 px family; both sheets open with the `RunOn` group when two or more machines exist — one chip-skinned card per machine with its 5 h and weekly `Meter`s, a not-offered card dashed with its reason in the card — and draw nothing otherwise; the orchestrate sheet's three-step header is a 13/500 stepper on a hairline, and Start stays on the last step alone. The `uncommitted` chip renders as an 11/500 `--amber` pill, its two consequences — absent from `main` is skipped, present-but-edited is executed on `main`'s bytes — still spelled out in words rather than left to the pill's colour alone.
+**Sheet.** `FormSheet`: scrim, air on every side, 620 px wide, the modal's lift, full-screen under 700 px, for a form that starts or saves something. A sheet
+with steps puts a 13/500 stepper on a hairline; one without draws no rule.
 
-The orchestrate sheet has two sides, a track `Segmented` reading `Execute | Groom` at the left of the stepper's row, which wraps on a phone. Execute is the three steps
-below. While a run is live or starting the sheet opens on Groom, Execute is disabled and a note says why, since a phone shows no `title`. **Groom** has two
-steps, `items` and `modes`. Items: a checkbox per section with its count (`Bugs 6`, `Ideas` the one that opens unticked) and `11 of 28 selected · 1 session`,
-the two pinned to the top of the scrolling body on `--strip`, then the more-than-8 warning in 12 px `--amber-ink`, then a row per item in the execute list's own
-shape: checkbox, id, a title that wraps in its column, `groom`. An archived item has no row. A blocked row stays, its checkbox disabled, its reason under the title in 12 px `--ink2`. Modes
-is what a single groom offers, and refused items are listed there under the error, one line each. Mock: `2026-12-29-multi-groom-mockups/groom-sheet-items.jpg`.
+The Orchestrate sheet has two sides, `Execute | Groom`, because both answer one question, what a session should do with this project's items. While a run is
+live or starting it opens on Groom with Execute disabled, and says why in words, since a phone shows no `title`. In Groom a blocked item stays listed, disabled,
+with its reason. In Execute an item's score is plain tabular text in a column of its own, never a pill: a score is not a state. Mock:
+`2026-12-29-multi-groom-mockups/groom-sheet-items.jpg`.
 
-The orchestrate sheet's items step opens with the points row: `max points` and its 36 px `Select` (§8.6) at the left, the count of what is ticked and its points
-at the right, wrapping to two lines when the sheet is narrow. What the limit hides is one muted note on the line below, beside `select all`, drawn only when
-something is hidden. The list is the groomed items alone; an ungroomed one is on the Groom side. A row on hold stays listed, its checkbox disabled and unticked, with the reason on a line of its own under the title, in the title's column, in 12 px `--ink2`. In a
-row the score sits between the title and the action word, right-aligned at a fixed width in tabular digits, so the numbers read as a
-column; `—` is an item nobody scored. It is plain text and never a pill or a tone: a score is not a state. The `uncommitted` pill follows the title's last word
-and wraps with it, so nothing stands right of the action word and the column holds on a flagged row too.
+**Drawer.** ui-kit's `Drawer`, through its `ReleasesDrawer`; this board themes it and restyles none of it (§8.10).
 
-**Drawer.** Since #298 the shell is ui-kit's `Drawer` (`github:futin/ui-kit`, reached through its `ReleasesDrawer`), not a file here — this board themes it
-through the `--uk-*` block in `styles.css` (`--uk-z: 80`, `--uk-zoom`) and passes `narrow` from `useNarrow()`, because the kit's CSS has no media queries. Its
-geometry, panel edge and lift are the kit's and the same in every app (§8.10; ui-kit's README); this board restyles none of it. It stacks above the modal and the sheet, because it opens from the rail with either of them still open.
-
-`useDialogEscape` (`client/src/hooks/useDialogEscape.ts`) is untouched in mechanism: one owner, a module-level LIFO stack, the topmost entry closes and nothing else. What changes is the count it ranks. Its own comment named four dialogs before this redesign — `ItemDrawer`, `LaunchSheet`, `RunDrawer`, `OrchestrateSheet` — and reads **three** after it: the item modal and these two sheets. Jira phase 2 makes the count **five** — the Jira issue modal and the board sheet joined through the two shells, exactly as the next sentence promises a fourth surface would. One further step landed with the overlays: the three no longer call the hook themselves, the two SHELLS do (`Modal`, `FormSheet`), so a fourth surface opened through either joins the stack by construction rather than by remembering to. `RunDrawer` does not hand its slot to a renamed surface; it leaves the stack outright, because its content is now §8.4.1's detail sheet, sitting inline on the Runs page beside the list rather than opening and closing as a dialog at all — there is nothing left there for Escape to close. The rule survives every surface that has ever carried it. The What's new drawer makes it **six**: `ReleasesDrawer` joined through the third shell, `Drawer`, the same way — until #298 moved that shell into ui-kit,
-since when the wrapper calls the hook itself and hands the kit `closeOnEscape={false}`, the one surface that joins by remembering to. `Confirm` joins the stack too while it is drawn, and is not counted among the dialogs: it is not a dialog, but Escape is still the stack's key and not a listener of its own. Jira phase 5 makes the count **seven**: `JiraLaunchSheet` (§8.9.5) composes `FormSheet`, so it joined by construction like the board sheet did, and `JiraView` hosts it once, after the issue modal, so a launch from the modal's `Run ▾` ranks above the modal and one Escape closes the sheet alone. The Dashboards sheet makes it **eight**, `FormSheet`'s fifth composer, joined the same way.
+**Escape** has one owner, `useDialogEscape`'s stack: the topmost entry closes and nothing else. The two shells call it, so a new composer of either joins by
+construction.
 
 ### 8.8 Motion
 
@@ -735,194 +676,36 @@ The dashboard's version chip and What's new drawer, copied rather than redrawn (
 
 ### 8.11 GitHub › PRs
 
-GitHub's second page, between Board and Archive in its tree (`GITHUB_PAGES`), and like every source page switched by that tree alone (§8.0). It lists every open pull request of the registered GitHub repos — forks and other authors included — and offers exactly four writes: merge, arm or disarm auto-merge, update branch (the source-sections spec, Goal 2), and start a headless conflict resolve (the pr-conflict-resolve spec, "The board"). It draws in Settings' language rather than a new one: a band, a toolbar, then one of two layouts, every look a `ui/` primitive's wherever one exists, and its own `.prs-*` classes for layout — guard 7 forbids restyling a primitive from here. The track cell tones (`.prs-track-cell[data-tone]`) and the text-link look (`.prs-textlink`) are page-own looks, because no second surface draws them. It scrolls in the well like Settings and reserves no height, so it reads no strip token (§8.0's `--main-gap` has exactly two readers). Every derivation it prints lives in `client/src/lib/prs.ts`, `lib/pr-run.ts`, `lib/pr-resolve.ts`, `lib/pr-track.ts`, `lib/pr-layouts.ts` and `lib/pr-merge-flow.ts`; `PullRequestsView` and the two layouts (`PrList`, `PrCards`) place them and decide nothing. The page draws ONE of two layouts — the List or Cards — over the same row component, and both carry everything the page does (the layouts paragraphs below).
+GitHub's second page, switched by its tree alone (§8.0). It lists the open pull requests of the registered GitHub repos and offers exactly four writes: merge,
+auto-merge, update branch and a headless conflict resolve. It draws in Settings' language rather than a new one: a band, then one of two layouts, `ui/`
+primitives laid out by page-own `.prs-*` classes. What it says about a pull request is derived in `client/src/lib/`; the layouts place them and decide nothing.
 
-**The band.** `Pull requests` over a live dot and `N open in M repos · polled <age>` (`PrBandSub`; `1 repo` for one) — `N` the sum of each SHOWN repo's `total` (a repo the token cannot read is not counted, see Hidden repos), not of the rows drawn, `M` the shown repos holding at least one open PR, the age the newest shown repo's (`pollAge`, on its own one-second clock; no shown repo read yet, no `· polled …` tail). The dot is the mock's 7 px `--green-solid` span (`.prs-band-dot`), page-local because `Dot` has no such tone and guard 7 forbids restyling it. The layout switch is in the band's trailing slot, right of the title (§ The toolbar and the layout switch); there is no `N open` pill. Until the first answer, and for a server with no token or no registered repo, the sub-line is the static `open pull requests on this machine's GitHub repos` and the slot is empty. Below 700 px the slot wraps under the title at full width and the `Refresh` chip and the layout buttons share it (§ Refresh), so no layout is a sideways scroll away. Before the first answer the page says `loading…`; a failed first read says `pull requests unavailable — <error>`; a failed later read keeps the rows and puts `refresh failed — <error>` above them, because a person part-way through the list should not lose it to one bad poll. A server with no token draws no card at all, only `no token — set BM_GITHUB_TOKEN in .env and restart`: the fix is on the host, so the page says where.
+**The band and the layout switch.** The title over a line of counts and age; `Refresh` and the `List | Cards` switch sit in its trailing slot, not on a row
+under it (user override, 2026-11-06). The switch takes the `track` skin, not §8.6's `pill`, because this page is a port of the dashboard's Management pages and
+its switch reads as theirs. Both layouts are offered at every width: the List stacks its rows rather than the layout vanishing or a table scrolling sideways.
 
-**The toolbar and the layout switch.** The `Segmented` with the `track` skin (`Layout`: `List`, `Cards`, both at every width — `PR_LAYOUT_OPTIONS`) sits in the
-band's trailing slot, after the `Refresh` chip, not under the band (user override, 2026-11-06 — it was a toolbar row under the band; restyle fixes I5) — the
-dashboard's `.seg`, a recessed `--hairline2` ground at 12 px radius under a raised `--strip` option, the ground `FilterBar` draws on the Board's band, and
-deliberately not §8.6's `pill`: this page is a port of the dashboard's Management pages and its switch reads as theirs. Under the band, the toolbar is a row of
-14 px gaps that wraps and holds only the notes: the hidden-repo note when there is one, then `N repos with no open PRs` (`1 repo with no open PRs`;
-`emptyRepoNote`, a second `.prs-toolbar-note` after the hidden-repo note or in its place); with neither note the row is not drawn at all. The choice is stored
-per device (`PR_LAYOUT_KEY`, `usePersistedState`) and read through `parseLayout`, so anything that is not `cards` — an unknown word, or the `inbox` and `matrix`
-an earlier build stored — is the List, the default. Both layouts are offered at every width: the List stacks its rows below a window width (List, below) rather
-than the layout vanishing or a table scrolling sideways. The loading, `no token`, `pull requests unavailable` and `refresh failed` lines sit where the band's
-paragraph puts them, above or instead of the toolbar.
+**List**, the default: one table grouped by next move (Ready to merge, Needs you, Update, In motion, Parked) rather than by severity. It replaced ranked inbox
+cards beside a matrix table, two ways to read one fact. Rows are oldest first and repos ordered by name, so nothing changes slot when a PR updates.
 
-**Hidden repos and the empty states.** A repo whose last read was `forbidden` or `not-found` is one the token cannot read (`splitReach`, `isNoAccess`, `lib/pr-layouts.ts`): no layout is ever handed it — even if an earlier read left it rows, they are not rows to act on — and the band's `N open in M repos` leaves it out. The toolbar says `N repos hidden — no access · GitHub › Settings`, the last part a `.prs-textlink` button (this page's own text-link look: `.set-link` is §8.6's bordered 36 px row control and reads as a button inside a sentence, so it is not borrowed) calling `onOpenSettings`, the shell's pair threaded down from `App` the way the Sources card's links are, so the rail's tree stays the only page switch; Settings' `Access` card (§8.6) names them and the fix. A rate-limited or generic `error` repo is transient and is NOT hidden: its PRs from the last good read stay ranked and actionable, because a failed refresh is no reason to stop offering a merge, and every layout says it once below the list as `Can't read · <repo> — <detail>` (`access` when the server gave no detail; `PrRepoNotes`, `pr-cantread-<repo>`) — never as a row, since a repo that failed is not a pull request. A hidden repo returns on its own with the next read that answers `ok`. A repo the token reads but whose checks it may not (`PrRepoView.checksDetail`, a GraphQL `FORBIDDEN` on `statusCheckRollup` alone) is NOT hidden: every layout draws its PRs with `checks: 'unknown'` — Quiet on their other facts, a neutral `checks unknown` chip, a Checks cell reading `unknown` in the `na` tone rather than `no checks` — and the toolbar says nothing about it, because the sentence and the fix belong on Settings' `Access` card, said once, not on every page that shows the rows. Empty states are checked in this order and are the same in every layout: `no GitHub repo registered` tests the payload's repo list, never the shown one; a payload whose every repo is hidden says `no repo this token can read`; shown repos holding no open PR make the layout say `no open pull requests` once — but only while every shown repo read cleanly, since a rate-limited or errored repo's missing rows are not a read anyone got, so then only its `Can't read` line is drawn. That sentence is distinct from the List's `No pull request in this group.`, which only a selected Show segment can draw.
+**Cards.** One card per repo, not a kicker over one long list, because what a person can do differs by repo: merge methods, auto-merge, sync. They flow two-up
+(user override, 2026-11-06).
 
-**List** (`PrList`, the default; the dashboard Git inbox's grouping, replacing the ranked Inbox cards and the Matrix table, which were two ways to read one
-fact). One table across every shown repo, its rows the shared `PrRow` (below) with the keys in the table's last column (`actions="side"`), grouped by next move
-rather than by severity: **Ready to merge**, **Needs you**, **Update**, **In motion**, **Parked** (`PR_GROUPS` order, `PR_GROUP_LABEL`, each with its
-`PR_GROUP_HINT` in the group header beside a neutral count `Pill`). `prGroup` is the one ordered classifier, first match winning, and its evaluation order is
-not the drawn order: a draft or a sync-off repo is Parked before anything else is read; failing checks, a conflict or changes requested are Needs you; a behind
-PR with no auto-merge armed is Update; running checks, an armed auto-merge, mergeability still computing or an update mark are In motion; and the rest are Ready
-to merge when the Merge cell says `ready`, Parked when it says anything else (a waiting review, a block GitHub does not name). Inside a group the rows are
-oldest first by `createdAt` (`byCreated`, ties by number), across repos, never by `updatedAt`, so a PR that a push or a re-read updates does not change slot
-under the pointer. An empty group is not drawn; its segment stays, count 0.
-The bar above the table is the `Show` `Segmented` (`track` skin, the layout switch's recessed ground) over the five groups with their counts: a second click on
-the selected group clears it, and there is no `All` segment — with nothing pressed every group is drawn. The pick is the page's, not the List's, so a switch to
-Cards and back keeps it; a reload does not. A filter that matches nothing says `No pull request in
-this group.` inside the table. Then one **repo chip** per repo that has an open PR, a held row or a receipt, by full name (`byRepoName`): `<short> N open ·
-polled <age>` with the refresh icon and a warn `sync off` pill where it applies — the whole chip is that repo's refresh press (Refresh, below), the List having
-no repo head to carry an icon of its own. The table head names the columns — `Pull request`, Checks, Review, Base, Merge — and each track column carries count
-`Pill`s of the rows drawn under the filter (`trackCounts`): red for `bad` cells, amber for `warn`, and on Merge alone a green count of `go` cells, the ready
-merges. `run` is motion, not a fact, so it is not counted, and a held row, whose cells are no longer drawn, is not either. A row is not a toggle: there is no
-expansion and no row focus, since every action is on the row and the cells say why.
-The grid is a 28 px status tile, the title column, four 128 px track cells and a 190 px key column, 8 px between them. The table cannot be a container, so the
-collapse is a window media query, **1296 px**: the title column keeps a 200 px floor — about thirty characters of the 13 px title a line — and the arithmetic
-(fixed columns 730, gaps 48, row padding 28, border 2 = 808 px of row that never gives way, 1008 px of table with the floor, plus the 240 px rail and two 24 px
-body pads) is written in the `styles.css` comment above the rule, because a window query reads unzoomed pixels and `.shell`'s text scale shrinks the well. At
-and below it the head goes, the track takes its own line under the text as four equal cells, and the keys follow, left-aligned. Under **700 px** the track
-becomes two rows of two and the keys take a fifth line; Cards' column labels go with it, since two rows of two no longer sit under their labels. Every box is
-`minmax(0, …)` or wraps, so neither step sets a width the pane cannot give and the page never scrolls sideways.
-Below the groups, the table's **bottom block** holds what left the list: the receipts of folded merges (`receiptsBlock`, landing order across repos, each repo
-cut to its newest `DEPARTED_KEEP`; `✓ #n <title> · Merged into <base> · <method> · <age> · <owner/name>`, the full name because a receipt has no row left to
-borrow a label from), then a line for each PR a non-merge write took off the list (`<owner/name>#n <outcome>`). Above the table only each sync-off repo's server
-sentence is drawn (`PrRepoNotes part="above"`); `showing n of total` and each `Can't read` line sit below it with the **tone legend** (`fine`, `yours to fix`,
-`broken`, `moving`, `ready`, `not yet` — each drawn as a small cell of its own colours, so the key is the thing it explains). A held row or a receipt keeps the
-table, header included, so the last merge's receipt is not orphaned; with no row, no receipt and no departed line the List says `no open pull requests`, and not
-even that while a shown repo failed to read, since its `Can't read` line says what the page does not know.
+**Repo heading** (Cards). The tile is a plain dark branch mark, not a checks tone of the repo's worst row: a failing row already says so (user override,
+2026-11-06).
 
-**The key strip.** `PrActions` (`pr-keys-<key>`, `.prs-keys-side`), the one strip every layout draws, is a **split next-move** and an `Open on GitHub` icon
-(restyle spec §4.8). It replaced four outlined `Chip`s — `Merge`, `Auto-merge`, `Update`, `Open ↗` — whose only job was to look like options: four equal
-outlined chips on a row is the same too-default problem as `Run ▾` (§11), and one action is what a row is for. `SplitChip` at 28 px: the **main half** is
-`nextMove`'s answer (`lib/pr-track.ts`, the one derivation, first match winning, the order being the logic) and says what a press does — `Merging…`,
-`Resolving…` or `Updating…` while something is already moving the PR (the whole split is `disabled` and dimmed, `data-busy`, the menu closed: a press could only
-start a second write against a head the first may already have moved); `Auto-merge on` once armed, enabled, and a click disarms; `Update` on a behind PR;
-`Resolve` on a conflicting one a session could fix; `Blocked` when GitHub would refuse, and on failing checks, where the stop is the board's own and the menu
-may still offer the merge (the override, below); `Auto-merge` while checks run and arming is allowed, which arms with the
-default method rather than offer a merge GitHub would refuse right now; otherwise `Merge`. `Update` sits before every block because updating is often the fix
-for a failing PR, and `Blocked` after `Resolve` so a conflict the page can clear is never a dead end. **Merge merges at once**: the main half merges with the
-repo's `defaultMethod`, and a menu row merges with the method it names — no Confirm, since the only question the Confirm asked was the method and the split or
-the row already names it. The half is `ink` only when it is `Merge` and the Merge cell says `ready`; otherwise `outline`, so a PR with a problem has no bright
-key and the cells, not a button, are where the eye lands.
-The **chevron** opens the Merge menu, a `Popover` (`Merge menu`, 280 px) hanging right-anchored under the split (`.ui-popover`'s own `right: 0`; `PrActions`
-passes no placement of its own, and only `.jira-detail-status` flips it) of up to a few rows, each a 28 px glyph tile (the first merge row's green, the rest
-neutral, so the default reads first and the reversible actions recede; Update draws the `up` arrow as the mock does, not `refresh` — ui-verify D5; the ticked
-row also rests on the `--strip-hi` ground, `.prs-keys-row-on`, beside its tick — restyle fixes I9), a label and ONE line on what it does. **The merge methods
-live here** (`mergeMenuRows`): a repo allowing one method gets one `Merge` row (`merges into <base> now`), a repo allowing several gets a row per method in
-`MERGE_METHODS` order — `Squash and merge`, `Create a merge commit`, `Rebase and merge`, the first marked `· default` — and a repo allowing none gets a `Merge`
-row reading `no merge method allowed`. **The override**: on a PR whose checks fail while GitHub says `unstable` — mergeable, with a red check nothing requires
-(`canOverrideChecks`) — the merge rows are live although the main half stays `Blocked`. Each is named `… anyway` (`Merge anyway` on a one-method repo, else
-`Squash and merge anyway`, `Create a merge commit anyway`, `Rebase and merge anyway`), its tile is `red`, and its line says what fails before what happens
-(`1 of 3 checks failing · merges into <base> now`, `checks failing · …` with no count), with no `· default` and no tick. Opening the menu and picking the row
-are the two deliberate steps, so there is no Confirm. On a PR GitHub itself reports `blocked` the rows stay closed with `checks failing`. A rule follows the
-last merge row, then `Enable auto-merge` (`GitHub merges when checks pass`) or, while armed, `Disable
-auto-merge` (`GitHub stops waiting to merge`), `Update branch` (`merge <base> into <head>`) and `Resolve conflicts` (`merge <base> in with a headless session`,
-a `robot` tile). The tick marks the one row that does what the main half does and only while that row is not blocked, so a `Blocked` or busy half ticks nothing.
-The last row follows the dispatch controls' hidden-versus-disabled rule: an environment-level block — the agents status not landed, dispatch off, the dashboard
-unreachable, no `CLAUDE_BIN`, remote answers off, or no registered project mapping the repo (`resolveGateFor`) — leaves it out of the menu entirely, and every
-per-PR reason (`resolveBlock`) keeps it, disabled and saying why. The chevron stays enabled while any row is allowed, so a blocked PR can still be updated or
-armed. A blocked row is `aria-disabled` and states its reason in the place of its line; the menu's focus lands on the first row that is neither blocked nor an
-override, or, with none, on the first blocked row, which can hold focus and does nothing: a second Enter on the chevron must never merge a red PR. A poll that
-turns the rows into overrides under an open menu closes it, and the chevron takes the focus back. A PR that cannot
-merge shows the **dashed main half** — dashed on its own, `PrActions` passing the `outline` skin only when the half is not blocked, because the later,
-equal-weight `.ui-split-outline` repainted the border solid and the word ink (ui-verify D4) — word `Blocked`, `aria-disabled` and still focusable, the reason
-reaching a screen reader through a visually hidden `aria-describedby` sibling and showing as its `title`. An armed PR on a sync-off repo is the one half whose
-name and look disagree on purpose: it still reads `Auto-merge on`, because that is what it is, and is dashed, because `sync off` stops a disarm like every
-write. `Open on GitHub` is a `Chip as="a"` icon (`Open #n on GitHub`) to the PR on github.com, in a new tab with no referrer, and is never disabled. The strip
-draws no line of its own: the sub-lines under the row (`PrSubLines`, `.prs-subs`) are the row's — the why-line (Actions and their reasons), then the resolve
-line (`PrResolveLine`, `pr-resolve`, `role="status"`, drawn only when it has something to say), always a line in the why-line's look (`.prs-why`), never a chip:
-`resolving…` behind a breathing `live` `Dot` while a resolve session is live, or `resolved — waiting for GitHub` behind a `done` `Dot` while a push GitHub has
-not caught up with still shows, or `resolve stopped: <reason>` for a stopped session; the live and stopped lines end in a ` session ↗` text link
-(`.prs-textlink`, new tab, no referrer) when the session is known. An up-to-date outcome, or one about another head, draws nothing. The live and pushed lines
-were 28 px outline `Chip`s until 2026-11-24, and under the split they read as one more button (user report) — a state is a dot and a word here, as on the Jira
-card.
+**What every layout carries.** One row component, one key strip and one set of sub-lines, so the two differ only in placement and nothing one shows is lost in
+the other.
 
-**The track.** `PrTrack`, the four cells every row draws under its title, in the one fixed order **Checks, Review, Base, Merge** (`TRACK_CELLS`), each a tone
-and a short word from `trackCells` (`lib/pr-track.ts`) — derived once, so the two layouts cannot word one PR two ways; the first match inside a cell wins and
-the order of the tests is the logic, so a draft with failing checks says `draft` in Review and Merge, never `blocked`. Checks: `N passed` (ok), `N failing`
-(bad), `N of M done` (run, a bare `running` with no tally), `unknown` (na: the token cannot read them) or `no checks`. Review: `draft`,
-`approved`, `changes` (bad), `required` (warn) or `not required`. Base: `updating…` (run), `conflicts` (bad), `computing` (run), `behind <base>` (warn) or `up to date`. Merge: `merging…` (run), `sync off`, `auto ·
-<method>` (run), `draft`, `can override` (warn: checks fail and GitHub would merge it anyway, so it waits on a person; the List header's amber Merge pill counts
-it like every warn), `blocked`, `no method`, `after changes`, `update first`, `after checks`, `waiting`, `needs review`, GitHub's own block word (warn)
-when nothing above names it, or `ready` (go). Six tones, the cell's ground and word colour: `ok` green tint, `warn` amber tint, `bad` red tint, `run` the amber
-pair under sliding diagonal stripes (§8.8), `go` the solid green with the on-fill word, `na` no ground and a hollow dot. A 6 px dot leads each cell and is
-decoration; the word is always text, and each cell carries its column's name as a visually hidden lead (`Checks: 9 passed`), so hue is never the only carrier.
-`data-tone` is the stylesheet's hook and the tests' handle.
-A column label is drawn once, by the layout, never by the cell: Cards draws `PrTrackHeader` as a header row per card (`.prs-cards-colhead`, a row shaped like a
-row, so a label sits over its cell), the List draws its table head. The labels are `aria-hidden` — every cell already names its column to a screen reader.
+**Row anatomy.** A fixed four-cell track, Checks, Review, Base, Merge, replaced a wrap of fact pills: position says which fact a cell is and the word says its
+state, so hue is never the only carrier.
 
-**Cards** (`PrCards`). One `RepoSheet` per repo that holds an open PR, a held row, a receipt or a departed outcome (`cardRepos`), whose anatomy the paragraphs
-headed `(Cards)` below describe. A repo read cleanly that lists none is not drawn — the toolbar counts it instead (`emptyRepoNote`) — and a repo not yet read is
-neither drawn nor counted, because unknown is not empty. A repo that could not be read is a `Can't read` line below the cards (`PrRepoNotes part="failures"`),
-and keeps its card as well while it still holds rows from an earlier read. When neither a card nor a `Can't read` line is drawn, Cards says `no open pull
-requests` once.
+**The key strip.** One split next-move and an icon to GitHub, replacing four equal outlined chips (`Merge`, `Auto-merge`, `Update`, `Open ↗`), the same
+too-default problem as `Run ▾` (§11): one action is what a row is for. Merge merges at once, with no Confirm.
 
-**What every layout carries.** Nothing the cards show is lost in the List, or the reverse. The run warning is a warn `Pill` at the end of the meta line in both
-(`PrRow`), the key strip (`PrActions`) is one component placed by the row, and the sub-lines under the row (`PrSubLines`: why-line, resolve line, outcome line)
-are one component at the row's full width, never in the keys' column. Where the two differ is only placement and what is shared at page level: the outcome of a
-write that took the PR off the list is a line in the List's bottom block (`.prs-list-foot`, inside the table, after the receipts' block), each sync-off repo's
-server sentence is drawn once above the List's table, and `<repo>: showing n of total` then each `Can't read` line below it (`PrRepoNotes`); Cards says the
-first three in each repo's card and draws only the `Can't read` lines below the cards. A PR's keys
-stay disabled in every layout while its write runs: the page holds an in-flight set keyed `<repo>#<number>` and passes it down as `busy`, because a filter or a
-layout switch unmounts the strip and with it its own busy state. Outcomes, update marks, the merging set and the held records are the page's, so switching
-layout mid-update or mid-merge keeps all of them. There is no merge Confirm: the page holds nothing a click is waiting to confirm, so a layout switch or a
-re-read has nothing to close.
+**Actions and their reasons.** A blocked key stays focusable and says why. The run warning warns and does not block: merge, auto-merge and update keep the state
+they would have had, and only Resolve conflicts reads it as a reason.
 
-**Refresh.** Three controls, one state. The band's `Refresh` chip (28 px, before the layout switch) presses every shown repo (`press(null)`, the server's forced
-`POST /api/prs/refresh`, which re-reads past the cache's 60 s TTL); each repo's own control — Cards' flat 28 px head icon (`Refresh <owner/name>`, for a screen
-reader and on hover, since it has no visible word) and the List's repo chip — presses that repo. All of them read their spin, disabled state and words from the
-shell's one `pressing` slot (`PullRequestsContext`; `usePullRequests` coalesces a press during a poll into one follow-up request whose payload wins) and keep no
-busy flag of their own, so a card drawn mid-press is already busy: the band chip says `Refreshing…` only for an unnamed press, the band's sub-line age reads
-`refreshing…` for the same press (`PrBandSub`; a named press leaves the page's age alone), a repo's head or chip reads `refreshing…` in place of `polled N s
-ago` for its own press or an unnamed one, and a repo not read yet says `not read yet` there. The arc turns inside `.prs-spin` (§8.8) and rests unrotated under
-reduced motion. A refused press lands in the context's `error`, which is the page's existing `refresh failed — <error>` line — no second error surface. The
-route is a read, not a write, so the page still offers exactly four writes.
-
-**Grouping (Cards).** One `Sheet` per drawn repo (16 px radius, 24 px padding, `--strip`), flowing two-up in `.prs-cards-grid` (`repeat(auto-fill,
-minmax(min(520px, 100%), 1fr))`, 16 px gap, top-aligned — one column below ~1100 px of pane, user override, 2026-11-06: it was one column stacked) with the
-`Can't read` notes under the grid. Repos are ordered **by name, page-wide** (`byRepoName`, the full `owner/name`), the same order the List's repo chips use, and
-rows inside a card are **oldest first by `createdAt`** (`byCreated`) — so nothing moves when a PR updates, and a repo whose last PR has just merged keeps its
-slot through the hold and the fold instead of jumping to the end. The earlier order (repos with open PRs first, the most recently touched on top, rows newest
-update first: `groupRepos`) is gone because it reshuffled the page under every poll. The payload's own order is never what is drawn. A repo is a card of its
-own, not a kicker over one long list, because what a person can do differs by repo — its merge methods, its auto-merge setting, whether its sync is on — and a
-card is where that boundary reads.
-
-**The repo heading (Cards).** `SheetHead`, whose title group is a 28 px dark (`ink`) `GlyphTile` with the `branch` glyph, the repo's short name (`repoShortName`: the last `/` segment, the full `owner/name` only when another shown repo shares it) as the 19/500 title, and the neutral `N open` pill right after the name, ahead of any `sync off` pill (restyle spec §4.8); user override, 2026-11-06: the tile was a 32 px checks-tone mark of the repo's worst row, which the mock does not draw — a failing row already says so on its own tile, and the band carries the aggregate. The head's right slot, at the trailing edge, carries the readings, 12 px apart: `polled N s ago` (`pollAge`, the same reading the tracker chip and the Jira board use, on a one-second clock of its own so only that span re-renders; `refreshing…` or `not read yet` in its place, see Refresh), `showing <n> of <total>` when GitHub had more than one page (`truncated`; the page states what it left out rather than paginating), then the repo's refresh icon (Refresh). A repo whose sync is off puts a warn `sync off` pill in the head's right slot and the server's full sentence (`repo.syncOff`, `syncOffBlock`'s one home, never a client copy) on a 13 px `--ink2` line under the head, once — readable without hover, because a phone has none. A card never says `no open pull requests` — an empty repo is not drawn — and a repo that could not be read says so in its `Can't read` line below the cards, not in its head. A card kept only for a departed outcome has that outcome as its one line under the head.
-
-**Row anatomy.** `PrRow`, the one row component the List and Cards share, so the two cannot drift: boxless, a hairline between rows, the status tile at the left
-(a `GlyphTile`, 28 px in both layouts: `tileSize` is the layout's to pass), the text column, and the keys wherever `actions` puts them. The tile
-is in the `checks` tone (`checksTone`, `checksGlyph`: `failure` a red cross, `pending` an amber clock, `success` a green tick, `none` and `unknown` the grey
-pull-request mark) — the track says the rest, so the tile only gives the glance. The text, top to bottom: `#<n>` in `--ink2` (a link to the PR on github.com, in
-a new tab with no referrer, underlined on hover) beside the title at 15/500 `--ink` — one line, ellipsised, the full title on its `title` (both mocks' `.ttl`; a
-wrapped title made a Cards row three times its neighbours' height), wrapping again only under 700 px where the row stacks; the **track** (above); the meta line
-(`.prs-line`) at 13 px `--ink2`,
-`[repo ·] author · head → base · opened <age> · session ↗ [(<label>)]` — the repo only in the List (`showRepo`, `repoShortName`: the last `/` segment, the full `owner/name` only where
-two shown repos share it), the author (`ghost` for a deleted account) led by a 16 px initials disc (`.prs-av`: one uppercase letter, computed in JS because
-guard 4 allows one `text-transform` rule; the Jira card's magenta tint on `--strip`, 11 px at 600; `aria-hidden`), the branches led by the `branch` glyph
-(`aria-hidden`), the age from `createdAt` to match the sort, the `session ↗` a `prs-textlink` to the session that opened the PR on the dashboard its stamp names (`PrOrigin`; the label only when more than one dashboard exists, the short id as plain text when none can be named, an `N items` disclosure of item links on an orchestrate run's PR), each `·` trailing inside the item before it so a wrap never strands one — with the run warning as a
-warn `Pill` at its end (in the List the meta line is one line too, ellipsised, as `E-List.dc.html` draws it, so every unstamped List row is two lines tall; a row whose PR carries an origin stamp wraps its meta line at every width, because the
-ellipsis hid the `session ↗` link and clipped an opened items disclosure; every row wraps again under 700 px); then the sub-lines (`PrSubLines`). There are no fact pills: every fact the old wrap of pills (`prPills`, `prChips`) carried has a cell,
-and the one pill left, the run warning, is not a fact about the PR.
-**Where the keys sit** (`PrRow`'s `actions`, required so no layout inherits the other's): `title` — Cards — puts the actions at the end of the title line
-(`.prs-row-top`), the next-move split and the GitHub chip pushed to the trailing edge, so the 4-cell track spans the whole text column under the title at full
-width, every card's tracks are the same width and line up with the card's column header, and none shifts with the width of its own next move; `side` — the List
-— puts them in the table's last column, and below the 1296 px collapse on a line of their own under the track. It is the same `PrActions` either way: only its
-parent changes, so no layout forks the split, its menu or its busy state. Everything is keyed `<repo>#<number>`, never by index (`pr-row-<key>`), so a re-read
-that reorders the list cannot remount a row under the person's eye, nor hand a held record's drawing to the row that now sits in its slot.
-**Merging and merged in place.** While a merge of the row is in flight (the page's `merging` set), the tile is a **spinner tile** instead of the checks mark — a
-page-own `.prs-tile` box with a turning arc in `.prs-spin`, since `GlyphTile`'s tones are fixed marks — and the Merge cell and the split say `merging…` and
-`Merging…`, both read off the same flag. When the answer says merged, the page holds a `MergeRecord` for the row and the row is drawn from that record alone, in
-place: a merged tile with the merge glyph, the title, and `Merged into <base> · <method> · just now` (`mergedLine`) across where the track was, `role="status"`,
-with no cells and no keys — nothing on a merged PR can be pressed, and the PR may already be gone from the payload the cells would read. The row keeps its slot
-and its group (the group is read when Merge was pressed, so a re-read that would re-classify the PR cannot move it) and, once the payload drops the PR, is drawn
-from the record's snapshot, so a repo whose last PR merged keeps its card and its place. Held rows then **fold** together — only when nothing is still merging
-and the newest landing has been on screen `FOLD_MIN_HOLD_MS` (1.5 s; `shouldFold`), so the last answer starting the hold is what lets the fold run — into
-**receipts**: `✓ #n <title> · <mergedLine>` at the card's foot in Cards (the head already says the repo) or in the List's bottom block (with it), each repo
-keeping its newest `DEPARTED_KEEP`. A refused merge never folds anything: its row returns to `Merge` with the refusal in red, and the other rows' hold is not
-waiting on it. At `MERGE_ANSWER_CAP_MS` (30 s) the row stops saying `merging…` and the outcome line says `no answer from GitHub yet — the next read shows
-whether it merged` in red; the POST is not aborted and a late answer is still honoured.
-
-**The warning chip.** When something is still working the PR's branch — a live or paused run on this machine or another, a launch pending on another machine, a live claim — `prRunWarning`'s reading (`run in progress on this machine`, `run in progress on <host>`, `launch pending`, `claimed by a live session`) is a warn `Pill`: at the end of the meta line in both layouts (the one `PrRow`). It is a warning and never a refusal: every action keeps exactly the state it would have without it (the spec's "warned about, not refused"). The page derives it from what the Board already polls and adds no request for it.
-
-**Actions and their reasons.** A blocked key — the split Merge's main half, or a Merge-menu row — is `aria-disabled="true"` with a click guard — never the `disabled` attribute, which drops it from the tab order and so from a screen reader's reach — and carries its reason as its `title` and in a visually hidden `aria-describedby` span, `GatedChip`'s pattern (a menu row states it in the place of its line); the span is the key's sibling, because inside the button it would join the key's name. The reasons are `mergeBlock`, `updateBlock` and `autoMergeBlock` (and, for the Resolve conflicts row, `resolveBlock`, whose list is the pr-conflict-resolve spec's table), first match wins: `sync off` (the short word on each key of a sync-off repo, since the heading carries the sentence), `updating…` (Update, while the mark is present), `draft`, `conflicts` (Merge, auto-merge and Update alike — a conflict closes every key until it is resolved in a checkout), `checks failing` (the main half and auto-merge always; the Merge rows only while GitHub does not say `unstable`, see the override in The key strip), `no merge method allowed`, `fork does not allow edits`, `already up to date` (never on a PR GitHub says is behind: its Update stays open and GitHub's answer decides), `auto-merge not enabled on the repo`. The why-line (`.prs-why`, the first of the row's sub-lines — `PrSubLines`' `.prs-subs`, under the text column at full width, never under the keys alone; one 12 px `--ink2` line, reasons joined by ` · `; `whyLine`) says the reasons the row does not already show — the repo's and the token's (`REPO_REASONS`: `sync off`, `no merge method allowed`, `auto-merge not enabled on the repo`, `fork does not allow edits`) and `updating…` unless the outcome line already says it; a draft, a conflict, failing checks or an up-to-date branch are the row's own facts, on its cells, so the line does not repeat them. `Merge` does not ask: the main half merges with the default method and a menu row with its own (The key strip), and the menu line `merges into <base> now` is the warning. No other menu row asks either, because arming is undone by the same key, an update-branch only merges base into head, and a resolve only starts a session that merges base into head and pushes it, never forced. While a write is in flight both halves of the split Merge are `disabled` outright and its menu closes (the Open icon stays a link) — momentary, with no reason to read — until the page's re-read lands, so a second click cannot send a head SHA the first may already have moved.
-
-**The outcome line.** `PrOutcomeLine` (`pr-outcome`, `role="status"`), the last of the row's sub-lines (`PrSubLines`) in every layout, never inside a collapsed part: one 13 px `--ink2` line: `outcomeLine`'s word for a write that stood (`merged`, `already merged`, `auto-merge armed`, `auto-merge off`, `no auto-merge was armed`), `branch updated` for an update that landed, or the server's refusal sentence verbatim in `--red` — a 409's `Head branch was modified…`, a 502's `the token lacks permission for this — …` — never a paraphrase. Every write re-reads afterwards, success or failure. A merge records no outcome line: its row is drawn merged in place, then folds into a receipt (Merging and merged in place), which is what says it. A non-merge write that takes the PR off the open list moves its line — to the foot of the repo's card in Cards, to the List's bottom block — as `#<n> <outcome>` rather than vanishing with the row that earned it (`DepartedOutcomeLine`, one component for both layouts, `role="status"` too, so each is announced; the List's text starts `<owner>/<repo>#<n>`). A PR's line clears the moment its next write leaves, and a repo keeps only its newest three departed lines (`DEPARTED_KEEP`), so a page left open through many writes does not pile them up.
-
-**`updating…`.** GitHub answers update-branch with a 202 and merges later, so the page marks the PR at the head SHA the update was asked from (`UpdateMark`), and the row says `updating…` — its outcome line, and `Update`'s reason — for as long as the mark is present: the mark has no clock of its own, so a render never frees `Update` before a read has judged the update. Any read that shows the head moved drops the mark and says `branch updated`; one that no longer lists the PR drops the mark alone. `UPDATING_MS` (30 s, `shared/types.ts`'s `PR_UPDATING_MS`) after the update the page re-reads once and judges that answer — a new head is `branch updated`, the same head or a failed read drops the mark and its `updating…` — and the server makes the repo due at that same moment, so the re-read is GitHub's answer and not the cache's 60 s TTL. The timer's verdict lands only while the page is mounted. The Base cell says `updating…` and so does the `Updating…` half; an `updating` outcome draws no outcome line of its own, though `Update` still carries it as its reason.
+**The outcome line.** A refusal is the server's sentence, verbatim. A merge gets no line: its row is drawn merged in place, then folds into a receipt.
 
 ### 8.12 Resizable columns
 

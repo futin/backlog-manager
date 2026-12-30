@@ -912,7 +912,7 @@ button.rail-count { cursor: pointer }
 .board-card-held > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 
 /* ---------------------------------------------- Settings section
-   The page is a band over two hand-balanced columns of cards (DESIGN.md §8.6).
+   The page is a band over cards (DESIGN.md §8.6).
    Every card is the `Sheet` primitive and every control is one of the 36 px
    family, so what is declared here is only what is genuinely this page's: how
    the cards are placed, and how a row inside one is laid out. */

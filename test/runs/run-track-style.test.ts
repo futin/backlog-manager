@@ -239,7 +239,7 @@ describe('stage-track fix-loop pill', () => {
 });
 
 /* #474: at 390 px seven `minmax(0, 1fr)` columns are about 39 px each, and `dispatched` alone is 54 px at the 11 px floor, so the stage words clipped. Under
-   700 px each column is floored at 64 px and the track scrolls sideways inside itself (DESIGN §8.11's Matrix move), still seven equal columns (§8.4.3). The
+   700 px each column is floored at 64 px and the track scrolls sideways inside itself, still seven equal columns (§8.4.3). The
    current dot's ring reaches above the track, and `overflow-x: auto` makes the y-axis `auto` too, so the block moves 6 px of the margin into padding to keep it
    inside the scroll box. jsdom lays nothing out and evaluates no media query, so this is read from the sheet. */
 describe('stage-track phone width (#474)', () => {
