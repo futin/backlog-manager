@@ -302,13 +302,13 @@ Five sections behind a side rail, each loaded on first visit. A source's section
 - **Files** and **GitHub** — a Board and an Archive per source. The Board is four kanban columns by type; a card carries its derived state (groomed, claimed, in
   review, queued for a run) and the one action it allows. A filter picks out the plans a tick groomed that wait for a person's approval (`plan-review`); a
   tracker plan is approved from its modal, a files plan by a prompt the modal copies. Items untouched for 30 days move to Archive on their own ([what leaves the
-  Board](docs/subsystems/board.md#what-leaves-the-board)).
+  Board](client/src/lib/item-stale.ts)).
 - **GitHub › PRs** — every open pull request on the registered GitHub repos, as a List grouped by next move (Ready to merge, Needs you, Update, In motion,
   Parked) or a Card per repo. Each row carries a Checks, Review, Base, Merge track and one split button whose main half is its next move (merge, auto-merge,
   update, resolve); a blocked move is disabled with its reason beside it, and merge is one press with no confirm.
   A PR with failing checks that GitHub would still merge keeps a red `… anyway` row in that button's menu. **Resolve conflicts** starts a `pr-resolve`
   session that merges the base in and pushes, or stops and says which files need a person. Refresh chips re-read GitHub at once; GitHub › Settings holds each
-  repo's sync interval ([the PRs page](docs/subsystems/board.md)).
+  repo's sync interval.
 - **Jira** — drawn only while the three `BM_JIRA_*` credentials are set. Board shows the synced Jira boards, with assign and transition (drag a card onto one drop zone per allowed transition, or lift it with Space); Setup holds the boards,
   the repositories each project maps to, the skills a Run or a merge request's review can start (each with an optional model and effort the launch sheet preselects), and the launch default (permission).
   A card's Run ▾ opens a menu of skills, and a pick starts a session in the ticket's worktree, or copies its prompt. The Board draws one column per status and one lane per parent. A ticket opens in tabs (Ticket, Delivery, Agent,
@@ -332,7 +332,7 @@ Two chips sit above the well while a source is connected: the GitHub poller's st
 One behaviour worth knowing before it surprises you: an open refactor, idea or bug nobody has touched inside the staleness window (30 days by default, `Settings
 → General → Board → Archive after`) leaves the Board for Archive on its own — so the first load after upgrading moves genuinely old, never-touched items across.
 Nothing is lost: grooming one puts it back at the next load, and a task never leaves at all. How "touched" is decided, and what outranks it, are
-in [the board doc](docs/subsystems/board.md#what-leaves-the-board).
+in [`item-stale.ts`](client/src/lib/item-stale.ts).
 
 _Screenshot not yet captured — open `http://localhost:5177` after `pnpm run docker:up` (or `pnpm run dev` plus `pnpm run dev:web`) once the board has real items
 on it, and drop the image at `docs/board.png`._
@@ -479,7 +479,7 @@ Releases are nightly rollups: `.github/workflows/release.yml` runs at 04:17 UTC 
 [`docs/overview.md`](docs/overview.md) is the map, and the one place that lists every doc. One doc per seam, plus the rationale:
 
 - [**The API**](docs/subsystems/api.md) — Nest, every route under `/api`, the GitHub › PRs cache and the guarded writes.
-- [**The board**](docs/subsystems/board.md) — the React SPA: five lazy sections behind a side rail.
+- [**The board**](docs/overview.md#the-client) — the React SPA: five lazy sections behind a side rail.
 - [**The skills**](docs/subsystems/skills.md) — the eleven published skills, their CLIs and the two agents.
 - [**Jira**](docs/subsystems/jira.md) — the Jira Cloud integration, its read and write routes, the Run half and the `jira` skill.
 - [**GitLab**](docs/subsystems/gitlab.md) — the read-only GitLab connection behind the Jira views' merge requests and CodeRabbit review.
