@@ -357,7 +357,7 @@ A plan is written against one commit and executed against a later one. Four piec
 #### The PR origin stamp
 
 Every PR a backlog-manager skill opens carries one hidden line at the end of its body, so the board's PR card can link back to the session that opened it
-(GitHub › PRs, [board.md](board.md); the parsed row, [api.md](api.md)):
+(GitHub › PRs, `client/src/components/github/PrRow.tsx`; the parsed row, [api.md](api.md)):
 
 ```
 <!-- backlog-manager:origin session=<id> [machine=<name>] [item=<id>:<session>…] -->

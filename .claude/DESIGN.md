@@ -326,7 +326,7 @@ The four column dots read the design's category ramp left to right — refactors
 
 The project-hue rule carries over unchanged: one 8 px dot, on the card and on the modal's facts column, never on text — the project name sits in `--ink2` beside it. The eight `--proj-N` sets are themselves untouched; the dot is applied by class, never a `style` attribute, so a theme swap recolours it for free.
 
-The one-home rule for primitives (the design spec's §12.1) applies to every pattern this section draws that more than one surface uses: each is one component in `client/src/components/ui/`, owning one class family in `styles.css`, so two surfaces can never restate — or quietly disagree about — the same look. Until `docs/subsystems/board.md` carries this rule, as the spec's own §11 intends, the spec's §12 table is the pointer for which primitive owns which pattern.
+The one-home rule for primitives (the design spec's §12.1) applies to every pattern this section draws that more than one surface uses: each is one component in `client/src/components/ui/`, owning one class family in `styles.css`, so two surfaces can never restate — or quietly disagree about — the same look. `.claude/rules/board.md` carries this rule, and the spec's §12 table is the pointer for which primitive owns which pattern.
 
 ### 8.3 Board
 

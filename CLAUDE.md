@@ -40,7 +40,7 @@ One line per seam, with its subsystem doc where it has one. A rule's mechanism i
 - `server/src/` — Nest, every route under `/api`, one module per directory: `health/`, `database/`, `items/`, `agents/`, `tracker/`, `jira/`, `gitlab/`, `orchestrator/`,
   `hub/`, `releases/`, `tick/`, `settings/`, `registry/`; plus `static.ts`, `security.ts`, `allowed-hosts.ts`, `origin.guard.ts`, `git-run.util.ts`,
   `atomic-write.util.ts`, `outbound.util.ts`, `poll-chain.util.ts`. → [docs/subsystems/api.md](docs/subsystems/api.md)
-- `client/src/` — React SPA: Files, GitHub, Jira, Runs and Settings behind a side rail. → [docs/subsystems/board.md](docs/subsystems/board.md)
+- `client/src/` — React SPA: Files, GitHub, Jira, Runs and Settings behind a side rail. → [docs/overview.md](docs/overview.md#the-client)
 - [`.claude/DESIGN.md`](.claude/DESIGN.md) — the client's visual language. Not a `.claude/rules/` file.
 - `shared/` — `types.ts` (all shared shapes), `agent.ts` (the predicates both sides must agree on), `theme.css`, `jira-branch.ts`, `jira-sessions.ts`,
   `review.ts`, `pr-origin.ts`, `local-dashboard.ts`, `table-columns.ts`.
