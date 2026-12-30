@@ -6,7 +6,7 @@ import type { OrchestratorRunsPayload, PrRepoView, ProjectSummary, PullRequestsP
 
 /**
  * hub-widgets.ts — this board's four Lookout hub tiles, served as widget catalog contract v1 under `/api/hub/widgets` through the `lookout-widgets`
- * package (#249, docs/subsystems/api.md "Hub widgets").
+ * package (#249, docs/subsystems/api.md#hub--hub-widgets).
  *
  * **Read-only, and that is the point, not a v1 shortcut.** The package does no authentication, and Lookout's POST is server-to-server with no `Origin`
  * header, so an action route here could not pass the guard every other POST in this server carries (`SameOriginPostGuard`) — it would have to be a write

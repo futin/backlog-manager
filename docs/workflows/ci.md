@@ -30,9 +30,9 @@ merge is. `ci / skills` still reports: the ruleset in release-kit requires all t
 - **`audits/` is docs whatever the extension.** The audit skill writes its reports there with `*.json` run records and `coverage.json` beside them; the
   audit-manager board reads them and no code or suite here does, so an audit-only PR takes the docs scope instead of the full gate.
 - **Docs are not test-free here.** `claude-rules.test.ts` and `dialog-count-docs.test.ts` hold `CLAUDE.md`, `.claude/rules/` and `invariants.md` to each
-  other, `doc-paths.test.ts` holds every doc path, section name and anchored link to a doc that has it, and `backlog.test.mjs` /
-  `orchestrate-prompts.test.mjs` read the repo's own `CLAUDE.md` and `invariants.md`. A docs-only PR still runs those, so a doc that breaks a guard is red on
-  the PR, not on `main`.
+  other; `doc-paths.test.ts` fails on a dead doc path or section name in code, tests, rule files or config, and on a dead anchored link between the reference
+  docs; and `backlog.test.mjs` / `orchestrate-prompts.test.mjs` read the repo's own `CLAUDE.md` and `invariants.md`. A docs-only PR still runs those, so a
+  doc that breaks a guard is red on the PR, not on `main`.
 - **Which suites "name" a file** is found by scanning the suites' source at run time — no hand-kept list to drift. A path piece counts when it is bounded
   by quotes or slashes on code lines (comment lines are dropped, so a header citing `.claude/DESIGN.md` reads nothing). It is a heuristic, generous on
   purpose: a suite picked wrongly costs seconds.

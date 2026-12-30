@@ -6,12 +6,13 @@ import { join, posix } from 'node:path';
  * of a rule file or of the DESIGN doc must be a file, and a section named right after it must be in that doc. A markdown link between two reference docs
  * must resolve to a heading. Renaming a heading or deleting a doc breaks these silently: the reader opens the doc and finds nothing, or lands at its top.
  *
- * A section is `#anchor`, which must be a heading's anchor; `§name`, which must start a heading or a bold lead-in; or a quoted title after a comma or in
- * parentheses, which reads as `§name`. A `§name` ends at the first `.` `,` `;` `:` `)`, at a blank line or where its comment ends, so end it there: "§Map
- * lists every doc" is read as a section called that. After a DESIGN path, `§` and a number names a numbered heading.
+ * A section is `#anchor`, which must be a heading's anchor; `§name`, which must start a heading or a bold lead-in; or a quoted title after a comma, a space
+ * or a possessive `'s`, or in parentheses, which reads as `§name`. A `§name` ends at the first `.` `,` `;` `:` `)`, at a blank line or where its comment
+ * ends, so end it there: "§Map lists every doc" is read as a section called that. After a DESIGN path, `§` and a number names a numbered heading.
  *
  * Not checked: a path put together from parts or by a template, a doc named without its folder (but for `DESIGN.md`), a section that does not follow a path
- * directly ("§Map of the overview"), and paths into any other folder of `docs/`.
+ * directly ("§Map of the overview"), and paths into any other folder of `docs/`. Only the first section after a path is read, so in "§8.2/§8.6" the second
+ * number is not.
  *
  * The suite reads the files as SOURCE. The quoted file and folder names below are also how `scripts/ci-scope.mjs` picks this suite for a docs-only PR.
  */
@@ -63,7 +64,8 @@ const DOC_PATH = /(?<![\w-])(?:docs\/(?:overview|(?:subsystems|workflows)\/\w[\w
 // Between a path and its section there may be the mark that closes the path. Digits alone after a `#` are an issue number.
 const AFTER_PATH = /^[`'"”’)\]]?/;
 const HASH_OR_SIGN = /^\s*(?:§([^.,;:)]*)|(#(?!\d+(?![\w-]))[\w-]+))/;
-const QUOTED_TITLE = /^(?:,\s*|\s*\(\s*)["“]([^"”]+)["”]/;
+// The title follows the path, or the path's `'s`, after a comma, a parenthesis or a space.
+const QUOTED_TITLE = /^[`'"”’)\]]?(?:['’]s)?(?:,\s*|\s*\(\s*|\s+)["“]([^"”]+)["”]/;
 const DESIGN_NUMBER = /^\s*§(\d+(?:\.\d+)*)/;
 
 /** `text` without quotes and backticks, each run of whitespace one space. */
@@ -95,9 +97,10 @@ function sectionAfter(path: string, after: string): string | null {
   if (number) return number[1];
   const marked = HASH_OR_SIGN.exec(text);
   if (marked) return marked[2] ?? plain(marked[1]);
-  // A path that is a whole string in double quotes is followed by the next string of its list, which is no title.
-  const title = after.startsWith('",') ? null : QUOTED_TITLE.exec(text);
-  return title && plain(title[1]);
+  // A path that is a whole string in double quotes is followed by the next string of its list or command, which is no title.
+  const title = /^"[,\s]/.test(after) ? null : QUOTED_TITLE.exec(after);
+  // An ellipsis marks a title cut short; the start of a name is what has to match.
+  return title && plain(title[1]).replace(/\s*(?:…|\.{3})$/, '');
 }
 
 /** Every doc path in a text, each with the section named right after it. A glob or a template is no path. */
@@ -180,8 +183,9 @@ const REFERENCE_DOC =
  * The `#anchor` links of one reference doc that lead nowhere. A target is read from the linking file's folder, and failing that from the repo root, which is
  * how the rule files and CLAUDE.md spell `invariants.md`. A target that is another kind of document is not this suite's.
  */
-function deadLinks({ file, content }: SourceFile, docOf: DocOf): { line: number; reference: string }[] {
+function deadLinks({ file, content }: SourceFile, docOf: DocOf): { read: number; dead: { line: number; reference: string }[] } {
   const dead: { line: number; reference: string }[] = [];
+  let read = 0;
   outsideFences(content)
     .split('\n')
     .forEach((text, index) => {
@@ -191,20 +195,22 @@ function deadLinks({ file, content }: SourceFile, docOf: DocOf): { line: number;
         const near = target === '' ? file : posix.normalize(posix.join(posix.dirname(file), target));
         const rel = docOf(near) === null && REFERENCE_DOC.test(target) ? target : near;
         if (!REFERENCE_DOC.test(rel)) continue;
+        read++;
         const markdown = docOf(rel);
         if (markdown === null || !headings(markdown).map(slugify).includes(anchor)) {
           dead.push({ line: index + 1, reference: `${target}#${anchor}` });
         }
       }
     });
-  return dead;
+  return { read, dead };
 }
 
-/** What leads nowhere in `files` and in the links of `linked`, how many paths were read, and the exceptions that excused nothing. */
+/** What leads nowhere in `files` and in the links of `linked`, how many paths and links were read, and the exceptions that excused nothing. */
 function check(files: SourceFile[], linked: SourceFile[], docOf: DocOf, exceptions: Exception[]) {
   const used = new Set<Exception>();
   const dead = new Set<string>();
   let read = 0;
+  let links = 0;
   const report = (file: string, line: number, reference: string) => {
     const exception = exceptions.find((e) => e.file === file && e.reference === reference);
     if (exception) used.add(exception);
@@ -219,9 +225,11 @@ function check(files: SourceFile[], linked: SourceFile[], docOf: DocOf, exceptio
     }
   }
   for (const source of linked) {
-    for (const { line, reference } of deadLinks(source, docOf)) report(source.file, line, reference);
+    const found = deadLinks(source, docOf);
+    links += found.read;
+    for (const { line, reference } of found.dead) report(source.file, line, reference);
   }
-  return { read, dead: [...dead], unused: exceptions.filter((e) => !used.has(e)) };
+  return { read, links, dead: [...dead], unused: exceptions.filter((e) => !used.has(e)) };
 }
 
 /** The entries of one folder, or none when it is absent. */
@@ -256,6 +264,8 @@ function referenceDocs(): SourceFile[] {
   const folders = ['docs', join('docs', 'subsystems'), join('docs', 'workflows'), '.claude', join('.claude', 'rules')];
   return ['CLAUDE.md', 'README.md', ...folders.flatMap(markdownIn)].filter((file) => REFERENCE_DOC.test(file)).map(readRel);
 }
+
+const readDoc: DocOf = (rel) => (existsSync(join(REPO_ROOT, rel)) ? readRel(rel).content : null);
 
 // The fixtures' paths are built from parts, because this file is scanned too.
 const doc = (name: string) => ['docs', 'subsystems', `${name}.md`].join('/');
@@ -340,11 +350,15 @@ describe('doc paths and section names', () => {
     expect(links(B, '`[x](#sample)`\n```\n[x](#sample)\n```\n[y](../../skills/z.md#a) [z](https://example.org/p#a)')).toEqual([]);
   });
 
-  it('a quoted title after a comma or in parentheses names a section, and other quotes name none', () => {
+  it('a quoted title after a comma, a space, a possessive or in parentheses names a section, and other quotes name none', () => {
     expect(sectionsOf(`// ${A}, "First part"\n\n// \`${A}\` ("First part").`)).toEqual(['First part', 'First part']);
     expect(sectionsOf(`// ${A},\n// "First\n// part" says so`)).toEqual(['First part']);
     expect(sectionsOf(` * ${A} (\n * "First part")`)).toEqual(['First part']);
-    expect(sectionsOf(`// ${A} says "x"\n\n["${A}", "${B}"]`)).toEqual([null, null, null]);
+    expect(sectionsOf(`// ${A} "First part"\n\n// \`${A}\` "First part"`)).toEqual(['First part', 'First part']);
+    expect(sectionsOf(`// ${A}'s "First part"\n\n// \`${A}\`’s\n// "First part"`)).toEqual(['First part', 'First part']);
+    // A title cut short with an ellipsis is the start of the name.
+    expect(sectionsOf(`// ${A} "First part…"\n\n// ${A}, "First part..."`)).toEqual(['First part', 'First part']);
+    expect(sectionsOf(`// ${A} says "x"\n\n["${A}", "${B}"]\n\ncp "${A}" "there"`)).toEqual([null, null, null, null]);
     expect(deadIn(`// ${A}, "Gone"`, { [A]: '## First part\n' })).toEqual([`x.ts:1 ${A} §Gone`]);
   });
 
@@ -354,24 +368,44 @@ describe('doc paths and section names', () => {
       { file: 'test/one.test.ts', content: `'${A}'\n'${B}'` },
       { file: 'test/two.test.ts', content: `'${A}'` }
     ];
-    expect(check(files, [], docsOf({}), [made])).toEqual({ read: 3, dead: [`test/one.test.ts:2 ${B}`, `test/two.test.ts:1 ${A}`], unused: [] });
-    expect(check(files, [], docsOf({ [A]: '', [B]: '' }), [made])).toEqual({ read: 3, dead: [], unused: [made] });
+    expect(check(files, [], docsOf({}), [made])).toEqual({ read: 3, links: 0, dead: [`test/one.test.ts:2 ${B}`, `test/two.test.ts:1 ${A}`], unused: [] });
+    expect(check(files, [], docsOf({ [A]: '', [B]: '' }), [made])).toEqual({ read: 3, links: 0, dead: [], unused: [made] });
   });
 
-  it('reads .env.example and no other .env file, nothing under .claude/worktrees/, and finds the references the tree holds', () => {
+  it('reads .env.example and no other .env file, every scanned root, nothing under .claude/worktrees/, and the references and links the tree holds', () => {
+    // On a list of names, because CI and a fresh worktree have no `.env` for the walk below to leave out.
+    const rootNames = ['.env', '.env.local', '.env.example', '.env.example.bak'];
+    expect(rootNames.filter((name) => ROOT_FILE.test(name))).toEqual(['.env.example']);
     const files = scannedFiles();
     const names = files.map(({ file }) => file);
     expect(names.filter((name) => posix.basename(name).startsWith('.env'))).toEqual(['.env.example']);
     expect(names.filter((name) => name.startsWith('.claude/worktrees/'))).toEqual([]);
-    expect(names).toEqual(expect.arrayContaining(['CLAUDE.md', 'Dockerfile', 'docker-compose.yml', CLAUDE_DESIGN]));
-    expect(names.some((name) => name.startsWith('.github/'))).toBe(true);
-    // A scan that reads nothing would pass the case below.
-    expect(files.reduce((sum, { content }) => sum + docRefs(content).length, 0)).toBeGreaterThan(300);
+    // One known file for each root, so that a root dropped from the scan cannot hide behind the floor below.
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'server/src/main.ts',
+        'client/src/main.tsx',
+        'shared/types.ts',
+        'skills/backlog/tools/backlog.mjs',
+        'scripts/ci-scope.mjs',
+        'agents/backlog-reviewer.md',
+        'test/guards/claude-rules.test.ts',
+        '.github/workflows/ci.yml',
+        'CLAUDE.md',
+        'Dockerfile',
+        'docker-compose.yml',
+        CLAUDE_DESIGN,
+        '.claude/rules/board.md'
+      ])
+    );
+    // A scan that reads nothing would pass the case below, and so would a link check that reads no doc.
+    const { read, links } = check(files, referenceDocs(), readDoc, EXCEPTIONS);
+    expect(read).toBeGreaterThan(300);
+    expect(links).toBeGreaterThan(50);
   });
 
   it('every doc path names a doc, every section after one is in it, and every anchored link resolves', () => {
-    const docOf: DocOf = (rel) => (existsSync(join(REPO_ROOT, rel)) ? readRel(rel).content : null);
-    const { dead, unused } = check(scannedFiles(), referenceDocs(), docOf, EXCEPTIONS);
+    const { dead, unused } = check(scannedFiles(), referenceDocs(), readDoc, EXCEPTIONS);
     expect(dead).toEqual([]);
     // An exception that excuses nothing any more is deleted.
     expect(unused).toEqual([]);
