@@ -191,10 +191,9 @@ export default function ArchiveView({ source }: { source: SourceSection }) {
      the month grouping below IS the ordering. */
   const visible = archived.filter((i) => (projectValue === ALL || i.projectPath === projectValue) && titleMatches(i, needle));
 
-  /* The band's 13 px count line, the same shape the Board's carries (DESIGN.md §8.2/§8.5) and built the same way — BoardView's own `countLine` owns the
-     rules (what the project half counts, why one picked project turns it into ` in <name>`, why the stale-path case gets no suffix). What is Archive's own:
-     the noun is a fixed `archived`, where the Board's is its Status filter's word, because this surface HAS no status filter and so no second reading for
-     the noun to track. */
+  /* The band's 13 px count line (DESIGN.md §8.2). One picked project is named on it, ` in <name>`, because the filter panel is closed most of the time and
+     nothing else on the band would say which project the number counts; a stored path that no longer matches reads as all projects (`failOpenProject`).
+     The noun is a fixed `archived`: this surface has no status filter, so there is no second reading for it to track. */
   const countProjects = new Set(visible.map((i) => i.projectPath)).size;
   const countLine =
     projectValue === ALL

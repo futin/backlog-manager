@@ -38,8 +38,8 @@
      the 700 px block where the strip is not drawn (design guard 9; the tracker strip spec, §1.1). Were they two literals, retuning one and not the other
      would give the Runs page a scrollbar exactly the strip's height. The dashboard's own figure. */
   --main-gap: 50px;
-  /* Split into three named edges, because the card's face is padded 14/16/12
-     (DESIGN.md §8.3): the top edge is deeper than the bottom, since the title
+  /* Split into three named edges, because the card's face is padded 14/16/12:
+     the top edge is deeper than the bottom, since the title
      sits under a live strip that may or may not be there and the marker row
      under it carries its own breathing room. A `t x b` triple cannot be
      indexed in CSS, so the edges are declared apart rather than guessed back
@@ -569,9 +569,8 @@ button.rail-count { cursor: pointer }
    rather than by a line around it (§5), and the hairline this replaced was
    doing the job the ground now does — on daylight it sat two points off the
    fill and vanished, which is the failure §8's own intro warns about.
-   Hover changes the cursor and nothing else: a card is a button by role, and
-   this design marks nothing by hover. The old `border-color` hover and the two
-   live-state border recolourings went with it.
+   A card is a button by role, and hover changes its fill alone (the rule
+   below): no stroke and no lift.
    `overflow: hidden` is what clips the live strip's own top corners to the
    card's radius; the strip reaches the card's left and right edges because the
    padding lives on `.board-card-face` alone, never here. */
@@ -848,7 +847,7 @@ button.rail-count { cursor: pointer }
    which word and still keeps the two axes apart; nothing about the derivation
    moved, only this fill.
    `--on-fill`, the token task-37 added to every theme block for exactly this
-   (§8.2): DESIGN.md §8.3 wrote the ink as `--ink`, which is right on daylight
+   (§8.2) and not `--ink`, which is right on daylight
    (#131313 on #F5A15C, 7.3:1) and wrong on the four dark themes, where `--ink`
    is near-white and this fill is a bright amber — 1.4:1 on midnight (the `:root` palette),
    for 11 px type. `--on-accent` fails the other way round, for
@@ -1248,12 +1247,11 @@ button.rail-count { cursor: pointer }
 /* ---------------------------------------------- run controls
    The orchestrator run strip, the crashed strip, the paused strip and the
    starting placeholder stood here — every `.run-strip*` rule, ~280 lines —
-   until task-37 took the three components that drew them off the Board
-   (DESIGN.md §8.3's "What leaves"). Nothing in `client/src` renders one now;
+   until task-37 took the three components that drew them off the Board.
+   Nothing in `client/src` renders one now;
    what is left in this file is the control row both surviving hosts share.
 
-   Where each reading went is DESIGN.md §8.4.1's own table, and the Runs
-   section is where task 3 lands it: a crashed run is a Live row with its
+   Each reading now lives in the Runs section: a crashed run is a Live row with its
    clause, a starting entry is a Live row reading `starting… · <age>`, and
    Resume — for a crashed run and for a paused one alike — is the detail
    sheet's head, which is `RunControls` below. */
@@ -4641,7 +4639,7 @@ button.rail-count { cursor: pointer }
 .ui-chip[aria-busy='true'] { color: var(--ink2); cursor: progress }
 
 /* Pill — §1's status micro-label at 11/500, 999 px (§4's radius-full). */
-/* 22x20 is a FLOOR, not a fixed box (§8.3 sizes the column count pill at it):
+/* 22x20 is a FLOOR, not a fixed box (the column count pill's size):
    a two-digit count fits inside 22 px and a three-digit one has to be allowed
    to grow, where a fixed width would clip a board with 100 open bugs. The
    height is fixed, because every pill in a row has to sit on one line.

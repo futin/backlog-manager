@@ -158,7 +158,7 @@ export default function BoardView({ source }: { source: SourceSection }) {
   //
   // task-37: `noteResume`/`resuming` are no longer read here. They belonged to
   // the Resume control on `RunStrip`, which left the Board with the strip —
-  // resume is the Runs section's now (§8.4.1's moved-rules table), and this
+  // resume is the Runs section's now, and this
   // view has no control that can start one. The hook still exports both for
   // that surface; what it no longer has on this page is a second caller.
   const { runs, starting, remote, remoteStarting, refresh: refreshRuns } = useOrchestratorRunsContext();
@@ -185,7 +185,7 @@ export default function BoardView({ source }: { source: SourceSection }) {
   const [orchestrating, setOrchestrating] = useState<string | null>(null);
   /*
    * Task 12's `openRunProject` — which project's run drawer is open — is gone
-   * with `RunDrawer` itself (task-37, DESIGN.md §8.3's "What leaves"). The
+   * with `RunDrawer` itself (task-37). The
    * drawer's whole content is the Runs page's detail sheet now, always beside
    * the list rather than behind a click, so there is no per-project overlay
    * state for this view to hold and no fourth dialog on the Escape stack.

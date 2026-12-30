@@ -290,8 +290,7 @@ describe("the card's marker row", () => {
 
 describe('what left the Board', () => {
   /**
-   * `RunStrip`, `StartingStrip` and `RunDrawer` are gone (DESIGN.md §8.3's
-   * "What leaves"), and this is the half no render can prove: a component
+   * `RunStrip`, `StartingStrip` and `RunDrawer` are gone (task-37), and this is the half no render can prove: a component
    * still imported but never mounted would pass every case above while
    * shipping in the bundle and inviting a second copy of rules that have
    * moved to Runs.

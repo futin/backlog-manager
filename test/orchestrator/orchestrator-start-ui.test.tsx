@@ -584,7 +584,7 @@ describe('toolbar Orchestrate button', () => {
 
   // The run-drawer half of this gap — "opening Orchestrate closes an open run
   // drawer, and vice versa" — was a third case here until task-37 deleted
-  // `RunDrawer` (DESIGN.md §8.3's "What leaves"). It is not replaced by
+  // `RunDrawer` (task-37). It is not replaced by
   // another case because the hazard it guarded is gone with the component:
   // the run's detail is the Runs page's own sheet now, always beside the
   // list and never a dialog, so the Board has one dialog family left and

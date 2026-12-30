@@ -858,8 +858,7 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
                   range reads at a glance, which a collapsed select cannot
                   offer. */}
               <Segmented value={range} options={RUN_RANGES.map((r) => ({ value: r, label: RANGE_BUTTON[r] }))} onChange={setRange} label="Range" />
-              {/* A `Chip` wrapping its own native `<select>` — the same shape
-                  the Board's own filters wear (DESIGN.md §8.3), so a filter
+              {/* A `Chip` wrapping its own native `<select>` — so a filter
                   looks like a filter on every page. `as: 'label'` is what makes
                   the chip the select's label rather than a button around it. */}
               <Chip as="label" data-testid="runs-project-chip">

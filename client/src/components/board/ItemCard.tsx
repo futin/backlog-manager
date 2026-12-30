@@ -21,9 +21,8 @@ export const REFACTOR_KINDS: readonly string[] = ['chore', 'debt'];
 
 /**
  * The board's card, redrawn at the design's scale (DESIGN.md §8.3, "The card"):
- * `--strip`, 12 px radius, no stroke and no shadow, hover changing the cursor
- * and nothing else — a card is a button by role (§5), and this design marks
- * nothing by hover. Face padding 14/16/12 with a 10 px internal gap, a title
+ * `--strip`, 12 px radius, no stroke and no shadow; a card is a button by role (§5), and hover only
+ * changes its fill (`--card-hover`). Face padding 14/16/12 with a 10 px internal gap, a title
  * that wraps, a foot of project dot + name against `id · date`, and a marker
  * row whose right end is the dispatch chip.
  *
@@ -327,8 +326,8 @@ export function ItemCard({
             ))}
             {/* Always drawn once the environment allows dispatch at all, never
                 hover-revealed: a disabled control a user can click to re-ask
-                its status (bug-13) has to be visible to be clicked, and this
-                design marks nothing by hover. `dispatchable` above is the same
+                its status (bug-13) has to be visible to be clicked, so nothing
+                here is hidden behind hover. `dispatchable` above is the same
                 predicate the control itself returns null on, so the row and the
                 chip can never disagree about whether there is one. */}
             {onDispatch && (
