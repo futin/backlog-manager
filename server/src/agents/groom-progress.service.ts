@@ -3,7 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { ItemsService } from '../items/items.service';
 import { claimHeartbeatLive, deriveAction } from '../../../shared/agent';
 import type { BacklogItem, GroomItemState, ItemsIndex } from '../../../shared/types';
-import { dashboardSessionRow } from './dashboard-sessions.util';
+import { dashboardSessionRow, sessionProcessLive } from './dashboard-sessions.util';
 import { HOME_ID } from './dashboards/dashboards-file.util';
 import { DashboardsService } from './dashboards/dashboards.service';
 import { GroomGroupsStore, groomLive, type StoredGroom } from './groom-groups.store';
@@ -67,7 +67,7 @@ export class GroomProgressService {
       if (machine === null) return 'no-machine';
       if (!machine.cfg.enabled) return 'believed';
       const row = await dashboardSessionRow(machine.cfg, group.sessionId).catch(() => 'no answer' as const);
-      return row === 'no answer' || row?.processLive === true ? 'believed' : 'over';
+      return row === 'no answer' || sessionProcessLive(row) ? 'believed' : 'over';
     } catch {
       return 'unread';
     }

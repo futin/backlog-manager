@@ -442,7 +442,7 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
   `projectFor` (a repo no registered GitHub project has, sync off); the dashboard gate's own sentence (409, or 502 when dispatch is on and the dashboard is
   unreachable); the read's 503 / 429 / 502; 409 not open (closed, merged, not found), a fork, mergeability still computing, or no conflicts; then one
   synchronous reservation in the in-memory live map (409 `a resolve of <repo>#<n> is already running`); then the lock file — none is the plain trigger, a
-  lock whose owner the dashboard still reports `processLive` (or younger than the 120 s grace, or an unreachable dashboard) is that same 409, a dead owner
+  lock whose owner the dashboard still reports a process for, `processLive` or a `stopState` (or younger than the 120 s grace, or an unreachable dashboard) is that same 409, a dead owner
   adds `--reclaim <id>`, a lock with no session id refuses for 3 hours. It spawns at the repo's FIRST registered project, default model and effort, and answers
   201 `{ sessionId }`; every refusal after the reservation, and a spawn that started nothing, drops it first; one whose outcome is unknown keeps it for
   15 minutes.

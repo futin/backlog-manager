@@ -4,7 +4,7 @@ import { HttpException, Injectable } from '@nestjs/common';
 
 import { AgentsService } from './agents.service';
 import { readAgentsConfig, type AgentsConfig } from './config.util';
-import { dashboardSessionRow } from './dashboard-sessions.util';
+import { dashboardSessionRow, sessionProcessLive } from './dashboard-sessions.util';
 import { JIRA_LIVE_GRACE_MS } from './jira-live.service';
 import { PR_RESOLVE_LOCK_TTL_MS, RECLAIMABLE_ID, fileKey, parseFileKey, parseResolveBody, prResolveHome, readLock, readOutcome, resolveTrigger } from './pr-resolve.util';
 import { spawnOutcomeUnknown } from './spawn-outcome.util';
@@ -149,7 +149,7 @@ export class PrResolveService {
     } catch {
       return refuse(running, 409);
     }
-    return row?.processLive === true ? refuse(running, 409) : resolveTrigger(repo, number, lock.sessionId);
+    return sessionProcessLive(row) ? refuse(running, 409) : resolveTrigger(repo, number, lock.sessionId);
   }
 
   /**
@@ -165,8 +165,7 @@ export class PrResolveService {
     if (now - entry.startedAt < JIRA_LIVE_GRACE_MS) return true;
     if (entry.sessionId === null) return now - entry.startedAt < RUN_STALE_MS;
     try {
-      const row = await dashboardSessionRow(cfg, entry.sessionId);
-      return row !== null && row.processLive === true;
+      return sessionProcessLive(await dashboardSessionRow(cfg, entry.sessionId));
     } catch {
       return true;
     }

@@ -2,7 +2,7 @@ import { HttpException, Injectable } from '@nestjs/common';
 
 import { AgentsService } from './agents.service';
 import { readAgentsConfig, type AgentsConfig } from './config.util';
-import { dashboardSessionRow } from './dashboard-sessions.util';
+import { dashboardSessionRow, sessionProcessLive } from './dashboard-sessions.util';
 import { JIRA_LIVE_GRACE_MS } from './jira-live.service';
 import { RECLAIMABLE_ID, readLock } from './pr-resolve.util';
 import {
@@ -148,7 +148,7 @@ export class ResolveParkedService {
 
   private async processLive(sessionId: string, cfg: AgentsConfig): Promise<boolean> {
     try {
-      return (await dashboardSessionRow(cfg, sessionId))?.processLive === true;
+      return sessionProcessLive(await dashboardSessionRow(cfg, sessionId));
     } catch {
       return true;
     }

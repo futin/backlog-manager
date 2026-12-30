@@ -44,7 +44,7 @@ interface Dash {
   hang?: boolean;
   healthDown?: boolean;
   paths?: string[];
-  rows: Record<string, { processLive?: boolean } | 'down'>;
+  rows: Record<string, { processLive?: boolean; stopState?: string } | 'down'>;
 }
 
 let env: NodeJS.ProcessEnv;
@@ -406,6 +406,8 @@ describe('POST: the start', () => {
     later(GRACE + 1000);
     dash.rows = { 'sess-1': { processLive: true } };
     await post({ project: web, runId: RUN }).expect(409);
+    dash.rows = { 'sess-1': { stopState: 'ready' } };
+    await post({ project: web, runId: RUN }).expect(409);
     dash.rows = { 'sess-1': { processLive: false } };
     await post({ project: web, runId: RUN }).expect(201);
   });
@@ -446,6 +448,7 @@ describe('POST: a leftover lock', () => {
 
   it.each([
     ['a session that is live', { processLive: true }],
+    ['a session the dashboard can stop', { stopState: 'ready' }],
     ['a dashboard that does not answer', 'down' as const]
   ])('%s refuses, however old the lock is', async (_name, answer) => {
     writeLock(web, 'old', 5 * HOUR);

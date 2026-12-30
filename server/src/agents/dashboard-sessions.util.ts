@@ -131,6 +131,15 @@ export async function dashboardSessionRow(cfg: AgentsConfig, id: string): Promis
 }
 
 /**
+ * Whether a process still has the session. The dashboard says so in one of two fields and never both: `stopState` for a process it started and can stop itself,
+ * `processLive` for one it only sees in the process table, such as a session it started before its own restart. So nearly every session this server starts
+ * carries `stopState` alone, and a reader of `processLive` alone calls a working session over. `null`, no such session, is no process.
+ */
+export function sessionProcessLive(row: DashboardRow | null): boolean {
+  return row !== null && (row.processLive === true || row.stopState !== undefined);
+}
+
+/**
  * Which Claude account a run's driver session is on. `none` is every answer that places it nowhere — no driver, no transcript for the id, a session the
  * dashboard cannot attribute, a dashboard from before accounts — and `failed` is no answer at all. The two are kept apart because a resume may fall back to the
  * picked account on the first and must not start on the second: a run continued on another login spends a limit nobody chose.

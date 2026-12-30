@@ -2939,6 +2939,10 @@ is alive, so a session that crashed, or was ended by hand, leaves a line that is
 once. A reading that failed is not evidence. An unreadable dashboard ends no group, and an item that cannot be read keeps the state it had, because calling
 either one finished would free items a session is still working through.
 
+**Why alive is two fields of the dashboard's row.** The dashboard sends `stopState` for a process it can stop itself and `processLive` for one it only sees in
+the process table, never both. Reading `processLive` alone ended every group two minutes after its start while its session worked on, and the line then offered
+**Answer and finish**, which started a second session on the same items (2026-12-30). `sessionProcessLive` is the one reader, for a resolve's lock as well.
+
 **Why a removed machine makes a group `unsure`.** An unreachable dashboard may answer the next read, so its group waits. One that was renamed or removed in
 Settings will not be asked again: a group left `running` for it could not end, be stopped or be dismissed, and its queued items stayed blocked until a restart.
 So it gets the ending of a group nobody can vouch for, a dismiss at once and an age of `RUN_STALE_MS`, and its own session's claim holds an item only while the
