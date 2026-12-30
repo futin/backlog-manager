@@ -26,7 +26,7 @@ This repo differs from the other two: the problem is less prose that describes c
 count grew from three, and `test/guards/dialog-count-docs.test.ts` fails when one of them lags. The code holds about 760,000 words of comments, so for many
 rules the reason is already at the line it protects. Only two sections were compared closely, so how many is not known; the move pass finds out.
 
-Issue #828 tried docs-sync's trim here. It left `invariants.md` out, and five docs ended with raised caps (`invariants.md` at 7,000 lines against 300). The trim
+Issue #828 tried docs-sync's trim here. It left `invariants.md` out, and six docs ended with raised caps (`invariants.md` at 7,000 lines against 300). The trim
 rule keeps every "why" word for word and may edit only the doc, so a repeated reason and a rule's history both survive it.
 
 ## The rule
@@ -49,13 +49,18 @@ and passes both of these:
 - **One place in the code enforces it** → a comment there. No section in `invariants.md`.
 - **Hand-kept copies that a guard test compares** (the `*-twin` suites) → that test's header, which already names every copy. Rules each tool obeys on its own,
   held by one guard, such as the time limit on every spawn, go the same way.
-- **It binds two or more programs and no test can hold it** (who writes a file and who only reads it, the order of a claim, who may merge) → a section in
-  `invariants.md`. The section states the contract and the reason in a few sentences, also when a comment somewhere gives part of it; test 4 then cuts only the
-  detail.
+- **It binds two or more programs and no test can hold it** (who writes a file and who only reads it, the order of a claim, who may merge), **or `CLAUDE.md`
+  links it** → a section in `invariants.md`. The section states the contract and the reason in a few sentences, also when a comment somewhere gives part of
+  it; test 4 then cuts only the detail.
+- **One program obeys it at many call sites** (every git read is `runGit`) → a comment at the helper those sites call. With no such helper: one line in the
+  subsystem doc of that module.
+
+A **program** is something that runs and is changed on its own: this repo's server together with its browser client (one program: they ship together and share
+`shared/`), each skill CLI, a spawned Claude session following a skill's prose, the claude-agents-dashboard, and backlog-manager on another machine.
 
 ## Goals
 
-- `invariants.md` holds only cross-program rules, each stated as it is today.
+- `invariants.md` holds only cross-program rules and the ones `CLAUDE.md` links, each stated as it is today.
 - A rule-file bullet says what to do and names the file that enforces it, and stops there.
 - No reason lost: each one found only in a cut passage has a new home before the passage goes.
 - A doc path or a section named in code cannot go dead without a test failing.
@@ -72,7 +77,8 @@ and passes both of these:
 ## Anti-goals
 
 - **Losing a reason to reach a number.** Every size here is soft.
-- **Pasting sections into code.** A moved reason is one to three lines at the line it protects. The code is already 20% to 60% comment lines.
+- **Pasting sections into code.** A moved reason is one to three lines at the line it protects. The code is already 20% to 60% comment lines. One that does not
+  fit in three lines may be longer, and its row in the move table says so; it is never shortened until the reason is gone.
 
 ## Approaches
 
@@ -87,7 +93,8 @@ and passes both of these:
 ### 1. The move pass, before every cut
 
 For each passage to be cut, list its contracts, decisions and operational facts, and find where each one already lives: a test that would fail, a comment at the
-enforcing code, or a kept doc. One without a home gets one, in this order of preference: a short comment at the enforcing code, then a line in the kept doc.
+enforcing code, or a kept doc. One without a home gets one, in this order of preference: a short comment at the enforcing code, then a line in the subsystem doc
+of that module (`api.md`, `jira.md`, `skills.md`, …).
 
 - **Check each claim against the code before moving it.** A false description is dropped and listed. A false **rule** ("never X") may mean the code broke it: it
   is filed with `/backlog-capture`, with the doc's text and the code's `file:line`, and the PR names the item.
@@ -98,7 +105,7 @@ enforcing code, or a kept doc. One without a home gets one, in this order of pre
 ### 2. `invariants.md`: 110 sections to about 47
 
 The grouping below was made from headings, sizes and the files each section names, not from a full read. The full read decides; a section that turns out to be
-in the wrong group moves to the other one, and the PR says so.
+in the wrong group moves to the other one, and the PR says so. A section neither list names is placed by the rule above in the same way.
 
 **Stays, rewritten to today's reason** (about 47 sections, 70,600 words now; soft target 12,000 in all):
 
@@ -128,19 +135,22 @@ link it, so the count may end below 47. A link to a section that goes is removed
 
 A bullet is its headline, what to do or never do, and the file that enforces it. Its `Why:` link stays only when the section stays. The guard already holds a
 bullet without a link to 80 words (`UNLINKED_WORD_CAP`); a linked bullet gets a cap too, 120 words, added to `claude-rules.test.ts` in the last PR that touches
-rules. Soft target: 41,000 words to about 12,000. `paths:` lines do not change.
+rules, beside `UNLINKED_WORD_CAP` in `test/helpers/rule-tiers.ts`. Soft target: 41,000 words to about 12,000. `paths:` lines do not change.
 
 The rule in `CLAUDE.md` that says a rule file "is the one home of its rules' mechanism — never the reasoning" is reworded: the mechanism's home is the code, the
 rule file says what to obey, and the reason is at the code or, for a cross-program rule, in `invariants.md`. The *Rule files* and *Invariants* intros say the
-same. The headline stands byte-equal in `.claude/rules/tests.md`, so both change in one PR. `agents/backlog-reviewer.md` stays as it is: it reads the rule file
-whose `paths:` cover a changed file and rates a broken hard limit as Critical, and every rule keeps its headline there.
+same. The headline stands byte-equal in `.claude/rules/tests.md`, so both change in one PR. Two more lines of `CLAUDE.md` say it and change with them:
+*Layout*'s opening ("the reasoning behind the rules below in …") and its `.claude/rules/` line ("the path-scoped mechanism files"). `CLAUDE.md` has about 700
+bytes left under its 19 KB budget. The header line of each rule file ("mechanism included — …") changes in the PR that cuts that file, and the body of the
+`tests.md` bullet in PR 5; until then an uncut file still has the old form. `agents/backlog-reviewer.md` stays as it is: it reads the rule file whose `paths:`
+cover a changed file and rates a broken hard limit as Critical, and every rule keeps its headline there.
 
 ### 4. The other subsystem docs and the overview
 
 - **`api.md`** keeps the routes that something outside this repo's client calls (the skill CLIs, Lookout's widgets, another board), with their request, response
   and refusals; the stores and what each document holds; env keys; which modules may call out. Routes only the client calls are read from the controllers.
 - **`board.md`** keeps the deep-link addresses other apps open and which settings are per device. The page-by-page description goes. If what is left is under
-  about 300 words, it moves into `overview.md` and the file is deleted.
+  about 300 words, it moves into `overview.md` and the file is deleted, with its entry in `docs/.docs-sync.yml` and its link in `CLAUDE.md`.
 - **`jira.md`** keeps the credentials, the calls to Jira with the facts that were probed, the stored shapes, the routes `jira.mjs` calls and the rules of a Jira
   session. The file-by-file list and both client chapters go.
 - **`skills.md`** keeps the CLIs' exit codes and the files they write, and what each skill may touch. **`gitlab.md`** and **`releases.md`** lose their client
@@ -170,7 +180,7 @@ most.
   `.claude/rules` and the docs folders literally, and `scripts/ci-scope.test.mjs` gets a case for each.
 - **`dialog-count-docs.test.ts` goes.** It keeps three copies of a count in step, and there will be one. Its one check on code, the hook's own comment, goes
   with it; `dialog-escape.test.tsx` tests the behaviour. `scripts/ci-scope.test.mjs` expects the suite to be picked for `board.md` and `invariants.md`; those
-  two expectations go in the same PR.
+  two expectations go in the same PR, and so does the suite's name in `docs/workflows/ci.md` ("Docs are not test-free here").
 - **Other tests that read doc text** (the skill suites that pin a sentence of `invariants.md` or `skills.md`, `tracker-labels.test.ts`, the DESIGN readers) are
   checked one at a time. A test that pins a kept contract stays and follows the new wording. A test that only pins a copy goes with the copy, and the PR lists
   it.
@@ -202,12 +212,12 @@ and is not part of this.
 |---|---|
 | 1 | `doc-paths.test.ts` and the references it finds broken, the reworded rule in `CLAUDE.md`, the missing `.docs-sync.yml` entries |
 | 2 | Client rules: `invariants.md` sections, `rules/board.md`, `board.md`; `dialog-count-docs.test.ts` goes |
-| 3 | Dispatch, watchdog, items, security: sections, their rule files, `api.md` |
+| 3 | Dispatch, watchdog, items, security, database: sections, their rule files (`database.md` included), `api.md` |
 | 4 | Jira and GitLab: sections, their rule files, `jira.md`, `gitlab.md` |
-| 5 | Skills, tick, scripts, tests: sections, their rule files, `skills.md`, `releases.md` |
+| 5 | Skills, tick, scripts, tests: sections, their rule files, `skills.md`, `releases.md`, the trim of `development.md` |
 | 6 | Orchestrator and tracker: the kept sections rewritten, their rule files; the 120-word cap; the rest of `overview.md` |
 | 7 | `.claude/DESIGN.md` |
-| 8 | After 7 merges: every kept doc read in full is restamped, the raised caps go |
+| 8 | After 7 merges: every kept doc read in full is restamped; `docs/.docs-sync.yml` gets the caps of section 7 |
 
 - A PR takes a kept section when its rule file does, so no section waits on another PR. A PR too large to review is split by rule file.
 - PRs 2 to 7 run one after another, because they share `invariants.md` and `CLAUDE.md`.
@@ -217,7 +227,7 @@ and is not part of this.
 - `origin/execute/1045` is open work (issue #1045, no PR yet) that edits `rules/skills.md` and `skills.md`. PR 5 waits for it or takes its text in.
 - The old branches `backlog/863`, `866`, `879`, `882` and `883` also hold edits to `invariants.md`; their issues are closed, so they are leftovers and block
   nothing.
-- Stamps wait for PR 8: `main` merges by squash, which orphans a stamp set on a branch.
+- Stamps wait for PR 8: `main` merges by squash, which orphans a stamp set on a branch. `remote-machine.md` in PR 1 is stamped at the base commit instead.
 - Titles are `docs:` or `test:`, so none cuts a release. A comment moved into `skills/` reaches the installed plugin at the next `pnpm run plugin:sync`; nothing
   depends on it.
 - The user merges each PR or turns on auto-merge for it.
@@ -242,7 +252,7 @@ What this cannot prove is that no reason was lost. The table and the reviewer lo
 - The line between `invariants.md` and the code is "does it bind more than one program".
 - The history of a rule goes to git; only the failure that made it stays.
 - Rule files are cut in the same PR as their sections, though the user named only docs, since they are the second copy.
-- `CLAUDE.md`'s headlines stay as they are. They are the floor every session pays for, and they already carry no mechanism.
+- `CLAUDE.md`'s headlines stay as they are, except the one about rule files. They are the floor every session pays for, and they already carry no mechanism.
 - Long code comments are left alone.
 - The 120-word cap on a linked rule bullet, and every target size.
 - Twin rules live in their guard's header, not in `invariants.md`.
