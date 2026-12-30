@@ -15,7 +15,7 @@
 // left (see `cmdRecord`). An omitted `--max-prs` / `--max-plans` falls back to `tick.json`'s `maxPrs` / `maxPlans` (Runs › Settings › Backlog tick), then to
 // 2 / 3: a flag is a fact about one schedule, the setting the machine's default for every job that does not say (#378). `--max-usage P` is the same shape for
 // the five-hour usage cap (flag, else `maxUsage`, else off) and holds the tick as `idle` while the board's usage reading is at or over it (gate 3d,
-// `cmdDecide`; docs/subsystems/skills.md, "Gate 3d"). `--max-points S` is that shape again (flag, else `maxPoints`, else off) and picks rather than holds: only
+// `cmdDecide`). `--max-points S` is that shape again (flag, else `maxPoints`, else off) and picks rather than holds: only
 // an item scored S or below is executed, one nobody scored is not, and grooming is not limited (step 5). The design is
 // docs/superpowers/specs/2026-10-22-backlog-tick-design.md; this header keeps only what the code needs.
 //

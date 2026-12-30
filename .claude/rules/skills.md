@@ -58,8 +58,7 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   (`jira.mjs` still takes an exit code that came with one). A 300 s verb's prose asks `timeout: 600000`. Guard: `test/guards/skill-spawn-bound.test.ts`; one
   exception, `runVerifyCommand` (`orchestrate.mjs`, own `timeout` and SIGKILL).
 - **A skill or agent `description:` carries routing only, as a `>-` block scalar with no `Trigger:` trailer; only `backlog-tick`, `backlog-retro` and
-  `backlog-resolve` are typed-only.** Guarantees go in the SKILL.md body; `test/guards/skill-descriptions.test.ts` pins the shape and a byte ratchet. Why:
-  [skills.md](docs/subsystems/skills.md#descriptions-carry-routing-only)
+  `backlog-resolve` are typed-only.** Guarantees go in the SKILL.md body; `test/guards/skill-descriptions.test.ts` pins the shape and a byte ratchet.
 - **Editing `skills/` changes nothing until it is committed, pushed, and `pnpm run plugin:sync` runs.** An install is a copy of the pushed HEAD, never the
   working tree; `scripts/sync-plugin.mjs` refuses dirty, unpushed and behind states. New skills load on the next Claude Code restart. Why:
   [invariants.md](docs/subsystems/invariants.md#editing-skills-changes-nothing-until-commit--push--pluginsync)

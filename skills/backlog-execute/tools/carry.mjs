@@ -1,6 +1,5 @@
 // backlog-execute's carrier: finds the change a parked item made on its own, judges it against the target as it is on origin now, and brings it into a fresh
-// worktree. `--continue-from` (references/continue-from.md) and the `backlog-resolve` skill both read its answers. The lasting description is
-// docs/subsystems/skills.md.
+// worktree. `--continue-from` (references/continue-from.md) and the `backlog-resolve` skill both read its answers.
 //
 // `source` says which branch holds the item's work and whether the parked one has more, `inspect` says what that work is and whether it still fits, `apply`
 // stages it in the tree it is given. Each prints ONE JSON line.

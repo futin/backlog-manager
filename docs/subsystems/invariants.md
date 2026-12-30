@@ -646,8 +646,8 @@ and leaves the PR open, because the classifier can only ever unlock arming.
 The classifier's own rule is **listed or refused** (#911): it names the kinds of file that may be low-risk — docs, tests, patch source — and a path on no list
 refuses the whole change. It used to list the risky paths and pass the rest, so every path nobody had thought of passed: on 2026-12-23 `compose.yaml`, `.npmrc`,
 `.husky/pre-push`, `Makefile` and `scripts/deploy.sh` all came out low-risk. The two mistakes do not cost the same — a file wrongly refused costs a person one
-click, a file wrongly accepted merges unseen — so a new kind is added to a list on purpose, never by default. The lists are described in
-[skills.md](skills.md).
+click, a file wrongly accepted merges unseen — so a new kind is added to a list on purpose, never by default. The lists are in
+`skills/backlog-execute/tools/low-risk.mjs`.
 
 **Continuing parked work keeps every limit above and loosens three habits, each only on its own flag.** An item an orchestrator run gave up on often holds
 finished or nearly finished work, and before `--continue-from` the only ways on were by hand or from nothing. The flag lets execute start from the parked
