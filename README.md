@@ -92,8 +92,9 @@ pause, resume or stop the run afterwards.
   [the data plane](docs/overview.md#the-data-plane)); every item on screen is rendered from what is already on disk. A project connected to a tracker has no
   item files at all: there the skills' writes reach GitHub through this app's API, which holds the credential — see [Architecture](#architecture).
 - **Its writes outside your disk are a short, closed list.** A tracker project's issues, through thirteen guarded `/api/items/*` routes; an open pull request's
-  merge, auto-merge and update-branch, from GitHub › PRs; a Jira issue's assignee and status; and a reply comment on a ticket that mentions you, posted only by
-  your click on Post reply, never by a session. Nothing else is written to GitHub or Jira, GitLab is only ever read, and the server never writes git.
+  merge, auto-merge and update-branch, from GitHub › PRs; the labels a connected repo lacks, which the poller creates on that repo's first successful sync; a
+  Jira issue's assignee and status; and a reply comment on a ticket that mentions you, posted only by your click on Post reply, never by a
+  session. Nothing else is written to GitHub or Jira, GitLab is only ever read, and the server never writes git.
 
 ### Architecture
 
@@ -180,8 +181,8 @@ the board — widen the mount if you keep backlogs elsewhere.
 seeded from the image rather than in the bind mount.
 
 Using the board rather than working on it? `pnpm run docker:run` builds once and runs one server container that serves the built client from the API, beside the
-same `mongo` container the dev stack starts — same URLs (`:5177` and `:4322`), no Nest watcher or Vite, and roughly 400 MiB less resident than the dev stack. It does not reload: rerun it after pulling, or go back to
-`pnpm run docker:up` for hot reload. See [`docker-compose.run.yml`](docker-compose.run.yml).
+same `mongo` container the dev stack starts — same URLs (`:5177` and `:4322`), and less memory than the dev stack, because no Nest watcher and no Vite run. It
+does not reload: rerun it after pulling, or go back to `pnpm run docker:up` for hot reload. See [`docker-compose.run.yml`](docker-compose.run.yml).
 
 To run the Node processes on the host instead, install the dependencies first — the Docker route never needs this, because the image does its own install:
 
@@ -277,9 +278,10 @@ relays. Nothing outside your tailnet can reach it, which is the whole access con
 file: Vite's in-place restart comes back bound to localhost inside the container and the published port then refuses connections, so run `docker compose restart
 client` after touching it.
 
-**With `BM_AGENTS` on, this publishes more than a read surface.** Every device logged into your tailnet can then reach `POST /api/agents/dispatch`,
-`/orchestrate` and `/dispatch-jira`, each of which spawns a Claude Code session with file-write permission in another repo. The tailnet is the only boundary in
-front of that, so treat the serve as a deliberate decision rather than part of the default setup.
+**With `BM_AGENTS` on, this publishes more than a read surface.** Every device logged into your tailnet can then reach every `/api/agents/*` route that starts a
+session (`dispatch`, `orchestrate` and `dispatch-jira` among them; [the API doc](docs/subsystems/api.md#agents) has them all), and each spawns a Claude Code
+session with file-write permission in another repo. The tailnet is the only boundary in front of that, so treat the serve as a deliberate decision rather than
+part of the default setup.
 
 #### Why plain HTTP
 
@@ -440,7 +442,7 @@ that command, see [Read it from your phone](#8-optional-read-it-from-your-phone)
 | Task                                    | Command                                         |
 | --------------------------------------- | ----------------------------------------------- |
 | Whole stack (api + client + mongo) | `pnpm run docker:up`                            |
-| Rebuild the stack from scratch          | `pnpm run docker:sync`                          |
+| Rebuild after a dependency change       | `pnpm run docker:sync`                          |
 | Board only, built, no watchers          | `pnpm run docker:run`                           |
 | Stop the stack                          | `pnpm run docker:down`                          |
 | API only, on the host                   | `pnpm run dev`                                  |

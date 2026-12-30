@@ -5,8 +5,9 @@ import type { ReleasesResponse } from '../../../shared/types';
 import { runGit } from '../git-run.util';
 
 /**
- * releases.service.ts — `GET /api/releases`: this app's own release history, read from its own checkout's annotated `vX.Y.Z` tags, which the release
- * workflow cuts on every releasing merge into `main` (docs/workflows/ci.md §Releases, docs/subsystems/releases.md).
+ * releases.service.ts — `GET /api/releases`: this app's own release history, read from its own checkout's annotated `vX.Y.Z` tags. The release
+ * workflow cuts them nightly or when started by hand, one tag per run for every releasing PR merged since the last tag; a merge alone releases nothing
+ * (docs/workflows/ci.md §Releases, docs/subsystems/releases.md).
  *
  * The whole read — tag filters, ordering, the GitHub-remote regex, `describe`, the memo — is release-kit's `createReleasesReader` (spec D3). What this
  * server keeps is the one rule release-kit cannot know about: every git read is `runGit`, async and bounded at 10 s, so a slow disk degrades one route

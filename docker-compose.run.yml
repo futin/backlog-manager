@@ -4,10 +4,11 @@
 #
 # Layered over docker-compose.yml, so every environment line, mount and comment
 # there still holds. What changes is only what the stack keeps resident: one
-# container instead of two, and a compiled server instead of the Nest watcher.
+# app container instead of two (`mongo` runs beside it either way), and a
+# compiled server instead of the Nest watcher.
 # The API builds both halves once at start, then serves the client bundle
-# itself (server/src/static.ts) — no Vite, no watcher, no polling. Roughly
-# 400 MiB less than the dev stack at idle.
+# itself (server/src/static.ts) — no Vite, no watcher, no polling, so it
+# uses less memory than the dev stack.
 #
 # The board stays on the same URL. The server publishes the web port as well as
 # its own, so http://localhost:5177, bookmarks and the `pnpm run tailnet` serve

@@ -21,11 +21,14 @@ cp .env.example .env
 ```
 
 Everything in [`.env.example`](../../.env.example) but `PORT=4322` is commented out and documents its own default — `PORT` is set live, to the same 4322
-`server/src/main.ts` falls back to, so copying the file leaves the API where it was; the file matters for seven things — moving the host-side ports, pointing
-the container at a project tree that isn't `~/Documents/custom-projects` (or, with `BM_JIRA_REPO_ROOT`, at a tree of Jira-mapped repos that isn't
+`server/src/main.ts` falls back to, so copying the file leaves the API where it was. The file documents the rest of the settings, and
+[README's Configuration](../../README.md#configuration) names the few it leaves out. The common reasons to edit it are moving the host-side ports, pointing the
+container at a project tree that isn't `~/Documents/custom-projects` (or, with `BM_JIRA_REPO_ROOT`, at a tree of Jira-mapped repos that isn't
 `~/Documents/timify-projects`), turning dispatch on, giving the tracker poller its `BM_GITHUB_TOKEN`, giving the Jira poller its three credentials, giving the
 GitLab connection its two, and naming this machine (`BM_MACHINE_NAME`, which each machine sets in its own board's `.env`, so a PR card can link to the session
-that opened the PR). `BM_AGENTS` is **off** by default, and compose passes it through as `${BM_AGENTS:-off}` rather than setting a literal, so that documented
+that opened the PR). A reverse proxy in front of the board also needs its host name in `BM_ALLOWED_HOSTS`, or every request through it is a 403.
+
+`BM_AGENTS` is **off** by default, and compose passes it through as `${BM_AGENTS:-off}` rather than setting a literal, so that documented
 default survives the documented quick start. `BM_GITHUB_TOKEN` is passed through the same way (`${BM_GITHUB_TOKEN:-}`), because a literal there would be a token
 committed to the repo; absent is a supported state, and the poller stays disarmed. `BM_JIRA_SITE`, `BM_JIRA_EMAIL` and `BM_JIRA_TOKEN` are passed through the
 same way (`${BM_JIRA_SITE:-}` and so on), all three and not only the token — the email and the site would commit one machine's account — and until all three are
@@ -40,14 +43,19 @@ which the server reads as its default `coderabbitai`. `BM_API_PORT` also moves t
 pnpm run docker:up
 ```
 
-Then open **http://localhost:5177**. `docker:sync` is down-then-up when you want the image rebuilt from scratch; `docker:down` stops it. Both services build
+Then open **http://localhost:5177**. `docker:sync` is down-then-up, for after a dependency change; `docker:down` stops it. Both services build
 from the same dev image and receive the source through a bind mount, so a code change needs no rebuild — but [`vite.config.ts`](../../vite.config.ts) is read at
 server start, so editing it needs `docker compose restart client`.
 
+`docker:up` builds with Docker's layer cache, so neither it nor `docker:sync` is a rebuild from scratch. For that, run `docker compose build --no-cache` and
+then `pnpm run docker:sync`. When the dependencies in the container are stale, delete only their volume: `docker compose down`, then `docker volume rm` with the
+full name `docker volume ls` prints for the one ending in `backlog-manager-node-modules`; the next `docker:up` fills it again from the image. Do not reach for
+`docker compose down -v`: it deletes the `mongo-data` volume too, and with it the board's settings and Jira state.
+
 `pnpm run docker:run` is the same stack without the development half: [`docker-compose.run.yml`](../../docker-compose.run.yml) layers over the base file, turns
 the server's command into `pnpm run build` then `node dist/server/src/main.js`, publishes the web port on the server too, and parks the client behind a `dev`
-profile so it never starts. One container, about 110 MiB at idle against about 800 MiB for the watch-mode pair. It tears the stack down first because a
-still-running client would hold `:5177`; `docker:up` and `docker:down` switch back and stop it as before.
+profile so it never starts. One app container beside `mongo`, using less memory than the watch-mode pair because no watcher and no Vite run. It tears
+the stack down first because a still-running client would hold `:5177`; `docker:up` and `docker:down` switch back and stop it as before.
 
 The client runs Vite without `CHOKIDAR_USEPOLLING`. Docker Desktop's VirtioFS delivers host edits to the container as inotify events, so HMR fires on its own.
 If an edit on the host ever stops reaching the browser, putting `CHOKIDAR_USEPOLLING: 'true'` back on the client service is the fallback.
@@ -83,8 +91,9 @@ Reaching the board from another device is a separate, deliberate step: `pnpm run
 same thing inside. One nested mount is read-write: `~/.backlog-manager/settings`, the only directory the server itself writes files in — the pause or stop
 request a live run reads back, `tick.json`, `review.json` and `headless.json`, plus the first-boot import's `.migrated-<ISO>` renames of the files whose state
 moved to MongoDB (the `mongo` compose service, a one-member replica set the server reaches at `mongo:27017` and never waits for). The image also carries `git`
-and a system-config `safe.directory` — see Failure modes. On the host, `pnpm run dev` reaches that same Mongo on `127.0.0.1:${BM_MONGO_PORT:-27018}`
-(`BM_MONGO_URL` overrides), so `pnpm run docker:up` must have started it once. `review.json` is also read on the host, by `review.mjs`, so `BM_REVIEW_FILE`
+and a system-config `safe.directory` — see Failure modes. On the host, `pnpm run dev` reaches that same Mongo on `127.0.0.1:27018` unless
+`BM_MONGO_URL` says otherwise, so `pnpm run docker:up` must have started it once. The host API does not read `BM_MONGO_PORT`, which moves only the host side of
+compose's publish: move it and `BM_MONGO_URL` has to move with it. `review.json` is also read on the host, by `review.mjs`, so `BM_REVIEW_FILE`
 moves it only when it is set for both the server and the shell that runs the skill.
 
 A second tree comes in read-only the same way: `BM_JIRA_REPO_ROOT` (default `~/Documents/timify-projects`), the repos a Jira project is mapped to in Setup →
@@ -125,11 +134,11 @@ stack's server container builds into the same bind-mounted tree as the user that
 already-ignored directory). Deleting `dist/` does not fix it: the next `docker compose up` recreates it as root. Nothing in the image runs `typecheck`, so the
 flag only ever affects the host.
 
-Suites run on jest's worker pool (one worker per core, less one), on a pinned timezone, with `BM_WATCHDOG=off` defaulted for every suite (`test/helpers/env.ts`,
-wired through `setupFiles`). That default is not tidiness: any suite that builds `AppModule` arms the watchdog's bootstrap scan, which reads the developer's
-real orchestrator state directory wherever `BM_ORCH_HOME` is unset — and with `BM_AGENTS` genuinely on in that shell, a crashed run sitting there would
-have `pnpm test` start a real agent session against the developer's own repo. The same file gives every `BM_*_FILE` and `BM_*_HOME` the server reads a temp path,
-`BM_ORCH_HOME` included, so no suite reads or writes the real `~/.backlog-manager` (`test/guards/env-isolation.test.ts`).
+Suites run on jest's worker pool (one worker per core less one, four at most), on a pinned timezone, with `BM_WATCHDOG=off` defaulted for every suite
+(`test/helpers/env.ts`, wired through `setupFiles`). That default is not tidiness: any suite that builds `AppModule` arms the watchdog's bootstrap scan, which
+reads the developer's real orchestrator state directory wherever `BM_ORCH_HOME` is unset — and with `BM_AGENTS` genuinely on in that shell, a crashed run
+sitting there would have `pnpm test` start a real agent session against the developer's own repo. The same file gives every `BM_*_FILE` and `BM_*_HOME` the
+server reads a temp path, `BM_ORCH_HOME` included, so no suite reads or writes the real `~/.backlog-manager` (`test/guards/env-isolation.test.ts`).
 It also blanks every `BM_*_TOKEN` the server reads, because `ConfigModule.forRoot` loads the checkout's `.env` into any key that does not exist; a suite that wants
 no token assigns `''` and never deletes the key, and the same guard refuses the `delete`.
 A `setupFilesAfterEnv` entry, `test/helpers/jira-links-env.ts`, likewise points
@@ -170,8 +179,11 @@ needs its siblings. That script is standalone with no package boundary into the 
 
 ## Failure modes
 
-**Vite won't start.** `esbuild`'s install script was skipped: it has to be named in `allowBuilds` in [`pnpm-workspace.yaml`](../../pnpm-workspace.yaml), and
-pnpm runs no dependency install script otherwise. The symptom arrives much later than the cause — as a dev server that dies at startup, not as an install error.
+**`pnpm install` fails with `ERR_PNPM_IGNORED_BUILDS`.** A dependency has an install script that `allowBuilds` in
+[`pnpm-workspace.yaml`](../../pnpm-workspace.yaml) does not name; pnpm runs none that is not named there, and the error lists the ones it ignored
+(`Ignored build scripts: esbuild@0.25.12`). Name it with `true` to run the script or `false` to skip it. `esbuild` stays `true`: with `false` the install
+passes and nothing says the script was skipped, so where the script was needed the symptom arrives much later than its cause, as a dev server that dies at
+startup.
 
 **Every container start reinstalls the whole dependency tree.** `PNPM_CONFIG_STORE_DIR` disagreed with the path baked into `node_modules/.modules.yaml`, so pnpm
 judged `node_modules` stale. It is pinned to `/pnpm/store` on both sides — the `Dockerfile` and both compose services — and the two must stay equal. Note the

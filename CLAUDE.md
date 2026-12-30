@@ -8,7 +8,7 @@ project's backlog on one kanban-by-type board. MongoDB holds the server's settin
 | Task                                      | Command                                                            |
 | ----------------------------------------- | ------------------------------------------------------------------ |
 | Whole stack (api + client + mongo)        | `pnpm run docker:up`                                               |
-| Rebuild the stack from scratch            | `pnpm run docker:sync`                                             |
+| Rebuild after a dependency change         | `pnpm run docker:sync`                                             |
 | Board only, built, no watchers (less RAM) | `pnpm run docker:run`                                              |
 | API only, on the host                     | `pnpm run dev`                                                     |
 | Client only, on the host                  | `pnpm run dev:web`                                                 |
@@ -26,7 +26,7 @@ project's backlog on one kanban-by-type board. MongoDB holds the server's settin
 `scripts/ci-scope.mjs`; every code PR and every push to `main` still runs everything ([ci.md](docs/workflows/ci.md#scoped-checks)).
 **"Touched" includes the source guards.** Many `test/` suites read the client or server tree and count symbols — `run-pulse.test.ts` pins every
 `useOrchestratorRuns()` caller — so a diff that adds a caller of a shared hook, poller or helper is not covered by its own suites alone. Before pushing,
-`grep -l <symbol> test/` for each symbol the diff adds a caller of, and add every hit to the scoped run. Why: `~/.claude/session-analytics-log.md`,
+`grep -rl <symbol> test/` for each symbol the diff adds a caller of, and add every hit to the scoped run. Why: `~/.claude/session-analytics-log.md`,
 2026-10-29 — a new view went red in CI twice on that one guard after green local runs.
 
 Ports: API `4322`, Vite `5177` (guide-manager holds 4321/5175/5176 on this machine). Only the host side moves, via `BM_API_PORT` / `BM_WEB_PORT` in `.env` —
@@ -90,10 +90,10 @@ happened.
   Why: [invariants.md](docs/subsystems/invariants.md#a-tick-does-one-unit-only-when-idle-and-never-executes-a-plan-that-awaits-review)
 - **A board-started run is visible before its run file exists, from server memory that is never written to disk.**
   Why: [invariants.md](docs/subsystems/invariants.md#a-board-started-run-is-visible-before-its-run-file-exists)
-- **Item files are read-only to the server and client**; every write goes through the skills, and dispatch writes none — the spawned session runs them.
-  **A TRACKER project's items are what this server writes** (task-46), only through the thirteen `/api/items/*` write routes and a groom group's Stop — never a file — **plus a Jira
-  issue's assignee and status, through `/api/jira/issue/assign` and `/issue/transition`, a reply comment, through `/api/jira/mentions/reply`, and an open
-  PR's merge, auto-merge and update-branch, through `/api/prs/*`.**
+- **Item files are read-only to the server and client**; every write goes through the skills, and dispatch writes none (the spawned session runs them).
+  **A TRACKER project's items are what this server writes** (task-46), only through the thirteen `/api/items/*` write routes and a groom group's Stop (never a
+  file), **plus a Jira issue's assignee and status, through `/api/jira/issue/assign` and `/issue/transition`, a reply comment, through
+  `/api/jira/mentions/reply`, an open PR's merge, auto-merge and update-branch, through `/api/prs/*`, and a repo's missing labels.**
 - **The claim protocol is one comment per session per issue, and the LOWEST live comment id wins.**
   Why: [invariants.md](docs/subsystems/invariants.md#the-claim-protocol-lowest-live-comment-id-wins)
 - **An outsider's tracker issue is executable only while its body matches a pin a groom of ours wrote.**
