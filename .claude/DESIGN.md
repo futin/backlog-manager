@@ -798,7 +798,7 @@ late against. The quick filter is one value, offered in the Filters panel and, o
 **A target row.** The Delivery tab (Jira detail tabs spec §4) draws one row per (project, target branch) and not one lead per ticket, because a merge into
 `develop` says nothing about `demo`.
 
-**The next row** holds the one control for what is next, which only Detail rings: the card, List, band and filters keep the plain reading, so a failed pipeline
+**The next row** holds the control for what is next, which only Detail rings: the card, List, band and filters keep the plain reading, so a failed pipeline
 stays red there however often it is ignored here. The board never merges GitLab; a reviewed, green MR gets a link to it. Review is a step of the track rather
 than a row of its own, so a ticket with two open targets offers two review buttons, each on its own MR. The sentence names no product, since which bot reviews
 is the repository's. With review skills, `Review ▾` (mock `Main.dc.html`) offers them also on rows where the bot has no half, because picking a reviewer must
