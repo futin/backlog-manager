@@ -217,6 +217,7 @@ function GeneralPage({
           <Segmented value={settings.contentWidth} options={CONTENT_WIDTH_OPTIONS} onChange={(contentWidth) => update({ contentWidth })} label="Content width" skin="pill" />
         </SettingsRow>
 
+        {/* A `Segmented`, not a native select: a select whose value matches no option draws blank. */}
         <SettingsRow name="Opens on" hint="the section this browser lands on">
           <Segmented
             value={settings.landing}

@@ -191,7 +191,7 @@ export default function ArchiveView({ source }: { source: SourceSection }) {
      the month grouping below IS the ordering. */
   const visible = archived.filter((i) => (projectValue === ALL || i.projectPath === projectValue) && titleMatches(i, needle));
 
-  /* The band's 13 px count line (DESIGN.md §8.2). One picked project is named on it, ` in <name>`, because the filter panel is closed most of the time and
+  /* The band's 13 px count line. One picked project is named on it, ` in <name>`, because the filter panel is closed most of the time and
      nothing else on the band would say which project the number counts; a stored path that no longer matches reads as all projects (`failOpenProject`).
      The noun is a fixed `archived`: this surface has no status filter, so there is no second reading for it to track. */
   const countProjects = new Set(visible.map((i) => i.projectPath)).size;
@@ -218,7 +218,7 @@ export default function ArchiveView({ source }: { source: SourceSection }) {
      to arrange here at all. */
   return (
     <div className="board">
-      {/* The page header is a band, not a card (DESIGN.md §8.2/§8.5): the
+      {/* The page header is a band, not a card (DESIGN.md §8.5): the
           19/500 title over the 13 px count line, then right-aligned the 36 px
           search field and the filter track — and NOTHING else. The track is
           the Board's own `FilterBar`, drawn without its `sort` half: Archive's

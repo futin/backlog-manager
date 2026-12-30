@@ -1,7 +1,7 @@
 import { useState } from 'react';
 
 /**
- * NumberField — one of the 36 px control family (.claude/DESIGN.md §8.2, §8.6).
+ * NumberField — one of the 36 px control family (.claude/DESIGN.md §8.6).
  *
  * Moved here from `settings/SettingsRow.tsx` with its behaviour untouched (the
  * design spec's §12.1). A bounded integer input that commits on blur, so a

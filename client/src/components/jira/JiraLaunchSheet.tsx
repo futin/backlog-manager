@@ -89,7 +89,7 @@ export const PREVIEW_SETTLE_MS = 350;
  * known) and `Move to` (`leave as is` is `transitionId: null`). Neither is applied by this file: the server does it BEFORE the spawn — assign, then
  * transition, then the session — so a write that landed stands if the spawn then fails, and the refusal says so (`jiraWritesStand`).
  *
- * **Open in: Dashboard | Desktop** is the board `LaunchSheet`'s control (the §8.2/§8.6 pill `Segmented`), drawn only while home's dashboard says
+ * **Open in: Dashboard | Desktop** is the board `LaunchSheet`'s control (the §8.6 pill `Segmented`), drawn only while home's dashboard says
  * `desktopAvailable`, for any action, and preselected from the ticket's last linked session's `surface` when it names one, else from the dashboard's
  * `launchSurfaceDefault` — seeded once, the first render the status is known, never from this board's Settings. Without it no `surface` is sent. The
  * dashboard runs a desktop launch's first turn headless and then hands it to the app, so permissions, model and effort still apply to that turn; only remote

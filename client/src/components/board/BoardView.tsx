@@ -615,7 +615,7 @@ export default function BoardView({ source }: { source: SourceSection }) {
 
   return (
     <div className="board">
-      {/* The page header is a band, not a card (DESIGN.md §8.2/§8.3): the
+      {/* The page header is a band, not a card (DESIGN.md §8.3): the
           19/500 title alone — no count line under it, which the title naming
           the scope made redundant — then right-aligned the
           plan-review chip, the 36 px search field, the filter track — `FilterBar`: the

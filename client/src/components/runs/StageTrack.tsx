@@ -155,7 +155,7 @@ import { useTimeZone } from '../../hooks/TimeZoneContext';
  * an array this function would then throw away.
  */
 /**
- * The four states a node is DRAWN in — `StepperDot`'s three plus `skipped`,
+ * The five states a node is DRAWN in — `StepperDot`'s four plus `skipped`,
  * the one this component derives for itself (see the file header for why it
  * is not a lib concern).
  *

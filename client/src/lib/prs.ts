@@ -18,8 +18,9 @@ export interface PrOutcome {
 }
 
 /**
- * An `update-requested` mark: the head SHA the update was asked at. Its PRESENCE is `updating…` — no clock of its own; the page's timer and its reads decide
- * when it goes. Here rather than in the page because every layout reads it, and a layout switch mid-update must keep the mark.
+ * An `update-requested` mark: the head SHA the update was asked at. Its PRESENCE is `updating…` — no clock of its own, so a render never frees Update before a
+ * read has judged the update; the page's timer and its reads decide when it goes. Here rather than in the page because every layout reads it, and a layout
+ * switch mid-update must keep the mark.
  */
 export interface UpdateMark {
   sha: string;

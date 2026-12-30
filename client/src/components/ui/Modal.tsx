@@ -13,27 +13,21 @@ import { useNarrow } from '../../hooks/useNarrow';
  * surface and take a smaller lift and no scrim), a 290 px facts column left
  * of a body with a clean top edge.
  *
- * **This is the only modal shell anywhere in this app, and that is a decision rather
- * than a coincidence** — stated here because a future reader should not have to
- * re-derive it from the spec, the same way `RunControls`' header states its own
- * "why one component". There is no run modal and none is added: everything a
- * run modal would have drawn is the Runs page's own detail sheet (§8.4.1),
- * always beside the list. That sheet, and not a modal, is also the only surface
- * able to hold `RunControls` at all — a Pause or a Resume has to have a
- * standing place for the length of a run, which a surface a reader opens and
- * closes does not offer. So `Modal` is composed by exactly four surfaces, the
+ * **This is the only modal shell anywhere in this app, and that is a decision rather than a coincidence** — stated here because a future reader should not have
+ * to re-derive it from the spec, the same way `RunControls`' header states its own "why one component". There is no run modal and none is added: everything a
+ * run modal would have drawn is the Runs page's own detail sheet (§8.4.1), always beside the list. That sheet, and not a modal, is where `RunControls` stands
+ * for the length of a run: a Pause or a Resume has to have a standing place, which a surface a reader opens and closes does not offer. So `Modal` is composed
+ * by exactly four surfaces, the
  * backlog item (`board/ItemModal.tsx`), since Jira phase 2 the Jira
  * issue (`jira/JiraDetail.tsx`, §8.9.2), which is the item modal's twin
  * and has no run to show either, since Jira mentions the mention modal (`jira/JiraMentionModal.tsx`, §8.9.7) — a ticket's comment thread, with no run
  * either — and since the Markdown reply the reply editor (`jira/JiraReplyEditor.tsx`, §8.9.7), Write and Preview side by side over the mention modal. A
  * fifth composer is a design change, not a reuse.
  *
- * **It owns the scrim, the exit and the Escape key, and its composers own
- * none of them.** `useDialogEscape` is called HERE rather than by the item
- * modal, which is what keeps bug-23's rule — one owner, a LIFO stack, the
- * topmost dialog closes — true of every surface that opens through this shell
- * without each of them having to remember it (`useDialogEscape`'s header lists the dialogs on that stack). `ui/Confirm` calls it too (bug-53) and is not a
- * dialog: it draws inline, which is how the Stop can ask first without this shell gaining another composer.
+ * **It owns the scrim, the exit and the Escape key, and its composers own none of them.** `useDialogEscape` is called HERE rather than by the item modal, which
+ * is what keeps bug-23's rule — one owner, a LIFO stack, the topmost dialog closes — true of every surface that opens through this shell without each of them
+ * having to remember it. `FormSheet` calls it the same way, so a new composer of either shell joins by construction. `ui/Confirm` calls it too (bug-53) and is
+ * not a dialog: it draws inline, which is how the Stop can ask first without becoming a modal.
  *
  * `useNarrow` is the single authority for the 700 px shape, called rather than
  * restated as an `@media` rule of this family's own: under it the panel goes

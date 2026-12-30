@@ -371,15 +371,16 @@ contents are defined by staleness and rejection, and the month grouping is alrea
 ### 8.6 Settings
 
 Settings uses the dashboard's §8.2 card language (`../claude-agents-dashboard/.claude/DESIGN.md:225-246`) rather than a second one: a band, then borderless
-`--strip` cards at 16 px radius, each a title with its own scope pill. Rows are boxless, a hairline between them, and a row's control comes from the 36 px
-family.
+`--strip` cards at 16 px radius. Rows are boxless, with a hairline between them. `Select`, `NumberField`, `Segmented`, `Switch` and `.set-link` are one 36 px
+control family.
 
 Two pages, General and Dashboards, picked from the rail's tree (§8.0) and from a `Segmented` in the band. This page alone overrides "the rail is the only
 switch", because a switch inside the page is one tap fewer than the phone's menu. Both write the one stored `settingsScope`.
 
-The card is the scope, so a card never mixes backends, and the pill sits on the card (`this browser`, `this machine`), not once in the band: whether a change
-affects anybody else differs card by card. It is the neutral `Pill`, the word carrying the distinction. Rejected: a tone of its own, since each of `PillTone`'s
-members names a reading, and a second pill look in the settings block (§12.1).
+The card is the scope, so a card never mixes backends. Every `SettingsGroup` card on General, Dashboards and Runs › Settings names it in a pill (`this browser`,
+`this machine`), not one in the band: whether a change affects anybody else differs card by card. GitHub › Settings and Jira › Setup name it in the card's
+sub-line instead, and GitHub's band has a pill as well. The pill is the neutral `Pill`, the word carrying the distinction. Rejected: a tone of its own, since
+each of `PillTone`'s members names a reading, and a second pill look in the settings block (§12.1).
 
 General is one column at every width. Rejected: two hand-balanced columns folding at 1100 px, since a row is a label, a line and a control and reads the same
 down one column on any screen. Two columns stay where two cards read side by side: GitHub › Settings, Jira › Setup, Runs › Settings.
@@ -395,22 +396,23 @@ spans the top, under it a list beside the selected machine's detail; add and edi
 
 ### 8.7 Overlays
 
-Three shapes, all the dashboard's own. The first two were chosen there after five drawings each (`../claude-agents-dashboard/.claude/DESIGN.md:355-444`), and
-this board adopts them rather than re-running the comparison; the third, the drawer, is the dashboard's releases drawer (§8.10).
+Three shapes, all the dashboard's own. The modal and the sheet were chosen there after five drawings each
+(`../claude-agents-dashboard/.claude/DESIGN.md:355-444`), and this board adopts them rather than re-running the comparison; the third, the drawer, is the
+dashboard's releases drawer (§8.10).
 
 **Sidecar modal.** `Modal`: the scrim, a `--strip` panel at 16 px radius with the one shell lift (§5), a 290 px facts column left of a body with a clean top
 edge, full-screen under 700 px with the facts folding above the body. The Jira surfaces pass a `head`, which splits it or draws one column (`Modal`'s header).
 It has four composers, the item, the Jira issue, a mention and the reply editor; a fifth is a design change, not a reuse. The item's facts column also carries
-its actions, a write among them confirmed inline in its place, and the body draws code spans on `--steel`.
+its actions, the writes among them confirmed inline, in the chip's place, and the body draws code spans on `--steel`.
 
-There is no run modal. A run's reading is the detail sheet (§8.4.1), always beside the list, which is also the one surface able to hold Pause and Resume for the
-length of a run: a modal a reader opens and closes has no standing place for them.
+There is no run modal. A run's reading is the detail sheet (§8.4.1), on the page with the list, and that sheet is what holds Pause and Resume for the length of
+a run: a modal a reader opens and closes has no standing place for them.
 
 **Confirm and popover.** `Confirm` draws inline, in place of the chip that opened it, with no scrim: a box over the Runs page would cover the run it asks about.
-`Popover` hangs under its control with a hairline border and the tooltip's small lift (§5), no scrim. Neither hides the page it floats over.
+`Popover` hangs under its control, or on a phone sits at the foot of the screen, with a hairline border, the tooltip's small lift (§5) and no scrim.
 
 **Sheet.** `FormSheet`: scrim, air on every side, 620 px wide, the modal's lift, full-screen under 700 px, for a form that starts or saves something. A sheet
-with steps puts a 13/500 stepper on a hairline; one without draws no rule.
+with steps puts a 13/500 stepper on a hairline; one without draws no rule under its head.
 
 The Orchestrate sheet has two sides, `Execute | Groom`, because both answer one question, what a session should do with this project's items. While a run is
 live or starting it opens on Groom with Execute disabled, and says why in words, since a phone shows no `title`. In Groom a blocked item stays listed, disabled,
@@ -604,25 +606,27 @@ board places them and maps its tokens to `--uk-*`; rejected: restyling `.uk-*` h
 
 ### 8.11 GitHub › PRs
 
-GitHub's second page, switched by its tree alone (§8.0). It lists the open pull requests of the registered GitHub repos and offers exactly four writes: merge,
-auto-merge, update branch and a headless conflict resolve. It draws in Settings' language rather than a new one: a band, then one of two layouts, `ui/`
-primitives laid out by page-own `.prs-*` classes. What it says about a pull request is derived in `client/src/lib/`; the layouts place them and decide nothing.
+GitHub's second page, with no page switch of its own (§8.0). It lists the open pull requests of the registered GitHub repos and offers exactly four writes:
+merge, auto-merge, update branch and a headless conflict resolve. It draws in Settings' language rather than a new one: a band, then one of two layouts, `ui/`
+primitives laid out by page-own `.prs-*` classes; the track's tones are the page's own look too, because no second surface draws them. What a pull request's
+cells, keys and reasons say is derived in `client/src/lib/`, so the two layouts cannot word one differently.
 
 **The band and the layout switch.** The title over a line of counts and age; `Refresh` and the `List | Cards` switch sit in its trailing slot, not on a row
 under it (user override, 2026-11-06). The switch takes the `track` skin, not §8.6's `pill`, because this page is a port of the dashboard's Management pages and
 its switch reads as theirs. Both layouts are offered at every width: the List stacks its rows rather than the layout vanishing or a table scrolling sideways.
 
 **List**, the default: one table grouped by next move (Ready to merge, Needs you, Update, In motion, Parked) rather than by severity. It replaced ranked inbox
-cards beside a matrix table, two ways to read one fact. Rows are oldest first and repos ordered by name, so nothing changes slot when a PR updates.
+cards beside a matrix table, two ways to read one fact. Inside a group, and inside a card, rows are oldest first, and repos are ordered by name, so an update
+alone does not reorder them; a PR whose next move changes does change group.
 
 **Cards.** One card per repo, not a kicker over one long list, because what a person can do differs by repo: merge methods, auto-merge, sync. They flow two-up
-(user override, 2026-11-06).
+where the pane is wide enough (user override, 2026-11-06).
 
 **Repo heading** (Cards). The tile is a plain dark branch mark, not a checks tone of the repo's worst row: a failing row already says so (user override,
 2026-11-06).
 
-**What every layout carries.** One row component, one key strip and one set of sub-lines, so the two differ only in placement and nothing one shows is lost in
-the other.
+**What every layout carries.** One row component, one key strip and one set of sub-lines, so a pull request reads the same in both, and nothing one says about
+it is lost in the other.
 
 **Row anatomy.** A fixed four-cell track, Checks, Review, Base, Merge, replaced a wrap of fact pills: position says which fact a cell is and the word says its
 state, so hue is never the only carrier.
@@ -630,10 +634,11 @@ state, so hue is never the only carrier.
 **The key strip.** One split next-move and an icon to GitHub, replacing four equal outlined chips (`Merge`, `Auto-merge`, `Update`, `Open ↗`), the same
 too-default problem as `Run ▾` (§11): one action is what a row is for. Merge merges at once, with no Confirm.
 
-**Actions and their reasons.** A blocked key stays focusable and says why. The run warning warns and does not block: merge, auto-merge and update keep the state
-they would have had, and only Resolve conflicts reads it as a reason.
+**Actions and their reasons.** A blocked key stays focusable and says why; only a move already under way is disabled outright. The run warning warns and does
+not block: merge, auto-merge and update keep the state they would have had, and only Resolve conflicts reads it as a reason.
 
-**The outcome line.** A refusal is the server's sentence, verbatim. A merge gets no line: its row is drawn merged in place, then folds into a receipt.
+**The outcome line.** A refusal is the server's sentence, verbatim. A merge that lands gets no line: its row is drawn merged in place, then folds into a
+receipt.
 
 ### 8.12 Resizable columns
 

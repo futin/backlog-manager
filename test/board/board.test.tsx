@@ -288,7 +288,7 @@ describe('BoardView', () => {
    * `test/board/filter-bar.test.tsx`'s, and this case only proves the Board puts it where the design says and that nothing of the old row of selects is left
    * beside it. Orchestrate's four visibility rules stay pinned by `test/orchestrator/orchestrator-start-ui.test.tsx`; here it is only its place, after the track.
    */
-  it('composes the band: title, count line, search, the filter track, and Orchestrate after it once a project is picked', async () => {
+  it('composes the band: title, search, the filter track, and Orchestrate after it once a project is picked', async () => {
     await renderBoard();
 
     const band = document.querySelector('.ui-band') as HTMLElement;

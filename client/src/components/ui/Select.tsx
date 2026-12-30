@@ -1,5 +1,5 @@
 /**
- * Select — one of the 36 px control family (.claude/DESIGN.md §8.2, §8.6).
+ * Select — one of the 36 px control family (.claude/DESIGN.md §8.6).
  *
  * A native `<select>` wearing the family's skin, not a custom listbox: this
  * board is read on a phone over a tailnet as often as on a desktop, and the

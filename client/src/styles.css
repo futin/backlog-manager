@@ -903,17 +903,12 @@ button.rail-count { cursor: pointer }
    second one here would put 32 px between the title and the first card. */
 .set { display: flex; flex-direction: column }
 
-/* `.set-cols` is Jira › Setup's two-column grid now (`JiraSetupView`); Settings itself is one `.set-col` since Task 8 (spec §4.10) and no longer reads it.
-   Two hand-balanced columns (§8.6). An explicit two-track grid rather than
-   `auto-fit` or a masonry pass: which side a card sits on is a placement this
-   page makes once, in `SettingsView`'s markup, so that a reader who learnt
-   where `Dashboards` is does not find it on the other side of the page after
-   a knob above it grew a row.
-   1100 px is Settings' OWN breakpoint and is deliberately NOT the 700 px phone
-   break every other split on this board uses (`.board-columns`, `.runs-split`,
-   the rail): a settings row is a label beside a control, so two of them side by
-   side run out of width for the row itself long before the board's columns run
-   out of width for a card. Do not unify it with the others. */
+/* `.set-cols` is the two-column grid of Jira › Setup, GitHub › Settings and Runs › Settings; the Settings section itself is one `.set-col` (§8.6). An
+   explicit two-track grid rather than `auto-fit` or a masonry pass: which side a card sits on is a placement each page makes once, in its own markup, so
+   that a reader who learnt where a card is does not find it on the other side of the page after a card above it grew a row. 1100 px is this grid's OWN
+   breakpoint and is deliberately NOT the 700 px phone break every other split on this board uses (`.board-columns`, `.runs-split`, the rail): a settings row
+   is a label beside a control, so two of them side by side run out of width for the row itself long before the board's columns run out of width for a card.
+   Do not unify it with the others. */
 .set-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start }
 @media (max-width: 1100px) { .set-cols { grid-template-columns: 1fr } }
 .set-col { display: flex; flex-direction: column; gap: 16px; min-width: 0 }
@@ -3927,13 +3922,13 @@ button.rail-count { cursor: pointer }
   animation: none;
 }
 
-/* ── The four node states, told apart by FILL AND RING TOGETHER (§8.4.3) ──
-   Never by four shades of one colour: §5 rules that encoding out, and the one
+/* ── The five node states, told apart by FILL AND RING TOGETHER (§8.4.3) ──
+   Never by shades of one colour: §5 rules that encoding out, and the one
    pair a reader most needs separated — "never needed" from "not there yet" —
    is unfilled in both cases, so the stroke has to carry it.
      `box-shadow` draws every ring rather than `border`, and that is
    load-bearing: a border would eat into the dot's own 12 px box (or push the
-   seven columns apart if it did not), so the four states would render at
+   seven columns apart if it did not), so the five states would render at
    three different diameters and the rail would meet them at three different
    places. A spread shadow sits outside the box and changes nothing about
    layout. */
@@ -4578,10 +4573,9 @@ button.rail-count { cursor: pointer }
   border-color: color-mix(in srgb, var(--amber-solid) 45%, var(--hairline2));
 }
 .ui-chip-warn:hover:not(:disabled) { background: color-mix(in srgb, var(--amber-solid) 22%, var(--strip)) }
-/* `Confirm` (bug-53) — the question and its two answers, drawn in the row the clicked control came from rather than floating over it (§8.7: nothing
-   else on this board floats but `Popover`'s panels). Full `--ink` for the question rather than `.run-controls-note`'s quiet `--ink2`: that tone says "a state,
-   not an alert", and this one IS asking for attention. It wraps rather than holding one line, because it names an item id and the consequences, and a Watchdog
-   row is narrower than the detail sheet's head. */
+/* `Confirm` (bug-53) — the question and its two answers, drawn in the row the clicked control came from rather than floating over it (§8.7). Full `--ink`
+   for the question rather than `.run-controls-note`'s quiet `--ink2`: that tone says "a state, not an alert", and this one IS asking for attention. It wraps
+   rather than holding one line, because it names an item id and the consequences, and a Watchdog row is narrower than the detail sheet's head. */
 .ui-confirm { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap }
 .ui-confirm-text { font-size: 12px; color: var(--ink); max-width: 52ch }
 /* `[aria-disabled]`, not `:disabled`, and it is a second state rather than a
@@ -4932,7 +4926,7 @@ button.rail-count { cursor: pointer }
 .ui-switch.on .ui-switch-opt:first-of-type { color: var(--ink3) }
 .ui-switch.on .ui-switch-opt:last-of-type { color: var(--ink) }
 
-/* Modal — the sidecar (§8.7). The board's ONE modal: air on every side, the
+/* Modal — the sidecar (§8.7). The one modal shell: air on every side, the
    scrim over everything behind it, and the design's single shell lift (§5) —
    the one other floating surface, `Popover`, takes a smaller lift and no scrim,
    which is what keeps this lift meaning "this is over the page" rather than

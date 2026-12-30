@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 /**
- * Segmented — one of the 36 px control family (.claude/DESIGN.md §8.2, §8.6).
+ * Segmented — one of the 36 px control family (.claude/DESIGN.md §8.6).
  *
  * Moved here from `settings/SettingsRow.tsx` unchanged in behaviour (the design
  * spec's §12.1): it was a Settings-local component that the launch and

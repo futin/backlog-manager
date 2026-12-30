@@ -43,16 +43,16 @@ import type { BacklogItem, ExecuteFinish, ItemDispatchResult, LaunchSurface, Per
  *
  * An `execute` launch also picks how the session finishes — In place or PR, and under PR the base branch — and a read-only line under the prompt shows the
  * closing clause those picks append. The plan's prompt carries no such clause: the server appends it at dispatch from the `finish`/`base` this sheet sends,
- * through the same `finishClause` this file previews with, so what is shown is what is sent. Its selects are the 36 px family, `.claude/DESIGN.md` §8.2/§8.6,
+ * through the same `finishClause` this file previews with, so what is shown is what is sent. Its selects are the 36 px family, `.claude/DESIGN.md` §8.6,
  * like every other select on this sheet.
  *
  * A `groom` on the home machine picks its finish the same way, seeded from its own Settings default; a groom sent to another machine has no finish at all
  * (the server 400s one) and draws only the clause line, which then reads the commit rule the server appends. Under PR, for either action, two Switches —
  * auto-merge, and fix-if-it-fails beneath it — ride as booleans beside `finish`/`base` and change the clause line as they flip; an execute under PR draws a
- * third, "auto-merge if low-risk", beneath them, the alternative to auto-merge. They are the §8.2/§8.6 Switch row the remote-control toggle already uses.
+ * third, "auto-merge if low-risk", beneath them, the alternative to auto-merge. They are the §8.6 Switch row the remote-control toggle already uses.
  *
  * An execute or a groom on the home machine may open in the Claude desktop app instead of the dashboard's headless `claude`: an "Open in" Dashboard |
- * Desktop control, the §8.2/§8.6 pill `Segmented`, drawn only when the plan carries `launchSurface` — home's dashboard said `desktopAvailable` — and
+ * Desktop control, the §8.6 pill `Segmented`, drawn only when the plan carries `launchSurface` — home's dashboard said `desktopAvailable` — and
  * preselected from it, the dashboard's own Shared default. It is hidden, and no `surface` sent, once a remote machine is picked: that dashboard's answer
  * describes only its own Mac, and one from before desktop launches would start a headless session while this sheet said Desktop. The app takes none of
  * permission mode, model, effort or remote control, so under Desktop those controls are disabled, not hidden, beside a line that says so. A desktop launch
@@ -349,7 +349,7 @@ export function LaunchSheet({ item, onClose }: { item: BacklogItem; onClose: () 
             </div>
           )}
 
-          {/* The PR finish's Switches (a third, "auto-merge if low-risk", for an execute), the remote-control row's §8.2/§8.6 shape. Fix is disabled, not
+          {/* The PR finish's Switches (a third, "auto-merge if low-risk", for an execute), the remote-control row's §8.6 shape. Fix is disabled, not
               hidden, while auto-merge is off: it only means something once GitHub is waiting to merge, and a dead control with its reason in `title` says that
               where a missing one would not. */}
           {isPr && (
@@ -396,7 +396,7 @@ export function LaunchSheet({ item, onClose }: { item: BacklogItem; onClose: () 
           <div className="sheet-row">
             <label className="sheet-field">
               <span className="set-name">Permission mode</span>
-              {/* The 36 px family (§8.2/§8.6), one component per control, so
+              {/* The 36 px family (§8.6), one component per control, so
                   this sheet cannot drift from a Settings row about what a
                   select looks like. Only what the picked machine's ceiling can
                   actually deliver: offering a mode the dashboard would clamp is a
