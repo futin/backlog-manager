@@ -352,11 +352,12 @@ function AppShell() {
   const narrow = useNarrow();
 
   /*
-    The version chip and the What's new drawer (DESIGN.md §8.10, docs/subsystems/releases.md). The shell owns all of it — the read, the unseen dot over
+    The version chip and the What's new drawer (DESIGN.md §8.10). The shell owns all of it — the read, the unseen dot over
     `localStorage`, and the drawer, which renders here beside the rail rather than inside it: the phone rail hides with a transform, and a transformed
     ancestor turns a `position: fixed` panel into one positioned inside it. The wiring is ui-kit's `useWhatsNew` (spec D17): it reads `/api/releases` on
     mount and again as the drawer opens, mirrors storage in memory so a storage that throws still settles the dot, and never writes a version below the
-    stored one. The key is passed in and is the one this board always used, so no viewer's dot resets with the move.
+    stored one. The key is passed in and is the one this board always used, so no viewer's dot resets with the move. There is no poll: a new release
+    reaches the server only when someone pulls or fetches tags, and the chip is rarely looked at.
   */
   const whatsNew = useWhatsNew({ storageKey: RELEASES_LAST_SEEN_KEY });
   const releaseChip = whatsNew.chip ? { ...whatsNew.chip, onOpen: whatsNew.show } : undefined;
