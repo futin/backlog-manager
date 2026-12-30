@@ -189,7 +189,7 @@ const FOOT_AIR = 12;
  * after every render — a `Run on` toggle or a parent's failure note moves the panel's height — and on resize; the old cap is dropped first so the list is
  * measured at its own height.
  */
-function useFitSkills(list: RefObject<HTMLDivElement>): void {
+function useFitSkills(list: RefObject<HTMLDivElement | null>): void {
   const fit = useRef<() => void>(() => undefined);
   fit.current = () => {
     const el = list.current;

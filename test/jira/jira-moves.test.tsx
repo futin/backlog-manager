@@ -47,7 +47,8 @@ const reply = (status: number, body: unknown) => ({ ok: status >= 200 && status 
 const flush = () => act(async () => void (await jest.advanceTimersByTimeAsync(0)));
 const advance = (ms: number) => act(async () => void (await jest.advanceTimersByTimeAsync(ms)));
 
-beforeEach(() => jest.useFakeTimers());
+// `queueMicrotask` stays real: React 19 schedules its own work through it, and a faked one is counted by `jest.getTimerCount()` beside the hook's timers.
+beforeEach(() => jest.useFakeTimers({ doNotFake: ['queueMicrotask'] }));
 afterEach(() => {
   jest.useRealTimers();
   global.fetch = realFetch;

@@ -1,3 +1,5 @@
+import type { JSX } from 'react';
+
 import { formatSpan, isTerminalStage, itemDoneClock, itemDurationMs } from '../../lib/run-time';
 import { isNotRun } from '../../../../shared/agent';
 import type { RunQueueItem } from '../../../../shared/types';

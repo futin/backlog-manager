@@ -535,7 +535,8 @@ describe('the Sessions page', () => {
     it('still draws a Starting row, which the status knows', async () => {
       statusAnswer = status({ live: { 'PAY-131': { name: 'jira run', sessionId: null, startedAt: hoursAgo(0), repo: '/home/ada/pay', starting: true } } });
       await renderUnread('the link store is not loaded');
-      expect(rowTags()).toEqual(['PAY-131:starting']);
+      // The row comes from the status read, which on a loaded machine can land after the region the helper waits for.
+      await waitFor(() => expect(rowTags()).toEqual(['PAY-131:starting']));
       expect(screen.getByText('Jira sessions cannot be read — the link store is not loaded')).toBeInTheDocument();
       claimsNothing();
     });

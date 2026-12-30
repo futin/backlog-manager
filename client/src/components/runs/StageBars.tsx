@@ -1,3 +1,5 @@
+import type { JSX } from 'react';
+
 import { MACHINE_STAGES } from '../../lib/run-stats';
 import { formatSpanCompact } from '../../lib/run-time';
 import type { StageTotals } from '../../lib/run-stats';

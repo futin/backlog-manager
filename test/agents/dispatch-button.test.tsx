@@ -910,7 +910,7 @@ describe('the board wiring', () => {
   });
 
   // The bug this exists for: DispatchButton's onKeyDown used to call
-  // stopPropagation for EVERY key. React 18 delegates keydown at the root and
+  // stopPropagation for EVERY key. React delegates keydown at the root and
   // a synthetic stopPropagation also stops the native event, so nothing at
   // `window` ever saw it — and focus stays on this button after the sheet
   // opens, because nothing in the sheet takes it. Escape therefore never

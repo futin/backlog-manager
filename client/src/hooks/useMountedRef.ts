@@ -1,4 +1,4 @@
-import { useEffect, useRef, type MutableRefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 
 /**
  * Whether the component using this hook is still mounted — flipped false on unmount, checked before every setState a late answer would make.
@@ -17,7 +17,7 @@ import { useEffect, useRef, type MutableRefObject } from 'react';
  * setState, and the hook reports zero data from the very first real mount onward. Re-asserting `true` in the effect body means the remount's own run
  * re-arms it correctly.
  */
-export function useMountedRef(): MutableRefObject<boolean> {
+export function useMountedRef(): RefObject<boolean> {
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;

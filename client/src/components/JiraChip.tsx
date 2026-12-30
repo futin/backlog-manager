@@ -191,7 +191,7 @@ function JiraPopover({
   boards: readonly JiraBoardStatus[];
   tone: ReturnType<typeof serviceTone>;
   now: number;
-  anchor: RefObject<HTMLElement>;
+  anchor: RefObject<HTMLElement | null>;
   site: ReturnType<typeof useSweep>;
   sweeping: ReadonlySet<string>;
   refused: ReadonlyMap<string, string>;

@@ -561,7 +561,7 @@ function Comment({
   breaks = false
 }: {
   comment: JiraThreadComment;
-  focused: RefObject<HTMLDivElement> | null;
+  focused: RefObject<HTMLDivElement | null> | null;
   asking: boolean;
   names: readonly string[];
   now: number;

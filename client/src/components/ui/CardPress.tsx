@@ -16,7 +16,7 @@ import type { KeyboardEvent, MouseEvent, ReactNode } from 'react';
     to it. On an inner button, Enter's activation is cancelled the same way, and Space opens the card on keydown while the button's own keyup click still
     fires — both open, the double-open the click half prevents, back through the keyboard.
 
-  Stopping EVERY key instead was a real bug (`DispatchButton`, before this file): React 18 delegates keydown at the root, so a synthetic stopPropagation also
+  Stopping EVERY key instead was a real bug (`DispatchButton`, before this file): React delegates keydown at the root, so a synthetic stopPropagation also
   stops the native event and nothing at `window` ever sees it. With focus still on the inner button after its sheet opened — where focus is, since nothing in
   the sheet takes it — Escape never reached the dialog stack's window listener and the sheet would not close; the same for the drawer's Escape while its
   head button held focus.

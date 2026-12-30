@@ -1,3 +1,5 @@
+import type { JSX } from 'react';
+
 import { useAction } from '../../hooks/useAction';
 import { useSettings } from '../../hooks/useSettings';
 import { sessionUrl } from '../../lib/agents';

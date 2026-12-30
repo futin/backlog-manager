@@ -108,7 +108,7 @@ export function ReviewSplit({
   blocked: string | null;
   whyId: string;
   onClick: () => void;
-  more?: { open: boolean; onToggle: () => void; anchor: RefObject<HTMLButtonElement> };
+  more?: { open: boolean; onToggle: () => void; anchor: RefObject<HTMLButtonElement | null> };
 }) {
   return (
     <span className={blocked === null ? 'ui-split ui-split-28' : 'ui-split ui-split-28 ui-split-dashed'} title={blocked ?? undefined}>

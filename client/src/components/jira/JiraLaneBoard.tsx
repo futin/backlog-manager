@@ -20,6 +20,7 @@ import {
   useState,
   type ComponentProps,
   type CSSProperties,
+  type JSX,
   type PointerEvent as ReactPointerEvent,
   type SyntheticEvent
 } from 'react';
@@ -111,10 +112,6 @@ function cardInLane(views: readonly JiraLaneView[], lane: string, key: string): 
   }
   return null;
 }
-
-/** The overlay's copy is a whole `JiraCard`, `Run ▾` and the link out included: `inert` takes all of it out of the tab order and the accessibility tree.
- *  A ref, because React 18 does not know the attribute (`@types/react` 18 has no `inert` prop). */
-const markInert = (el: HTMLElement | null): void => el?.setAttribute('inert', '');
 
 /**
  * JiraLaneBoard — the Board as one lane per parent (parent-lanes spec §3; .claude/DESIGN.md §8.9.1; mocks `Board.dc.html`, `BoardDeep.dc.html`).
@@ -414,7 +411,9 @@ export function JiraLaneBoard({
       {createPortal(
         <DragOverlay dropAnimation={dropAnimation} className="jira-drag-float">
           {lifted !== null && (
-            <div aria-hidden="true" ref={markInert} className="jira-drag-scale">
+            // The overlay's copy is a whole `JiraCard`, `Run ▾` and the link out included: `inert` takes all of it out of the tab order and the
+            // accessibility tree.
+            <div aria-hidden="true" inert className="jira-drag-scale">
               <JiraCard
                 issue={lifted.issue}
                 board={board}

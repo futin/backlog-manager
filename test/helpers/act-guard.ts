@@ -23,7 +23,7 @@ export function isActWarning(args: unknown[]): boolean {
   return typeof args[0] === 'string' && args[0].includes(MARKER);
 }
 
-/** The component an act warning names — React 18 passes it as the second argument, for the message's `%s` — or `null` when there is none to read. */
+/** The component an act warning names — React passes it as the second argument, for the message's `%s` — or `null` when there is none to read. */
 export function actComponent(args: unknown[]): string | null {
   if (!isActWarning(args)) return null;
   return typeof args[1] === 'string' ? args[1] : null;
