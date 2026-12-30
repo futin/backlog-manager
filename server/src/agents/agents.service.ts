@@ -1966,10 +1966,10 @@ export class AgentsService {
       prompt: RESUME_PROMPT,
       name: resumeSessionName(project, origin),
       // 'auto', clamped to the ceiling — the identical trade orchestrate()
-      // and plan() both document for an unattended session: asking for the
-      // most a host allows is how a convenience becomes an incident, and a
-      // session that stops on the first tool call it cannot self-approve
-      // does nothing at all. No effort/remoteControl: a resume is not a new
+      // and plan() both document for an unattended session (see plan()'s
+      // `defaultMode`): a lower rung refuses calls that the session then works
+      // around while still reporting success, and asking for the most a host
+      // allows is how a convenience becomes an incident. No effort/remoteControl: a resume is not a new
       // choice about how to run the queue, it is the SAME run picking up where
       // its own heartbeat stopped, so there is no new preference to express
       // here — and the request body's `model` is still never read.
@@ -2284,9 +2284,9 @@ export class AgentsService {
         project: dirName,
         prompt: STOP_PROMPT,
         name: stopSessionName(project),
-        // 'auto', clamped — the same trade every unattended session in this
-        // file makes. An abort removes worktrees and branches, so a session
-        // that cannot self-approve its own git calls would do nothing at all.
+        // 'auto', clamped — the trade plan()'s `defaultMode` spells out. An
+        // abort removes worktrees and branches, and a lower rung refuses calls
+        // the session works around while still reporting success.
         permissionMode: clampMode('auto', status.spawnMaxPermission),
         // Never omitted (#640): no `--model` means the host CLI's default — see DEFAULT_MODEL's comment in shared/agent.ts.
         model: DEFAULT_MODEL,

@@ -986,7 +986,7 @@ reviewed yet`, `Review · <n> commit(s) since the last review` or `Review · the
 <age>` after a failed read (`reviewRowText`, `lib/review-copy.ts`); amber 14 % for findings to fix, `--strip-hi` and `--ink2` for a request. The button is an
 ink `ui-split-28` with the play glyph — a split's lone main half, no chevron, while this machine has no review skill; with one it gains the chevron (below).
 It is hidden
-where it can never work and disabled while the live-session gate holds ([board.md](rules/board.md)) — then it wears the dashed skin (`.ui-split-dashed`, the
+where it can never work and disabled while the live-session gate holds (`ReviewRow.tsx`'s header) — then it wears the dashed skin (`.ui-split-dashed`, the
 look `Run ▾` without a repo and a blocked Merge wear), is titled with the gate's sentence, and a reason line (`.jira-dlv-review-why`) sits under the row: a
 7 px green live dot, the session's name at 500 `--ink`, then `is live on this ticket` / `is live on <branch>` and `— <label> waits until it ends or you stop
 it.` at 12 `--ink2`, wrapping rather than ellipsising. Two more reason lines: under a `branch` gate the split stays enabled as a trigger-only review and the
