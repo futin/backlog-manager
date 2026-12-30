@@ -163,130 +163,63 @@ Outline icons, ~1.5 px stroke, 20 px box in nav and 20–22 px in tiles, rounded
 
 ## 8. Applying this to the board
 
-§8 is written new, not copied, for the same reason the dashboard's own §8 is: that section applies §1–7 to sessions, usage, analytics and management — pages this board does not have — and nothing in it draws a kanban column, an item card, a run, a stage track or a watchdog console. What follows is this app's own reading of §§2–6, in the dashboard's register: a number, the rule it sets, then the reason it was set. Two lessons the dashboard's own §8 carries apply to every subsection below, so they are stated once here rather than per subsection: nothing on `--board` uses `--strip-hi` as its only separator — on daylight the two sit two points apart and the element vanishes, which holds for a hover fill too: a control drawn on the board hovers to `--tile-hover` (§8.2) — and a raised control marks a state, never a button.
+§8 is written new, not copied, for the same reason the dashboard's own §8 is: that section applies §1–7 to sessions, usage, analytics and management — pages this board does not have — and nothing in it draws a kanban column, an item card, a run, a stage track or a watchdog console. What follows is this app's own reading of §§2–6, in the dashboard's register: the decision, then the reason or the alternative it beat. Two lessons the dashboard's own §8 carries apply to every subsection below, so they are stated once here rather than per subsection: nothing on `--board` uses `--strip-hi` as its only separator — on daylight the two sit two points apart and the element vanishes, which holds for a hover fill too: a control drawn on the board hovers to `--tile-hover` (§8.2) — and a raised control marks a state, never a button.
 
 ### 8.0 Shell and rail
 
-The rail is the dashboard's own shipped rail, figure for figure, because the two apps sit in neighbouring tabs and a reader switching between them should see one sidebar rather than two that nearly agree. Until 2026-10-01 this board drew its own 280 px rail with 32/16 padding and an `--ink3` sub-nav, and the first side-by-side read the difference as a bug. Where the dashboard's shipped CSS departs from the spec/mock the two apps share, this board departs with it — recorded here so the next reader does not "correct" either app back to the mock's numbers without the other:
+**The rail keeps the width of the dashboard's shipped rail,** because the two apps sit in neighbouring tabs. Rejected: this board's own wider rail, which read
+as a bug on the first side by side (2026-10-01). Its rows and sub-nav follow the restyle's Shell mock (spec §4.9).
 
-| | Spec / mock | This board | Why |
-|---|---|---|---|
-| Rail width | 300 px | **240 px**, 24 px above and below and 12 px at the sides, rows 4 px apart, painted `--frame` | the dashboard's shipped rail width (`.rail{flex:0 0 240px}`); this board was 280 px, and that 40 px was the most visible of the differences when switching tabs. The side padding is 12 px since the restyle (spec §4.9) because a row is now a card with a padding of its own. The paper moved with the rows: the rail is grey so the white open row reads as a card on it (decision 63). Since 2026-11-06 the rail and `.maincol` share `--frame`, a step darker than `--board`, so the well is one lighter sheet set into the frame rather than the rail's own grey under a white strip |
-| Nav row height | 44 px | **40 px** at least (44 px on the phone menu), around a 28 px `GlyphTile`, 13/500 | the shell mock's row (spec §4.9): a tile and a label rather than an icon and a label. The mock's full 44 px is kept for the phone menu, where the row is a thumb target rather than a pointer one |
-| Sub-nav indent | 36 px (the icon's right edge) | **38 px** in from the row's edge: 28 px rows at 12.5/400 `--ink2`, the open page a white `--strip` row at 600 `--ink` | the shell mock's. The white row replaces the old 24 px stem and 12 px tick, so there is no stem to hang from an icon's centreline and the tree is simply indented past the tile; a phone sub-row floors at 40 px. Resting rows beside an `--ink` one would still read as disabled, so the open page is told apart by weight, ink and the white ground together |
+**The rail and the shell strip are one `--frame` surface,** and the page well is the lighter sheet set into it. Rejected: a white strip over a grey rail
+(decision 63), where the well's corner read as a notch between two greys (2026-11-06).
 
-The wordmark is a 28 px ink `GlyphTile` (the grid glyph) beside a prompt, in the one face (§1 — no mono): `backlog manager` at 14/700 (`-.01em`) ending in a 7 ×
-14 `--green-solid` cursor (1 px radius) 6 px from the word, over an 11/400 uppercase `.rail-kicker` (`.16em` tracking, `--ink3`) that reads `this machine`, 4 px
-under it. It was the dashboard's prompt cursor (design handoff "1h") — a `BACKLOG` kicker over a 22/600 `› manager▌` — until the shell restyle (spec §4.9) took
-the mock's tile and one-line prompt, and the sub-line now says whose board this is. The cursor is the one part that moves: it blinks (`steps(1)` over 1.06 s) while a run on this machine is working — `runsWorking` (`client/src/lib/run-pulse.ts`): a `starting` entry, or a local run that is `running` and not crashed, never a paused or a remote one — and stands solid otherwise (and before the first answer). It is a hint and never the record; The Runs page says it in words. `App` reads it from the shell's one runs poll (`OrchestratorRunsProvider`, `useOrchestratorRunsContext().working`), which is `undefined` until the first answer lands and survives a view change. The `<h1>` is named `Backlog Manager` by `aria-label` and its drawn parts are `aria-hidden`. In the phone bar the brand loses its padding and the kicker stays at 11 px — guard 3's floor. Every `<button>` in the rail draws Hanken Grotesk because of one reset rule — `button, input, select, textarea { font-family: inherit; font-variant-numeric: inherit }` — which design guard 2 pins: without it the UA's own `font` shorthand drew every rail row and every card chip in Arial, and that, more than any figure in this table, is why the two rails once looked different.
+**The open row is a white card** on the frame, never a colour change in the label alone (§5). Hover changes the label only, so a hovered row and a selected one
+never read as one fill.
 
-A row is a 28 px `GlyphTile` and a 13/500 label 10 px apart, with 6 px of padding, a 10 px radius and 40 px at least. At rest the tile is neutral and the label
-`--ink2`. The open row is white — `--strip` paper with a faint `--ink` 8 % lift — on the grey `--frame` rail, its tile gone `ink` and its label `--ink` at 600,
-so the open section is the one white card in the rail and never a colour change in the label alone (§5). Hover darkens the label and nothing else; the white
-fill stays reserved for the open row, so a hovered row and a selected row read as two different things rather than one filled twice. A tile names its section;
-the one thing it shows of state is the ink tone of the open row (§6).
+**Five sections** (Files, GitHub, Jira, Runs, Settings), and the Files, GitHub and Jira rows are drawn only when they have something to show (§8.9 for Jira).
+While that answer is still unknown, such a row is drawn only if its section is the one on screen and the reader chose it: a row drawn on a guess and taken back
+on the answer would flicker.
 
-The sub-nav tree is drawn only for the open section, as quiet 28 px rows, the open page a white row like the section's own. Runs gets the first one this board
-has, History, Watchdog, Ticks and Settings (§8.4) — the same choice `RUNS_MODE_KEY` (`client/src/lib/runs-mode.ts`) already persists and guards, whose segmented control
-is replaced by the tree at every width, not only above the phone breakpoint. Settings' General and Dashboards (§8.6), Jira's Board, Sessions, Mentions and
-Setup (§8.9) — four fixed rows, none for the ticket page, whose key lives in the address bar (jira-ticket-url spec) — Files' Board and Archive and GitHub's
-Board, Archive and Settings (§8.3, §8.5, §8.6) follow Runs' tree, one `RailTree` drawing all five, and each tree is its section's page switch — Settings' is the
-one with a second, in the page's own band (§8.6; spec §3 overrides the old "the rail is the only switch" rule for that page alone).
+**A section's pages are a tree under its row,** drawn by one `RailTree`, and that tree is the section's page switch. Rejected: an in-page segmented control,
+which the Runs tree replaced at every width. Settings draws a second switch in its page's own band (§8.6; spec §3). Below 700 px the rail is a top bar whose
+menu stands every tree open, not an accordion.
 
-Since the source-sections change the rail lists five sections — Files, GitHub, Jira, Runs, Settings, in `SECTIONS` order — and draws three of them only when they have something to show: Files and GitHub while a registered project has that source, Jira while `GET /api/jira` says the site is configured (each also while a section the reader chose is being held for its answer; §8.9 for Jira). A machine without Jira credentials or without a GitHub project sees only the rows it can fill, and nothing in the rail moves to make room for an absent one. A load with no stored section, or one that stored the old root Board or Archive, paints the section's loading shape and no source row until the projects answer settles where it lands, so a files-only machine never flashes a GitHub row and board.
+**The counts.** A page with something pending carries one `Pill` on its sub-row, and the section's row carries their sum; `lib/rail-counts.ts` is their one home
+(rail pending-counts spec). Rejected: the single Needs-you disc of Jira sessions spec §7.4 (C4). A pill is amber when its count includes something waiting on
+the reader and grey when it is only a quantity.
 
-**The counts** (restyle spec §4.9, per page since the rail pending-counts spec, `docs/superpowers/specs/2026-11-16-rail-pending-counts-design.md`; they
-replace the Needs-you disc of Jira sessions spec §7.4, C4) are one `Pill` each — on a tree's sub-row, for the page that holds the items, and on the section's
-top row as their sum — and nowhere else. `railCounts` (`lib/rail-counts.ts`) is their one home: a map section → page → `{ n, tone, label, onOpen? }` holding an
-entry only while its number is above zero, so a new count is one entry there and no rail markup. Four today. **GitHub › PRs**: every open PR the PRs page
-lists (`openPrCount`, the same `N` as the band's `N open in M repos`), read from the shell's one `PullRequestsProvider` so it is true on every section.
-**Runs › History**: the live runs, running and paused, local and remote, from the shell's one `OrchestratorRunsProvider`. **Jira › Sessions**: the sessions
-that need you — plan, permission, reply and answer, across every linked ticket, each session once. **Jira › Mentions** (§8.9.7): the tickets whose open
-mentions still wait on you, read from the status payload's `mentions` summary — tickets, not comments, because the rail asks how many threads owe an answer.
-The tone: amber (`warn`) when the count includes something waiting on the reader, grey (`neutral`) when it is only a quantity — PRs amber while any PR ranks
-Needs you (`needsYouCount`), History grey, Sessions and Mentions amber.
-The top row draws `sectionTotal`: the sum of its section's entries, amber if any is, named by their labels joined with `; ` in tree order. `.rail-count` hangs
-over the row's right end, 10 px in and vertically centred: every top row's button and its count share one `.rail-group`, the count's positioning parent, with
-the open tree outside it so the count centres on the row alone, and each tree item is a `.rail-group` of its own holding the full-width `.rail-sublink` and its
-pill. An entry with `onOpen` (Jira › Sessions and Jira › Mentions) draws a real `<button>` beside the row's (a button in a button is invalid) — the row
-opens the page, Sessions' count opens the Sessions page (§8.9.1) filtered to Needs you with All tickets, Mentions' opens the Mentions page (§8.9.7) — and every
-other pill is a plain `role="img"` span that lets the click through to its row; a top row's pill is that button only while its section has exactly one entry
-and that entry has `onOpen`. No pill is announced twice: while a section's tree is drawn (open at desktop width, always below 700 px) its top-row pill is an
-`aria-hidden` span and only the sub-rows carry names and buttons. Each is named in words (`5 open PRs, 2 need you`, `1 live run`, `3 sessions need you`, `2
-tickets mention you` — `1 ticket mentions you` for one). Zero draws no element, not an empty pill, on a top row and a sub-row alike; while the dashboard is
-unreachable Jira's keeps the last count rather than showing a false zero.
+**The shell strip** holds what is true of the machine wherever you stand, the dashboard's rule for its account header: the GitHub and Jira status pills, each
+drawn only while its service is set up. It keeps its height when empty, so the well's top edge never moves. Below 700 px the pills sit in the rail bar.
 
-**The foot.** `.rail-foot`, sunk to the rail's bottom by `margin: auto 0 0`, is a `--strip` card with a hairline border and a 12 px radius holding the version
-chip (§8.10) and, at its right, `.rail-api`: an 8 px dot — `--green-solid`, or `--red` when the server is unreachable — and `API connected` or `API unreachable`
-at 11 px `--ink3`, from the shell's health read (`App`'s `api`; `null` draws nothing). The card is drawn only while it has either, and in the phone menu it is
-the last row, 12 px under the rows.
+**The status pills** show only alive or not and how fresh. A poll age and an API budget are things you look up, not things you glance at, so the other numbers
+are in the pill's popover (`Popover`, §8.7). Rejected: the popover as "a reading with no links and no buttons", which spec §3 overrides: it carries the sync
+buttons and one link, and the link goes through the shell, never a switch of the popover's own.
 
-Settings sits under a 1 px rule with 24 px of air either side: it is about the board, the rows above it — up to four: Files, GitHub, Jira, Runs — are about the work. `.main` sits on `--board` with a 24 px top-left radius — the one corner the rail and the shell strip meet — and no top margin: the strip above it is the gap. The rail and the strip are one `--frame` surface, so the corner is drawn against the frame on both sides.
-
-Below 700 px the rail becomes a top bar, wordmark left and ☰ right, with every tree standing open so a sub-view is a tap away rather than behind an accordion. The bar hides on a downward scroll and returns on the first upward one, and stays pinned while the menu is open, because the menu hangs off it.
-
-**Shell strip.** Right of the rail, `.maincol` stacks a 50 px `.topstrip` over the well on `--frame`, the rail's own token: rail and strip are one frame round the well, and the well's 24 px top-left curve is drawn against it. Decision 63
-made the strip `--strip` while the rail was `--board`, and the well — the rail's own grey — met a white band at its corner, which read as a notch (user review,
-2026-11-06; three variants shot over the live Settings page, the darker frame picked) (a top margin on `.main` drew it grey on grey, because `body` is `--board` too, and
-`body` stays so). On the phone `.maincol` is `display: contents`. The strip's height, the well's gap and what `.runs-board` subtracts to fill the viewport are
-one token, `--main-gap` (50 px, `0px` on the phone), and design guard 9 pins it. The strip holds what is true of the machine wherever you stand — the
-dashboard's rule for its account header — which today is up to two things, right-aligned and 8 px apart: the GitHub status pill and, after it, the Jira one
-(§8.9.4), each drawn only while its service is set up; with neither the strip is drawn empty at full height, so the well's top edge never moves.
-
-**The status pills** (restyle spec §4.9a; the Shell mock's top right) are `TrackerChip` for GitHub and `JiraChip` for Jira, one `StatusPill` each: a 28 px chip
-of a 7 px dot in the service's tone, the word `GitHub` or `Jira` and, when there is one, how long ago the newest repo or board was polled, inside a bare
-`<button>` (`.tracker-chip`) that draws nothing of its own and only lifts the pill's fill to `--hairline` while hovered or open. The tone is `serviceTone`
-(`lib/service-status.ts`): green on time, amber late, red down, grey before the first answer. What the old chip drew as numbers — the login, a `POLL` countdown,
-an `API` meter, a 36 px `.acct` pill with an avatar and a caret — is gone from the strip, because a poll age and an API budget are things you look up and not
-things you glance at; they moved into the popover. The button's accessible name is `GitHub: on time|late|down`, or for a grey pill
-`sync off` or `not polled yet` (`serviceWord`, #884; Jira's pill has two more, §8.9.4), without the age: `pollAge` prints whole seconds
-under a minute and a name that changes is re-announced (#230), so the age is visible only.
-
-The popover is `Popover` (§8.7) at 330 px (`--strip`, a hairline border, 12 px radius, 16 px padding, 8 px below the pill, the small `0 8px 24px` lift rather
-than the dialogs' `0 24px 64px`). It is no longer "a reading with no links and no buttons" — spec §3 overrides that rule, and it carries three kinds of control,
-none a section or Settings-page switch of its own. The head (`ServiceHead`, shared by both pills so they cannot disagree about where focus lands) is an initials
-disc, the login (or `no token`), `● connected · github.com` and `Sync now`, a 28 px outline `Chip` that posts `POST /api/github/sweep` for every repo through
-`useSweep`, is disabled while a sweep is out and carries its reason as a title when it cannot work (no token, a 409's sentence), and takes focus on open; under
-it two figures on `--strip-hi` tiles, `Last sweep` and `Rate limit` (`N of M · resets HH:MM`); the `● connected · site` line wraps under the name rather
-than clipping under `Sync now`. Then one row per connected repo — its name over `owner/repo`, `polled 12 s ago`
-(`syncing…` while its own sweep is out, `· sync off` for an off repo), the access sentence in `--red` when it is not `ok` — with a sync icon at its right (`Sync
-<repo>`, `POST /api/github/sweep { repo }`, disabled for an `off` repo). Last, one link, `GitHub page ↗`, which is `onOpenSettings`: the shell's pair, `App`
-setting the section and its page together, never a switch of the popover's own. With no token the rows give way to the `BM_GITHUB_TOKEN` note. The sweep's state
-lives in the pill and not in the popover, which unmounts on close, so a sweep still out when it is reopened still reads `syncing…`. Jira's `Sync now` is
-site-wide, with each board's sync on its own row's icon (§8.9.4).
-
-Below 700 px the strip is not drawn and the pills sit in the rail bar between the wordmark and ☰ — one element in one home, chosen by `useNarrow` in JS. There
-they drop their age (`.rail-bar .tracker-chip > span > span:nth-child(3)`) and nothing else (#229): at 375 px the bar's 351 px content box holds the brand (88),
-☰ (36) and two gaps, which leaves ~211 for two pills that measure ~215 with their ages, and every item but ☰ is `flex: none`, so the deficit would land on ☰ —
-the phone's only section switch — and push it past `.rail`'s `overflow-x: hidden`. The dot keeps the tone, the button's name and the popover still carry the
-age, and a lone pill is outside the rule only in that it would fit.
-
-Every disclosure mark is the one `Chevron` (`client/src/components/ui/Chevron.tsx`) — a stroked SVG in `currentColor`, 11 px here (the dashboard's is 9), `dir` `down`, `up` or `right` as rotations of one path, the 160 ms turn off under `prefers-reduced-motion`. Today that is the split buttons' and pickers' carets and the dispatch control's mark; `test/guards/chevrons.test.ts` fails any component or `content:` rule that draws a text triangle (`▸ ▾ ▴ ◂ ▶ ▼`) instead.
+**One disclosure mark.** Every fold and caret is `ui/Chevron`; `test/guards/chevrons.test.ts` fails a text triangle in a component or in a `content:` rule.
 
 ### 8.1 Type
 
-| Role | Size / weight | Where |
-|---|---|---|
-| Page and card title | 19/500, −.01em, 1.3 | band titles, sheet titles, the Runs detail sheet's project |
-| Large metric | 30/700, −.02em, 1.1 | figure strip values |
-| Row name | 15/500 | column header names |
-| Card title | 14/500, 1.35 | item card title, Runs list row project (Live and History), stage track item title |
-| Subtitle / hint | 13/400 | band subtitle, sheet subtitle, figure label, control label |
-| Body, chip and button label | 13 (500 on buttons) | filter chips, controls |
-| Meta / axis / caption | 12/400 | `id · date`, project name beside its dot, stage durations, table time column |
-| Pill, badge, status | 11/500 | count pills, markers, mode pill, stage word on the live strip |
+| Role | Size / weight |
+|---|---|
+| Page and card title | 19/500, −.01em, 1.3 |
+| Large metric | 30/700, −.02em, 1.1 |
+| Row name (a column header's name) | 15/500 |
+| Card title | 14/500, 1.35 |
+| Subtitle / hint | 13/400 |
+| Body, chip and button label | 13 (500 on buttons) |
+| Meta / axis / caption | 12/400 |
+| Pill, badge, status | 11/500 |
 
-11 px is the floor beneath all of these; nothing on the board goes smaller.
+11 px is the floor (design guard 3). Figures are tabular, and `.rail-kicker` alone is uppercased (guard 4).
 
-Hanken Grotesk is the one face — self-hosted via `@fontsource/hanken-grotesk`, weights 400, 500, 600 and 700 imported in `client/src/main.tsx` — rather than linked the way the dashboard's own foundation links Google Fonts. That is the one place this section departs from the dashboard's: the served build's CSP is `default-src 'self'` with no `font-src`, `style-src` is pinned exactly by `test/server/csp.test.ts`, and the tailnet/phone use case this board is built for wants no third-party fetch at all.
+**Hanken Grotesk is the one face, self-hosted.** Rejected: linking Google Fonts as the dashboard's foundation does. The served build's CSP allows no font from
+another origin, and a phone on the tailnet should make no third-party fetch.
 
-`--mono` and `--display` are deleted from `theme.css`, not aliased to `--font` — an alias would let a stale `var(--mono)` left behind by the redesign keep quietly resolving to Plex. Deleting it means the same rule instead falls back to the inherited face, which is the failure this board wants to surface rather than hide. `code, kbd, samp, pre { font-family: inherit }` removes the UA's own monospace default for the same reason, so a code span is marked by its fill and ink alone, and `body` carries `font-variant-numeric: tabular-nums` so figures line up wherever they appear. `text-transform: uppercase` survives on `.rail-kicker` alone.
-
-Three faces — Barlow, Barlow Condensed and IBM Plex Mono — left behind 80 `--mono` uses, 14 `--display` uses and 31 `text-transform: uppercase` rules in `client/src/styles.css`, and 124 of that file's 130 `font-size` declarations sat at 12.5 px or smaller. `task-36` cleared all of them: the two tokens and the uppercasing are gone outright (`test/guards/design-guards.test.ts`'s guards 1 and 4 hold them there), and every size below the 11 px floor was raised to the role this table gives it. The sizes at or above 11 px that the table does not name by element were left where they were, because each sits on a surface tasks 2–5 redraw and the primitives those tasks compose carry the full table already.
+`--mono` and `--display` are deleted, not aliased to `--font`. Rejected: an alias, under which a stale `var(--mono)` would keep quietly resolving to a face.
 
 ### 8.2 Tokens and themes
 
-`shared/theme.css` keeps its vocabulary; daylight's values are rewritten to the reference palette, the same values the dashboard's own daylight block already carries:
+`shared/theme.css` keeps its vocabulary. Daylight's values:
 
 | Token(s) | Daylight |
 |---|---|
@@ -300,33 +233,35 @@ Three faces — Barlow, Barlow Condensed and IBM Plex Mono — left behind 80 `-
 | `--green-solid` / `--amber-solid` / `--amber-text` / `--amber-ink` / `--live-ink` | `#7dc242` / `#c4761f` / `var(--ink)` / `#8a5214` / `var(--amber-ink)` |
 | `--on-accent` / `--scrim` / `--shadow` / `--shadow2` | `#ffffff` / `rgba(19,19,19,.28)` / `rgba(0,0,0,.06)` / `rgba(0,0,0,.1)` |
 
-Every token set as text holds WCAG AA (4.5:1) on all four surfaces, and that is why several values are not the reference palette's. The palette's own `#6e6e6e` / `#a0a0a0` greys and the first daylight status hues — `--green` `#5fa92c` (`--green-600`), `--amber` `#c4761f`, `--mustard` `#9a8712`, `--cyan` `#3f8f14` — measured 2.6–4.35:1 on paper; the values above are the dashboard's AA set, and `test/guards/daylight-contrast.test.ts` recomputes every pair from `shared/theme.css`, the tint sites read off `styles.css` at their own percentage and surface. A second case reads off `styles.css` every token a rule actually sets a word in and holds it to the same line, so a word set in a fill or a mark goes red the day it lands; a rule whose `background` paints something is measured against that ground instead — reverse type on a one-token fill by a third case, words on a tint by the tint case — while `background: none` or `transparent` spares nothing; it spares only a ground it cannot compute (a gradient), the `●` dots and the wordmark's caret (marks drawn as glyphs, closed by selector), and the `--proj-N` identity hues, which are not status colours.
+**Every token the sheet sets a word in holds WCAG AA on all four surfaces,** unless its rule paints its own ground or it is a mark glyph or a project hue.
+Rejected: the reference palette's own greys and the first daylight status hues, which failed it on paper. `test/guards/daylight-contrast.test.ts` recomputes the
+pairs from the stylesheets.
 
-`--tile-hover` is the hover fill of a control drawn straight on `--board`: the Board band's run and plan-review chips, and every `Chip` and `Segmented` a `Band` holds. On the four dark themes it is `--strip-hi`'s own value, lighter than the paper, so the control lifts; on daylight `--strip-hi` sits between the white paper and the grey board, 1.02:1 against the board, and a hovered chip looked transparent, so daylight takes a grey a step below the board. `--strip-hi` keeps every job it has on paper — the rail's active row, popover rows, pressed chips. The shared primitives reach it through a context token, `--hover-fill`: `--strip-hi` on `:root`, re-pointed at `--tile-hover` by `.ui-band` and back by `.ui-popover`, because a `.ui-band .ui-chip:hover` rule would out-specify the chip's own disabled and ink hovers. `test/guards/daylight-contrast.test.ts` holds a hovered control at least as far from the board as a resting one, on every palette.
+**A control drawn straight on `--board` hovers to `--tile-hover`.** Rejected: `--strip-hi`, which on daylight is 1.02:1 against the board, so a hovered chip
+looked transparent.
 
-Marks and text part ways here, under the dashboard's names, so the two repos keep one vocabulary. A status hue is both the ink a word is set in and the fill of a dot, meter, bar or border; on the dark themes one bright value does both, but on paper no green or amber light enough to look like itself clears 4.5:1 as text. So `--green` is the text and `--green-solid` the mark (`--green-500`, the same value as `--fill-progress` — two tokens because they answer different questions; it is 2.2:1 on `--strip`, and every green mark the board draws has its word beside it). Amber's mark is `--amber-solid`, the bright `#c4761f`, 3:1 on every surface a mark sits on. Amber text has no value that is both AA and amber-looking on white, so it takes one of two tokens by what is around it: `--amber-text`, the plain ink, where a neighbouring amber mark or pill already says "warning" (the crashed Live row's line under its `⚠ crashed` pill, the Watchdog card's line holding its attempt pips); `--amber-ink`, a brown `#8a5214`, where the word must carry the hue itself — on an amber tint (the warn pill, the stage chip, the notes and flags) and wherever nothing amber stands beside it (markers, the status word, sheet errors, the degraded-scan line). `--mustard` and `--cyan` stay single tokens, dark enough as text to serve as marks too. The live and paused status words — `running`, `paused`, the Watchdog feed's live kind — read `--live-ink`, `--fill-live`'s text twin: they were set in the fill itself, 2.07:1 on `--strip`, until the branch that made daylight the default. Daylight points it at `--amber-ink` rather than a new brown, so `running` and `aborted` share a colour here exactly as they already do on every dark theme, and the word tells them apart.
+**Marks and text are separate tokens,** under the dashboard's names so the two repos keep one vocabulary: `--green` is the text and `--green-solid` the mark,
+and `--amber-solid` is amber's mark. An amber word takes `--amber-text`, the plain ink, where a neighbouring amber mark already warns, and `--amber-ink` where
+the word must carry the hue itself. The live and paused status words read `--live-ink`. The dark themes derive these from their own hues, so they compute what
+they did before the split. A tint mixes its hue's mark token at each site; rejected: a `--X-tint` token per hue as the dashboard has, which would move every
+dark theme's pill fill.
 
-On the four dark themes each new token is derived, never declared: a `:root` block in `shared/theme.css`, placed above the daylight block so daylight overrides it, sets `--green-solid` to `var(--green)`, the three amber tokens to `var(--amber)` and `--live-ink` to `var(--fill-live)` — so every dark theme computes exactly what it did before the split. The board's tints keep their own mix per site (6–14 % over `--strip` or `--steel`) rather than a `--X-tint` token per hue as the dashboard has, because one token per hue would move every dark theme's pill fill; each site only mixes the mark token of its hue. `client/src/styles.css` reads bare `var(--amber)` nowhere.
-
-Two tokens are new, added to every theme block, because the design draws two things in the ramp's bright fills and the palette otherwise has no fill that is not also a text colour:
+The ramp's two bright fills have their own tokens, and `--on-fill` is the text token on both, the card's live strip included:
 
 | Token | Meaning | Daylight | Dark themes |
 |---|---|---|---|
-| `--fill-live` | the card's live strip, the current stage node, the "you are here" bar | `#F5A15C` (`--orange-400`, §2) | `var(--amber)` |
+| `--fill-live` | the card's live strip, the current stage node | `#F5A15C` (`--orange-400`, §2) | `var(--amber)` |
 | `--fill-progress` | filled progress, a reached stage node | `#7DC242` (`--green-500`, §2) | `var(--green)` |
 | `--on-fill` | ink ON either of those two fills | `var(--ink)` | `var(--on-accent)` |
 
-`--on-fill` is `task-37`'s, added when the card's live strip first set type on one of those fills: `--ink` is right on daylight (`#131313` on `#F5A15C`, 7.3:1) and wrong on the four dark themes, where it is near-white against a bright amber — 1.4:1 on midnight at 11 px. `--on-accent` fails the other way, because on daylight the accents are dark and so that token is white. So the third token is the dark end of whichever palette declares it, and §8.3's "11/500 `--ink` text" is read through it.
+**The column dots read the category ramp** left to right: refactors amber, ideas mustard, bugs red, tasks green. The dispatch chip keeps its three action tones
+(groom `--mustard`, execute `--cyan`, capture `--magenta`): ideas sharing mustard with groom costs nothing, as a column dot and a card's control are never read
+as one object.
 
-Each dark theme block declares its own `var(--amber)` / `var(--green)` line for these rather than sharing one rule across all four, the same way every other ramp token is themed per block. Beyond these two lines, the four dark theme blocks are otherwise unchanged as overrides — no other dark-theme rule in this section is touched.
+**A project's hue is a dot,** applied by class and never a `style` attribute, so a theme swap recolours it; the project's name is never set in the hue.
 
-`.hatch` is one utility rule over any fill: `repeating-linear-gradient(45deg, rgba(255,255,255,.30) 0 1px, transparent 1px 4px)`.
-
-The four column dots read the design's category ramp left to right — refactors `--amber`, ideas `--mustard`, bugs `--red`, tasks `--green` — replacing today's magenta/mustard/red/cyan ticks. The refactors tick is `--magenta`'s last *column* job, but not its last job: the capture dispatch control still reads it. That was four of the token's five uses in the stylesheet — `.dispatch-tab.capture` and `.dispatch-chip.capture`, base and hover — against the tick's one; `task-37` collapsed the control's two shapes into one `Chip` whose action tone paints the WORD, so the four became `.dispatch-word.capture` alone and the tick survived on Archive's own column header until `task-39` put that surface on `BoardColumn` too, which left `.dispatch-word.capture` as the token's one remaining reader. The dispatch chip keeps its three action tones exactly as coded, unchanged by this redesign: groom `--mustard`, execute `--cyan`, capture `--magenta`. Ideas now sharing mustard with the groom chip costs nothing — a column dot and a card's own control are never read as the same object.
-
-The project-hue rule carries over unchanged: one 8 px dot, on the card and on the modal's facts column, never on text — the project name sits in `--ink2` beside it. The eight `--proj-N` sets are themselves untouched; the dot is applied by class, never a `style` attribute, so a theme swap recolours it for free.
-
-The one-home rule for primitives (the design spec's §12.1) applies to every pattern this section draws that more than one surface uses: each is one component in `client/src/components/ui/`, owning one class family in `styles.css`, so two surfaces can never restate — or quietly disagree about — the same look. `.claude/rules/board.md` carries this rule, and the spec's §12 table is the pointer for which primitive owns which pattern.
+**A pattern more than one surface draws has one home:** one component in `client/src/components/ui/` owning one class family (design spec §12.1; design guard
+7).
 
 ### 8.3 Board
 
@@ -489,18 +424,13 @@ construction.
 
 ### 8.8 Motion
 
-Seven places on this board move on their own, and one mechanism covers them rather than seven separate ones:
+**The movers include** a live `Dot`, which breathes a ring (`Dot`'s own `breathe` flag, so the motion is not rebuilt per surface), the stage track's current
+node, which pulses (§8.4.3), a needs-you control, which fades into a slot the layout already reserves, the wordmark's cursor, which blinks while a run on this
+machine is working, and on the PRs page (§8.11) a check's `run` cell, whose stripes slide, and `.prs-spin`, which turns for a merge or a refresh in flight.
 
-- A live `Dot` breathes a ring — `Dot`'s own `breathe?` flag (the design spec's §12.2, per §8.2's one-home rule) rather than an animation local to one surface, so every live `Dot` on the board earns the same motion for free.
-- The **stage track**'s current node (§8.4.3) pulses the 3 px ring already stated there as one of its four node states; this section is where its behaviour under reduced motion is decided, not where its look is drawn a second time.
-- A **needs-you control** fades into place rather than snapping in: the crashed run's `Resume run` (§8.4.1's detail sheet head) and the Watchdog page's Resume control (`RunControls`, §8.4.2) are gated by the one function, `watchdogStoodDown`, and mean the same thing wherever they appear — the sweeper has given up and a person is the only path left — so both arrive by fading into a slot the layout already reserves rather than shoving the row beside them.
-- The **wordmark's cursor** (§8.0) blinks while a run on this machine is working — `.rail-cursor.blink`, the one class `SideRail` adds from `working`.
-- The **PR track's `run` cell** (§8.11): `.prs-track-cell[data-tone='run']` slides diagonal stripes (`prs-slide`) behind the word, the one motion a checks, base
-  or merge cell has.
-- The **merging tile** (§8.11): while a merge of a pull request is in flight its status tile turns an arc, `.prs-spin`, in place of the checks mark.
-- The **refresh icon** (§8.11): the band chip's, Cards' head icon's and the List repo chip's icon turn the same `.prs-spin` arc while their press is in flight.
-
-All seven are silenced under `prefers-reduced-motion: reduce` through the same pattern this codebase already uses, not a mechanism written new for this redesign: a blanket `@media (prefers-reduced-motion: reduce)` rule (`client/src/styles.css`, the `* { animation-duration: .01ms !important; … }` rule in the "quality floor" section) cuts every animation's duration to near zero and runs it once, which freezes it on its LAST keyframe rather than cancelling it — wrong whenever that last frame is not the element's resting state. Two elements already needed the fix for exactly that reason: an explicit `animation: none` after the unconditional rule, in whichever reduced-motion block sits nearest it, carrying `!important` whenever that unconditional rule outranks it on specificity. `.board-card-stage-glyph` is the worked example: its override sits in the quality-floor block itself, and its unconditional rule is `.board-card-stage .board-card-stage-glyph`, two classes deep, so plain source order cannot win and the override needs the flag. `.run-track-dot-current` / `.run-track-node[data-in="live"]::before` need neither: each shares its selector with its own unconditional rule earlier in the stage-track section, and that section's own reduced-motion block comes after both, so source order alone settles it. The four this section names carry the same explicit override, each judged per selector and each in a one-line reduced-motion block beside its own rule: `.ui-dot-breathe`, the stage track's `.run-track-dot-current` (the stage-track block above), `.run-controls-needs-you` (the run-controls section) and `.rail-cursor.blink` (the shell section), none of them needing the flag, because each shares its selector with the unconditional rule it corrects and comes after it — a cursor frozen on `opacity: 0` would read as no wordmark at all. The three the PRs page added carry a resting frame rather than a frozen one (each in a one-line reduced-motion block beside its own rule): the `run` cell's stripes are drawn still (`animation: none`, so the cell keeps its amber pair and its stripes without sliding), the merging tile swaps its turning arc for the static merge glyph (`.prs-tile[data-tile='merging'] .prs-spin` hidden, `.prs-merge-rest` shown, since an arc frozen mid-turn reads as a broken circle), and the refresh icon rests unrotated (`.prs-spin { animation: none }`). `test/guards/motion-style.test.ts` drives six selectors from one table — those four, the `run` cell's and `.prs-spin` — and asserts the glyph's `!important` beside them so that "only where it is needed" stays a judgement rather than a habit. Every citation here is a file and a selector, never a line number: `grep -n` on the selector finds it wherever the file has grown.
+**Reduced motion cancels, it does not only shorten.** The quality floor's blanket rule runs an animation once, instantly, which parks it on its last keyframe;
+where that is not the resting state, the element needs `animation: none` of its own, with `!important` only where the rule it corrects outranks it.
+`test/guards/motion-style.test.ts` holds that table.
 
 ### 8.9 Jira
 
@@ -668,11 +598,9 @@ foot that stays in view however long either column grows.
 
 ### 8.10 Releases
 
-The dashboard's version chip and What's new drawer, copied rather than redrawn (`../claude-agents-dashboard/client/src/styles.css`, `.rel-*`), on this board's tokens. The data is `GET /api/releases`, this checkout's own release tags (docs/subsystems/releases.md).
-
-**The chip.** ui-kit's `VersionChip`, drawn entirely by the kit (its README and `ui-kit/styles.css` hold the geometry, type size and states; this board does not restate them). The board places it and maps its tokens: `.rail-foot` is the wrapper that makes it the rail's last element, under everything else in it, and in the phone menu its last row, and `--uk-chip-bg` maps to the recessed `--steel` well so the pill follows each palette. It reads `v0.2.0`, or `v0.2.0+3` three commits past the tag, with the kit's accent dot (`--uk-accent`, `--cyan`) while a release newer than the last one this browser opened the drawer on exists. No chip while the checkout has no version. On a phone the board passes `narrow` from `useNarrow()`, which gives the pill the kit's 44 px hit area; nothing around the wrapper may clip it.
-
-**The drawer.** ui-kit's `ReleasesDrawer` over its `Drawer` (§8.7), drawn entirely by the kit: the head, one entry per release newest first, the type badges, Breaking as a badge of its own, the baseline rule, the notes and the PR link are the kit's markup and the kit's geometry, the same in every app that carries it (ui-kit's README is the reference). The notes go through the kit's own escape-first renderer, so a `###` line reads as a heading. This board owns only the `--uk-*` mapping in `styles.css`: each badge's status word on a 14 % tint of its own token over `--strip` (Feature `--green`, Fix `--amber-ink`, Performance `--cyan`, Breaking `--red`), a code span marked as the item body marks one — `--uk-code-bg` a `--steel` fill and `--uk-font-mono` the board's one face (§8.1), never a monospace — `--uk-z: 80`, and `--uk-zoom` on `--font-scale` so the panel fits the screen at any text size. `test/guards/ui-kit-guard.test.ts` fails on any rule here that restyles a `.uk-*` class or sets a `--uk-*` property that is not one of the kit's public tokens.
+**The version chip and the What's new drawer are ui-kit's,** drawn the same in every app that carries them (the drawer over its `Drawer`, §8.7). This board
+places them and maps its tokens to `--uk-*`; rejected: restyling `.uk-*` here, which `test/guards/ui-kit-guard.test.ts` fails. The data is `GET /api/releases`,
+this checkout's own release tags (docs/subsystems/releases.md).
 
 ### 8.11 GitHub › PRs
 
@@ -709,29 +637,7 @@ they would have had, and only Resolve conflicts reads it as a reason.
 
 ### 8.12 Resizable columns
 
-Every `<table>` on the board — Jira's Sessions, Issues and Mentions lists, Runs' Ticks and Watchdog ledgers — lets the user widen or narrow a column by its
-header's right edge; grid lists that only look like tables (GitHub › PRs' List, a `Ledger` with `columns`) do not. One set of widths is stored board-wide
-(the `table-columns` settings document) and applied on every desktop. The grip is `ui/ResizeHandle`; the table's props and the rules below are
-`hooks/useResizableTable.ts`, the one place a table asks for them.
-
-**The look.** An 8 px hit area flush inside the header cell's right edge (`right: 0`, never overhanging — a resized Runs header clips its overflow), the
-cell's full height, `cursor: col-resize`. At rest it draws nothing. On hover and while dragging, a 2 px `--ink3` line at the cell's right edge; on keyboard
-focus the board's ring, `outline: 2px solid var(--cyan)`, stated on `.ui-resize-handle:focus-visible` because the quality floor's
-`:where` list does not name `[role=separator]`, and drawn inset (`outline-offset: -2px`) because a resized Runs header clips its overflow and would cut an
-outset ring down to a sliver. The handle is `position: absolute` in its `th`: the Jira headers take `position: relative`, the Runs headers
-keep their `position: sticky`, which is already a containing block and is never overridden. Every column has a handle except a table's last drawn one.
-
-**The rules.** The handle is a focusable `role="separator"`, `aria-orientation="vertical"`, `aria-valuenow` the column's width, named `Resize {label}
-column` from the registry (`shared/table-columns.ts`; the unlabelled headers read `Open`, `Run`, `Actions`). The pointer drags the width and one save goes
-out on release; ArrowLeft / ArrowRight step 8 px (Shift 32 px) and the save goes out 500 ms after the last key. Every width is held inside the column's
-floor and 1200 px. A drag or key run that ends where it began saves nothing, so the two clicks of a double-click send nothing. Double-click, Delete or
-Backspace resets the whole table to its CSS layout (and cancels a pending keyboard save). The first touch of a table nobody has resized measures every drawn
-header as it stands — `22%`, `auto` and auto-layout columns included — rounds and clamps each, gives a column not drawn now its default width (Issues'
-Delivery without GitLab: 256 px), and only the touched column then changes. A table with saved widths is laid out from them alone: `table-layout: fixed`,
-each drawn header at its px width and the table at the sum of the drawn ones (inline styles, since `.jira-issues-scroll[data-delivery] .jira-issues-table`'s
-`min-width` would out-rank a sheet rule), marked `data-resized` so its scroll box can scroll sideways. The table is never narrower than its box
-(`min-width: 100%`): the last drawn column, which carries no handle, is `width: auto` and takes any slack, so on a wide screen the rows reach the sheet's edge
-instead of ending mid-sheet (2026-12-17; it left the space bare until then), and every column a person can drag still draws at its saved width.
-
-**The narrow-screen fold.** At `max-width: 700px` (`useNarrow`) no handle is drawn and no saved width applies: every table draws its CSS layout, as it did
-before resizing existed. The widths stay stored and return at desktop width.
+**The `<table>` lists resize** by a header's right edge: Jira's Sessions, Issues and Mentions lists and Runs' Ticks and Watchdog ledgers. Grid lists that only
+look like tables (GitHub › PRs' List, a `Ledger` with `columns`) do not. The widths are stored by the server, in the `table-columns` settings document, and each
+desktop-width browser applies them; at narrow width no handle is drawn and no saved width applies. `ui/ResizeHandle` is the grip and
+`hooks/useResizableTable.ts` holds the rules.

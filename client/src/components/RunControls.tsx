@@ -193,7 +193,7 @@ export function RunControls({
     if (!gate.canResume) return null;
     const blocked = gate.blockedReason ?? waiting;
     return (
-      /* §8.8's third moving thing: a needs-you control FADES into the slot its
+      /* §8.8's needs-you fade: a needs-you control FADES into the slot its
          host already reserves rather than snapping in or shoving the row
          beside it. One class on the one component both surfaces draw — the
          Runs detail head and the Watchdog page's rows — so the fade arrives

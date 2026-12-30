@@ -1,5 +1,5 @@
 /**
- * Meter — the strip chip's line meter (.claude/DESIGN.md §8.0's shell strip; §7's meter row, at the chip's size). The dashboard's `.m`/`.mtop`/`.mini`
+ * Meter — the line meter (.claude/DESIGN.md §7's meter row, at the size of the strip chip it was built for). The dashboard's `.m`/`.mtop`/`.mini`
  * triple, named for this board: a label over a value, both 11 px, and a 3.5 px track under them.
  *
  * 11 px rather than the dashboard's 9.5 px label because design guard 3 floors every px font-size in `styles.css` at 11 — which is also why the default

@@ -8,7 +8,7 @@ type RunsState = ReturnType<typeof useOrchestratorRuns>;
 /**
  * What every reader of the run payload gets: the hook's own return, plus the two readings the shell draws from it.
  *
- * `working` is whether a run on this machine is working, for the rail's wordmark cursor (.claude/DESIGN.md §8.0) — `runsWorking`, lib/run-pulse.ts, the one
+ * `working` is whether a run on this machine is working, for the rail's wordmark cursor (.claude/DESIGN.md §8.8) — `runsWorking`, lib/run-pulse.ts, the one
  * derivation. `undefined` is "the server has not answered yet" (`answered` false), which the rail reads as not working: `runs` is `[]` both before and after
  * an empty first answer, so only `answered` can tell "nobody knows" from "nothing is working". Settings, which used to report nothing, now reads the same
  * answer as every other page.

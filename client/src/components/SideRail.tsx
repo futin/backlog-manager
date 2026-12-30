@@ -51,7 +51,7 @@ interface Props {
    */
   chipSlot?: ReactNode;
   /**
-   * Whether a run on this machine is working — the wordmark cursor's one input (§8.0): it blinks while this is `true` and stands solid otherwise.
+   * Whether a run on this machine is working — the wordmark cursor's one input (§8.8): it blinks while this is `true` and stands solid otherwise.
    * `App` reads it from the shell's one runs poll (`OrchestratorRunsProvider`); `undefined` — before that poll's first answer lands — reads as not
    * working, because nothing that knows of a run has said there is one.
    */
@@ -87,13 +87,7 @@ interface Props {
  * sub-views — the tree under it. Board and Archive are pages under each source
  * row since the source-sections change, never rows of their own.
  *
- * .claude/DESIGN.md §8.0 is the whole specification of this component: the
- * dashboard's own rail — 240 px, 24 px padding, 36 px rows 4 px apart at 14/500
- * with a 16 px icon 12 px from the label, an active row marked by a 3 px ink
- * bar and a `--strip-hi` fill and never by a colour change in the label, the
- * prompt-cursor wordmark, a sub-nav hung 24 px in and drawn only for the
- * open section, Settings under a 1 px rule, and — below 700 px — a top bar that
- * hides on a downward scroll.
+ * .claude/DESIGN.md §8.0 holds the rail's design decisions; its figures are `styles.css`'s.
  *
  * Every tab is a plain section switch and nothing more, so no tab carries
  * `aria-expanded`: a button that only navigates must not announce a panel it
@@ -172,7 +166,7 @@ export function SideRail({ section, onChange, chipSlot, working, releases, provi
   const [githubPage, setGithubPage] = useGithubPage();
 
   /*
-    The wordmark (§8.0): `backlog manager▌`, a terminal prompt in the one UI face, over a `this machine` kicker — the dashboard's own, so the two neighbouring tabs
+    The wordmark (§8.8): `backlog manager▌`, a terminal prompt in the one UI face, over a `this machine` kicker — the dashboard's own, so the two neighbouring tabs
     still draw one sidebar. The cursor is the only part that moves: it blinks while a run on this machine is working and stands solid otherwise, which
     makes it a hint and never the record — the Runs page says it in words. Reduced motion stops the blink, not the cursor.
 
@@ -466,7 +460,7 @@ function RailPill({ count, silent }: { count: RailCount | null; silent: boolean 
 }
 
 /**
- * The phone bar's hide-on-scroll (§8.0): away on a downward scroll, back on the
+ * The phone bar's hide-on-scroll: away on a downward scroll, back on the
  * first upward one, and pinned open while the menu is — the menu hangs off the
  * bar, so a bar that slid away would take it along.
  *

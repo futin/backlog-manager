@@ -131,15 +131,9 @@ button, input, select, textarea { font-family: inherit; font-variant-numeric: in
 :root[data-width="full"] .wrap.wide { max-width: none }
 
 /* ── Shell and rail ───────────────────────────────────────────────────────────
-   .claude/DESIGN.md §8.0. The rail is the dashboard's own shipped rail, figure
-   for figure — 240 px, 24 px padding, rows 4 px apart, the same wordmark and
-   the same sub-nav tree — because the two apps sit in neighbouring tabs and a
-   reader switching between them should see one sidebar, not two that nearly
-   agree. It used to be this board's own 280 px with 32/16 padding, and the
-   difference read as a bug from the first side-by-side. Two departures from
-   the reference mock remain, both the dashboard's too: 36 px rows rather than
-   44 (the 44 survives on the phone menu, where a row is a thumb target), and a
-   sub-nav hung 24 px in — the icon's centreline — rather than 36.
+   .claude/DESIGN.md §8.0. The rail is 240 px, the dashboard's own shipped width, because the two apps sit in neighbouring tabs; it used to be this board's
+   own 280 px, and the difference read as a bug from the first side-by-side. Its rows and sub-nav are the restyle Shell mock's: 40 px rows (44 on the phone
+   menu, where a row is a thumb target) over 28 px sub-rows indented 38 px.
 
    The height is divided by --font-scale because .shell{zoom} leaves 100vh
    resolving against the UNZOOMED viewport: at 120% a plain 100vh rail is drawn
@@ -152,10 +146,9 @@ button, input, select, textarea { font-family: inherit; font-variant-numeric: in
   padding: 24px 12px;
   background: var(--frame);
 }
-/* The app's only wordmark, in the rail rather than the page: a terminal prompt — `backlog manager▌` at 14/700 with the 11/400 `this machine` kicker stacked 4 px under it (§8.0;
-   the dashboard's own, from its design handoff "1h"). One face, not a mono (§1 allows exactly one). Left-aligned in a column, because the prompt is a
-   line of text and the kicker labels it from below. The 24 px under it is padding rather than a margin so the phone block's `padding: 0` takes it away
-   in the same breath. */
+/* The app's only wordmark, in the rail rather than the page: a terminal prompt — `backlog manager▌` at 14/700 with the 11/400 `this machine` kicker stacked
+   4 px under it. One face, not a mono (§1 allows exactly one). Left-aligned in a column, because the prompt is a line of text and the kicker labels it from
+   below. The space under it is padding rather than a margin so the phone block's `padding: 0` takes it away in the same breath. */
 .rail-brand {
   display: flex; align-items: center; gap: 10px;
   line-height: 1; color: var(--ink); padding: 0 6px 16px;
@@ -203,23 +196,9 @@ button, input, select, textarea { font-family: inherit; font-variant-numeric: in
 .rail-count:not(button) { pointer-events: none }
 button.rail-count { cursor: pointer }
 
-/* The sub-nav tree, drawn only for the open section (§8.0). Hung 24 px in — the
-   icon's centreline, 16 px of row padding plus half a 16 px icon — so the stem
-   falls straight down through the icons above it. */
+/* The sub-nav tree, drawn only for the open section (§8.0): quiet 28 px rows at 12.5 px, indented past the tile, the current page a white row like the
+   section's own. Told apart by weight, ink AND ground, because a resting row fainter than `--ink2` beside an `--ink` one reads as disabled. */
 .rail-sub { display: flex; flex-direction: column; gap: 1px; padding: 4px 0 6px 38px }
-/* Stem and tick as two background layers on the row itself rather than a
-   border on a wrapper: it is what lets the LAST row stop its stem at its own
-   centre, which is the whole shape of an L-tree. A wrapper border would run
-   the full height and leave a tail hanging under the last tick.
-
-   The dashboard's tree exactly: a 12 px tick in `--hairline2`, the label 20 px
-   in, 14/400 `--ink2` at rest and 14/500 `--ink` when it is the open view — so
-   the open view is told apart by weight AND ink, where an `--ink3` row beside
-   an `--ink` one read as disabled rather than as merely not chosen. 7 px of
-   vertical padding rather than a min-height, the dashboard's own measure — a
-   ~32 px row, since a button's line-height is the UA's `normal` rather than
-   body's 1.4, in both apps; the phone block still adds its 40 px floor. */
-/* A quiet sub-list: 28 px rows at 12.5 px, the current page a white row at 600 (the white row replaces the old stem-and-tick dot). */
 /* `width: 100%` because each entry now sits in its own `.rail-group` (the positioning parent of its pending-count pill), and a `<button>` in a block wrapper
    shrinks to its content where the old flex column stretched it. */
 .rail-sublink {
@@ -231,9 +210,8 @@ button.rail-count { cursor: pointer }
 .rail-sublink:hover { color: var(--ink) }
 .rail-sublink.on { color: var(--ink); font-weight: 600; background: var(--strip) }
 
-/* Settings sits under a 1 px rule with 24 px of air either side: it is about
-   the board, the rows above it are about the work (§8.0). Inset 4 px at each
-   end, as the dashboard's is, so the rule stops short of the rows' fills. */
+/* Settings sits under a 1 px rule: it is about the board, the rows above it are about the work. Inset at each end, so the rule stops short of the rows'
+   fills. */
 .rail-rule { border-top: 1px solid var(--hairline2); margin: 10px 6px }
 
 /* The version chip's placement (DESIGN.md §8.10): the wrapper around ui-kit's `VersionChip`, which draws the pill itself (28 px, `--uk-chip-bg` well, hairline,
@@ -307,7 +285,7 @@ button.rail-count { cursor: pointer }
   .rail-bar { display: flex; align-items: center; gap: 8px }
   /* The bar has no slack (#229). At 375 px its content box is 351 px: brand 88 + ☰ 36 + two gaps leave ~211 for the pills, and two pills with their ages
      (`GitHub 12 s`, `Jira 12 s`) measure ~215. Every item but ☰ is `flex: none`, so the deficit would land on ☰ — the phone's only section switch, which
-     DESIGN.md §8.0 says never gives up space — and push it past `.rail`'s `overflow-x: hidden`. So ☰ stays 36 × 36 and the pills drop their age here: the
+     must never give up space — and push it past `.rail`'s `overflow-x: hidden`. So ☰ stays 36 × 36 and the pills drop their age here: the
      button's `aria-label` still says it, and the popover prints it one tap away. The age is the pill's third span, reached structurally because guard 7
      forbids restating a `ui-status` token outside the primitives block; a pill with no age has no third span and the rule matches nothing. */
   .rail-menu { flex: none }
@@ -316,7 +294,7 @@ button.rail-count { cursor: pointer }
      word). The kicker stays at 11 px where the dashboard's bar draws 10 — guard 3's floor (test/guards/design-guards.test.ts), which this board keeps. */
   .rail-brand { padding: 0 }
   /* The mock's full 44 px row, kept for the phone alone: here the row is a
-     thumb target rather than a pointer one (§8.0's table). */
+     thumb target rather than a pointer one. */
   .rail-link { min-height: 44px }
   /* The phone menu's last row: no foot to sink to, so a fixed gap under the rows instead, and the menu's own bottom padding beneath it. The narrow chip's 44 px
      hit area overhangs its pill by 8 px each way, and `.rail` is `overflow-x: hidden` (which makes its y-axis clip too): 12 px above and 8 px + the rail's 8 px
@@ -4775,7 +4753,7 @@ button.rail-count { cursor: pointer }
 .ui-spread-todo { background: var(--ink3) }
 .ui-spread-caption { font-size: 12px; font-weight: 400; color: var(--ink3) }
 
-/* Meter — the strip chip's line meter (§8.0 shell strip, §7's meter row at chip size; the tracker strip spec, §3). Label over value, both 11 px — guard 3's
+/* Meter — the line meter (§7's meter row; built for the strip chip, the tracker strip spec, §3). Label over value, both 11 px — guard 3's
    floor, where the dashboard draws 9.5 — and a 3.5 px flat --steel track. The fill has NO transition: it advances once a second, and a tween would draw
    the clock a second late forever. Tone is the root's `data-tone`, one of the three accents every theme declares. */
 .ui-meter { display: inline-flex; flex-direction: column; gap: 3px; flex: none }
@@ -5153,7 +5131,7 @@ button.rail-count { cursor: pointer }
   width: auto; max-width: none; max-height: 70vh; overflow-y: auto;
 }
 
-/* Chevron — the one disclosure mark (§6, §8.0). One 10×10 path drawn in an 11 px box (the dashboard's is 9: the board's caret has been 11 since §8.0, and it is
+/* Chevron — the one disclosure mark (§6, §8.0). One 10×10 path drawn in an 11 px box (the dashboard's is 9; 11 is
    guard 3's floor). `currentColor`, so the wrapper's colour is the mark's. `up` and `right` rotate the one path with a 160 ms turn. The reduced-motion
    override names the three direction classes rather than `.chev`, on purpose: guard 7 counts the bare `.chev` selector across the whole sheet, so the
    override cannot be a second one. Every `Chevron` carries exactly one direction class, and the block follows the base rule, so source order wins. */
