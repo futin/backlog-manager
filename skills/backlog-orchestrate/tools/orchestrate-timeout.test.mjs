@@ -185,6 +185,18 @@ test('cleanup: a branch -d git refused, then a --merged listing that timed out â
   assert.equal(stageOf(fx), 'merged');
 });
 
+// Not a timeout: the shim answers, with git's own refusal. It sits here because `runHanging` is what can fail this one git call and no other, and
+// `{ skill: false, cli: false }` alone reads as "no runner fix in this merge" â€” the error beside it is the only sign that nobody could look.
+test('cleanup: a runner-fix diff git refused is reported as an error beside the unread answer, and the cleanup still succeeds', (t) => {
+  const fx = mergedFixture(t);
+
+  const out = jsonOf(runHanging(fx, { patterns: ['HEAD^1'], first: "echo 'fatal: bad revision' >&2; exit 128" }, 'cleanup', MC_ID));
+
+  assert.equal(out.removed, 'ok');
+  assert.deepEqual(out.runnerFix, { skill: false, cli: false });
+  assert.equal(out.runnerFixError, 'fatal: bad revision');
+});
+
 test('abort: a timed-out git worktree remove is named and not listed as removed, and the next item is still torn down', (t) => {
   const fx = dispatchedFixture(t, ['task-1', 'task-2']);
 

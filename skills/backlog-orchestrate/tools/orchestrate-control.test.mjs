@@ -424,8 +424,7 @@ test('a second claim on a crashed run evicts the first, whose next writes then r
 
   for (const args of [['heartbeat'], ['stage', 'task-5', 'preflight'], ['finish', '--status', 'done']]) {
     const refused = runAs('sess-a', project, home, ...args);
-    assert.notEqual(refused.status, 0, `${args[0]} was not refused for the evicted session`);
-    assert.match(refused.stderr, /sess-b/, `${args[0]}'s refusal does not name the session holding the run`);
+    assertRefused(refused, 7, /this run is being driven by session sess-b/, `${args[0]} by the evicted session`);
     // Byte-for-byte: a refused command must write nothing at all, or the
     // loser's own stage-write is the very thing the lease exists to prevent.
     assert.equal(fs.readFileSync(file, 'utf8'), afterClaim, `${args[0]} wrote to the run file it was refused`);
@@ -444,8 +443,7 @@ test('claim refuses a fresh run another session is driving, and writes nothing',
 
   const out = runAs('sess-b', project, home, 'claim');
 
-  assert.notEqual(out.status, 0);
-  assert.match(out.stderr, /sess-a/);
+  assertRefused(out, 7, /driven by session sess-a — nothing to take over/);
   assert.equal(fs.readFileSync(file, 'utf8'), before);
 });
 
@@ -480,6 +478,23 @@ test('an unidentified session runs every command and warns that the lease cannot
   const beat = runAs(null, project, home, 'heartbeat');
   assert.equal(beat.status, 0, beat.stderr);
   assert.match(beat.stderr, /lease/i);
+
+  // The two commands that TAKE the lease leave none behind: an id made up for this caller would lock out the session that comes to recover the run next.
+  // Stale first, since a fresh run another session leads refuses both whoever asks.
+  makeStale(home, project);
+  const claimed = runAs(null, project, home, 'claim');
+  assert.equal(claimed.status, 0, claimed.stderr);
+  assert.match(claimed.stderr, /this run is now unclaimed/);
+  assert.equal(JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).driver, null);
+
+  // Led again, so the abort has a lease to clear and `null` is not just what the claim above left.
+  assert.equal(runAs('sess-a', project, home, 'claim').status, 0);
+  makeStale(home, project);
+  const aborted = runAs(null, project, home, 'abort');
+  assert.equal(aborted.status, 0, aborted.stderr);
+  const ended = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8'));
+  assert.equal(ended.status, 'aborted');
+  assert.equal(ended.driver, null);
 });
 
 // --- bug-19 review round 1: the lease must never strand a run --------------
@@ -515,8 +530,7 @@ test('abort still refuses a fresh run another session is actively driving, and w
 
   const out = runAs('sess-b', project, home, 'abort');
 
-  assert.notEqual(out.status, 0);
-  assert.match(out.stderr, /sess-a/);
+  assertRefused(out, 7, /driven by session sess-a — nothing to take over/);
   assert.equal(fs.readFileSync(file, 'utf8'), before, 'a refused abort wrote to the run file');
 });
 
@@ -1338,17 +1352,22 @@ test('unreadable contents in the pid file are no answer, never an error', (t) =>
 test('a recorded pid is still signalled when the log file holds garbage — the fallback', async (t) => {
   const { home, project } = orchFixture(t);
   seedReadyTask(project, 'task-5', 'Some task');
-  assert.equal(run(project, home, 'init', '--project', project).status, 0);
-  const child = spawnFakeClaude(t, home);
 
-  assert.equal(run(project, home, 'stage', 'task-5', 'dispatched', '--worktree', '/w', '--branch', 'b', '--pid', String(child.pid)).status, 0);
-  seedPidFile(home, project, 'task-5', 'nope');
+  // The bodies of the case above, where no field was there to fall back to: a `0` or `-1` taken for a pid passes there, since no such process is a claude, and
+  // here it hides the recorded one.
+  for (const body of ['nope', '', '   \n', '0', '-1', '12.5']) {
+    const name = JSON.stringify(body);
+    assert.equal(run(project, home, 'init', '--project', project).status, 0, `init failed for ${name}`);
+    const child = spawnFakeClaude(t, home);
+    assert.equal(run(project, home, 'stage', 'task-5', 'dispatched', '--worktree', '/w', '--branch', 'b', '--pid', String(child.pid)).status, 0);
+    seedPidFile(home, project, 'task-5', body);
 
-  const out = run(project, home, 'abort');
-  assert.equal(out.status, 0, out.stderr);
-  assert.match(out.stdout, new RegExp(`task-5 \\(pid ${child.pid}\\)`));
-  const [, signal] = await once(child, 'exit');
-  assert.equal(signal, 'SIGTERM');
+    const out = run(project, home, 'abort');
+    assert.equal(out.status, 0, `${name}: ${out.stderr}`);
+    assert.match(out.stdout, new RegExp(`task-5 \\(pid ${child.pid}\\)`), `${name} hid the recorded pid`);
+    const [, signal] = await once(child, 'exit');
+    assert.equal(signal, 'SIGTERM', name);
+  }
 });
 
 test('SKILL.md still writes the pid to the file abort reads, on every launch line', () => {
