@@ -673,9 +673,9 @@ from GitHub any repo older than `PR_TTL_MS`, so while a Lookout client is connec
 the same one a board tab's poll would spend, shared through the TTL and the in-flight read. A peek at the cache would leave the tile empty whenever no board
 tab is open; a read slower than Lookout's 5 s fetch bound is a failed fetch there, and lands in the cache for the next poll.
 
-The package declares its types only through `package.json#exports`, which this repo's `moduleResolution: "node"` ignores. `hub/lookout-widgets.d.ts` is an
-ambient shim that re-exports the dist types; `compilerOptions.paths` was the other option, and is wrong here because `nest build` rewrites any import matching a
-`paths` entry into a relative path to the mapped file — a `.d.ts`, at runtime. The shim's header has the detail.
+The package declares its types only through `package.json#exports`, which this repo's `moduleResolution: "bundler"` reads. Never point `compilerOptions.paths`
+at a package's types: `nest build` rewrites any import matching a `paths` entry into a relative path to the mapped file — a `.d.ts`, at runtime — so the built
+server would fail at boot while the typecheck and jest stayed green.
 
 ### `releases/` — this app's own versions
 

@@ -6,7 +6,7 @@ import type { OrchestratorRun, OrchestratorRunsPayload, PrRepoView, ProjectSumma
 
 /**
  * The four Lookout hub tiles (#249), fed by fixture getters — no Nest, no disk. The reductions are hit directly; `checkWidgets` from the package's own
- * testkit proves the served shapes satisfy contract v1, and its import is also the proof that `server/src/hub/lookout-widgets.d.ts` resolves under ts-jest.
+ * testkit proves the served shapes satisfy contract v1, and its import is also the proof that the package's `exports` types resolve under ts-jest.
  */
 
 const fixture = rawFixture as OrchestratorRun;
