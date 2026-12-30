@@ -44,7 +44,7 @@ interface Dash {
   /** The listed project paths; default is every registered project. */
   paths?: string[];
   /** `/api/sessions/<id>/row` answers: a row object, or `'down'` to fail the fetch; an id not in the map is the dashboard's 404. */
-  rows: Record<string, { processLive?: boolean } | 'down'>;
+  rows: Record<string, { processLive?: boolean; stopState?: string } | 'down'>;
   /** Every row lookup waits this long before answering. */
   rowDelayMs?: number;
 }
@@ -378,9 +378,12 @@ describe('the spawn', () => {
       readOne(conflicting());
     });
 
-    it('a live owner is the 409', async () => {
+    it.each([
+      ['processLive', { processLive: true }],
+      ['a stopState', { stopState: 'ready' }]
+    ])('a live owner (%s) is the 409', async (_name, row) => {
       writeLock(REPO, 7, 'old', Date.now() - 10 * 60_000);
-      dash.rows = { old: { processLive: true } };
+      dash.rows = { old: row };
       const res = await post({ repo: REPO, number: 7 }).expect(409);
       expect(res.body.error).toBe(`a resolve of ${REPO}#7 is already running`);
       expect(spawned()).toBe(0);
@@ -513,6 +516,11 @@ describe('GET /api/agents/pr-resolve', () => {
       dash.rows = { 'sess-1': { processLive: true } };
       expect((await resolves(Date.now() + GRACE + 1000)).resolves[0].live).toEqual({ sessionId: 'sess-1' });
       dash.rows = { 'sess-1': 'down' };
+      expect((await resolves(Date.now() + GRACE + 1000)).resolves[0].live).toEqual({ sessionId: 'sess-1' });
+    });
+
+    it('past the grace, a row the dashboard can stop keeps it, though it carries no processLive', async () => {
+      dash.rows = { 'sess-1': { stopState: 'ready' } };
       expect((await resolves(Date.now() + GRACE + 1000)).resolves[0].live).toEqual({ sessionId: 'sess-1' });
     });
 

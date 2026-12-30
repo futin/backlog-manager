@@ -310,6 +310,17 @@ describe('following a group whose session is known', () => {
     expect(states(await only())).toEqual({ '#41': 'in-progress', '#40': 'queued' });
   });
 
+  it.each(['ready', 'stopping'])('runs on past the grace while the dashboard holds the process itself (stopState %s, no processLive)', async (stopState) => {
+    await start(tracker, ['#41', '#40']).expect(201);
+    rows.set('sess-1', () => reply(200, { id: 'sess-1', status: 'working', stopState }));
+    later(3 * MINUTE);
+    const group = await only();
+    expect(group.phase).toBe('running');
+    expect(states(group)).toEqual({ '#41': 'queued', '#40': 'queued' });
+    await verb('finish', group.id).expect(409);
+    expect(spawns).toHaveLength(1);
+  });
+
   it('ends when the session has no process after the grace, and what it left can be launched at once', async () => {
     await start(tracker, ['#41', '#40', '#39']).expect(201);
     await groomIssue(41);
