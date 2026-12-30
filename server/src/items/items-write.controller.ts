@@ -3,6 +3,7 @@ import { Body, Controller, HttpException, Post, UseGuards } from '@nestjs/common
 import { ItemsService } from './items.service';
 import { SameOriginPostGuard } from '../origin.guard';
 import { isQueueTotal } from '../tracker/claim';
+import { readStopped } from '../tracker/claim-state';
 import { isNextList } from '../tracker/groom-queue';
 import { KIND_NAMES } from '../tracker/labels';
 import { ANY_MARKER_LINE, hasMarkerLine } from '../tracker/marker.util';
@@ -193,7 +194,8 @@ export class ItemsWriteController {
    *  is how `backlog.mjs abort` clears a fresh claim left by a session killed
    *  mid-item — validated by the same `optional` the `claim` route's `host`
    *  uses, since it is the same field answering a question about the same
-   *  record. */
+   *  record. `stopped` is the one field here that is never a 400: a reason this
+   *  cannot read is left out, because a reason must never keep a claim held. */
   @Post('release')
   async release(@Body() body: Record<string, unknown> | undefined): Promise<ClaimResult> {
     const raw = body ?? {};
@@ -205,9 +207,10 @@ export class ItemsWriteController {
     const counters = countersOf(raw.counters);
     const runId = runIdOf(raw.runId);
     const host = optional(raw.host, 'host');
+    const stopped = readStopped(raw.stopped) ?? undefined;
 
     const w = writable(this.items.writerFor(project));
-    return answer(await w.writer.release(w.project, w.marker, { project, id, commentId, session, reason, counters, runId, host }));
+    return answer(await w.writer.release(w.project, w.marker, { project, id, commentId, session, reason, counters, runId, host, stopped }));
   }
 
   /** Say the session is still alive; carry the driver's opaque `state` when

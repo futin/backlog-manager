@@ -807,6 +807,8 @@ export class GithubSource implements ItemSource, ItemWriter {
       return {
         ...existing,
         counters: req.counters === undefined ? existing.counters : req.counters,
+        // In the same edit as the release, so no reader sees one without the other. Never on a run's claim: the driver owns that item's stop.
+        ...(req.stopped === undefined || existing.run !== undefined ? {} : { stopped: req.stopped }),
         released: { at: new Date(now).toISOString(), reason: req.reason, by: req.session }
       };
     }, async (repo, number, token) => {

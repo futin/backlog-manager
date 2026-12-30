@@ -824,6 +824,28 @@ const API_DOWN_CODE = 5
 // one is a change to all three.
 export const CLAIM_STALE_MS = 15 * 60 * 1000
 
+// How long a `stop --why` reason may be, in UTF-16 code units. A hand copy of `STOP_WHY_MAX` and `readStopped`'s cut (server/src/tracker/claim-state.ts),
+// held to them by test/guards/stop-why-twin.test.ts. Cut here too, before it is sent: a huge file would make the release body too large to accept.
+export const STOP_WHY_MAX = 1000
+
+export function cutStopWhy(text) {
+  const why = text.trim()
+  return why.length > STOP_WHY_MAX ? `${why.slice(0, STOP_WHY_MAX - 1)}…` : why
+}
+
+// The reason in `file`, or '' with one warning. Never an error: a reason must never keep a claim from being released.
+function readStopWhy(file) {
+  let why = ''
+  let problem = 'is empty'
+  try {
+    why = cutStopWhy(fs.readFileSync(file, 'utf8'))
+  } catch (e) {
+    problem = `cannot be read (${e.code ?? 'error'})`
+  }
+  if (why === '') console.error(`warning: --why ${file} ${problem}; releasing without a reason`)
+  return why
+}
+
 // Exit 6 (#586): the API took the request and did not answer within `API_TIMEOUT_MS`. Its own code, not 5, because the fix is not "start the stack" —
 // something IS listening — and not 1, because nothing refused: for a write the honest answer is "unknown", since the server may have reached GitHub before
 // it stalled. Before this, `fetch` had no bound at all, and a wedged server held a groom or execute session's Bash call for as long as the hang lasted.
@@ -2544,14 +2566,14 @@ const UNREGISTER_USAGE = `usage: backlog.mjs unregister <project path>`
 
 // One constant for both verbs: they are a pair, and someone who mistyped one
 // of them is the person most likely to want the other named right there.
-// `--as` and `--next` are shown on the start line only, and `--abandon`/`--keep-started`
+// `--as` and `--next` are shown on the start line only, and `--abandon`, `--keep-started`, `--why`, `--branch` and `--uncommitted`
 // on the stop line only — each flag belongs to exactly one verb (see the CLI
 // block below for why: stop reads phase off the file rather than taking it
 // as a flag, and start has no dead marker of its own to walk away from or
 // preserve), and showing a flag on the wrong line would tell the caller the
 // opposite of what that verb actually accepts.
 const START_STOP_USAGE = `usage: backlog.mjs start <id> [--as groom|execute] [--next "<ids>"]
-       backlog.mjs stop <id> [--abandon] [--keep-started]`
+       backlog.mjs stop <id> [--abandon] [--keep-started] [--why <file>] [--branch <name>] [--uncommitted]`
 
 // `github` is spelled out as a positional rather than accepted implicitly, even though it is the only value this build knows: the marker's `kind` names a
 // platform, GitLab and Jira are named as later platforms in the same spec, and a command that has to grow a second one later would otherwise have to break its
@@ -3154,8 +3176,8 @@ async function runCommand(argv) {
       return 1
     }
 
-    // `--as` is start's flag; `--abandon` and `--keep-started` are both
-    // stop's. All three are parsed here (not left for startItem/stopItem
+    // `--as` is start's flag; `--abandon`, `--keep-started` and `--why` (with
+    // its `--branch`/`--uncommitted`) are stop's. All are parsed here (not left for startItem/stopItem
     // alone) so each verb can refuse a flag that isn't its own before ever
     // touching the file. stop reads the phase off the file instead of
     // taking it as a flag: the file is the one place that can't disagree
@@ -3172,6 +3194,13 @@ async function runCommand(argv) {
     let sawKeepStartedFlag = false
     let next
     let sawNextFlag = false
+    let whyFile
+    let branch
+    let uncommitted = false
+    let sawWhyFlag = false
+    let sawBranchFlag = false
+    // A flag where a value should be is a missing value, so `--why --abandon` is refused rather than read as a file of that name.
+    const valueAt = (i) => (argv[i] === undefined || argv[i].startsWith('--') ? undefined : argv[i])
     for (let i = 2; i < argv.length; i++) {
       if (argv[i] === '--as') {
         sawAsFlag = true
@@ -3185,6 +3214,16 @@ async function runCommand(argv) {
         sawAbandonFlag = true
       } else if (argv[i] === '--keep-started') {
         sawKeepStartedFlag = true
+      } else if (argv[i] === '--why') {
+        sawWhyFlag = true
+        whyFile = valueAt(i + 1)
+        if (whyFile !== undefined) i++
+      } else if (argv[i] === '--branch') {
+        sawBranchFlag = true
+        branch = valueAt(i + 1)
+        if (branch !== undefined) i++
+      } else if (argv[i] === '--uncommitted') {
+        uncommitted = true
       }
     }
 
@@ -3226,6 +3265,17 @@ async function runCommand(argv) {
     // flag-on-the-wrong-verb refusals above, rather than letting stopItem
     // silently decide which of the two flags wins.
     if (cmd === 'stop' && sawAbandonFlag && sawKeepStartedFlag) {
+      console.error(START_STOP_USAGE)
+      return 1
+    }
+    // `--why` records why work stopped, so it is stop's alone and not for an abandoned stop, which records nothing. `--branch` and `--uncommitted` describe what
+    // that stop left behind and are stored beside the reason, so without one they would be dropped in silence.
+    const stopOnly = sawWhyFlag || sawBranchFlag || uncommitted
+    if (
+      (stopOnly && (cmd !== 'stop' || !sawWhyFlag || whyFile === undefined)) ||
+      (sawBranchFlag && branch === undefined) ||
+      (sawWhyFlag && sawAbandonFlag)
+    ) {
       console.error(START_STOP_USAGE)
       return 1
     }
@@ -3333,6 +3383,11 @@ async function runCommand(argv) {
           payload.counters = counters
         }
 
+        if (whyFile !== undefined) {
+          const why = readStopWhy(whyFile)
+          if (why !== '') payload.stopped = { why, ...(branch ? { branch } : {}), ...(uncommitted ? { uncommitted: true } : {}) }
+        }
+
         await apiPost('release', payload)
         console.log(urn)
       } catch (e) {
@@ -3342,6 +3397,9 @@ async function runCommand(argv) {
       }
       return 0
     }
+
+    // Only a claim comment can carry a stop reason. A warning and not a refusal, because one skill's command line has to serve both kinds of project.
+    if (sawWhyFlag) console.error('warning: --why is not recorded in a files project')
 
     let itemPath
     try {

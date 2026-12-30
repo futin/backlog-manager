@@ -2653,6 +2653,70 @@ describe('body.session — the pin', () => {
   });
 });
 
+describe('release with the reason a hand session stopped', () => {
+  const release = (over: Record<string, unknown> = {}): request.Test =>
+    post('release', { project: trackerPath, id: '#31', commentId: 100, session: 'A', reason: 'stopped', ...over });
+  const seed = async (over: Partial<ClaimRecord> = {}): Promise<void> => {
+    gh.issue({ labels: [{ name: 'type:bug' }, { name: 'in-progress' }] });
+    gh.claim(record({ session: 'A', ...over }), 31, 100);
+    await sync();
+  };
+
+  it('stores it on the claim in the same edit as the release', async () => {
+    await seed();
+    await release({ stopped: { why: '  waits for #437  ', branch: 'execute/31', uncommitted: true } }).expect(201);
+
+    expect(claimIn(100)).toMatchObject({ released: { reason: 'stopped' }, stopped: { why: 'waits for #437', branch: 'execute/31', uncommitted: true } });
+    expect(gh.calls.filter((c) => c.method === 'PATCH')).toHaveLength(1);
+  });
+
+  it('cuts a reason longer than the maximum', async () => {
+    await seed();
+    await release({ stopped: { why: 'x'.repeat(1001) } }).expect(201);
+    expect(claimIn(100)?.stopped).toEqual({ why: `${'x'.repeat(999)}…` });
+  });
+
+  it.each([
+    ['markup that would close a marker or a fence', 'a --> b\n```\n<script>alert(1)</script>'],
+    ['100 kB', 'x'.repeat(100_000)]
+  ])('releases and keeps a readable claim for a reason holding %s', async (_name, why) => {
+    await seed();
+    await release({ stopped: { why } }).expect(201);
+    expect(claimIn(100)?.released?.reason).toBe('stopped');
+    expect(claimIn(100)?.stopped?.why).toBe(why.length > 1000 ? `${why.slice(0, 999)}…` : why);
+  });
+
+  it.each([
+    ['an empty object', {}],
+    ['a why that is a number', { why: 5 }],
+    ['whitespace only', { why: '   ' }],
+    ['a string', 'x'],
+    ['a number', 5],
+    ['an array', ['x']],
+    ['null', null]
+  ])('releases without a reason, and without a 400, for %s', async (_name, stopped) => {
+    await seed();
+    await release({ stopped }).expect(201);
+    expect(claimIn(100)?.released?.reason).toBe('stopped');
+    expect(claimIn(100)).not.toHaveProperty('stopped');
+  });
+
+  it('writes the same bytes as before for a release that sends no reason', async () => {
+    await seed();
+    const before = claimIn(100)!;
+    await release().expect(201);
+    const at = claimIn(100)!.released!.at;
+    expect(gh.comments.get(100)!.body).toBe(renderClaim({ ...before, released: { at, reason: 'stopped', by: 'A' } }));
+  });
+
+  it('never writes the key on a run-s claim', async () => {
+    await seed({ run: { runId: 'run-1', startedAt: new Date().toISOString(), mergeMode: 'merge', questionMode: 'park', maxItems: null, base: 'main' } });
+    await release({ stopped: { why: 'x' } }).expect(201);
+    expect(claimIn(100)?.released?.reason).toBe('stopped');
+    expect(claimIn(100)).not.toHaveProperty('stopped');
+  });
+});
+
 /* =========================================================================
  * unhold — the thirteenth write route: a person ends the hold a run's stop put on an item, by one stamp on the claim comment that caused it
  * ========================================================================= */
@@ -2706,6 +2770,13 @@ describe('unhold', () => {
     const item = await servedWithoutAPoll();
     expect(item?.id).toBe('#31');
     expect(item).not.toHaveProperty('hold');
+  });
+
+  it('carries a stop reason through the clearing, untouched', async () => {
+    const stopped = { why: 'waits for #437', branch: 'execute/31' };
+    await seed({ stopped });
+    await unhold().expect(201);
+    expect(claimIn(100)).toMatchObject({ stopped, cleared: { by: 'board' } });
   });
 
   it('names the session that asked, when one did', async () => {

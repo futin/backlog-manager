@@ -4278,6 +4278,19 @@ export interface ClaimCounters {
 }
 
 /**
+ * Why a session started by hand stopped without finishing, written by `backlog.mjs stop --why` on the claim it releases. It is the only record such a stop
+ * leaves: a run has its hold and a tick its outcome comment. Never written on a run's claim. The text is public wherever the repository is.
+ */
+export interface ClaimStopped {
+  /** The session's own words, at most `STOP_WHY_MAX` UTF-16 code units (`server/src/tracker/claim-state.ts`). */
+  why: string;
+  /** The branch holding the work left behind. A session by hand may work on a branch of any name, and nothing else on the issue says which. */
+  branch?: string;
+  /** Present only as `true`: there are edits nobody committed. */
+  uncommitted?: true;
+}
+
+/**
  * The fenced JSON inside a claim comment — the one machine-readable shape
  * phases 3 and 4 share (spec §6.3).
  *
@@ -4408,6 +4421,11 @@ export interface ClaimRecord {
    * claim that decides the hold; `release` and `heartbeat` spread the record, so they carry it unchanged. `isCleared` (`hold.ts`) reads it tolerantly.
    */
   cleared?: ClaimCleared;
+  /**
+   * Set once, by `release`, on a claim with no `run`. Read only through `readStopped` (`server/src/tracker/claim-state.ts`): `wellFormed` does not look at it,
+   * because a bad value must cost the reason and never the claim. A build that does not know the key spreads the record, so it carries it unchanged.
+   */
+  stopped?: ClaimStopped;
   /**
    * The sha256 (`bodyHash`, 64 lowercase hex) of an issue body THIS SERVER wrote through `body` while the session holding this claim held it live (#341) —
    * the trusted record of which body a groom approved. It lives here because a claim comment is the one record on an issue that only a trusted author can
@@ -4723,6 +4741,8 @@ export interface ItemReleaseRequest extends ItemWriteRequest {
   reason: string;
   counters?: ClaimCounters;
   runId?: string;
+  /** Why the caller stopped, stored on the claim in the same edit as the release. Never refused: a value `readStopped` cannot read is left out. */
+  stopped?: ClaimStopped;
   /**
    * The machine the RELEASING caller is on (bug-48) — the fourth clause of the
    * release rule: **the holder always, the RUN that owns the claim, the HOST

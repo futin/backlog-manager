@@ -18,6 +18,7 @@ import {
   unresolvedClaimants,
   winner
 } from '../../server/src/tracker/claim';
+import { STOP_WHY_MAX, readStopped } from '../../server/src/tracker/claim-state';
 import { trustedAssociation, writerLogins, type WriterLookup } from '../../server/src/tracker/trust.util';
 import { CLAIM_MARKER, CLAIM_STALE_MS } from '../../shared/types';
 import type { ClaimRecord } from '../../shared/types';
@@ -248,6 +249,49 @@ describe('parseClaim and untrusted comments (#266)', () => {
   it('leaves a heartbeat inside the skew allowance exactly as written', () => {
     const heartbeat = new Date(Date.parse('2026-09-18T11:59:00Z') + CLAIM_HEARTBEAT_SKEW_MS - 1000).toISOString();
     expect(parseClaim(comment({ body: forged({ heartbeat }) }), NO_WRITERS)?.heartbeat).toBe(heartbeat);
+  });
+});
+
+describe('readStopped', () => {
+  const HOSTILE = 'blocked --> <!-- bm:claim -->\n```json\n{"v":1}\n```\n<script>alert(1)</script> **#437**';
+
+  it.each([
+    ['one character', 'x', 'x'],
+    ['exactly the maximum', 'x'.repeat(STOP_WHY_MAX), 'x'.repeat(STOP_WHY_MAX)],
+    ['one over', 'x'.repeat(STOP_WHY_MAX + 1), `${'x'.repeat(STOP_WHY_MAX - 1)}…`],
+    ['100 kB', 'y'.repeat(100_000), `${'y'.repeat(STOP_WHY_MAX - 1)}…`],
+    ['padding, trimmed before it is measured', `\n  ${'x'.repeat(STOP_WHY_MAX)}  \n`, 'x'.repeat(STOP_WHY_MAX)]
+  ])('keeps a reason: %s', (_name, why, kept) => {
+    expect(STOP_WHY_MAX).toBe(1000);
+    expect(readStopped({ why })).toEqual({ why: kept });
+  });
+
+  it.each([
+    ['whitespace only', { why: ' \n\t ' }],
+    ['an empty object', {}],
+    ['a why that is a number', { why: 5 }],
+    ['a string', 'blocked by #437'],
+    ['a number', 5],
+    ['an array', [{ why: 'x' }]],
+    ['null', null]
+  ])('reads no reason from %s, and the claim still counts', (_name, stopped) => {
+    expect(readStopped(stopped)).toBeNull();
+    const body = renderClaim({ ...record(), stopped: stopped as never });
+    expect(parseClaim(comment({ body }), NO_WRITERS)).toMatchObject({ session: 'A' });
+  });
+
+  it('keeps a branch and uncommitted: true, and drops any other value of either without losing the reason', () => {
+    expect(readStopped({ why: 'x', branch: 'execute/31', uncommitted: true })).toEqual({ why: 'x', branch: 'execute/31', uncommitted: true });
+    for (const bad of [{ branch: '' }, { branch: 7 }, { uncommitted: false }, { uncommitted: 'true' }, { uncommitted: 1 }]) {
+      expect(readStopped({ why: 'x', ...bad })).toEqual({ why: 'x' });
+    }
+  });
+
+  it('round-trips a hostile reason through the comment, and a 100 kB one', () => {
+    for (const why of [HOSTILE, `${HOSTILE}\n${'z'.repeat(100_000)}`]) {
+      const r = record({ stopped: { why }, released: { at: '2026-09-18T12:00:00.000Z', reason: 'stopped', by: 'A' } });
+      expect(parseClaim(comment({ body: renderClaim(r) }), NO_WRITERS)).toEqual(r);
+    }
   });
 });
 

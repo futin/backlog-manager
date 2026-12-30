@@ -1,4 +1,4 @@
-import type { ClaimRecord, ClaimState, RunQueueItem, RunSessionUsage, RunStage, RunVerification } from '../../../shared/types';
+import type { ClaimRecord, ClaimState, ClaimStopped, RunQueueItem, RunSessionUsage, RunStage, RunVerification } from '../../../shared/types';
 
 /**
  * claim-state.ts — what a claim comment says about its item's STAGE, read tolerantly.
@@ -121,6 +121,23 @@ export function readClaimState(raw: unknown): ClaimState {
   if (Array.isArray(raw.verification)) out.verification = raw.verification.filter(isRunVerification);
   if (Array.isArray(raw.usage)) out.usage = raw.usage.filter(isRunSessionUsage);
   if (Array.isArray(raw.assumptions)) out.assumptions = raw.assumptions.filter(isRunAssumption);
+  return out;
+}
+
+/** The longest stop reason kept, in UTF-16 code units. `backlog.mjs` holds its own copy and cuts the same way (`test/guards/stop-why-twin.test.ts`). */
+export const STOP_WHY_MAX = 1000;
+
+/**
+ * `ClaimRecord.stopped`, or `null` when it holds no reason: the same tolerance as `readClaimState`, for the same reason. A bad `branch` or `uncommitted` is
+ * dropped alone, so the reason survives. Both the release route and every reader go through here, so a hand-edited comment reads like a request body.
+ */
+export function readStopped(raw: unknown): ClaimStopped | null {
+  if (!isObject(raw) || !isString(raw.why)) return null;
+  const why = raw.why.trim();
+  if (why === '') return null;
+  const out: ClaimStopped = { why: why.length > STOP_WHY_MAX ? `${why.slice(0, STOP_WHY_MAX - 1)}…` : why };
+  if (isString(raw.branch) && raw.branch !== '') out.branch = raw.branch;
+  if (raw.uncommitted === true) out.uncommitted = true;
   return out;
 }
 

@@ -1091,7 +1091,7 @@ test('CLI start with no id exits 1 and prints a usage line naming both verbs, ea
   // at all.
   const lines = out.stderr.trim().split('\n')
   assert.match(lines[0], /^usage: backlog\.mjs start <id> \[--as groom\|execute\] \[--next "<ids>"\]$/)
-  assert.match(lines[1], /^\s*backlog\.mjs stop <id> \[--abandon\] \[--keep-started\]$/)
+  assert.match(lines[1], /^\s*backlog\.mjs stop <id> \[--abandon\] \[--keep-started\] \[--why <file>\] \[--branch <name>\] \[--uncommitted\]$/)
   assert.doesNotMatch(lines[0], /--abandon/)
   assert.doesNotMatch(lines[1], /--as/)
 })
@@ -1449,7 +1449,7 @@ test('CLI start --as with no value refuses with the start/stop usage text', () =
 
   assert.equal(out.status, 1)
   assert.match(out.stderr, /^usage: backlog\.mjs start <id> \[--as groom\|execute\] \[--next "<ids>"\]$/m)
-  assert.match(out.stderr, /^\s*backlog\.mjs stop <id> \[--abandon\] \[--keep-started\]$/m)
+  assert.match(out.stderr, /^\s*backlog\.mjs stop <id> \[--abandon\] \[--keep-started\] \[--why <file>\] \[--branch <name>\] \[--uncommitted\]$/m)
 })
 
 // stop reads the phase off the file (Task 3); a --as flag here could name
@@ -1463,7 +1463,7 @@ test('CLI stop rejects --as with the usage text and leaves the file untouched', 
 
   assert.equal(out.status, 1)
   assert.match(out.stderr, /^usage: backlog\.mjs start <id> \[--as groom\|execute\] \[--next "<ids>"\]$/m)
-  assert.match(out.stderr, /^\s*backlog\.mjs stop <id> \[--abandon\] \[--keep-started\]$/m)
+  assert.match(out.stderr, /^\s*backlog\.mjs stop <id> \[--abandon\] \[--keep-started\] \[--why <file>\] \[--branch <name>\] \[--uncommitted\]$/m)
   assert.equal(fs.readFileSync(openBugPath, 'utf8'), before)
 })
 
@@ -1480,7 +1480,7 @@ test('CLI start rejects --abandon with the usage text and leaves the file untouc
 
   assert.equal(out.status, 1)
   assert.match(out.stderr, /^usage: backlog\.mjs start <id> \[--as groom\|execute\] \[--next "<ids>"\]$/m)
-  assert.match(out.stderr, /^\s*backlog\.mjs stop <id> \[--abandon\] \[--keep-started\]$/m)
+  assert.match(out.stderr, /^\s*backlog\.mjs stop <id> \[--abandon\] \[--keep-started\] \[--why <file>\] \[--branch <name>\] \[--uncommitted\]$/m)
   assert.equal(fs.readFileSync(openBugPath, 'utf8'), before)
 })
 
@@ -1839,7 +1839,7 @@ test('CLI stop --abandon --keep-started together is a usage error, file untouche
 
   assert.equal(out.status, 1)
   assert.match(out.stderr, /^usage: backlog\.mjs start <id> \[--as groom\|execute\] \[--next "<ids>"\]$/m)
-  assert.match(out.stderr, /^\s*backlog\.mjs stop <id> \[--abandon\] \[--keep-started\]$/m)
+  assert.match(out.stderr, /^\s*backlog\.mjs stop <id> \[--abandon\] \[--keep-started\] \[--why <file>\] \[--branch <name>\] \[--uncommitted\]$/m)
   assert.equal(fs.readFileSync(openBugPath, 'utf8'), before)
 })
 
@@ -1853,7 +1853,7 @@ test('CLI start rejects --keep-started with the usage text and leaves the file u
 
   assert.equal(out.status, 1)
   assert.match(out.stderr, /^usage: backlog\.mjs start <id> \[--as groom\|execute\] \[--next "<ids>"\]$/m)
-  assert.match(out.stderr, /^\s*backlog\.mjs stop <id> \[--abandon\] \[--keep-started\]$/m)
+  assert.match(out.stderr, /^\s*backlog\.mjs stop <id> \[--abandon\] \[--keep-started\] \[--why <file>\] \[--branch <name>\] \[--uncommitted\]$/m)
   assert.equal(fs.readFileSync(openBugPath, 'utf8'), before)
 })
 
@@ -5737,6 +5737,84 @@ test('API mode: stop --abandon releases with no counters at all', async () => {
   const release = requests.find((r) => r.path === '/api/items/release')
   assert.equal(release.body.reason, 'abandoned')
   assert.ok(!('counters' in release.body), 'counters must be absent, never zeroed')
+})
+
+// `stop --why`: the reason travels on the release, cut here as the server would cut it, and a file that cannot give one never keeps the claim held.
+const liveHandClaim = () => ({
+  '/api/items/claim': {
+    body: { commentId: 100, record: { v: 1, session: 'sess-abc', phase: 'execute', at: new Date().toISOString(), heartbeat: new Date().toISOString(), counters: { groomElapsed: 0, executeElapsed: 0, groomTokens: 0, executeTokens: 0 } } },
+  },
+  '/api/items/release': { status: 201, body: { commentId: 100, record: {} } },
+})
+
+async function stopWith(args, fileText) {
+  const { dir } = trackerFixture()
+  if (fileText !== undefined) fs.writeFileSync(path.join(dir, 'why.txt'), fileText)
+  const { out, requests } = await withApi(liveHandClaim(), async (port) =>
+    await runNode(dir, apiEnv(port, { CLAUDE_CODE_SESSION_ID: 'sess-abc' }), 'stop', '31', ...args),
+  )
+  return { out, release: requests.find((r) => r.path === '/api/items/release') }
+}
+
+test('API mode: stop --why sends the reason, the branch and the uncommitted flag', async () => {
+  const { out, release } = await stopWith(['--why', 'why.txt', '--branch', 'execute/31', '--uncommitted', '--keep-started'], '  waits for #437\n')
+  assert.equal(out.status, 0)
+  assert.doesNotMatch(out.stderr, /warning/)
+  assert.equal(release.body.reason, 'stopped')
+  assert.deepEqual(release.body.stopped, { why: 'waits for #437', branch: 'execute/31', uncommitted: true })
+})
+
+test('API mode: stop --why cuts a long reason before sending it', async () => {
+  const { release } = await stopWith(['--why', 'why.txt'], 'x'.repeat(1001))
+  assert.deepEqual(release.body.stopped, { why: `${'x'.repeat(999)}…` })
+})
+
+test('API mode: a plain stop sends no stopped key', async () => {
+  const { release } = await stopWith([])
+  assert.ok(!('stopped' in release.body))
+})
+
+test('API mode: stop --why with a file that gives no reason warns, releases without one and exits 0', async () => {
+  for (const fileText of [undefined, '', ' \n ']) {
+    const { out, release } = await stopWith(['--why', 'why.txt', '--branch', 'execute/31'], fileText)
+    assert.equal(out.status, 0)
+    assert.equal(out.stderr.split('\n').filter((line) => line.startsWith('warning:')).length, 1, out.stderr)
+    assert.match(out.stderr, /warning: .*why\.txt.*without a reason/)
+    assert.equal(release.body.reason, 'stopped')
+    assert.ok(!('stopped' in release.body))
+  }
+})
+
+test('stop refuses --why beside --abandon, --branch or --uncommitted without --why, a flag with no value, and any of them on start', async () => {
+  const { dir } = trackerFixture()
+  const bad = [
+    ['stop', '31', '--why', 'why.txt', '--abandon'],
+    ['stop', '31', '--why', '--abandon'],
+    ['stop', '31', '--branch', 'execute/31'],
+    ['stop', '31', '--uncommitted'],
+    ['stop', '31', '--why'],
+    ['stop', '31', '--why', 'why.txt', '--branch'],
+    ['start', '31', '--as', 'execute', '--why', 'why.txt'],
+    ['start', '31', '--as', 'execute', '--branch', 'b'],
+    ['start', '31', '--as', 'execute', '--uncommitted'],
+  ]
+  for (const args of bad) {
+    const out = run(dir, ...args)
+    assert.equal(out.status, 1, args.join(' '))
+    assert.match(out.stderr, /usage: backlog\.mjs start/, args.join(' '))
+    assert.match(out.stderr, /\[--why <file>\] \[--branch <name>\] \[--uncommitted\]/)
+  }
+})
+
+test('a files project warns that --why is not recorded and stops as usual', () => {
+  const { dir, backlog } = backlogFixture()
+  run(dir, 'init')
+  fs.writeFileSync(path.join(backlog, 'tasks', 'open', 'task-1-a-title.md'), '---\nid: task-1\ntitle: a title\ncreated: 2026-09-01\n---\n')
+  assert.equal(run(dir, 'start', 'task-1', '--as', 'execute').status, 0)
+  const out = run(dir, 'stop', 'task-1', '--why', 'missing.txt')
+  assert.equal(out.status, 0)
+  assert.match(out.stderr, /warning: --why is not recorded in a files project/)
+  assert.doesNotMatch(fs.readFileSync(out.stdout.trim(), 'utf8'), /^started:/m)
 })
 
 test('API mode: stop on an item with no live claim is exit 1 and releases nothing', async () => {
