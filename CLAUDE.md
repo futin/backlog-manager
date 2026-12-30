@@ -34,8 +34,8 @@ inside the compose stack they are fixed. `pnpm run tailnet` reads `BM_WEB_PORT` 
 
 ## Layout
 
-One line per seam, with its subsystem doc where it has one. A rule's mechanism is in the code; its reason is at the enforcing code, or in
-[docs/subsystems/invariants.md](docs/subsystems/invariants.md) for a rule that binds several programs.
+One line per seam, with its subsystem doc where it has one. A rule's mechanism is in the code; its reason is at the enforcing code or in
+[docs/subsystems/invariants.md](docs/subsystems/invariants.md).
 
 - `server/src/` — Nest, every route under `/api`, one module per directory: `health/`, `database/`, `items/`, `agents/`, `tracker/`, `jira/`, `gitlab/`, `orchestrator/`,
   `hub/`, `releases/`, `tick/`, `settings/`, `registry/`; plus `static.ts`, `security.ts`, `allowed-hosts.ts`, `origin.guard.ts`, `git-run.util.ts`,
@@ -56,8 +56,8 @@ One line per seam, with its subsystem doc where it has one. A rule's mechanism i
 ## Rule files
 
 Each file says what to obey for every rule scoped to its `paths:`, and is injected the moment a session `Read`s a file under them; the code holds the mechanism,
-and the reason is at the enforcing code, or in `invariants.md` for a rule that binds several programs. **Before editing a file under one of these globs by any route that does not `Read` it — `codegraph_explore`, `Write`, `Grep`, `Glob`, a subagent's
-brief — read that rule file.**
+and the reason is at the enforcing code or in `docs/subsystems/invariants.md`. **Before editing a file under one of these globs by any route that does not
+`Read` it — `codegraph_explore`, `Write`, `Grep`, `Glob`, a subagent's brief — read that rule file.**
 
 | Rule file (in `.claude/rules/`) | paths |
 | --------- | ----- |
@@ -79,8 +79,8 @@ brief — read that rule file.**
 
 Only the rules that matter whichever file is touched live here: process rules, rules that govern code beyond any one rule file's `paths:`, and the
 vocabulary skills, server and client all speak. Every other rule lives only in its rule file above. A linked entry is a HEADLINE — the rule file that fences
-the code it governs says what to obey, the code holds the mechanism, and the reason is at the enforcing code, or behind the `Why:` link for a rule that binds
-several programs. Read both before changing any of these — most encode a failure that already happened.
+the code it governs says what to obey, the code holds the mechanism, and the `Why:` link gives the reason. Read the rule file and the link before changing any
+of these — most encode a failure that already happened.
 
 - **`skills/` is the plugin skill root**; never duplicate it under `.claude/skills/` — that loads the same skills twice and drifts.
 - **`~/.backlog-manager/registry.json` has exactly one writer**

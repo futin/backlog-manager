@@ -19,8 +19,8 @@ import {
 
 /**
  * A `.claude/rules/*.md` file says what to obey for every rule scoped to its `paths:` glob, and is injected into a session the moment it reads a file under
- * that glob (tier two). The code holds the mechanism, and the reason is at the enforcing code, or in `docs/subsystems/invariants.md` for a rule that binds
- * several programs (tier three). CLAUDE.md keeps only the headline and the link (tier one, loaded by every session). The split is
+ * that glob (tier two). The code holds the mechanism, and the reason is at the enforcing code or in `docs/subsystems/invariants.md` (tier three).
+ * CLAUDE.md keeps only the headline and the link (tier one, loaded by every session). The split is
  * docs/superpowers/specs/2026-09-22-claude-md-three-tiers-design.md, amended by docs/superpowers/specs/2026-11-02-claude-md-floor-design.md: CLAUDE.md now
  * carries only the cross-cutting headlines, a subset of the rule files'; the parsers both tiers are read through are `test/helpers/rule-tiers.ts`.
  *

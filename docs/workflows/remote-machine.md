@@ -16,7 +16,7 @@ When both machines are on one tailnet, the remote's dashboard trusts tailnet dev
 this is the whole setup — no token and nothing in this machine's `.env`:
 
 1. **On the remote:** `BM_MACHINE_NAME=<name>` in `~/.zshenv` and in its board's `.env`, a restart of its stack, and `pnpm run tailnet` once so its board is
-   reachable (Vite listens on `127.0.0.1` otherwise).
+   reachable (the web port is published on `127.0.0.1` only otherwise).
 2. **Here:** Settings › Dashboards › Add dashboard, with the Name the same as that `BM_MACHINE_NAME` and the Dashboard URL
    `http://<name>.<tailnet>.ts.net:4173`. Leave Board URL and Machine name blank: they are stored as the same host on `:5177` and the name, and the fields show
    those defaults as their placeholders.
@@ -45,12 +45,14 @@ port, a dashboard that does not trust the tailnet, a machine name that differs f
 2. **On the remote, publish the web port to the tailnet:** `pnpm run tailnet` (it serves the port in that board's `.env`, `BM_WEB_PORT`, on the same number).
    That is the `bmUrl` — `http://<name>.<tailnet>.ts.net:<web port>` — and the dashboard's own port (4173 by default) is the `url`.
 3. **Let this board in.** Both remote processes refuse a request whose `Host` is not one they recognise (DNS-rebinding defence), and the two do not accept the
-   same names. The remote **board's** `bmUrl` goes to its web port, whose Vite server admits only an IP, `localhost` and a `.ts.net` name — `BM_ALLOWED_HOSTS`
-   is read by the board's API port and does not widen it — so write `bmUrl` with the remote's `.ts.net` name (what `pnpm run tailnet` prints) or its IP, never a
-   bare machine name or a custom domain. The remote **dashboard's** `url` is judged by the dashboard's own rule, which also admits a single-label name,
-   `*.local` and `*.localhost`; anything beyond those goes in that dashboard's `ALLOWED_HOSTS` (its `.env.example` documents the rule — it is the dashboard's
-   setting, not this board's). The dashboard's write gate admits this machine, and a tailnet device while its "Trust tailnet devices" setting is on; a client it
-   does not trust needs the dashboard's `ANSWER_TOKEN` — set one on the remote if you reach it any other way, and note its value for the next step.
+   same names. The remote **board's** `bmUrl` goes to its web port, which `pnpm run tailnet` serves under the remote's tailnet names only: `tailscale serve`
+   answers a request for its IP with a 404. Behind it, the dev stack has a Vite server, which admits the `.ts.net` name but not a bare machine name, whatever
+   `BM_ALLOWED_HOSTS` says; under `pnpm run docker:run` the API answers, and that key can admit the bare name too. So write `bmUrl` with the `.ts.net` name
+   `pnpm run tailnet` prints, which both modes admit. The remote **dashboard's** `url` is judged by the dashboard's own rule, which also admits a single-label
+   name, `*.local` and `*.localhost`; anything beyond those goes in that dashboard's `ALLOWED_HOSTS` (its `.env.example` documents the rule — it is the
+   dashboard's setting, not this board's). The dashboard's write gate admits the machine it runs on, and a tailnet device while its "Trust tailnet devices"
+   setting is on; a client it does not trust needs the dashboard's `ANSWER_TOKEN` — set one on the remote if you reach it any other way, and note its value for
+   the next step.
 4. **Only if step 3 needed a token — put it in THIS board's `.env`:** `BM_AGENTS_TOKEN_<NAME>=<the remote's ANSWER_TOKEN>` with the NAME the entry will have,
    upper-cased (`BM_AGENTS_TOKEN_PRO` for `pro`). Home's own token is `BM_AGENTS_TOKEN`. Then restart the stack — compose's container reads the bind-mounted
    `.env`, not your shell, and compose passes `BM_MACHINE_NAME` through but no token. With no token the server sends no `Authorization` header at all. The token
@@ -76,11 +78,11 @@ port, a dashboard that does not trust the tailnet, a machine name that differs f
 the file and restart the server; the import is retried at every boot. No machine list at all is not this: it is just home-only. A save that loses a race twice
 answers 409.
 
-**The remote card is disabled with a reason.** The offers read is judged afresh each time, with a 5 s timeout per remote: a dashboard that is unreachable or has
-dispatch off, a board that is unreachable, a repo not registered on the remote's board, and a repo whose sync is off there each read as that card's reason. A
-files project draws no remote card at all. The launch is judged again at click time, so a card that was offered a minute ago can still answer 409
-`<name> is not offered for <project>: <reason>`, and an Orchestrate launch on a remote that is already draining that repo answers 409
-`a run of <repo> is live on <name>`.
+**The remote card is disabled with a reason.** The offers read is judged afresh each time, with a 5 s timeout on each read of a remote: a dashboard that is
+unreachable or has dispatch off, a board that is unreachable, a repo not registered on the remote's board, a repo whose sync is off there, and a dashboard that
+does not list the project's path (most likely no Claude session there inside its `LOOKBACK_HOURS`) each read as that card's reason. A files project draws no
+remote card at all. The launch is judged again at click time, so a card that was offered a minute ago can still answer 409 `<name> is not offered for <project>:
+<reason>`, and an Orchestrate launch on a remote that is already draining that repo answers 409 `a run of <repo> is live on <name>`.
 
 **A remote card never reads `running on <name>`, or Stop & release is a plain Release.** The claim's `host` does not equal the entry's `host`, so the board
 cannot tell the claim is the remote's. A session this board launched keeps Stop & release, and is stopped on that machine, only while the server still holds its
@@ -107,6 +109,8 @@ through the card (`Stop & release`).
     - vite.settings.ts
     - scripts/tailnet.mjs
     - docker-compose.yml
+    - docker-compose.run.yml
+    - server/src/allowed-hosts.ts
   kind: workflow
   verified: 6df4c0175a74c8f9f80372be717f28abc1eb1121
 -->
