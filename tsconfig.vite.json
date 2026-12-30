@@ -1,0 +1,12 @@
+{
+  // vite.config.ts alone: Vite 8 and its React plugin are ES modules only, which the main config's CommonJS resolution cannot find. `pnpm run typecheck` runs
+  // both configs. Not incremental, so this one never writes a build-info file into dist/ (docs/workflows/development.md, Verification).
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "noEmit": true,
+    "incremental": false
+  },
+  "include": ["vite.config.ts"]
+}

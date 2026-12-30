@@ -116,7 +116,7 @@ the conventions in CLAUDE.md if the run earned a new one.
 ## After merge
 
 Prerequisites the reader must action themselves — `pnpm run plugin:sync` after a skills/ or agents/ change, a `docker compose restart client`
-after a vite.config.ts edit, a `/docs-sync` re-baseline of touched neighbour docs.
+after a vite.config.ts or vite.settings.ts edit, a `/docs-sync` re-baseline of touched neighbour docs.
 -->
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

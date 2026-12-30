@@ -2,14 +2,10 @@
 # reads workspace-level settings from here, and allowBuilds is not optional:
 # pnpm runs no dependency install script unless the dependency is named here.
 #
-#   esbuild   downloads and links the platform binary Vite compiles with;
-#             without it `vite` dies at startup.
-#
 #   mongodb-memory-server   deliberately `false`: listed so pnpm does not fail with ERR_PNPM_IGNORED_BUILDS, but not run. Its install script would download
 #             a `mongod` binary into the Docker image, which never runs jest; the binary downloads on the first jest run instead, into the
 #             MONGOMS_DOWNLOAD_DIR test/helpers/global-setup.ts pins.
 allowBuilds:
-  esbuild: true
   mongodb-memory-server: false
 
 # Security overrides for dev-only transitive packages whose parents pin or cap a vulnerable version. Each key matches only the vulnerable range, so an entry

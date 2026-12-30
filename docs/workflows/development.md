@@ -40,8 +40,8 @@ pnpm run docker:up
 ```
 
 Then open **http://localhost:5177**. `docker:sync` is down-then-up, for after a dependency change; `docker:down` stops it. Both services build
-from the same dev image and receive the source through a bind mount, so a code change needs no rebuild — but [`vite.config.ts`](../../vite.config.ts) is read at
-server start, so editing it needs `docker compose restart client`.
+from the same dev image and receive the source through a bind mount, so a code change needs no rebuild — but [`vite.config.ts`](../../vite.config.ts) and the
+[`vite.settings.ts`](../../vite.settings.ts) it imports are read at server start, so editing either needs `docker compose restart client`.
 
 `docker:up` builds with Docker's layer cache, so neither it nor `docker:sync` is a rebuild from scratch. For that, run `docker compose build --no-cache` and
 then `pnpm run docker:sync`. When the dependencies in the container are stale, delete only their volume: `docker compose down`, then `docker volume rm` with the
@@ -64,14 +64,14 @@ pnpm run dev:web  # Vite
 
 Ports are API **4322** and Vite **5177** (guide-manager holds 4321/5175/5176 on this machine). A host run moves them with `PORT` and `WEB_PORT`, not the `BM_*`
 pair: the API reads `PORT` from `.env` or the shell, and Vite reads `WEB_PORT` for itself and `PORT` for its `/api` proxy target from the shell only —
-`vite.config.ts` does not load `.env`. `BM_API_PORT` / `BM_WEB_PORT` in `.env` move only the compose stack's published host ports (inside the stack both are
+`vite.settings.ts` does not load `.env`. `BM_API_PORT` / `BM_WEB_PORT` in `.env` move only the compose stack's published host ports (inside the stack both are
 fixed), and `BM_API_PORT` is also the port the skills dial, so a host API moved with `PORT` needs `BM_API_PORT` set to the same number for a tracker project's
 skills to reach it.
 
 ### What binds where
 
 Both processes bind `127.0.0.1` unless `BM_BIND` says otherwise ([`server/src/main.ts`](../../server/src/main.ts), and the same default and override in
-`vite.config.ts`). Nothing here has auth in front of it and `/api/items/body` reads registered projects' files straight off disk, so the bind is the access
+`vite.settings.ts`). Nothing here has auth in front of it and `/api/items/body` reads registered projects' files straight off disk, so the bind is the access
 control. Compose sets `BM_BIND=0.0.0.0` in both services for the opposite reason: there the `127.0.0.1:<port>:<port>` publish is the boundary, and a
 container-loopback bind would only make the published port unreachable.
 
@@ -124,6 +124,10 @@ An orchestrator run verifies an item with the same three, resolved off [`package
 builds into the same bind-mounted tree. A host `pnpm run typecheck` then dies on `error TS5033: … EACCES`, with nothing wrong with the code. Deleting `dist/`
 does not fix it: the next `docker compose up` recreates it as root.
 
+`typecheck` then runs `tsc -p tsconfig.vite.json`, which covers `vite.config.ts` alone. Vite 8 and its React plugin ship as ES modules only, and the main
+`tsconfig.json` resolves CommonJS and cannot find them. That is also why the `server` and `build` settings sit in `vite.settings.ts`, which imports nothing
+from Vite: jest can load that file, and the bind, proxy and font checks read it.
+
 Suites run on jest's worker pool (one worker per core less one, four at most), on a pinned timezone, with `BM_WATCHDOG=off` defaulted for every suite
 (`test/helpers/env.ts`). That default is not tidiness: any suite that builds `AppModule` arms the watchdog's bootstrap scan, which reads the developer's real
 orchestrator state directory wherever `BM_ORCH_HOME` is unset — and with `BM_AGENTS` on in that shell, a crashed run sitting there would have `pnpm test` start
@@ -160,9 +164,9 @@ for its siblings. `orchestrate.mjs` is standalone, so its layout is restated onc
 ## Failure modes
 
 **`pnpm install` fails with `ERR_PNPM_IGNORED_BUILDS`.** A dependency has an install script that `allowBuilds` in
-[`pnpm-workspace.yaml`](../../pnpm-workspace.yaml) does not name, and the error lists it (`Ignored build scripts: esbuild@…`). Name it with `true` to run the
-script or `false` to skip it. `esbuild` stays `true`: with `false` the install passes and nothing says the script was skipped, so where the script was needed
-the symptom arrives much later than its cause, as a dev server that dies at startup.
+[`pnpm-workspace.yaml`](../../pnpm-workspace.yaml) does not name, and the error lists it (`Ignored build scripts: <name>@…`). Name it with `true` to run the
+script or `false` to skip it. Use `false` only when nothing here needs the script: the install then passes and nothing says it was skipped, so a script that
+was needed shows up much later than its cause, as a tool that dies at startup.
 
 **Every container start reinstalls the whole dependency tree.** `PNPM_CONFIG_STORE_DIR` disagreed with the path baked into `node_modules/.modules.yaml`, so pnpm
 judged `node_modules` stale. It is pinned to `/pnpm/store` on both sides — the `Dockerfile` and both compose services — and the two must stay equal. Note the
@@ -203,6 +207,7 @@ stack topology (`host.docker.internal`), not a policy default, so it is overrida
     - package.json
     - jest.config.ts
     - vite.config.ts
+    - vite.settings.ts
     - pnpm-workspace.yaml
     - docker-compose.yml
     - docker-compose.run.yml

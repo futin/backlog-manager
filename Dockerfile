@@ -4,7 +4,7 @@
 #
 # node_modules lives in the image rather than in the bind mount because the
 # host's copy is built for macOS — mounting it over /app would hand the
-# container the wrong binaries for esbuild and friends. Compose masks
+# container the wrong binaries for Rolldown and friends. Compose masks
 # /app/node_modules with a named volume, which Docker seeds from this layer.
 # node:24 rather than the 20 this image used to carry: pnpm 11 declares
 # `engines.node >= 22.13` and genuinely means it — on 20 it dies during its own
@@ -75,9 +75,9 @@ ENV PNPM_CONFIG_STORE_DIR=/pnpm/store
 
 # Copied on their own so editing source does not invalidate the install layer.
 # pnpm-workspace.yaml belongs here too, not just alongside the source: it holds
-# the allowBuilds list, and without it esbuild installs with its postinstall
-# script skipped — which shows up much later as Vite failing to start rather
-# than as an install error. esbuild is the only entry: the repo does use Mongo,
-# but mongodb-memory-server is set false in allowBuilds (a mongod download for jest is not wanted in the image).
+# the allowBuilds list, and without it the install fails with
+# ERR_PNPM_IGNORED_BUILDS. No dependency needs its install script here: Vite's
+# binaries (Rolldown, Lightning CSS) arrive as optional packages, and
+# mongodb-memory-server is set false in allowBuilds (a mongod download for jest is not wanted in the image).
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile

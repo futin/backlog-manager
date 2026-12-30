@@ -50,7 +50,7 @@ describe('isAllowedHost', () => {
   );
 
   /* `pnpm run tailnet` is the one documented remote path, and this mirrors
-     vite.config.ts's allowedHosts: ['.ts.net'] so the API and the dev server
+     vite.settings.ts's allowedHosts: ['.ts.net'] so the API and the dev server
      answer to the same set. A tailnet name is minted by Tailscale for a node,
      not by whoever registers a domain. */
   it('allows a tailnet name', () => {

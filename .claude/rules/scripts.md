@@ -21,4 +21,4 @@ paths: ["scripts/**", "package.json", "pnpm-workspace.yaml", "docker-compose*.ym
   [invariants.md](docs/subsystems/invariants.md#pnpm-test-is-the-union-of-both-runners)
 - **The compose `mongo` service is a one-member replica set, published on loopback only, and `server` never waits for it** (`depends_on` is `service_started`).
   Why: [invariants.md](docs/subsystems/invariants.md#the-state-store-is-mongodb-and-the-server-boots-without-it)
-- **`allowBuilds` in `pnpm-workspace.yaml` lists `esbuild`**; a skipped build surfaces as Vite failing to start.
+- **`allowBuilds` in `pnpm-workspace.yaml` names every dependency that has an install script**, `true` to run it or `false` to skip it; an unnamed one fails the install.

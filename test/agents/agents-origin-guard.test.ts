@@ -277,7 +277,7 @@ describe('the agents POST guard', () => {
   });
 
   /* The dev path, which is the one most likely to be broken by a careless
-     origin check: vite.config.ts sets no changeOrigin, so a request proxied
+     origin check: vite.settings.ts sets no changeOrigin, so a request proxied
      through :5177 arrives with BOTH headers naming the Vite port. */
   it('still spawns through the Vite proxy, where Host is the client port', async () => {
     const sent = recordFetches();
