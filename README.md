@@ -19,6 +19,8 @@ the skills have touched, into one kanban-by-type board, and it can start that wo
   parallel; a second run reviews only what changed since the last one. It offers to fix what it finds and never commits.
 - **Drain the queue unattended** — `/backlog-orchestrate`: every ready bug and task, one at a time, each reviewed and verified, then merged into a base branch,
   left as a branch per item, or collected into one pull request per run.
+- **Finish what a run parked** — `/backlog-manager:backlog-resolve`, or the board's **Resolve parked** (tracker projects): check every item an ended run left
+  parked, ask everything in one round, then take each to its own pull request.
 - **Schedule it** — `/backlog-tick`, which a scheduled dashboard job fires to do one unattended unit of work when the project is idle: an execute to a PR, or a
   groom into a plan a person must approve.
 - **Measure it** — `/backlog-retro` sweeps every orchestrator run on the machine into one report of what the pipeline cost, where the time went and how much of
@@ -26,7 +28,8 @@ the skills have touched, into one kanban-by-type board, and it can start that wo
 - **Work Jira tickets** — `/jira` reads a ticket, moves it through its workflow, assigns it, and makes its git worktree in a mapped repo.
 - **See and steer everything from one board** — every project's items, open pull requests, live and finished runs, and Jira boards with each ticket's GitLab
   merge requests and CodeRabbit review; start a groom, an execute or
-  an orchestrator run from a card, on this machine or another one; read it from your phone over Tailscale.
+  an orchestrator run from a card, on this machine or another one; read it from your phone over Tailscale. The Orchestrate sheet's **Groom** side grooms
+  several items in one session.
 
 ## How it works
 
@@ -68,7 +71,7 @@ Each skill's trigger, what it refuses and the CLI beneath it (`backlog.mjs`, `or
 `pr-resolve.mjs`, `resolve.mjs`) are in [the skills doc](docs/subsystems/skills.md#the-eleven).
 
 The plugin also ships two agents, `backlog-manager:backlog-reviewer` and `backlog-manager:backlog-finding-checker`, both read-only ([the
-agents](docs/subsystems/skills.md#agents)). Every review — the orchestrator's before a merge, `/backlog-execute`'s before a `pr`-mode push, a Jira Execute Run's
+agents](docs/subsystems/skills.md#agents)). Every review — the orchestrator's before a merge, `/backlog-execute`'s before a `pr`-mode pull request, a Jira Execute Run's
 and `/backlog-review` — goes through one procedure (`skills/backlog-review/references/procedure.md`), with the model and effort Settings › General › Reviewer
 picks unless the launch overrides it.
 
@@ -302,7 +305,8 @@ Five sections behind a side rail, each loaded on first visit. A source's section
   Board](docs/subsystems/board.md#what-leaves-the-board)).
 - **GitHub › PRs** — every open pull request on the registered GitHub repos, as a List grouped by next move (Ready to merge, Needs you, Update, In motion,
   Parked) or a Card per repo. Each row carries a Checks, Review, Base, Merge track and one split button whose main half is its next move (merge, auto-merge,
-  update, resolve); a blocked move is disabled with its reason beside it, and merge is one press with no confirm. **Resolve conflicts** starts a `pr-resolve`
+  update, resolve); a blocked move is disabled with its reason beside it, and merge is one press with no confirm.
+  A PR with failing checks that GitHub would still merge keeps a red `… anyway` row in that button's menu. **Resolve conflicts** starts a `pr-resolve`
   session that merges the base in and pushes, or stops and says which files need a person. Refresh chips re-read GitHub at once; GitHub › Settings holds each
   repo's sync interval ([the PRs page](docs/subsystems/board.md)).
 - **Jira** — drawn only while the three `BM_JIRA_*` credentials are set. Board shows the synced Jira boards, with assign and transition (drag a card onto one drop zone per allowed transition, or lift it with Space); Setup holds the boards,
@@ -319,14 +323,15 @@ Five sections behind a side rail, each loaded on first visit. A source's section
   tick's caps and the plugins an orchestrator run's sessions keep). While the Claude usage limit is hit, orchestrator runs, the watchdog and
   scheduled ticks hold until it resets, and the page says when the hold ends.
 - **Settings** — General (each card says `this browser` or `this machine`: each source's token status, display, board and dispatch defaults, the time zone and
-  the reviewers' models, efforts and number) and Dashboards (the home dashboard's gates and the other machines this board can launch on).
+  the reviewers' models, efforts and number) and Dashboards (the home dashboard's gates, the Claude account this board launches there with, and the other
+  machines this board can launch on).
 
 Two chips sit above the well while a source is connected: the GitHub poller's status pill, and Jira's. A version chip at the foot of the rail opens a
 **What's new** drawer with every release ([releases](docs/subsystems/releases.md)).
 
 One behaviour worth knowing before it surprises you: an open refactor, idea or bug nobody has touched inside the staleness window (30 days by default, `Settings
 → General → Board → Archive after`) leaves the Board for Archive on its own — so the first load after upgrading moves genuinely old, never-touched items across.
-Nothing is lost: grooming one puts it back at the next load, and a task never leaves at all. How "touched" is decided, and the two things that outrank it, are
+Nothing is lost: grooming one puts it back at the next load, and a task never leaves at all. How "touched" is decided, and what outranks it, are
 in [the board doc](docs/subsystems/board.md#what-leaves-the-board).
 
 _Screenshot not yet captured — open `http://localhost:5177` after `pnpm run docker:up` (or `pnpm run dev` plus `pnpm run dev:web`) once the board has real items
@@ -506,5 +511,5 @@ in-flight plans, `audits/` the dated whole-repo audit reports.
     - .env.example
     - pnpm-workspace.yaml
   kind: readme
-  verified: 9df7c51b6bbef5a82811b3eeda09f0f2dcefcbb8
+  verified: 15710a5146fcb6b6662b7fc6095232445cb5910f
 -->

@@ -228,8 +228,9 @@ route is polled every five seconds by every open board, and a meter read per pol
 
 ## A resumed run keeps its account, and a refused account is never swapped for another
 
-Home's Claude account is picked in Settings › Edit Home (`home.accountId` in the `dashboards` document) and goes out as `account` with every launch from this
-board. It lives here and not on the dashboard, so picking one never changes the default that the dashboard's own sessions and the scheduled ticks run on.
+Home's Claude account is picked in Settings › Edit Home (`home.accountId` in the `dashboards` document) and goes out as `account` with every launch this board
+makes on Home; an entry at Home's own address sends its own pick instead, and a remote launch sends none. It lives here and not on the dashboard, so picking one
+never changes the default that the dashboard's own sessions and the scheduled ticks run on.
 
 **A resume goes out on the account the run's driver session is on, whatever is picked now** (`resumeAccount`, `agents.service.ts`). A pick is for new sessions:
 moving a run mid-drain would spend a second account's limit on work the first one started. The account comes from the driver's row on the dashboard. Naming it
@@ -939,7 +940,7 @@ click, a file wrongly accepted merges unseen — so a new kind is added to a lis
 
 **Continuing parked work keeps every limit above and loosens three habits, each only on its own flag.** An item an orchestrator run gave up on often holds
 finished or nearly finished work, and before `--continue-from` the only ways on were by hand or from nothing. The flag lets execute start from the parked
-`backlog/<id>` or from an earlier `execute/<id>`; what it may do to git does not grow — its own tree, its own branch, no force, no merge into a base. Four
+`backlog/<id>` or from an earlier `execute/<id>`; what it may do to git does not grow — its own tree, its own branch, no force, no merge into a base. Some
 choices in it are not obvious:
 
 - **The tree is cut from the fetched `origin/<base>`, where an ordinary run cuts from local `<base>`.** Local is right for a freshly groomed item, committed there
@@ -2177,11 +2178,11 @@ promise in the spec and `.env.example` — with `BM_AGENTS` off the Board "rende
 not "improve" it into a disabled button on forty cards. "On the Board" is deliberate: the Jira card's `Run ▾` is the one stated exception, drawn with agents
 off for the reason [the next section](#run--on-a-jira-card-is-never-hidden-for-the-dashboards-sake) gives.
 
-The per-item blocks are the opposite case and keep their button. There are **nine** of them, not one, and only the first is anything `dispatchGate` itself can
+The per-item blocks are the opposite case and keep their button. There are **ten** of them, not one, and only the first is anything `dispatchGate` itself can
 answer:
 
 - **The dashboard cannot see this item's project** — `dispatchGate`'s own fifth line, the section above.
-- **A local skill session already holds this item** — `progressBlock` (`client/src/lib/item-progress.ts`), and the only one of the nine derived from the item
+- **A local skill session already holds this item** — `progressBlock` (`client/src/lib/item-progress.ts`), and the only one of the ten derived from the item
   file itself, the plan-review mark aside. It is the exact mirror of the block below it: `started:` has one writer (`backlog.mjs start`) and one clearer (`stop`), so a session grooming or
   executing an item states that in the frontmatter the board is already reading — `isInProgress` had been deriving it for the card's amber bar since before
   dispatch existed, and nothing ever wired that predicate into the dispatch path. For a files item it blocks on ANY stamp, fresh or stale, matching `start`'s
@@ -2190,8 +2191,10 @@ answer:
   blocking forever is `isInProgress`'s `status === 'open'` half — `move` never rewrites content, so an archived item's stamp is history rather than a claim. It
   lives in `item-progress.ts` and not in `shared/agent.ts` beside `runClaimBlock`, breaking that file's otherwise complete ownership of the block vocabulary on
   purpose: it is built from `isInProgress` and `progressLabel`, which are both already there, `shared/` must not import from `client/`, and hoisting the pair
-  over would be a move made for a block the server has no use for. Client-only is the whole decision, not an omission — the board is the only surface that can
-  double-dispatch, and the server's dispatch re-scan is unchanged. Unlike the run claim there is nothing here for the server to catch late: the skills already
+  over would be a move made for a block the server has no use for. For a files item the server has no half of its own: that is a decision, not an omission, and
+  its dispatch re-scan is unchanged (`dispatch()` re-checks a TRACKER claim alone, `itemClaimBlock`, #227). The board is not the only surface that can start an
+  item twice, though: an orchestrator run could too, so `orchestrate.mjs` gates an item in progress with a hand copy of `progressBlock`, held to this one by
+  `test/guards/progress-block-twin.test.ts` (#1013). Unlike the run claim, a files item leaves nothing here for the server to catch late: the skills already
   refuse (`start` will not stamp a file that carries a stamp), so what a second spawn cost was never a corrupted file but a wasted session and a refusal the
   user had to go and interpret — `backlog-groom` opening the whole "whose marker is this" conversation about a marker its own board set ninety seconds earlier.
 - **A PR for this item is open** — `inReviewBlock` (`shared/agent.ts`), the execute pr-mode spec's decision 9: a tracker issue whose `in-review` label is on,
@@ -2253,10 +2256,13 @@ answer:
   `lib/run-stage.ts`), which answers "does this card show a live stage badge" and correctly excludes `pending`/`preflight`; the two overlap by six members and must
   not be unified — both are built from `PIPELINE_STAGES` (`shared/types.ts`, #376), the one hand-written spelling of those six, so they share a source, not a list. This block is checked on the board and again in `dispatch()`, the second being the one that holds: the launch sheet fetches its plan once on
   mount, so a sheet left open while a run starts still shows an enabled launch button, and only the server sees the run as it is at click time.
+- **A groom group has not reached this item yet** — `groomQueuedReason` for this server's groups and `groomElsewhereReason` for a list another session
+  published on its claim (both `shared/agent.ts`). The board gets them behind the run claim (`itemRunBlock`, `client/src/lib/item-surface.ts`), and the server
+  refuses with the same sentences; Archive passes no groups. The reasoning is in [its own section](#a-groom-group-is-a-plan-in-memory-never-a-claim).
 
-`DispatchButton` reads all eight in one order — environment-hidden, then project visibility, then the in-progress stamp, then the open PR, then the hold, then
-the unread comments, then the unvetted mark, then the plan awaiting review, then the run claim (the execute-held rung is the server's alone,
-so the button passes `null` for it) —
+`DispatchButton` reads all nine in one order — environment-hidden, then project visibility, then the in-progress stamp, then the open PR, then the hold, then
+the unread comments, then the unvetted mark, then the plan awaiting review, then the run claim, then a queued groom (the execute-held rung is the
+server's alone, so the button passes `null` for it) —
 most fundamental first, so the reason on screen names the thing to fix rather than a symptom of it. With dispatch off or the project invisible there is nothing
 worth saying about either kind of session that might hold the item. The open PR sits after the stamp and before the run claim because it, too, is on the item
 this board renders, while a run claim is the volatile fact about another worktree. The stamp and the run claim are in that order for the same reason: the
@@ -2589,7 +2595,7 @@ account?, accountId?, models?, efforts?, enabled? }], order?, strategy?, thresho
 difference that matters: NO skill and no tool reads it. The server writes it (`DashboardsRepository.update`, the only write path, behind `POST
 /api/dashboards/entries`, `/entries/delete`, `/entries/enabled`, `/home` and `/settings`) and the server reads it (`DashboardsRepository.read`) for `GET /api/dashboards`, the offers, the launch routes and the stop route — so what the file
 decides is where THIS server will send a prompt that starts a Claude Code session, and that is why the five POSTs are guarded like every other agents POST and
-why a name is held to `^[A-Za-z][A-Za-z0-9]{0,23}$`, unique case-insensitively, never `home`, at most eight.
+why a name is held to `^[A-Za-z][A-Za-z0-9_]{0,23}$`, unique case-insensitively, never `home`, at most eight.
 
 **A file that cannot be imported is never replaced, and no document is the product as it was.** NO document (a fresh install, or a store imported from a missing
 file) is `source: "default"`: home alone, no remote, and every surface the feature adds stays out of sight — `GET /api/dashboards/offers` answers home without fetching any usage, the client draws
@@ -2805,7 +2811,8 @@ The reply editor makes it ten: `JiraReplyEditor`, `Modal`'s fourth composer, por
 from, so Escape closes the editor and leaves the mention modal open under it. It is the mention modal's draft box opened large, Write beside Preview, and owns
 no reply state of its own, so it too joined the stack without a line of the hook changing.
 
-One entry on the stack is not a dialog, and it is not counted among them. `ui/Confirm.tsx` (bug-53) is the confirmation the run's Stop opens — and, since #225, the item modal's claim release, and a groom group's Stop — drawn inline in
+One entry on the stack is not a dialog, and it is not counted among them. `ui/Confirm.tsx` (bug-53) is the confirmation the run's Stop opens — and, since #225,
+the item modal's claim release, its Clear hold, Lift review and Approve plan, a Dashboards row's Remove, and a groom group's Stop — drawn inline in
 the row the click came from rather than over it — §8.7 of `.claude/DESIGN.md` keeps `Modal` to its four composers and nothing else floating but `Popover`'s
 panels, which hang under their control without a scrim. The Jira board sheet's `Delete board` asks through it too, drawn inside the sheet, as do — since Jira phase 5 — the Skills card's `×` (`JiraSkillsGroup`, in its row) and
 the Detail dialog's session card `Stop` (in place of the button). It calls
@@ -2890,7 +2897,8 @@ So the one method that makes the call, `AgentsService.launch()`, says which of t
 was never made reached nobody: both started nothing. Everything else — a timeout, a connection that dropped, a 2xx this server can read no session id out of —
 is `SpawnOutcomeUnknown`, the same 502 with a sentence that ends in what to do about it. `ETIMEDOUT` is deliberately not on the never-connected list, because
 the operating system reports it for an established connection too, and calling a started session "nothing" is the expensive mistake here. A class rather than a
-phrase in the message, for the reason `RUN_IN_PROGRESS_CODE` is a code: six callers decide on it, and a reworded sentence must not change what they decide.
+phrase in the message, for the reason `RUN_IN_PROGRESS_CODE` is a code: every launch path decides on it, and a reworded sentence must not change what they
+decide.
 
 Each launch keeps what it already had, and each has an end that needs no person: `RUN_STALE_MS`, or sooner whatever would have retired the record of a launch
 that worked — a run file for an orchestrate, a claim above the floor for an item. The floor is the one read before the spawn, because the session can claim
@@ -3009,8 +3017,9 @@ enough to help: a resumed session needs ~90s to reach its first heartbeat, so fo
 
 **Layer 1 — the board.** The crashed strip's Resume control had no in-flight guard and, worse, no feedback: a successful resume changed nothing on screen, so a
 click that worked and a click that was swallowed looked identical for a minute and a half. That is what supplies a person's second and third click. It now
-carries a synchronous `busy` flag (the same one `RunControls` already had) and reads `Resuming…` while a request is out, and the board's own `resuming` mark
-holds past the request — see the `noteResume` section above for why that mark's end condition had to change from `running` to `running` AND `fresh`. This layer
+carries a synchronous `busy` flag (the same one `RunControls` already had) and reads `Resuming…` while its own request is out (held, not renamed, while
+another of the component's requests is), and the board's own `resuming` mark holds past the request — see the `noteResume` section above for why that mark's end
+condition had to change from `running` to `running` AND `fresh`. This layer
 alone closes nothing: two tabs, or a click racing a watchdog tick, defeat it.
 
 **Layer 2 — `AgentsService.resume()`.** One lock, `WatchdogEntry.resumeSpawnAt`, on the one method both origins share. Four things about it are decisions, not
@@ -3785,8 +3794,9 @@ posture the merge-check hint already takes.
 
 ### 5. The default selection is not changed, and that is the feature
 
-The original idea asked for uncommitted rows to be excluded from the default selection. That is refused. `selected === null` in `OrchestrateSheet` is the
-difference between two different INSTRUCTIONS — "drain the queue" and "run exactly these ids" — and auto-exclusion would force an explicit `ids` list into every
+The original idea asked for uncommitted rows to be excluded from the default selection. That is refused. `selected === null` in `useOrchestrateDraft` (the
+sheet's draft) is the difference between two different INSTRUCTIONS — "drain the queue" and "run exactly these ids" — and auto-exclusion would force an explicit
+`ids` list into every
 launch that has one flagged row. Two costs follow. The queue snapshot freezes: an item committed while the sheet sat open would be dropped from a run the person
 believes is draining everything. And the board would be overruling the orchestrator's own gate on the strength of a preview that says outright it is not
 authoritative — the same reasoning `emptySelection`'s comment already gives for not refusing an empty queue.
@@ -4145,7 +4155,8 @@ is per device. Not a sub-section of General, because the rail's tree is the firs
 with it — which spec §3 of the app restyle answered by drawing the band's `Segmented` as a second writer of the same `settingsScope`, not a second state.
 
 What the page reads is two requests that never wait on each other. `GET /api/dashboards` is the file (cheap, no outbound call) and draws the list and the detail
-at once; `GET /api/dashboards/machines` is a health probe of every remote plus each machine's usage, up to two outbound budgets, and only colours the dots and
+at once; `GET /api/dashboards/machines` is a health probe of every machine that is not switched off plus its usage, up to two outbound budgets, and only colours
+the dots and
 fills the meters when it lands (`checking…` until then). Folding the second into the first would let one dead remote hold the config page for 10 s; keeping them
 apart is why a slow machine can only ever leave a dot quiet.
 
@@ -4222,7 +4233,8 @@ page value lives in a module store (`hooks/useJiraPage.ts`, on `hooks/persistedS
 the tree and the page are two mounted writers, and a per-caller copy would leave one of them looking at the page the other has just left.
 
 The ticket page (Jira detail tabs spec §2) adds links of the same kind and no switch: the issue modal's `Open full page ↗`, and a Cmd-, Ctrl- or middle-click
-on a card, a lane header's title, a list row or a Sessions title. Each is `JiraView`'s `openPage`, which writes the ticket key store first (with the origin, the page it was clicked
+on a card, a lane header's title, a list row, a Sessions title or a children-tree row (the Mentions page has its own `Open ticket page`). Each is `JiraView`'s
+`openPage`, which writes the ticket key store first (with the origin, the page it was clicked
 on) and then calls the same threaded `onOpenJiraPage('ticket')`, so a link to a ticket means what any other page link means. The rail has no ticket row, because
 the ticket is not a place a reader returns to by menu: it is a link. The key lives in the address (`/?section=jira&ticket=<KEY>`), so a reload, a paste and a
 new tab reopen it and the browser's Back leaves it; a `ticket` page with no key would be a page with nothing to read, so `JiraView` writes `board` back for a
@@ -4473,7 +4485,8 @@ So `off` refuses them all, with one sentence naming the repo and the fix — `sy
 composed in exactly one server place (`TrackerPollerService.syncOffBlocks`, which `syncOffBlock` asks about one project) and pinned byte for byte against the
 client's copy (`syncOffReason`), since the client cannot import the server's composer.
 
-The twelve `/api/items/*` writes of `items-write.controller.ts` refuse inside the per-item serialisation and before any request to GitHub; `dispatch`,
+The twelve `/api/items/*` writes of `items-write.controller.ts` refuse before any request to GitHub, inside the per-item serialisation for all but
+`create`, whose issue does not exist yet; `dispatch`,
 `orchestrate` and `resume` refuse
 before any spawn; `abort` refuses before its dashboard stop, since a stop followed by a refused release would kill a session and leave its claim live; `plan()` names the same sentence as its block, so the launch sheet never offers what dispatch would refuse; and the board disables — never
 hides — the dispatch control and the Orchestrate chip, because it is a per-project block rather than an environment one. Resume is on the list as belt and
@@ -4481,7 +4494,8 @@ braces for the route's own 409: a hand-edited file can still turn a repo off und
 
 **Why the switch itself refuses `off` under a run.** A run's driver claims, heartbeats, releases and labels through these very routes, so turning its repo off
 mid-drain would park the run at its next write, and under a PAUSED run it would park the resume. `POST /api/trackers/sync` therefore answers 409 for `off`
-while any registered project on that repo has a run file reading `running` or `paused`, or a starting entry. Any other interval during a run is allowed:
+while any registered project on that repo has a run file reading `running` or `paused`, a starting entry, or an orchestrate still
+waiting for its spawn (`isReserved`, #877). Any other interval during a run is allowed:
 slowing a live run's sync costs latency, and that is the user's call. The route lives in `OrchestratorModule` for that check alone — it needs the run files and
 the starting entries, and hosting it in `TrackerModule` would be a module cycle. Remote runs are the read-side twin: an `off` repo derives none, because a
 frozen comment cache would otherwise show another machine's run as live for as long as sync stays off.
@@ -4599,7 +4613,8 @@ is absorbed.
 
 **An ETag is kept only for a list that fits one page with room left on it (#876).** GitHub's ETag covers the page it came with. Page 1's was stored for the
 whole list, so while page 1 stood still a `304` hid every change on page 2; a page of exactly 100 rows has the same hole, because row 101 lands on a page the
-ETag never covered. All three list reads take it through `wholeListEtag`, which answers `null` for a longer list, and that list is then read in full. PR rows
+ETag never covered. The issue, comment and per-issue comment reads take it through `wholeListEtag`, which answers `null` for a longer list, and that list is
+then read in full. PR rows
 move the issues mark for the same reason a full page matters: they come back in the issues list, and a hundred of them newer than the newest issue made every
 tick read the same full page again.
 
@@ -6336,7 +6351,7 @@ waits for has no event on the page.
 dropped silently, a half-open socket, a proxy holding the response — is a chain that never re-arms, and every mount, focus and refresh after it queues
 behind the hung flight, so the board stops refreshing for good with nothing on screen to say so. Every flight therefore carries `POLL_FETCH_TIMEOUT_MS`
 (`lib/http.ts`): the poller hands the task an `AbortSignal` that fires then, and races the task against it. The abort releases the connection (one of the
-browser's ~6 per origin, which a few hung polls would otherwise starve) for a task that passes the signal to `fetch`; the race ends the flight even for a
+browser's ~6 per origin, which a few hung polls would otherwise starve) for a task that hands the signal to its fetcher; the race ends the flight even for a
 task that ignores it. Either way the existing settle path runs and re-arms — no new scheduling rule. The race gates only the scheduling: a trigger's
 caller still receives the task's own promise, so hooks whose task swallows its failures keep resolving, and a mount or focus trigger that discards its
 promise never meets an unhandled timeout. The value is 60 s because a deadline that fires on a slow-but-alive answer turns a slow board into an erroring
@@ -6346,7 +6361,7 @@ never supersession, which stays their sequence counter's job.
 
 **The race frees the chain; only the abort frees the connection (#804).** #758 handed every task the signal but changed only some of the fetchers, so five
 polls (`useWatchdog`, `useSubagents`, `usePullRequests`, `useJiraSessions`, `useTicks`) kept re-arming while each hung request held its socket, one more per
-deadline, until the browser's ~6 per origin were gone and every poll stalled. So a fetcher a poll task calls takes the signal and passes it to `fetch`. Writes
+deadline, until the browser's ~6 per origin were gone and every poll stalled. So a fetcher a poll task calls takes the signal and hands it to `sendGet`. Writes
 had the other half of the hole: nothing bounded them, and the in-flight guard each one holds is cleared only when the request settles, so a single POST lost to
 a dropped link left its control dead until a reload. `sendJson`, the one place a POST is built, now aborts one with no answer in `WRITE_FETCH_TIMEOUT_MS`.
 That is 120 s, twice the poll's, because a write may chain several server steps bounded at 10 s each and a deadline firing on a live one reports a slow success
@@ -6410,8 +6425,9 @@ clock, not a request.
 
 **`useJira` is the second exception (Jira phase 2), and for the same reason rather than a new one.** `GET /api/jira` is the Jira poller's status, and the
 reading worth having from it is a board's `polledAt` moving just after the server's sweep stamped it — so, like `useTrackers`, its timer is aimed at the
-server's clock (the soonest syncing board's `polledAt` plus its interval plus `useTrackers`' own `TRACKER_FETCH_SLACK_MS`, floored at
-`JIRA_STATUS_FLOOR_MS`, and no timer at all while unconfigured or with no syncing board), not re-armed a fixed interval after an answer; a focus read, that
+server's clock (the soonest syncing board's `polledAt` plus its interval plus `useTrackers`' own `TRACKER_FETCH_SLACK_MS`, or the
+mentions' own deadline when that is sooner, floored at `JIRA_STATUS_FLOOR_MS`, and no timer at all while unconfigured or with neither a syncing board nor a
+mentions summary), not re-armed a fixed interval after an answer; a focus read, that
 timer's read and a Setup save's `reload` can overlap, and it keeps the newest-read-wins sequence counter instead. Unlike `/api/trackers` the route reads no
 git — it answers from memory, the env and the Jira settings — so the overlap costs a cheap read, not a spawn. `useJiraBoard`, the Board page's issue list, has no
 server clock to chase and IS built on `useCoalescedFetch`; it is armed while its board syncs, and for an `off` board only until its first successful read (#880). Both exceptions cover the fetch SCHEDULING, not the focus subscription: `useRefreshing` and
@@ -6490,5 +6506,5 @@ padding keep the overhang inside the rail's padding box; an ancestor that clippe
     - test
     - docker-compose.yml
   kind: subsystem
-  verified: 9df7c51b6bbef5a82811b3eeda09f0f2dcefcbb8
+  verified: 15710a5146fcb6b6662b7fc6095232445cb5910f
 -->
