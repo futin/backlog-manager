@@ -394,13 +394,13 @@ than the strip.
 **The History sheet** prints the status word beside the dot, because a dot alone cannot tell done from aborted from failed (§5). A run reaches it when it has
 finished, not when it has stopped reporting. Parked items show as text under the row's head, never a control, because the row is a button.
 
-**The detail sheet's head** leads with the status word, since the state is what a person came to read and the controls act on it. Resume, for a crashed run and
-a paused one alike, lives here alone, and Stop asks first through `Confirm`; a control that destroys nothing must not read as one. In the body the attention
-entries come **last** (the user's call, 2026-09-17, reversing task-38): the list is usually empty, the chip above already counts it, and it is only worth the
-screen when it is not.
+**The detail sheet's head** leads with the status word, since the state is what a person came to read and the controls act on it. Resume is one component,
+`RunControls`, here and on the Watchdog page's crashed rows, so the two cannot disagree. Stop asks first through `Confirm`; a control that destroys nothing must
+not read as one. In the body the attention entries come **last** (the user's call, 2026-09-17, reversing task-38): the list is usually empty, the chip above
+already counts it, and it is only worth the screen when it is not.
 
-**Rules that moved here** from the Board's deleted strips: a crashed run is a Live card, never nothing; Resume is the detail head's alone; a launch is visible
-as a starting row before its run file exists.
+**Rules that moved here** from the Board's deleted strips: a crashed run is a Live card, never nothing; Resume is `RunControls`, in the detail head and on
+Watchdog; a launch is visible as a starting row before its run file exists.
 
 #### 8.4.2 Watchdog
 

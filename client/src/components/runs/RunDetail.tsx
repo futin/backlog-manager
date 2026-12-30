@@ -252,9 +252,9 @@ export function RunDetail({
           in from what used to sit here: the status chip, the mode badge and
           the elapsed/cost lines are all facts about the run rather than
           identity, so they are in the facts strip below.
-            This is also the ONE place any run state offers a Resume — crashed
-          and paused alike (§8.4.1's moved rules). `RunControls` decides
-          which control that is from the entry alone. */}
+            Resume is `RunControls` here and on the Watchdog page's crashed
+          rows (§8.4.1's moved rules), which decides which control it is from
+          the entry alone. */}
       <SheetHead
         title={
           <span className="run-detail-proj">
