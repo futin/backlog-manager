@@ -126,9 +126,10 @@ rail ends in a version chip that opens a What's new drawer of every release, rea
 
 **Addresses other programs open.** `client/src/lib/deep-link.ts` reads `section`, `runs=history|watchdog|settings` (beside `section=runs`),
 `settings=general|dashboards` (beside `section=settings`; `local` and `shared` still read as `general`), `github=board|prs|archive|settings` (beside
-`section=github`) and `ticket=<KEY>` (beside `section=jira`). The ticket pair is the ticket page's address, so it stays in the address bar; the others are
-applied once and stripped. Lookout's two tiles open `/?section=runs&runs=history` and `/?section=github&github=prs`. Going out, a session link is
-`<dashboard link base>/?session=<id>`, the agents dashboard's own deep link (`sessionUrl`, `client/src/lib/agents.ts`).
+`section=github`) and `ticket=<KEY>` (beside `section=jira`). The ticket pair is the ticket page's address, so it stays in the address bar (#580); beside a
+valid `section`, the others are applied once and stripped. Lookout's Orchestrator and Open PRs tiles open `/?section=runs&runs=history` and
+`/?section=github&github=prs`. Going out, a session link is `<dashboard link base>/?session=<id>`, the agents dashboard's own deep link (`sessionUrl`,
+`client/src/lib/agents.ts`).
 
 **Which settings are per device.** This browser's `localStorage` holds every field of `Settings` (`client/src/lib/settings.ts`: theme, density, text scale,
 content width, landing page, dashboard link base, Archive age, and the launch and run defaults), and beside it what the reader left open, picked or folded
