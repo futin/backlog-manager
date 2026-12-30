@@ -2,9 +2,9 @@
 paths: ["test/**", ".claude/rules/**"]
 ---
 
-# Rules scoped to these paths, mechanism included — CLAUDE.md repeats only the cross-cutting ones' headlines; the reasoning is in docs/subsystems/invariants.md
+# Rules scoped to these paths — CLAUDE.md repeats only the cross-cutting ones' headlines; a reason is at the enforcing code or in docs/subsystems/invariants.md
 
-- **Every `.claude/rules/` file carries `paths:` and is the one home of its rules' mechanism — never the reasoning.** `paths:` is mandatory because a rule file
+- **Every `.claude/rules/` file carries `paths:` and says what to obey; the mechanism's home is the code.** `paths:` is mandatory because a rule file
   without one loads at `session_start` in every session — a context-floor increase on all of them, the one failure mode this mechanism can introduce. Every
   Why-linked rule has exactly one rule-file home — an unlinked CLAUDE.md bullet needs none and answers to the 80-word cap alone — and CLAUDE.md keeps a linked
   headline only for a rule that matters whichever file is touched — byte-equal with its rule-file copy — pinned by `test/guards/claude-rules.test.ts`: a rule file is

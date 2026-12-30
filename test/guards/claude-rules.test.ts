@@ -18,15 +18,15 @@ import {
 } from '../helpers/rule-tiers';
 
 /**
- * `.claude/rules/*.md` hold the MECHANISM tier of this repo's rules: each file is the one home of the full bullet — headline, how the rule is implemented,
- * its `Why:` link — for every rule scoped to the file's `paths:` glob, and is injected into a session the moment it reads a file under that glob. CLAUDE.md
- * keeps only the headline and the link (tier one, loaded by every session); `docs/subsystems/invariants.md` keeps the reasoning (tier three). The split is
+ * A `.claude/rules/*.md` file says what to obey for every rule scoped to its `paths:` glob, and is injected into a session the moment it reads a file under
+ * that glob (tier two). The code holds the mechanism, and the reason is at the enforcing code, or in `docs/subsystems/invariants.md` for a rule that binds
+ * several programs (tier three). CLAUDE.md keeps only the headline and the link (tier one, loaded by every session). The split is
  * docs/superpowers/specs/2026-09-22-claude-md-three-tiers-design.md, amended by docs/superpowers/specs/2026-11-02-claude-md-floor-design.md: CLAUDE.md now
  * carries only the cross-cutting headlines, a subset of the rule files'; the parsers both tiers are read through are `test/helpers/rule-tiers.ts`.
  *
  * Every property this suite asserts fails silently in production if it breaks: a rule with no `paths:` is loaded into EVERY session at launch (a
  * context-floor increase for all of them, the one failure mode task-35 must never introduce); an anchor that no longer resolves lands the reader at the top
- * of a 3,000-line file; a glob that matches nothing never fires at all and nothing ever says so; mechanism that creeps back into CLAUDE.md is paid for by
+ * of a 3,000-line file; a glob that matches nothing never fires at all and nothing ever says so; detail that creeps back into CLAUDE.md is paid for by
  * every session, chat or headless, and nobody notices a file getting longer; a headline edited on one side only drifts the two tiers apart with no reader
  * positioned to see both. The three tier guards catch the last two: a rule file is bullets and nothing else, each anchored at most once and an unanchored one
  * short; tier one is a subset of tier two — every (anchor, headline) CLAUDE.md states is in a rule file — with one home per anchor, or per headline for an
@@ -38,8 +38,8 @@ import {
  *
  * `ruleFilesIn` still answers `[]` for an absent directory, and one case pins that, but the suite as a whole is no longer vacuous on an empty
  * `.claude/rules/` ON PURPOSE: task-35's pointer design had to stay green in the world where probe P3 came back negative and zero rule files was the right
- * deliverable, whereas under the three tiers a CLAUDE.md that carries linked headlines with no rule file behind them is missing its mechanism, and the
- * tier guard says so by name.
+ * deliverable, whereas under the three tiers a CLAUDE.md that carries linked headlines with no rule file behind them states rules that no session is handed
+ * beside the code, and the tier guard says so by name.
  */
 const REPO_ROOT = join(__dirname, '..', '..');
 const RULES_DIR = join(REPO_ROOT, '.claude', 'rules');

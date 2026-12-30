@@ -1,10 +1,9 @@
 /**
  * rule-tiers.ts — the one parser for the two prose tiers a rule in this repo is written in.
  *
- * A rule is stated at up to three depths, each with exactly one home: the MECHANISM (the full bullet — headline, how the rule is implemented, its `Why:`
- * link — in exactly one `.claude/rules/*.md`, loaded when a session reads a file under that rule file's `paths:`), the REASONING
- * (`docs/subsystems/invariants.md#<anchor>`, read when a person follows the link), and — only for a rule that matters whichever file is touched — the
- * HEADLINE (one bolded sentence, in CLAUDE.md, loaded by every session). The seams between tier one and tier two are what `test/guards/claude-rules.test.ts` guards:
+ * A rule file says what to obey, the code holds the mechanism, and the reason is at the enforcing code or in `docs/subsystems/invariants.md`. The prose has
+ * two tiers, each with exactly one home for a rule: its BULLET (in exactly one `.claude/rules/*.md`, loaded when a session reads a file under that rule file's
+ * `paths:`) and — only for a rule that matters whichever file is touched — the HEADLINE (one bolded sentence, in CLAUDE.md, loaded by every session). The seams between tier one and tier two are what `test/guards/claude-rules.test.ts` guards:
  * a headline CLAUDE.md states must be byte-equal in its one rule file, every rule must have one home, and CLAUDE.md must carry nothing past the headline —
  * whatever CLAUDE.md holds is paid for by every session, which is the cost the split exists to remove
  * (docs/superpowers/specs/2026-09-22-claude-md-three-tiers-design.md; tier one became a subset of tier two in

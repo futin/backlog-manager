@@ -23,6 +23,9 @@ docs:
   - path: docs/workflows/publishing.md
     kind: workflow
     note: Publishing a change to the skills
+  - path: docs/workflows/remote-machine.md
+    kind: workflow
+    note: Setting up a remote machine
   - path: docs/subsystems/api.md
     kind: subsystem
     budget: 1000
@@ -59,3 +62,5 @@ out-of-scope:
     reason: the plugin's publish surface — skill prose, references and fixtures are product source, not reference docs
   - path: agents/
     reason: the plugin's publish surface — the reviewer agent definition is product source, not a reference doc
+  - path: .github/pull_request_template.md
+    reason: the form a PR body is filled from — its prose is instructions to the author, not a description of the code

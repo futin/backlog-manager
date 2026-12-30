@@ -28,8 +28,8 @@ port, a dashboard that does not trust the tailnet, a machine name that differs f
 
 - Its dashboard running with dispatch enabled, and reachable from THIS board's API host (the server calls it — the browser never does).
 - Its own board running, reachable the same way. This board reads `GET <bmUrl>/api/projects` there, with no `Authorization`, to learn the project's path on that
-  machine; the repo is matched by its identity (the `origin`, case-insensitive), so the same repo must be registered on both boards, and it must be a tracker
-  project — a `files` project is refused for a remote launch.
+  machine; the repo is matched by the `repo` in its committed `backlog/source.json`, case-insensitively, so it must be registered on both boards, and it must
+  be a tracker project — a `files` project is refused for a remote launch.
 - **The same name labels the PRs it opens.** Every PR a skill opens there carries a hidden stamp with that session's id and `BM_MACHINE_NAME` (never a URL or
   host), and this board's PR card links `session ↗` to the remote's dashboard when the label equals the entry's `host` or name. A machine with no
   `BM_MACHINE_NAME` gets a plain session id, not a link ([skills.md](../subsystems/skills.md#the-pr-origin-stamp)).
@@ -71,19 +71,42 @@ port, a dashboard that does not trust the tailnet, a machine name that differs f
 
 ## Failure modes
 
-**Every write on the card answers 503.** Either MongoDB is unreachable (`database unavailable`), or a `dashboards.json` the first-boot import could not read — malformed or not an object —
-is still there: the message names the file, and nothing is replaced. Fix the file and restart the server; the import is retried at every boot. No machine list at all is not this: it is just home-only. A save that loses a race twice answers 409.
+**The Dashboards page cannot read the list, and every save and launch answers 503.** Either MongoDB is unreachable (`database unavailable`), or a
+`dashboards.json` the first-boot import could not read — malformed or not an object — is still there: the message names the file, and nothing is replaced. Fix
+the file and restart the server; the import is retried at every boot. No machine list at all is not this: it is just home-only. A save that loses a race twice
+answers 409.
 
 **The remote card is disabled with a reason.** The offers read is judged afresh each time, with a 5 s timeout per remote: a dashboard that is unreachable or has
-dispatch off, a board that is unreachable, a repo not registered on the remote's board, a files project, and a repo whose sync is off there each read as that
-card's reason. The launch is judged again at click time, so a card that was offered a minute ago can still answer 409
-`<name> is not offered for <project>: <reason>`, and a remote that is already running that repo answers 409 `a run of <repo> is live on <name>`.
+dispatch off, a board that is unreachable, a repo not registered on the remote's board, and a repo whose sync is off there each read as that card's reason. A
+files project draws no remote card at all. The launch is judged again at click time, so a card that was offered a minute ago can still answer 409
+`<name> is not offered for <project>: <reason>`, and an Orchestrate launch on a remote that is already draining that repo answers 409
+`a run of <repo> is live on <name>`.
 
 **A remote card never reads `running on <name>`, or Stop & release is a plain Release.** The claim's `host` does not equal the entry's `host`, so the board
-cannot tell the claim is the remote's, and the stop takes today's home-only path. Make `BM_MACHINE_NAME` on the remote and the entry's `host` the same string.
+cannot tell the claim is the remote's. A session this board launched keeps Stop & release, and is stopped on that machine, only while the server still holds its
+in-memory record of the launch (a day at most, gone on a restart); otherwise the stop takes the home-only path. Make `BM_MACHINE_NAME` on the remote and the
+entry's `host` the same string.
 
 **A launch is refused `finish must be pr on <name>` or `merge mode must be pr on <name>`.** A remote run is PR-only; the sheet locks both pickers for it, so
 this means a request was sent by hand.
 
 **Resume, pause and run Stop do nothing for a remote run.** They are home-only: the board draws a remote run read-only, and a stop for a card's session goes
 through the card (`Stop & release`).
+
+<!-- docs-sync:
+  sources:
+    - server/src/agents/dashboards
+    - server/src/agents/agents.service.ts
+    - server/src/agents/items-abort.service.ts
+    - server/src/items/dispatch-records.service.ts
+    - shared/pr-origin.ts
+    - client/src/components/settings/DashboardSheet.tsx
+    - client/src/components/settings/DashboardDetail.tsx
+    - client/src/components/ui/RunOn.tsx
+    - client/src/components/runs/RunDetail.tsx
+    - vite.settings.ts
+    - scripts/tailnet.mjs
+    - docker-compose.yml
+  kind: workflow
+  verified: 6df4c0175a74c8f9f80372be717f28abc1eb1121
+-->
