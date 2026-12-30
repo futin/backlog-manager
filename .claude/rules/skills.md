@@ -29,7 +29,9 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   comment (#835, `renderTickOutcome` against the server's `parseTickOutcome`) by `tick-outcome-twin.test.ts`, the usage hold (#628, `readUsageHoldTwin` against
   orchestrate's `readUsageHold` and the server's `readHoldFiles`) by `usage-hold-twin.test.ts` and the item-file reader (#910, `readFrontmatter`
   beside orchestrate's two, `backlog.mjs`'s and the server's: `\r\n` is `\n` before the split) by `item-reader-twin.test.ts`, which also fails on a new file
-  that compares a line with `---` — a change to one copy is a change to every copy.
+  that compares a line with `---` — a change to one copy is a change to every copy. The same suite runs every section reader (#1045): a `## ` line inside a
+  code fence is content, never a heading, by `headingLines` in `import-lib.mjs`, both `drift-lib.mjs` files, `tick-lib.mjs` and the server's `parse.util.ts`,
+  and a new file that looks for a `## ` line by itself fails until it is listed there with a reason.
   It writes no git either — every git call is a read. Its ONE write outside the home is on a tracker project: `record … failed` with a hash POSTs a
   `<!-- bm:tick-outcome -->` comment through `/api/items/comment` (a refused post warns on stderr and keeps the exit), a `recover` posts its
   `killed at timeout` the same way (#886), and `forget` posts `forgotten` when the

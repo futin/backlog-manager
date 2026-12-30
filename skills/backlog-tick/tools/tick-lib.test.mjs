@@ -32,6 +32,14 @@ test('deriveGroomed ends a section at an indented ## heading', () => {
   assert.equal(deriveGroomed('tasks', '  ## Plan\nsteps\n'), true);
 });
 
+// #1045: a `## ` line inside a code fence is content. A bug that quotes the item template above its own `unknown` Cause and Fix read as groomed, and a tick
+// would have executed it without a plan.
+test('deriveGroomed reads no heading inside a code fence', () => {
+  const body = (cause, fix) => `## Symptom\n\n\`\`\`\n## Cause\nquoted\n## Fix\nquoted\n\`\`\`\n\n## Cause\n\n${cause}\n\n## Fix\n\n${fix}\n`;
+  assert.equal(deriveGroomed('bugs', body('unknown', 'unknown')), false);
+  assert.equal(deriveGroomed('bugs', body('The loop never exits.', 'Break out of it.')), true);
+});
+
 // #494: the twin's half of parse.test.ts's deferral cases — a Fix that says "Not decided" is not a fix.
 test('deriveGroomed reads a "Not decided" Fix as ungroomed', () => {
   assert.equal(deriveGroomed('bugs', '## Cause\n\ncause\n\n## Fix\n\nNot decided — this is a spec-level gap, not an implementation defect, and\nmore.\n'), false);
