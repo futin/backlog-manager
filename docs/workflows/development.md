@@ -26,8 +26,9 @@ Everything in [`.env.example`](../../.env.example) but `PORT=4322` is commented 
 it are moving the host-side ports, pointing the container at a project tree that isn't `~/Documents/custom-projects` (or, with `BM_JIRA_REPO_ROOT`, at a tree of
 Jira-mapped repos that isn't `~/Documents/timify-projects`), turning dispatch on, giving the tracker poller its `BM_GITHUB_TOKEN`, giving the Jira poller its
 three credentials, giving the GitLab connection its two, and naming this machine (`BM_MACHINE_NAME`, which each machine sets in its own board's `.env`, so a PR
-card can link to the session that opened the PR). A reverse proxy in front of the board also needs its host name in `BM_ALLOWED_HOSTS`, or every request
-through it is a 403.
+card can link to the session that opened the PR). A reverse proxy also needs its host name in `BM_ALLOWED_HOSTS`, or the API answers every request through it
+with a 403. That key covers the API port, and the whole board under `docker:run`, where the API serves the client. It does not cover the dev stack's web port:
+Vite there admits only an IP, `localhost` and `.ts.net` names, whatever the key says.
 
 `BM_AGENTS` is **off** by default, and compose passes it through as `${BM_AGENTS:-off}` rather than setting a literal, so that documented
 default survives the documented quick start. `BM_GITHUB_TOKEN` is passed through the same way (`${BM_GITHUB_TOKEN:-}`), because a literal there would be a token
