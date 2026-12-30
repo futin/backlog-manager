@@ -23,6 +23,12 @@ import { Glyph } from '../ui/Glyphs';
  *   waits until it ends or is stopped. The pill ellipsises and a branch name is long; this line wraps instead. Its tail names the control that waits — the
  *   split's own label, or `Review` for the ghost `Review ▾` that offers the skills where the split is not drawn (`ReviewMenu.tsx`).
  *
+ * **The button is the MR's row's, never `Run ▾`'s.** A review acts on one merge request's threads, and `Run ▾` is a ticket's menu with no MR to name, so a row
+ * there would guess the lead MR or add a pick the sheet already owns. It is per target, not per ticket: a ticket delivered to `develop` and `demo` has two MRs
+ * with two review states, and one lead-only row would hide the second one's findings. The sheet it opens is pre-set — one tile, the branch locked to the MR's
+ * source branch, only the MR's repos — because a review on another branch reviews a different change. No label or sentence here names the bot: which bot
+ * reviews is the repository's choice.
+ *
  * Whether the split draws at all is the caller's (hidden, not disabled, where it can never work: no candidate repo, agents off or not yet answered, no
  * `onReview`), because only the caller knows all three; `reviewGate` is the disabled half, and dispatch's 409s stay the authority for what this view cannot
  * see.

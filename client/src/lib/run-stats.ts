@@ -10,9 +10,8 @@ import type { OrchestratorArchiveRun, OrchestratorRun, RunQueueItem, RunSessionU
  * `run-time.ts` draws between deriving a number and rendering it.
  *
  * Every "how long" reading here goes through `run-time.ts`'s `itemDurationMs` rather than being derived locally. This module once had its own `itemWallMs`
- * answering the same question a different way, and the two disagreed on a real run by the whole of the item's queue wait; that history and its numbers are in
- * docs/subsystems/invariants.md#queue-wait-is-not-work, which is also where the `stageAt` first-arrival blur these spans inherit is written up
- * (#stageat-records-first-arrivals-only-and-what-that-costs-the-stage-rollups).
+ * answering the same question a different way, and the two disagreed on a real run by the whole of the item's queue wait. The `stageAt`
+ * first-arrival blur these spans inherit is at `itemStageSpans` below.
  *
  * Two conventions carried over from `run-time.ts`, deliberately unchanged here:
  *
@@ -105,9 +104,12 @@ export interface StageSpan {
  * having just arrived at `dispatched`, before it arrived at whatever came
  * next." Sorting by parsed TIMESTAMP rather than by `RunStage`'s own nominal
  * pipeline order is what keeps every span non-negative even on a fix-looped
- * item: see this file's own KNOWN BLUR note above for why an item's
- * `stageAt` keys are not always written in — and are never REVISITED in —
- * pipeline order once a fix loop has run.
+ * item: `run-time.ts`'s KNOWN BLUR note says why an item's `stageAt` keys are
+ * not always written in — and are never REVISITED in — pipeline order once a
+ * fix loop has run. A second pass through a stage therefore folds into
+ * whichever span was open when the loop ran. That is why these draw as
+ * per-stage bars and never as a timeline, which would show the folded span as
+ * one uninterrupted visit.
  *
  * The last arrival contributes no span of its own: three spans come out of
  * four stamps, not four, because there is nothing after the last one to
@@ -237,8 +239,7 @@ export type StageTotals = Partial<Record<RunStage, number>>;
  * Per-stage total milliseconds of MACHINE TIME — the orchestrator actually working, never queue wait — across every item in the queue. "Across this whole run,
  * where did the time actually go", the number behind the detail pane's stage-time breakdown (Task 6).
  *
- * Four rules hold this function up. Each is load-bearing and none is redundant; the reasoning and the review rounds that produced them are in
- * docs/subsystems/invariants.md#the-two-corrections-inside-runstagetotals.
+ * Four rules hold this function up. Each is load-bearing and none is redundant.
  *
  * 1. `MACHINE_STAGES.includes(span.stage)` drops BOTH `pending` spans and terminal-stage spans. Do not delete it on the belief that a terminal arrival is
  *    always the last stamp — that holds only for files the orchestrator wrote, and `parsedArrivals` sorts by time precisely because a hand-edited file is the

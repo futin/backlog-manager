@@ -4,11 +4,9 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
 
 # Rules scoped to these paths, mechanism included — CLAUDE.md repeats only the cross-cutting ones' headlines; the reasoning is in docs/subsystems/invariants.md
 
-- **A starting entry blocks what a run file blocks, on every surface** (bug-21). `runClaimBlock` (`shared/agent.ts`) takes `starting` as a required third
-  parameter, no `[]` default; the block is project-wide and deliberately coarse; the toolbar Orchestrate control stays on it, and on a live run, and its sheet opens on Groom with
-  Execute disabled (`executeBlock`, `lib/groom-draft.ts`); `POST /api/agents/orchestrate`
-  refuses a starting project with the same `RUN_IN_PROGRESS_CODE`. `runHoldsItem` deliberately does NOT gain the parameter. Why:
-  [invariants.md](docs/subsystems/invariants.md#a-starting-entry-blocks-what-a-run-file-blocks-bug-21)
+- **A starting entry blocks what a run file blocks, on every surface** (bug-21). Pass `starting` to `runClaimBlock` (`shared/agent.ts`), required, never a `[]`
+  default; the block is project-wide. The toolbar Orchestrate control stays, its sheet disabling Execute alone (`executeBlock`, `lib/groom-draft.ts`). `POST
+  /api/agents/orchestrate` refuses a starting project with `RUN_IN_PROGRESS_CODE`. `runHoldsItem` takes no `starting`.
 - **Escape has one owner, and the topmost dialog is the only one that closes.** `hooks/useDialogEscape.ts` is a module-level LIFO stack plus a single `window`
   listener; ten dialogs are on it — the item modal, `LaunchSheet`, `OrchestrateSheet`, since Jira phase 2 `JiraDetail` and `JiraBoardSheet`, since the
   release chip `ReleasesDrawer`, since Jira phase 5 `JiraLaunchSheet`, since the Dashboards page's add/edit sheet `DashboardSheet`, and since Jira mentions
@@ -49,19 +47,11 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   `--uk-zoom` (`--font-scale`, so the drawer fits the screen at any text size), and `test/guards/ui-kit-tokens.test.ts` holds every token the kit reads to being mapped.
   The narrow chip's 44 px hit area overhangs the pill by 8 px, so no ancestor of `.rail-foot` may clip (`overflow: hidden`/`clip`). Notes render through the
   kit's own `renderNotesHtml`; the wrapper passes no `renderNotes`. Why: [invariants.md](docs/subsystems/invariants.md#ui-kit-draws-the-version-chip-and-the-whats-new-drawer-this-board-only-maps-its-tokens-and-places-the-chip)
-- **The strip's height and the well's gap are one token, `--main-gap`, read by the strip and the Runs page — never a px literal.** `--main-gap` is declared on
-  `:root` (`50px`) and overridden to `0px` in the 700 px block, where `.topstrip` is `display: none`; `.topstrip`'s height is `var(--main-gap)`,
-  `.runs-board`'s height subtracts it, and `.main` carries no `margin-top` (the strip IS the gap). `App.tsx` renders the tracker chip in ONE of two homes
-  chosen by `useNarrow` — `.topstrip`, or `SideRail`'s `chipSlot` in the phone bar — never both hidden by CSS. Design guard 9 (`test/guards/design-guards.test.ts`)
-  pins the two declarations and the two readers. Why:
-  [invariants.md](docs/subsystems/invariants.md#the-strips-height-and-the-wells-gap-are-one-token)
-- **Board-versus-Archive is derived from `updated ?? lastCommit ?? created` and the run payload, never stored.** `isStale`/`leavesBoard`
-  (`client/src/lib/item-stale.ts`) are the one implementation and `lastTouched` (`client/src/lib/item-touched.ts`) the one precedence; both predicates take
-  `runs`, required, no `[]` default. Six rules no caller may re-decide: in progress is never stale; held by a fresh run (`runHoldsItem`) is never stale; on hold
-  (`item.hold`) is never stale; done
-  or rejected is never stale; unparseable or absent stamps read as fresh; a task never leaves the Board, it gains a `stale` marker. `staleDays` (default 30)
-  clamps to the DEFAULT below `min`, never to the bound. Why:
-  [invariants.md](docs/subsystems/invariants.md#board-versus-archive-is-derived-and-last-touched-has-three-rungs)
+- **The strip's height and the well's gap are one token, `--main-gap`, read by the strip and the Runs page — never a px literal.** Design guard 9
+  (`test/guards/design-guards.test.ts`) pins it. `App.tsx` renders the tracker chip in one home chosen by `useNarrow`, never two hidden by CSS.
+- **Board-versus-Archive is derived from `updated ?? lastCommit ?? created` and the run payload, never stored.** Use `isStale`/`leavesBoard`
+  (`client/src/lib/item-stale.ts`) and `lastTouched` (`item-touched.ts`), the one implementation each, read by both surfaces; `runs` is required, never a `[]`
+  default. Never re-decide their rules in a caller.
 - **Settings is two pages, the card is the scope, and it is the one page with an in-page switch beside the rail's tree.** `settingsScope` (`client/src/lib/settings.ts`) is
   `general | dashboards` (a stored `local` or `shared` reads as `general`): General holds what is about no one product — `Sources` first, then Display, Board,
   Dispatch, Time zone and Reviewer, in ONE column (`.set-col`) — and Dashboards is the machine list and each machine's health and usage, its own page since they
@@ -134,119 +124,32 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   block releases `.wrap` **and** `.wrap.wide`; the cap goes, the `margin: 0` stays. Editing that script invalidates `THEME_SCRIPT_SHA256`
   (`server/src/security.ts`), and dev has no CSP, so the failure is invisible until the built app is served. Why:
   [invariants.md](docs/subsystems/invariants.md#contentwidth-is-stamped-before-first-paint-and-the-csp-hash-travels-with-it)
-- **An environment-level block hides the dispatch control; the per-item ones disable it.** With `BM_AGENTS` off the Board shows no dispatch buttons — do not
-  "improve" that into disabled buttons. The stated exception is the Jira card's `Run ▾`, which is not a Board dispatch control (next bullet). The per-item blocks keep their button, read by `DispatchButton` in this order: project visibility (`dispatchGate`), a
-  local session's `started:` stamp (`progressBlock`, `client/src/lib/item-progress.ts` — ANY stamp, fresh or stale, for a files item; a tracker claim past
-  `CLAIM_STALE_MS` lets the click through unless a run or the board's own session holds it, #227), an open PR (`inReviewBlock`, `shared/agent.ts` — a
-  tracker issue labelled `in-review`, while it is open: a rejected one's `capture` is not blocked;
-  `in review, but no open PR references this item` when `inReviewNoPr` says none does, ended by `reviewWork`'s facts:
-  `execute/<n>` on origin or not, and the machine that last executed it, an unread origin left out, #995), a hold (`holdBlock`, `shared/agent.ts` — a groomed
-  item a run stopped for a person), comments the server has not read yet (`commentsUnreadBlock`, `shared/agent.ts` — `BacklogItem.commentsUnread`, the seconds
-  after a restart, or a claimant whose write access is not known), an outsider's issue no groom of ours has pinned (`unvettedBlock`,
-  `shared/agent.ts` — `BacklogItem.unvetted`, #341; after
-  the hold and before plan-review), an orchestrator claim (`runClaimBlock`), a groom group that has not reached the item yet (`groomQueuedReason`, `shared/agent.ts`), a groom
-  started elsewhere that has not (`groomElsewhereReason`, off `BacklogItem.queuedGroom`; `itemRunBlock` holds the order, and Archive passes no groups and names
-  no machine). `itemLadderBlock` (`shared/agent.ts`, #468) is the one home of the order of
-  in-review, execute-held, hold, unread comments, unvetted and
-  plan-review, and the button and the server's `plan`/`dispatch` all read it. One more refusal is the server's alone and `DispatchButton` must not learn it:
-  `executeHeldBlock`
-  (`server/src/agents/execute-held.util.ts`, #427) reads git, per request, for a files item whose action is `execute`, and reaches that function as a value,
-  `null` from the button, so the button stays enabled and the launch
-  sheet and `dispatch` say `an execute branch or worktree already holds this item`.
-  Exactly one lets the click through, and only when it speaks alone: the visibility block re-asks the status through `useReverify`
-  (`client/src/hooks/useReverify.ts`), whose one caller is `GatedChip` (`components/ui/GatedChip.tsx`, rule in `lib/gate-view.ts`), which `DispatchButton` and
-  the toolbar Orchestrate control both compose (bug-13, bug-16, #272); the other blocks keep swallowing it. The plan-review rung (`planReviewBlock`, after
-  in-review) is the one that changes the button rather than disabling it, and only on the card: given `onReview`, it draws `Review plan`, which opens the item
-  (#367) — never while the unvetted rung speaks, since approving a plan does not vet it. That modal has two mounts, `BoardView`'s and `ArchiveView`'s, and an
-  absent callback draws no control, so both pass `onApproved`, `onLifted` and `onCleared` — a plan-review bug aged into Archive is approved there (#848) — and
-  only the
-  Board passes `onReleased`; `test/items/archive.test.tsx` fails a mount missing a prop the other passes, save its listed exceptions. Why:
-  [invariants.md](docs/subsystems/invariants.md#environment-level-blocks-hide-the-dispatch-control-per-item-ones-disable-it)
-- **Run ▾ on a Jira card is never hidden for the dashboard's sake: Copy prompt is its second exit, and only Start hides.** `JiraRunMenu`
-  (`components/jira/JiraRunMenu.tsx`) is one component for the card's marker row and the Detail frame's head (and, for a failed pipeline, the Delivery tab's next row), and it reads `runChipState` (`lib/jira-actions.ts`)
-  alone: `no-repo` draws a dashed chip that opens nothing, `unread` (the stored settings are not known) the same dashed chip titled with the reason, a `live` key (a `starting` reservation, or a live `run` link on it that does not yield — `runYields`, `shared/jira-sessions.ts`) a disabled one titled by `runBlockTitle`, anything else a `Popover` — and with agents off it still draws and still
-  opens, because the launch sheet's `Copy prompt` needs no dashboard. `JiraLaunchSheet` asks `projectDispatchGate` and draws `Start` only on a `disabled` or
-  `enabled` answer, never on `hidden`, and draws none before the agents status has landed; `Copy prompt` waits on the preview and a clipboard and on nothing
-  else. Do not hide `Run ▾` on `BM_AGENTS` off to match the Board's buttons. Why:
-  [invariants.md](docs/subsystems/invariants.md#run--on-a-jira-card-is-never-hidden-for-the-dashboards-sake)
-- **A Jira surface reads the stored settings through `useJiraContext().config`, one of three states, and `data` does not carry them.** `boards`, `repos`,
-  `repoDefaults`, `projects`, `skills` and `builtinModels` are stripped from the hook's `data` type (`JiraFacts`, `client/src/lib/jira-config.ts`);
-  `jiraConfig(status, error)` is `loading`, `unreadable` with a reason, or `ready` with the fields, so the compiler refuses a read that skipped the check — never
-  cast past it or read the raw `JiraContext`. `loading` and `unreadable` never draw a "none stored" sentence (`No boards yet`, `no repository mapped`, `deleted
-  skill`, …) and `unreadable` offers no write; the sentence is `jiraUnreadLine`, a Setup card's row is `JiraConfigRow`, and `runLabel` takes `null` for skills not
-  known (`knownSkills`). A surface that holds typed text (the Skills and Repositories cards, `JiraLaunchSheet`) reads `useLastReadConfig` instead: while
-  `stale` is set it goes on drawing the last read settings under that sentence, every control that writes is disabled and no text field is (#1025). A new
-  surface gets a row in `test/jira/jira-config-states.test.tsx`. Why:
-  [invariants.md](docs/subsystems/invariants.md#a-jira-surface-reads-the-stored-settings-as-one-of-three-states-never-as-empty)
-- **The review button is the MR's, not Run ▾'s: `JiraRunMenu` never offers `review`, and the Delivery tab's next row opens the launch sheet already set.**
-  The review split (`ReviewSplit`, `ReviewWhy` and `reviewGate`, `components/jira/ReviewRow.tsx`) draws in `NextRow`'s `request`/`fix` branch on EACH
-  expanded target row whose lead MR is open, not on one lead for the ticket, and only where `reviewRowText` has a sentence, which opens `Review · ` and never
-  names the bot — absent for `reviewing`, `clean`, `unknown` and an unread review. Its button is HIDDEN, not disabled, where it can never work (no candidate repo,
-  agents off or not yet answered, no `onReview`) and DISABLED while `reviewGate` holds. `reviewGate` asks where a session IS and answers
-  `{ name, where, kind }`: a link is LOCATED when the sessions payload is `reachable && rowsAt !== null` and its row carries both `gitBranch` and `projectPath`,
-  and then only the row decides (on the MR's source branch in a candidate, whatever its status, is `branch`; elsewhere it blocks nothing; "in a candidate" is any
-  of the folders the payload's `folders` lists for the row's path, or for the link's `repo` — the server's `sessionFolders`, the list dispatch tests too); an unlocated `run` link on the key, a `starting` entry, a `live` entry that no open `run` link on the key accounts for, and a live `review` link on the key (trigger-only or not,
-  located or not) are `ticket`; an unlocated link storing the MR's branch in a candidate, or whose `working`/`question` row is on it in one, is `branch`; `ticket` wins. A `ticket` gate disables the button — in
-  the dashed skin, titled with `reviewGateText`, and pointing (`aria-describedby`) at a reason line under the row, since a disabled ink split draws like an
-  enabled one — but a `branch` gate on a `Request review` row leaves it ENABLED as a trigger-only review (the reason line says it only posts the trigger), and
-  a counted zero `GitlabMr.changes.files` disables `Request review` and every skill with `reviewChangesBlock`'s `!<iid> has no changes yet` line (`Fix review`
-  is not changes-gated; `changes === null` blocks nothing); dispatch's 409s stay the authority for what the client cannot see. The click calls the row's
-  `onReview`, threaded `JiraDeliveryTab` → `JiraTicketBody` → the modal or the ticket page's frame to `JiraView`'s launch state, and dispatches nothing
-  itself. The sheet in review mode (`review` prop) shows ONE pressed tile (`Fix review` / `Request review`), offers only the MR's candidate repos
-  (`GitlabProjectView.repos`, not every path the project maps), and locks the branch to `continue` on the MR's source branch (`useBranchState`'s `locked`, so
-  the preview, Copy and Start carry one choice) — or, for the trigger-only tile (`trigger only · mr-review-loop on !<iid>`), to `none` (`noCheckout`,
-  outranking `locked`; the section reads `No checkout — posts the review trigger only` and the prompt box is read-only); the MR and half ride the preview's
-  query and Start's body, and a 409 carrying `half: 'trigger'` switches the open sheet to the trigger-only tile, drops any edit and re-previews. With at least
-  one review skill the split gains a `More reviewers` chevron half (the `Chevron` mark, never a text triangle) that opens `ReviewMenu`'s `Review menu` — the
-  bot row, which is the left half's own action and marked `default`, then the skills — and every other expanded target whose lead MR is open draws a ghost
-  `Review ▾` (`Review with a skill`, skills only, never a bot row: a bot dispatch needs a half) after its `Open session`, `Run ▾` or GitLab chip, or alone
-  where the row drew nothing; under a `ticket` gate the chevron, the ghost and every skill row are held by `reviewGate`, the ghost's reason tail reading
-  `Review waits…` (`reviewBlockedTail`); under a `branch` gate on a `Request review` row the split's two halves stay enabled (the bot row in the menu is the
-  trigger-only review; a `Fix review` row stays disabled under a `branch` gate) while each skill row and the ghost are drawn disabled under the gate's sentence
-  (`reviewTriggerTail`). The `Fix review` half under a live review link turns into `Open session` only for a link that is not `triggerOnly` (`liveReviewLink`),
-  and a trigger link's label is `Request review · trigger only` (`runLabel`). A skill row opens the sheet with `review={{ skill, mr, repos }}`: ONE pressed
-  tile named for the skill (sub-line `on !<iid> · <source branch>`), the same branch lock and repos, and the five `mr` values riding the query and the body;
-  `Run ▾` and the sheet's `A skill` tile list run skills only. Every sentence is `lib/review-copy.ts`'s and the state is `shared/review.ts`'s, derived at draw
-  time against `now`, so the step, the row, the chip and the `Review open` filter cannot word one MR two ways. A step's `Ignore` is this browser's alone, in
-  `hooks/useIgnoredSteps.ts` (`backlog-manager.jira-ignored-steps`, keyed by MR and pruned against the ticket's MRs). Why:
-  [invariants.md](docs/subsystems/invariants.md#the-review-button-belongs-to-the-mr-never-to-run)
-- **A crashed run renders as crashed, never as nothing.** Badges, card live strips and `runClaimBlock` stay freshness-based and say nothing the payload does
-  not carry; the Runs page reads the same payload without that gate (bug-29): `MergedRun.live` is the data
-  authority, `MergedRun.isLive` the presentation gate; both status badges read `crashed` through `runStatusChip` (`lib/run-stage.ts`), never from `authority`,
-  and the dot beside each reads `runDotTone` (same file). A crashed run is a **Live sheet row** and never a History one — which sheet a row is in is
-  `splitLive`'s call on `running`/`paused` presence, freshness deliberately excluded — and its three readings (`no heartbeat for <age>`,
-  `last reported <id> at <stage>` or `all items at rest`, `watchdogClause`) travel in one element or the row says less than the strip it replaced. `crashed` is
-  **not** a sixth `RunStatus`. Why: [invariants.md](docs/subsystems/invariants.md#a-crashed-run-renders-as-crashed-never-as-nothing)
-- **`useOrchestratorRuns` polls while any run is `running`, fresh or not** — and, since task-48, while any REMOTE run is `running`, which is the only way this
-  machine sees another's progress, and, since multi-dashboard, while `remoteStarting` is non-empty, so a `Starting on <machine>` row disappears when its entry
-  clears and not when something else wakes the poll — through the same single coalesced request, never a second one in flight. With nothing live it reads on
-  mount and focus only, except under an open Runs › Watchdog (#851): `WatchdogMonitor` calls `onRunsStale` (`refresh`) once per landed watchdog status that is
-  not `armed` or watches an id no `running` run accounts for — keyed on the status alone, never on `runs`, or an unlisted id loops. The runs route is what arms
-  the sweeper for a terminal-started run; `GET /api/agents/watchdog` must not. Why:
-  [invariants.md](docs/subsystems/invariants.md#a-crashed-run-renders-as-crashed-never-as-nothing)
-- **The board offers a hand resume exactly when the watchdog will not spawn one — absent a stop request, which suppresses both sides — and that is one
-  function, not two agreeing expressions.** `watchdogStoodDown`
-  (`shared/agent.ts`) is read by `watchdog.service.ts`'s `visit()` and by whichever surface offers the click — `RunStrip` until task-37, NOTHING in between, and
-  `RunControls` from task-38, which is ONE reader for both surfaces that offer it (the Runs detail head and the Watchdog page's rows draw the same component, so
-  `WatchdogMonitor` must never call the predicate itself). `test/watchdog/watchdog-coupling.test.tsx`'s reader list is an exact set for that reason. Its three inputs
-  `spawningEnabled()`, `watchdogExhausted` (`attempts >= maxAttempts`) and bug-35's `watchdogFailing` (`consecutiveFailures >= maxAttempts`) are single
-  implementations too, all three DERIVED and never stored; `failing` is a REQUIRED property with no default, so a caller cannot opt out of the third and put
-  the board back to offering Resume while the sweeper still spawns. Pinned by
-  `test/watchdog/watchdog-coupling.test.tsx` and `test/watchdog/watchdog-sweep.test.ts` driving both sides from one table of hand-checked verdicts. A usage-limit
-  hold is deliberately NOT an input: the sweeper defers its spawn rather than standing down, so the board offers no Resume under a hold; the Runs band's `warn`
-  pill (`usageHoldChipText`/`usageHoldChipTitle`, `lib/usage-hold.ts`, off `useOrchestratorRuns`' `usageHold`, dropped by the render's own clock) says why — the
-  hold of the account new launches run on, else of a crashed run the last sweep kept back on another (`heldElsewhere`). Why:
-  [invariants.md](docs/subsystems/invariants.md#the-resume-coupling-the-board-offers-a-hand-resume-exactly-when-the-sweeper-will-not)
-- **The launch sheet's model/effort pickers seed from Settings, never the last launch** (`dispatchDefaultModel` / `dispatchDefaultEffort` in
-  `client/src/lib/settings.ts`, clamped against `MODELS`/`EFFORTS`). Permission mode has no stored default — it comes from `plan.defaultMode`, clamped to the
-  ceiling of the machine Run on picks (`useRunOn`'s `ceiling`: Home's own, or a remote offer's `maxPermission`, `null` reading as `plan`), and only in render, so
-  going back to Home gives the pick back. The execute sheet's Finish picker seeds the same way from `executeDefaultFinish` (clamped by `pickOne` over `EXECUTE_FINISHES`), and its Base
-  select seeds to the literal `main` every open — a base is never stored. The JIRA launch sheet narrows this one step, never toward the last launch: its model and
-  effort seed from the current action's stored pair (a skill's own, or `builtinModels` for a built-in), else Settings. Why:
-  [invariants.md](docs/subsystems/invariants.md#launch-sheet-modeleffort-pickers-seed-from-settings-never-the-last-launch)
-- **"Queue wait is not work."** `itemDurationMs` (`client/src/lib/run-time.ts`) is the one implementation of "how long did this item take"; machine time
-  (`runStageTotals`) excludes `pending` too; `MACHINE_STAGES` is the closed list of what counts. Why:
-  [invariants.md](docs/subsystems/invariants.md#queue-wait-is-not-work)
+- **An environment-level block hides the dispatch control; the per-item ones disable it.** Never turn a hidden one into a disabled button (`dispatchGate`,
+  `shared/agent.ts`); the Jira `Run ▾` is the exception. `itemLadderBlock` holds the ladder's order. `DispatchButton` must not learn `executeHeldBlock`. Only a
+  lone visibility block re-asks on click (`GatedChip`). Both `ItemModal` mounts pass the same write callbacks (`test/items/archive.test.tsx`).
+- **Run ▾ on a Jira card is never hidden for the dashboard's sake: Copy prompt is its second exit, and only Start hides.** Do not hide it on `BM_AGENTS` off to
+  match the Board (`components/jira/JiraRunMenu.tsx`). `JiraLaunchSheet` asks `projectDispatchGate` and draws `Start` only on `enabled` or `disabled`; `Copy
+  prompt` never waits on the gate.
+- **A Jira surface reads the stored settings through `useJiraContext().config`, one of three states, and `data` does not carry them.** Never cast past it
+  (`lib/jira-config.ts`). `loading` and `unreadable` draw no "none stored" sentence; `unreadable` offers no write. A surface holding typed text reads
+  `useLastReadConfig`. Add a new surface to `test/jira/jira-config-states.test.tsx`.
+- **The review button is the MR's, not Run ▾'s: `JiraRunMenu` never offers `review`, and the Delivery tab's next row opens the launch sheet already set.** It
+  draws per target with an open lead MR (`components/jira/NextRow.tsx`); `reviewGate` (`ReviewRow.tsx`) is the one live-session gate for split, chevron and
+  ghost. No drawn label names the bot (`lib/review-copy.ts`). Dispatch's 409s stay the authority.
+- **A crashed run renders as crashed, never as nothing.** Badges, card live strips and `runClaimBlock` stay freshness-based; the Runs page is not:
+  `MergedRun.live` is the data authority, `isLive` the presentation gate, badges read `runStatusChip` (`lib/run-stage.ts`). A crashed run is a Live sheet row
+  (`splitLive`). `crashed` is not a `RunStatus`.
+- **`useOrchestratorRuns` polls while any run is `running`, fresh or not** — remote runs and `remoteStarting` entries too, through one coalesced request, never
+  a second in flight. `WatchdogMonitor`'s `onRunsStale` is keyed on the watchdog status alone, never on `runs`. The runs route arms the sweeper for a
+  terminal-started run; `GET /api/agents/watchdog` must not.
+- **The board offers a hand resume exactly when the watchdog will not spawn one — absent a stop request, which suppresses both sides — and that is one function,
+  not two agreeing expressions.** `watchdogStoodDown` (`shared/agent.ts`); `failing` stays required. Only `RunControls` offers Resume. A usage hold is not an
+  input. Pinned by `test/watchdog/watchdog-coupling.test.tsx`.
+- **The launch sheet's model/effort pickers seed from Settings, never the last launch** (`client/src/lib/settings.ts`; `LaunchSheet.tsx`). Permission mode has
+  no stored default: it is `plan.defaultMode`, clamped in render to the picked machine's ceiling. A base is never stored; it seeds `main`. The Jira sheet seeds
+  the action's stored pair, else Settings.
+- **"Queue wait is not work."** Read how long an item took from `itemDurationMs` (`client/src/lib/run-time.ts`), never by subtracting stamps yourself; machine
+  time (`runStageTotals`) counts `MACHINE_STAGES` only, so `pending` is never added to any total.
 - **A client poller built on `useCoalescedFetch` never has two of its own requests in flight: its timer is armed by an answer, and a trigger that lands
   mid-flight folds into one follow-up (`useTrackers`, `useJira` and `useJiraMentions` are the deliberate exceptions, #231).** `lib/coalesced-poll.ts`
   (`createCoalescedPoll`, pure

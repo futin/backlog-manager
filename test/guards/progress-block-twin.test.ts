@@ -5,8 +5,8 @@ import { runMjs } from '../helpers/mjs-twin';
 /**
  * Whether a session is already grooming or executing an item is asked twice before an unattended run takes it: by the board, whose Orchestrate sheet leaves
  * such an item out (`splitInProgress`, through `client/src/lib/item-progress.ts`'s `progressBlock`), and by the runner, whose gate turns it `ungroomed`
- * (`orchestrate.mjs`'s `inProgressGate`). A skill's `tools/` imports nothing from `client/` or `shared/`, so the runner holds a hand COPY. Two copies that
- * disagree are a sheet that hides an item the run then takes, or one that offers an item the run then skips.
+ * (`orchestrate.mjs`'s `inProgressGate`, #1013). A skill's `tools/` imports nothing from `client/` or `shared/`, so the runner holds a hand COPY.
+ * Two copies that disagree are a sheet that hides an item the run then takes, or one that offers an item the run then skips.
  *
  * Every answer is stated by hand, never derived from either side, so a red case names the copy that moved. The two sides take the same fixed `NOW`: the runner's
  * copy takes its clock as an argument for this suite's sake. A red case means the copies disagree — change BOTH, never only the side this suite reads.

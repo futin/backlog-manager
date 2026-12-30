@@ -78,17 +78,9 @@ paths: ["server/src/items/**", "server/src/git-run.util.ts", "server/src/release
   vocabulary — `resolveTrackerIds` proves an id against `ItemsService` where the files path proves it against a directory scan, accepts `#31`, this project's own URN and a
   bare `31` (a URN naming another repo, compared case-insensitively, is a 400 — #270), and **emits bare digits alone**, so no `#` reaches the prompt. Why:
   [invariants.md](docs/subsystems/invariants.md#a-tracker-project-has-no-item-files-and-that-shows-up-in-three-places)
-- **The middle rung of "last touched" comes from git, not the item file.** `lastCommit` (`server/src/items/git-dates.util.ts`) is the committer date of the last
-  commit touching the file, keyed relative to the project path; every failure degrades to `created`, never throws. The container needs `git` installed and
-  `safe.directory` in system config (Dockerfile). Memoised per project against the commit `HEAD` points at, read off the filesystem (`headSha`: detached sha, else the loose ref then `packed-refs`, in
-  `commondir` for a linked worktree — never a spawn), falling back to the mtimes of `index` and `logs/HEAD` when it cannot be resolved (#747); `scanProject`'s
-  per-file parse memo (`scan.util.ts`, keyed on each file's `ino`+`size`+`mtimeMs`+`ctimeMs`, `lastCommit`/`project`/`projectPath` applied per scan) is the
-  other memo in `items/`, and `FilesSource.find` scans only the projects whose realpathed `backlog/` holds the ref. Since #277
-  `lastCommitDates` is async and ALSO shares one in-flight spawn: concurrent misses for the same project and the same fingerprint get the one pending promise
-  instead of each spawning git; a caller whose fingerprint differs is not handed it (that spawn began before whatever moved the key); the entry is dropped
-  when the spawn settles, and a failed read (timeout, not a repo) is neither memoised nor kept pending, so the next call asks again. That sharing belongs to
-  this function ALONE — see the `uncommitted` bullet below. Why:
-  [invariants.md](docs/subsystems/invariants.md#the-middle-rung-comes-from-git-not-the-item-file)
+- **The middle rung of "last touched" comes from git, not the item file.** `lastCommit` (`server/src/items/git-dates.util.ts`) never throws: every failure
+  degrades to `created`. The container needs `git` and `safe.directory` (Dockerfile). Its memo is keyed on the `HEAD` commit; in-flight sharing belongs to this
+  function alone.
 - **The Orchestrate sheet's `uncommitted` flag is read from git per request, memoised nowhere, and must never join the memo one file over.**
   `uncommittedItemPaths` (`server/src/items/uncommitted.util.ts`), behind `GET /api/items/uncommitted`, is the one implementation. The question is "differs from
   the run's base" — `?base=`, the sheet's picked branch, proved by `resolveBaseBranch` like the orchestrate route's and defaulting to `main` (#254) — never
