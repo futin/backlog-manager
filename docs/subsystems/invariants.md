@@ -1163,9 +1163,9 @@ as being about one item, so treat the number as a rough complexity signal and ad
 `skills/backlog/tools/backlog.mjs`.
 
 Three other keys a tool writes are not lifecycle keys. `plan-review:` is a gate on execute, read by presence, any value but `false` counting: a tick's groom
-writes it in the same write as the plan, a person approves by deleting the line, and on a tracker project it is the `plan-review` label. `groomed-at:` (#322) is
-the commit a plan was written against: `new` writes it for a bug or a task, a groom's `stop` re-stamps it and `import` carries it over, as a `bm:groomed-at`
-line in the issue's body on a tracker project. `drift` derives staleness from it without storing it
+writes it in the same write as the plan (not for an issue a repo writer filed), a person approves by deleting the line, and on a tracker project it is the
+`plan-review` label. `groomed-at:` (#322) is the commit a plan was written against: `new` writes it for a bug or a task, a groom's `stop` re-stamps it and
+`import` carries it over, as a `bm:groomed-at` line in the issue's body on a tracker project. `drift` derives staleness from it without storing it
 ([drift](skills.md#groom-drift-the-anchor-drift-the-marker-and-the-mark-322)). `points:` gates nothing by itself: only a limit a person sets holds an item back
 by it, and setting it leaves `updated:` alone, so a score never brings an old item back from Archive.
 

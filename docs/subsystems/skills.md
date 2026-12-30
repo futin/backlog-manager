@@ -429,9 +429,9 @@ job's prompt carries, in the same values.
 
 **The breaker is `decide`'s step 3b.** After the lock step and before any API read, `decide` answers `idle`, reason `halted: N failures in a row (halt after M)
 — reset on the board, Runs › Ticks`, once the streak of `state.json`'s `recent` reaches `haltAfter` (`$BM_TICK_FILE`, 1–10, default 3). A halt is never stored,
-and only a person's Reset clears it; `released` (below) neither counts nor resets. `status` prints a `breaker:` and a `caps:` line, and `status --json` carries
-`breaker: { streak, haltAfter, halted, resetAt, settings }` and `caps: { maxPlans, maxPrs, maxPoints, source }`. The walk is `streakOf`
-(`tick-breaker.mjs`), whose header says why the breaker exists and names its server copy.
+and it never expires: a person's Reset, a higher `haltAfter` or a later `ok` ends it; `released` (below) neither counts nor resets. `status` prints a `breaker:`
+and a `caps:` line, and `status --json` carries `breaker: { streak, haltAfter, halted, resetAt, settings }` and `caps: { maxPlans, maxPrs, maxPoints, source }`.
+The walk is `streakOf` (`tick-breaker.mjs`), whose header says why the breaker exists and names its server copy.
 
 **`released` is an environment failure, proved by the boot stamp.** On a tracker project a tick's lock records the `bootedAt` that `GET /api/health` answered;
 when `record … failed` finds health down or a different `bootedAt`, the API restarted under the tick and the item is not at fault, so the tool stores `released`
