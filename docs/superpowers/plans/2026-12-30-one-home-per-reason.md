@@ -129,7 +129,7 @@ PR title: `test(guards): check the doc paths and sections that code names`
 **Files:**
 - Create: `test/guards/doc-paths.test.ts`
 - Modify: `scripts/ci-scope.test.mjs` (the `expect` map of "this repo's doc and skill guards are selected by the files they read"), every file whose reference
-  is dead today
+  turns out to be dead
 - Reference to port: `/Users/andrejajevtic/Documents/custom-projects/claude-agents-dashboard/test/guards/doc-paths.test.ts` (its behaviour and fixtures; that
   repo has no Jest)
 
@@ -137,16 +137,18 @@ PR title: `test(guards): check the doc paths and sections that code names`
 
 **Behaviour:**
 - Scans the text files under `server/`, `client/`, `shared/`, `skills/`, `scripts/`, `agents/`, `test/`, `.github/`, and `CLAUDE.md`, `.claude/*.md`,
-  `.claude/rules/*.md`, `.env.example`, `docker-compose*.yml`, `Dockerfile`. Skips `node_modules`, `dist` and dot folders, so never `.claude/worktrees/`, and
-  never opens `.env`.
+  `.claude/rules/*.md`, `.env.example`, `docker-compose*.yml`, `Dockerfile`. Inside those roots it skips `node_modules`, `dist` and dot folders. It never reads
+  `.claude/worktrees/` or `.env`.
 - A reference is `docs/overview.md`, `docs/subsystems/<name>.md`, `docs/workflows/<name>.md`, `.claude/rules/<name>.md`, `.claude/DESIGN.md`, or a bare
   `DESIGN.md`. The file must exist. A glob, a template and a bare folder are no reference.
-- A section directly after a path must exist in that doc: `#anchor` is a heading's anchor (GitHub's rule, as `slugify` in `claude-rules.test.ts`), `§name`
-  starts a heading or a bold lead-in, up to a word's end, case ignored. After a DESIGN path, `§8.9.1` must be a numbered heading. `#123` is an issue number.
+- A section directly after a path must exist in that doc: `#anchor` is the anchor of a heading of any level (GitHub's rule, as `slugify` in
+  `claude-rules.test.ts`, which itself reads only `##` and `###`), `§name` starts a heading or a bold lead-in, up to a word's end, case ignored. `, "Title"` and
+  ` ("Title")` directly after a path name a section the same way as `§`, because about as many citations use that form. After a DESIGN path, `§8.9.1` must be a
+  numbered heading. `#123` is an issue number.
 - Markdown links between `README.md`, `CLAUDE.md`, `docs/overview.md`, `docs/subsystems/*.md`, `docs/workflows/*.md`, `.claude/DESIGN.md` and
   `.claude/rules/*.md`: a `#anchor`, with or without a file before it, must be a heading of the target. A heading inside a code fence is none.
 - An exceptions list of `{ file, reference, why }`; an entry that excuses nothing fails the suite.
-- The file names `'CLAUDE.md'`, `'.claude'`, `'rules'`, `'docs'`, `'subsystems'`, `'workflows'` in quotes on code lines, so `ci-scope` picks it.
+- The file names `'CLAUDE.md'`, `'README.md'`, `'.claude'`, `'rules'`, `'docs'`, `'subsystems'`, `'workflows'` in quotes on code lines, so `ci-scope` picks it.
 
 **Test cases** (on inline fixtures, before the case over the real tree):
 1. A path in a line comment, a string and a block comment is read with its 1-based line.
@@ -158,22 +160,25 @@ PR title: `test(guards): check the doc paths and sections that code names`
 7. `DESIGN.md §8.9.1` passes with the heading `#### 8.9.1 Board` and fails without it; `DESIGN.md §8.9` does not pass on `### 8.90`.
 8. A markdown link `[x](invariants.md#gone)` from another reference doc is reported; `[x](#here)` resolves in its own file; a heading inside a fence does not
    count.
-9. An exception excuses its one reference in its one file; one that excuses nothing is reported.
-10. The scan of the real tree reads no path under `.claude/worktrees/` and reads more than 300 references (a scan that finds nothing must not pass).
-11. The real tree: no dead reference, no unused exception.
+9. `a.md, "First part"` and `a.md ("First part")` read as the section `First part`, also when the quote starts on the next comment line; `a.md says "x"` names
+   none.
+10. An exception excuses its one reference in its one file; one that excuses nothing is reported.
+11. The list of scanned files holds `.env.example` and no other `.env*` file, holds nothing under `.claude/worktrees/`, and the scan reads more than 300
+    references (a scan that finds nothing must not pass).
+12. The real tree: no dead reference, no unused exception.
 
-- [ ] **Step 1:** Write cases 1 to 10 with a stub, see them fail, implement, see them pass.
-- [ ] **Step 2:** Run case 11. It fails on references that are dead today; at least
-  `invariants.md#why-runclaimblock-has-to-exist-at-all-and-why-it-is-one-function` and
-  `invariants.md#which-object-describes-a-run-right-now--the-three-tiers-behind-pickauthority` are. Fix each at its source: point it at the right section, or
-  drop the link when the comment already gives the reason. List every fix in `pr-1/table-1.md`.
-- [ ] **Step 3:** In `scripts/ci-scope.test.mjs`, expect `test/guards/doc-paths.test.ts` for `CLAUDE.md`, `.claude/rules/board.md`, `.claude/DESIGN.md`,
-  `docs/overview.md`, `docs/subsystems/invariants.md`, `docs/subsystems/api.md` and `docs/workflows/ci.md`. Run `node --test scripts/ci-scope.test.mjs`.
+- [ ] **Step 1:** Write cases 1 to 11 with a stub, see them fail, implement, see them pass.
+- [ ] **Step 2:** Run case 12. Fix each dead reference at its source: point it at the right section, or drop the link when the comment already gives the reason.
+  List every fix in `pr-1/table-1.md`; an empty list is a valid result.
+- [ ] **Step 3:** In `scripts/ci-scope.test.mjs`, expect `test/guards/doc-paths.test.ts` for `CLAUDE.md`, `README.md`, `.claude/rules/board.md`,
+  `.claude/DESIGN.md`, `docs/overview.md`, `docs/subsystems/invariants.md`, `docs/subsystems/api.md` and `docs/workflows/ci.md`. Run `node
+  scripts/test-tmpdir.mjs scripts/ci-scope.test.mjs`.
 - [ ] **Step 4:** Name the suite in `docs/workflows/ci.md`, in "Docs are not test-free here". Run typecheck, the new suite and `claude-rules.test.ts`. Commit.
 
 ### Task 2: The reworded rule and the docs-sync entries
 
-**Files:** Modify `CLAUDE.md`, `.claude/rules/tests.md`, `docs/.docs-sync.yml`, `docs/workflows/remote-machine.md`
+**Files:** Modify `CLAUDE.md`, `.claude/rules/tests.md`, `docs/.docs-sync.yml`, `docs/workflows/remote-machine.md`, and the header comments of
+`test/guards/claude-rules.test.ts` and `test/helpers/rule-tiers.ts`, which describe the tiers
 
 - [ ] **Step 1: remote-machine.md, first.** Read all of it against the code it names. Correct what is false. Give it a provenance stamp in the form the other
   docs carry, with the sources it describes and `verified:` at `main`'s commit `6df4c0175a74c8f9f80372be717f28abc1eb1121`. Add it to `docs/.docs-sync.yml` as
@@ -196,11 +201,12 @@ PR title: `docs(board): give each client rule one home`
 Move pass over Task 3's sections (9,500 words) and their bullets in `.claude/rules/board.md`. `client/src/lib/run-stats.ts` cites two anchors of *Queue wait is
 not work*; its comments keep the reason and drop the link. The bullet that links *A starting entry blocks what a run file blocks* and the three that link
 watchdog subsections (*The Resume coupling*, *A crashed run renders as crashed* twice) are shortened to at most 80 words and lose their link: the parent
-sections have their home in `dispatch-watchdog.md`, and branch 3 rewrites them.
+sections have their home in `dispatch-watchdog.md`, and branch 3 rewrites them. The bullet *The middle rung of "last touched" comes from git* in
+`.claude/rules/items.md` links a subsection this task cuts, so it is cut here too, to at most 80 words without a link.
 
 ### Task 4: Escape, pollers, settings pages, the rail
 
-Move pass over Task 4's sections (11,300 words) and their bullets in `.claude/rules/board.md`. Also:
+Move pass over Task 4's sections (11,300 words), their bullets in `.claude/rules/board.md`, and the eight bullets there that link no section. Also:
 - Delete `test/guards/dialog-count-docs.test.ts`; its assertions are rows of the table. Drop its two expectations from `scripts/ci-scope.test.mjs` and its name
   from `docs/workflows/ci.md`. `docs/subsystems/invariants.md` in that map then expects `doc-paths.test.ts` alone.
 - The header line of `.claude/rules/board.md` says what the file is now.
@@ -230,7 +236,9 @@ grace and attempts contract and why the settings file is a directory mount. The 
 
 Move pass over Task 8's sections (10,600 words) and all of `.claude/rules/items.md`, `security.md` and `database.md`, header lines included. The one-program
 rules that stay because `CLAUDE.md` links them (*uncommitted flag*, *never spawns git synchronously*, *never writes git*) are cut the hardest: what each
-forbids, the incident, and the enforcing file.
+forbids, the incident, and the enforcing file. `backlog.test.mjs` pins that the in-review label goes on "after §8’s push"; the sentence stands in *The thirteen
+item-write routes*, which goes. The contract binds the execute skill and the tool, so it moves as one sentence into *The claim protocol*, and the pin follows
+its wording.
 
 ### Task 9: `docs/subsystems/api.md`
 
@@ -267,7 +275,8 @@ Move pass over Task 12's sections (7,600 words), their bullets in `.claude/rules
 
 Move pass over Task 13's sections (9,200 words) and the other bullets of `.claude/rules/skills.md`, header line included. The import bullet keeps `marker first`
 and `bm:imported`, which `backlog.test.mjs` looks for. `git diff main...origin/execute/1045 -- .claude/rules/skills.md docs/subsystems/skills.md` shows open
-work on both files: what it says is true only once that branch merges, so it is not copied; the report names the bullet and the place where it will conflict.
+work on both files: what it says is true only once that branch merges, so it is not copied. Branch 5 is merged after that branch instead, as the spec allows;
+the report names the bullet and the place where it will conflict, for the hand-over.
 
 ### Task 14: Tests and scripts
 
@@ -279,8 +288,9 @@ and falls under the 80-word cap. The opening of `invariants.md` gets the one lin
 ### Task 15: `docs/subsystems/skills.md` and `releases.md`
 
 Move pass over both files (14,300 words). `skills.md` keeps the CLIs' exit codes, the files they write, and what each skill may touch. `releases.md` loses its
-client half. Test comments cite sections of `skills.md` in quotes ("The PR origin stamp", "Descriptions carry routing only", "The plugin install"): repoint each
-one whose section goes. Then `pr-5/body.md`.
+client half. Test and tool comments cite sections of `skills.md` in quotes ("The PR origin stamp", "Descriptions carry routing only", "The plugin install"):
+repoint each one whose section goes. *The PR origin stamp* is cited in both copies of `origin-stamp.mjs`, which must stay byte-identical, so both change
+together. Then `pr-5/body.md`.
 
 ---
 
@@ -306,8 +316,8 @@ Move pass over Task 19's sections (6,500 words) and their bullets in `.claude/ru
 
 ### Task 20: The claim protocol, markers, pins, holds
 
-Move pass over Task 20's sections (8,200 words) and the other bullets of `tracker.md`, header line included. `backlog.test.mjs` pins that the in-review label
-goes on "after §8’s push": the kept section states that contract, and the pin follows its wording.
+Move pass over Task 20's sections (8,200 words) and the other bullets of `tracker.md`, header line included. The sentence Task 8 moved into *The claim protocol*
+(the in-review label goes on after §8’s push) stays, with its pin in `backlog.test.mjs`.
 
 ### Task 21: The 120-word cap and the overview
 
@@ -332,8 +342,8 @@ Each task runs the move pass over its sections of `.claude/DESIGN.md`. A section
 keeps the decision with the alternative it beat; what a component or its CSS already shows (sizes, colours, order of parts, copy) goes. Sections 1 to 7 stay
 untouched. `design-guards.test.ts`, `daylight-contrast.test.ts` and `motion-style.test.ts` run in every task whose CSS comments change.
 
-### Task 22: §8.9 Jira, first half (10,400 words)
-### Task 23: §8.9 Jira, second half (10,400 words)
+### Task 22: §8.9 Jira, its opening, §8.9.1 and §8.9.2 (10,900 words)
+### Task 23: §8.9.3 to §8.9.7 (9,900 words)
 ### Task 24: §8.3 Board, §8.4 Runs, §8.5 Archive (10,400 words)
 ### Task 25: §8.6 Settings, §8.7 Overlays, §8.11 GitHub › PRs (11,300 words)
 ### Task 26: §8.0 to §8.2, §8.8, §8.10, §8.12 (6,400 words), then `pr-7/body.md`
@@ -359,7 +369,11 @@ string.
 
 - [ ] Whole range `main..docs/one-home-7-design`: `code-unchanged.mjs main` lists only test files; `pnpm run typecheck`; every suite in *Tests that read doc
   text*; the docs-sync checker shows no dead link and no layout violation (stale stamps are expected until branch 8).
-- [ ] Word counts per doc, before and after. Copy the PR bodies, tables and `to-file.md` files to the shared notes folder.
+- [ ] Word counts per doc, before and after. Copy the PR bodies, tables and `to-file.md` files to the shared notes folder,
+  `/Users/andrejajevtic/Library/Application Support/Claude/side-session-notes/local_36764b0d-c932-4972-bcd3-6ec2f91ae1b2`.
+- [ ] Write the hand-over list for the user, with exact commands: board runs and ticks in this repo are off, on both machines, while a cut PR is open;
+  `origin/execute/1045` merges before branch 5; before each merge, `main` is merged into the branch, and every passage `main` changed in a doc the branch cuts
+  goes through the move pass again; each entry of `to-file.md` is filed and its number goes into the PR body.
 - [ ] Park branch 8: after 7 merges, on a branch from `main`, read every kept doc in full, restamp it, set the caps of the spec's section 7 in
   `docs/.docs-sync.yml` (`invariants.md` 700, `README.md` 550, no raised cap on `api.md`, `board.md`, `jira.md`, `skills.md`), and list for the user any doc
   still over its cap.
