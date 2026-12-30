@@ -172,12 +172,14 @@ branch from the ticket's last linked session, resolved against live state — [j
 sends no key. A remote pick hides it, and it waits for `useRunOn`'s `loading` the way a groom's Finish does. Under Desktop, permission mode, model, effort and
 remote control are disabled, not hidden, beside a line saying the app uses its own, and the launch button reads `open in desktop`; the answer carries no session
 id, so the sheet says `Opened in the desktop app` instead of linking to a session. The toolbar Orchestrate control opens `OrchestrateSheet`, which has two
-sides, `Execute | Groom`. Groom is described under [Groom groups](#groom-groups); what follows is Execute, which it left as it was: three steps inside
-a `FormSheet`, with Start on the last one alone so it never sits under a scroll region whose length is the project's queue. The sheet itself holds only `step`:
-the run's state, its three reads and Start are `hooks/useOrchestrateDraft.ts`'s, the derivations `lib/orchestrate-draft.ts`'s, and each step is a presentational
-view under `board/orchestrate/` over the one `OrchestrateDraft` the hook returns (#306):
+sides, `Execute | Groom`. Groom is described under [Groom groups](#groom-groups); what follows is Execute, which it left as it was but for its list, now the
+groomed items alone: three steps inside a `FormSheet`, with Start on the last one alone so it never sits under a scroll region whose length is the project's
+queue. The sheet itself holds only `step`: the run's state, its three reads and Start are `hooks/useOrchestrateDraft.ts`'s, the derivations
+`lib/orchestrate-draft.ts`'s, and each step is a presentational view under `board/orchestrate/` over the one `OrchestrateDraft` the hook returns (#306):
 
-1. **Items.** Previews the queue and selects a subset of it, flagging with an `uncommitted` chip every row whose file on disk is not the file at `main`, and a
+1. **Items.** Previews the queue, the open bugs and tasks that are groomed, and selects a subset of it (an ungroomed one is on the Groom side, and in no
+   count here; an untouched sheet sends no `ids`, so one groomed before its turn still joins the run), flagging with an `uncommitted` chip every row whose
+   file on disk is not the file at `main`, and a
    note that states only the fates actually present, each with its own count — absent from `main` is skipped in the run's own words (`not committed on main`),
    present-but-stale is gated and run on `main`'s bytes — read per row from the endpoint's `absent`, plus a `deselect uncommitted (N)` control. Fed once per
    sheet open, and again per base picked (#254 — every `main` here reads as the picked base), by `GET /api/items/uncommitted?base=`, rendering nothing at all on
@@ -189,8 +191,8 @@ view under `board/orchestrate/` over the one `OrchestrateDraft` the hook returns
    `progressBlock`), and the hidden line counts it first: `3 hidden: 1 in progress, 2 above 5`. An untouched sheet still posts no `ids` for it, because the
    runner gates the same item itself. It keeps its tick, or its untick, for when it is released, and an unticked one makes the sheet post `ids`, so it cannot
    come back through a whole-queue run. An item on hold is listed, because it waits for the reader, but cannot be ticked, and its row says why; it is in no
-   count and no request, and keeps its tick the same way (`splitHeld`). When every open bug and task is in progress the sheet says so in place of the list and
-   refuses to go on, and when all that is left is on hold it refuses with a sentence of its own.
+   count and no request, and keeps its tick the same way (`splitHeld`). When every groomed bug and task is in progress the sheet says so in place of the list and
+   refuses to go on, when all that is left is on hold it refuses with a sentence of its own, and with nothing groomed at all it says that and refuses too.
 2. **Order.** Hand-orders that selection with ↑/↓ and a reset (`order: string[] | null`, `null` meaning queue order, reconciled against the live queue every
    render, never stored resolved). Under a points limit it lists only the items in the run, and says that a
    reset does not lift the limit. The screen says a `runner-fix:` item may still hoist above the chosen order, and that it cannot tell which.

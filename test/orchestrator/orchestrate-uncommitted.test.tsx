@@ -212,7 +212,7 @@ describe('OrchestrateSheet — the uncommitted flag', () => {
     expect(within(row('task-3')).queryByText('uncommitted')).not.toBeInTheDocument();
     // The row stays selectable and stays in the list: the run really will
     // queue it, gate it and report it, and this screen has no authority to
-    // decide otherwise (the same rule that keeps an ungroomed row enabled).
+    // decide otherwise.
     expect(screen.getByLabelText('select task-2')).toBeEnabled();
     expect(screen.getByLabelText('select task-2')).toBeChecked();
   });
@@ -340,17 +340,15 @@ describe('OrchestrateSheet — the uncommitted flag', () => {
 
   /**
    * Review round 2 (Minor). The note used to open `N items groomed on disk
-   * only` for every flagged row, while `queue` deliberately lists ungroomed
-   * bugs and tasks as well — so a flagged-and-ungroomed row was described as
-   * groomed, the one blanket claim left in a sentence whose whole point is not
-   * making blanket claims. The phrase stays (it is task-29's shared wording,
-   * and this screen's only link to it) but is now scoped as the name of the
-   * usual case rather than asserted of the whole set.
+   * only` for every flagged row, which is false of one groomed at `main` and
+   * edited since. The phrase stays (it is task-29's shared wording, and this
+   * screen's only link to it) but is scoped as the name of the usual case
+   * rather than asserted of the whole set.
    *
-   * The fixture is the case that made it false: one flagged row, `groomed:
-   * false`, so `deriveAction` labels it `groom` and it is still previewed.
+   * An ungroomed item is not on this side of the sheet at all, so a flagged
+   * one is in no count here either.
    */
-  it('case 17c: does not call a flagged-and-ungroomed row groomed', async () => {
+  it('case 17c: names the usual case without claiming it of every row, and counts no ungroomed item', async () => {
     const UNGROOMED = fakeItem({
       id: 'bug-9',
       title: 'Ungroomed bug',
@@ -358,15 +356,11 @@ describe('OrchestrateSheet — the uncommitted flag', () => {
       groomed: false,
       path: '/abs/alpha/backlog/bugs/open/bug-9.md'
     });
-    stub({ paths: [UNGROOMED.path], absent: [], known: true });
+    stub({ paths: [UNGROOMED.path, TASK_2.path], absent: [], known: true });
     renderSheet([UNGROOMED, TASK_2]);
 
     const note = await screen.findByTestId('orchestrate-uncommitted-note');
-    // The row really is on the list, labelled `groom` — this is not a case
-    // about filtering it out.
-    expect(within(row('bug-9')).getByText('uncommitted')).toBeInTheDocument();
-    // The count sentence claims a difference from main and nothing about
-    // grooming; the shared phrase survives only as a parenthetical.
+    expect(screen.queryByText('Ungroomed bug')).not.toBeInTheDocument();
     expect(note).toHaveTextContent('1 item differs from main');
     expect(note.textContent ?? '').not.toMatch(/1 item groomed on disk only/);
     expect(note).toHaveTextContent(/"groomed on disk only", in the usual case/);

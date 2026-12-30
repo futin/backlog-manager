@@ -207,7 +207,7 @@ describe('ItemsStep', () => {
     unmount();
     render(<ItemsStep draft={makeDraft({ items: [], maxPoints: 5 })} />);
     expect(picker()).toHaveDisplayValue('5');
-    expect(screen.getByText('nothing in this queue is scored 5 or below. Raise the limit, or pick any.')).toBeInTheDocument();
+    expect(screen.getAllByText('nothing groomed and open in this project')).toHaveLength(1);
   });
 
   it('draws every row’s points, or a dash, with a name a screen reader can read', () => {
@@ -268,7 +268,7 @@ describe('ItemsStep', () => {
   describe('an item on hold', () => {
     const HOLD: ItemHold = { kind: 'parked', at: daysAgoStamp(1), commentId: 9001, run: 'run-1' };
     const onHold = (n: number, points: Points): BacklogItem => ({ ...scored(n, points), hold: HOLD });
-    const FOUR = [scored(1, 2), onHold(2, 3), scored(3, 8), { ...onHold(4, 1), groomed: false }];
+    const FOUR = [scored(1, 2), onHold(2, 3), scored(3, 8), scored(4, 1)];
     const box = (id: string) => screen.getByRole('checkbox', { name: `select ${id}` });
 
     it('is listed in its place, cannot be ticked, and says why on the row and to a screen reader', () => {
@@ -312,9 +312,22 @@ describe('ItemsStep', () => {
     });
   });
 
+  it('lists no ungroomed item, nor counts it as hidden, and does not blame a session for a queue that is only ungroomed', () => {
+    const ungroomed = item({ id: 'task-b', title: 'second', path: B.path, groomed: false });
+    const { unmount } = render(<ItemsStep draft={makeDraft({ items: [A, ungroomed] })} />);
+    expect(boxes().map((b) => b.getAttribute('aria-label'))).toEqual(['select task-a']);
+    expect(screen.getByText(/^1 of 1 selected/)).toBeInTheDocument();
+    expect(screen.queryByText(/hidden:/)).not.toBeInTheDocument();
+    unmount();
+    // Being groomed right now: still nothing a run could take, and "already being worked on" is a sentence about groomed items.
+    render(<ItemsStep draft={makeDraft({ items: [{ ...ungroomed, started: daysAgoStamp(0), phase: 'groom' }] })} />);
+    expect(screen.getByText('nothing groomed and open in this project')).toBeInTheDocument();
+    expect(screen.queryByText(ALL_IN_PROGRESS)).not.toBeInTheDocument();
+  });
+
   it('still says nothing is groomed and open when there is nothing at all', () => {
     render(<ItemsStep draft={makeDraft({ items: [] })} />);
-    expect(screen.getByText('nothing groomed and open in this project')).toBeInTheDocument();
+    expect(screen.getAllByText('nothing groomed and open in this project')).toHaveLength(1);
     expect(screen.queryByText(ALL_IN_PROGRESS)).not.toBeInTheDocument();
   });
 });
@@ -349,7 +362,7 @@ describe('OrderStep', () => {
 
   // The queue is polled, so it can empty while this step is open; the run is then refused, and must not be described as one that will drain.
   it('gives the refusal, not a promise to drain, when a limit leaves nothing to arrange', () => {
-    render(<OrderStep draft={makeDraft({ items: [], maxPoints: 5 })} />);
+    render(<OrderStep draft={makeDraft({ items: [scored(4, 8)], maxPoints: 5 })} />);
     expect(screen.queryByText(/will drain whatever the gate finds/)).not.toBeInTheDocument();
     expect(screen.getByText('nothing in this queue is scored 5 or below. Raise the limit, or pick any.')).toBeInTheDocument();
   });
@@ -365,9 +378,9 @@ describe('OrderStep', () => {
     expect(screen.queryByText(/will drain whatever the gate finds/)).not.toBeInTheDocument();
   });
 
-  it('still promises to drain over a queue with nothing in it at all', () => {
+  it('says nothing is groomed over a queue with nothing in it at all', () => {
     render(<OrderStep draft={makeDraft({ items: [] })} />);
-    expect(screen.getByText('nothing to arrange — this run will drain whatever the gate finds')).toBeInTheDocument();
+    expect(screen.getByText('nothing groomed and open in this project')).toBeInTheDocument();
   });
 });
 

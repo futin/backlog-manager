@@ -57,15 +57,17 @@ export interface QueueRow {
  * run may re-gate an item to a different VERDICT, not that whole sections
  * are out of scope. This is the last screen before a multi-hour unattended
  * operation, so it lists what the run will actually consider and nothing
- * else. An ungroomed bug or task stays in the list, labelled `groom`,
- * because the run really will look at it and really will report it as
- * ungroomed — that is information, not noise.
+ * else.
+ *
+ * An ungroomed bug or task is left out for the same reason: a run does nothing with one but report it, and the sheet's Groom side, one click away, is where it
+ * is listed and worked (`groomRows`, lib/groom-draft.ts). It is not counted as hidden either, since it is not missing, only on the other side. The request
+ * does not change: an untouched sheet still sends no ids, so an item groomed before its turn joins the run.
  */
 export function orchestrateQueue(items: BacklogItem[]): QueueRow[] {
   return items
     .filter((item) => item.status === 'open' && (item.section === 'bugs' || item.section === 'tasks'))
     .map((item) => ({ item, action: deriveAction(item) }))
-    .filter((row): row is QueueRow => row.action !== null);
+    .filter((row): row is QueueRow => row.action === 'execute');
 }
 
 export interface ProgressSplit {
@@ -75,7 +77,7 @@ export interface ProgressSplit {
 }
 
 /**
- * The open rows, split by whether a session is already grooming or executing the item.
+ * The groomed rows, split by whether a session is already grooming (again) or executing the item.
  *
  * The rule is the card's own (`progressBlock`), so the sheet cannot offer an item whose card refuses to start it. A row in progress is left out rather than
  * greyed out, because this is a list made for picking, and it is counted (`hiddenText`) so a shorter list explains itself. The run asks the same question
@@ -98,8 +100,7 @@ export interface HoldSplit {
  * The rows nobody is working on, split by whether an earlier run stopped the item for a person.
  *
  * The rule is the card's own (`holdBlock`), as `splitInProgress`'s is. Unlike a row in progress, a held one stays on screen, because it waits for the reader
- * and leaving it out would say nothing about why. It is only not part of `queue`, so no count, total or limit has to know about it. An ungroomed held item
- * is an ordinary row: the run reports it as ungroomed and does nothing else with it.
+ * and leaving it out would say nothing about why. It is only not part of `queue`, so no count, total or limit has to know about it.
  */
 export function splitHeld(rows: QueueRow[]): HoldSplit {
   const held = (row: QueueRow): boolean => holdBlock(row.item) !== null;
@@ -131,7 +132,7 @@ export interface PointsSplit {
 /**
  * The queue under a `max points` limit, by `withinPoints`; `null` is "any" and hides nothing.
  *
- * A row nobody scored is hidden by every limit, ungroomed ones among them. The two reasons a row is hidden are counted apart because they call for different
+ * A row nobody scored is hidden by every limit. The two reasons a row is hidden are counted apart because they call for different
  * acts — raise the limit, or score the item.
  */
 export function splitByPoints(queue: QueueRow[], max: Points | null): PointsSplit {
@@ -165,8 +166,11 @@ export function hiddenText(inProgress: number, above: number, unscored: number, 
   return parts.length === 0 ? null : `${inProgress + above + unscored} hidden: ${parts.join(', ')}`;
 }
 
-/** The refusal when the queue is empty only because sessions hold everything in it. One constant because the Items step draws it as its empty state. */
-export const ALL_IN_PROGRESS = 'every open bug and task here is already being worked on.';
+/** The refusal when there is nothing groomed at all. The Items step draws whichever sentence an empty list has as its empty state. */
+export const NOTHING_GROOMED = 'nothing groomed and open in this project';
+
+/** The refusal when the queue is empty only because sessions hold everything in it. */
+export const ALL_IN_PROGRESS = 'every groomed bug and task here is already being worked on.';
 
 /** The refusal when every item a run could take is on hold. The Items step draws it under the held rows, which each say the same of themselves. */
 export const ALL_ON_HOLD = 'every item in this queue is on hold. Clear a hold first.';
@@ -174,15 +178,13 @@ export const ALL_ON_HOLD = 'every item in this queue is on hold. Clear a hold fi
 /**
  * Why this selection cannot start, or `null` when it can.
  *
- * Under "any" an EMPTY QUEUE is not a refusal: there is nothing to narrow, so the sheet starts a plain whole-queue run. Refusing there would be the board
- * overruling the orchestrator's own gate on the strength of a preview that says outright it is not authoritative.
+ * An EMPTY QUEUE is always a refusal, and speaks before the limit does, since raising the limit would show nothing. It was once let through under "any", on
+ * the ground that the preview is not the run's own gate; but a run started over an empty list spends a session to report that there was nothing to do, and an
+ * item the list is behind on arrives with the next poll. The sentence is the reason it is empty: items on hold first, because a hold is the one of these the
+ * reader can lift, then items in progress, then nothing groomed. Ungroomed items are in none of these counts, so the first two never speak about them.
  *
- * Under a limit it IS one, whether the queue is empty or merely all hidden: the request always carries ids then (`buildStartRequest`), the server refuses an
- * empty list, and leaving the list out instead would drain everything, above the limit included.
- *
- * A queue that is empty because every item is in progress is a refusal either way, and speaks before the limit does: raising the limit would show nothing.
- * So is one where the only items left are on hold, and it speaks first of all: a hold is the one of these the reader can lift. "Left" counts the ungroomed
- * rows, which stay in the queue held or not: a queue of those alone may be started, with or without a held item beside it, and the run then reports each one.
+ * Under a limit a queue that is merely all hidden is one too: the request always carries ids then (`buildStartRequest`), the server refuses an empty list,
+ * and leaving the list out instead would drain everything, above the limit included.
  */
 export function selectionRefusal(
   queueLength: number,
@@ -192,13 +194,12 @@ export function selectionRefusal(
   inProgress: number,
   held: number
 ): string | null {
-  if (queueLength === 0 && held > 0) return ALL_ON_HOLD;
-  if (queueLength === 0 && inProgress > 0) return ALL_IN_PROGRESS;
+  if (queueLength === 0) return held > 0 ? ALL_ON_HOLD : inProgress > 0 ? ALL_IN_PROGRESS : NOTHING_GROOMED;
   if (max !== null) {
     if (visibleLength === 0) return `nothing in this queue is scored ${max} or below. Raise the limit, or pick any.`;
     return tickedLength === 0 ? 'pick at least one item.' : null;
   }
-  return queueLength > 0 && tickedLength === 0 ? 'pick at least one item, or select all to drain the queue.' : null;
+  return tickedLength === 0 ? 'pick at least one item, or select all to drain the queue.' : null;
 }
 
 export interface Selection {

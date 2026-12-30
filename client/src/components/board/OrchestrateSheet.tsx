@@ -248,9 +248,8 @@ export function OrchestrateSheet({
               size={28}
               onClick={() => setStep((s) => (s === 1 ? 2 : 3))}
               /* The same refusal the old Start carried, one screen earlier.
-                 An EMPTY QUEUE is deliberately not this state — there is
-                 nothing to narrow, so the sheet keeps its pre-selector
-                 behaviour and walks all the way to a live Start. */
+                 An EMPTY QUEUE is this state too: a run over nothing would
+                 spend a session to say so. */
               disabled={step === 1 && emptySelection}
             >
               next
