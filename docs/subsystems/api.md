@@ -133,8 +133,8 @@ is untrusted
 (`trustedAssociation`, `tracker/trust.util.ts`; #595) and whose body does not hash to the newest well-formed `pin` a parsed claim carries. `unvettedBlock` refuses it with
 `filed from outside the repo — groom it to vet the plan`, AFTER `inReviewBlock` and BEFORE `planReviewBlock`, and the orchestrator gate turns it `ungroomed` with the same
 sentence. Removing `plan-review` does not lift it; only a `body` write by a session holding a live claim does, because that is what writes the pin
-([invariants.md](invariants.md#an-outsiders-tracker-issue-is-executable-only-while-its-body-matches-a-pin-a-groom-of-ours-wrote)). The rungs' sentences are in `shared/agent.ts` (`itemLadderBlock` holds
-their order), the client side in `DispatchButton`.
+([invariants.md](invariants.md#an-outsiders-tracker-issue-is-executable-only-while-its-body-matches-a-pin-a-groom-of-ours-wrote)).
+The rungs' sentences are in `shared/agent.ts` (`itemLadderBlock` holds their order), the client side in `DispatchButton`.
 
 The one item write route outside this file is `POST /api/items/abort` (#225, body `project, id`): it calls the dashboard, so it lives in
 `agents/items-abort.controller.ts` and gates and maps through the same `writable`, `required` (`items/write-gate.util.ts`) and `answer`

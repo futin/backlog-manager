@@ -132,9 +132,10 @@ valid `section`, the others are applied once and stripped. Lookout's Orchestrato
 `client/src/lib/agents.ts`).
 
 **Which settings are per device.** This browser's `localStorage` holds every field of `Settings` (`client/src/lib/settings.ts`: theme, density, text scale,
-content width, landing page, dashboard link base, Archive age, and the launch and run defaults), and beside it what the reader left open, picked or folded
-away, such as each section's page, the board's filters and sort, and the pull requests layout. The time zone, reviewer, watchdog, tick, headless plugins, sync intervals, Dashboards list, Jira setup
-and table column widths live on the API host, so every browser that opens the board reads the same ones.
+content width, landing page, dashboard link base, Archive age, and the launch and run defaults), and beside it what the reader left open, picked or folded away,
+such as each section's page, the board's project, status and sort, and the pull requests layout. The time zone, reviewer, watchdog, tick, headless plugins, sync
+intervals, Dashboards list, the Jira boards, repositories and skills and table column widths live on the API host, so every browser that opens the board reads
+the same ones.
 
 ### The skills — [full doc](subsystems/skills.md)
 

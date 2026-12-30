@@ -11,11 +11,11 @@ import { Dot } from '../ui/Dot';
  * summed count and names every project whose tick is blocked. The dot and the title follow that same scope, so one control never says two things (#422): the
  * title is one `<name>: N/cap` line per project in scope. The arithmetic is `lib/plan-review.ts`'s; this file only draws it.
  *
- * A control since #387: a click flips the Board's `Awaiting review` filter — on when off, off when on — which narrows the board to exactly the items this
- * chip counts (`awaitsPlanReview`), and leaves the project scope as it is. So it is a button with a `--tile-hover` fill and a `›` mark, and is
- * `aria-pressed` while that filter is on; the Filters panel's `Plan review` › `Awaiting review` chip is the same state, so the two entry points can never
- * disagree. The mark is `aria-hidden`, so the button's accessible name is the reading alone. The dot is the paused tone while any project is at its cap —
- * work is waiting on a person, the same reading a paused run gives — and toneless otherwise.
+ * A control since #387: a click flips the Board's `Awaiting review` filter — on when off, off when on — which narrows the board to the pile this chip counts
+ * (`awaitsPlanReview`, whose doc names what it counts and the board drops), and leaves the project scope as it is. So it is a button with a `--tile-hover` fill
+ * and a `›` mark, and is `aria-pressed` while that filter is on; the Filters panel's `Plan review` › `Awaiting review` chip is the same state, so the two entry
+ * points can never disagree. The mark is `aria-hidden`, so the button's accessible name is the reading alone. The dot is the paused tone while any project is
+ * at its cap — work is waiting on a person, the same reading a paused run gives — and toneless otherwise.
  *
  * Absent when there is nothing to say, because a chip reading `0 plans` is a permanent invitation to look at nothing. That holds with
  * the filter on, too: approve the last plan in the pile and the chip vanishes while the filter stays on, over an empty board. The way back is the one every

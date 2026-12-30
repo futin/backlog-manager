@@ -28,11 +28,9 @@ import { useTimeZone } from '../../hooks/TimeZoneContext';
  * Archive — the board's second surface: what is still actionable in principle
  * but not actionable now (`.claude/DESIGN.md` §8.5).
  *
- * Two populations, and they arrive by different routes. Open refactors, ideas
- * and bugs nobody has touched inside the staleness window fall in on their own,
- * without anyone deciding to; out-of-scope items were put here by a decision.
- * Neither is finished, which is the whole reason this is not a graveyard: both
- * can come back, by the two promotion paths below.
+ * Two populations, and they arrive by different routes. Open refactors, ideas and bugs nobody has touched inside the staleness window fall in on their own,
+ * without anyone deciding to; out-of-scope items were put here by a decision. Neither is finished, which is the whole reason this is not a graveyard: both can
+ * come back: a stale one by a groom, which refreshes `updated:`, a rejected one by a capture (`deriveAction`, shared/agent.ts).
  *
  * The one predicate this surface has is `leavesBoard` (lib/item-stale.ts) —
  * the SAME implementation BoardView filters with, read from the other side,
