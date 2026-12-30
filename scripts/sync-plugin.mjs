@@ -9,7 +9,7 @@
 // weeks.
 //
 // The marketplace source is the private GitHub repo (SSH), sparse-checked
-// out to `.claude-plugin skills`, so what lands is ~400KB of tracked files
+// out to `.claude-plugin skills agents`, so what lands is ~400KB of tracked files
 // rather than the ~215MB full-directory copy the old `directory` source
 // made — node_modules, dist and all, since the CLI honours no ignore file.
 // The CLI also rejects a `file://` source (checked against 2.1.246), so a

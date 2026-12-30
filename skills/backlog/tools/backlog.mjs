@@ -13,8 +13,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 // `connect` asks git for the origin remote rather than hand-parsing `.git/config`, and spawnSync is the only way to do that. It is SYNCHRONOUS on purpose:
 // see this file's closing entry-guard comment for why nothing here may hold the event loop open, and the `process.exitCode` rule in
-// `.claude/rules/skills.md`, which names `spawnSync` children as one of the three shapes that stay safe under that rule (a spawnSync child is reaped before
-// the call returns, so it never keeps a handle open past main()).
+// `.claude/rules/skills.md` (a spawnSync child is reaped before the call returns, so it never keeps a handle open past main()).
 import { spawnSync } from 'node:child_process'
 
 // `import`'s text half (task-50), in a module of its own so each transformation is provable from a table rather than through a fake API and a git fixture. One
@@ -2159,12 +2158,13 @@ function warnToStderr(message) {
 // tiny"), and stopItem writes no key at all for it.
 //
 // Every failure also emits one line through `warn`, because the alternative is
-// a feature that silently records nothing forever. Every measurement behind
-// this code came from a headless `sdk-cli` session; whether an INTERACTIVE
-// session exports CLAUDE_CODE_SESSION_ID was never observed, so the first
-// interactive `stop` after this ships either records a number or says out loud
-// why it could not. `warn` is a parameter so tests can collect those lines
-// instead of printing them; no real call site passes one.
+// a feature that silently records nothing forever. A desktop session exports
+// CLAUDE_CODE_SESSION_ID and flushes its transcript mid-session, so it is
+// billed like a headless one (measured 2026-09-05,
+// `CLAUDE_CODE_ENTRYPOINT=claude-desktop`). The terminal TUI (`cli`) has not
+// been measured; there, as anywhere else, the line says why nothing was
+// recorded. `warn` is a parameter so tests can collect those lines instead of
+// printing them; no real call site passes one.
 //
 // `env` is the whole source of truth, HOME included, rather than a mix of the
 // passed object and process-level state — that is what lets a test point the
@@ -4036,6 +4036,7 @@ async function runCommand(argv) {
 
     // The four counters are a permanent record of work somebody did, and the tracker keeps them in a claim comment (§6.4) — so an item that has any is given
     // one synthetic claim, released immediately with the counters billed onto it. Always before the item's close: `claim` refuses a closed issue.
+    // Writing the counters into the issue's body instead is rejected: every reader that knows where counters live would miss them there.
     const billCounters = async (ref, counters) => {
       const claimed = await apiPost('claim', { project, id: ref, phase: 'execute', session })
       await pace()

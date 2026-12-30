@@ -1160,10 +1160,12 @@ and its subagents inside the window, without cache reads, which are the re-read 
 as being about one item, so treat the number as a rough complexity signal and add no heuristic to narrow it. The mechanism is in
 `skills/backlog/tools/backlog.mjs`.
 
-Three other keys a tool writes are not lifecycle keys. `plan-review:` is a gate, read by presence, any value but `false` counting: a person approves by deleting
-the line, and on a tracker project it is the `plan-review` label. `groomed-at:` (#322) is the commit a plan was written against, from which `drift` derives
-staleness without storing it. `points:` is read only by a limit a person sets, and setting it leaves `updated:` alone, so a score never brings an old item back
-from Archive.
+Three other keys a tool writes are not lifecycle keys. `plan-review:` is a gate on execute, read by presence, any value but `false` counting: a tick's groom
+writes it in the same write as the plan, a person approves by deleting the line, and on a tracker project it is the `plan-review` label. `groomed-at:` (#322) is
+the commit a plan was written against: `new` writes it for a bug or a task, a groom's `stop` re-stamps it and `import` carries it over, as a `bm:groomed-at`
+line in the issue's body on a tracker project. `drift` derives staleness from it without storing it
+([drift](skills.md#groom-drift-the-anchor-drift-the-marker-and-the-mark-322)). `points:` gates nothing by itself: only a limit a person sets holds an item back
+by it, and setting it leaves `updated:` alone, so a score never brings an old item back from Archive.
 
 ## `refactors/` is a peer section, not a facet on ideas
 
@@ -2826,14 +2828,15 @@ the run has CLAIMED, and the sheet says that too; a LOCAL run of a tracker proje
 
 ## `backlog.mjs` in a tracker project needs the stack up
 
-A project whose committed marker says `github` has no item files, so every `backlog.mjs` command goes through the API on this machine, which holds the
-credential and does the writing. The mode comes from the marker alone, and a marker the tool cannot read is exit `1`, never a fallback to files: that would
-write item files, on one machine, into a project whose items live on GitHub. There is no offline queue, because a parked write would be a second source of truth
-that no other machine sees. A stack that is down is exit `5`, apart from `1`, because its fix is always the same.
+A project whose committed marker says `github` has no item files, so every `backlog.mjs` command that reads or writes an item goes through the API on this
+machine, which holds the credential and does the writing. The mode comes from the marker alone, and a marker the tool cannot read is exit `1`, never a fallback
+to files: that would write item files, on one machine, into a project whose items live on GitHub. There is no offline queue, because a parked write would be a
+second source of truth that no other machine sees. A stack that is down is exit `5`, apart from `1`, because its fix is always the same. One that takes a
+request and never answers is exit `6`, and the sentence says whether a write may have landed.
 
 `jira.mjs` needs the stack for every command, having no local store and no token, except `worktree`, which is git only and makes no request. That command judges
 a failed `git worktree add` by what is in the repository rather than by the exit code (#886): git makes the branch before the checkout, and a failing
-`post-checkout` hook reports failure over a complete tree.
+`post-checkout` hook reports failure over a complete tree. An add killed at its limit is never taken for a success (#913): that hook was stopped half way.
 
 ## `import` writes the marker first and deletes the files last
 
@@ -2842,9 +2845,10 @@ write for a project that is not yet tracker-backed. The files are deleted last, 
 item, so a failure deletes nothing and a re-run resumes. The command never commits or pushes; the marker and the deletions are committed together by a person.
 
 A re-run knows what is already imported from the `<!-- bm:imported from=<id> … -->` footer of each issue, which is on the tracker, where a crash cannot lose it.
-A footer is believed only on an issue this project filed (#870): on a public repository anyone can plant one for an item that was never created, whose file the
-resume would then delete. Counters ride a claim that is released at once, before the issue is closed, because a closed issue takes no claim (#219); a resume
-bills the ones a killed run missed (#806). The `plan-review` mark rides the `create` itself, so no execute gate sees an unread plan (#1023).
+A footer is believed only on an issue somebody with confirmed write access filed (`filedByUs`, #870): on a public repository anyone can plant one for an item
+that was never created, whose file the resume would then delete. A footer of this import that cannot be believed stops the run before any write, never skips.
+Counters ride a claim that is released at once, before the issue is closed, because a closed issue takes no claim (#219); a resume bills the ones a killed run
+missed (#806). The `plan-review` mark rides the `create` itself, so no execute gate sees an unread plan (#1023).
 
 Three things are lost on purpose: a body over the cap keeps its first whole sections and a link to the file at HEAD; `tags:` survive in the footer alone,
 because the tracker's label set is closed; and an item's git history stays in the repository.
