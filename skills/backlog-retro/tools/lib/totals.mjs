@@ -346,7 +346,7 @@ export function computeTotals(sweep) {
 
 // The four labels a session may assign to a fix-verdict review (spec 1).
 // A CLOSED set, and `record` refuses anything outside it, so a typo can
-// never become a fifth category the next sweep dutifully counts.
+// never become a fifth category the next sweep dutifully counts. `other` is there so there is always a correct answer that is not a new word.
 export const LABELS = ['drift', 'red-proof', 'defect', 'other'];
 
 // The newest record in the retro home — or, given `{ scope }`, the newest one whose sweep was taken at that same scope.

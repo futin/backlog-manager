@@ -5,32 +5,16 @@ failure that already happened or an attack that was closed deliberately — read
 
 ## `registry.json` has exactly one writer, and a linked worktree registers its main tree
 
-`~/.backlog-manager/registry.json` has exactly one writer: `skills/backlog/tools/backlog.mjs` (`init`/`new` upsert, plus `unregister`, the one removal path —
-the upsert has no undo, and the repair for an entry that should never have been written has to live behind the same single writer, not in the server and not in
-a text editor). The server re-reads it per request, never writes, never caches.
+`~/.backlog-manager/registry.json` has exactly one writer, `skills/backlog/tools/backlog.mjs`: the upsert (`init`, `new`) and `unregister`, the one removal
+path. The server reads it per request and never writes or caches it, so a repair to the file belongs in the tool too.
 
-**What gets written is `registryRoot(root)`, not the root `resolveRoot` returned**: those are the same path in every case but one, and that one is bug-17 — a
-per-item orchestrator worktree registered as a standalone project (`.worktrees/bug-13`, name "bug-13"), a phantom entry that outlived the directory it named,
-since a worktree is deleted the moment its item merges.
+What gets written is `registryRoot(root)`: a linked worktree registers its **main tree**, and a bare main repo registers nothing, with a stderr note. A
+per-item orchestrator worktree was once registered as a project of its own and outlived the directory it named (bug-17). `resolveRoot` keeps answering the
+worktree, because a session there must read that worktree's `backlog/`.
 
-`resolveRoot` is not at fault and is deliberately unchanged: an execute session inside a worktree MUST resolve `backlog/` to that worktree's own copy, which is
-why its walk accepts a `.git` file at all. The registry is the one consumer of that root for which a worktree is the wrong answer — it stores absolute host
-paths the board, the item-body allowlist and the orchestrator all key on — so the mapping sits at that seam alone.
-
-A linked worktree registers its **main tree** rather than being refused, because the worktree's items merge back into it and it is almost always already
-registered, making the upsert a harmless name refresh; `null` (register nothing, non-fatal stderr note) is reserved for a bare main repo, where no main-tree
-path can be named.
-
-The discriminator is `linkedWorktreeInfo`, a **second copy** of `orchestrate.mjs`'s function — duplicated because one skill's `tools/` may never import
-another's, and keyed on a `commondir` entry in the `gitdir:` target, never "`.git` is a file": a submodule working tree is a file too and must keep registering
-as itself. Both suites build a real submodule so a future git that changes that layout fails loudly in both places.
-
-**One writer is not one process** (#255). Two `backlog.mjs` runs in two repos can upsert at the same moment, and the old read-modify-write — a catch that read
-any failure as "empty registry", then a truncating `writeFileSync` — let one of them catch the other mid-truncate, fail to parse, and write back a registry
-holding only its own project: every other project gone from the board, and its tracker writes refused, until each captured again. Two changes close it. Every
-write is a temp file renamed over the registry in its own directory, so a reader only ever sees a whole file. And only `ENOENT` starts fresh: a file that does
-not parse, or has no `projects` array, is left byte-identical, copied aside to `registry.json.corrupt-<ts>`, and the registration is skipped with a stderr line
-— the capture still succeeds. What remains is a lost update, last rename wins, which drops one upsert the next capture restores rather than every entry.
+One writer is not one process (#255). Two captures can upsert at once, and a truncating write once let one read the other mid-write, take the registry for
+empty and write back only its own project. So every write is a temp file renamed over the registry, only a missing file starts fresh, and an unparseable one
+is left as it is, copied to `registry.json.corrupt-<ts>`, with the registration skipped.
 
 ## The orchestrator's run file has exactly one writer, one reader — the same relationship the registry has
 
@@ -228,347 +212,90 @@ route is polled every five seconds by every open board, and a meter read per pol
 
 ## `~/.backlog-manager/retro/` has exactly one writer, and the retro never writes run state
 
-**task-30.** This is the third directory under `~/.backlog-manager/` that a tool owns outright, and it keeps the same relationship the other two do:
-`registry.json` has `backlog.mjs`, `run.json` has `orchestrate.mjs`, and `~/.backlog-manager/retro/` has `retro.mjs record`. `$BM_RETRO_HOME` overrides it for
-exactly the reason `$BM_ORCH_HOME` exists — so a test process, or somebody poking at the tool by hand, can never write into a real machine's history.
+`~/.backlog-manager/retro/` (`$BM_RETRO_HOME`) has exactly one writer, `retro.mjs record`. `record` refuses to overwrite a record (exit `2`): a record that
+can be edited afterwards is a summary and not evidence, and the fix for a wrong one is the next sweep.
 
-**`sweep` opens the retro home, and it opens it read-only.** That is the one crossing into the directory `record` owns, and it exists because a retro's whole
-value is the comparison: "fix loops are 38% of dispatched items" is a number, and "31%, after task-28 landed" is a finding. The deltas need the newest record,
-so `sweep` reads it — and reading it is all it does. "Newest" means newest at the sweep's own scope (#270): a `--project` sweep differences against the last
-record of that project, a machine-wide one against the last machine-wide record, because two scopes count different populations and their gap is not
-movement. The write stays in `record`, behind one command a session calls once at the end.
+`sweep` reads four homes, each env-overridable, and writes none of them: the run state (`$BM_ORCH_HOME`), the retro home for the previous record at its own
+scope, the registry for project names, and one driver transcript per run, found by the session id the run file recorded and never by searching transcript
+content. Nothing under the run-state directory is ever written: `run.json` keeps its single writer.
 
-**The whole read surface is four homes, each env-overridable, and `sweep` writes none of them.** `$BM_ORCH_HOME` (the run state, the subject), `$BM_RETRO_HOME`
-(the previous record, for the deltas above), `$BM_REGISTRY_FILE` (read once, so the report can print a project's name beside its path — a broken or missing
-registry yields an empty name map rather than stopping a sweep that has perfectly good run state to report) and `$BM_CLAUDE_PROJECTS` (one driver transcript per
-run, by recorded lease id). Four rather than three because the registry is easy to forget: it contributes nothing to a single number in the report, which is
-exactly why a claim that `sweep` opens "nothing but the run state and a driver transcript" reads as true and is not. The overrides exist for one reason each
-tool here shares — a test process must never be able to read, and `record` must never be able to write, a real machine's state.
-
-**`record` refuses to overwrite (exit `2`), and that is not a safety interlock — it is what makes a record evidence.** A summary that can be edited after the
-fact is a summary; a file that can only be superseded is a measurement. The fix for a record you disagree with is the next sweep, which will carry both its own
-numbers and the deltas against the one you disagree with. Exit `2` rather than a `1` for the same reason `orchestrate.mjs`'s `6` and `7` are not `1`s: a `1`
-means "fix this call and retry", and this call must never be retried.
-
-**Nothing under the run-state directory is ever written.** `run.json` keeps its single writer, and the whole of `backlog-retro` is a reader of it — a historian
-rather than the live reader `server/src/orchestrator/` is. The sidecar directories, the reviews and the verify statuses are read the same way, fresh per call
-and never cached.
-
-**One transcript, by recorded id, and never a search over transcript content.** The execute sessions each end their `logs/<id>.jsonl` with a `result` event
-carrying the cost the CLI actually billed, so there is nothing to gain by opening their Claude Code transcripts and a spec-level non-goal against doing it. The
-orchestrating session is the exception: nothing records its spend at all, and on the 2026-09-06 hand sweep it came to roughly a third of the bill. So the tool
-opens exactly one file per run — `<projects root>/<project dir>/<driver session id>.jsonl`, where the id comes from bug-19's driver lease on the run file itself
-and the root is `$BM_CLAUDE_PROJECTS`, else `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`. Every run from before that lease reads `no-lease` and its
-driver is reported as **unmeasured, never as free**; the report says that once, with a count, rather than once per run.
-
-WHICH project directory holds that file is found, not derived (#707): `findDriverTranscript` probes the directory `claudeProjectKey(run.project)` names, then
-stats `<dir>/<session id>.jsonl` in every project directory — the same scan `backlog.mjs`'s `transcriptFiles` makes, for its reasons. Claude Code's slug rule is
-undocumented and its own, and a driver started from a linked worktree is filed under that worktree's slug, not `run.project`'s. The retro once derived the
-directory alone, from a rule that replaced only `/` and `.`; on a checkout whose path held `_` that directory never existed and every driver read `not-found`.
-The scan opens nothing but the one file it finds, so it stays inside the non-goal above — removing it brings that bug back.
-
-**Dollars the tool did not observe are marked, every time they are printed.** Only a `total_cost_usd` on a `result` event is measured. The driver's spend is
-priced from four per-token rates fitted by ordinary least squares over the sessions that did report one, requiring at least eight of them, shipping
-`maxResidualUsd`, and carrying `estimated: true` in JSON and `est.` in text. Fitted rather than tabulated because a hard-coded price table goes stale silently
-the day pricing moves; marked because a reader who cannot tell the fitted third of the bill from the billed two thirds is being misled by the report rather than
-by the pipeline.
-
-**The labels are the session's, the set is closed, and the tool enforces it.** Whether a reviewer's Important finding was prose drift, a test that could not
-fail, or a real defect is the one judgement in a retro, and `record` validates it against `drift | red-proof | defect | other` (and a candidate's status against
-`filed | declined | deferred`), refusing with exit `1` and writing nothing. The point is the next sweep: the comparison is arithmetic over the recorded strings,
-and one `nit` or `Drift` silently becomes a fifth category neither sweep counts, so the difference reads as improvement. `other` exists so there is always a
-correct answer that is not a new word.
-
-**One thing the design predates.** The spec describes the sidecar directories as flat, one set per project, a later run's files replacing an earlier run's.
-task-31 landed between the spec and the build: a finished run's sidecars are now archived into `runs/<archiveStem>/` beside its run file, so a sweep that read
-only the project directory's own `logs/` would see the live run's sessions and nothing else. The tool reads both locations. What it does NOT do is treat an
-archive directory as "only that run's" — the first archive after task-31 swept 74 transcripts belonging to a dozen runs into one stem — so a session is still
-joined to an item by `(project, itemId)`. Among the runs that dispatched that item, the one whose own sidecar root holds the transcript owns it (#345): the live
-run writes flat and `init` moves that into `runs/<stem>/`, so that run wrote the surviving bytes, and no `collision` is reported. Only when no candidate's root
-holds it — a pre-task-31 archive, or older runs' logs swept into a later run's stem — is it attributed to the latest dispatching run, bounded by the archive's
-own run start when the archive is a known run's, and only then does an item two runs dispatched produce the `collision` caveat. Attributing every transcript to
-the latest run had filed an older run's cost against a newer one and read the older usage entry as `unjoined`.
-
-Spec: [2026-09-06-backlog-retro-design.md](../superpowers/specs/2026-09-06-backlog-retro-design.md).
+The judgement is the session's and the arithmetic the tool's. The labels are a closed set that `record` enforces, because the next sweep counts the recorded
+strings, and a dollar figure the CLI did not bill is marked as an estimate wherever it is printed.
 
 ## `~/.backlog-manager/tick/` has exactly one writer, and the tick never writes run state
 
-**backlog-tick** (spec: [2026-10-22-backlog-tick-design.md](../superpowers/specs/2026-10-22-backlog-tick-design.md)). The fourth directory under
-`~/.backlog-manager/` a tool owns outright, and it keeps the relationship the other three do: `registry.json` has `backlog.mjs`, `run.json` has
-`orchestrate.mjs`, `retro/` has `retro.mjs record`, and `tick/<project-key>/` has `tick.mjs` — in fact `tick-state.mjs`, the one file in the skill that writes.
-Three files live there per project, `lock`, `state.json` and `last-decide.json` — the last (#367) a display record of the caps `decide` saw, written without
-the lock and never read back by the tool, so it can never steer a verdict; the key is `encodeURIComponent` of the absolute main-checkout path, the key `orchestrate.mjs`'s
-`projectDir` computes, so one project is one name across both tools without either importing the other. `$BM_TICK_HOME` overrides the home, for the reason
-`$BM_ORCH_HOME` and `$BM_RETRO_HOME` exist: a test process, or somebody poking at the tool by hand, must never write into a real machine's tick history, and
-above all never into a lock a scheduled step is holding.
+`~/.backlog-manager/tick/<project-key>/` (`$BM_TICK_HOME`) has exactly one writer, `tick.mjs` (through `tick-state.mjs`). It holds `lock`, `state.json` and
+`last-decide.json`, a display record of the caps `decide` saw that no verdict reads. The key is `encodeURIComponent` of the absolute main-checkout path, the
+key `orchestrate.mjs` uses. The server reads the directory (`GET /api/ticks`) and writes none of it: the breaker's one server write is `settings/tick.json`,
+outside this home.
 
-**Nothing under the run-state directory is ever written, and what is read is read to say `busy`.** A tick runs beside an orchestrator, not inside one, and the
-one thing it needs from it is whether the project is occupied: a `run.json` that says `running` or `paused`. So `decide` opens that directory read-only, and
-the sidecars, the control file and the run file's every other field are none of its business. A tick that wrote there — a note on a run, a cleared lease —
-would be a second writer of the run file, and the whole reason `run.json` has one is that every reader of it has to be able to trust that a field it reads was
-written by the one place that knows what it means. The same line keeps the tick off the registry and off every item file: it asks `backlog.mjs` nothing and
-runs nothing of it itself — the session that carries the verdict out runs the skills, and those are the item files' only writers.
+A tick runs beside an orchestrator, not inside one. It reads the run-state directory only to answer `busy` and writes nothing there, because every reader of a
+run file trusts that its one writer wrote each field. It writes no item file, no registry and no git: the session that carries a verdict out runs the skills.
 
-**It is self-contained on purpose, and a twin is a copy with a named original.** `tick.mjs` imports nothing from another skill's `tools/`, from `server/` or
-from `shared/`, and shells out to neither `orchestrate.mjs` nor `backlog.mjs`, because an install is a copy of whatever shipped and a prune of one skill must
-never break another. Every function it needs that exists elsewhere — the project key, the gate's readiness and ordering, the live-claim window, the section
-prefixes, the Jira-free subset of the frontmatter reader — is a TWIN, with a comment naming each original, the pattern
-`skills/backlog-retro/tools/lib/paths.mjs` set. The cost is paid where a copy always costs: a rule changed in one home has to be changed in the other, which is
-why each twin names its original and why the tool's own suite pins the behaviours that must agree. Since #657 the twins a change could split without a word —
-the live-claim window, the execute branch and tree names, the `source.json` reader and the stale-lock claim — are also run side by side with their originals by
-`test/guards/claim-window-twin.test.ts`, `execute-held-twin.test.ts`, `source-marker-twin.test.ts` and `lock-claim-twin.test.ts`, every answer stated by hand,
-so a red case names the copy that moved — and since #835 so is the tick-outcome comment, `test/guards/tick-outcome-twin.test.ts` rendering it with the tool
-and parsing it with the server, because the two halves agree on a comment shape rather than on a function either could import. Nor does it write git: every git call in the file is a read,
-because the tick's units do their own — an execute's `pr` finish owns its branch and its worktree — and a scheduler that also wrote git would be a second hand
-on the same refs.
+`tick.mjs` imports nothing from another skill's tools, from `server/` or from `shared/`, because an install is a copy of whatever shipped. A rule it shares is
+a twin whose comment names the original; `test/guards/*-twin.test.ts` runs several of them side by side.
 
-**The server reads this directory and writes none of it.** The tick breaker's board (`server/src/tick/`, `GET /api/ticks`) lists one row per project directory
-and derives each row's streak from `state.json`, so "exactly one writer" is a statement about writes, not about readers: `tick.mjs` writes the home, the server
-only reads it, and the one file the server does write for the breaker is `settings/tick.json`, outside the home (see the `tick.json` section below).
-
-**A tracker failure is published, because the home is per machine and the queue is not (#835).** Two machines ticking one tracker project each kept their own
-`state.json`, so an item that failed on one was a fresh candidate on the other, and could fail there the same way — every machine paid for the same dead end
-once. The record therefore has to live where every machine reads: the issue. `record … failed` posts it as a `<!-- bm:tick-outcome -->` comment through the
-API's comment route — the one write this tool makes outside its home, made through the server so the token never leaves it — and `forget` posts `forgotten`,
-because a person's retry has to reach every machine too and an append-only comment trail cannot be edited by anyone but its author. The newest record wins and
-is trusted only under `trustedAssociation`, so an outsider's comment cannot skip an item on every machine. It is not copied into `state.json` and never enters
-`recent`: a halt is a fact about THIS machine's ticks, and a failure elsewhere halting a machine that has not failed would stop work nobody here got wrong. A
-publish that does not land costs the other machines one re-run, which is today's behaviour, so `record` warns and keeps its exit rather than failing a
-session whose outcome is already recorded.
-
-**A killed tick's failure is published by the tick that recovers it (#886).** The killed session is the one that never reaches `record`, so its failure — a
-whole job timeout, the most expensive kind — was the one the other machines never heard of. `recover` therefore publishes `killed at timeout` by `record`'s
-rules: only with a hash, and a refused post is a warning. It holds back in one more case, when health is down or its `bootedAt` is not the dead lock's: the API
-went away under that tick, so the kill may be the stack's fault, and a wrong local record costs one machine a `forget` while a published one skips the item
-everywhere. The local record is written either way, because a recovery that forgot the item would pick it straight up again.
+Its one write outside the home is on a tracker project. The home is per machine and the queue is not, so an item that failed on one machine was retried, and
+failed, on the next (#835). `record … failed` with a hash posts a `<!-- bm:tick-outcome -->` comment through the API, which keeps the token on the server,
+`forget` posts `forgotten`, and the newest trusted one wins. A failure read this way skips the item and never enters `recent`: a halt is about this machine's
+ticks. A killed session never reaches `record`, so the tick that recovers it posts the failure (#886), unless the API went away under the killed tick. A
+refused post warns and keeps the exit; a refused `forgotten` is exit 1.
 
 ## `~/.backlog-manager/pr-resolve/` has exactly one writer, and the server only reads it
 
-**pr-resolve** (spec: [2026-11-17-pr-conflict-resolve-design.md](../superpowers/specs/2026-11-17-pr-conflict-resolve-design.md)). Another directory under
-`~/.backlog-manager/` a tool owns outright, keeping the relationship `registry.json`, `run.json`, `retro/` and `tick/` each have with their one writer:
-`skills/pr-resolve/tools/pr-resolve.mjs` writes it, and nothing else does. It holds one outcome file per PR, `<owner>__<repo>__<N>.json`, and one lock per PR
-under `locks/`. `$BM_PR_RESOLVE_HOME` overrides the home, read per call, for the reason `$BM_TICK_HOME` exists: a test process, or somebody running the tool by
-hand, must never write into a real machine's outcomes, and above all never into a lock a live resolve holds.
+`~/.backlog-manager/pr-resolve/` (`$BM_PR_RESOLVE_HOME`) has exactly one writer, `skills/pr-resolve/tools/pr-resolve.mjs`; the server only reads it. It holds
+one outcome file per PR, `<owner>__<repo>__<N>.json` (`{ sessionId, outcome, reason, fromSha, headSha, at }`), and one lock per PR, `locks/<same key>.lock`
+(`{ sessionId, at }`).
 
-**The outcome file is how the board learns what a session did, so it has to be a record nobody else can bend.** The server has no read of a session's text: a
-resolve that pushed, stopped or found the branch already up to date says so in the file, and the board's Resolve row and chip are derived from it. A second
-writer — the server marking a resolve done, a route clearing a stale outcome — would make the board say something no session said, and a file written in place
-could be read half-written. So the tool writes it as a temp file in the same directory plus a `rename`, and the server only reads it, skipping a file it cannot
-parse rather than failing the list — and parsing each file only when its `ino`, `size` or `mtimeMs` moved, since the board polls the list (#747). Removing
-old outcomes is the writer's job for the same reason: `writeOutcome` prunes every other outcome file older than 30 days after its own rename lands, each unlink
-best-effort, never touching `locks/`, a temp file or a name that is not a key. A server-side prune would be the second writer this rule exists to prevent.
+The server cannot read a session's text, so the outcome file is how the board learns what a resolve did. A second writer would make the board say something no
+session said. So the writer also prunes the month-old ones (#747), and each write is a temp file renamed into place.
 
-**The lock is the one-at-a-time guarantee, so only the tool may take, judge or remove it.** It is an exclusive create (`'wx'`): of two sessions racing for one
-PR, exactly one wins. Staleness is by age (3 hours) or by a `--reclaim` the server adds only after proving the recorded session dead on the dashboard — never
-by process, because a skill CLI's pid dies with each call and a terminal run has no dashboard to ask. A stale lock is claimed by renaming it aside and
-re-reading it, `claimStale`, a TWIN of `backlog-tick`'s `claimStaleLock` (copied, not imported: a skill's tools import nothing from another skill's, from
-`server/` or from `shared/`; `test/guards/lock-claim-twin.test.ts` runs both over the same lock states), so two claimers of one stale lock cannot both
-proceed. The server reads the lock to decide whether a click is a second resolve
-(refused) or a reclaim (named in the trigger it composes), and never deletes one: a server that removed a lock it judged dead would be a second judge of
-liveness, and the race the exclusive create closes would reopen between them.
+The lock is the one-at-a-time guarantee, so only the tool takes or removes it: an exclusive create, stale after 3 hours or when `--reclaim` names its session.
+The server passes `--reclaim` only after the dashboard shows that session dead; no process is checked, because a skill CLI's pid dies with each call. The
+server never deletes a lock: it would be a second judge of liveness and would reopen the race the exclusive create closes.
 
 ## A tick does one unit, only when idle, and never executes a plan that awaits review
 
-**backlog-tick.** The skill exists so that a dashboard job can fire as often as it likes — every half hour overnight — and the cost of an unnecessary firing is
-one tool call and one line. Three properties make that safe, and each is a refusal rather than a feature.
+A dashboard job may run `backlog-tick` as often as it likes, so an unneeded run costs one tool call. `tick.mjs decide` prints one verdict (`execute`,
+`groom`, `recover`, `busy` or `idle`), writes the lock only for `execute` and `groom`, and the skill's session carries it out and ends with `record`, which
+releases it.
 
-**At most one unit.** `tick.mjs decide` prints ONE verdict: `execute <id>`, `groom <id>`, `recover`, `busy` or `idle`. Execute wins over groom, because a ready
-item is worth more than a plan for another; a groom runs only while fewer than N items carry `plan-review`, and an execute only while fewer than M `execute/*`
-pull requests are open. The caps are what stop the morning stack — twenty plans to read, a dozen PRs that conflict with each other — and they are settings,
-not code. Each resolves in one order: the trigger flag (`--max-plans`, `--max-prs`), else `tick.json`'s `maxPlans` / `maxPrs` (Runs › Settings › Backlog
-tick, an integer 1–10), else 3 and 2 (#378). The flag wins because a number written into one schedule's prompt is a fact about that schedule; the setting exists
-because most schedules say nothing, and changing a machine-wide limit by editing every job's prompt was the friction it removed. `--max-points`, else
-`maxPoints`, else off, resolves in the same order and picks rather than caps: only an item scored at or below it is a candidate for an execute
-([why](#story-points-gate-only-where-a-person-sets-a-limit-and-they-are-relative-to-one-project)). The caps' floor is 1, not
-0 — "never groom" is a schedule that should not exist, not a cap — while the flag still accepts 0 for the one job that wants it. The open-PR count is the one read that can fail
-quietly, so every failure is a cap: no `gh`, a non-zero exit, output that does not parse, or a result that reaches the `--limit 500` ceiling (which may have
-been cut) reads `cannot count open PRs` and execute is skipped, never assumed zero. The lock is the other half: `decide` writes it only on `execute` or `groom`,
-so an `idle` or `busy` tick — and every `--dry-run` and `--peek` — leaves nothing behind that could block the next one, and `record` releases it. It closes the window
-between a tick choosing an item and the skill writing its `started:` marker or claim.
+**Busy** is anything already in this project's pipeline: a `running` or `paused` orchestrator run; a board-started run with no run file yet (server memory, so
+skipped when the stack is down); a `started:` marker in the main checkout or a linked worktree, except the orchestrator's, execute's and a PR-mode groom's own
+trees; a live claim; an item still queued in a groom of several; and a remote run that is running and fresh, or paused and stamped within 15 minutes (#878). A
+live Jira session is not one, since Jira work has its own worktree. A tracker project the server has not read yet is `idle`, because an empty index is not an
+idle project (#332).
 
-**Why the base is checked before an execute is offered (#886).** An execute cuts its worktree from the base, and `decide` falls back to `main` when
-`refs/remotes/origin/HEAD` is unset — a branch a `master` repo does not have. A files project then found no committed item at that base and said `no ready bug
-or task`, which was false and named nothing to fix; a tracker project was worse, handing out an execute that could only stop, and recording and publishing that
-stop as the item's own failure. So a base that is not a local branch is a reason of its own, said ahead of the PR caps because those clear by themselves and
-this waits for a person. It never blocks a groom of somebody else's item, which reads no base; it does hold own-item grooms, whose plans would pile up with
-nothing to execute them.
+**The caps** bound what waits for a person in the morning: open `execute/*` pull requests limit execute, and plans awaiting review limit groom. An open-PR count
+that cannot be trusted counts as full. A base that is not a local branch gives no execute and says so, because an execute handed out against it could only
+stop, and that stop was recorded and published as the item's own failure (#886).
 
-**Why `released` exists.** An API restart in the middle of a tick (a deploy, a crash) must not burn the item: the session's `record … failed` is the stack's
-fault, and a `failed` would skip the item until its content changes. The tool therefore proves it from the boot stamp, by identity — the lock's `bootedAt`
-against the live one, never a clock comparison and never the session's own judgement — and stores `released`, which unlike `failed` does not make the next
-tick skip the item. It is bounded to one release in a row because an execute can itself restart the API, and an item that does so every time must reach
-`failed`. Spec: [2026-11-14-tick-session-review-fixes-design.md](../superpowers/specs/2026-11-14-tick-session-review-fixes-design.md).
+**A plan nobody has read is never executed.** `/git-sync` commits any uncommitted work, so "not committed yet" cannot be the check. A tick's groom writes the
+plan and the mark in one write (`plan-review`, a label on a tracker project, a frontmatter line on a files project), a person approves by removing it, and
+every gate that could execute the item refuses it with `this plan awaits review`. A file whose frontmatter cannot be read whole counts as marked, after a CRLF
+file read as unmarked (#910).
 
-**Only when idle.** Anything already happening to this project's pipeline is `busy`, and the tick exits: a `running` or `paused` orchestrator run; a
-board-started run that has no run file yet (server memory, so readable only while the stack is up — with it down there is no board to have started one, and the
-check is skipped); a `started:` marker on any open item in the main checkout or a linked worktree, since an in-place groom or execute in a linked worktree
-writes its marker there; a live claim; an open item still waiting in a groom of several (`queuedGroom`), whoever started it, because between two items that
-session holds no claim; and, on a tracker project, a fresh remote run, for the same reason: between items such a run holds none either, and the claim race alone
-would let a tick slip an item in under it. A remote run that is `paused` counts too, while its last stamp is younger than fifteen minutes: the server calls no
-finished status fresh (#878), so the tick reads its `updatedAt`, and the bound is there because nothing on this machine can end another machine's run.
-The orchestrator's own `.worktrees/<id>` trees, execute's `.worktrees/execute-<id>` trees and a PR-mode groom's
-`.worktrees/groom-<id>` trees are skipped, because the run file speaks for the first and the lock and the candidate exclusions for the others, and a killed
-execute or groom there would otherwise block the project for good. A tracker project with the stack down is `idle: stack down`, taken before the lock. A tracker
-project whose repo the server's poller has not read yet, cannot read, or read into no rows for it is
-`idle` too, before the busy check (#332): every one of those leaves `/api/items` with nothing for the project, and an empty index is not an idle project. A Jira live session is NOT a busy signal: Jira work happens in its own worktree on a ticket.
+The one exception is a tracker issue a repo writer filed (`filedByUs`): approving every own plan had become a click and no check, so its plan carries no mark
+and is executable at once. With low-risk auto-merge on, such a plan and its PR can both land unread, which is what that setting is for. An outsider's issue
+keeps the mark. Unmarked plans never count toward the plan cap, so own issues are groomed only while execute is not capped.
 
-**Never a plan nobody has read.** The tick writes plans unattended, and the user's review is the only check on them. Because `/git-sync` commits any uncommitted
-work, "the groom is uncommitted" cannot be that check — it would approve every plan overnight — so the gate is an explicit mark, `plan-review`: a label on a
-tracker project, a `plan-review: true` frontmatter line on a files project, written by groom in the SAME write that lands the plan (`backlog.mjs body|new
---plan-review`, or the frontmatter block groom prints), never as a second step, so no approved-looking plan is ever reported written without it — on a
-tracker the `body` route adds the label itself BEFORE the patch and refuses with nothing written when the add fails, so the patch's own response carries
-the mark the tick's read-back sees.
-A person approves by removing it, and there is no `--no-plan-review` anywhere: approval is `backlog.mjs plan-review <id> off`, or deleting the line and
-committing. Every gate that could execute the item reads the one flag and refuses with one sentence, `this plan awaits review` (`PLAN_REVIEW_REASON` in
-`shared/agent.ts`, with hand-kept copies in `orchestrate.mjs` and in the execute skill's text, pinned to it by `test/agents/agents-shared.test.ts`): the board's Run
-button, the server's `plan` and `dispatch` ladder (an uncoded 409), the orchestrator's queue — which turns the item `ungroomed` with that reason, the way
-`in-review` does, so no new verdict reaches the run's stages — and `backlog-execute`'s own refusal. The rung is `planReviewBlock`, always AFTER `inReviewBlock`
-(`itemLadderBlock` is the one home of the order):
-an item carrying both says the PR, the stronger fact, since a PR means the plan was already approved and executed. Between the two sit `holdBlock`, on a tracker
-item a run stopped for a person, `commentsUnreadBlock`, on one whose claims the server cannot tell yet, and `unvettedBlock` (#341), on one an outsider filed
-whose body no groom has pinned. The mark is read as the tool reads
-`runner-fix:`, by PRESENCE: a `plan-review: yes` that silently did not gate would be the failure the mark exists to prevent. Where it is read matters on a files
-project — the board reads the working tree, so a line deleted but not yet committed still disables Run (the conservative direction), while the tick and the
-orchestrator read `<base>`, the tree an execute worktree is cut from, so approval there is delete-and-commit.
-
-A mark can only be read off frontmatter that can be read. The tick once took a file saved with Windows line endings for one with no frontmatter: the mark was
-gone, the `## Plan` under it still read as groomed, and the plan was executable unreviewed (#910). So every reader of an item file turns `\r\n` into `\n` first, and
-the tick treats a files item whose opening or closing `---` it cannot find — a byte-order mark, a stray blank line — as awaiting review and never as a candidate.
-
-**Except a plan for an issue we filed.** The user approved every plan a tick wrote for an issue they or a teammate had filed, so the mark there was a click
-and no check: they asked for the work and trust the process that planned it. Authorship is the one fact that tells a plan nobody trusted asked for apart from
-ours, so the skip keys on the AUTHOR (`filedByUs` on the API row, the same `trustedAssociation` test `unvetted` uses) and on nothing the plan or the groom
-says. It cannot key on `unvetted` instead: a tick's own groom pins an outsider's body, which clears `unvetted`, so after the groom `plan-review` is the
-outsider's last gate, and the skip must not lift it. Every skew fails closed — an older server that sends no `filedByUs`, a value that is not literally
-`true`, a files project (whose items have no author) and a groom skill that does not know `--own-item` all write the mark, so the worst a mismatch costs is a
-review nobody needed. The skip removes the bound the mark gave: an unmarked plan never counts toward `maxPlans`, so a tick whose execute is capped would groom
-one own item per tick with nothing to stop the pile. Own items are therefore groomed only while execute is not capped (open `execute/*` PRs counted and under
-the cap) — which bounds the pile to about one unexecuted own plan, not exactly one, since a skipped execute lets the next uncapped tick groom another — and a
-full `maxPlans` pile of outsiders' plans still blocks own grooms too, because a person with that much to read is not asking for more work to land. The skip
-does NOT always leave a person in the loop: with Settings' low-risk auto-merge on, the next tick's execute of an own plan may arm auto-merge on a low-risk
-diff, so plan and PR can both land unread. That is deliberate — the user turned that setting on for exactly the small changes it admits, and asked to trust
-the process for their own issues — and it is why an outsider's plan keeps the mark: the gate a person must pass is the one in front of work nobody trusted.
-
-**What a tick never does** is the same list the spec's non-goals make, and each is a rule about who owns the thing: it never merges (`backlog-orchestrate` is
-the only skill that merges into a base), never commits a groom, never promotes an idea, never rejects, never asks a question (a scheduled step has nobody to
-answer, and an
-unanswered question parks the whole tick), and never runs anything in the background (`claude -p` exits when the turn does). An item a tick failed on is
-recorded by content hash and skipped until it changes, so one impossible item cannot take every night's slot; the hash covers the body and the keys a person
-edits, never `updated:`, `started:`, `phase:`, `groomed-at:` or the counters, which every attempt rewrites.
-
-**A tick holds, and does not fail, while its account's five-hour usage is over a cap.** Gate 3d (`--max-usage P`, else `tick.json`'s `maxUsage`, else off)
-answers `idle` and leaves everything else alone for the reason the usage-limit hold (3c) does: a window that is nearly spent is the account's state, not this
-project's failure, so it takes no lock, records nothing and never moves the breaker. It sits after 3c because a real limit already hit has an exact `until` and
-the cap only a percentage, and before any other read so a capped tick costs one request. The reading comes from the server (`GET
-/api/dashboards/usage?account=`, the tick's own account, because the board's sessions may be on another), which
-is the sole judge of freshness — it answers `null` for a stale reading and for a window past its reset, whose percentage describes a window that no longer
-exists — and the gate FAILS OPEN on `null`, a down stack, a timeout or a malformed body, because a gate that blocked on a missing reading would stop a files
-project's ticks whenever the board is off, which is its usual state. A stale percentage held against a fresh window is the failure being avoided.
-
-## The only `started:` marker a tick clears is the one a killed tick left
-
-**backlog-tick.** A dashboard job's `timeout:` kills the step mid-work, and a step that runs out of turns ends the same way: the lock stays, and the item may
-keep a `started:` marker. The next tick that finds a lock older than `--lock-ttl` (default 180 minutes, comfortably above any sane job timeout) reads the
-verdict recorded in it and, in EVERY case, records that item `failed` with the reason `killed at timeout` and releases the lock. The release is a claim, not a
-delete: `claimStaleLock` renames the lock aside atomically and owns it only if the bytes it got are the bytes judged stale, so two ticks racing to recover one
-lock — or one recovering while another has just written a fresh one — cannot both act, and losing that race is `busy: another tick`. Whether it also clears a
-marker is a separate question with a narrow answer.
-
-**One marker is provably the dead tick's own.** A `started:` line records WHEN, never WHO — a files project has no heartbeat, so liveness of a session cannot
-be read at all — which is why, on a files project, ANY marker blocks the project, and why the exception has to be proved from the one thing the tick does hold,
-its own lock. The proof is exactly three facts: the lock is stale, its verdict is `groom <id>`, and `<id>` in the main checkout carries `started:` with `phase:
-groom`. Then, and only then, `decide` answers `recover` with `stop: true` and the skill runs `backlog.mjs stop <id> --abandon` on that one id, because the
-interval was no one's work. That is the ONLY marker a tick ever clears; every other marker is a person's or another session's, and the project stays blocked
-until they clear it. The tick would be making a decision it has no evidence for.
-
-**Everything else is left, each for its own reason.** A tracker claim is never cleared: the proof above is frontmatter and a tracker item has none, and release
-is not the tick's to force — the dead claim goes stale after 15 minutes (`CLAIM_LIVE_MS`) and the next claimant's `start` retires it, which is the claim
-protocol's rule, not a takeover the tick decides. An execute's marker lives in `.worktrees/execute-<id>` (a PR-mode groom's in `.worktrees/groom-<id>`), which
-the busy scan skips, and the `execute/<id>` or `groom/<id>` branch and worktree a killed one leaves keep the item off the candidate list anyway (`executeTaken`,
-`groomTaken`); clearing a marker there would also be clearing it in a tree another
-process may still own. An unreadable lock is removed and nothing else is done, since there is no verdict to act on. The shape is a deliberate asymmetry: the
-tick recovers its own groom, because a groom writes into the main checkout the busy scan reads and a dead one would block the project for good, and it
-recovers nothing it cannot prove.
+**A tick never** merges, commits a groom, promotes an idea, rejects, asks a question or leaves anything running, except an auto-merge an execute arms on its
+own PR under `--low-risk-auto-merge`. A failed item is skipped until its content changes, so one impossible item cannot take every night's slot. A failure
+during which the API restarted is stored `released` and not `failed`, at most once in a row. The usage-limit hold and the `maxUsage` cap answer `idle`, record
+nothing and never count toward the breaker.
 
 ## `tick.json` has exactly one writer, the server, and a file that cannot be read is never replaced
 
-**The tick breaker** (spec: [2026-10-22-tick-breaker-design.md](../superpowers/specs/2026-10-22-tick-breaker-design.md)).
-`~/.backlog-manager/settings/tick.json` (`$BM_TICK_FILE` to override) is
-`{ "haltAfter": <int>, "maxPlans": <int>, "maxPrs": <int>, "lowRiskAutoMerge": <bool>, "maxUsage": <int 1-100 | null>,
-"maxPoints": <1 | 2 | 3 | 5 | 8 | 13 | null>, "resetAt": { "<abs main-checkout path>": "<ISO>" } }` — how many failed ticks in a row halt a project, the two
-caps a tick job applies when its prompt carries no flag (#378), whether an execute a tick
-launches in `pr` mode may arm auto-merge on a low-risk diff (`lowRiskAutoMerge`, off by default), the five-hour usage percentage at or over which a tick does no
-work (`maxUsage`, `null` = off), the highest story-point score a tick executes (`maxPoints`, `null` = off), and when a person last Reset each one. `maxUsage`'s
-absence means off, so it has no read fallback: an
-integer clamps into 1–100 and anything else reads `null`, while a POST accepts only an integer 1–100 or `null` and answers `400` for the rest instead of
-clamping, because a cap silently bent to 100 holds only at a full window, not at the figure the person typed. `maxPoints` is off when absent too. In
-the file a whole number between two scores reads as the lower one (below 1 as 1, above 13 as 13), so a hand-edited `4` never lets a 5 in and never turns the
-limit off; a POST answers `400` for any value off the scale, for `maxUsage`'s reason. It is the fourth file the server owns under
-`settings/` and it keeps the relationship the other three have with their reader: the server writes it (`writeTickFile`, the only write path, behind 
-`POST /api/ticks/config` and `/reset`), and `tick.mjs` reads it (`readTickSettings`) for `decide` and `status`, while the server reads it only to answer 
-`GET /api/ticks` and to merge its own write. It lives under `settings/` for the reason the watchdog's file once did, though it is not a watchdog setting: that directory
-is the one read-write mount the container has, and the tick home beside it is deliberately read-only to the server. One file holds the numbers and the resets
-because they have the same writer and the same reader; `orchestrator-control/` is split per project only because its reader is per run.
+`~/.backlog-manager/settings/tick.json` (`$BM_TICK_FILE`) holds
+`{ haltAfter, maxPlans, maxPrs, lowRiskAutoMerge, maxUsage, maxPoints, resetAt: { <abs main-checkout path>: <ISO> } }`. The server is its one writer
+(`writeTickFile`, behind `POST /api/ticks/config` and `/reset`), and `tick.mjs` reads it for `decide` and `status`.
 
-**A file that cannot be read is never replaced, and it is a stricter reading than the Jira settings' import.** The Jira import accepts a parsed non-object (its value is kept
-in `importUnplaced`), because there is nothing in it to lose. Here a person who has hand-edited their way to `[]` or `null` is an edit in flight, and reading it as "3, no resets" would silently
-re-arm a breaker they had just reset — so an I/O error that is not `ENOENT`, text that is not JSON, and JSON that is not a plain object are all UNREADABLE, and
-every surface says so rather than guessing. `POST /api/ticks/config` and `/reset` answer `409` naming the file and leave it byte-identical
-(`TickFileUnreadable`, thrown before any write: rewriting from defaults would turn a stray comma into "3, no resets" with nothing on disk left to recover the
-old values from); `GET /api/ticks` answers `source: "unreadable"` with the error and `haltAfter: 3` (the caps at 3 and 2) for display only, and the Settings
-Selects are disabled with a hint that names the file; and `tick.mjs decide` answers `idle`, reason `<path> unreadable — fix or remove it by hand`, so NO project ticks until a person has
-looked. That last one is the point of the rule, and it is a stop rather than a fallback because each fallback is wrong in the unsafe direction: a default N
-would un-halt a project whose written N was 1 or 2, and dropping the resets would re-halt one a person had just cleared. Stopping is the `state.json` posture —
-nothing runs, and nothing is lost. The Ticks page's own figures are unaffected, because they read `state.json`.
+A file that cannot be read is never replaced, and "cannot be read" includes JSON that is not a plain object: a hand edit in flight must not read as "3, no
+resets" and re-arm a breaker a person had reset. Both POSTs answer `409` and leave the file as it is, the board shows the defaults for display only, and
+`tick.mjs decide` answers `idle`, so no project ticks until someone has looked. Any fallback would be wrong in the unsafe direction.
 
-**The write is atomic, key-wise, and the server's only one into this system's state.** Through `writeJsonAtomic` (`server/src/atomic-write.util.ts`) — a `tick.mjs` reading
-concurrently sees the old complete file or the new complete one, and no temp file survives a write, a failed one included — merged over the current file,
-`resetAt` key by key, so Resetting one project never forgets another's. Two concurrent POSTs are a read-merge-write with no serialisation and the later one
-wins; that is accepted, the old Jira file's precedent (the database's settings writes are compare-and-set now, this file's are not): one person, one board. A hand-edited `resetAt` in the future masks every record until the clock passes it,
-which is a hand edit's own consequence. The server writes `resetAt` only as `max(now, the newest parseable at in that project's recent)`, because a container
-clock running behind the host's would otherwise leave the newest failure "after" the Reset it was meant to clear.
-
-**The server never writes the tick home.** `~/.backlog-manager/tick/` keeps exactly one writer, `tick.mjs` — the relationship the section above states — and a
-Reset is a timestamp in `tick.json` PRECISELY so that nothing in this server has to write there: no `halted` flag, no cleared `recent`, no lock touched. The
-server only reads the tick home, per request and cached nowhere (`$BM_TICK_HOME`, read per call so a test's override is seen), and a directory whose name no
-`tick.mjs` could have written — one `decodeURIComponent` throws on, a relative path, or a name that does not re-encode to itself — is skipped, never a 500 that
-blanks every project's row.
-
-## A tick halt is derived from the records and the reset time, never stored, and only a person's Reset clears it
-
-**The tick breaker.** A scheduled tick that keeps failing keeps spending: each failed execute or groom is a full headless session, and the per-item skip only
-stops the SAME item being retried, so when the cause is the environment — a red base branch, a broken toolchain, a lost token — the next tick picks the next
-item and fails the same way. After N failures in a row a project's ticks stop (`decide` answers `idle`, reason `halted: <streak> failures in a row (halt after
-<N>) — reset on the board, Runs › Ticks`, and starts nothing) until a person Resets it.
-
-**Nothing stores the halt.** The streak is derived from `state.json`'s `recent` on every read — groomed-ness and Board-versus-Archive are derived the same way,
-for the same reason: a stored flag is a second fact that drifts from the first. Walk `recent` newest first and, in this order: an `at` that does not parse stops
-the walk, checked FIRST whatever the outcome, so a corrupt record is "older than everything" and can neither extend a streak nor hide behind an `ok` it does not
-have; an `at` at or before the project's `resetAt` stops it; `ok` stops it; `failed` counts; any other outcome neither counts nor stops, because `released`
-(an environment failure, written today) must not reset a streak and a future outcome must not either. Halted is `streak >= haltAfter`. Consequences, each
-intended: lowering N below a streak halts the
-project at the next `decide` and raising it un-halts, with nothing written either way; groom and execute failures count together, since the breaker is about the
-project's environment and not the unit; `recover`'s `killed at timeout` is a `failed` record and counts; and `forget <id>` does not touch the streak, because it
-drops `items[id]` and leaves `recent` alone — `forget` is the per-item retry, Reset the per-project one. With 50 entries kept and N at most 10 the window can
-never be too short to see a streak.
-
-**The rule has two copies, pinned by one table.** `skills/backlog-tick/tools/tick-breaker.mjs` (`streakOf`) and `server/src/tick/tick-breaker.util.ts` each
-carry it, because a skill's `tools/` never imports from `server/` or `shared/` and the server never imports from `skills/` — the `pauseRequestEffective`
-precedent. The guard against drift is `test/guards/tick-breaker-twin.test.ts`, which runs both copies over one case set, beside a suite on each side holding the SAME `streakOf` table row for row (`tick-breaker.test.mjs`, `test/tick/tick-breaker.test.ts`),
-so changing the rule on one side fails the other side's tests instead of letting `decide` stop a project the board shows as healthy, or the reverse. "Parseable"
-is `Date.parse` not being `NaN` in both, for the same reason.
-
-**Only a person's Reset clears it.** There is no expiry: an environment that broke at 02:00 is still broken at 08:00 unless someone looked. Nothing clears it by
-restart — nothing is held in memory — and a malformed settings file stops the project rather than clearing it (the section above). Reset is `POST
-/api/ticks/reset`, a `resetAt` stamp for the project's main-checkout path, allowed in every state — halted or not, lock held or not — and it touches no lock: a
-tick running across the Reset records after it, and if it failed the new streak is 1. N is one global number on the board's Settings, not per project; a
-per-project override can come later without changing the file's shape much.
-
-**Where `decide` checks it** is after the lock step and its `recover` branch and before any read of the world: stack down (tracker) → `busy` for a held lock →
-`recover` for a stale one → `idle` halted → API reads → busy → execute or groom. A stale lock is still recovered while halted, because recovery is cleanup and
-releases the lock, but no unit is chosen; the `recover` record can itself complete a streak, and the NEXT `decide` is then `idle`. A halted project costs one
-tool call and no API traffic, and the check reads files only, so the breaker works with the stack down. `readState` moved up with the check, so an unreadable
-`state.json` throws exactly as it did before, only earlier — no unit runs either way, so a broken file can never un-halt a project.
+The write is atomic and merged over the current file, `resetAt` key by key, so resetting one project never forgets another's. A Reset is a timestamp here so
+that nothing in the server has to write the tick home.
 
 ## A pause request is a file the server writes and the tool reads
 

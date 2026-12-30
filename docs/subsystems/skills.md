@@ -429,10 +429,9 @@ job's prompt carries, in the same values.
 
 **The breaker is `decide`'s step 3b.** After the lock step and before any API read, `decide` answers `idle`, reason `halted: N failures in a row (halt after M)
 — reset on the board, Runs › Ticks`, once the streak of `state.json`'s `recent` reaches `haltAfter` (`$BM_TICK_FILE`, 1–10, default 3). A halt is never stored,
-and only a person's Reset clears it; `released` (below) neither counts nor resets. The walk, the two `streakOf` copies and their pins, the
-unreadable-`tick.json` case and `status`'s `breaker:` / `caps:` lines (`status --json` carries `breaker: { streak, haltAfter, halted, resetAt, settings }` and
-`caps: { maxPlans, maxPrs, maxPoints, source }`) are in [rules/skills.md](../../.claude/rules/skills.md) and
-[invariants.md](invariants.md#a-tick-halt-is-derived-from-the-records-and-the-reset-time-never-stored-and-only-a-persons-reset-clears-it).
+and only a person's Reset clears it; `released` (below) neither counts nor resets. `status` prints a `breaker:` and a `caps:` line, and `status --json` carries
+`breaker: { streak, haltAfter, halted, resetAt, settings }` and `caps: { maxPlans, maxPrs, maxPoints, source }`. The walk is `streakOf`
+(`tick-breaker.mjs`), whose header says why the breaker exists and names its server copy.
 
 **`released` is an environment failure, proved by the boot stamp.** On a tracker project a tick's lock records the `bootedAt` that `GET /api/health` answered;
 when `record … failed` finds health down or a different `bootedAt`, the API restarted under the tick and the item is not at fault, so the tool stores `released`
@@ -487,9 +486,8 @@ lock, or answered `idle`, saw, for the board's plan-review reading; written with
 tick failed on by content hash, so an item that cannot be done is skipped until it changes — by the same kind of unit, except that a failed groom holds back
 execute too, because its plan may be one nobody reviewed; a person who has reviewed it runs `forget`. `decide` refuses a linked worktree; `record`, `status` and
 `forget` follow one to its main checkout, because an execute's `--finish pr` leaves the session inside its own tree, and `record` exits `3` when the lock names
-another id. The tool is self-contained and writes no git; its twins, and the guards that run them against their originals, are in
-[rules/skills.md](../../.claude/rules/skills.md). A killed tick's lock is recovered by the next one, which clears only the groom `started:` its own stale lock
-proves was its own ([invariants.md](invariants.md#the-only-started-marker-a-tick-clears-is-the-one-a-killed-tick-left)); the ownership rule is
+another id. The tool is self-contained and writes no git; each twin's comment names its original. A killed tick's lock is recovered by the next one, which
+clears only the groom `started:` its own stale lock proves was its own (`recover` in `tick.mjs`); the ownership rule is
 [invariants.md](invariants.md#backlog-managertick-has-exactly-one-writer-and-the-tick-never-writes-run-state).
 
 ### `pr-resolve`
@@ -507,7 +505,7 @@ outcome file, posts one `gh pr comment` and ends on one of three lines — `pr-r
 **State lives in `~/.backlog-manager/pr-resolve/`** (`$BM_PR_RESOLVE_HOME`): one outcome file per PR, `<owner>__<repo>__<N>.json` (`{ sessionId, outcome,
 reason, fromSha, headSha, at }`), and one lock per PR under `locks/`. Every outcome write then prunes, best-effort, every other outcome file older than 30 days
 (#747) — the board shows an outcome only while its PR sits at the head it names, so a month-old one is invisible, and without the prune the home only grew. The
-lock mechanics (exclusive create, the 3-hour stale window, `--reclaim`, the `claimStaleLock` twin) are in [rules/skills.md](../../.claude/rules/skills.md), and
+lock mechanics (exclusive create, the 3-hour stale window, `--reclaim`, the `claimStaleLock` twin) are in `pr-resolve-lib.mjs`, and
 the claimer removes the trees the dead resolve left. The server reads both and writes neither
 ([invariants.md](invariants.md#backlog-managerpr-resolve-has-exactly-one-writer-and-the-server-only-reads-it)). Like execute's and
 groom's `pr` modes, the skill commits and pushes outside an orchestrator run — into a PR's own head, never into a base

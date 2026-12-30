@@ -597,11 +597,12 @@ async function cmdDecide(argv) {
     ? mine.filter((it) => it.status === 'open' && it.planReview === true).length
     : itemsOnDisk(root, ALL_SECTIONS).filter((it) => awaitsReview(readText(it.file) ?? '')).length;
 
-  // 5. Execute, when the review pile has room — and only from a base that is a local branch (#886), because that is what execute's worktree is cut from. Asked
-  // here and not left to the candidates: against a missing base every files item reads as uncommitted, which came out as "no ready bug or task", and a tracker
-  // item's execute was handed out only to stop on it and be recorded, and published, as the item's own failure. Said before the PR caps, which clear by
-  // themselves: this one waits for a person. A groom needs no base, so step 6 still runs. With a largest item set (`maxPoints`) and nothing that fits it, the reason
-  // counts what the limit held back: "no ready bug or task" would send a person looking for work that is there.
+  // 5. Execute, ahead of any groom because a ready item is worth more than another plan, when the review pile has room — and only from a base that is a local
+  // branch (#886), because that is what execute's worktree is cut from. Asked here and not left to the candidates: against a missing base every files item
+  // reads as uncommitted, which came out as "no ready bug or task", and a tracker item's execute was handed out only to stop on it and be recorded, and
+  // published, as the item's own failure. Said before the PR caps, which clear by themselves: this one waits for a person. A groom needs no base, so step 6
+  // still runs. With a largest item set (`maxPoints`) and nothing that fits it, the reason counts what the limit held back: "no ready bug or task" would send a
+  // person looking for work that is there.
   caps.openPrs = openExecutePrs(root);
   const baseIsLocal = branchExists(root, base);
   let executeWhy;
@@ -684,8 +685,8 @@ function recordCaps(dir, verdict, caps, now) {
   }
 }
 
-// 8. Take the lock and hand out the unit. A dry run takes nothing. `false` from `writeLock` is a second tick that got there between this one's read and its
-// write: it holds the lock now, and this tick stands down.
+// 8. Take the lock and hand out the unit. The lock covers the gap between choosing an item and the skill writing its marker or claim. A dry run takes nothing.
+// `false` from `writeLock` is a second tick that got there between this one's read and its write: it holds the lock now, and this tick stands down.
 function act(dir, ctx, base, now, opts, caps, say, unit) {
   if (!opts.dryRun) {
     // The base COMMIT, not its name (tick-state.mjs's `Lock`): `record` and a recovery hash the blob at the commit `decide` read, so an item committed between
@@ -939,6 +940,9 @@ async function trackerGroomCandidate({ root }, mine, state, ownAllowed) {
 // `stop` asks the skill to run `backlog.mjs stop <id> --abandon`, and is true only where the marker is provably the dead tick's own: a files project, a groom
 // verdict, and the item in the main checkout carrying `started:` with `phase: groom`. An execute's marker lives in its own `.worktrees/execute-<id>`, which
 // the busy scan skips; a tracker claim goes stale on its own and the next `start` retires it.
+//
+// Every other marker stays. A `started:` line says when and never who, and a files project has no heartbeat, so any marker blocks the project; the one
+// exception has to be proved by this tick's own stale lock. A marker in a worktree sits in a tree another process may still own.
 //
 // On a tracker project the failure is also PUBLISHED on the issue (#886), as `record` publishes one: a killed session never reaches `record`, so without this
 // every other machine picked the same unchanged item and burned a whole job timeout on it. After the claim is dropped, so a slow API holds no lock, and not

@@ -4,126 +4,30 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
 
 # Rules scoped to these paths, mechanism included — CLAUDE.md repeats only the cross-cutting ones' headlines; the reasoning is in docs/subsystems/invariants.md
 
-- **`~/.backlog-manager/registry.json` has exactly one writer**: `skills/backlog/tools/backlog.mjs` (`init`/`new` upsert, plus `unregister`, the one removal
-  path). The server re-reads it per request, never writes, never caches. What gets written is `registryRoot(root)`, not the root `resolveRoot` returned
-  (bug-17): a linked worktree registers its **main tree**, a bare main repo registers nothing (non-fatal stderr note), and `resolveRoot` itself is deliberately
-  unchanged. The discriminator is a `commondir` entry in the `gitdir:` target, never "`.git` is a file". Every write is temp file + `rename` in the registry's
-  own directory, and only `ENOENT` starts fresh — an unparseable registry is left untouched, copied to `registry.json.corrupt-<ts>`, and the registration
-  skipped with a stderr line (#255). Why:
+- **`~/.backlog-manager/registry.json` has exactly one writer**: `skills/backlog/tools/backlog.mjs`. The server only reads it. Register `registryRoot(root)`,
+  never `resolveRoot`'s answer, write through a temp file and a rename, and never replace a registry that does not parse. Why:
   [invariants.md](docs/subsystems/invariants.md#registryjson-has-exactly-one-writer-and-a-linked-worktree-registers-its-main-tree)
-- **`~/.backlog-manager/retro/` has exactly one writer, `retro.mjs record`, and `backlog-retro` never writes under the run-state directory** — the same
-  relationship `registry.json` and `run.json` each have with their writer, stated for the third directory under `~/.backlog-manager` a tool owns. A record is
-  evidence, so `record` refuses to overwrite one (exit `2`): the fix for a wrong record is the next sweep, never an edit. `sweep` reads four homes and writes
-  none of them — the run-state home, the retro home (for deltas), `registry.json` (for project names) and, by recorded lease id alone, one driver transcript per
-  run. Why: [invariants.md](docs/subsystems/invariants.md#backlog-managerretro-has-exactly-one-writer-and-the-retro-never-writes-run-state)
-- **`~/.backlog-manager/tick/` has exactly one writer, `tick.mjs`, and `backlog-tick` never writes the orchestrator's run-state directory.** The directory is
-  `<home>/<project-key>/` with a `lock`, a `state.json` and a `last-decide.json` (the caps `decide` saw, a display record it never reads back), the key
-  being `encodeURIComponent(<absolute main-checkout path>)` — the key `orchestrate.mjs`'s
-  `projectDir` computes — and `$BM_TICK_HOME` overrides the home for the reason `$BM_ORCH_HOME` and `$BM_RETRO_HOME` exist. Only `tick-state.mjs` writes there,
-  every write a temp file in the same directory plus a `rename`/`link`, never in place. `decide` opens the run-state home read-only, to see a `running` or
-  `paused` run, and nothing else: no `run.json`, no control file, no sidecar. The tool is self-contained by the same rule every skill's is: it imports nothing
-  from another skill's `tools/`, from `server/` or from `shared/`, and shells out to neither `orchestrate.mjs` nor `backlog.mjs`, so every rule it shares with
-  one of them is a TWIN whose comment names the original, and a prune of one skill never breaks another. Some of those twins are also RUN against their
-  originals, every answer stated by hand (#657): the claim window by `test/guards/claim-window-twin.test.ts`, the execute branch and tree names by
-  `execute-held-twin.test.ts`, the `source.json` reader by `source-marker-twin.test.ts`, the stale-lock claim by `lock-claim-twin.test.ts`, the tick-outcome
-  comment (#835, `renderTickOutcome` against the server's `parseTickOutcome`) by `tick-outcome-twin.test.ts`, the usage hold (#628, `readUsageHoldTwin` against
-  orchestrate's `readUsageHold` and the server's `readHoldFiles`) by `usage-hold-twin.test.ts` and the item-file reader (#910, `readFrontmatter`
-  beside orchestrate's two, `backlog.mjs`'s and the server's: `\r\n` is `\n` before the split) by `item-reader-twin.test.ts`, which also fails on a new file
-  that compares a line with `---` — a change to one copy is a change to every copy. The same suite runs every section reader (#1045): a `## ` line inside a
-  code fence is content, never a heading, by `headingLines` in `import-lib.mjs`, both `drift-lib.mjs` files, `tick-lib.mjs` and the server's `parse.util.ts`,
-  and a new file that looks for a `## ` line by itself fails until it is listed there with a reason.
-  It writes no git either — every git call is a read. Its ONE write outside the home is on a tracker project: `record … failed` with a hash POSTs a
-  `<!-- bm:tick-outcome -->` comment through `/api/items/comment` (a refused post warns on stderr and keeps the exit), a `recover` posts its
-  `killed at timeout` the same way (#886), and `forget` posts `forgotten` when the
-  row's `tickOutcome` is `failed` (exit 1 when that post is refused, or when neither a local nor a shared record exists); `decide` skips an item whose row
-  `tickOutcome` passes `isSkipped`, exactly as for a local record, and never copies it into `state.json`.
-  The server reads this directory too (`GET /api/ticks`, the board's Runs › Ticks page) and writes none of it: a Reset is a stamp in `settings/tick.json`, never a
-  file here. Why: [invariants.md](docs/subsystems/invariants.md#backlog-managertick-has-exactly-one-writer-and-the-tick-never-writes-run-state)
-- **`~/.backlog-manager/pr-resolve/` has exactly one writer, `pr-resolve.mjs`; the server only reads it.** The home holds one outcome file per PR,
-  `<owner>__<repo>__<N>.json` — `{ sessionId, outcome, reason, fromSha, headSha, at }`, written by `outcome` as a temp file in the same directory plus a
-  `rename`, after which it prunes every other outcome file older than 30 days, best-effort (#747) — and one lock per PR under `locks/`, `<owner>__<repo>__<N>.lock` — `{ sessionId, at }`, taken by `lock take` with an exclusive create (`'wx'`) and
-  removed by `lock release` only when it records the caller's own session. `$BM_PR_RESOLVE_HOME` overrides the home, read per call, for the reason
-  `$BM_TICK_HOME` exists. A stale lock (older than 3 hours, or one whose session `--reclaim` names exactly) is claimed by `claimStale`, a TWIN of
-  `tick-state.mjs`'s `claimStaleLock` whose comment names it, pinned to it by `test/guards/lock-claim-twin.test.ts`, which runs both over the same lock
-  states. The tool imports nothing from another skill's `tools/`, from `server/` or from `shared/`; the
-  `pr-resolve` skill writes the home only through it. The server reads the outcome files and the locks to answer the board and to derive a dispatch, and writes
-  none of either. Its copies of the tool's rules — `prResolveHome`, `fileKey`, `parseFileKey` (the tool's `parseKey`, which the outcome prune uses), the target grammar, the outcome list and the lock TTL, all in
-  `server/src/agents/pr-resolve.util.ts` — are pinned against the tool by `test/guards/pr-resolve-twin.test.ts`, and a change to one is a change to both. Why:
+- **`~/.backlog-manager/retro/` has exactly one writer, `retro.mjs record`, and `backlog-retro` never writes under the run-state directory** — `record` never
+  overwrites a record, and `sweep` writes nothing (`skills/backlog-retro/tools/retro.mjs`). Why:
+  [invariants.md](docs/subsystems/invariants.md#backlog-managerretro-has-exactly-one-writer-and-the-retro-never-writes-run-state)
+- **`~/.backlog-manager/tick/` has exactly one writer, `tick.mjs`, and `backlog-tick` never writes the orchestrator's run-state directory.** Write only
+  through `tick-state.mjs`, by temp file plus rename. Import nothing from another skill, `server/` or `shared/`: change a twin with its original. Write no git.
+  Why: [invariants.md](docs/subsystems/invariants.md#backlog-managertick-has-exactly-one-writer-and-the-tick-never-writes-run-state)
+- **`~/.backlog-manager/pr-resolve/` has exactly one writer, `pr-resolve.mjs`; the server only reads it.** The server writes neither outcome nor lock. Its
+  copies of the tool's rules (`server/src/agents/pr-resolve.util.ts`) change with the tool. Why:
   [invariants.md](docs/subsystems/invariants.md#backlog-managerpr-resolve-has-exactly-one-writer-and-the-server-only-reads-it)
 - **`~/.backlog-manager/resolve-parked/` has exactly one writer, `resolve.mjs`; the server only reads it.** One progress file a run, `<runId>.json` under the
   project's key, and one `lock` per project beside it, every write a temp file plus a rename; `$BM_RESOLVE_PARKED_HOME` overrides the home. The lock follows
   `pr-resolve`'s rules, every write renews it, and a session without it writes nothing. The run file is never written. The skill and its states are in
   `docs/subsystems/skills.md`.
-- **A tick does at most one unit of work, only when the project is idle, and never executes a plan that still carries `plan-review`.** `tick.mjs decide` prints
-  ONE verdict — `execute`, `groom`, `recover`, `busy` or `idle` — and writes the lock only for the first two; the skill carries that verdict out in its own
-  session and ends with `record`, which releases it. Busy is any of: a `running` or `paused` orchestrator run, a board-started run with no run file yet (read
-  through the API, so skipped with the stack down), a `started:` marker on any open item in the main checkout or a linked worktree (the orchestrator's
-  `.worktrees/<id>`, execute's `.worktrees/execute-<id>` and a PR-mode groom's `.worktrees/groom-<id>` trees skipped), a live claim, an open tracker item with
-  `queuedGroom`, `dispatched` or not (`groom queue on <id>`, said after any live claim), or a remote run
-  that is `running` and `fresh`, or `paused` with an `updatedAt` younger than 15 minutes (the server calls no finished status fresh, #878).
-  Execute is capped by the open PRs whose head starts `execute/` (`gh pr list --state open --limit 500`; no `gh`, a failure,
-  a `gh` still running after 15 s, unparseable output or 500 results is `cannot count open PRs`) and groom by the items carrying `plan-review`, each cap the
-  flag, else `tick.json`'s `maxPrs`/`maxPlans`, else 2/3. With a largest item set (`--max-points S`, else `tick.json`'s `maxPoints`, else off) an execute picks
-  only an item scored S or below (`heldByPoints`), passes over one with no score, and says how many it held back when nothing fits (`nothingReady`); it records
-  nothing for them and no groom reads the limit. A groom only plans an ungroomed bug or promotes a refactor, and skips an item whose
-  `groom/<id>` branch or `.worktrees/groom-<id>` tree exists (`groomTaken`). A base that is not a local branch (`branchExists`, #886) gives no execute in either
-  source, reason `base <name> is not a local branch — pass --base, or run git remote set-head origin -a`, said before any PR cap; grooms still run, own-item
-  ones aside. The mark is the label on a tracker project and a `plan-review: true`
-  frontmatter line on a files project — where an item whose frontmatter is not complete (no opening or closing `---`) counts as marked and is no candidate for
-  either kind of work (#910) — written in the SAME write as the plan — `backlog.mjs body|new --plan-review`, or the frontmatter groom prints — so no
-  moment exists where an approved-looking plan has no mark, and every gate refuses it with one sentence, `this plan awaits review` (`PLAN_REVIEW_REASON`,
-  `shared/agent.ts`, with hand-kept copies in `orchestrate.mjs` and the execute skill): the board's Run, the server's `plan`/`dispatch` ladder
-  (`planReviewBlock`, always after `inReviewBlock`), the orchestrator's queue and `backlog-execute`'s own refusal. An outsider-filed tracker item carries a rung
-  between those two, `unvettedBlock` (`UNVETTED_REASON`, #341), lifted only by a groom's pinned `body` write, and one a run stopped for a person a rung above
-  that, `holdBlock` (`HOLD_REASON`), which a tick skips and `backlog-execute` refuses, a `--fix-rounds` trigger excepted.
-  Both refuse a `commentsUnread` item too. No skill
-  clears a hold, save that a finished groom that wrote the body (its claim carries a `pin`) lifts one left by a question.
-  The mark is written for an outsider-filed tracker item and on every files project; a groom whose verdict carries
-  `planReview: false` — `args` with `--own-item` before the marker, chosen by `decide` from the API row's `filedByUs: true` — writes none, and is offered only
-  while execute is not capped (the base a local branch, and open `execute/*` PRs counted and under the cap); otherwise the groom half of `idle` reads
-  `own-item grooms wait while execute is capped`, and a full `maxPlans` pile blocks it like any groom. A tick never merges, never commits a groom,
-  never promotes an idea, never rejects, never asks and never leaves anything running — save an execute that carries `--low-risk-auto-merge`, which may leave an
-  auto-merge armed on its own PR (GitHub merges it, not the tick) and may wait up to 45 minutes for it while holding the lock, which is why `decide` appends the
-  flag only when `--lock-ttl` is at least 180. `decide --peek` runs the same ladder with dry-run's lock semantics (no
-  lock, no stale-lock claim, no `state.json`), writes `last-decide.json` only on the final `idle`, and exits `10` for `idle`/`busy`; a tracker lock carries
-  the health answer's `bootedAt`, and `record … failed` on a tracker project under its own lock stores `released` (no hash) when health is down or its
-  `bootedAt` differs from the lock's, at most once in a row (`environment twice: ` → `failed`). `decide` answers `idle`, reason
-  `held: Claude usage limit until <until>`, while the hold file of the tick's own Claude account (`<orchHome>/usage-hold-<accountUuid>.json`, `ownAccountUuid`)
-  or `usage-hold.json` holds a future `until` — every file when it cannot tell its account — (step 3c, after the breaker, before any API read), through
-  `readUsageHoldTwin` (`tick-hold.mjs`), a twin of `orchestrate.mjs`'s `readUsageHold` held to it by `test/guards/usage-hold-twin.test.ts`. Step 3d, right
-  after it, holds the tick as `idle`, reason
-  `held: five-hour usage <n>% ≥ <cap>%[ until <resetsAt>]`, while `GET /api/dashboards/usage?account=<own>` reports that account's five-hour window at or over
-  the cap
-  (`--max-usage P`, else `tick.json`'s `maxUsage`, else off and no request is made); it records nothing and FAILS OPEN — no reading, a down stack, a timeout or
-  a malformed body all pass the tick. Why:
+- **A tick does at most one unit of work, only when the project is idle, and never executes a plan that still carries `plan-review`.** A new way of being busy
+  goes in `busyReason`, a new gate on execute in both candidate picks (`skills/backlog-tick/tools/tick.mjs`). Write the mark in the same write as the plan. Why:
   [invariants.md](docs/subsystems/invariants.md#a-tick-does-one-unit-only-when-idle-and-never-executes-a-plan-that-awaits-review)
-- **The only `started:` marker a tick clears is the one a killed tick left, identified by the verdict in its own stale lock.** A lock older than `--lock-ttl`
-  (default 180 minutes) is a tick the dashboard killed; `decide` claims it (`claimStaleLock` renames it aside and owns it only if the bytes are the ones judged
-  stale, so two ticks cannot both recover), records the item `failed` — `killed at timeout` — and answers `recover`. On a tracker project
-  it then publishes that failure on the issue as `record` does, unless it has no hash or `environmentOf` finds health down or a `bootedAt` other than the dead
-  lock's; `--dry-run` and `--peek` publish nothing, and a refused post is one stderr warning (#886). It sets `stop: true` only where the marker
-  is provably its own: a FILES project, the lock's verdict a `groom`, and that id's file in the main checkout carrying `started:` with `phase: groom`. The skill
-  then runs `backlog.mjs stop <id> --abandon` on that one id. A tracker claim is never cleared by a tick (it goes stale after 15 minutes and the next `start`
-  retires it), an execute's marker lives in `.worktrees/execute-<id>` and a PR-mode groom's in `.worktrees/groom-<id>`, and neither is ever touched, and every
-  other marker is a person's or another session's and keeps
-  blocking the project. Why: [invariants.md](docs/subsystems/invariants.md#the-only-started-marker-a-tick-clears-is-the-one-a-killed-tick-left)
-- **A tick halt is derived from `state.json`'s `recent` and the reset time, never stored, and only a person's Reset clears it.** `streakOf(recent, resetAt)` in
-  `skills/backlog-tick/tools/tick-breaker.mjs` walks `recent` newest first: an `at` that does not parse (`Date.parse` NaN) stops the walk, checked BEFORE the
-  outcome; an `at` at or before `resetAt` stops it; `ok` stops it; `failed` counts; any other outcome neither counts nor stops. `since` is the oldest counted
-  `at`, and halted is `streak >= haltAfter` (`haltAfter` an integer 1–10, default 3, from `tick.json` via `readTickSettings`). Nothing writes a `halted` flag, so
-  lowering N below a streak halts at the next `decide` and raising it un-halts; groom and execute failures count together, a `recover`'s `killed at timeout`
-  counts, and `forget <id>` leaves `recent` alone (it is the per-item retry, Reset the per-project one); a failure another machine published on a tracker
-  issue (#835, the row's `tickOutcome`) never enters `recent`, so it skips the item here and never counts. `decide` checks it as step 3b — after the lock and
-  `recover` steps, before any API read — and answers `idle`, reason `halted: <streak> failures in a row (halt after <N>) — reset on the board, Runs › Ticks`, so
-  a halted project costs one call and no API traffic and the check works with the stack down; a stale lock is still recovered while halted, and an unreadable
-  `tick.json` is `idle` too (`<path> unreadable — fix or remove it by hand`), never a default. `status` prints `breaker: N of M failures in a row` or `breaker:
-  HALTED — N failures in a row (halt after M) since <at>`, plus ` (reset <resetAt>)`, and `status --json` carries `breaker: { streak, haltAfter, halted, resetAt,
-  settings }` and `caps: { maxPlans, maxPrs, maxPoints, source }`. The rule has TWO copies — `tick-breaker.mjs` and `server/src/tick/tick-breaker.util.ts` —
-  because a skill's `tools/` never imports `server/` or
-  `shared/`; the same `streakOf` table is pinned row for row in `tick-breaker.test.mjs` and `test/tick/tick-breaker.test.ts`, and `test/guards/tick-breaker-twin.test.ts`
-  runs both copies — constants, `streakOf` and the `tick.json` reader — over one case set, so a change to one is a change to both.
-  Reset is a `resetAt` stamp the server writes — `max(now, newest parseable at)` — and the tool never writes `tick.json`. Why:
-  [invariants.md](docs/subsystems/invariants.md#a-tick-halt-is-derived-from-the-records-and-the-reset-time-never-stored-and-only-a-persons-reset-clears-it)
+- **The only `started:` marker a tick clears is the one a killed tick left, identified by the verdict in its own stale lock.** Never widen `stop: true` beyond
+  a files project's groom marker in the main checkout, and never clear a tracker claim (`recover`, `skills/backlog-tick/tools/tick.mjs`).
+- **A tick halt is derived from `state.json`'s `recent` and the reset time, never stored, and only a person's Reset clears it.** Change `streakOf` or the
+  `tick.json` reader in both copies, `skills/backlog-tick/tools/tick-breaker.mjs` and `server/src/tick/tick-breaker.util.ts`
+  (`test/guards/tick-breaker-twin.test.ts`).
 - **`backlog.mjs` in a tracker project and `jira.mjs` always need the stack up, and say so with exit `5` — save `jira.mjs worktree`.**
   The marker decides the mode — absent or `{"kind":"files"}` runs today's synchronous code byte for byte and makes no HTTP request on any verb;
   `{"kind":"github"}` with a valid repo routes every command through `http://127.0.0.1:${BM_API_PORT || 4322}`; anything else is exit `1` naming
