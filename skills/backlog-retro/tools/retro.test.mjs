@@ -395,6 +395,26 @@ test('a task-27 usage entry takes the join, and a disagreement is a caveat the r
   assert.equal(sweep.items[0].usage[0].turns, 60);
 });
 
+test('a usage entry whose cost alone disagrees with the transcript is a usage-mismatch caveat', (t) => {
+  const fx = retroFixture(t);
+  seedRun(fx, PROJECT_A, {
+    runId: 'R1',
+    startedAt: '2026-09-01T10:00:00Z',
+    queue: [
+      queueItem('bug-1', {
+        stageAt: STAMPS('2026-09-01T10:00:00Z'),
+        usage: [{ sessionId: 's1', kind: 'execute', costUsd: 5, turns: 66 }]
+      })
+    ]
+  });
+  seedLog(fx, PROJECT_A, 'bug-1.jsonl', { sessionId: 's1', contexts: [1000], result: okResult(9, 66) });
+
+  const mismatch = sweepJson(fx).caveats.filter((c) => c.kind === 'usage-mismatch');
+  assert.equal(mismatch.length, 1);
+  assert.ok(mismatch[0].detail.includes('costUsd 5 vs 9'), mismatch[0].detail);
+  assert.ok(!mismatch[0].detail.includes('turns'), mismatch[0].detail);
+});
+
 test('a session for an item no run holds is reported, not dropped', (t) => {
   const fx = retroFixture(t);
   seedRun(fx, PROJECT_A, { runId: 'R1', startedAt: '2026-09-01T10:00:00Z', queue: [] });
@@ -636,6 +656,17 @@ test('totals fold the fixture into the exact headline numbers', (t) => {
   assert.equal(totals.context.byProject[PROJECT_A].peakMedian, 70000);
 });
 
+// A `limit` continuation is the same work going on after a usage limit: it is spend, and it is no rework.
+test('a usage-limit continuation counts in the measured spend, and in neither the fix loops nor the retries', (t) => {
+  const fx = totalsFixture(t);
+  seedLog(fx, PROJECT_A, 'bug-1-retry-1.jsonl', { sessionId: 's-r', contexts: [40000], result: okResult(1.5) });
+  seedLog(fx, PROJECT_A, 'bug-1-limit-1.jsonl', { sessionId: 's-a', contexts: [40000], result: okResult(8) });
+  const { fixLoops, retries, costUsd } = sweepJson(fx).totals;
+  assert.equal(fixLoops.costUsd, 2);
+  assert.deepEqual(retries, { count: 1, costUsd: 1.5 });
+  assert.equal(costUsd.measured, 24.5);
+});
+
 test('reviews land on the sweep with the key labels.json uses', (t) => {
   const fx = totalsFixture(t);
   const sweep = sweepJson(fx);
@@ -697,6 +728,9 @@ test('with enough measured sessions the sweep fits rates and prices the driver',
   const sweep = sweepJson(fx);
   assert.ok(sweep.rates, 'expected a fit');
   assert.ok(sweep.rates.sessions >= 8, String(sweep.rates.sessions));
+  const rates = sweep.caveats.filter((c) => c.kind === 'rates');
+  assert.equal(rates.length, 1);
+  assert.ok(rates[0].detail.startsWith(`per-token rates fitted over ${sweep.rates.sessions} measured sessions`), rates[0].detail);
 
   const measuredDriver = sweep.drivers.find((d) => d.runId === 'R2');
   assert.equal(measuredDriver.estimated, true);
@@ -724,7 +758,8 @@ test('too few measured sessions leave every derived dollar null, with a caveat s
   assert.equal(sweep.totals.costUsd.measured, 15);
   const rates = sweep.caveats.filter((c) => c.kind === 'rates');
   assert.equal(rates.length, 1);
-  assert.ok(/8|fit/i.test(rates[0].detail), rates[0].detail);
+  // The whole opening: the other branch's sentence says "fitted" too.
+  assert.ok(rates[0].detail.startsWith('fewer than 8 measured sessions'), rates[0].detail);
 });
 
 test('a session whose context crossed the long-context tier is named in a caveat', (t) => {
@@ -796,6 +831,15 @@ test('totals fold dispatched items by points: count, median cost and the share t
     { points: 5, items: 2, costed: 1, medianCostUsd: 4, fixLoopShare: 0.5 },
     { points: null, items: 2, costed: 2, medianCostUsd: 6, fixLoopShare: 1 }
   ]);
+});
+
+test('an item that never reached the runner counts in the total and not in dispatched', (t) => {
+  const fx = retroFixture(t);
+  // `task-7` holds a `pending` stamp and no `dispatched` one.
+  seedPoints(fx);
+  const { items } = sweepJson(fx).totals;
+  assert.equal(items.total, 8);
+  assert.equal(items.dispatched, 7);
 });
 
 // #1007. One 8-point item per entry of `items`, each `{ usage, logs }`: `logs` maps a sidecar name's suffix (`''` is the execute session) to its result event,
@@ -936,6 +980,16 @@ test('--text renders the headline, the stage table and a first-record note', (t)
   // Nothing was estimated here, so the word must not appear anywhere — a
   // measured figure that reads as estimated is as wrong as the reverse.
   assert.ok(!r.stdout.includes('est.'), r.stdout);
+});
+
+test('--text prints a dash for the cost per merged item when nothing merged', (t) => {
+  const fx = retroFixture(t);
+  seedRun(fx, PROJECT_A, { runId: 'R1', queue: [queueItem('bug-1', { stage: 'parked' })] });
+  seedLog(fx, PROJECT_A, 'bug-1.jsonl', { contexts: [1000], result: okResult(4) });
+  const r = run(fx, 'sweep', '--text');
+  assert.equal(r.status, 0, r.stderr);
+  // The whole line: without the guard it reads `— measured`, which a search for the dash would pass.
+  assert.match(r.stdout, /^ +per merged item +—$/m);
 });
 
 test('--text prints crash retries on their own line, and only when there were any', (t) => {
