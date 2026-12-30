@@ -236,10 +236,7 @@ describe('SideRail · the Settings tree', () => {
   });
 
   /*
-    General and Dashboards, and these are the ONLY labels these two pages have —
-    Settings draws no in-page switch at any width (§8.6), the same rule Runs'
-    pages follow since task-38. A second control would be a second wording
-    free to disagree with this one.
+    General and Dashboards. Settings also has a switch in its band (`SettingsView`, the one page that does), so its two labels must match these.
   */
   it('names the two pages General and Dashboards, in that order', () => {
     renderRail('settings');
