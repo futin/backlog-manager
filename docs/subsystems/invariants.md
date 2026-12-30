@@ -3337,9 +3337,9 @@ down to a normative index plus anchored `Why:` links, should this file split int
   pair is one fact told from two sides, and "one home per fact" is the rule this whole directory exists to serve. A reader who has both halves in one scroll
   catches them drifting apart; a reader who has to open a second file does not.
 
-- **Symmetry with the subsystem docs is not a reason.** `api.md` and `skills.md` are each one subsystem's map. This file is the reasoning behind
-  rules that cut _across_ the subsystems — the single-writer relationships alone span the server, the client and three CLIs — so there is no per-subsystem seam to
-  split it on that would not put one rule's rationale in two places.
+- **Symmetry with the subsystem docs is not a reason.** `api.md` and `skills.md` are each one subsystem's map. This file is the reasoning behind rules that cut
+  _across_ the subsystems — the single-writer relationships alone span the server, the client and three CLIs — so there is no per-subsystem seam to split it on
+  that would not put one rule's rationale in two places.
 
 **Ordering against
 [idea-11](https://github.com/futin/backlog-manager/issues/94) (issue #94 since this repo's backlog moved to GitHub), stated so it is

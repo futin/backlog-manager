@@ -4487,29 +4487,30 @@ button.rail-count { cursor: pointer }
 }
 
 /* ── ui primitives ────────────────────────────────────────────────────────────
-   Every class family owned by a component in client/src/components/ui/, and
-   nothing else. The design spec's §12.1 rule, restated where it is enforced:
-   each pattern §12.2's table names is ONE component owning ONE family declared
-   ONCE, here. Page CSS lays a primitive out — grid, gap, width — and never
-   restates its look; a surface that needs a variant adds a prop, never a
-   second class family. Same rule and same reason as `lib/`: every derivation
-   has one home, so two surfaces cannot disagree about the same thing.
-   `test/guards/design-guards.test.ts`'s guard 7 pins both halves — the base selector
-   appears exactly once inside this block, and no selector outside it starts
-   with one of these names.
+   The `ui-*` and `.chev` families. The design spec's §12.1 rule, restated where
+   it is enforced: each pattern §12.2's table names is ONE component in
+   client/src/components/ui/ owning ONE family declared ONCE, here. Page CSS
+   lays a primitive out — grid, gap, width — and never restates its look; a
+   surface that needs a variant adds a prop, never a second class family. Same
+   rule and same reason as `lib/`: every derivation has one home, so two
+   surfaces cannot disagree about the same thing.
+   `test/guards/design-guards.test.ts`'s guard 7 pins both halves for the
+   families its `FAMILIES` lists — the base selector appears exactly once inside
+   this block, and no selector outside it starts with one of those names.
 
-   The `ui-` prefix is deliberate and is not decoration. Three of these
-   patterns already exist on this board under board-section names that other
-   sections read — `.pill` is the project pill, `.set-seg` was the Settings
-   segmented control — and tasks 2–6 retire those call sites one surface at a
-   time. A prefix means the new family and the dying one can stand side by
-   side for the length of that migration without either having to be renamed
-   twice, and it makes guard 7's "no selector outside this block" check a
-   string comparison rather than a judgement about which `.pill` was meant.
+   Two families here have no component: `.ui-stripe*`, a state edge the pages
+   put on their own rows, and `.item-body-*`, the item modal's body lines.
 
-   Nothing on the Board, Runs, Archive or Settings pages composes these yet
-   except the rail: landing them first is what lets tasks 2–5 compose rather
-   than invent (the design spec's §12.1). */
+   Some `ui/` components keep their classes OUTSIDE this block, on purpose:
+   `.item-fact*` (Fact), `.set-*` (SettingsRow), `.board-card-live*`
+   (LiveStrip), `.jira-dlv-*` (DeliveryTrack), and the `.sheet-*`, `.set-*` and
+   `.reviewer-*` classes of ReviewerFields, drawn inside a sheet or a settings
+   card. Those are page class names that pages lay out by name, so guard 7 does
+   not pin them; the global `.sr-only` and `.hatch` utilities sit outside too.
+
+   The `ui-` prefix is deliberate: it tells a primitive's family from a page's
+   class, which makes guard 7's "no selector outside this block" check a string
+   comparison rather than a judgement about which `.pill` was meant. */
 
 /* Band — the page header (§8.2). Sits on --board, no card, no stroke.
    Which is why it re-points `--hover-fill` (shared/theme.css) at `--tile-hover`: every `Chip` and `Segmented` it holds is drawn on the board, and their

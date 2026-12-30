@@ -326,7 +326,7 @@ export default function BoardView({ source }: { source: SourceSection }) {
   const matches = (i: BacklogItem): boolean =>
     (projectValue === ALL || i.projectPath === projectValue) &&
     titleMatches(i, needle) &&
-    // #387 — the band chip's own rule (`awaitsPlanReview`), so the board it narrows to is the pile the chip counts. Status still applies on top: `Done`
+    // #387 — the band chip's own rule (`awaitsPlanReview`), so both mean one pile. Status and age still apply on top (`awaitsPlanReview`): `Done`
     // with this on is honestly empty, since a done item awaits nothing.
     (!awaitingReview || awaitsPlanReview(i)) &&
     withinPoints(i, maxPoints) &&
