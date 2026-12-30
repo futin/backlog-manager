@@ -796,7 +796,7 @@ outright, and a draft never turns amber for findings. The band's GitLab half (mo
 late against. The quick filter is one value, offered in the Filters panel and, on the List, above the table too.
 
 **A target row.** The Delivery tab (Jira detail tabs spec §4) draws one row per (project, target branch) and not one lead per ticket, because a merge into
-`develop` says nothing about `demo`.
+`develop` says nothing about `demo`. The ticket's Worktrees fold (§8.9.2) sits on this tab too.
 
 **The next row** holds the control for what is next, which only Detail rings: the card, List, band and filters keep the plain reading, so a failed pipeline
 stays red there however often it is ignored here. The board never merges GitLab; a reviewed, green MR gets a link to it. Review is a step of the track rather
