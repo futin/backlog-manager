@@ -290,7 +290,7 @@ part of the default setup.
 
 The URL says `http://`, but the hop between phone and this machine is WireGuard-encrypted end to end and the HTTP exists only inside that tunnel; the origin
 guard compares host and port, not scheme, so the dispatch POSTs work through it
-([why](docs/subsystems/invariants.md#the-tailnet-serve-is-a-script-and-its-port-is-read-where-compose-reads-it)). The browser still marks it Not secure, and
+([why](scripts/tailnet.mjs)). The browser still marks it Not secure, and
 secure-context APIs (service workers, clipboard, `getUserMedia`) stay unavailable; nothing here needs one. If that ever changes, `tailscale serve --bg
 --https=443 http://127.0.0.1:$BM_WEB_PORT` gets a real Let's Encrypt cert, at the cost of the matching-port property (`--https` accepts only 443, 8443 and
 10000). Never use `tailscale funnel` (it publishes to the public internet) or `--set-path` (the SPA references `/assets` and `/api` absolutely).

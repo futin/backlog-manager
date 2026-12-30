@@ -58,6 +58,7 @@ export function gitRepoWithBranches(root: string, branches: string[]): void {
   for (const branch of branches) git('branch', branch);
 }
 
+/** `created` is a literal here because only the client computes staleness (`isStale`): no server suite's assertion reads a clock against it. */
 export function item(id: string, title: string, body: string, extra = ''): string {
   return `---\nid: ${id}\ntitle: ${title}\ncreated: 2026-08-20\n${extra}---\n\n${body}`;
 }

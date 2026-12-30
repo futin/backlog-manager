@@ -3,6 +3,8 @@
 The rules live in [CLAUDE.md](../../CLAUDE.md); this file keeps the full reasoning behind the ones whose "why" runs longer than the rule. Most of these encode a
 failure that already happened or an attack that was closed deliberately — read the relevant section before changing one.
 
+It stays one document: a reader follows an anchor to one section, and its rules cut across server, client and CLIs, so no split by subsystem fits.
+
 ## `registry.json` has exactly one writer, and a linked worktree registers its main tree
 
 `~/.backlog-manager/registry.json` has exactly one writer, `skills/backlog/tools/backlog.mjs`: the upsert (`init`, `new`) and `unregister`, the one removal
@@ -1180,226 +1182,14 @@ stayed on the first commit for weeks. `pnpm run plugin:sync` (`scripts/sync-plug
 unpushed HEAD and a HEAD behind `origin/main`, never commits or pushes for you, reinstalls and compares what landed. New skills load on the next Claude Code
 restart. A directory that has to reach an install is listed twice: in `PUBLISHED_PATHS` there, and in the machine's marketplace `sparsePaths`.
 
-## `pnpm test` is the union of both runners
+## Where a test file sits decides which runner executes it
 
-`pnpm test` is the union of BOTH runners — `scripts/test-all.mjs` runs `test:jest` and then `test:skills`, always both, and exits `1` if either failed. Do not
-"simplify" `test` back to bare jest: jest's `testMatch` is `test/**/*.test.ts(x)` and can never reach `skills/*/tools/*.test.mjs`, so for a long time the one
-word everything reaches for — a human, an orchestrated item's verification step (`resolveVerifyCommands` resolves to `['test','typecheck','build']` off
-`package.json`), any future CI — proved nothing at all about `orchestrate.mjs` (the run file's only writer) or `backlog.mjs` (the registry's only writer) — the
-whole of this repo's single-writer tooling (`wc -l skills/*/tools/*.mjs` prints how much), which could regress past every automated gate this repo has and merge
-to `main`.
-
-`backlog/verify.json` was the rejected alternative: it closes the orchestrated-merge half and leaves a human's `pnpm test` false-green, and the human half is
-what the 2026-09-06 audit found.
-
-The price is the node runner's whole wall time added to jest's on every orchestrated item's verification step, paid knowingly; `time pnpm test` prints
-today's figure.
-
-The two named scripts stay the single copy of what each runner runs — `test-all.mjs` delegates to them and never re-spells `test:skills`'s glob pair, whose
-`scripts/*.test.mjs` half is the one most easily lost. Neither runner short-circuits the other, because a run with both broken has to report both.
-
-A red jest run reruns only the suites its own `--json` report names as failed, once (`scripts/jest-rerun.mjs`); a green rerun turns the jest half green and
-is printed as a `flaky:` line under the PASS/FAIL summary (a `::warning::` annotation in CI), a red one keeps it red. A run that wrote no report, names no
-failed suite, or was interrupted is not rerun. The cost it removes was measured in run-20261224-113429: item 848's verify went red on 5 load-induced
-timeout suites under a load average of 30–70, the same suites passed alone in 67 s, and because verify only reads a whole command's exit code the driver
-reran the entire suite — 40 min of `verifying` for a 6-line change. Once and never in a loop, because "eventually passed" is not evidence; named every
-time, so a suite that keeps needing the rerun is visible rather than silently forgiven.
-
-The script has no test of its own on purpose: `scripts/test-all.test.mjs` would match `test:skills`'s own glob and spawn the whole suite from inside the suite.
-The rerun logic is the exception that proves it: it lives in `scripts/jest-rerun.mjs`, whose `scripts/jest-rerun.test.mjs` drives it with a fake spawn and
-never starts jest.
-
-### Where a test file sits decides which runner executes it
-
-The union above is a statement about the one word `pnpm test`; this one is about the file. Each runner finds its suites by a glob and nothing else — jest's
-`testMatch` is `test/**/*.test.ts(x)`, `test:skills` is `node scripts/test-tmpdir.mjs skills/*/tools/*.test.mjs scripts/*.test.mjs` (a `node --test` launcher, #243) — so a test file runs if and only if its
-path matches one of the three, and a file that matches none is not skipped in any way a gate can see: it is a file no runner opens, green by absence,
-indistinguishable at `pnpm test` from a file never written. That has happened in its most literal form: `test:skills` was first spelled
-`node --test skills/backlog/tools/`, node treated the bare directory as a module, and the script ran no tests at all (`e1f58e4`, 2026-08-26). The glob pair
-is the fix, and it names files by shape on purpose — which is why placement is stated as a convention every session loads rather than left to the globs:
-they cannot report what they did not match, so the path has to be right by construction.
-
-Jest's side is convention rather than mechanism, because its glob descends: suites sit one level down, in a directory named for the feature they cover
-(`test/jira/`, `test/runs/`, …) or in `test/guards/` for a source guard that reads across the repo. Until 2026-11-13 the convention was the opposite — flat
-in `test/` — and 293 suites in one directory had stopped being navigable; the move kept `test/helpers/` and `test/fixtures/` as the two directories that
-read as "not suites" from the path alone. One level, not more: a suite's repo-relative paths are all `../../`, and two guards
-(`test/guards/fixture-clock.test.ts`, `test/guards/supertest-bind.test.ts`) walk `test/` recursively, so a deeper suite would still be found but would make
-every relative path in it a special case. The node side is the mirror image: `skills/*/tools/*.test.mjs` does not
-descend, so there the same property is enforced rather than kept. `backlog-retro`'s suite is split in two — `retro.test.mjs` for the CLI, spawned as a child
-process, and `retro-lib.test.mjs` for the modules under `tools/lib/` — and BOTH sit at the `tools/` level for exactly this reason:
-`tools/lib/retro-lib.test.mjs` would read as the natural home, match neither glob, and never run, with no red anywhere to say so.
-
-`backlog-orchestrate`'s suite is split across many `orchestrate*.test.mjs` files, all at the `tools/` level for the same reason, with the harness they share in
-`orchestrate-test-lib.mjs` — a name the glob deliberately does not match, so the lib is imported and never run as a suite (#390). The split exists because
-`node --test` runs files in parallel and the tests inside one file one after another, and concurrency inside a file buys nothing here: the helpers block on
-`spawnSync`, which stalls that file's event loop. As one file it was the whole node run's wall time — 205 s alone on an idle 4-core machine, every other
-suite long finished — and it grew with its test count. Measured on a loaded 10-core Mac (load average ~20, an endpoint scanner on every spawn): the old file
-alone 446 s, the largest new file alone 69 s, and `test:skills` 549 s → 370 s, a run that used about one core, so the scanner rather than the split bounded it.
-The lib names no doc path: `scripts/ci-scope.mjs` picks a docs-only PR's node suites by scanning each SUITE's source, so `SKILL.md`, `references/` and the
-like stay in the suites that read them, and an `invariants.md` edit now runs `orchestrate-prompts.test.mjs` (~10 s) where it ran the whole 446 s file. A new
-orchestrate case goes into the file for its topic; a file that grows past ~60 s on an idle run is split again rather than grown.
-
-Cases that pin a skill's PROSE — `backlog-groom`'s stamp order and its closing `Groomed on disk only` line, `backlog-execute`'s pre-review checks and the
-`agents/backlog-reviewer.md` half that reads them — have no suite of their own to sit in: `backlog-groom` has no `tools/`, the suites in
-`backlog-execute/tools/` cover its two CLIs alone, and `agents/` is not under `skills/` at all, so no suite of theirs reads the prose. They live in
-`skills/backlog/tools/backlog.test.mjs`, which the node runner does reach,
-rather than in a `tools/` directory invented to hold a test for prose no tool reads. The `Groomed on disk only` cases go one step further and assert
-`skills/backlog-orchestrate/SKILL.md`'s half of the seam in that same suite although orchestrate has `orchestrate*.test.mjs` of its own, because the rule is
-two skills agreeing on one sentence, and a suite that reads only one half is green while the halves drift apart; the reviewer/execute pair is the same shape.
-Reading another skill's file as text is not importing it — no module edge is created — so the "one skill's `tools/` may never import another's" rule (the
-reason `linkedWorktreeInfo` exists twice, in the registry section above) is untouched.
-
-## A supertest suite listens once, on `127.0.0.1`, through `listenLoopback`
-
-bug-33. A full `pnpm test` occasionally reported **exactly one** failed test out of ~1500, always a supertest assertion, always green on the very next run of
-the same command against the same tree, and never in a diff that touched server code at all.
-
-That is a merge-gate defect, not a cosmetic one. `backlog-orchestrate` §8 makes the exit code of `pnpm test` the only thing that green-lights a merge, and
-"never merges red" is a Hard limit with no unrelated-looking-failure escape hatch. A one-in-N false red either parks a green, reviewed item or — worse — teaches
-whoever drives the run to re-run the gate until it passes, which is the habit that would let a real regression through.
-
-**The mechanism.** supertest builds its URL in `serverAddress()` (`node_modules/supertest/lib/test.js`, 7.2.2):
-
-```js
-if (!addr) this._server = app.listen(0); // binds `::` — no host argument
-const port = app.address().port;
-return protocol + '://127.0.0.1:' + port + path; // dials IPv4 loopback — hardcoded
-```
-
-Those two lines do not agree. `listen(0)` with no host binds the IPv6 wildcard `::`, and the kernel draws the ephemeral port against that address alone — a
-socket some other process already holds on `127.0.0.1:P` does not make `::P` unavailable. The dial then goes to `127.0.0.1:P` and is routed to the **most
-specific** match: the stranger's socket, not ours. The request never reaches the app under test, and the assertion runs against whatever that other program
-answered.
-
-One mechanism, every observed surface error and no others: a non-HTTP listener gives `Parse Error: Expected HTTP/, RTSP/ or ICE/`; an HTTP listener gives a
-status this app never returns for that route (the observed `expected 403, got 400` — read at the time as the body parser rejecting before `OriginGuard`, which
-was a sound inference about a response this app never produced); a listener that accepts nothing gives `connect ETIMEDOUT`.
-
-**Measured**, not inferred. A 20,000-iteration probe replaying supertest's pattern exactly, against this machine as it stood (40 loopback listeners, 4 of them
-on `127.0.0.1` inside the ephemeral range — two `java`, Postman, WebStorm): 13 anomalies, ~1 in 1,540 — 8 wrong statuses, 2 parse errors, 3 connect timeouts.
-The identical probe with the single change `listen(0, '127.0.0.1')`: zero. `test/guards/supertest-bind.test.ts` reproduces the same thing deterministically in
-milliseconds — a wildcard `listen(P)` succeeds on a port `127.0.0.1` already holds and reports `::`, the IPv4 dial to it comes back `HPE_INVALID_CONSTANT`, and
-the same bind written with the host is refused `EADDRINUSE`. That overlap is a BSD-stack behaviour (macOS, where this was measured), not a universal one:
-Linux refuses the wildcard bind itself with `EADDRINUSE`, so the two overlap cases run off Linux only, and on Linux a case in their place asserts the refusal —
-a kernel that ever allowed the overlap goes red there instead of silently reopening this bug. Pinning the macOS quirk everywhere had turned every Linux
-`pnpm test` red, which parked every item of an orchestrator run on the Ubuntu machine.
-
-Everything previously filed as inexplicable follows from it: exactly one failure per run (a few hundred draws at ~1 in 1,500), never reproducible (the colliding
-port is a fresh draw, so re-running proves nothing about the tree), only ever the full suite (the draw count is the number of supertest requests in the
-process), worse on a loaded machine (the rate is foreign `127.0.0.1` listeners in the ephemeral range over the size of that range — and all four sightings came
-from `pnpm test` inside an orchestrator run, with a headless session, a verify suite and a dev server all holding ports), and untouched server code in every
-triggering diff (the defect is in the harness's socket setup, not in anything under test).
-
-**The rule.** `listenLoopback` (`test/helpers/app.ts`) is `app.listen(0, '127.0.0.1')` and is the only way a suite here puts an app on a socket. One helper
-rather than an inline call in eighteen suites, because the host argument is the entire fix and eighteen copies are eighteen chances to drop it. A named host
-cannot be shadowed: the kernel refuses it `EADDRINUSE` when the port is taken.
-
-Listening once has a second effect that matters as much: with `app.address()` non-null, supertest's `if (!addr)` branch never runs, so it opens and closes
-**nothing** per request. `orchestrator-runs.test.ts` had already blamed that per-request churn for a separate intermittent `socket hang up` (~1 run in 4) and
-worked around it with a bare `await app.listen(0)` — half right, and the half it left in place is exactly the wildcard bind above. Every `await app.close()`
-stays where it is; it now tears down a real listener, and it is the only thing that does.
-
-**Not `jest.retryTimes`.** A retry hides a real regression exactly as well as it hides this one, and the gate's whole value is that red means red.
-
-**`watchdog-sweep.test.ts` is the one exception and must stay one.** Its `createApp()` runs inside each case, and five cases call `jest.useFakeTimers()` before
-it, so a real `listen()` awaited there could never settle. It takes `createApp({ listen: true })` and only the cases that hand the app to supertest — all under
-real timers — pass it. Moving `jest.useFakeTimers()` after `createApp()` to avoid the parameter is not available: the watchdog arms its chain during `init()`,
-and those cases exist to drive that chain from the fake clock.
-
-**Pinned by source guard, because behaviour cannot reach it.** A suite that forgets the helper stays green roughly 1,499 runs in 1,500 — that is the defect
-itself. So `test/guards/supertest-bind.test.ts` reads every file under `test/` and asserts that each one importing supertest also calls `listenLoopback(`, and that a
-bare `.listen(0)` appears nowhere at all, comments blanked first (the same precaution `server-bind.test.ts` takes, and for the same reason: several files quote
-the bad spelling while explaining it). What the guard cannot catch, stated so a green is not over-read: a suite that builds a **second** app and listens only
-the first. Two such pairs exist today (`csp`, `allowed-hosts`) and both listen every app they hand to `request(...)`.
-
-**Left unproven deliberately:** a `pnpm test` that once printed `FAIL jest` over a jest summary reporting zero failures. It is consistent with this bug — a
-crossed-over connection can fail after the test that made it has settled, making jest exit non-zero while attributing no failed test — but this fix removes the
-only demonstrated source, and if it recurs it is a defect in `scripts/test-all.mjs`'s exit-code handling and earns its own bug rather than a guess recorded here
-as fact.
-
-## A fixture date is relative to the clock the assertion runs under
-
-bug-44. `pnpm test` went red on a clean `main` with nothing changed — three cases across `board-live-cards.test.tsx` and `dispatch-button.test.tsx`, on a tree
-whose last commit touched none of them. The same failure had been seen the day before, noted in task-48's outcome as "a date-bomb in the fixtures", and nothing
-was filed; by the time it was, every orchestrator run on this repo parked at `verify`, because `backlog-orchestrate` §8 makes that exit code the only thing that
-green-lights a merge.
-
-**The mechanism: two clocks that were never the same clock.** A fixture's `created` is an absolute literal, written the day the case was authored. The predicate
-that decides whether the card renders at all reads the REAL clock — `useNow` inside `BoardView`, through `leavesBoard` → `isStale` → `lastTouched`. Nothing
-between them injects an instant, so the literal is not a constant: it is an expiry date, `created + staleDays`, and the case passes only until the machine's
-date crosses it. A fixture with `updated: ''` and `lastCommit: ''` falls to `lastTouched`'s third rung, ages past the default 30 days, leaves the Board for the
-Archive, and the `getByText` that wanted its card starts throwing.
-
-Which literals blow up is decided by the two escape hatches `isStale` already has, which is why only three of the many `2026-08-20` literals in this tree went
-red: `leavesBoard` exempts `section: 'tasks'` outright, and `isStale` returns false for an item a fresh run holds (`runHoldsItem`). So the card that vanished
-was `bug-14` at `merged` — terminal, therefore not held, therefore stale — and, in the other suite, `idea-1`, which no run mentions at all and which was the
-deliberate control in both failing cases. The predicate was working exactly as specified; all five rules above were doing their job. The defect was entirely in
-the fixtures.
-
-**The rule.** `daysAgoDate` and `daysAgoStamp` (`test/helpers/dates.ts`) are the one home for a fixture date, and no `test/**/*.test.tsx` writes an absolute
-`created`/`updated`/`lastCommit`/`started` literal outside the guard's allowlist. Both read `Date.now()` at CALL time rather than at module load, which is what
-lets a suite install a fake clock in `beforeEach` and still get a date that agrees with it. Two functions rather than one because the shapes are not
-interchangeable — a files item's `created` is a `YYYY-MM-DD` date, the other three are second-precision UTC stamps (and so, since #237, is a tracker item's
-`created`, GitHub's full `created_at` — a fixture that needs one builds it from `daysAgoStamp`) — and the idiom had already been hand-rolled three times
-before this file existed, spelled `daysAgoDate` in `board.test.tsx` (first shape) and `daysAgo` in `archive.test.tsx` and `dialog-escape.test.tsx` (second
-shape). Two near-identical names returning two different shapes is its own trap, so the exported pair keeps the distinction visible. Same "one implementation"
-rule `listenLoopback` follows one section above.
-
-**Pinned by source guard, because behaviour cannot reach it.** `test/guards/fixture-clock.test.ts` reads the source of every `test/**/*.test.tsx`, comments blanked first,
-and fails on any of the four keys carrying a `YYYY-MM-DD` literal. A behavioural test could not be this guard: a fresh absolute date is green on the day it is
-written and for thirty days afterwards, so the suite that introduces the next one passes every check on the way in — the same argument `supertest-bind.test.ts`
-makes for reading source rather than measuring a bind. A red names the file and line, and the fix is a `daysAgo*` call or an allowlist entry with the reason
-that literal is load-bearing. The allowlist is closed in both directions: an entry whose file no longer carries a literal fails too, because a dead exemption
-would silently cover the next live one.
-
-**Scope, both halves deliberate.** `.tsx` only — the `.ts` suites are node/unit tests that pass `now` explicitly (`item-age.test.ts`, `item-month.test.ts`), and
-an absolute date is the clearer fixture there. Four keys only — a run stage stamp, a project's `createdAt`, a `polledAt` or a stage `anchor` never reaches
-`isStale`, and a guard that flagged them would be routed around on its first red rather than obeyed. `test/helpers/store.ts` writes `created: 2026-08-20` into
-real item files for the server suites and keeps it: staleness is derived in the client and the server never evaluates it.
-
-**What the guard cannot catch, stated so a green is not over-read:** the pattern is a date literal written as a fixture VALUE, so a literal behind a name
-passes. One exists on purpose — `board.test.tsx`'s `CREATED`, which is `<current year>-08-20` because the meta-line assertion pins the rendered string `aug 20`
-and a moving date cannot produce a fixed month. It is safe only because that suite's default `updated` stamp outranks it on rung 1, never because of the name;
-its comment says so. A name is a deliberate act with somewhere to write the reason, and the accidental literal is the one that has actually happened twice.
-
-**Proved against a future clock, not just against today.** The conversion is only worth anything if it removed the class rather than resetting the timer, so it
-was checked by running the jsdom suites under a throwaway `setupFilesAfterEnv` module that shifts `Date` 400 days forward: red before the change (the same three
-cases), green after. The shim is deliberately not committed — a permanently shifted clock would be a third clock, and the guard is the durable half.
-
-## The tailnet serve is a script, and its port is read where compose reads it
-
-`scripts/tailnet.mjs` (`pnpm run tailnet`, subcommands `up` | `status` | `down`) is the sanctioned way around the loopback bind above, and the reason it is a
-script rather than a documented one-liner is drift. A `tailscale serve` typed by hand stores a **copy** of the port number inside tailscaled — outside this
-repo, outside git, and surviving reboots. compose reads `BM_WEB_PORT` from `.env`; the moment that variable moves because something else on the machine claimed
-5177, the copy inside tailscaled keeps pointing at the old port and the phone gets a bare 502 from Tailscale, which reads as a Tailscale fault rather than a
-stale mapping. This machine already sits on a non-default `BM_WEB_PORT`, so that is not hypothetical. The script resolves the port the way compose resolves it —
-an exported variable wins over the file, a repeated key keeps its last line, and an empty value falls back to the compose default like a
-missing one — so there is no second copy to keep in sync, and `scripts/tailnet.test.mjs`
-asserts against the source text that `5177` appears exactly once and no other port literal appears at all.
-
-Three properties are deliberate and each costs something if traded away:
-
-- **The tailnet port and the loopback port are the same number.** tailscaled answers this machine's tailnet address, compose publishes on `127.0.0.1`, and the
-  two never contend for one socket — so one number names the project wherever you type it. This is what rules out an HTTPS serve: `--https` accepts only 443,
-  8443 and 10000, so a browser-trusted certificate and the matching-port property cannot both hold. `off` takes the _listener's_ port, which is why
-  `serveArgs`/`offArgs` read one resolved number rather than two expressions.
-- **Plain HTTP is not plaintext on the wire.** The hop from the phone to this machine is WireGuard-encrypted end to end; the HTTP exists only inside that
-  tunnel, between tailscaled and a loopback socket. The dispatch POSTs survive the terminating proxy because `origin.guard.ts` compares host and port and
-  deliberately **not** the scheme — a serve sends `Origin: https://…` while the request arriving here is still HTTP, and comparing schemes would 403 the
-  documented setup for no security gain.
-- **Never `tailscale funnel`.** Funnel publishes to the public internet. The board reads every registered project's backlog files off this filesystem with no
-  auth, and with `BM_AGENTS` on it fronts a POST that spawns a Claude Code session with write permission in another repo. The tailnet boundary is what makes
-  both acceptable; Funnel removes it. Avoid `--set-path` too: the SPA references `/assets` and `/api` absolutely and breaks anywhere but a root.
-
-The script refuses to escalate. `serve` edits the node's configuration, so tailscaled rejects it from a user who is neither root nor the declared operator; the
-fix is one `sudo tailscale set --operator=$USER`, printed rather than run, because a helper that silently reconfigures your machine's network is worse than an
-error message. It warns — and does not fail — when nothing is listening on the loopback port, since registering before `pnpm run docker:up` is a reasonable
-order to work in and the registration persists. `--dry-run` prints the command instead of running it, which is what lets the suite pin the argument strings
-without reconfiguring the machine that runs the tests.
-
-Ported from guide-manager's `bin/tailnet.js`, which exists for the same reason one variable over (`GM_WEB_PORT`). The layout differs on purpose: there `bin/` is
-ESM inside a CommonJS repo and the suite is jest, here the script joins `scripts/` beside `sync-plugin.mjs` and its suite is picked up by `test:skills`'s
-existing `scripts/*.test.mjs` glob.
+Each runner finds its suites by a glob and nothing else: jest's `testMatch` is `test/**/*.test.ts(x)`, and `test:skills` is
+`node scripts/test-tmpdir.mjs skills/*/tools/*.test.mjs scripts/*.test.mjs` (a `node --test` launcher, #243). A file that matches none is not skipped in any way
+a gate can see: no runner opens it, so it is green by absence (`test:skills` once named a bare directory and ran no tests at all, `e1f58e4`). So a jest suite
+sits one level down, in `test/<feature>/` or `test/guards/`, and a node suite sits at the `tools/` level beside its tool: the node globs do not descend, and
+`tools/lib/x.test.mjs` would never run. A new orchestrate case goes into the `orchestrate*.test.mjs` file for its topic; a file that grows past ~60 s on an idle
+run is split again rather than grown, because `node --test` runs a file's tests one after another (#390).
 
 ## Dispatch derives the action; it never accepts one
 
@@ -1561,188 +1351,16 @@ files differ from the run's base, and which of those the base does not hold at a
 - **The default selection is not changed.** Excluding flagged rows would send an explicit `ids` list and freeze the queue
   (`client/src/hooks/useOrchestrateDraft.ts`).
 
-## This file stays one document (decided 2026-09-12, task-33)
-
-The question task-33 deferred to the end of its pass: now that df008f8 gave **every** `CLAUDE.md` invariant a long-form home here and d7463d2 cut `CLAUDE.md`
-down to a normative index plus anchored `Why:` links, should this file split into one document per invariant — or per subsystem?
-
-**No. It stays one document.** Four reasons, in the order they weighed:
-
-- **The whole link surface is `CLAUDE.md`, the one file no session can avoid reading.** Measured on 2026-09-12: 45 anchored `invariants.md#…` references, 43 of
-  them distinct, and _every one of them_ lives in `CLAUDE.md` — no other doc, skill or agent links into this file by anchor at all. A split rewrites all 45 in
-  the file that is auto-loaded into every session and every headless orchestrator run in this repo, so a botched target is not a dead link somebody finds later,
-  it is auto-loaded breakage. The concentration cuts both ways and it is the reason to be conservative: one file to edit means the split is _mechanically_ easy,
-  which is exactly how it would be done carelessly.
-
-- **This file is addressed by section already, and nothing loads it whole.** It is 2,759 lines and ~170 KB, and that number is what makes a split _sound_
-  obvious. But it is never auto-loaded — it is reached by following one anchor, and a reader who follows one anchor reads one `##` section. Splitting buys file
-  granularity over a document that already has heading granularity. The size argument would become real the day something routinely reads the file end to end;
-  today nothing does.
-
-- **Several sections are only correct as a pair, and a split puts the pairs in different files.** The three-layer resume and the sweeper's prune keep-set; merge
-  mode and `branched` as its sibling exit; the uncommitted read and board-versus-archive staleness, which share a `runs` argument and a "no default" rule. Each
-  pair is one fact told from two sides, and "one home per fact" is the rule this whole directory exists to serve. A reader who has both halves in one scroll
-  catches them drifting apart; a reader who has to open a second file does not.
-
-- **Symmetry with the subsystem docs is not a reason.** `api.md` and `skills.md` are each one subsystem's map. This file is the reasoning behind rules that cut
-  _across_ the subsystems — the single-writer relationships alone span the server, the client and three CLIs — so there is no per-subsystem seam to split it on
-  that would not put one rule's rationale in two places.
-
-**Ordering against
-[idea-11](https://github.com/futin/backlog-manager/issues/94) (issue #94 since this repo's backlog moved to GitHub), stated so it is
-not rediscovered** — since built, as task-35, against exactly these anchors; see
-[the probe matrix](#path-scoped-clauderules-reach-a-headless-run-in-a-linked-worktree-task-35). idea-11 proposes `.claude/rules/*.md` pointers whose payload is
-"read `invariants.md` §A, §B, §C" — they consume this document's anchor shape, so a split after they exist rewrites every one of them on top of every `Why:`
-pointer in `CLAUDE.md` (a set that grows with each rule — it was 45 when this was decided and 47 by bug-33, which is exactly why the argument is stated as
-"every one of them" rather than as a number). This decision therefore had to be made first, and it is now made: **idea-11 may be built against the current
-anchors.** It has been, and since 2026-09-22 the files under `.claude/rules/` hold the mechanism themselves and still cite this file by anchor. So a split,
-if it is ever reopened, has to rewrite those files as well as every `Why:` line in CLAUDE.md.
-
-**What would reopen it**, stated concretely rather than as "if it gets too big": something other than a human or an anchor-following agent starts reading this
-file end to end on a routine path — a rules loader, a retrieval step, a skill that `cat`s it (the `.claude/rules/` pointers are not that: they carry anchors,
-and the loader injects the rule file, never this one) — at which point this file's size stops being inert and the per-section split earns its
-rewrite. Absent that, growth alone does not.
-
 ## Path-scoped `.claude/rules` reach a headless run in a linked worktree (task-35)
 
-Every file under `.claude/rules/` carries a `paths:` glob and is the **one home of the mechanism** for the rules scoped to it — CLAUDE.md keeps the headline and
-`Why:` link of each rule that matters whichever file is touched (since 2026-11-02; of every rule before), this file keeps the reasoning (the 2026-09-22 split,
-below; until then the rule files were pointers into this file and CLAUDE.md carried the mechanism). Both halves are load-bearing, and both were measured rather
-than assumed.
+Every file under `.claude/rules/` carries a `paths:` glob and says what to obey; the mechanism's home is the code, and the reason is at the enforcing code or
+here. `paths:` is mandatory because a file without one loads at `session_start` in every session. CLAUDE.md's linked headlines are a subset of the rule files'
+bullets, byte-equal; `test/guards/claude-rules.test.ts` pins that and the rest of the tier shape.
 
-**Why `paths:` is mandatory.** A rule file with no frontmatter is loaded at `session_start`, in _every_ session, whether or not it is relevant — a permanent
-context-floor increase on all of them. That is exactly what the rule files must not cost, so an always-loaded rule file is the one failure mode this mechanism
-can introduce, and `test/guards/claude-rules.test.ts` fails naming any file that has no non-empty `paths:` list.
-
-**Why one home for the mechanism.** Three STATEMENTS of one rule was the drift the pointer design avoided: a rule file that restated a rule would have been a
-third copy, free to drift from both CLAUDE.md and this file, and `backlog-execute`'s contract sweep would have had to visit it. Three TIERS is not that. Each
-tier says something the other two do not — the headline that the rule exists and what it forbids, the mechanism how it is implemented, this file why — and
-`test/guards/claude-rules.test.ts` pins the seams: a rule file is bullets and nothing else, each anchored into this file at most once; CLAUDE.md's headlines are a
-subset of the rule files' bullets, byte-equal, with one home per anchor, or per headline for an unanchored bullet; CLAUDE.md's `## Rule files` table equals the
-rule files' `paths:`; a linked CLAUDE.md bullet is a headline and a link, and any other one is at most 80 words, so mechanism cannot creep back into CLAUDE.md
-by any door. Because tier two states contract, the contract sweep visits `.claude/rules/*.md` — the one cost the pointer design declined, paid knowingly.
-
-### How this was measured
-
-The evidence is the **`InstructionsLoaded` hook**, never a session's self-report. It fires when a CLAUDE.md or `.claude/rules/*.md` file is loaded and receives
-on stdin a JSON object carrying `session_id`, `load_reason`, `file_path` and — for a glob match — `globs` and `trigger_file_path`. `load_reason` is one of
-`session_start`, `nested_traversal`, `path_glob_match`, `include`, `compact`; the probe reads `path_glob_match` off the log.
-
-The harness is a throwaway git repo outside this one (`mktemp -d`) holding a `CLAUDE.md`, `.claude/rules/control.md` with **no** frontmatter,
-`.claude/rules/scoped.md` with `paths: ["src/**/*.ts"]`, and `src/target.ts`; a `hook.sh` appending stdin to an absolute `loaded.jsonl`; and a
-`probe-settings.json` registering that hook on `InstructionsLoaded` with no matcher. Each case is one
-`claude -p … --settings <abs> --allowedTools … --permission-mode acceptEdits --output-format json < /dev/null`, launched in the background and killed by its
-recorded pid: the hook log is complete within seconds while the session itself can run for minutes, so waiting on the transcript measures nothing but patience.
-
-`control.md` is the **positive control** and every case keeps one. It is what separates "the rule did not load" from "the hook never ran" — an empty or
-control-less log is an inconclusive probe, never a negative result.
-
-### The matrix — Claude Code 2.1.268, measured 2026-09-13
-
-| Case | Question                                               | Verdict                                         |
-| ---- | ------------------------------------------------------ | ----------------------------------------------- |
-| P1   | headless `claude -p`, plain checkout                   | **positive**                                    |
-| P2   | custom subagent does the reading                       | **positive**, under the _parent's_ `session_id` |
-| P3   | headless `claude -p`, **linked worktree**              | **positive**                                    |
-| P4   | trigger surface beyond `Read` — `Write`, `Grep`/`Glob` | **negative**                                    |
-| P5   | source read through `codegraph_explore`                | **negative**                                    |
-
-P1 — `load_reason | file_path`, one `session_id`, `<probe>` for the probe directory:
-
-```
-session_start    <probe>/CLAUDE.md
-session_start    ~/.claude/CLAUDE.md
-session_start    <probe>/.claude/rules/control.md
-path_glob_match  <probe>/.claude/rules/scoped.md   (trigger: <probe>/src/target.ts)
-```
-
-P2 — the parent held `Read` and `Task` but used only `Task`; the transcript shows the `Read` under `…/subagents/agent-*.jsonl`, and the glob line carries the
-parent's id:
-
-```
-session_start    <probe>/.claude/rules/control.md
-path_glob_match  <probe>/.claude/rules/scoped.md   (trigger: <probe>/src/target.ts)
-```
-
-P3 — cwd is `<probe>/.worktrees/probe`, created with `git worktree add`. A glob written relative to the project root still matches when that root is a linked
-worktree, and the loaded paths are the worktree's own copies:
-
-```
-session_start    <probe>/.worktrees/probe/.claude/rules/control.md
-path_glob_match  <probe>/.worktrees/probe/.claude/rules/scoped.md
-                 (trigger: <probe>/.worktrees/probe/src/target.ts)
-```
-
-P4 — two sessions, each with the control line present and **no** `path_glob_match`. One wrote `src/added.ts` with `Write` and nothing else (the file landed; the
-rule did not); one ran `Grep` and `Glob` over `src/`. The trigger surface is a file _read_, not "any tool that names a matching path".
-
-P5 — in this repo, `codegraph_explore` returned the verbatim source of `server/src/orchestrator/orchestrator.service.ts` with the `Read` tool never used, and
-the log holds the two `session_start` lines and no `path_glob_match`. This is the one negative with teeth: CLAUDE.md tells sessions to reach for CodeGraph
-_before_ `Read`, so a session that follows this repo's own guidance can edit a file whose rule never fired. The rule files are a floor, not a guarantee —
-CLAUDE.md remains the surface that every session loads unconditionally, which is why every rule's HEADLINE stays in it: a session that never loads the
-mechanism still knows the rule exists and where it is read, the Invariants intro tells it to open the rule file by hand before editing through `Write` or
-`codegraph_explore`, and the reviewer is told to read the matching rule files against every diff.
-
-### The 2026-09-22 split
-
-Measured on 2026-09-22, after `fb00e7e` (2026-09-07) had already cut every bullet to "statement, single implementation, contract numbers, link": CLAUDE.md was
-540 lines / 71,333 bytes, and the desktop app's context panel priced the two CLAUDE.md files at 29.6k tokens with the global one about 1.5k of that — **roughly
-28k tokens per session for this file**, before a word was typed. 430 of the 540 lines were the Invariants section; 66 of its 78 bold-led bullets ended in a
-`Why:` link, and those 66 held 8,187 of the section's 8,456 words. Compression had reached the limit of its shape: what remained was mechanism, needed by the
-sessions that edit those files and paid for by every session that does not.
-
-The split moved each Why-linked bullet, as verbatim lines, into exactly one rule file — `orchestrator` 17, `dispatch-watchdog` 13, `board` 11, `items` 5,
-`tracker` 3, `skills` 9, and three new scopes that no glob had reached: `security` 2 (the server edge), `scripts` 2, `tests` 3 — and left the headline and
-link in CLAUDE.md. One duplicate (the `backlog.mjs` … `exit 5` rule, stated twice) was folded into its fuller copy after every backtick span and number in the
-dropped one was proven present in it. After: **242 lines / 25,174 bytes**, roughly 9.9k tokens at the same bytes-per-token ratio — never measured; the move
-below superseded it the same day. The nine rule files total 61,892 bytes and load only on a read of a file under their `paths:`. Left in place, deliberately:
-the twelve unlinked bullets (each under 60 words) and the two plain Conventions bullets — among them the "tests are flat in `test/`" paragraph, some 330 words
-of mechanism with no anchor to home it under, a candidate for a later move once it has one.
-
-Later the same day the paragraph got its anchor — § "Where a test file sits decides which runner executes it", under the `pnpm test` union — and
-moved into `tests.md` behind a one-line headline; guard 3 now caps a plain bullet at the same 80 words as an unlinked bold one, so the door it sat behind is
-shut. CLAUDE.md after that move: **232 lines / 23,633 bytes**. Confirmed against the panel in a fresh session later that day: the panel's "Memory files"
-line read **9,707 tokens**, and that bucket is the two CLAUDE.md files plus the auto-memory index — the global file (5,801 bytes) and the index (172 bytes)
-account for roughly 1.5k of it, so **this file costs about 8.2k tokens per session**, down from ~28k. The bytes-per-token ratio moved from 2.55 to about 2.9,
-because what left was the backtick-dense mechanism prose and what stayed is headline plus link.
-
-### The end-to-end check, in this repo
-
-With the four pointer files in place, cwd this repo's `task-35` worktree, a `claude -p` session told to read one orchestrator file:
-
-```
-path_glob_match  <repo>/.claude/rules/orchestrator.md
-                 trigger: <repo>/server/src/orchestrator/orchestrator.service.ts
-                 globs:   ['skills/backlog-orchestrate', 'server/src/orchestrator', 'shared/agent.ts']
-```
-
-Note what the loader reports back: `skills/backlog-orchestrate/**` is normalised to the directory itself, which is why `test/guards/claude-rules.test.ts`'s own glob
-matcher treats `dir/**` as "the directory and everything under it".
-
-### What the suite pins, and why it passes on nothing
-
-`test/guards/claude-rules.test.ts` reads `.claude/rules/*.md` and CLAUDE.md as SOURCE — no YAML parser, no glob library; the frontmatter under test is one inline array
-a parser would hand back verbatim, and a multi-line `paths:` list deliberately reads as empty and fails the first case loudly, because nobody has proved the
-loader accepts that shape. These guards run over the real tree. Every file declares a non-empty `paths:`, because a rule file without one loads at
-`session_start` in every session. Every `docs/subsystems/invariants.md#…` anchor a rule file cites resolves to a real `##`/`###` heading of this file, with the
-slugifier itself checked against a heading known to round-trip, so a broken slugifier cannot pass by matching nothing against nothing. Every glob matches at
-least one file _today_ — tracked or untracked-but-not-ignored, since a rule arriving in the same commit as the directory it scopes is the ordinary way a rule
-arrives — because a pattern that matches nothing is a rule that never fires and fails silently forever; the matcher is hand-rolled over the four shapes the
-files use (`dir/**`, which also names the directory itself, `dir/*.ts`, a mid-filename star such as `dir/watchdog-*.ts`, a literal path). Then the tier guards:
-a rule file is bullets and nothing else, each citing at most one anchor, an unanchored one at most 80 words; every (anchor, headline) CLAUDE.md states is in a
-rule file — a subset since 2026-11-02, the same multiset before — with one home per anchor, or per headline for an unanchored bullet; CLAUDE.md's `## Rule
-files` table and the rule files' `paths:` are the same map both ways; CLAUDE.md stays under its byte budget; and a linked CLAUDE.md bullet is a headline and a
-link, while any other bullet — bold-led or plain, the plain shape since 2026-09-22 — is at most 80 words. The parsers both tiers are read through
-(`test/helpers/rule-tiers.ts`) are pinned on string fixtures first, in the same file, for the same reason the slugifier is: a parser that produced nothing would
-match nothing against nothing and pass every guard while asserting exactly zero.
-
-"Passes on nothing" is now history, kept because the reason it changed is the point. Under task-35's pointer design the suite passed **vacuously** on an absent
-or empty directory, and that was deliberate: P3 could have come back negative, in which case the correct deliverable was zero rule files and a recorded
-negative, and a guard that went red in that world would have made the honest outcome look like a failure. The split changed what an empty directory means.
-CLAUDE.md carries only headlines, and the mechanism lives in the rule files alone — so zero rule files is no longer "nothing to guard" but "every rule's
-mechanism is missing", and the subset guard says so, naming each CLAUDE.md headline it cannot find a home for, beside the table guard naming each rule file it
-lists that is gone. Those are the two cases that go red on an empty `.claude/rules/`; the others still pass on it, and `ruleFilesIn` still answers `[]` for an
-absent directory, pinned by one case, so an absent directory fails at the guard that has something to say and not at a crash in the ones that do not.
+Measured with the `InstructionsLoaded` hook on Claude Code 2.1.268 (2026-09-13): a glob fires for a headless `claude -p`, in a linked worktree, and for a custom
+subagent's read. It does not fire for `Write`, `Grep`/`Glob` or `codegraph_explore`. So CLAUDE.md's `## Rule files` table names the file to open before such an
+edit, the reviewer reads the matching rule files against every diff, and `backlog-execute`'s contract sweep visits `.claude/rules/*.md`. To measure again, read
+`load_reason: path_glob_match` off that hook, never a session's self-report, and keep a rule file with no `paths:` as the positive control.
 
 ## The GitHub token never leaves the server, and the poller is armed only while something is connected
 
@@ -1792,50 +1410,19 @@ slower one once its interval has elapsed since its last sync, stamped on failure
 
 ## The state store is MongoDB and the server boots without it
 
-The server's own state that used to be a handful of JSON files under `~/.backlog-manager/settings/` — the Jira settings and link store, the Jira mention
-dismissals, drafts and marks, the dashboards list, the time zone, the `table-columns` widths, the tracker and GitLab sync intervals and the watchdog's
-knobs — lives in MongoDB. What stays a
-file is what a skill reads or writes: `registry.json` and each project's `backlog/`, `run.json`, `review.json`, `tick.json`, `headless.json` and
-`orchestrator-control/`. No skill, `jira.mjs`, `tick.mjs`, `review.mjs` or `orchestrate.mjs` ever talks to Mongo, so a skill that needs one of these values asks the
-server's route, as `jira.mjs` always has. The reason for the move is not scale: each file had its own atomic-write rule, its own "unreadable file" rule and its own
-lost-update behaviour (the later of two concurrent writes won), and a document store with compare-and-set writes gives them one answer.
+The server's own state (its settings, the Jira link store, and the mention dismissals, drafts and marks) lives in MongoDB. What stays a file is what a skill
+reads or writes: `registry.json`, each project's `backlog/`, `run.json`, `review.json`, `tick.json`, `headless.json` and `orchestrator-control/`. No skill or
+skill tool talks to Mongo; one that needs a server value asks the server's route. The move was not about scale: each JSON file had its own atomic-write,
+unreadable-file and lost-update rules, and the later of two writes won.
 
-**The server never waits for it.** Compose gives `server` `depends_on: mongo` with `condition: service_started`, never `service_healthy`, and the connection is
-opened with `bufferCommands: false` and a two-second server-selection timeout, with a background retry for a first failed attempt. A stopped Mongo is therefore a state
-the board shows (`GET /api/health` carries `db: 'unavailable'`, `ok` stays true), not a failed boot, and a call made while disconnected fails at once instead of
-hanging, and a connect attempt gives up after two seconds. A Mongo that is connected and answers nothing (a paused container, a full disk) is the third state,
-and the one neither setting reaches: a read then held its request for about 40 seconds (#879). So every wait on a socket or a
-connection is bounded, which adds up to five seconds with the retry included, and ends in the same 503; only `MigrationService`'s own long work (indexes, the
-import's retries, a tier-1 resend) has a minute. The rule for
-what that failure means is one sentence: a read that GATES a write, a spawn or an outbound call fails closed — 503 `database unavailable`, nothing done — and a
-read that only DECORATES a display degrades to the value a missing file always gave. `POST /api/agents/stop` and `jira-stop` are the recovery paths that work
-through an outage; the abort's and release's dashboard read falls back to home alone, but on a tracker project both are still gated by the sync read (503).
+**The server never waits for it.** A stopped or silent Mongo is a state the board shows (`GET /api/health` answers `db: 'unavailable'`, `ok` stays true), never
+a failed boot, and every wait on it is bounded (#879). A read that gates a write, a spawn or an outbound call fails closed with 503 `database unavailable`, and a
+read that only decorates a display degrades ([the rule](#a-store-read-that-gates-a-write-a-spawn-or-an-outbound-call-fails-closed-and-one-that-only-decorates-a-display-degrades)).
+The session Stop routes work through an outage; `test/server/outage.test.ts` lists what each write route does.
 
-**Mongo is unauthenticated, so the publish is the access control.** The `mongo` service publishes `127.0.0.1:${BM_MONGO_PORT:-27018}:27017` and nothing wider, holds no
-secrets (the Jira, GitLab and GitHub tokens stay in `.env`, read per call) and is never published by `pnpm run tailnet`; `test/guards/compose-env.test.ts` pins every
-`ports:` entry to `127.0.0.1`. The replica set (one member) is what makes the transactions legal — the import's, and the skill reorder's. The compare-and-set `rev` on the
-`settings` documents needs none: its second lost race answers 409 `settings changed while saving — try again; nothing was written`.
-
-**Two tiers, and the second never reads Mongo for a gate.** Tier 2 (the settings) is read and written through a repository per store, every call `await`ed, one
-document per write. Tier 1 (the Jira links, the mention dismissals, drafts and marks) is held in memory by its service, which stays synchronous: memory decides, and
-the store is written THROUGH, as per-document upserts and deletes by a `WriteThrough` that never blocks the caller (marks; dismissal and draft writes are awaited instead) and keeps a failed document dirty to be re-sent.
-That is why the Run reservation and the review branch check stay synchronous and race-free, and why a launch never fails for a save — a failed write sets the
-payload's `saveError`. The mention reply's `uncertain` mark is written BEFORE the POST goes out, and a dismissal or draft write is awaited and lands before memory is swapped, so those two can 503.
-
-**An import is once, and a bad file is a per-store decision.** `MigrationService` imports each store's file on first boot, records it in `migrations`, and renames the
-file `<name>.migrated-<ISO>` (the upserts and the `migrations` row are one transaction, so a crash leaves nothing or both; a crash after the commit leaves the file un-renamed and unread). Until a store is imported it refuses,
-so nothing reads an empty link store at boot and no write lands before the import could overwrite it. A file that does not parse is `empty` for the machine-written
-history and the two display settings (links, mentions, time zone, `table-columns`: recorded `bad`, never retried, so a file fixed later can
-never import over newer Mongo data) and `refuse` for the hand-authored
-settings (the Jira settings, dashboards, tracker sync, GitLab sync, watchdog: nothing recorded, retried at every boot, writes 503). A missing file with a
-`.migrated-*` sibling means the volume was lost: the newest sibling is imported, never a silent empty start — unless the store already holds documents written
-since the loss, which are newer than any copy and are kept (#757). A volume lost while the server runs is repaired by the next connected pass, not left for a
-restart: a ready store whose `migrations` row is gone is re-imported (tier 2), or re-sent whole from its memory and recorded `restored` (tier 1), because by then
-the copy is older than what the server has accepted since. The pass looks for those missing rows BEFORE it rebuilds the indexes and closes each lost tier-2
-store there (#807): the rebuild walks every model of every store, and while it ran a still-open store answered defaults off the empty database and took writes
-that the import then kept instead of the copy. Only the tier-1 resend waits for the indexes, because it writes. That look is one read, and it can fail on a
-connection that stays up; the pass then arms the retry, because no other step would notice an empty database behind stores that all say ready (#879). An entry
-with no usable identity goes raw to `importUnplaced` — kept, read by nothing. The `BM_*_FILE` variables survive as the import's source seam only.
+Mongo holds no secrets and has no authentication, so publishing it on loopback only is the access control (`docker-compose.yml`,
+`test/guards/compose-env.test.ts`). The connection bounds, the first-boot import and the write-through are explained where they are enforced:
+`mongo-url.util.ts`, `migration.service.ts` and `write-through.ts` under `server/src/database/`.
 
 ## A store read that gates a write, a spawn or an outbound call fails closed, and one that only decorates a display degrades
 

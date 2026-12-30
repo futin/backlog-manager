@@ -112,13 +112,7 @@ pnpm run build
 ```
 
 `pnpm test` is [`scripts/test-all.mjs`](../../scripts/test-all.mjs), and it runs `test:jest` **and** `test:skills` every time, printing a two-line PASS/FAIL
-summary to **stderr** and exiting `1` if either failed. Both halves are load-bearing:
-
-- The two runners cover disjoint trees. Jest's `testMatch` ([`jest.config.ts`](../../jest.config.ts)) is `test/**/*.test.ts(x)` and can never reach
-  `test:skills`'s own globs, `skills/*/tools/*.test.mjs` and `scripts/*.test.mjs`, so bare jest under the name `test` was a false green over `orchestrate.mjs`
-  and `backlog.mjs`.
-- Stderr, and last, because an orchestrated item's verification step records only a short tail of stdout-then-stderr, and jest writes its whole report to
-  stderr. A summary on stdout would sort _above_ jest's output and never survive the tail.
+summary and exiting `1` if either failed. Jest cannot reach the node suites, so neither half stands in for the other.
 
 A red jest run is not the last word: [`scripts/jest-rerun.mjs`](../../scripts/jest-rerun.mjs) reruns only the failed suites, once. If they pass, the jest half
 is green and the summary adds a `flaky: N suites failed, then passed on rerun — …` line (in CI also a `::warning::` annotation). A suite that keeps showing up
@@ -129,49 +123,22 @@ An orchestrator run verifies an item with the same three, resolved off [`package
 `typecheck` passes `--tsBuildInfoFile node_modules/.cache/tsconfig.tsbuildinfo`, and that flag is load-bearing. `tsconfig.json` sets `incremental: true` with
 `outDir: ./dist`, so even `tsc --noEmit` writes `dist/tsconfig.tsbuildinfo` — and `dist/` belongs to **root**, because the compose stack's server container
 builds into the same bind-mounted tree. A host `pnpm run typecheck` then dies on `error TS5033: … EACCES`, with nothing wrong with the code. Deleting `dist/`
-does not fix it: the next `docker compose up` recreates it as root.
+does not fix it: the next `docker compose up` recreates it as root. It then runs `tsc -p tsconfig.vite.json`, which checks `vite.config.ts` alone, as the ES
+module Vite loads it as.
 
-`typecheck` then runs `tsc -p tsconfig.vite.json`, which covers `vite.config.ts` alone and checks it as the ES module Vite loads it as; the main
-`tsconfig.json` compiles to CommonJS and does not include it. Vite 8 and its React plugin ship as ES modules only, which jest's CommonJS loader cannot load.
-That is why the `server` and `build` settings sit in `vite.settings.ts`, which imports nothing from Vite: jest can load that file, and the bind, proxy and
-font checks read it.
+Jest runs with `BM_WATCHDOG=off` and every state path and token the server reads pointed away from your own (`test/helpers/env.ts`,
+`test/guards/env-isolation.test.ts`), and it fails a test that logs a React act warning (`test/helpers/act-guard.ts`). Both runners put their fixtures under one
+temp root per run, so a suite need not clean up its `mkdtempSync` folders.
 
-Nest 12 ships as ES modules only as well. Node 22.12 and later loads those through `require`, so the CommonJS server build needs nothing, but jest's own loader
-cannot. [`test/helpers/nest-esm-transform.js`](../../test/helpers/nest-esm-transform.js) compiles the `@nestjs` packages to CommonJS for it, wired in
-[`jest.config.ts`](../../jest.config.ts).
+A node run that lasts 30 minutes is stopped with `test-tmpdir: node --test timed out after 30 min and was stopped` and exits `1`; `BM_NODETEST_TIMEOUT_MS`
+changes the limit, in milliseconds.
 
-Suites run on jest's worker pool (one worker per core less one, four at most), on a pinned timezone, with `BM_WATCHDOG=off` defaulted for every suite
-(`test/helpers/env.ts`). That default is not tidiness: any suite that builds `AppModule` arms the watchdog's bootstrap scan, which reads the developer's real
-orchestrator state directory wherever `BM_ORCH_HOME` is unset — and with `BM_AGENTS` on in that shell, a crashed run sitting there would have `pnpm test` start
-a real agent session against the developer's own repo. The same file gives every `BM_*_FILE` and `BM_*_HOME` the server reads a temp path, so no suite reads or
-writes the real `~/.backlog-manager` (`test/guards/env-isolation.test.ts`), and blanks every `BM_*_TOKEN`, because `ConfigModule.forRoot` loads the checkout's
-`.env` into any key that does not exist; a suite that wants no token assigns `''` and never deletes the key, and the same guard refuses the `delete`.
-`test/helpers/jira-links-env.ts` points `BM_JIRA_LINKS_FILE` and `BM_JIRA_MENTIONS_FILE` at a fresh path before every test, because the first-boot import
-renames the file it reads; a suite that sets the variable in its own `beforeEach` still wins. `test/helpers/act-guard.ts` fails any test that logs a React `not
-wrapped in act(...)` warning and names the component (#668): it fails rather than filters, so a real race cannot be hidden. The remedy is to await what the
-fetch renders, or, when the test has nothing of the fetch's to await, `settle()` (`test/helpers/settle.ts`) once inside the suite's render helper.
+Jest starts its own in-memory MongoDB replica set, so no compose `mongo` is needed. It needs a `mongod` binary: the first jest run on a machine downloads one
+into `~/.cache/mongodb-binaries` (`MONGOMS_DOWNLOAD_DIR` moves it). That run pauses on the download, and offline it fails in `globalSetup` before any suite
+runs.
 
-Every fixture either runner creates lands in one per-run temp root, not in `/tmp` itself (`test/helpers/tmp-root.ts` for jest, `scripts/test-tmpdir.mjs`, which
-also caps `node --test` at four files at once, for `test:skills`), and a run killed before its teardown has its root swept by the next one. So a new suite can
-keep calling `mkdtempSync(join(tmpdir(), …))` without cleaning up — before this, ~69k leaked fixture directories exhausted the tmpfs's inodes and broke every
-`Bash` call on the machine (#243).
-
-`scripts/test-tmpdir.mjs` also stops a node run after 30 minutes, prints `test-tmpdir: node --test timed out after 30 min and was stopped` and exits `1`, so a
-test file that never ends turns the run red and `pnpm test` still prints its summary (#1057). `BM_NODETEST_TIMEOUT_MS` changes the limit, in milliseconds.
-Node's own `--test-timeout` is no substitute: it fails the test on time and then waits for the file's process all the same.
-
-Jest's `globalSetup` starts one in-memory MongoDB replica set (`test/helpers/global-setup.ts`) for the whole run, because the code under test uses transactions
-and the settings writer's compare-and-swap, and each suite file gets its own database on it (`test/helpers/mongo.ts`) — no compose `mongo` is needed. It needs a
-`mongod` binary: the first jest run on a machine downloads one into `~/.cache/mongodb-binaries` (`MONGOMS_DOWNLOAD_DIR` moves it), because `pnpm-workspace.yaml`
-turns off `mongodb-memory-server`'s install-time download. So the first `pnpm test` on a fresh machine pauses on that download, and offline it fails in
-`globalSetup` before any suite runs; every later run reuses the cache.
-
-Two test-authoring rules have their mechanism in [`.claude/rules/tests.md`](../../.claude/rules/tests.md): a supertest suite listens once on `127.0.0.1` through
-`listenLoopback` ([bug-33](../subsystems/invariants.md#a-supertest-suite-listens-once-on-127001-through-listenloopback)), and a jsdom fixture date is relative —
-`daysAgoDate` / `daysAgoStamp` ([bug-44](../subsystems/invariants.md#a-fixture-date-is-relative-to-the-clock-the-assertion-runs-under)).
-
-A suite that needs a run file on disk writes it through `writeRunFile(orchHome, project, run)` (`test/helpers/store.ts`); `runStateDir` is the same directory
-for its siblings. `orchestrate.mjs` is standalone, so its layout is restated once there instead of in every suite.
+The test-authoring rules are in [`.claude/rules/tests.md`](../../.claude/rules/tests.md). A suite that needs a run file on disk writes it through
+`writeRunFile(orchHome, project, run)` (`test/helpers/store.ts`); `runStateDir` is the same directory for its siblings.
 
 ## Failure modes
 
