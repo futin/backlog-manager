@@ -649,6 +649,28 @@ describe('replyDoc — Markdown', () => {
     expect(blocks('- [ ] todo\n- [x] done')).toEqual([p(mention), bullets(li(p(t('[ ] todo'))), li(p(t('[x] done'))))]);
   });
 
+  // From 17 on `marked` hands the box over as a token too — beside the text in a tight list, inside the paragraph in a loose one — so each shape is pinned.
+  it('writes the box of a loose task item once, inside the paragraph', () => {
+    expect(blocks('- [ ] a\n\n- [x] b')).toEqual([p(mention), bullets(li(p(t('[ ] a'))), li(p(t('[x] b'))))]);
+  });
+
+  it('keeps the box of a task item outside the marks of the text after it', () => {
+    expect(blocks('- [x] **b**')).toEqual([p(mention), bullets(li(p(t('[x] '), t('b', strong))))]);
+  });
+
+  it('writes the box of a nested task item once', () => {
+    expect(blocks('- a\n  - [ ] c')).toEqual([p(mention), bullets(li(p(t('a')), bullets(li(p(t('[ ] c'))))))]);
+  });
+
+  it('writes a box with no text after it once', () => {
+    expect(blocks('- [ ]')).toEqual([p(mention), bullets(li(p(t('[ ]'))))]);
+  });
+
+  it('strikes only between double tildes, so two lone ones stay as typed', () => {
+    expect(blocks('(~line 68) and (~line 207)')).toEqual([p(mention, t(' (~line 68) and (~line 207)'))]);
+    expect(blocks('~~gone~~')).toEqual([p(mention, t(' '), t('gone', { type: 'strike' }))]);
+  });
+
   it('posts raw HTML and an image as their source text', () => {
     expect(blocks('<b>x</b>')).toEqual([p(mention, t(' <b>x</b>'))]);
     expect(blocks('![alt](/a.png)')).toEqual([p(mention, t(' ![alt](/a.png)'))]);

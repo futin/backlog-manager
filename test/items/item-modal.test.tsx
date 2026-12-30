@@ -337,8 +337,8 @@ describe('ItemModal', () => {
       expect(renderMarkdown('a & b < c')).toBe('<p>a &amp; b &lt; c</p>\n');
     });
 
-    // marked builds a loose task item's checkbox into a token it marks `escaped` after lexing; escaping every text token at render time instead of at
-    // walk time would print that checkbox as `&lt;input …&gt;`.
+    // marked lexes a loose task item's box into a `checkbox` token inside the item's paragraph and renders it as an `<input>`; escaping that must stop at
+    // text tokens, or the box would print as `&lt;input …&gt;`.
     it('keeps a loose task list checkbox as an input', () => {
       const host = document.createElement('div');
       host.innerHTML = renderMarkdown('- [x] done & dusted\n\n- [ ] next\n');

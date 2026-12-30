@@ -152,10 +152,10 @@ function escapeHtml(s: string): string {
  *    `<script>`/`<pre>`/`<style>`/`<textarea>` opener and its closer, and then
  *    emits such text verbatim — and a tag that does not close before the
  *    closer (`<img src=x onerror=…//`) is lexed as text, not html, so the
- *    `html` renderer above never sees it. Not a `text` renderer override:
- *    marked builds its own `escaped: true` tokens AFTER lexing (a loose list's
- *    paragraph, a task checkbox) from text it already escaped, and those must
- *    stay verbatim; `walkTokens` runs before the parser makes them.
+ *    `html` renderer above never sees it. Cleared on the token rather than in
+ *    a `text` renderer override, so marked's own text renderer keeps doing the
+ *    escaping. A task item's box is not text: it is a `checkbox` token with a
+ *    renderer of its own, so clearing the flag never touches it.
  *  - `link` renders a disallowed (or entity-hidden) scheme as plain text
  *    with no `<a>` at all; an allowed one gets a hand-built, escaped anchor
  *    rather than marked's default.
