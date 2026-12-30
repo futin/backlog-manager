@@ -11,6 +11,8 @@ import { renderMarkdown } from '../../lib/markdown';
  * actually overflows the clamp, measured rather than guessed from a character count, because a short line of Markdown can render as a tall table and a
  * long one as a single paragraph. The measure re-runs when the content's own box changes (an image arriving, the modal folding under 700 px) where the
  * browser has a `ResizeObserver`; where it has none, the one measure after the HTML lands is what it gets.
+ *
+ * The text was typed by anyone with access to the site, so only `renderMarkdown`'s sanitised HTML is drawn (the item modal's renderer too).
  */
 export function Description({ markdown }: { markdown: string }) {
   const outer = useRef<HTMLDivElement>(null);

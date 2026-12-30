@@ -15,7 +15,7 @@ import { SettingsGroup, SettingsRow } from '../ui/SettingsRow';
  * through `useSettings`, not in a file under `~/.backlog-manager/settings/`. The scope line says so, and the band's sub-line names it too, so the page never reads as one storage place.
  *
  * **It renders nothing until Jira is configured.** `data` null (the status has not answered), `configured: false` and an error each draw no card: a default
- * for a menu nobody can open is a setting with no reader (§8.9.2's rule for the rail entry).
+ * for a menu nobody can open is a setting with no reader (§8.9's rule for the rail entry).
  */
 export function JiraLaunchDefaultsGroup() {
   const { data } = useJiraContext();
