@@ -79,8 +79,8 @@ paths: ["server/src/items/**", "server/src/git-run.util.ts", "server/src/release
   bare `31` (a URN naming another repo, compared case-insensitively, is a 400 — #270), and **emits bare digits alone**, so no `#` reaches the prompt. Why:
   [invariants.md](docs/subsystems/invariants.md#a-tracker-project-has-no-item-files-and-that-shows-up-in-three-places)
 - **The middle rung of "last touched" comes from git, not the item file.** `lastCommit` (`server/src/items/git-dates.util.ts`) never throws: every failure
-  degrades to `created`. The container needs `git` and `safe.directory` (Dockerfile). Its memo is keyed on the `HEAD` commit; in-flight sharing belongs to this
-  function alone.
+  degrades to `created`. The container needs `git` and `safe.directory` (Dockerfile). Its memo is keyed on the `HEAD` commit (on mtimes where `HEAD` will not
+  resolve) and shares an in-flight spawn, which `uncommitted` must not copy.
 - **The Orchestrate sheet's `uncommitted` flag is read from git per request, memoised nowhere, and must never join the memo one file over.**
   `uncommittedItemPaths` (`server/src/items/uncommitted.util.ts`), behind `GET /api/items/uncommitted`, is the one implementation. The question is "differs from
   the run's base" — `?base=`, the sheet's picked branch, proved by `resolveBaseBranch` like the orchestrate route's and defaulting to `main` (#254) — never

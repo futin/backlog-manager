@@ -630,7 +630,7 @@ Orchestrate sheet and every gate ignore it, because the label is a plan and the 
 skills against a project with no files; phase 3 made that false — the skills write through the API — so `deriveAction` asks nothing about an item's `source`.
 The per-item block that stops a CLAIMED item is the ordinary `progressBlock`; its one tracker-specific branch is #227's above, and the server re-checks a
 tracker item's claim at dispatch (`itemClaimBlock`) where it never re-checks a files item's stamp. The remaining rungs of the per-item ladder
-(`itemLadderBlock`, `shared/agent.ts`, the one home of their order — the full list and mechanism are in [the rule file](../../.claude/rules/board.md)) read as
+(`itemLadderBlock`, `shared/agent.ts`, the one home of their order — the full list is its comment's, the mechanism `DispatchButton`'s) read as
 follows:
 
 - **`in-review`** (execute `pr` mode) disables the control with `a PR is open for this item` (`inReviewBlock`, the mapped `inReview` flag). The label goes on
@@ -830,7 +830,7 @@ in one of this server's own groups never reads it, and nor does one whose entry 
 ## Invariants
 
 The rules this surface is held to — one implementation per derivation, board-versus-archive being derived and never stored, the per-item dispatch blocks
-(`DispatchButton` holds their order; the two newest are the hold, `a run stopped this
+(`DispatchButton` and `itemLadderBlock` (`shared/agent.ts`) hold their order; among them are the hold, `a run stopped this
 item for a person — clear the hold first`, and right under it, above the unvetted rung, the claims the server
 cannot tell yet, `the comments on this issue have not been read yet — try again in a moment`) and which one lets a
 click through, the dialog escape stack and its dialogs, a crashed run rendering as crashed, "queue wait is not work", Settings being two pages whose card IS the

@@ -35,7 +35,8 @@
 :root {
   --body-pad: 24px;
   /* The shell strip's height, and the gap the well leaves above itself — ONE token, read by `.topstrip` and subtracted by `.runs-board`, `0px` in
-     the 700 px block where the strip is not drawn (design guard 9; the tracker strip spec, §1.1). The dashboard's own figure. */
+     the 700 px block where the strip is not drawn (design guard 9; the tracker strip spec, §1.1). Kept as literals, retuning one and not the other would give
+     the Runs page a scrollbar exactly the strip's height. The dashboard's own figure. */
   --main-gap: 50px;
   /* Split into three named edges, because the card's face is padded 14/16/12
      (DESIGN.md §8.3): the top edge is deeper than the bottom, since the title
@@ -280,7 +281,8 @@ button.rail-count { cursor: pointer }
    written by SideRail, which also pins it open while the menu is (the menu
    hangs off the bar, so a bar that slid away would take it along). */
 @media (max-width: 700px) {
-  /* No strip on a phone: the chip moves into the rail bar (App picks its home from `useNarrow`), so the gap is zero and the Runs page's calc holds. */
+  /* No strip on a phone: the chip moves into the rail bar (App picks its home from `useNarrow`), so the gap is zero and the Runs page's calc holds. Not a
+     smaller strip: the rail is already a top bar here, and a second band under it would stack two headers on a screen with no height to spare. */
   :root { --main-gap: 0px }
   .topstrip { display: none }
   /* `.main` goes back to being the shell column's direct flex item, as it was before the strip. */

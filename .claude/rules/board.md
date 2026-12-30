@@ -32,31 +32,33 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
 - **`contentWidth` is stamped before first paint, and the CSP hash travels with the script that stamps it.** Stamp `data-width` in both `client/index.html` and
   `useSettings`, dependency included; release `.wrap` and `.wrap.wide`; update the CSP hash. `test/guards/content-width-style.test.ts`.
 - **An environment-level block hides the dispatch control; the per-item ones disable it.** Never turn a hidden one into a disabled button (`dispatchGate`,
-  `shared/agent.ts`); the Jira `Run ▾` is the exception. `itemLadderBlock` holds the ladder's order. `DispatchButton` must not learn `executeHeldBlock`. Only a
-  lone visibility block re-asks on click (`GatedChip`). Both `ItemModal` mounts pass the same write callbacks (`test/items/archive.test.tsx`).
+  `shared/agent.ts`); the Jira `Run ▾` is the exception. `itemLadderBlock` holds the item ladder's order. `DispatchButton` must not learn `executeHeldBlock`.
+  Only a lone visibility block re-asks on click (`GatedChip`). A write callback added to one `ItemModal` mount goes on the other too, save the exceptions
+  `test/items/archive.test.tsx` lists.
 - **Run ▾ on a Jira card is never hidden for the dashboard's sake: Copy prompt is its second exit, and only Start hides.** Do not hide it on `BM_AGENTS` off to
   match the Board (`components/jira/JiraRunMenu.tsx`). `JiraLaunchSheet` asks `projectDispatchGate` and draws `Start` only on `enabled` or `disabled`; `Copy
   prompt` never waits on the gate.
 - **A Jira surface reads the stored settings through `useJiraContext().config`, one of three states, and `data` does not carry them.** Never cast past it
-  (`lib/jira-config.ts`). `loading` and `unreadable` draw no "none stored" sentence; `unreadable` offers no write. A surface holding typed text reads
-  `useLastReadConfig`. Add a new surface to `test/jira/jira-config-states.test.tsx`.
-- **The review button is the MR's, not Run ▾'s: `JiraRunMenu` never offers `review`, and the Delivery tab's next row opens the launch sheet already set.** It
-  draws per target with an open lead MR (`components/jira/NextRow.tsx`); `reviewGate` (`ReviewRow.tsx`) is the one live-session gate for split, chevron and
-  ghost. No drawn label names the bot (`lib/review-copy.ts`). Dispatch's 409s stay the authority.
+  (`lib/jira-config.ts`). `loading` and `unreadable` draw no "none stored" sentence; `unreadable` offers no write. A surface whose typed draft an unreadable
+  poll would unmount reads `useLastReadConfig`. Add a new surface to `test/jira/jira-config-states.test.tsx`.
+- **The review button is the MR's, not Run ▾'s: `JiraRunMenu` never offers `review`, and the Delivery tab's next row opens the launch sheet already set.** It is
+  per target with an open lead MR, drawn where that row's next step is a review (`components/jira/NextRow.tsx`); `reviewGate` (`ReviewRow.tsx`) is the one
+  live-session gate for split, chevron and ghost. No drawn label names the bot (`lib/review-copy.ts`). Dispatch's 409s stay the authority.
 - **A crashed run renders as crashed, never as nothing.** Badges, card live strips and `runClaimBlock` stay freshness-based; the Runs page is not:
-  `MergedRun.live` is the data authority, `isLive` the presentation gate, badges read `runStatusChip` (`lib/run-stage.ts`). A crashed run is a Live sheet row
-  (`splitLive`). `crashed` is not a `RunStatus`.
+  `MergedRun.live` is the data authority, `isLive` the presentation gate, its status badges read `runStatusChip` (`lib/run-stage.ts`). A crashed run is a Live
+  sheet row (`splitLive`). `crashed` is not a `RunStatus`.
 - **`useOrchestratorRuns` polls while any run is `running`, fresh or not** — remote runs and `remoteStarting` entries too, through one coalesced request, never
   a second in flight. `WatchdogMonitor`'s `onRunsStale` is keyed on the watchdog status alone, never on `runs`. The runs route arms the sweeper for a
   terminal-started run; `GET /api/agents/watchdog` must not.
 - **The board offers a hand resume exactly when the watchdog will not spawn one — absent a stop request, which suppresses both sides — and that is one function,
   not two agreeing expressions.** `watchdogStoodDown` (`shared/agent.ts`); `failing` stays required. Only `RunControls` offers Resume. A usage hold is not an
   input. Pinned by `test/watchdog/watchdog-coupling.test.tsx`.
-- **The launch sheet's model/effort pickers seed from Settings, never the last launch** (`client/src/lib/settings.ts`; `LaunchSheet.tsx`). Permission mode has
-  no stored default: it is `plan.defaultMode`, clamped in render to the picked machine's ceiling. A base is never stored; it seeds `main`. The Jira sheet seeds
-  the action's stored pair, else Settings.
+- **The launch sheet's model/effort pickers seed from Settings, never the last launch** (`client/src/lib/settings.ts`; `LaunchSheet.tsx`). On the board's own
+  sheets permission mode and base have no stored default: the mode starts at `auto`, clamped in render to the picked machine's ceiling, and base at `main`. The
+  Jira sheet seeds model and effort from the action's stored pair, else Settings; its permission mode and base have stored defaults of their own
+  (`jiraDefaultPermission`, `repoDefaults`).
 - **"Queue wait is not work."** Read how long an item took from `itemDurationMs` (`client/src/lib/run-time.ts`), never by subtracting stamps yourself; machine
-  time (`runStageTotals`) counts `MACHINE_STAGES` only, so `pending` is never added to any total.
+  time (`runStageTotals`) counts `MACHINE_STAGES` only, so `pending` is never added to a machine-time total.
 - **A client poller built on `useCoalescedFetch` never has two of its own requests in flight: its timer is armed by an answer, and a trigger that lands
   mid-flight folds into one follow-up (`useTrackers`, `useJira` and `useJiraMentions` are the deliberate exceptions, #231).** No poller is a `setInterval`; use
   `useRefreshing` or `useCoalescedFetch`/`Poll` (exceptions: `useNewestReadPoll`). Pass the signal to `sendGet`. Outside exceptions, a polled value's writer

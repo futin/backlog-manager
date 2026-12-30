@@ -262,7 +262,7 @@ export function runStageTotals(
 ): StageTotals {
   const totals: StageTotals = {};
 
-  // This run's own heartbeat freshness — see FIX ROUND 2 above for why it
+  // This run's own heartbeat freshness — rule 3 above says why it
   // must be DERIVED here (RUN_STALE_MS measured against `updatedAt`) rather
   // than read off a `fresh` flag the way the live board's `runElapsedMs`
   // can. Computed once, outside the item loop, since it depends only on the
@@ -295,7 +295,7 @@ export function runStageTotals(
           totals[item.stage] = (totals[item.stage] ?? 0) + Math.max(0, now - start);
         } else if (updated !== null) {
           // Stale, but with an honest last-heartbeat instant to freeze the
-          // span at — FIX ROUND 2's own branch. Never `now` here: that is
+          // span at — rule 3's stale branch. Never `now` here: that is
           // precisely the unbounded reading a crashed run's frozen item must
           // not be credited with.
           totals[item.stage] = (totals[item.stage] ?? 0) + Math.max(0, updated - start);
