@@ -24,7 +24,7 @@ import path from 'node:path';
 
 // Twin: orchestrate.mjs's `orchHome()` and the server's own copy in
 // server/src/orchestrator/. Read-only from here — this tool never writes a
-// byte under the run-state directory (spec §3.6).
+// byte under the run-state directory (spec §3.6): every reader of a run file trusts that its one writer wrote each field.
 export function orchHome() {
   return process.env.BM_ORCH_HOME || path.join(os.homedir(), '.backlog-manager', 'orchestrator');
 }

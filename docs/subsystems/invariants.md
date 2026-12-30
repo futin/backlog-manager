@@ -288,11 +288,13 @@ nothing and never count toward the breaker.
 
 `~/.backlog-manager/settings/tick.json` (`$BM_TICK_FILE`) holds
 `{ haltAfter, maxPlans, maxPrs, lowRiskAutoMerge, maxUsage, maxPoints, resetAt: { <abs main-checkout path>: <ISO> } }`. The server is its one writer
-(`writeTickFile`, behind `POST /api/ticks/config` and `/reset`), and `tick.mjs` reads it for `decide` and `status`.
+(`writeTickFile`, behind `POST /api/ticks/config` and `/reset`), and `tick.mjs` reads it for `decide` and `status`. The numbers and the resets share one file
+because they have the same writer and the same reader.
 
 A file that cannot be read is never replaced, and "cannot be read" includes JSON that is not a plain object: a hand edit in flight must not read as "3, no
 resets" and re-arm a breaker a person had reset. Both POSTs answer `409` and leave the file as it is, the board shows the defaults for display only, and
-`tick.mjs decide` answers `idle`, so no project ticks until someone has looked. Any fallback would be wrong in the unsafe direction.
+`tick.mjs decide` answers `idle`, so no project ticks until someone has looked. Any fallback would be wrong: a default N of 3 would un-halt a
+project whose N was 1 or 2, and dropped resets would halt one a person had just cleared.
 
 The write is atomic and merged over the current file, `resetAt` key by key, so resetting one project never forgets another's. A Reset is a timestamp here so
 that nothing in the server has to write the tick home.

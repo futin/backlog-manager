@@ -26,7 +26,8 @@ import type { TickConfigKey, TickConfigPatch, TickResetRequest, TicksPayload, Un
  * How each settable key is checked, walked in `TICK_CONFIG_KEYS` order so the first bad key a body carries is the one its 400 names:
  * - `integer` — a number that is an integer, else `<key> must be an integer` (clamping into range is `writeTickFile`'s, after this);
  * - `flag` — a literal `true`/`false`, else `<key> must be a boolean` — never truthiness, so `"true"` and `1` are refused rather than stored;
- * - `usage` — an integer 1-100 or `null` (off), else a 400 naming the range — checked strictly here, never clamped, like the three integers;
+ * - `usage` — an integer 1-100 or `null` (off), else a 400 naming the range — checked strictly here and never clamped, unlike the three integers: a cap
+ *   bent to 100 would hold only at a full window, not at the figure the person typed;
  * - `points` — one of `POINTS` or `null` (no limit), else a 400 listing them — the file reader rounds a hand-edited `4` down, a request is told instead.
  */
 const KIND: Record<TickConfigKey, 'integer' | 'flag' | 'usage' | 'points'> = {

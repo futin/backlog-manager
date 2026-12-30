@@ -389,7 +389,8 @@ reports `record`. The skill never runs by hand and never decides anything itself
 
 **`decide` prints one JSON line.** `execute <id>` (the next ready bug or task, off the working tree, while fewer than `--max-prs` `execute/*` pull requests are
 open), `groom <id>` (an ungroomed bug's fix, or a refactor promoted to a task, while fewer than `--max-plans` items carry `plan-review`), `recover` (a lock
-older than `--lock-ttl` minutes was found and claimed), `busy` (the project is occupied — what counts is in [rules/skills.md](../../.claude/rules/skills.md),
+older than `--lock-ttl` minutes was found and claimed), `busy` (the project is occupied — what counts is in
+[invariants.md](invariants.md#a-tick-does-one-unit-only-when-idle-and-never-executes-a-plan-that-awaits-review),
 and the reason names it: `live claim on #5`, or `groom queue on #4` for an item a groom of several still has to reach) or
 `idle` (nothing worth starting, or a tracker project whose stack is down — or whose tracker cache the tool cannot trust yet, #332). Execute wins over groom. An
 omitted `--max-prs` / `--max-plans` is `tick.json`'s `maxPrs` / `maxPlans` (Runs › Settings › Backlog tick, 1–10), else 2 / 3 — the flag always wins (#378).

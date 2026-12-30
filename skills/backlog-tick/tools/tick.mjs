@@ -942,7 +942,8 @@ async function trackerGroomCandidate({ root }, mine, state, ownAllowed) {
 // the busy scan skips; a tracker claim goes stale on its own and the next `start` retires it.
 //
 // Every other marker stays. A `started:` line says when and never who, and a files project has no heartbeat, so any marker blocks the project; the one
-// exception has to be proved by this tick's own stale lock. A marker in a worktree sits in a tree another process may still own.
+// exception has to be proved by this tick's own stale lock. It exists because a groom writes into the main checkout the busy scan reads, and a dead one would
+// block the project for good. A marker in a worktree sits in a tree another process may still own.
 //
 // On a tracker project the failure is also PUBLISHED on the issue (#886), as `record` publishes one: a killed session never reaches `record`, so without this
 // every other machine picked the same unchanged item and burned a whole job timeout on it. After the claim is dropped, so a slow API holds no lock, and not
