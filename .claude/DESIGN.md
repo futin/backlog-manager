@@ -808,79 +808,16 @@ not wait on the bot's state.
 
 The comments that @-mention the reader and still wait on them ([spec](../docs/superpowers/specs/2026-11-16-jira-mentions-design.md); mocks `Main.dc.html`,
 `ListB.dc.html`, `ModalA.dc.html`, `Sync.dc.html` and `Rail.dc.html` in its `-mockups/canvas/`, and since phase 2 `ModalDraft.dc.html` for the reply; `ModalB`
-was not picked). The fourth Jira
-page, between Sessions and Setup, built from the Board's own parts rather than new ones (`JiraMentionsView`).
+was not picked). The fourth Jira page, between Sessions and Setup, built from the Board's own parts rather than new ones (`JiraMentionsView`): its band, a
+`List | Cards` switch and its table. List has one row per open mention, Cards one card per ticket. **Dismiss** is the ticket's in both and in the modal, because
+the reader answers a thread and not a comment.
 
-**The band.** `Band`, as the Board's: the title, then `4 waiting · last 30 days · checked 1 min ago` in List or `3 tickets waiting · …` in Cards, plus
-`· newest 100 tickets checked` when the check was truncated; the failure, the access sentence or `Jira asked to wait until 14:32` in `--red` in the Board
-band's shape, with the last result kept below it; `checking…` only while a check is out and one can run. On the right: the `List | Cards` switch
-(`Segmented track`, `JiraViewSwitch`'s), the `.board-band-search` input (key, summary, author and excerpt, client side), the `Show dismissed · N` chip (`Hide dismissed` while it is on), and a
-`Sync now` chip that checks mentions only — its icon turns while a check is out, and it is disabled with the window's end in its tooltip during a 429. The
-view pick and Show dismissed are remembered per viewer, the way the Board remembers its view.
+**The mention modal** (`JiraMentionModal`) is thread first, on the wider side, because the thread is what the reader came for, and is read fresh on open rather
+than from the list's cache. It never stacks on the ticket modal: the `@ N` mark in Detail's strip swaps Detail for it.
 
-**List** (`JiraMentionList`, `Main.dc.html`). The Board › List table a second time — `JiraIssueList`'s frame, scroll box, 44 px single-line rows, row hover and
-the fade-in action cell — with one row per open mention, so two on one ticket are two rows. Columns: Key, Summary (type icon + title), Asked by, Comment (the
-excerpt on one ellipsised line, the full text in the cell's `title`), Status (dot + name), Boards (`none` muted), When, actions (`Dismiss`, `Open in Jira ↗`,
-which lands on the comment). **Asked by is an initials disc and a name, never the avatar image** — §8.9's rule that the browser never talks to Jira outranks
-the mock's photo.
-
-**Cards** (`JiraMentionCards`, `ListB.dc.html`). One `.jira-mentions-card` per ticket, two columns, one below 1000 px, on a 1px `--hairline` stroke as
-`ListB`'s card draws: key, summary and status, then the ticket's NEWEST visible mention quoted — `<name> asked you · 2 h ago` (`.jira-mentions-quote-meta`,
-`--amber-ink`) over the excerpt — then `+N earlier mention(s)`, the boards line and `Dismiss` / `Reply in Jira ↗`. The quote and `+N` count the ticket's
-visible mentions whatever the search says; search only decides which tickets show.
-
-**The `@name` chip.** Wherever an excerpt or a comment shows the reader's own mention it stays where the comment put it, as `.jira-mentions-at`: 600 weight,
-`--ink`, a `--cyan` tint mixed into `--strip`, 4 px radius — never cut out of the excerpt.
-
-**Dismiss** is per ticket in both views and in the modal: it hides every open mention on that ticket until someone mentions the reader there again. With Show
-dismissed on, the dismissed tickets still inside the window draw dimmed with `Restore`. A refused write changes nothing and is said where it was pressed (a ticket
-with more than 50 open mentions is dismissed in groups, and a refusal keeps the groups already sent dismissed) —
-in red in the band on the page, as a `role="alert"` line in the modal's footer. Empty and healthy: `Nothing waiting on you in the last 30 days.`; unconfigured:
-the same
-pointer to Setup the other pages draw.
-
-**The mention modal** (`JiraMentionModal`, `ModalA.dc.html`; §8.7's sidecar modal with `head` and `lead`, so its columns weigh 1.6 : 1 toward the thread). The
-head: type swatch, key, type, project and `on none of your boards` when so; the summary as title; `Mention 1 of N` with previous / next over the rows the view
-shows, dismissed ones only while Show dismissed is on; Close. Left, **thread first**: `Comments · <total>` in time order, those older than the reader's own
-latest comment folded under `Show N earlier comments`, the reader's own reading `You`, and each open mention as `.jira-mention-cm.ask` — the amber strip
-`Asks you · 2 h ago` over a block tinted with `--amber-solid` in `--strip`. When the thread came back truncated and the focused mention is older than every
-loaded comment, a muted line takes the fold row's place at the top — `This mention is older than the N newest comments loaded here — open it in Jira.` (not
-in the mock). The footer under it: `You have not commented since this mention.`, `Dismiss`
-and `Reply in Jira ↗` (primary); after Dismiss, `Dismissed. It comes back if someone mentions you on <KEY> again.` with `Undo`; a dismissed mention opens
-with `Restore` in Dismiss's place. Right, **Ticket**: status, assignee, reporter, priority, parent, updated, the description's first lines, `Open ticket in
-Jira ↗`, `Open ticket page` (a text `Chip` under them that closes the modal and goes to the ticket's full page, origin = the page it was opened from; always
-drawn where a caller hosts it, and on that ticket's own page it only closes the dialog). Its data is a fresh read on
-open, never the list's cache, because the thread is the point.
-
-**Where it opens from** (board link). The Mentions page's rows and cards, and the `@ N` mark (§8.9.1) on a board card, lane header or List row and in the
-Detail's summary strip, all through `MentionModalHost`; on the board it has no `Mention i of N` order beyond the ticket's own mentions (newest first). It
-never stacks on the ticket modal: the mark in the Detail strip swaps the Detail for it, and Escape returns to the page beneath. The Mentions page's List rows
-and Cards also carry an `Open ticket page` chip (a document icon in List, a text chip before `Reply in Jira` in Cards, dismissed rows and cards too); a Cmd-,
-Ctrl- or middle-click on a row's key does the same.
-
-**Draft a reply** (phase 2, `ModalDraft.dc.html`) lives inside the same modal, and only on an OPEN ticket; a dismissed one shows none of it
-until restored. Idle: `Draft a reply` (outline) joins the footer between Dismiss and Reply in Jira, disabled with `Map a repository in Jira › Setup first` (while the stored settings are not known, with `loading…` or `Jira settings cannot be read — <reason>` instead)
-as its title when no repo is mapped, and the right column gains **Draft session** under the ticket: `Repo <name> · read only` (a select of the mapped repos,
-the ticket project's first, until a session holds one) and `The session reads the thread, the ticket and the code, and writes a draft here. It never posts;
-Post reply does.` Drafting: the footer is the run card (`.jira-reply-run`, the thread card's `--strip`) — `Drafting a reply`, the elapsed time, `Open
-session` and `Stop`. Ready: the draft box (`.jira-reply`), one card with a `--hairline2` border that turns `--cyan` while its text has focus — a head row
-(`Your reply` and `drafted by a session <age> · edit before posting` on one line, the head actions right) over a hairline, the fixed `To @<name>` line in
-`--cyan`, the borderless editable textarea, and a `--strip-hi` bar holding `Posts to <KEY> as you and clears this mention.`, an `n / 8000` counter that
-turns `--red` past the cap, and `Redraft`, `Discard` and `Post reply` (ink) in one row. A newer draft over unedited text replaces it; over edited text it shows `A newer draft arrived · Use it`.
-Edited text survives closing the modal or stepping to another ticket (`keptReplies.ts`, in memory, one per ticket) until it is posted, discarded or typed back
-to the draft; a newer draft that arrived meanwhile opens instead.
-Replacing: the run card above the old draft, which says it is being replaced. Posted: the reply joins the thread as `You · just now` and the green done line
-says `Posted to <KEY>. The mention left your list.` with `View in Jira ↗` and `Next mention`, both outline. A ticket with a draft carries the warn `Draft
-ready` pill on its List row (after the summary) and its card (the foot), each inside a `.jira-mentions-marker` wrapper that holds it at its own width.
-
-**Reply editor** (spec `docs/superpowers/specs/2026-11-18-jira-reply-markdown-design.md`, "Draft box and Reply editor"). The draft box's head actions
-open with an `Open editor` chip, before Redraft, which opens `JiraReplyEditor`: a second `Modal`, stacked over the mention modal with `over` (scrim and panel
-at z 62/63), in the split shape with an even split. The head reads `Reply to <KEY>` with `To @<name>` under it in `--cyan`; the left column is **Write**, a
-textarea that fills it (the same text as the box, so closing keeps what was typed), with `A newer draft arrived · Use it` above it when one is offered; the
-right is **Preview**, the reply rendered as Jira will show it (Markdown, the lead mention chipped, single newlines as breaks), or `Nothing to preview yet.`
-on blank text. A `foot` band runs the full width under both columns and holds the `n / 8000` counter, `Close` and `Post reply` (ink), so Post stays in view
-however long either column scrolls; a refusal shows in that foot, since the mention modal's own alert line is behind the editor's scrim. Escape closes the
-editor only. Under 700 px the columns fold, Write above Preview, as every split modal does.
+**Draft a reply** lives in that same modal, on an open ticket only, since a reply to a thread the reader set aside is not what `Restore` promises. A session
+writes the draft and never posts it; `Post reply` does. The **Reply editor** (`JiraReplyEditor`) opens the same text as Write beside Preview, with Post in a
+foot that stays in view however long either column grows.
 
 ### 8.10 Releases
 
