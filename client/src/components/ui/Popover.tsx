@@ -24,7 +24,7 @@ import { useNarrow } from '../../hooks/useNarrow';
  * **It measures nothing and portals nothing.** The caller renders it inside a `position: relative` wrapper that also holds the anchor, and CSS puts it
  * `100% + 8px` below that wrapper, right edges together; there is no `getBoundingClientRect`, no resize observer and no portal to `body` — a portal would
  * need the positioning arithmetic CSS already does. The one thing that costs is a placement rule: the phone shape is `position: fixed`, so a caller must not
- * render it under a `container-type` ancestor (§8.4.1's `.runs-frame` is one), whose layout containment would pin it to that box instead of the viewport.
+ * render it under a `container-type` ancestor (§8.4's `.runs-frame` is one), whose layout containment would pin it to that box instead of the viewport.
  *
  * **It is not a dialog, whatever its role says.** `role="dialog"` names it for a screen reader (the opening button carries `aria-haspopup="dialog"` and
  * `aria-expanded`), but it paints no scrim, traps no focus and is not counted among the ten dialogs `useDialogEscape` ranks — the same standing `Confirm`

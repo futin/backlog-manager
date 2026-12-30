@@ -84,8 +84,7 @@ describe('FigureStrip · the three-figure variant', () => {
 describe('Figure · the cell whose subject is not a number', () => {
   /*
     History's sixth cell draws a chart rather than a figure (§8.4.1 — "at full
-    width the bar is now the cell's subject rather than a sparkline beside a
-    number"), so `value` is optional and the value span must not be drawn at
+    width the bar is the cell's subject"), so `value` is optional and the value span must not be drawn at
     all rather than drawn empty: an empty 30/700 span reserves a line of
     headline height above a chart that does not want one.
   */

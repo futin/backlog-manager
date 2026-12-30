@@ -213,7 +213,7 @@ export function sortByStartedAtDesc(rows: readonly MergedRun[]): MergedRun[] {
  * old pinned region gated on `isLive` (i.e. `live.fresh`), so a crashed run —
  * `running` with a dead heartbeat — fell out of the pinned region and landed
  * in history among finished runs, where a reader scanning for trouble would
- * not look. §8.4.1's moved-rules table puts that row in the Live sheet with a
+ * not look. §8.4.1's moved rules puts that row in the Live sheet with a
  * `--red` dot, a `crashed` pill and its own second line. `MergedRun.isLive`
  * still says exactly what it always said (is this board hearing from the
  * process right now) and is still read for the breathing dot; it is simply no

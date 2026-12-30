@@ -154,7 +154,7 @@ import { useTimeZone } from '../../hooks/TimeZoneContext';
  *     gate moved with it: the Live sheet holds every run this payload still
  *     lists as `running` or `paused`, freshness NOT considered, because a
  *     crashed run is precisely the row a person came here to see (§8.4.1's
- *     moved-rules table). The old pinned region gated on `isLive` (fresh),
+ *     moved rules). The old pinned region gated on `isLive` (fresh),
  *     which is what used to drop a crashed run into history among finished
  *     ones; `MergedRun.isLive` survives as what it always was, the
  *     PRESENTATION flag, and is now read only for the breathing dot.
@@ -225,7 +225,7 @@ function CountPair({ completed, total, claimedOnly }: { completed: number; total
  * and the current item's stage track.
  *
  * **A crashed run's three readings travel together or this row says less than
- * the strip it replaces did** (§8.4.1's moved-rules table): a `--red` dot, a
+ * the strip it replaces did** (§8.4.1's moved rules): a `--red` dot, a
  * `crashed` pill, and a second amber line carrying `no heartbeat for <age>`,
  * then `last reported <id> at <stage>` or `all items at rest`, then
  * `watchdogClause`'s own sentence. All three are in ONE element (`data-testid`
@@ -343,7 +343,7 @@ function LiveRow({ row, now, isSelected, onSelect }: { row: MergedRun; now: numb
  * nothing has computed yet.
  *
  * **A `<div>`, not the `<button>` `LiveRow` is, and it CANNOT be selected**
- * (§8.4.1's moved-rules table states that outright). There is no run to show:
+ * (§8.4.1's moved rules states that outright). There is no run to show:
  * `RunDetail` is keyed on project + runId and this row has no runId to give
  * it, so making it focusable would put a stop in the tab order that does
  * nothing when a keyboard reader reaches it. That is also why it takes no
@@ -817,7 +817,7 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
   const holdText = usageHold === null ? null : usageHoldChipText(usageHold, now, zone);
 
   return (
-    // `runs-frame` (2026-09-17, DESIGN.md §8.4.1 "Wide") is a measuring element and nothing else: no padding, no background, no border. It carries
+    // `runs-frame` (2026-09-17, DESIGN.md §8.4, "The wide board") is a measuring element and nothing else: no padding, no background, no border. It carries
     // `container-type: inline-size` so the rule below it can ask how wide this SECTION actually is — which a media query cannot answer here, because the
     // board's width is the window minus a 240 px rail, minus `--body-pad` twice, minus whatever `.wrap`'s cap is doing, all of it divided by `.shell`'s
     // `zoom`. At 120% text a 1920 px window leaves at most 1312 CSS px of board (1600 − 240 − 48), and a media query would happily lay three columns into it.

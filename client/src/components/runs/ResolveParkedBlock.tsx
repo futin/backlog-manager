@@ -9,7 +9,7 @@ import { Chip } from '../ui/Chip';
 import { Pill } from '../ui/Pill';
 
 /**
- * The run detail's parked block (.claude/DESIGN.md §8.4.1, body item 5): what an ended run left parked, why, what a session would do with each, and the one
+ * The run detail's parked block (.claude/DESIGN.md §8.4.1): what an ended run left parked, why, what a session would do with each, and the one
  * button that starts it for all of them.
  *
  * It decides nothing. Whether a run has a block is `parkedFor`'s answer, every word is `lib/resolve-parked.ts`'s, and whether a press may go out is the

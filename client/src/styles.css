@@ -1260,7 +1260,7 @@ button.rail-count { cursor: pointer }
    drawn in the Runs detail sheet's head and in the Watchdog page's Watching
    rows — one component, so one layout rule here and no look of its own.
    task-38 took `.run-controls-btn` away: Pause, Cancel and Resume are 28 px
-   `Chip`s now (DESIGN.md §8.4.1's "drawn as 28 px chips"), and the chip's
+   `Chip`s now (DESIGN.md §8.4.1), and the chip's
    family — including its `[aria-disabled='true']` rule, which is why a
    natively disabled button is still never used here — lives once in the ui
    primitives block. This rule is layout only: the row the controls sit in. */
@@ -3657,8 +3657,7 @@ button.rail-count { cursor: pointer }
    attention entries all wear the run drawer's own classes verbatim
    (.run-drawer-chips, .run-drawer-item*, .run-drawer-attn*) — this sheet has
    been their only reader since task-37 deleted that component.
-   What is genuinely new here is the FACTS STRIP (task-38, §8.4.1's body item
-   1), which replaced the loose row of spans the old `.run-detail-head`
+   What is genuinely new here is the FACTS STRIP (task-38, §8.4.1), which replaced the loose row of spans the old `.run-detail-head`
    carried: the status chip, the mode pill, the elapsed reading and the cost
    are facts about the run rather than identity, so they left the head for a
    grid of label-over-value cells that wraps at the sheet's own width. */
@@ -3749,7 +3748,7 @@ button.rail-count { cursor: pointer }
   font-weight: 400;
 }
 
-/* The parked block (§8.4.1, body item 5): a card of its own on the run's sheet, because it is the one part of an ended run that still asks for something. The
+/* The parked block (§8.4.1): a card of its own on the run's sheet, because it is the one part of an ended run that still asks for something. The
    amber is `.run-drawer-attn`'s stroke, and the tint stays on the head: twelve tinted rows would read as twelve alarms. */
 .parked-block { margin: 20px 0 0; border: 1px solid color-mix(in srgb, var(--amber-solid) 35%, var(--hairline)); border-radius: 12px; background: var(--strip); overflow: hidden }
 .parked-head { display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: color-mix(in srgb, var(--amber-solid) 8%, var(--strip)) }
