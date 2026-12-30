@@ -7,7 +7,7 @@
  * two refusals (409, 429) are the board sweep's `SweepRefusal` — a 429 adds `retryAt`, the end of the wait, which the page words as "Jira asked to wait
  * until HH:MM".
  *
- * Since Task 8 it is also the one home of every derivation the Mentions page prints (board.md: "every derivation has one home in `lib/`"): the stored view
+ * Since Task 8 it is also the one home of every derivation the Mentions page prints (every derivation has one home in `lib/`): the stored view
  * and Show-dismissed keys with their guards, the List's rows and search, the excerpt split around the user's own `@`, and the band's sub-line. Since Task 10
  * it holds the mention modal's too: the thread's guard, the walk over the view's order, the fold and the `@Name` chips.
  */
@@ -122,7 +122,7 @@ export const asMentionsFailure = (e: unknown): JiraMentionsFailure =>
 
 /**
  * The Mentions page's two views, behind the band's `List | Cards` track (spec "Goals — phase 1"; mocks `Main.dc.html`, `ListB.dc.html`). Declaration order is
- * the switch's order. A view of one page, never a `JIRA_PAGES` entry — the rail is the only page switch (board.md, "The Jira section's … pages").
+ * the switch's order. A view of one page, never a `JIRA_PAGES` entry — the rail is the only page switch.
  */
 export type JiraMentionsView = 'list' | 'cards';
 export const JIRA_MENTIONS_VIEWS: readonly JiraMentionsView[] = ['list', 'cards'];
