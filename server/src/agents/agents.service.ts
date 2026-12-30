@@ -2233,10 +2233,10 @@ export class AgentsService {
 
   /**
    * The account a resume goes out on: the one the run's driver session is on, whatever is picked now — a new pick is for new sessions, and moving a run
-   * mid-drain would spend a second account's limit on work the first one started. Only a run whose driver cannot be placed takes the pick (Home's, never another
-   * local entry's: the run file does not say which card launched it), and only that case
-   * reads the store, so a placed run resumes with the database down. A row that cannot be READ is a refusal, not a fallback: the driver may well be on another
-   * account, and the next attempt can ask again. Thrown inside `resume()`'s try, so the lock is free for that attempt.
+   * mid-drain would spend a second account's limit on work the first one started. Only a run whose driver cannot be placed takes the pick (Home's, never
+   * another local entry's: the run file does not say which card launched it), and only that case reads the store, so a placed run resumes with the database
+   * down. A row that cannot be READ is a refusal, not a fallback: the driver may well be on another account, and the next attempt can ask again. Thrown inside
+   * `resume()`'s try, so the lock is free for that attempt.
    */
   private async resumeAccount(cfg: AgentsConfig, run: Pick<OrchestratorRun, 'driver'>, known?: DriverAccount): Promise<string | null> {
     const driver = known === undefined || known.kind === 'failed' ? await readDriverAccount(cfg, run.driver?.sessionId ?? null) : known;
