@@ -32,7 +32,7 @@ below: the spec's rule decides, and the disagreement goes into the task report. 
 - Nothing leaves the machine: no push, no PR, no issue, no comment. **`/backlog-capture` opens a GitHub issue here, so it is not run.** A rule the code breaks
   is written up in `to-file.md` instead (below).
 - Never the whole `pnpm test`. Run the suites a change touches. Suites that do not depend on each other run in parallel in one call, in the foreground.
-- Commits name their files; never `git add -A`. Every commit ends with `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`.
+- Commits name their files; never `git add -A`. Every commit ends with the `Co-Authored-By:` line of the session that wrote it.
 - Never open `.env` or `secrets/`.
 
 ## Review Focus
@@ -185,9 +185,11 @@ PR title: `test(guards): check the doc paths and sections that code names`
   `kind: workflow`, and `.github/pull_request_template.md` as an out-of-scope entry with a reason.
 - [ ] **Step 2:** Reword the headline of the rule-files rule, byte-equal in `CLAUDE.md` and `.claude/rules/tests.md`: every `.claude/rules/` file carries
   `paths:` and says what to obey; the mechanism's home is the code. Its anchor stays. Say the same in the *Rule files* intro, the *Invariants* intro, *Layout*'s
-  opening sentence and its `.claude/rules/` line: the reason is at the enforcing code, or in `invariants.md` for a rule that binds several programs. Leave the
+  opening sentence and its `.claude/rules/` line: the reason is at the enforcing code, or in `invariants.md` for a rule that binds several programs.
+  The header comments of the suite and of `rule-tiers.ts` get the same wording: a rule file says what to obey, the code holds the mechanism, and the reason is at the
+  enforcing code or in `invariants.md`; their sentence about "the full bullet — headline, how the rule is implemented" goes. Leave the
   body of the `tests.md` bullet and the header lines of the other rule files for the branches that cut them. `CLAUDE.md` stays under 19 KB.
-- [ ] **Step 3:** Run `claude-rules.test.ts` and `doc-paths.test.ts`, and the docs-sync checker
+- [ ] **Step 3:** Run typecheck, `claude-rules.test.ts` and `doc-paths.test.ts`, and the docs-sync checker
   (`node ~/.claude/plugins/cache/audit-manager-marketplace/audit-manager/0.4.0/skills/docs-sync/tools/provenance.mjs --repo .`): `layout: 0 violations`. Commit.
 
 ---
@@ -238,7 +240,7 @@ Move pass over Task 8's sections (10,600 words) and all of `.claude/rules/items.
 rules that stay because `CLAUDE.md` links them (*uncommitted flag*, *never spawns git synchronously*, *never writes git*) are cut the hardest: what each
 forbids, the incident, and the enforcing file. `backlog.test.mjs` pins that the in-review label goes on "after §8’s push"; the sentence stands in *The thirteen
 item-write routes*, which goes. The contract binds the execute skill and the tool, so it moves as one sentence into *The claim protocol*, and the pin follows
-its wording.
+its wording, with the comment above it (`backlog.test.mjs:3777`), which names the route paragraph as the home.
 
 ### Task 9: `docs/subsystems/api.md`
 
