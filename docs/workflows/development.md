@@ -128,6 +128,10 @@ does not fix it: the next `docker compose up` recreates it as root.
 `tsconfig.json` resolves CommonJS and cannot find them. That is also why the `server` and `build` settings sit in `vite.settings.ts`, which imports nothing
 from Vite: jest can load that file, and the bind, proxy and font checks read it.
 
+Nest 12 ships as ES modules only as well. Node 22.12 and later loads those through `require`, so the CommonJS server build needs nothing, but jest's own loader
+cannot. [`test/helpers/nest-esm-transform.js`](../../test/helpers/nest-esm-transform.js) compiles the `@nestjs` packages to CommonJS for it, wired in
+[`jest.config.ts`](../../jest.config.ts).
+
 Suites run on jest's worker pool (one worker per core less one, four at most), on a pinned timezone, with `BM_WATCHDOG=off` defaulted for every suite
 (`test/helpers/env.ts`). That default is not tidiness: any suite that builds `AppModule` arms the watchdog's bootstrap scan, which reads the developer's real
 orchestrator state directory wherever `BM_ORCH_HOME` is unset — and with `BM_AGENTS` on in that shell, a crashed run sitting there would have `pnpm test` start
