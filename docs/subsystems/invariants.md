@@ -520,7 +520,7 @@ written, since a wrong address is worse than none. `cmdAbort` signals it only wh
 That last guard's bias is the OPPOSITE of `pidAlive`'s, deliberately — a `ps` that fails or names something else is a decision NOT to signal, because the cost
 of not killing is a stray process a person can find and the cost of killing wrongly is somebody else's work. Not signalling is not tearing down, though: while
 the pid is alive and `ps` gave no name at all, the item's worktree and branch stay
-([#913](#a-skill-tool-never-waits-without-a-limit-and-a-timeout-is-never-an-answer)). Mandatory in the TYPE (the compiler is the
+(#913). Mandatory in the TYPE (the compiler is the
 fixture checklist) and absent from every run file written before bug-39, which do not contradict: the one reader guards with `Number.isInteger` before it goes
 anywhere near a signal.
 
@@ -1140,46 +1140,6 @@ switch from it before the first item is taken over. A note rather than a new run
 three and means "a human must look at this item", which a run that successfully picked up its own fix does not warrant. None of this substitutes for the sync —
 a merged runner fix is inert for the _next_ run until HEAD is pushed and `pnpm run plugin:sync` has run.
 
-## `agents/` is part of the plugin's publish surface
-
-Claude Code discovers a plugin's agents by the same directory convention it uses for skills: every `*.md` in the plugin root's `agents/` directory becomes an
-agent named by its own `name:` frontmatter key, addressed as `<plugin>:<name>` — no declaration in `.claude-plugin/plugin.json` required (confirmed against a
-second installed plugin, `caveman`, which ships three agents with no `agents` key anywhere in its own `plugin.json`, and all three load and are dispatchable).
-But an install is a copy of exactly two things: whatever `PUBLISHED_PATHS` (`scripts/sync-plugin.mjs`) tells `plugin:sync` to check for dirty/unpushed state and
-copy, and whatever the marketplace's own sparse checkout on the installing machine actually pulled down, declared as `sparsePaths` in that machine's
-`~/.claude/settings.json` under `extraKnownMarketplaces.<marketplace>.source`. Sparse cone mode carries root-level _files_ automatically but only the
-_directories_ explicitly listed, so a root-level `agents/` reached neither list until this task — `backlog-manager:backlog-reviewer`
-(`agents/backlog-reviewer.md`) could sit committed and pushed in the repo and still not exist in anyone's installed copy. Both halves have to be true together:
-`PUBLISHED_PATHS` without a matching `sparsePaths` entry means the checkout never fetches the directory for `PUBLISHED_PATHS`'s own dirty-check to find;
-`sparsePaths` without `agents` in `PUBLISHED_PATHS` means the directory is on disk but `plugin:sync`'s hash/dirty logic never accounts for it. `sparsePaths` is
-machine state, one per install, and outside this repo's control — the repo can only ever carry its own half of this invariant.
-
-Which file holds that machine state is not a detail, and bug-10 is the record of getting it wrong twice over. `~/.claude/plugins/known_marketplaces.json` looks
-like the control and is only a cache: Claude Code reconciles it from the `extraKnownMarketplaces` declaration in `settings.json` on session start,
-deep-comparing the declared `source` object against the materialized one and re-running `git sparse-checkout set --cone -- <declared paths>` in the marketplace
-clone on any difference at all. So an `agents` added to the cache by hand survives until the next session start _and is itself what triggers the revert_ — the
-edit is the difference the reconciler resolves in the declaration's favour. An install made in that window carries the agent while the clone behind it no longer
-does, which is exactly the state this machine was found in on 2026-09-02.
-
-The other half of bug-10 was the sync's own blindness to all of it. `plugin:sync` short-circuited on `hashTree('skills')` alone against a matching
-`gitCommitSha`, so an install whose sparse checkout had never written `agents/` was byte-for-byte indistinguishable from a complete one — and the short-circuit
-fired forever, because the one path it measured never moved. `gitCommitSha` cannot cover for that: it records which commit the install was cloned from, not
-which paths were written out of it, and the same sha legitimately yields an install with `agents/` or without. The sync now digests every entry of
-`PUBLISHED_PATHS` on both sides (`publishedDigests`/`driftedPaths`, exported and unit-tested), relies on `hashTree`'s existing `''`-for-a-missing-root to make
-an absent path read as drift rather than adding a second existence check to keep in sync, names the paths it compared in both the in-sync and the reinstalling
-message, and re-checks the same list after the reinstall. That last check is the load-bearing one: an install that completes and _still_ has nothing at a
-published path is the sparse-checkout shortfall by elimination, so it exits non-zero naming the settings key to edit. A read-only pre-flight warning reads the
-declaration it can see and names any published path missing from it — warn, never refuse, because the declaration legitimately lives at any settings tier or in
-`marketplace add --sparse`, and a machine declaring no `sparsePaths` at all clones the whole repo and is perfectly correct. It runs before the uninstall so the
-actionable line is not buried under install output, and it can never abort in the window between the uninstall and the install, which is the one that would
-leave a machine with no plugin.
-
-**The two sides list their files differently (#270).** The repo side hashes only what git tracks (`publishedDigests(root, { tracked: true })`, through
-`git ls-files`); the install side walks its directory. The installer clones git, so what git tracks is the most an install can ever carry, and the dirty check
-(`git status --porcelain`) cannot see an ignored file: walking the repo hashed a Finder `.DS_Store` under `skills/` into the repo's digest, so every sync
-reinstalled, still differed afterwards, and exited 1 asking for a `plugin.json` bump. The install side keeps the walk because it is a plain copy with no `.git`
-to ask, where any stray file really is a difference from what git delivered.
-
 ## `started:` and `phase:` are the lifecycle keys in frontmatter, and neither is a status
 
 The `status:` ban stands (both parsers still throw on it), unaffected by either of these keys — a second answer to "which directory holds this file" is the
@@ -1323,33 +1283,6 @@ version" however far the commit behind it has moved, and the cache directory is 
 another push — on every skills edit. A reinstall from a sparse source is cheap enough that the bump buys nothing. It no-ops when the installed copy already
 matches HEAD, verifies every landed published path by hash, and prunes older version copies — skipping any marked `.in_use`, which a running session still has open.
 New skills load on the next Claude Code restart, not in the session that ran the sync.
-
-## A new orchestrate rule enters `SKILL.md` as one statement; its story and its rare branches go to `references/`
-
-`skills/backlog-orchestrate/SKILL.md` is injected whole into the driver's context and re-read on every turn of a run, and a run is a few hundred turns. The cost
-of a sentence in it is therefore the sentence times the turns, whether or not the run ever acts on it. Two measurements, in characters of the body: the
-2026-09-01 floor trim took it to **60,168**, and by 2026-10-05 it stood at **150,227** (151,246 bytes) — 2.5 times as large in five weeks. The growth was the
-habit, not the rules: each new rule landed with the incident that motivated it written out beside it (the bug number, what the first version did wrong, the
-measurement that proved it), each failure path landed inline in the section it interrupted, and each fixed sequence of repository and file checks landed as
-prose the driver re-derived into commands every time. The run read all of it, all the time.
-[The shrink's plan](https://github.com/futin/backlog-manager/blob/fc1d5422/docs/superpowers/plans/2026-10-05-orchestrate-body-shrink.md) is the shrink; this
-section is what stops the next one.
-
-The three levers, and why exactly these three. **A story moves to `references/rationale.md`**, because the reader of the body needs the instruction and the
-reader of the rationale needs the evidence, and they are different readers at different moments. **A branch a clean run never takes moves to its own
-`references/*.md` file**, named in the body on a trigger the driver can observe, because only text that is _never read_ actually leaves the floor: a reference
-the driver opens stays in its context for the rest of the session, so a file read in every run — a "reference per phase" layout — is the same bytes in a
-different file plus the tool-call overhead of fetching it. That is also why the trigger must be an observable (a verdict, an exit code, a field of the
-committed `backlog/source.json`) and reachable on both the fresh and the `--resume` entry path: a pointer the driver has to decide it needs is a pointer that is
-skipped, and a pointer that sits in a section a resumed run never reads is not there at all. **A fixed sequence of commands becomes an `orchestrate.mjs`
-subcommand** (`merge-check`, `leftover`, `worktree`, `cleanup`, `inspect`), because prose a tool call can replace is the one saving that costs nothing in
-behaviour — and the sequence is then unit-tested against real repositories, which the prose never was.
-
-Moving text is where a rule gets lost, so each statement the body keeps has a `[needle, rule]` pair in `orchestrate-prompts.test.mjs` and a guard keeps `bug-N` /
-`task-N` / `#N` / run-id (`run-YYYYMMDD-HHMMSS`) history out of the prose, fenced blocks (``` or ~~~) exempt. The first fails by the rule's name when a later trim drops it; the second is what makes the convention checkable
-rather than hoped for. What this section deliberately does **not** add is a size budget. The body's size is reported on every test run (`t.diagnostic`, never
-an assertion) so growth is visible where the work happens, but a hard cap has compressed load-bearing rules away twice on this machine, and the one failure
-this convention can have is a lost rule. When a target and a rule disagree, the rule wins and the target moves.
 
 ## `pnpm test` is the union of both runners
 
@@ -1731,108 +1664,6 @@ files differ from the run's base, and which of those the base does not hold at a
 - **A surface that states a consequence splits the two fates.** An absent item is skipped; one edited since is gated and executed from the base's copy.
 - **The default selection is not changed.** Excluding flagged rows would send an explicit `ids` list and freeze the queue
   (`client/src/hooks/useOrchestrateDraft.ts`).
-
-## Every skill CLI exits through `process.exitCode`, never `process.exit()`
-
-`process.exit()` in an entry guard is not a neutral way of spelling "return this code". Writing to a **pipe** is asynchronous on POSIX, so `process.exit()`
-tears the process down before stdout has drained and everything past the 64KB pipe buffer is dropped — silently, with a zero exit status and no error anywhere.
-
-This shipped. A real `retro.mjs sweep --json` of this machine is 442,757 bytes; through `| jq` it arrived as **exactly 65,536 bytes** and a parse error, while
-`> file.json` — a redirect to a file, which is a synchronous write — was perfectly fine every time. That asymmetry is the whole reason it survived: the hand
-checks that a human runs all redirect to a file or read a small fixture, and both of those are green against the bug. `retro.mjs` was fixed the afternoon it was
-found; ref-3 asked whether the other two tools had the same defect, and task-34 (2026-09-13) confirmed they did and closed it.
-
-Setting `process.exitCode` instead lets node finish flushing and exit on its own. Nothing about the exit code changes: every command path in both tools returns
-an integer, and `process.exitCode = undefined` and `process.exit(undefined)` both exit `0`, so even a path that returned nothing behaves identically.
-
-### Why "exit naturally" is not a hang waiting to happen
-
-What `process.exit()` bought was a forced teardown even if something _were_ holding the event loop open. Measured against both files as they stand:
-
-- **`backlog.mjs` holds nothing open.** File reads are synchronous `fs`, and its git children are `spawnSync`, reaped before the call returns. Every `fetch`
-  is awaited with `connection: close`, its deadline is `AbortSignal.timeout`, whose timer Node unrefs, and the import's pacing `setTimeout` is awaited too. No
-  server, no stdin read. The comment above the tool's entry guard makes the same argument.
-- **`orchestrate.mjs` holds nothing open either, despite looking like it might** — this was ref-3's one genuinely open question. Every child process is
-  `spawnSync`, reaped before the call returns, and `watch`'s polling sleep is `sleepSync`: an `Atomics.wait` on a throwaway `SharedArrayBuffer`, which _blocks
-  the thread_ rather than scheduling a timer. There is no `setTimeout`, no `setInterval`, no `async`/`await`, no server and no stdin read in the file, so
-  `watch` and `verify` — the two commands ref-3 flagged — leave no live handle when `main` returns. Neither tool needs an explicit drain.
-- **`api-call.mjs` (task-47) is the fourth file the guard reads, and the reason `orchestrate.mjs` can still say the above.** A tracker project needs `fetch`,
-  which is asynchronous, so the asynchrony is exiled into a CHILD process that `orchestrate.mjs` runs with `spawnSync` and reaps before its own call returns.
-  The parent stays synchronous by construction rather than by argument. The child itself takes the awaited entry shape, on its own safety argument: exactly one
-  `fetch`, awaited to completion, `connection: close`, no timer but the one unref'd `AbortSignal.timeout` that bounds that fetch and its body (#586), no
-  server and no child of its own. The title of this section says "every" rather than "all
-  three" for that reason — the rule was never about a count, and `backlog.test.mjs`'s `CLI_SOURCES` is where the list lives.
-- **`jira.mjs` (Jira phase 4) is the fifth, and takes the awaited shape on `backlog.mjs`'s argument**: one awaited `fetch` per request, each with
-  `connection: close`, and nothing else asynchronous. Its suite pipes a 200 000-byte ticket through `show`'s stdout and expects every byte.
-
-So the trade is real but narrow: a future edit that opens a timer, a server or an async child would hang instead of being killed. **The rule for whoever makes
-that edit is to close the handle — not to bring `process.exit()` back**, which would restore the truncation along with it.
-
-### How it is pinned
-
-Three cases, because each covers something the others cannot:
-
-- One behaviour test per tool, each driving the real CLI through `spawnSync` (a real pipe) with a fixture deliberately larger than 65,536 bytes:
-  `backlog.test.mjs`'s `board --json` over 250 seeded items, and `orchestrate-usage.test.mjs`'s `status --json` over a 250-item committed queue. Both assert the
-  measured byte count, not just that the JSON parses — a fixture that lands under the buffer is vacuous, and a test that redirected to a file could not fail on
-  this bug at all. Both were observed red at exactly 65,536 bytes before the fix.
-- A source guard in `backlog.test.mjs` reading every file in its `CLI_SOURCES` as text, asserting each has one of the entry shapes `ENTRY_SHAPES` gives that
-  file and that no non-comment line calls `process.exit(`. It lives beside the other cross-skill cases in that suite, for the same reason
-  they do: the rule spans every skill with a CLI and a suite reading one of them cannot catch the others drifting. It is also the only one
-  of the three that covers a CLI or
-  an entry point nobody has written yet. Comment lines are stripped before matching because `retro.mjs`'s own note quotes the literal `process.exit()` twice
-  while being the correct file.
-
-## A skill tool never waits without a limit, and a timeout is never an answer
-
-The skill CLIs are synchronous and an unattended session waits on them, so one child that never exits holds everything above it: the session, the item's claim,
-a run's lease, a tick's lock. Nothing has to be broken for that to happen. A `post-checkout` hook that waits for input, a git-lfs smudge filter on a dead
-network, a repository on a mount that went away: each is a local git call that never returns, and none of them prints anything.
-
-**It was fixed one call at a time, and that did not end.** #586 bounded the API calls, the init pull and the tick's `gh` read; #760 bounded `orchestrate.mjs`'s
-`git worktree add`; #886 then found the same call bare in `jira.mjs`, under a comment saying every other git call there was "local and quick". Local is not
-quick. So #913 bounded all of them and wrote the rule down as something a test can fail on.
-
-**One runner per file, and it refuses to run without a limit.** `runBounded` throws a programming error when `timeout` is missing or not positive, so the
-mistake shows on the first run of the new call and not on the day it hangs. It is copied into each tool rather than shared, because a skill's `tools/` never
-imports another's: pruning one skill must not break the rest. The guard, `test/guards/skill-spawn-bound.test.ts`, reads source, because behaviour cannot catch
-this: a call with no limit passes every test that does not hang that one call.
-
-**A timeout is "no answer", and that is the half that matters more.** Adding `timeout:` alone would have made things worse. When `spawnSync` kills a child it
-returns `status: null`, which is not `0`, and nearly every call site reads "not `0`" as a fact about the repository: no such branch, not a git repository, the
-item is not in this tree, the process is dead. Each of those reads has an action behind it — make the branch, skip the item, park it as absent, clean up — so a
-slow disk would have turned into a wrong answer that something then acted on. Throwing by default makes the safe outcome the one a new call site gets for free.
-A site that has a real failure branch asks for the result instead and handles the timeout before it looks at the status:
-
-- `orchestrate.mjs worktree` parks with "could not check that the item is in the worktree", never with "it is not there";
-- `merge-check` parks when the scan for the tree holding the base timed out, because "no tree holds it" would send it to make a second one;
-- `cleanup` keeps the branch and pages a person when a removal was killed and the directory is still there, and pages nobody when it is gone;
-- `abort` names the tree it could not finish removing, leaves that branch, and goes on to the next item; and when `ps` does not name a live pid — it hit its
-  limit, failed, or could not start — it neither signals it nor removes its tree, because "not a claude process" is an answer `ps` did not give and the session
-  may still be writing there;
-- `jira.mjs worktree` does not read a killed add as "only the hook failed" although the tree looks complete: a hook stopped half way did not run. And a
-  fast-forward killed half way names its tree as left behind even when the tree was there before the call: git has written some of origin's files under the old
-  HEAD, and the next Continue would enter that tree and take them for the person's uncommitted work;
-- `pr-resolve.mjs lock take` names a removal it could not finish in `cleanup` and still prints that the lock is taken, because by then it is.
-
-The converse holds too: an answer that came is not a timeout. `spawnSync` waits for the program's pipes as well as for the program, so a `post-checkout` hook
-that ends but leaves a child in the background holds `git worktree add` to its limit although git ended long before, with an exit code. `jira.mjs`'s runner
-reads that code; a program the limit killed has none.
-
-A limit is not the only thing that kills a child. One taken by the OOM killer comes back from the runner with a null status, no error and an empty stdout, so a
-caller whose empty output means something checks the status too: `backlog.mjs import` refuses unless `git status` exited 0, since "nothing uncommitted" is what
-lets it delete the item files. `review.mjs` settles it in its one `git` helper: a git that could not start or that a signal ended throws the same no-answer
-error as a timeout, since its empty stderr is also what "no merge base" looks like.
-
-**The numbers.** 60 s for a local read sits inside the two-minute default of the Bash call a session runs the tool under, so the person reads the tool's
-sentence and not a kill. 300 s for `git worktree add`, `remove` and `prune` is the number #760 chose: they write or delete a whole checkout and run the
-repository's hooks, and a large healthy one takes minutes. That is past the same two-minute default, so a limit there is worth something only when the session
-raises it: the prose at each such call asks for `timeout: 600000`, the most the Bash tool accepts. `abort` can stall once per item and writes its findings only
-after the last one, so two full stalls would already reach that ceiling: its teardown shares 420 s, and past that each child gets 10 s. The up to three calls
-of `pr-resolve.mjs lock take`'s cleanup share a budget the same way, for a sharper reason: the lock is taken before them, so a call cut off there leaves a
-session holding a lock it was never told about. Calls that had a limit before kept it. The signal stays SIGTERM, on which git removes its lock files; the verify
-command and the plugin list keep SIGKILL, which they had chosen for their own reasons. What SIGTERM leaves open is a child that ignores it, which `spawnSync`
-goes on waiting for: accepted, because git is not one, and a SIGKILL would leave its lock files behind for every healthy-but-slow case.
 
 ## This file stays one document (decided 2026-09-12, task-33)
 

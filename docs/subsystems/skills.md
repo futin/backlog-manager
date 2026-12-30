@@ -270,10 +270,10 @@ records (`hostIdentity()`, bug-46) rides beside the session, never inside it: `B
 reads the same variable, because the server's release clause compares the two tools' strings for equality — and on a public repository the claim comment
 publishes that string, so the variable is a privacy setting first.
 
-Every CLI ends `process.exitCode = main(...)`, never `process.exit(main(...))` — the rule is in [rules/skills.md](../../.claude/rules/skills.md) and
-[invariants.md](invariants.md#every-skill-cli-exits-through-processexitcode-never-processexit). The shipped instance was a 442,757-byte `retro.mjs sweep --json`
-that arrived through `| jq` as 65,536 bytes and a parse error, while a `> file.json` redirect stayed fine, which is why it survived every hand check;
-`retro.mjs`'s comment is the long-form copy the others point at, and `backlog.test.mjs`'s source guard reads every one of them.
+Every CLI ends `process.exitCode = main(...)`, never `process.exit(main(...))` — the rule is in [rules/skills.md](../../.claude/rules/skills.md). The shipped
+instance was a 442,757-byte `retro.mjs sweep --json` that arrived through `| jq` as 65,536 bytes and a parse error, while a `> file.json` redirect stayed fine,
+which is why it survived every hand check; `retro.mjs`'s comment is the long-form copy the others point at, and `backlog.test.mjs`'s source guard reads every
+one of them.
 
 `backlog.mjs`, `api-call.mjs`, `jira.mjs` and `tick.mjs` end `process.exitCode = await main(...)`: the rule is that nothing holds the event loop open when
 `main` returns, and each awaits every `fetch` to completion with `connection: close`; their request timeouts are an unref'd `AbortSignal.timeout` and every
@@ -282,9 +282,8 @@ child `tick.mjs` runs is `spawnSync`. The source guard accepts the awaited form 
 
 Every program a skill tool starts has a limit, and a call that hit it is reported as no answer, never as a missing branch, item or tree (#913): each file's one
 `runBounded` refuses to run without a limit — 60 s for a local read, 300 s for a `git worktree` verb — and `test/guards/skill-spawn-bound.test.ts` fails on a
-call made around it ([invariants.md](invariants.md#a-skill-tool-never-waits-without-a-limit-and-a-timeout-is-never-an-answer)). 300 s is more than the Bash
-tool's own two-minute default, so each SKILL.md that calls such a verb asks for `timeout: 600000`, and the two calls that may stall more than once — `abort`,
-once per item, and `pr-resolve.mjs lock take`, up to three times — share 420 s over all of it.
+call made around it. 300 s is more than the Bash tool's own two-minute default, so each SKILL.md that calls such a verb asks for `timeout: 600000`, and the two
+calls that may stall more than once — `abort`, once per item, and `pr-resolve.mjs lock take`, up to three times — share 420 s over all of it.
 
 Every `git worktree add` in `orchestrate.mjs` (`worktree`, `merge-check`) goes through `worktreeAddArgs`: bounded at 300 s with terminal prompts off, because a
 `post-checkout` hook or git-lfs smudge could otherwise block the synchronous driver forever. A killed add is exit `1` (`worktree`) or a park (`merge-check`), and
@@ -568,9 +567,9 @@ every one of its several hundred turns: `recovery.md` (all of `--resume`/`--abor
 incident stories behind the rules), `tracker.md` (the github-source path, read only when the committed `backlog/source.json` says `github`, on a fresh and on a
 resumed run), and five failure paths a clean run never takes, each read on an observable trigger: `questions.md`, `stopping.md` (pause and stop),
 `merge-failures.md`, `check-failures.md` and `usage-limit.md` (the Claude usage limit: `watch` exits `12`, `inspect` prints a `limit`, or `reconcile`
-suggests `resume-after-limit`). The convention that keeps the body that way — a rule enters it as one statement, its story and its rare branches
-go here — is [invariants.md](invariants.md#a-new-orchestrate-rule-enters-skillmd-as-one-statement-its-story-and-its-rare-branches-go-to-references); the body's
-size is printed as a `t.diagnostic` line by every `pnpm run test:skills` run, as information and never as a budget.
+suggests `resume-after-limit`). The convention that keeps the body that way: a rule enters it as one statement, its story and its rare branches go
+here, and a fixed sequence of commands becomes an `orchestrate.mjs` subcommand. The body's size is printed as a `t.diagnostic` line by every
+`pnpm run test:skills` run, as information and never as a budget.
 
 `skills/backlog-retro/references/rationale.md` is the same idea: why a tool computes and a session labels, why the label set is closed, and the 2026-09-06
 baseline the first record is measured against.

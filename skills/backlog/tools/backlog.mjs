@@ -12,8 +12,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 // `connect` asks git for the origin remote rather than hand-parsing `.git/config`, and spawnSync is the only way to do that. It is SYNCHRONOUS on purpose:
-// see this file's closing entry-guard comment for why nothing here may hold the event loop open, and CLAUDE.md's "all three skill CLIs exit through
-// process.exitCode" invariant, which names `spawnSync` children as one of the three shapes that stay safe under that rule (a spawnSync child is reaped before
+// see this file's closing entry-guard comment for why nothing here may hold the event loop open, and the `process.exitCode` rule in
+// `.claude/rules/skills.md`, which names `spawnSync` children as one of the three shapes that stay safe under that rule (a spawnSync child is reaped before
 // the call returns, so it never keeps a handle open past main()).
 import { spawnSync } from 'node:child_process'
 
@@ -868,8 +868,8 @@ function apiDownMessage() {
 
 // One request, and the only place this file touches the network.
 //
-// `connection: close` so no socket is kept alive past the call: this file's entry guard requires that nothing hold the event loop open (see its comment, and
-// CLAUDE.md's "all three skill CLIs exit through process.exitCode" invariant), and an agent-pooled keep-alive socket is exactly the handle that would.
+// `connection: close` so no socket is kept alive past the call: this file's entry guard requires that nothing hold the event loop open (see its comment, and the
+// `process.exitCode` rule in `.claude/rules/skills.md`), and an agent-pooled keep-alive socket is exactly the handle that would.
 //
 // No `Origin` header at all, deliberately. `SameOriginPostGuard` allows an absent origin — a non-browser caller cannot forge its way past a check a browser
 // enforces — and sending a made-up one would be this file claiming to be a page it is not.

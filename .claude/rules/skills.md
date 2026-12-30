@@ -91,59 +91,28 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   sets, replaces or clears that one line and leaves every other byte alone (`updated:` is not restamped, so a score never brings an item back from Archive), and
   `import` carries it through `create`. A groom sets it by the command, never by hand. Why:
   [invariants.md](docs/subsystems/invariants.md#started-and-phase-are-the-lifecycle-keys-in-frontmatter-and-neither-is-a-status)
-- **Every skill CLI ends with `process.exitCode = main(...)`, never `process.exit(main(...))`.** Writing to a pipe is asynchronous, so `process.exit()`
-  drops everything past 65,536 bytes of a `--json` payload while a `> file.json` redirect stays fine — which is why the shipped instance passed every hand
-  check. Safe only because none of them holds the event loop open (synchronous `fs`, `spawnSync` children, and `watch`'s `Atomics.wait` sleep); whoever
-  adds a timer, server or async child closes the handle rather than restoring `process.exit()`. **`backlog.mjs`, `api-call.mjs` and `jira.mjs` may also end
-  `process.exitCode = await main(...)`** (task-46, task-47, Jira phase 4): the rule is about `process.exit()` truncating a pipe, which asynchrony has nothing to
-  do with, and each one's every `fetch` is awaited to completion with `connection: close`, so no pooled socket outlives the call. `orchestrate.mjs` and
-  `retro.mjs` hold no asynchronous work and stay on the synchronous form, which the guard enforces per file — and `orchestrate.mjs` can, precisely because
-  `api-call.mjs` is a CHILD it `spawnSync`s rather than a `fetch` it awaits. Each tool carries its own note on why _its_ file is safe;
-  `retro.mjs`'s is the long-form copy. `backlog.test.mjs`'s `CLI_SOURCES` is where the list of files lives — never a count in prose — and it is the only one of
-  the cases that covers an entry point nobody has written yet. Why:
-  [invariants.md](docs/subsystems/invariants.md#every-skill-cli-exits-through-processexitcode-never-processexit)
+- **Every skill CLI ends with `process.exitCode = main(...)`, never `process.exit(main(...))`.** `process.exit()` cuts a piped `--json` payload at 65,536 bytes.
+  Never bring it back: whoever adds a timer, server or async child closes the handle. `await main(...)` is for `backlog.mjs`, `api-call.mjs`, `jira.mjs` and
+  `tick.mjs` alone. `skills/backlog/tools/backlog.test.mjs` enforces the shape per file (`CLI_SOURCES`, `ENTRY_SHAPES`).
 - **`plan-check <id>` answers a thin plan with exit `4`, and nothing else in `backlog.mjs` may use that number.** `backlog-groom` fills the gaps on `4` and
   treats every other non-zero exit as a check that did not run, so a stack that is down never reads as a thin plan. The verb writes nothing, in either kind of
   project. `planGaps` (`plan-check-lib.mjs`) takes `deriveGroomed` as a parameter: `backlog.mjs` imports the lib, never the other way round.
-- **No skill tool starts a program or sends a request without a limit, and a call that hit its limit is "no answer", never "no".** Each tool file that starts
-  programs has ONE runner, a function named `runBounded(command, args, { timeout, … })`, which throws when it is given no positive limit; every other line of
-  the file goes through it, and every `fetch` carries a `signal`. A copy per file, never an import: a skill's `tools/` imports nothing from another's, and
-  `drift-lib.mjs` has its own, byte-identical in its two homes. Limits: 60 s for a local git or `ps` read and for `backlog.mjs show`, 300 s for a `git worktree`
-  verb that writes or removes a checkout (`jira.mjs`'s fast-forward too) and for `resolve.mjs`'s `carry.mjs` calls, and each call that already had one keeps
-  its own. On expiry the runner throws the
-  tool's own error, naming the command and the limit; a call site with a real failure branch passes `timeoutAsResult` (where its runner has it), reads
-  `timedOut` FIRST, and says so by name — it never falls into the branch that reads a non-zero exit as a missing branch, item, tree or process.
-  Prose that tells a session to run a 300 s verb asks for the Bash tool's `timeout: 600000`, or the 120 s default ends the call first; `abort`'s children, and
-  those of `pr-resolve.mjs lock take`'s cleanup, share 420 s, then get 10 s each (`abortLimit`, `cleanupLimit`). `abort` tears nothing down while an item's pid
-  is alive and `ps` gave no name, whatever stopped `ps`. In `jira.mjs` a git that ended with an exit code is finished, even when a hook's background child held
-  its pipe to the limit. `BM_SPAWN_TIMEOUT_MS`, `BM_WORKTREE_TIMEOUT_MS`, `BM_ABORT_BUDGET_MS` and `BM_CLEANUP_BUDGET_MS` shorten these for the suites alone.
-  `test/guards/skill-spawn-bound.test.ts` parses every tool, fails on a tool the skills name or import that it did not read, and
-  fails on a bare call; its one exception is `runVerifyCommand`'s in `orchestrate.mjs`, which carries its own `timeout` and a SIGKILL. Why:
-  [invariants.md](docs/subsystems/invariants.md#a-skill-tool-never-waits-without-a-limit-and-a-timeout-is-never-an-answer)
+- **No skill tool starts a program or sends a request without a limit, and a call that hit its limit is "no answer", never "no".** Start programs only through
+  the file's own `runBounded` (a copy per file, never an import; `drift-lib.mjs`'s two copies stay byte-identical) and give every `fetch` a `signal`. Never read
+  a timeout as a missing branch, item, tree or process. Prose running a 300 s verb asks `timeout: 600000`. `test/guards/skill-spawn-bound.test.ts` enforces the
+  runner.
 - **A skill or agent `description:` carries routing only, as a `>-` block scalar with no `Trigger:` trailer; only `backlog-tick`, `backlog-retro` and
   `backlog-resolve` are typed-only.** Guarantees go in the SKILL.md body; `test/guards/skill-descriptions.test.ts` pins the shape and a byte ratchet. Why:
   [skills.md](docs/subsystems/skills.md#descriptions-carry-routing-only)
 - **Editing `skills/` changes nothing until it is committed, pushed, and `pnpm run plugin:sync` runs.** An install is a copy of the pushed HEAD, never the
   working tree; the sync refuses dirty/unpushed/behind states. New skills load on the next Claude Code restart. Why:
   [invariants.md](docs/subsystems/invariants.md#editing-skills-changes-nothing-until-commit--push--pluginsync)
-- **`agents/` is part of the plugin's publish surface.** An install carries only what `PUBLISHED_PATHS` (`scripts/sync-plugin.mjs`) and the marketplace's
-  `sparsePaths` both list. The machine-local half is declared in `~/.claude/settings.json` → `extraKnownMarketplaces.<marketplace>.source.sparsePaths`, never in
-  `known_marketplaces.json` — a cache, and hand-editing it triggers the revert. The sync measures every published path on both sides (bug-10). Why:
-  [invariants.md](docs/subsystems/invariants.md#agents-is-part-of-the-plugins-publish-surface)
-- **A new orchestrate rule enters SKILL.md as one statement; its story and its rare branches go to references/.** The body of
-  `skills/backlog-orchestrate/SKILL.md` is resident for every turn of a run, so a new rule enters it as ONE imperative statement and nothing else. The
-  incident that earned the rule — the bug or task id, the date, the measurement, what the failed version did — goes to `references/rationale.md`; the body
-  carries no `bug-N` / `task-N` / `#N` (any width) / run-id (`run-YYYYMMDD-HHMMSS`) history outside a ``` or ~~~ fenced block, and the guard in
-  `orchestrate-prompts.test.mjs` names the line that has one. A branch a clean
-  run never takes (a failure path, a rare mode, one source kind) goes to its own `references/*.md` file, and the body names that file on a trigger the run
-  can OBSERVE — a verdict, an exit code, a field of `backlog/source.json` — never on the driver's judgement that the case "might apply". The trigger has to
-  be reachable on BOTH entry paths: a fresh run and a `--resume`, which skips the sections a fresh run finds the pointer in. Prose that only tells the driver
-  to run a fixed sequence of commands and read the answer becomes an `orchestrate.mjs` subcommand, and the body keeps "run X, act on its verdict". Each
-  statement the body keeps gets a `[needle, rule]` pair in the `RULES` list of the "the body keeps the rules whose stories moved to references/" case in
-  `orchestrate-prompts.test.mjs` — the needle a phrase of the statement, the rule a sentence naming what was lost — so a later trim fails by rule name. The size
-  report beside it (the body's size against its baselines, via `t.diagnostic`) is informational and must never become an assertion: a hard budget is how a
-  load-bearing rule gets compressed away. Why:
-  [invariants.md](docs/subsystems/invariants.md#a-new-orchestrate-rule-enters-skillmd-as-one-statement-its-story-and-its-rare-branches-go-to-references)
+- **`agents/` is part of the plugin's publish surface.** Publish a directory in both `PUBLISHED_PATHS` (`scripts/sync-plugin.mjs`) and the machine's
+  `sparsePaths`, declared in `~/.claude/settings.json` → `extraKnownMarketplaces.<marketplace>.source`. Never hand-edit `known_marketplaces.json`, a cache
+  reconciled from it. The sync fails when a published path differs (bug-10).
+- **A new orchestrate rule enters SKILL.md as one statement; its story and its rare branches go to references/.** Its story goes to `references/rationale.md`; a
+  rare branch to its own `references/*.md`, named on an observable trigger that a fresh and a `--resume` run both reach; a fixed command sequence becomes an
+  `orchestrate.mjs` subcommand. Pin each body statement in `orchestrate-prompts.test.mjs`'s `RULES`, and never assert on the size report.
 - **`--continue-from`, `--fix-rounds` and `--open-with-findings` are legal only beside `--finish pr` on a tracker project, and each loosens one rule of execute's
   pr mode for that session alone.** The parked worktree, its index and its branch are only read, through `carry.mjs`; an `execute/<id>` left empty is removed,
   because the next press would continue it; `--open-with-findings` needs `--fix-rounds 0`, green checks and a complete review, and is refused beside either

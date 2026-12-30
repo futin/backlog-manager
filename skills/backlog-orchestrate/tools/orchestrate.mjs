@@ -130,8 +130,8 @@ export function runBounded(command, args, { timeout, ...options } = {}, { timeou
 //
 // **Every one of these calls is a CHILD PROCESS.** `fetch` is asynchronous and
 // `main` below is not, deliberately — see `api-call.mjs`'s own header for the
-// whole argument, and CLAUDE.md's "all three skill CLIs exit through
-// process.exitCode" invariant for what it protects. `spawnSync` reaps the
+// whole argument, and the `process.exitCode` rule in
+// `.claude/rules/skills.md` for what it protects. `spawnSync` reaps the
 // child before this function returns, so nothing asynchronous ever exists in
 // THIS process.
 //

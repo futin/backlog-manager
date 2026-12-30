@@ -900,7 +900,8 @@ test('every call that may wait 300 s on git tells the session to raise the Bash 
 test('the body keeps the rules whose stories moved to references/', () => {
   // One assertion per rule, each naming the rule rather than the string, so a
   // failure says which rule was lost instead of "substring not found". Every
-  // one of these had a paragraph of evidence moved out from under it.
+  // one of these had a paragraph of evidence moved out from under it. A fixed sequence of repository checks is no rule of the body's at all: it goes into an
+  // `orchestrate.mjs` subcommand, where it is unit-tested against real repositories, and the body says to run it and act on its verdict.
   const text = fs.readFileSync(SKILL_MD, 'utf8');
   const RULES = [
     ['git revert -m 1', 'undoing a completed merge is a revert'],
@@ -1224,7 +1225,8 @@ test('every file under references/ is named by the body', () => {
 // Task 5 of the body-shrink plan: four rare-path sections left the body. Each is read on an OBSERVABLE event inside the loop (an exit code, a merge result, a
 // `merge-check`/`cleanup`/`verify` output, a found question), and the loop is the one place a fresh run and a resumed run both pass through — a resumed run goes
 // recovery.md -> `claim` -> `reconcile` -> the loop, never §1, so a trigger phrased on "before §1" would miss it. These cases pin that the trigger is in the
-// SAME SENTENCE as the file's name, never a "see also".
+// SAME SENTENCE as the file's name, never a "see also". A reference the driver opens stays in its context, so only a file a clean run never opens leaves the
+// floor: one reference per phase would be the same bytes plus the calls that fetch them.
 
 // Every sentence of `text` that names `needle`, each cut from its own paragraph (a blank line, a bullet or a table row bounds it) so a neighbour cannot lend
 // its words.
