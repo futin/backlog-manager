@@ -166,7 +166,10 @@ export function SettingsGroup({
   title: string;
   /** The sub-line. Optional since Task 8: a card that states its scope with `pill` has nothing more to say under the title. */
   scope?: string;
-  /** Where the card saves, as a neutral `Pill` beside the title (spec §4.10): `this browser` is localStorage, `this machine` is the API host. */
+  /**
+   * Where the card saves, as a neutral `Pill` beside the title (spec §4.10): `this browser` is localStorage, `this machine` is the API host. No card holds both
+   * kinds, because its pill would be untrue about half its rows. `neutral` because the other tones each name a reading; the word carries the difference.
+   */
   pill?: 'this browser' | 'this machine';
   right?: ReactNode;
   children: ReactNode;

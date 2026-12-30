@@ -69,7 +69,7 @@ baseline renders as a divider: `Versioning starts here · v0.1.0` and its date.
 ui-kit's `Drawer` is the shell: a 400 px right-hand panel over the scrim, full screen under 700 px (`narrow`, which the wrapper sets from `useNarrow()` — the
 kit's CSS has no media queries). Escape, the ✕ and a scrim click close it; Escape through `useDialogEscape`, never the kit's own listener, which the wrapper
 turns off with `closeOnEscape={false}`. It is the sixth dialog on the Escape stack
-([invariants](invariants.md#escape-has-one-owner-and-the-topmost-dialog-is-the-only-one-that-closes)) and stacks above the modal and the sheet, because it can
+and stacks above the modal and the sheet, because it can
 open over either. It is rendered in `AppShell`, outside the rail: the phone rail hides itself with a `transform`, which makes it the containing block of any
 `position: fixed` child, so a drawer inside it would be clipped to the rail.
 
