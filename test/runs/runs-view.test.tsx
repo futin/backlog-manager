@@ -2682,7 +2682,7 @@ describe('RunsView · shape D (task-38)', () => {
 
   /**
    * The crashed Live row, and the reason this is ONE assertion over one
-   * element rather than three: §8.4.1's moved rules says the three
+   * element rather than three: §8.4.1's moved rules say the three
    * readings "travel together or the row says less than the strip it
    * replaces did", and three independent `toHaveTextContent` calls would let
    * a future edit drop one of them silently while the other two kept the case

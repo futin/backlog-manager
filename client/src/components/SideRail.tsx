@@ -517,7 +517,7 @@ const RAIL_GLYPH: Record<Section, GlyphName> = {
  * says Runs, so a child repeating it would name its parent rather than the
  * view — and the page under it carries the live runs and the selected run as
  * well as the past ones, so it is named for what a person is looking for when
- * they arrive with nothing running (§8.4.1's own "Why the name"). The mode
+ * they arrive with nothing running (§8.4.1). The mode
  * VALUES are `RUNS_MODES`', so the key and its guard stay single
  * implementations.
  */

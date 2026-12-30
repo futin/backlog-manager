@@ -50,7 +50,7 @@ import { useTimeZone } from '../../hooks/TimeZoneContext';
  * across every registered project. It answers "what has this project's
  * orchestrator ever done" — and, since task-37 took the board's strip and
  * drawer away (and a later change its run chip), every reading of a live run
- * too (the redesign's §8.4.1 lists each reading and where it lands).
+ * too: on its card in the Live sheet and in the detail sheet beside the list (§8.4.1).
  *
  * Task 5 landed only the shell (a heading and the fixed "no runs yet" empty
  * state, wired into the rail). This task fills it in: a project filter, five
@@ -159,8 +159,9 @@ import { useTimeZone } from '../../hooks/TimeZoneContext';
  *     ones; `MergedRun.isLive` survives as what it always was, the
  *     PRESENTATION flag, and is now read only for the breathing dot.
  *  4. **The detail is a sheet beside the list, never behind a click**, and
- *     it is the one place any run state offers a Resume — crashed and paused
- *     alike, through `RunControls` in its head.
+ *     its head offers a Resume, crashed and paused alike, through `RunControls`
+ *     — the component the Watchdog page's crashed rows draw too, so the two
+ *     cannot disagree.
  *
  * Emptying the range (or the range-and-project combination) does not empty
  * this whole section the way `merged.length === 0` does: the band and its
@@ -343,7 +344,7 @@ function LiveRow({ row, now, isSelected, onSelect }: { row: MergedRun; now: numb
  * nothing has computed yet.
  *
  * **A `<div>`, not the `<button>` `LiveRow` is, and it CANNOT be selected**
- * (§8.4.1's moved rules states that outright). There is no run to show:
+ * (§8.4.1's moved rules state that outright). There is no run to show:
  * `RunDetail` is keyed on project + runId and this row has no runId to give
  * it, so making it focusable would put a stop in the tab order that does
  * nothing when a keyboard reader reaches it. That is also why it takes no
@@ -738,8 +739,8 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
       />
     ));
 
-  // The band's three-state count line (§8.4.1) — `3 live · 1 starting · 28
-  // past`, and the three counts are the three lists actually on this page, so
+  // The band's count line over every state (§8.4.1) — `3 live · 1 starting · 28
+  // past`, and each count is a list actually on this page, so
   // the line can never disagree with what is under it. A zero segment is
   // dropped rather than printed: `0 starting` is a fact nobody needs, and the
   // empty states below already say when there is nothing at all.
@@ -902,8 +903,9 @@ export default function RunsView({ onOpenWatchdogSettings }: { onOpenWatchdogSet
                   value={aggregates.runs}
                   line={
                     <>
-                    {/* One segment per status with runs, in STATUS_ORDER, width = its share of the runs, toned by `runTone`. Decoration over the glyph line
-                        below, which states the same counts in words. Width is the `style` prop (CSSOM), never a markup attribute. */}
+                    {/* One segment per status with runs, in STATUS_ORDER, width = its share of the runs, toned by `runTone`: the tile states a distribution,
+                        and a row of five counts makes a reader do the division. Decoration over the glyph line below, which states the same counts in words.
+                        Width is the `style` prop (CSSOM), never a markup attribute. */}
                     <span className="runs-status-bar" aria-hidden="true">
                       {STATUS_ORDER.filter((status) => aggregates.byStatus[status] > 0).map((status) => (
                         <span

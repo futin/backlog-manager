@@ -160,7 +160,7 @@ import { useTimeZone } from '../../hooks/TimeZoneContext';
  * is not a lib concern).
  *
  * Only `fixing` can ever be `skipped`, which is the design's own scope
- * (§8.4.3: "skipped — `fixing` on a run that ran no fix loop"), and the three
+ * (§8.4.3: a `fixing` node on a run that ran no fix loop), and the three
  * conditions are each load-bearing:
  *
  *  - `state === 'hollow'` — a node the item actually arrived at is `filled`

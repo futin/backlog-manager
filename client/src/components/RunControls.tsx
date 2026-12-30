@@ -13,17 +13,11 @@ import type { OrchestratorRun, RunQueueItem, RunWatchdog } from '../../../shared
 /**
  * RunControls — Pause / Cancel / Stop / Resume for one orchestrator run (task-17).
  *
- * **Why one component, at the top level of `components/`.** Two surfaces
- * hosted these controls: the board's run drawer and the Runs view's detail
- * pane (`runs/RunDetail.tsx`). task-37 deleted the first — the run's detail is
- * the Runs page's own sheet now, never a second copy on the Board — and
- * task-38 collapsed the board's remaining Resume affordances (the crashed
- * strip's and the paused strip's) into this one component. It has two hosts,
- * the Runs detail sheet's HEAD (`runs/RunDetail.tsx`) and a crashed row on the
- * Watchdog page (`runs/WatchdogMonitor.tsx`), and both take the same gate. The
- * component stays at the top level rather than moving under `runs/` — it is
- * read from a lazy chunk, and `lib/view-keys.ts` sits at the top level for the
- * same reason.
+ * **Why one component, at the top level of `components/`.** The board's run drawer and the Runs view's detail pane (`runs/RunDetail.tsx`) each hosted these
+ * controls. task-37 deleted the first — the run's detail is the Runs page's own sheet now, never a second copy on the Board — and task-38 collapsed the
+ * board's remaining Resume affordances (the crashed strip's and the paused strip's) into this one component. It has two hosts, the Runs detail sheet's HEAD
+ * and the Watchdog page's crashed rows (`runs/WatchdogMonitor.tsx`): **one component, so the two can never disagree about a run's Resume.** It stays at the
+ * top level rather than moving under `runs/` — it is read from a lazy chunk, and `lib/view-keys.ts` sits at the top level for the same reason.
  * A copy per host would be two hand-written renderings of one table, which
  * is precisely the failure `watchdogStoodDown`'s own doc comment records: a
  * rule that lived as two expressions that merely agreed survived a whole

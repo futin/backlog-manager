@@ -257,8 +257,8 @@ describe('BoardColumn', () => {
 
 describe("the card's marker row", () => {
   /**
-   * The regression guard for "the marker row renders whenever dispatch is
-   * available, markers or not" (DESIGN.md §8.3). An ungroomed bug in a visible
+   * The regression guard for one rule: the marker row renders whenever
+   * dispatch is available, markers or not (DESIGN.md §8.3 keeps the chip drawn). An ungroomed bug in a visible
    * project earns no marker at all — not `groomed`, not `kind`, not `done`,
    * not `stale` — so a row that only appeared when `markers.length > 0` would
    * leave its dispatch chip nowhere to sit, and the control that a reader must

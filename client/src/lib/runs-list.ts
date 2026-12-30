@@ -213,7 +213,7 @@ export function sortByStartedAtDesc(rows: readonly MergedRun[]): MergedRun[] {
  * old pinned region gated on `isLive` (i.e. `live.fresh`), so a crashed run —
  * `running` with a dead heartbeat — fell out of the pinned region and landed
  * in history among finished runs, where a reader scanning for trouble would
- * not look. §8.4.1's moved rules puts that row in the Live sheet with a
+ * not look. §8.4.1's moved rules put that row in the Live sheet with a
  * `--red` dot, a `crashed` pill and its own second line. `MergedRun.isLive`
  * still says exactly what it always said (is this board hearing from the
  * process right now) and is still read for the breathing dot; it is simply no
@@ -441,7 +441,7 @@ export function windowHistory(history: readonly MergedRun[], windowSize: number,
 /**
  * The row the detail sheet describes. `orderedRows` is the reading order top to bottom — the Live sheet first, then History newest-first — so the default is
  * whatever leads that order: the going run if one is visible, otherwise the newest historical row, the concrete, order-following meaning of "the newest run
- * (live one wins if present)".
+ * (live one wins if present)", so a reader lands on the current item's stage track with no second click.
  *
  * The design brief's own wording is "defaulting to the newest VISIBLE run" — visible, not newest overall — which is exactly why the caller hands in the
  * FILTERED, ordered list rather than `merged`. A `selected` pointer that no longer names a row in the current filter (the project filter just changed out from

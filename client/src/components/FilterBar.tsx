@@ -239,7 +239,7 @@ export function FilterSection({ title, hint, fill, children }: { title: string; 
  * **`value` is whatever the caller already made fail-open.** A stored path whose project has since been unregistered must read as `All projects`, not as no
  * chip pressed at all; that resolution lives with the caller's `projectValue`, and passing the raw stored value here would leave nothing pressed.
  *
- * The pressed chip is `Chip`'s own pressed look (`--strip-hi` under an `--ink3` stroke), deliberately not an ink fill: §8.3 makes Orchestrate the page's
+ * The pressed chip is `Chip`'s own pressed look (`--strip-hi` under an `--ink3` stroke), deliberately not an ink fill: §8.3 makes Orchestrate the band's
  * one ink chip, and an ink pick in a panel just below it would be a second. `hint` is the Board's `· one at a time — Orchestrate needs one`; Archive has no
  * Orchestrate control and passes none.
  */

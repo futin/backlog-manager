@@ -337,7 +337,7 @@ each column as one sheet with hairline rows (~35 % less height, but the header g
 **One board per source.** Files › Board and GitHub › Board are one `BoardView` cut to their source's projects; nothing about a card, a column or the band
 changes between them.
 
-**The band.** The title names the scope, `All projects` or the one picked project, with no count line under it. Orchestrate is the page's one ink chip: the
+**The band.** The title names the scope, `All projects` or the one picked project, with no count line under it. Orchestrate is the band's one ink chip: the
 filter panel's picked chips take `Chip`'s own pressed look rather than the ink fill the dashboard and the mock gave them, which would be a second. The band also
 holds search, the `FilterBar` track, the plan-review chip and no tracker reading (§8.0's shell strip has it). The groom lines sit between the band and the
 columns, one card-like row per group, because a row stands for a set of cards (mock `2026-12-29-multi-groom-mockups/board-group-lines.jpg`).
@@ -349,9 +349,9 @@ stretches to the foot of the page; Archive's columns have no ground (§8.5).
 (mock `2026-12-26-card-points-mockups/compare.jpg`, option A; rejected: a pill at the title's right edge, which narrows every scored title and reads like the
 column's count, and six size bars, a new graphic on every card). The dispatch chip stays at the right end of the marker row, always drawn.
 
-Across the card's top edge sits at most one band: live, stale claim, held or queued. Solid hatched `--fill-live` means one thing, somebody is on this now, and
-the stage word alone says who and at what, so a hand session and an orchestrator stage share it. Every band where nobody is on the card takes quieter paint:
-muted for a stale claim, pale amber for a hold that waits for the reader, neutral ink for a queued plan.
+Across the card's top edge sits at most one band: live, stale claim, held or queued. Solid hatched `--fill-live` covers a card somebody is on now and one whose
+run has stopped on it for a person, told apart by the stage word alone, so a hand session and an orchestrator stage share it. The other three bands, where
+nobody is on the card, take quieter paint: muted for a stale claim, pale amber for a hold that waits for the reader, neutral ink for a queued plan.
 
 ### 8.4 Runs
 
@@ -368,7 +368,7 @@ second panel holding the five figures and the selected run's own machine time (B
 run's own sheet to make a panel look full, and C separates the status word from the controls that act on it.
 
 **Only the Activity sheet gives up height** on Watchdog and Ticks: the figures are drawn at their height even where the page then scrolls. On a wide board Ticks
-stands Projects and Activity side by side.
+stands Projects and Activity side by side, and each scrolls itself.
 
 #### 8.4.0 Settings (the fourth page)
 
@@ -378,7 +378,7 @@ They are §8.6's cards, unchanged.
 #### 8.4.1 History
 
 `History` names the rail destination, not the contents: the page holds the figures, the live runs, the past runs and the selected run whole, and it is what a
-person looks for when they arrive with nothing running. The band counts all three states at once, with the project select and the range control as chips.
+person looks for when they arrive with nothing running. The band counts every state at once, with the project select and the range control as chips.
 
 **The statistics lead.** The figure strip is one card the ground divides. A line under a figure says only what the figure means, so it reads nothing
 `aggregateRuns` does not return; a comparison with a prior period or a parked count would be invented. The machine time is one stacked bar over a legend of
@@ -417,8 +417,8 @@ second `halted` pill. Its strip of recent ticks is solid marks, not tints.
 
 #### 8.4.3 The stage track
 
-`StageTrack` keeps seven equal columns. The four node states (reached, current, not reached, skipped) are told apart by fill and ring together rather than by
-shades of one colour, so a skipped `fixing` is a dashed ring and not one more grey. The fix-loop count sits in the `fixing` column, on the stage it counts.
+`StageTrack` keeps seven equal columns. The node states (reached, current, stalled, not reached, skipped) are told apart by fill and ring together rather than
+by shades of one colour, so a skipped `fixing` is a dashed ring and not one more grey. The fix-loop count sits in the `fixing` column, on the stage it counts.
 
 #### 8.4.4 Subagent list
 

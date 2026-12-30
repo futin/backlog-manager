@@ -1073,7 +1073,7 @@ describe('RunDetail', () => {
    file's own `.run-detail-head` to the primitive's `.ui-sheet-head`. The cases
    moved with it rather than being deleted: what they assert — that the
    controls are in the HEAD and not loose in the body — is unchanged, and it is
-   the only thing keeping "one Resume per run state" anchored to a place. */
+   the only thing keeping the head's Resume anchored to a place. */
 describe('RunDetail — the controls in its head', () => {
   const OPEN_GATE = { canResume: true, blockedReason: null };
 

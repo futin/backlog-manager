@@ -406,7 +406,7 @@ button.rail-count { cursor: pointer }
 .board > .board-columns { flex: 1 }
 /* Task 13's `.board-orchestrate` — the toolbar's filled cyan "drain this
    project's queue" button — is gone with the toolbar (task-37). The control is
-   the page's ONE ink `Chip` now (DESIGN.md §8.3), and both attribute states it
+   the band's ONE ink `Chip` now (DESIGN.md §8.3), and both attribute states it
    carried, `[aria-disabled]` and `[aria-busy]`, moved with it into the chip's
    own family at the end of this file: they are a chip's states wherever a chip
    is drawn, and bug-16's ordering constraint (busy declared after disabled, so
@@ -834,7 +834,7 @@ button.rail-count { cursor: pointer }
   background: color-mix(in srgb, var(--red) 10%, var(--strip));
 }
 /* The live strip: 24 px across the card's top edge, `--fill-live` under the
-   `.hatch` utility, 11/500 `--ink` text — the stage word left, the elapsed
+   `.hatch` utility, 11/500 `--on-fill` text — the stage word left, the elapsed
    reading right (DESIGN.md §8.3). "Which of these twelve is anyone on" is a
    question asked of a whole column at once, and neither the 3 px amber inset
    this began as nor the small footer chip before it could answer it at a
@@ -901,7 +901,7 @@ button.rail-count { cursor: pointer }
 .board-card-queued > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 /* The held band (DESIGN.md §8.3): a run stopped this item for a person. The queued band's box and `.ui-pill-warn`'s pair, both declared again here rather
    than shared, because a band is not a pill and the two are pinned equal by test/board/queued-strip-style.test.ts. The tint and not `--fill-live`: solid
-   amber under the hatch means somebody is on the item now, and this is the item nobody may take. */
+   amber under the hatch is the live strip, and this is the item nobody may take. */
 .board-card-held {
   display: flex; align-items: center; gap: 8px;
   height: 24px; padding: 0 var(--card-pad-x);

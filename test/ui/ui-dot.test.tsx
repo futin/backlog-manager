@@ -47,8 +47,8 @@ describe('Dot', () => {
     No tone is a reading, not a missing prop (task-37): `.ui-dot`'s base rule
     paints `--ink3`, and that quiet grey is what a dot whose subject is in no
     state worth colouring has to look like. A finished run's row draws one; before this the nearest thing the props
-    could say was `done`, which is `--fill-progress` — the token a live run
-    LIVE run.
+    could say was `done`, which is `--fill-progress` — a green that reads as
+    work that ended well, not as nothing to say.
 
     The negative half is the assertion that matters: no tone class AT ALL, not
     "some other tone class". A `ui-dot-undefined` would satisfy a check that

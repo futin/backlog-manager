@@ -159,10 +159,8 @@ export function ItemCard({
 
   /* The marker row's own contents, built before the JSX rather than inside it,
      because whether the row exists at all is a question about this list's
-     length and about the dispatch control beside it — and the row's rule
-     (DESIGN.md §8.3) is "whenever a marker applies OR dispatch is available",
-     which cannot be written as a chain of `&&`s in the markup without stating
-     each marker's condition twice.
+     length and about the dispatch control beside it — the row is drawn whenever a marker applies OR dispatch is available (DESIGN.md §8.3 keeps the chip
+     drawn), which cannot be written as a chain of `&&`s in the markup without stating each marker's condition twice.
 
      The points lead every other word: a score is compared card against card down a column, so it has to start at the same x whatever else a card carries. It is
      drawn wherever the item has one and says nothing where it has none — `pointsText` would word a missing score as `not scored`, and nearly every open item is

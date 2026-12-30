@@ -534,7 +534,7 @@ export function RunDetail({
         </>
       )}
 
-      {/* Body item 5, above the list it is about: the one thing on this sheet that still wants a person, once the run is over. */}
+      {/* Above the list it is about: the one thing on this sheet that still wants a person, once the run is over. */}
       {parked !== null && <ResolveParkedBlock run={parked.run} gate={gate} onResolve={parked.onResolve} />}
 
       <div className="run-detail-heading">Items</div>

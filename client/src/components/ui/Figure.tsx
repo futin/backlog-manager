@@ -59,9 +59,8 @@ export function Figure({
   label: ReactNode;
   /**
    * Optional, and the one cell that omits it is why: History's sixth, wide
-   * cell's subject is a seven-row chart rather than a number (§8.4.1 — "at
-   * full width the bar is now the cell's subject rather than a sparkline
-   * beside a number"), and a 30/700 figure over it would be a second headline
+   * cell's subject is the machine-time bar over its legend rather than a number
+   * (§8.4.1), and a 30/700 figure over it would be a second headline
    * competing with the rows it summarises. Every other cell in this app has
    * one.
    */
@@ -73,8 +72,8 @@ export function Figure({
   wide?: boolean;
   /**
    * The long-form reading a cell's label and line cannot hold — `rework /
-   * completed`'s full sentence about what the ratio divides (§8.4.1 keeps it
-   * "as the cell's `title`"). A native `title`, not a tooltip component: it is
+   * completed`'s full sentence about what the ratio divides (the cell keeps it
+   * as its `title`). A native `title`, not a tooltip component: it is
    * a clarification a reader may want once, not a reading the cell owes them.
    */
   title?: string;

@@ -38,7 +38,7 @@ import type { OrchestratorRun } from '../../shared/types';
  * task-37 deleted the client surface this suite used to drive (`RunStrip`'s
  * crashed strip), leaving the coupling vacuously true for two merges and this
  * file standing on a source scan alone. task-38 restored it in the place
- * DESIGN.md §8.4.1's moved rules names: the Runs detail sheet's head,
+ * DESIGN.md §8.4.1's moved rules name: the Runs detail sheet's head,
  * which is `RunControls`.
  *
  * So the rendering leg below renders `RunControls` for a crashed run in each

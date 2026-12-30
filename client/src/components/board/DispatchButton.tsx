@@ -12,8 +12,8 @@ import { GatedChip } from '../ui/GatedChip';
  * a disabled one" rules below, in one predicate.
  *
  * Exported because `ItemCard` has to ask the same question before it draws the
- * marker row: DESIGN.md §8.3 puts the dispatch chip at the row's right end and
- * says the row "renders whenever dispatch is available, markers or not", so a
+ * marker row: the dispatch chip sits at that row's right end and is always
+ * drawn (DESIGN.md §8.3), so the row renders whenever dispatch is available, and a
  * card with no markers and no dispatch must draw no row while a card with no
  * markers and a dispatch must. The card asking `deriveAction`/`dispatchGate`
  * itself would be a second copy of this component's own first two lines, free
