@@ -1418,7 +1418,7 @@ unreadable-file and lost-update rules, and the later of two writes won.
 **The server never waits for it.** A stopped or silent Mongo is a state the board shows (`GET /api/health` answers `db: 'unavailable'`, `ok` stays true), never
 a failed boot, and every wait on it is bounded (#879). A read that gates a write, a spawn or an outbound call fails closed with 503 `database unavailable`, and
 a read that only decorates a display degrades ([the rule](#a-store-read-that-gates-a-write-a-spawn-or-an-outbound-call-fails-closed-and-one-that-only-decorates-a-display-degrades)).
-The session Stop routes work through an outage; `test/server/outage.test.ts` lists what each write route does.
+`POST /api/agents/stop` and `jira-stop` work through an outage; `test/server/outage.test.ts` lists what each write route does.
 
 Mongo holds no secrets and has no authentication, so publishing it on loopback only is the access control (`docker-compose.yml`,
 `test/guards/compose-env.test.ts`). The connection bounds, the first-boot import and the write-through are explained where they are enforced:

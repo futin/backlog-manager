@@ -126,7 +126,7 @@ builds into the same bind-mounted tree. A host `pnpm run typecheck` then dies on
 does not fix it: the next `docker compose up` recreates it as root. It then runs `tsc -p tsconfig.vite.json`, which checks `vite.config.ts` alone, as the ES
 module Vite loads it as.
 
-Jest runs with `BM_WATCHDOG=off` and every state path and token the server reads pointed away from your own (`test/helpers/env.ts`,
+Jest runs with `BM_WATCHDOG=off` by default and every state path and token the server reads pointed away from your own (`test/helpers/env.ts`,
 `test/guards/env-isolation.test.ts`), and it fails a test that logs a React act warning (`test/helpers/act-guard.ts`). Both runners put their fixtures under one
 temp root per run, so a suite need not clean up its `mkdtempSync` folders.
 
