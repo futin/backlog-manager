@@ -3711,7 +3711,7 @@ button.rail-count { cursor: pointer }
   border-radius: 2px; padding: 8px 10px; margin-bottom: 10px;
 }
 
-/* The literal `git merge --no-ff backlog/<id>` a person copies out of the
+/* The literal `git merge --no-ff refs/heads/backlog/<id>` a person copies out of the
    "Branches to merge" section (Task 9, design §7) — a code line, not prose,
    so it wears the same mono/steel/bordered treatment
    `.run-drawer-item-verify-cmd` gives an inline command rather than reusing

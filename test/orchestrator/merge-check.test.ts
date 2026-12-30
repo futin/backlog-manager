@@ -181,7 +181,7 @@ describe('mergeCheck (util)', () => {
   });
 
   it('case 8e: an exact rule (no wildcard) for one merge never covers the next', () => {
-    writeAllow(projectRoot, 'settings.local.json', [`Bash(git -C "${projectRoot}" merge --no-ff --no-edit backlog/task-1)`, 'Bash(git merge --no-ff *)']);
+    writeAllow(projectRoot, 'settings.local.json', [`Bash(git -C "${projectRoot}" merge --no-ff --no-edit refs/heads/backlog/task-1)`, 'Bash(git merge --no-ff *)']);
     expect(mergeCheck(projectRoot, homeRoot)).toEqual({ covered: false, source: null, missing: [mergeAllowRules(projectRoot)[1]], blocked: [], unread: [] });
   });
 

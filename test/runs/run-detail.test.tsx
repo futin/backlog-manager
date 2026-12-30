@@ -985,8 +985,8 @@ describe('RunDetail', () => {
     render(<RunDetail summary={summary} live={null} {...CONTROL_PROPS} />);
 
     expect(screen.getByTestId('run-detail-branches')).toBeInTheDocument();
-    expect(screen.getByTestId('run-detail-branch-h-1')).toHaveTextContent('git merge --no-ff backlog/h-1');
-    expect(screen.getByTestId('run-detail-branch-h-2')).toHaveTextContent('git merge --no-ff backlog/h-2');
+    expect(screen.getByTestId('run-detail-branch-h-1')).toHaveTextContent('git merge --no-ff refs/heads/backlog/h-1');
+    expect(screen.getByTestId('run-detail-branch-h-2')).toHaveTextContent('git merge --no-ff refs/heads/backlog/h-2');
   });
 
   // The fallback half of that same feature: a hand-edited or corrupted run
@@ -1010,7 +1010,7 @@ describe('RunDetail', () => {
 
     render(<RunDetail summary={summary} live={null} {...CONTROL_PROPS} />);
 
-    expect(screen.getByTestId('run-detail-branch-h-3')).toHaveTextContent('git merge --no-ff backlog/h-3');
+    expect(screen.getByTestId('run-detail-branch-h-3')).toHaveTextContent('git merge --no-ff refs/heads/backlog/h-3');
   });
 
   // Brief case 5: a run holding items in BOTH success exits at once (design

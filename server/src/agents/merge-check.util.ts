@@ -24,8 +24,8 @@ import type { MergeCheckResult } from '../../../shared/types';
  * A merge-mode run asks the classifier about two command shapes, and an allow
  * rule only takes the classifier out of the path for the shape it matches:
  *
- *   git merge --no-ff --no-edit HEAD                              (the probe, SKILL.md §2)
- *   git -C "<base tree>" merge --no-ff --no-edit backlog/<id>     (every merge, SKILL.md §9)
+ *   git merge --no-ff --no-edit HEAD                                         (the probe, SKILL.md §2)
+ *   git -C "<base tree>" merge --no-ff --no-edit refs/heads/backlog/<id>     (every merge, SKILL.md §9)
  *
  * plus the tracker spelling of each, where three `-m` flags stand in for
  * `--no-edit`. The probe runs from the project root and has no `-C`; the merge
@@ -87,8 +87,8 @@ function mergeCommandSamples(projectPath: string): string[] {
   return [
     'git merge --no-ff --no-edit HEAD',
     'git merge --no-ff -m "Merge probe: run-1" -m "Fixes nothing: merge-mode probe" -m "Reviewed: merge-mode probe, no item" HEAD',
-    `git -C "${projectPath}" merge --no-ff --no-edit backlog/task-1`,
-    `git -C "${projectPath}" merge --no-ff ${trackerMessages} backlog/1`
+    `git -C "${projectPath}" merge --no-ff --no-edit refs/heads/backlog/task-1`,
+    `git -C "${projectPath}" merge --no-ff ${trackerMessages} refs/heads/backlog/1`
   ];
 }
 

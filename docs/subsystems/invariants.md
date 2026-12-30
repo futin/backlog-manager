@@ -857,7 +857,7 @@ nothing else, so `add -A` inside it is safe in a way it never is in the main tre
 asymmetry to be inferred. The commit itself is conventional-commit shaped, names the orchestrator as committer in the body (so `git log` never implies a human
 read the diff before it existed), and lands on `backlog/<id>` alone.
 
-The merge target is **derived, not fixed**. It is `git -C "<base tree>" merge --no-ff --no-edit backlog/<id>`, where `<base>` is the run's own recorded base
+The merge target is **derived, not fixed**. It is `git -C "<base tree>" merge --no-ff --no-edit refs/heads/backlog/<id>`, where `<base>` is the run's own recorded base
 branch (`main` for a run that asked for nothing else) and `<base tree>` is whichever working tree currently has `<base>` checked out — see
 [the merge happens in whichever tree holds the base](#the-merge-happens-in-whichever-tree-holds-the-base-and-the-run-removes-only-the-tree-it-made) for why that
 tree has to be found rather than created. It is refused — parked, not forced — unless that tree is first verified to be on `refs/heads/<base>`; a run never
@@ -1187,7 +1187,7 @@ read as a failure.
 
 **No attention entry, and no fourth attention kind.** `ATTENTION_KINDS` stays the closed set of three (`needs-answers`, `parked`, `fix-exhausted`): the
 attention list means "a human must look at _this item_", and a verified branch does not qualify. The cause is one run-level fact recorded once in
-`mergeModeNote`; N items denied by one classifier verdict would write N identical rows. The actionable part — the literal `git merge --no-ff backlog/<id>` per
+`mergeModeNote`; N items denied by one classifier verdict would write N identical rows. The actionable part — the literal `git merge --no-ff refs/heads/backlog/<id>` per
 branch, in merge order, with overlapping pairs flagged — belongs in the run's finish summary, where it is one list rather than N copies of one sentence.
 
 **Every other §9 _merge_ failure keeps its behaviour exactly.** A conflict, a pre-merge refusal over overlapping dirty paths, a main tree not on `main` — all

@@ -524,8 +524,10 @@ export function RunDetail({
                     own doc comment for why the fallback exists at all (a
                     hand-edited or corrupted run file, never a real
                     orchestrator-produced one) rather than trusting the
-                    field outright the way every other reader of it could. */}
-                <code className="run-detail-branch-cmd">git merge --no-ff {row.branch ?? `backlog/${row.id}`}</code>
+                    field outright the way every other reader of it could. The
+                    full ref, because beside a tag of the branch's name the short
+                    one merges the tag (#1066). */}
+                <code className="run-detail-branch-cmd">git merge --no-ff refs/heads/{row.branch ?? `backlog/${row.id}`}</code>
               </div>
             ))}
           </div>
