@@ -1417,6 +1417,9 @@ test('bug-40: a refused release is one stderr line and abort still exits 0 with 
 // disabled dispatch control on every board, which going stale does not clear
 // (bug-40). `paused` is the one status that keeps them: a resume returns.
 
+/** The status the run's one `finished` heartbeat carried. It is all another machine's board knows of the end, so a wrong one shows a failed run as done. */
+const finishedStatus = (requests) => posts(requests, 'heartbeat').find((r) => r.body.finished !== undefined)?.body.finished.status;
+
 const FINISH_ROUTES = {
   '/api/items/claim': { body: { commentId: 0, record: { v: 1, counters: { groomElapsed: 0, executeElapsed: 0, groomTokens: 0, executeTokens: 0 } } } },
   '/api/items/release': { status: 201, body: { commentId: 0, record: { v: 1 } } },
@@ -1597,6 +1600,7 @@ test('#240: finish --status failed releases too', async (t) => {
   const { out, requests } = await withApi(FINISH_ROUTES, (port) => runApi(project, home, port, 'finish', '--status', 'failed'));
   assert.equal(out.status, 0, out.stderr);
   assert.deepEqual(posts(requests, 'release').map((r) => [r.body.commentId, r.body.reason]), [[505, 'finished']]);
+  assert.equal(finishedStatus(requests), 'failed');
 });
 
 test('#240: finish --status paused keeps every claim, because a resume returns to them', async (t) => {
@@ -1607,6 +1611,7 @@ test('#240: finish --status paused keeps every claim, because a resume returns t
   const { out, requests } = await withApi(FINISH_ROUTES, (port) => runApi(project, home, port, 'finish', '--status', 'paused'));
   assert.equal(out.status, 0, out.stderr);
   assert.equal(posts(requests, 'release').length, 0);
+  assert.equal(finishedStatus(requests), 'paused');
 });
 
 test('#240: abort releases each held claim once, not once in abort and again in the finish it ends with', async (t) => {
@@ -1614,6 +1619,7 @@ test('#240: abort releases each held claim once, not once in abort and again in 
   const { out, requests } = await withApi(FINISH_ROUTES, (port) => runApi(project, home, port, 'abort'));
   assert.equal(out.status, 0, out.stderr);
   assert.deepEqual(posts(requests, 'release').map((r) => [r.body.commentId, r.body.reason]), [[505, 'aborted']]);
+  assert.equal(finishedStatus(requests), 'aborted');
 });
 
 // #265: a tracker item has no file, and execute under the run marker runs no `start`, so the `phase:` marker abort used to protect live work could never be
@@ -1694,6 +1700,37 @@ test('C-5: reconcile reads who holds each item, and another run-s live claim mea
   const down = await runApi(project, home, await closedPort(), 'reconcile', '--json');
   assert.equal(down.status, 0, down.stderr);
   assert.deepEqual(JSON.parse(down.stdout).map((r) => r.claim), ['unknown', 'unknown']);
+});
+
+// The resume procedure runs `reconcile` without `--json`, so the line is what a driver acts on. A files project has no claims, and its line has no column for one.
+test('C-5: the plain reconcile line names who holds the claim, and a files project has no claim column', async (t) => {
+  const { home, project, runId } = await seededTrackerRun(t, [
+    { id: '3', stage: 'reviewing', claim: 503 },
+    { id: '5', stage: 'reviewing', claim: 505 },
+  ]);
+  const heartbeat = new Date().toISOString();
+  const claimRoute = (_body, url) => {
+    const holder = url.searchParams.get('id') === '#5' ? 'run-20260101-000000' : runId;
+    return { body: { commentId: 9, record: { v: 1, session: 'B', heartbeat, run: { runId: holder } } } };
+  };
+  const claims = (out) => {
+    assert.equal(out.status, 0, out.stderr);
+    return out.stdout.trim().split('\n').map((line) => [line.split('  ')[0], / claim=(\S+) /.exec(line)?.[1]]);
+  };
+
+  const { out } = await withApi({ '/api/items/claim': claimRoute }, (port) => runApi(project, home, port, 'reconcile'));
+  assert.deepEqual(claims(out), [['3', 'this-run'], ['5', 'other']]);
+
+  assert.deepEqual(claims(await runApi(project, home, await closedPort(), 'reconcile')), [['3', 'unknown'], ['5', 'unknown']]);
+
+  const files = orchFixture(t);
+  seedReadyTask(files.project, 'task-9', 'Some task');
+  assert.equal(run(files.project, files.home, 'init', '--project', files.project).status, 0);
+  assert.equal(run(files.project, files.home, 'stage', 'task-9', 'reviewing').status, 0);
+  const plain = run(files.project, files.home, 'reconcile');
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.match(plain.stdout, /^task-9  stage=reviewing /);
+  assert.doesNotMatch(plain.stdout, /claim=/);
 });
 
 // A refusal has no `record`, which must not read as `none`: a resumed driver would be told an item is free when its holder could not be read.
@@ -2293,6 +2330,36 @@ test('plan: an item not committed on base keeps only that reason, stamped or not
   const item = JSON.parse(plan(project, home, '--json').stdout).find((q) => q.id === 'task-9');
   assert.equal(item.reasons.length, 1);
   assert.match(item.reasons[0], /^not committed on main/);
+});
+
+// Its drift is `unknown` with that same reason, never measured off the working copy: the worktree would hold neither the plan nor anything it names.
+test('plan --json: an item not committed on base has an unknown drift that says so', (t) => {
+  const { home, project } = planGitFixture(t);
+  fs.writeFileSync(path.join(project, TASK_9_REL), TASK_9_BODY);
+
+  const item = JSON.parse(plan(project, home, '--json').stdout).find((q) => q.id === 'task-9');
+  assert.deepEqual(item.drift, { status: 'unknown', anchor: null, anchorSource: null, commits: 0, paths: [], reason: 'not committed on main' });
+});
+
+// An issue's anchor is its body's footer, the only place the commit it was groomed at is written. `created` is only the fallback, and here it is older than every
+// commit, so a plan that ignored the footer would find no anchor at all.
+test('plan --json on a tracker project measures drift from the groomed-at footer in the issue body', async (t) => {
+  const { home, project } = trackerFixture(t);
+  fs.mkdirSync(path.join(project, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(project, 'src', 'a.ts'), '1\n');
+  commitEverything(project, 'C1');
+  fs.writeFileSync(path.join(project, 'src', 'a.ts'), '2\n');
+  commitEverything(project, 'C2');
+  const c2 = git(project, 'rev-parse', 'HEAD').stdout.trim();
+  const body = `## Goal\n\nSomething.\n\n## Plan\n\nEdit \`src/a.ts\` until it is right.\n\n## Done when\n\n<!-- bm:groomed-at ${c2} -->\n`;
+
+  const { out } = await withApi(gateRoutes([apiItem(project, 3, { created: '2020-01-01T00:00:00Z' })], { 3: body }), (port) =>
+    runApi(project, home, port, 'plan', '--project', project, '--json')
+  );
+
+  assert.equal(out.status, 0, out.stderr);
+  const [{ drift }] = JSON.parse(out.stdout);
+  assert.deepEqual([drift.anchor, drift.anchorSource, drift.status], [c2, 'groomed-at', 'none']);
 });
 
 const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();

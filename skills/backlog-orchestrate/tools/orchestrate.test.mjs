@@ -902,6 +902,14 @@ test('stage --session with a new session drops the item\'s usage-limit stamp', (
   assert.equal(item().limit, undefined);
 });
 
+// `claude -p --resume` keeps the id it was handed, so the continuation after a limit is staged with the id the item already has. Being staged is what ends the
+// stamp, not a different id.
+test('stage --session with the item\'s own session id drops the usage-limit stamp too', (t) => {
+  const { home, project, item } = limitStampedRun(t);
+  assert.equal(run(project, home, 'stage', 'task-5', 'dispatched', '--session', 's1').status, 0);
+  assert.equal(item().limit, undefined);
+});
+
 test('a stage with no --session keeps the usage-limit stamp', (t) => {
   const { home, project, item } = limitStampedRun(t);
   assert.equal(run(project, home, 'stage', 'task-5', 'reviewing').status, 0);
@@ -1659,9 +1667,7 @@ test('stage <id> merged is refused under a branch-mode run, naming the mode and 
 
   const out = run(project, home, 'stage', 'task-40', 'merged');
 
-  assert.notEqual(out.status, 0);
-  assert.match(out.stderr, /branch/);
-  assert.match(out.stderr, /branched/);
+  assertRefused(out, 1, /cannot be staged 'merged' under branch mode\. Use `stage task-40 branched` instead/);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
 });
 
@@ -1748,7 +1754,7 @@ test('merge-mode merge on a run already effective-branch is refused, changing no
 
   const out = run(project, home, 'merge-mode', 'merge', '--note', 'x');
 
-  assert.notEqual(out.status, 0);
+  assertRefused(out, 1, /merge mode cannot move from 'branch' to 'merge'/);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
 });
 
@@ -1768,7 +1774,7 @@ test('merge-mode branch on a run that started in branch mode via init is refused
 
   const out = run(project, home, 'merge-mode', 'branch', '--note', 'x');
 
-  assert.notEqual(out.status, 0);
+  assertRefused(out, 1, /merge mode cannot move from 'branch' to 'branch'/);
   assert.ok(before.equals(fs.readFileSync(runFile(home, project))));
 });
 
@@ -1944,20 +1950,22 @@ test('assertRefused fails on an uncaught exception that exits with the same code
   assert.throws(() => assertRefused({ ...refusal, status: 0 }, 1, /unknown item id: ghost-1/), /expected exit 1/);
 });
 
-// Every bare exit-1 status assertion in `text`, as the title of the test it sits in. Read a line at a time: no assertion in these suites splits its first two
-// arguments over two lines, and one that did would be reported by nobody, which is the limit of a text guard.
-function bareExitOnes(text) {
+// Every bare refusal assertion in `text`, as the title of the test it sits in: a status compared with 1, or one only said not to be 0, which a crash passes just
+// as well and which hides the code besides. Read a line at a time: no assertion in these suites splits its first two arguments over two lines, and one that did
+// would be reported by nobody, which is the limit of a text guard.
+function bareRefusals(text) {
   let title = '(outside any test)';
   const found = [];
   for (const line of text.split('\n')) {
     title = /^\s*test\((['"`])(.*)\1,/.exec(line)?.[2] ?? title;
-    if (/\bstatus, 1\b/.test(line)) found.push(title);
+    if (/\bstatus, 1\b/.test(line) || /\bnotEqual\(.*\bstatus, 0\b/.test(line)) found.push(title);
   }
   return found;
 }
 
-test('every exit-1 assertion in the orchestrate suites goes through assertRefused, but for a closed list', () => {
-  // These expect 1 for a red verification, not a refusal: stderr is empty and the rows the test reads next are the evidence. A new entry needs its reason here.
+test('every exit-1 and every "not 0" assertion in the orchestrate suites goes through assertRefused, but for a closed list', () => {
+  // The first group expects 1 for a red verification, not a refusal: stderr is empty and the rows the test reads next are the evidence. The second expects a
+  // failure of git or of a child process, never of the tool. A new entry needs its reason here.
   const allowed = [
     { why: 'a failing command in verify.json', at: 'verify runs backlog/verify.json commands in order, capturing pass/fail and tails; exit 1 on any failure' },
     { why: 'an unspawnable command and a failing one, both red rows', at: 'verify distinguishes "could not run this command" from a command that ran and failed' },
@@ -1965,22 +1973,41 @@ test('every exit-1 assertion in the orchestrate suites goes through assertRefuse
       why: 'a failing command that prints a secret, a red row (#1030)',
       at: '#1030: a verify heartbeat publishes each command and its result, never the printed secret, which stays in the run file'
     },
-    { why: 'a command killed at its time limit, a red row', at: 'verify kills a command that outlives BM_VERIFY_TIMEOUT_MS and records it as a red "timed out" row, then runs the next command' }
+    { why: 'a command killed at its time limit, a red row', at: 'verify kills a command that outlives BM_VERIFY_TIMEOUT_MS and records it as a red "timed out" row, then runs the next command' },
+    { why: 'a failing command in verify.json, printed as a FAIL line', at: 'verify without --json prints one PASS or FAIL line per command, and says so when it finds nothing to run' },
+    {
+      why: 'the fixture\'s own git rebase, which has to stop on a conflict',
+      at: 'merge-check 12: a base held only by a worktree mid-rebase is invisible to the scan, `worktree add` refuses, and it parks quoting git — nothing created, created not set'
+    },
+    {
+      why: 'the same fixture rebase',
+      at: 'merge-check published text 2: a base another tree holds mid-rebase — the comment quotes neither git nor the tree it named'
+    },
+    { why: 'git cat-file -e, whose failure proves nothing was fetched', at: 'init pulls nothing when origin is ahead of a base no tree holds' },
+    {
+      why: 'a git worktree remove over a locked child, which has to fail',
+      at: 'git worktree remove: ignored build output alone removes cleanly, and a failed delete deregisters first'
+    }
   ];
   const dir = path.dirname(SCRIPT);
   const suites = fs.readdirSync(dir).filter((f) => /^orchestrate.*\.test\.mjs$/.test(f));
   assert.ok(suites.length >= 12, `only ${suites.length} suites found — the scan is no longer reaching them`);
 
-  const found = suites.flatMap((f) => bareExitOnes(fs.readFileSync(path.join(dir, f), 'utf8')));
+  const found = suites.flatMap((f) => bareRefusals(fs.readFileSync(path.join(dir, f), 'utf8')));
 
-  assert.deepEqual(found.sort(), allowed.map((a) => a.at).sort(), 'an uncaught exception exits 1 too: use assertRefused with the sentence the tool prints');
+  assert.deepEqual(found.sort(), allowed.map((a) => a.at).sort(), 'an uncaught exception exits 1 too, and is not 0: use assertRefused with the sentence the tool prints');
 });
 
-test('bareExitOnes names the test a bare assertion sits in, with or without a message', () => {
+test('bareRefusals names the test a bare assertion sits in, with or without a message', () => {
+  // Split, so that the guard above does not report its own samples.
   const bare = 'status' + ', 1';
+  const notZero = 'status' + ', 0';
   const text = ["test('one', (t) => {", `  assert.equal(out.${bare});`, '});', "test('two', () => {", `  assert.equal(run(a).${bare}, 'why');`, '});'].join('\n');
-  assert.deepEqual(bareExitOnes(text), ['one', 'two']);
-  assert.deepEqual(bareExitOnes("test('three', () => {\n  assertRefused(out, 1, /x/);\n  assert.equal(out.status" + ', 10);\n});'), []);
+  assert.deepEqual(bareRefusals(text), ['one', 'two']);
+  const negated = ["test('four', () => {", `  assert.notEqual(out.${notZero});`, '});', "test('five', () => {", `  assert.notEqual(run(a).${notZero}, 'why');`, '});'].join('\n');
+  assert.deepEqual(bareRefusals(negated), ['four', 'five']);
+  assert.deepEqual(bareRefusals("test('three', () => {\n  assertRefused(out, 1, /x/);\n  assert.equal(out.status" + ', 10);\n});'), []);
+  assert.deepEqual(bareRefusals(`test('six', () => {\n  assert.equal(out.${notZero});\n});`), []);
 });
 
 // --- misc CLI shape ----------------------------------------------------
@@ -2212,6 +2239,23 @@ test('plan orders bugs oldest-first then tasks oldest-first, by id number rather
   assert.deepEqual(ids, ['bug-2', 'bug-7', 'task-1', 'task-3', 'task-4', 'task-5']);
 });
 
+// The fixture store's ids are single digits, where a number sort and a text sort agree.
+test('plan orders by id number, not by its text: 2 comes before 10 in both sections', (t) => {
+  const { home, project } = orchFixture(t);
+  for (const n of [10, 2]) {
+    seedReadyBug(project, `bug-${n}`, 'A bug');
+    seedReadyTask(project, `task-${n}`, 'A task');
+  }
+
+  const out = plan(project, home, '--json');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(
+    JSON.parse(out.stdout).map((i) => i.id),
+    ['bug-2', 'bug-10', 'task-2', 'task-10']
+  );
+});
+
 test('plan --ids restricts and re-orders to exactly the given sequence', (t) => {
   const { home, project } = planFixture(t);
 
@@ -2340,6 +2384,20 @@ test('plan: a trailing "?" line inside ## Plan triggers needs-answers, using tha
   const [item] = JSON.parse(out.stdout);
   assert.equal(item.gate, 'needs-answers');
   assert.ok(item.questions.some((q) => q.includes('dark mode?')));
+});
+
+// The bug half: a bug has no `## Plan`, so its gate must hand the question search its `## Fix` text, or a fix that ends on an open question runs.
+test('plan: a trailing "?" line inside a bug\'s ## Fix triggers needs-answers too', (t) => {
+  const { home, project } = orchFixture(t);
+  const file = seedReadyBug(project, 'bug-1', 'Ask before fixing');
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('The real fix — not the placeholder.', 'Guard it. Should we retry or fail?'));
+
+  const out = plan(project, home, '--json');
+
+  assert.equal(out.status, 0, out.stderr);
+  const [item] = JSON.parse(out.stdout);
+  assert.equal(item.gate, 'needs-answers');
+  assert.deepEqual(item.questions, ['Guard it. Should we retry or fail?']);
 });
 
 test('plan: a ## Done when command not found in verify.json or package.json is a warning question, never a gate failure', (t) => {
@@ -2481,6 +2539,8 @@ test('init builds its queue from the real gate: bugs oldest-first then tasks old
     written.queue.map((q) => q.id),
     ['bug-2', 'bug-7', 'task-1']
   );
+  // A number, not the `'2'` argv held: the cap is compared with a count, and the board prints it.
+  assert.equal(written.maxItems, 2);
   assert.ok(
     written.queue.every((q) => q.stage === 'pending'),
     'every queued item should start pending regardless of its own gate result'
@@ -2727,10 +2787,11 @@ test('plan on a project nested inside another git repository gates the working c
 // by adding a fourth seeder: what these cases vary is one line, and a
 // seeder that took a marker would let a future reader think the marker is
 // something the fixtures own rather than something a human writes.
+// An empty `value` writes the bare key, with no space after the colon.
 function markRunnerFix(file, value = 'true') {
   const text = fs.readFileSync(file, 'utf8');
   assert.ok(text.startsWith('---\n'), `expected a frontmatter fence in ${file}`);
-  fs.writeFileSync(file, text.replace('---\n', `---\nrunner-fix: ${value}\n`));
+  fs.writeFileSync(file, text.replace('---\n', `---\nrunner-fix:${value === '' ? '' : ` ${value}`}\n`));
 }
 
 // Case 1 of the plan's own list, and case 11 with it: orchFixture's project
@@ -2872,6 +2933,29 @@ test('plan: any non-false value hoists, so runner-fix: yes is not a silent no-op
     ['bug-3', 'bug-2', 'task-1']
   );
   assert.equal(queue.find((q) => q.id === 'bug-3').hoisted, true);
+});
+
+// The two ends of that rule: YAML's other spellings of false are the same opt-out, since reading one as "hoist" is the mistake that does reorder a run, and a key
+// with nothing after it is present, so it hoists.
+test('plan: runner-fix: False and FALSE do not hoist, and a bare runner-fix: does', (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyBug(project, 'bug-2', 'An ordinary bug');
+  markRunnerFix(seedReadyBug(project, 'bug-3', 'Not a runner fix'), 'False');
+  markRunnerFix(seedReadyBug(project, 'bug-4', 'Not a runner fix'), 'FALSE');
+  markRunnerFix(seedReadyBug(project, 'bug-5', 'Repairs the runner'), '');
+
+  const out = plan(project, home, '--json');
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(
+    JSON.parse(out.stdout).map((q) => [q.id, q.hoisted]),
+    [
+      ['bug-5', true],
+      ['bug-2', false],
+      ['bug-3', false],
+      ['bug-4', false]
+    ]
+  );
 });
 
 // Case 8: the load-bearing half. The marker is read at `<base>`, exactly

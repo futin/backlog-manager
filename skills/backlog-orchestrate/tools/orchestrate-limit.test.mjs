@@ -94,6 +94,30 @@ test('detectUsageLimit: a 429 result is a limit even with no rate_limit assistan
   });
 });
 
+// The result's own sentence can be missing. The last thing the assistant said stands in for it, and an assistant message with no text in it — a tool call — leaves
+// nothing to quote, which is `null` and still a limit.
+test('detectUsageLimit: an empty result falls back to the last assistant text, and to null when there is none', (t) => {
+  const home = holdHome(t);
+  const withLast = (name, content) => {
+    const file = path.join(home, name);
+    const events = [
+      { type: 'system', subtype: 'init', session_id: 'sess-429' },
+      { type: 'assistant', message: { content } },
+      { type: 'result', subtype: 'success', is_error: true, api_error_status: 429, result: '' }
+    ];
+    fs.writeFileSync(file, events.map((e) => JSON.stringify(e) + '\n').join(''));
+    return detectUsageLimit(file);
+  };
+
+  const said = withLast('text.jsonl', [{ type: 'text', text: 'last words' }]);
+  assert.equal(said.limited, true);
+  assert.equal(said.message, 'last words');
+
+  const silent = withLast('tool.jsonl', [{ type: 'tool_use', id: 'tu-1', name: 'Bash', input: { command: 'true' } }]);
+  assert.equal(silent.limited, true);
+  assert.equal(silent.message, null);
+});
+
 test('detectUsageLimit: no rejected event is a limit with an unknown reset', () => {
   const got = detectUsageLimit(fixture('limit-no-reset.jsonl'));
   assert.equal(got.limited, true);
@@ -188,6 +212,16 @@ test('writeUsageHold stores the first 300 characters of a long message', (t) => 
   const long = 'x'.repeat(400);
   const hold = writeUsageHold(input(file, { message: long }), at('2027-01-15T07:01:00Z'));
   assert.equal(hold.message, long.slice(0, 300));
+});
+
+// What the case above on a transcript with nothing to quote hands on: a hold with no message is still a hold.
+test('writeUsageHold writes a null message as null', (t) => {
+  const home = holdHome(t);
+  const file = transcriptAt(t, home, '2027-01-15T07:00:00Z');
+  const hold = writeUsageHold(input(file, { message: null }), at('2027-01-15T07:01:00Z'));
+  assert.equal(hold.message, null);
+  assert.equal(hold.until, '2027-01-15T08:00:00.000Z');
+  assert.deepEqual(JSON.parse(fs.readFileSync(usageHoldPath(), 'utf8')), hold);
 });
 
 test('writeUsageHold never shortens a hold that is later and still in the future', (t) => {

@@ -745,6 +745,24 @@ test('the worktree refusal fires from a subdirectory of the worktree too — the
   assert.match(out.stderr, new RegExp(worktreePath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
 });
 
+// git writes the pointer relative when it is configured to (`worktree.useRelativePaths`), and it is relative to the directory of the `.git` file, not to the cwd.
+// From the top of the worktree the two are one directory, so only the call from inside it tells them apart.
+test('the worktree refusal reads a relative gitdir pointer against the worktree, from its top and from a subdirectory', (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-33', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  const worktreePath = addWorktree(project, 'task-33', 'backlog/task-33');
+  const pointer = path.join(worktreePath, '.git');
+  const gitdir = /^gitdir: (.+)$/m.exec(fs.readFileSync(pointer, 'utf8'))[1];
+  const relative = path.relative(worktreePath, path.resolve(worktreePath, gitdir));
+  assert.ok(relative.startsWith('..'), `expected a relative path, got ${relative}`);
+  fs.writeFileSync(pointer, `gitdir: ${relative}\n`);
+  const nested = path.join(worktreePath, 'a', 'b');
+  fs.mkdirSync(nested, { recursive: true });
+
+  for (const cwd of [worktreePath, nested]) assertRefused(run(cwd, home, 'heartbeat'), 1, /is a linked git worktree/, cwd);
+});
+
 test('init --project pointed at a linked worktree refuses with exit 1 and writes nothing at all', (t) => {
   const { home, project } = orchFixture(t);
   seedReadyTask(project, 'task-32', 'Some task');

@@ -78,7 +78,7 @@ function spawnChild(t, ms) {
 // zombie process still answers `kill(pid, 0)` as "alive" until its parent
 // reaps it (a real POSIX rule, not a bug in cmdWatch), so a test using
 // `run()` here would see watch's pid check spuriously stay true for the
-// zombie's entire lifetime. Using `spawn`+`await once(..., 'exit')` instead
+// zombie's entire lifetime. Using `spawn`+`await once(..., 'close')` instead
 // keeps this process's event loop free to reap that child the moment it
 // actually exits, exactly like a real caller (a shell driving `claude -p
 // … &` and `orchestrate.mjs watch` as separate, unrelated processes) would
@@ -93,7 +93,8 @@ async function runAsync(cwd, home, ...args) {
   proc.stderr.on('data', (d) => {
     stderr += d;
   });
-  const [status] = await once(proc, 'exit');
+  // `close`, not `exit`: a process can be reported gone while its last output is still in the pipe, and these callers read it.
+  const [status] = await once(proc, 'close');
   return { status, stdout, stderr };
 }
 
@@ -768,6 +769,23 @@ test('verify distinguishes "could not run this command" from a command that ran 
   assert.equal(rows[1].ok, false);
   assert.match(rows[1].tail, /real failure/);
   assert.doesNotMatch(rows[1].tail, /could not run this command/);
+});
+
+// SKILL.md's driver reads the exit code and these lines, so the words are pinned as they are printed. Every other case here asks for `--json` or reads run.json.
+test('verify without --json prints one PASS or FAIL line per command, and says so when it finds nothing to run', (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-7', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+
+  const red = run(project, home, 'verify', 'task-7', '--cwd', verifyWorktree(t, ['true', 'false']));
+  assert.equal(red.stdout, 'PASS  true\nFAIL  false\n');
+  assert.equal(red.status, 1);
+
+  const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-orch-verify-'));
+  t.after(() => fs.rmSync(empty, { recursive: true, force: true }));
+  const none = run(project, home, 'verify', 'task-7', '--cwd', empty);
+  assert.equal(none.status, 5, none.stderr);
+  assert.match(none.stdout, /^nothing to verify: /);
 });
 
 // #585: a check that never exits used to block verify forever while `watch` kept the run fresh, so nothing ever stepped in. Now each command is bounded
@@ -1512,7 +1530,8 @@ async function runAsyncEnv(cwd, home, extraEnv, ...args) {
   proc.stderr.on('data', (d) => {
     stderr += d;
   });
-  const [status] = await once(proc, 'exit');
+  // `close`, not `exit`: a process can be reported gone while its last output is still in the pipe, and these callers read it.
+  const [status] = await once(proc, 'close');
   return { status, stdout, stderr };
 }
 
@@ -1780,15 +1799,18 @@ test('keepalive stamps updatedAt while its item is reviewing, and ends `stage` w
 
 test('keepalive ends `driver-gone` once the driver process is dead, and stamps nothing after it', async (t) => {
   const fx = reviewingFixture(t);
-  const helper = startCli(t, fx, fx.env, 'keepalive', 'task-9', '--interval-ms', '20');
+  // One long sleep between beats, so the driver dies and run.json is read inside it: a stamp the helper adds on its way out then has bytes to differ from. Read
+  // after the helper ended, run.json could only match itself. The cap is for a helper that never notices: it fails here as `cap` instead of beating for an hour.
+  const helper = startCli(t, fx, fx.env, 'keepalive', 'task-9', '--interval-ms', '1500', '--max-ms', '10000');
   await beats(fx, 1);
 
+  const gone = once(fx.driver, 'exit');
   fx.driver.kill('SIGKILL');
-  const end = endOf(await helper.done);
-  assert.equal(end.ended, 'driver-gone');
-  const after = fs.readFileSync(runFile(fx.home, fx.project), 'utf8');
-  await delay(200);
-  assert.equal(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'), after);
+  await gone;
+  const before = fs.readFileSync(runFile(fx.home, fx.project), 'utf8');
+
+  assert.deepEqual(endOf(await helper.done), { id: 'task-9', beats: 1, ended: 'driver-gone' });
+  assert.equal(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'), before);
   assert.equal(stageOfItem(fx, 'task-9'), 'reviewing');
 });
 
@@ -1799,6 +1821,19 @@ test('keepalive ends `stop` on an effective stop request, with run.json byte-ide
   const end = endOf(await startCli(t, fx, fx.env, 'keepalive', 'task-9', '--interval-ms', '20').done);
   assert.deepEqual(end, { id: 'task-9', beats: 0, ended: 'stop' });
   assert.equal(fs.readFileSync(runFile(fx.home, fx.project), 'utf8'), before);
+});
+
+// The same stop, asked for while the helper is already beating, which is when a person presses it. The cap ends a helper that no longer looks, as `cap`.
+test('keepalive ends `stop` on a request that arrives after a beat', async (t) => {
+  const fx = reviewingFixture(t);
+  const helper = startCli(t, fx, fx.env, 'keepalive', 'task-9', '--interval-ms', '20', '--max-ms', '5000');
+  await beats(fx, 1);
+
+  effectiveStop(fx.home, fx.project);
+
+  const end = endOf(await helper.done);
+  assert.equal(end.ended, 'stop');
+  assert.ok(end.beats >= 1, `beats: ${end.beats}`);
 });
 
 test('keepalive keeps beating under a pause request: the run is still finishing the item it has', async (t) => {
@@ -1959,6 +1994,9 @@ test('keepalive on a tracker project heartbeats every claim the run holds on eac
     startCli(t, fx, { ...env, BM_API_PORT: String(port) }, 'keepalive', '3', '--interval-ms', '20', '--max-ms', '400').done
   );
   const end = endOf(out);
+  // First, or a helper that ended before its first beat compares two empty lists.
+  assert.equal(end.ended, 'cap');
+  assert.ok(end.beats >= 1, `beats: ${end.beats}`);
   const sent = posts(requests, 'heartbeat').map((r) => r.body.commentId);
   assert.deepEqual(sent, Array.from({ length: end.beats }, () => [503, 505]).flat());
 });

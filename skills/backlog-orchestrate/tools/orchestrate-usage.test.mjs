@@ -188,6 +188,29 @@ test('re-recording a slot whose transcript has moved on replaces the entry with 
   assert.notEqual(first.peakContextTokens, 900_005, 'the fixture must start from a different peak');
 });
 
+// Two fix rounds are two slots, so the loop is part of the identity and not only the kind; and a replaced entry keeps its place, because `fix-mode` resumes the
+// LAST entry's session — an execute re-recorded on a resume and moved to the end would be resumed instead of the newest fixer.
+test('two fix loops keep an entry each, and re-recording the first session leaves the order alone', (t) => {
+  const { home, project } = usageRun(t);
+  const slots = () => queueItem(home, project, 'task-5').usage.map((e) => [e.kind, e.loop]);
+  const three = [
+    ['execute', undefined],
+    ['fix', 1],
+    ['fix', 2]
+  ];
+  const first = transcriptAs(t, STREAM_USAGE, 'task-5.jsonl');
+  for (const file of [first, transcriptAs(t, STREAM_USAGE_FIX, 'task-5-fix-1.jsonl'), transcriptAs(t, STREAM_USAGE_FIX, 'task-5-fix-2.jsonl')]) {
+    const out = run(project, home, 'usage', 'task-5', '--jsonl', file);
+    assert.equal(out.status, 0, out.stderr);
+  }
+  assert.deepEqual(slots(), three);
+
+  const again = run(project, home, 'usage', 'task-5', '--jsonl', first);
+
+  assert.equal(again.status, 0, again.stderr);
+  assert.deepEqual(slots(), three);
+});
+
 // A killed session. An absent entry is the honest record; a zero-valued one
 // would claim the session was free, which is the reading a cost rollup would
 // then print as fact.
@@ -573,6 +596,24 @@ function fencedLinesOf(text) {
 // RETIRED with `cleanup` (see its block at the end of this file): the three pinned-text tests that stated the removal split in §9 and its one `rm -rf`.
 // Their failure is now a behaviour test: cleanup 2, 3a, 3b and 3c.
 
+// Every text of one skill a session follows: its body, then each reference the body sends it to, as `[<skill>/<path>, text]`. References count because they hold
+// commands too — `recovery.md` has the abort's — and a guard over the body alone lets a rule be broken one file away from where it is read.
+function skillTexts(name) {
+  const dir = path.join(path.dirname(SKILL_MD), '..', name);
+  const references = path.join(dir, 'references');
+  const files = fs.existsSync(path.join(dir, 'SKILL.md')) ? ['SKILL.md'] : [];
+  if (fs.existsSync(references)) {
+    files.push(
+      ...fs
+        .readdirSync(references)
+        .filter((f) => f.endsWith('.md'))
+        .sort()
+        .map((f) => `references/${f}`)
+    );
+  }
+  return files.map((f) => [`${name}/${f}`, fs.readFileSync(path.join(dir, f), 'utf8')]);
+}
+
 test('`worktree remove --force` never enters a fenced block in any skill', () => {
   // §10's `--abort` mention is prose explaining why marker order matters,
   // and the forced form is legal there only because that path acts on a
@@ -582,28 +623,30 @@ test('`worktree remove --force` never enters a fenced block in any skill', () =>
   const skills = fs.readdirSync(path.join(path.dirname(SKILL_MD), '..'));
   // The one legitimate forced remove: pr-resolve's second detached tree, which that session made itself a few lines earlier to re-run a failing check on
   // the base. It holds no work, only that check's output, which a plain remove would refuse over.
-  const allowed = { 'pr-resolve': ["git -C '<root>' worktree remove --force '<baseTree>'"] };
-  let checked = 0;
-  for (const name of skills) {
-    const file = path.join(path.dirname(SKILL_MD), '..', name, 'SKILL.md');
-    if (!fs.existsSync(file)) continue;
-    checked += 1;
-    const bad = fencedLinesOf(fs.readFileSync(file, 'utf8')).filter((l) => /worktree remove.*--force/.test(l));
+  const allowed = { 'pr-resolve/SKILL.md': ["git -C '<root>' worktree remove --force '<baseTree>'"] };
+  const texts = skills.flatMap(skillTexts);
+  for (const [file, text] of texts) {
+    const bad = fencedLinesOf(text).filter((l) => /worktree remove.*--force/.test(l));
     // Equal, not a filter: a second copy of the excepted line fails, and so does a scanner that stops reaching it.
-    assert.deepEqual(bad, allowed[name] ?? [], `${name}/SKILL.md runs a forced worktree remove:\n${bad.join('\n')}`);
+    assert.deepEqual(bad, allowed[file] ?? [], `${file} runs a forced worktree remove:\n${bad.join('\n')}`);
   }
-  assert.ok(checked >= 6, `expected to have read every skill body, read ${checked}`);
+  const read = texts.map(([file]) => file);
+  assert.ok(read.filter((f) => f.endsWith('/SKILL.md')).length >= 6, `expected to have read every skill body, read ${read.join(', ')}`);
+  assert.ok(read.includes('backlog-orchestrate/references/recovery.md'), `expected to have read the references too, read ${read.join(', ')}`);
 });
 
 test('no attention detail template offers `worktree prune`', () => {
-  const text = fs.readFileSync(SKILL_MD, 'utf8');
+  const texts = skillTexts('backlog-orchestrate');
+  assert.ok(texts.some(([file]) => file === 'backlog-orchestrate/references/recovery.md'), 'the references are no longer read');
 
   // Both recorded occurrences told a human to run `git worktree prune` on a
   // worktree git had already deregistered. The instruction was a no-op twice.
   // (The other half of this test — that the failed-delete branch records no
   // attention entry — is cleanup 3b/3c now.)
-  const prune = text.split('\n').filter((l) => l.includes('--kind parked') && l.includes('worktree prune'));
-  assert.deepEqual(prune, [], `an attention detail template still advises worktree prune:\n${prune.join('\n')}`);
+  for (const [file, text] of texts) {
+    const prune = text.split('\n').filter((l) => l.includes('--kind parked') && l.includes('worktree prune'));
+    assert.deepEqual(prune, [], `an attention detail template in ${file} advises worktree prune:\n${prune.join('\n')}`);
+  }
 });
 
 test('ATTENTION_KINDS is still exactly needs-answers, parked, fix-exhausted — no cleanup kind was invented', () => {
