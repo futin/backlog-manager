@@ -58,28 +58,110 @@ export function parseFrontmatter(text: string): { fm: Frontmatter; body: string 
   return { fm: { fields, tags }, body: lines.slice(i + 1).join('\n') };
 }
 
+// A backtick fence's info string can hold no backtick, which keeps a line starting with inline code (three backticks, text, three more) from opening one.
+const FENCE_OPEN = /^ {0,3}(`{3,}(?!.*`)|~{3,})/;
+const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})\s*$/;
+
+// A list marker and the spaces after it: the match's length is the column the item's content starts at. Five spaces or more after a marker are one space and
+// an indented code block, which is CommonMark's rule too.
+const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?: {1,4}(?! )| )/;
+
+// A number other than 1 cannot interrupt a paragraph, so right under one it is that paragraph's text and starts no item.
+const NUMBER_PAST_ONE = /^ {0,3}(?!0*1[.)])\d/;
+const RULE = /^ {0,3}([-*_])(?: *\1){2,} *$/;
+const QUOTE_OR_HEADING = /^ {0,3}(?:>|#{1,6}(?: |$))/;
+// Far past any real list. Without a limit one line of `- - - -` in an item's text would nest until the stack ran out.
+const MAX_NESTING = 20;
+
+/** A line with each tab widened to the next multiple of four, which is how CommonMark measures an indent. */
+const expandTabs = (line: string): string => line.split('\t').reduce((out, part) => out.padEnd(out.length + 4 - (out.length % 4)) + part);
+
+/** What the lines read so far leave open: a fence, a paragraph, or a list item with its content column and the block inside it. */
+interface Block {
+  fence: string | null;
+  paragraph: boolean;
+  item: number;
+  inner: Block | null;
+}
+
+const newBlock = (): Block => ({ fence: null, paragraph: false, item: 0, inner: null });
+
+// Reads one line into `block`: true when it stands outside every fence and list item. A twin too, see `headingLines` below.
+function readLine(block: Block, line: string, depth = 0): boolean {
+  if (block.fence !== null) {
+    const close = FENCE_CLOSE.exec(line)?.[1];
+    if (close !== undefined && close[0] === block.fence[0] && close.length >= block.fence.length) block.fence = null;
+    return false;
+  }
+  const blank = line.trim() === '';
+  if (block.inner !== null && (blank || line.search(/\S/) >= block.item)) {
+    readLine(block.inner, line.slice(block.item), depth + 1);
+    return false;
+  }
+  if (blank) {
+    block.paragraph = false;
+    return false;
+  }
+  const rule = RULE.test(line);
+  const noItem = rule || depth === MAX_NESTING || (block.paragraph && NUMBER_PAST_ONE.test(line));
+  const marker = noItem ? undefined : LIST_ITEM.exec(line)?.[0];
+  const fence = FENCE_OPEN.exec(line)?.[1] ?? null;
+  const text = !rule && marker === undefined && fence === null && !QUOTE_OR_HEADING.test(line);
+  let last = block;
+  while (last.inner !== null) last = last.inner;
+  // Text under an open paragraph goes on with it, at any indent and however deep in a list the paragraph is, so nothing ends.
+  if (text && last.paragraph) return true;
+  block.fence = fence;
+  block.paragraph = text && !line.startsWith('    ');
+  block.item = marker?.length ?? 0;
+  block.inner = null;
+  if (marker !== undefined) {
+    block.inner = newBlock();
+    readLine(block.inner, line.slice(marker.length), depth + 1);
+  }
+  return true;
+}
+
 /**
- * The text under one `## Heading`, up to the next `## ` line or end of body,
+ * The index of every `## ` line that is a heading, in order: the ones in neither a code fence nor a list item (#1045).
+ *
+ * Item text quotes the item format and holds shell comments, so a `## ` line inside a fence is content. Compared line by line, a quoted template groomed a bug
+ * whose own Cause and Fix said `unknown`, and a `## install` comment cut a plan's hash short.
+ *
+ * Twin: `headingLines` in `skills/backlog/tools/import-lib.mjs`, whose comment says what counts as a fence and as a list item, and what is not covered. One
+ * deliberate difference: a heading may be indented here (#348), while that copy takes one at column 0 only. The copies are there, here, in both
+ * `drift-lib.mjs` files and in `skills/backlog-tick/tools/tick-lib.mjs`, because a skill's tools import nothing from another skill or from the server;
+ * `test/guards/item-reader-twin.test.ts` runs them all over one table, and fails on a new file that looks for a `## ` line by itself.
+ */
+export function headingLines(lines: string[]): number[] {
+  const top = newBlock();
+  // An issue body can hold CRLF, and `---\r` is a rule all the same: read as text it would keep a list open and hide the fence below it.
+  return lines.flatMap((raw, i) => (readLine(top, expandTabs(raw.replace(/\r$/, ''))) && raw.trimStart().startsWith('## ') ? [i] : []));
+}
+
+/**
+ * The text under one `## Heading`, up to the next heading or end of body,
  * trimmed. Case-insensitive on the heading because these files are written by
  * skills following prose instructions, and "## cause" must not read as
  * ungroomed. Returns '' both for a missing heading and an empty section —
  * callers cannot tell the two apart, and for grooming they mean the same.
  *
- * The END boundary is matched after `trimStart`, like the start (#348): an indented `  ## Fix` found as a start but read past as a boundary was swallowed
+ * The END boundary may be indented, like the start (#348): an indented `  ## Fix` found as a start but read past as a boundary was swallowed
  * by the section above it, which then read as filled. `extractSection` in both `drift-lib.mjs` copies — the one the orchestrate gate imports (#705) —
  * already ends there, so without this the board called a bug groomed that the orchestrate gate refused.
  *
  * `extractSection` matches the START case-insensitively too (#639), so the readers — this one, the tick's twin and drift-lib's — agree on both ends.
+ *
+ * Both ends are picked from `headingLines`, so a `## ` line inside a code fence is content and neither starts nor ends a section (#1045).
  */
 export function sectionText(body: string, heading: string): string {
   const lines = body.split('\n');
   const wanted = `## ${heading}`.toLowerCase();
-  const start = lines.findIndex((l) => l.trim().toLowerCase() === wanted);
-  if (start === -1) return '';
-  const rest = lines.slice(start + 1);
-  const end = rest.findIndex((l) => l.trimStart().startsWith('## '));
-  return rest
-    .slice(0, end === -1 ? undefined : end)
+  const headings = headingLines(lines);
+  const at = headings.findIndex((i) => lines[i].trim().toLowerCase() === wanted);
+  if (at === -1) return '';
+  return lines
+    .slice(headings[at] + 1, headings[at + 1])
     .join('\n')
     .trim();
 }

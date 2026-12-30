@@ -372,6 +372,36 @@ for (const [name, lib] of COPIES) {
     assert.equal(lib.extractSection('## Plan\n\nx\n', 'Missing'), undefined)
   })
 
+  // #1045: a `## ` line inside a code fence is content. Cut there, a plan's hash covered only its first half, so a re-groom of the rest cleared no stale mark.
+  for (const [shape, open, held, close] of [
+    ['a top-level fence', '```sh', '## install\npnpm i', '```'],
+    ['a fence in a list item', '- run:\n\n  ```sh', '  ## install\n  pnpm i', '  ```'],
+  ]) {
+    const section = (after) => `\nStep one.\n\n${open}\n${held}\n${close}\n\n${after}\n\n`
+    const body = (after, done = 'It works.') => `## Plan\n${section(after)}## Done when\n\n${done}\n`
+    const hash = (text) => lib.planHash(lib.planSection(text, 'tasks'))
+
+    test(`[${name}] planSection reads past a ## line inside ${shape} (#1045)`, () => {
+      assert.equal(`${lib.planSection(body('Step two.'), 'tasks')}\n`, section('Step two.'))
+    })
+
+    test(`[${name}] planHash covers what follows ${shape}, and nothing under the next heading (#1045)`, () => {
+      assert.notEqual(hash(body('Step two.')), hash(body('Something else.')))
+      assert.equal(hash(body('Step two.')), hash(body('Step two.', 'It works twice.')))
+    })
+
+    test(`[${name}] pathTokens finds a path cited only after ${shape} (#1045)`, () => {
+      assert.deepEqual(lib.pathTokens(lib.planSection(body('Edit `src/a.ts`.'), 'tasks')), ['src/a.ts'])
+    })
+  }
+
+  test(`[${name}] extractSection finds no heading that is only inside a fence (#1045)`, () => {
+    const quoted = '## Goal\n\n```\n## Plan\n\nquoted\n```\n'
+    assert.equal(lib.extractSection(quoted, 'Plan'), undefined)
+    // An empty section is still not a missing one.
+    assert.equal(lib.extractSection(`${quoted}\n## Plan\n`, 'Plan'), '')
+  })
+
   test(`[${name}] planHash ignores CRLF and surrounding whitespace, and nothing else`, () => {
     assert.equal(lib.planHash('one\r\ntwo\r\n'), lib.planHash('\none\ntwo'))
     assert.notEqual(lib.planHash('one\ntwo'), lib.planHash('one\nthree'))

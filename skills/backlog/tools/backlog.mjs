@@ -38,7 +38,7 @@ import {
 
 // Groom drift (#322): the `groomed-at` anchor and `planDrift`. A module of its own because `orchestrate.mjs` needs the same function and may not import
 // this file — so it imports a byte-identical copy beside itself, and `drift-lib.test.mjs` holds the two together. See that module's header.
-import { SpawnTimeoutError, headSha, stampGroomedAt, stripGroomedAtFooter, parseGroomedAtFooter, planDrift, driftLine } from './drift-lib.mjs'
+import { SpawnTimeoutError, extractSection, headSha, stampGroomedAt, stripGroomedAtFooter, parseGroomedAtFooter, planDrift, driftLine } from './drift-lib.mjs'
 import { stampFromEnv } from './origin-stamp.mjs'
 import { planGaps } from './plan-check-lib.mjs'
 
@@ -1326,22 +1326,13 @@ export function parsePoints(raw) {
   return POINTS.find((p) => String(p) === text)
 }
 
-// Twin: `sectionText`, `UNKNOWN` and `deriveGroomed` in skills/backlog-tick/tools/tick-lib.mjs (itself a twin of server/src/items/parse.util.ts), copied because
-// one skill's tools import nothing from another's. `points-refs --unscored` is what needs it here: it lists the open items that already carry a plan. What each
-// line decides, and why, is told there; `test/guards/item-reader-twin.test.ts` runs the three over one table.
-function sectionText(body, heading) {
-  const lines = body.split('\n')
-  const wanted = `## ${heading}`.toLowerCase()
-  const start = lines.findIndex((l) => l.trim().toLowerCase() === wanted)
-  if (start === -1) return ''
-  const rest = lines.slice(start + 1)
-  const end = rest.findIndex((l) => l.trimStart().startsWith('## '))
-  return rest
-    .slice(0, end === -1 ? undefined : end)
-    .join('\n')
-    .trim()
-}
+// `extractSection` is the one reader of a section here, so a `## ` line inside a code fence is content for this file (#1045). A missing section and an empty
+// one are both `''`: for grooming they mean the same.
+const sectionText = (body, heading) => (extractSection(body, heading) ?? '').trim()
 
+// Twin: `UNKNOWN` and `deriveGroomed` in skills/backlog-tick/tools/tick-lib.mjs (itself a twin of server/src/items/parse.util.ts), copied because one skill's
+// tools import nothing from another's. `points-refs --unscored` is what needs it here: it lists the open items that already carry a plan. What each
+// line decides, and why, is told there; `test/guards/item-reader-twin.test.ts` runs the three over one table.
 export const UNKNOWN =
   /^[\s*_`#]*(?:unknown|not[ \t]+(?:yet[ \t]+)?(?:known|decided)|undecided|tbd|to[ \t]+be[ \t]+(?:decided|determined)|needs[ \t]+(?:design|grooming))[ \t*_`]*(?:$|\r?\n[\s\S]*$|[.,:;!?\-–—][\s\S]*$)/i
 

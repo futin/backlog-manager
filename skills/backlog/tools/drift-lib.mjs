@@ -83,8 +83,82 @@ export function headSha(root) {
   return /^[0-9a-f]{40,64}$/.test(sha) ? sha : null
 }
 
+// A backtick fence's info string can hold no backtick, which keeps a line starting with inline code (three backticks, text, three more) from opening one.
+const FENCE_OPEN = /^ {0,3}(`{3,}(?!.*`)|~{3,})/
+const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})\s*$/
+
+// A list marker and the spaces after it: the match's length is the column the item's content starts at. Five spaces or more after a marker are one space and
+// an indented code block, which is CommonMark's rule too.
+const LIST_ITEM = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?: {1,4}(?! )| )/
+
+// A number other than 1 cannot interrupt a paragraph, so right under one it is that paragraph's text and starts no item.
+const NUMBER_PAST_ONE = /^ {0,3}(?!0*1[.)])\d/
+const RULE = /^ {0,3}([-*_])(?: *\1){2,} *$/
+const QUOTE_OR_HEADING = /^ {0,3}(?:>|#{1,6}(?: |$))/
+// Far past any real list. Without a limit one line of `- - - -` in an item's text would nest until the stack ran out.
+const MAX_NESTING = 20
+
+/** A line with each tab widened to the next multiple of four, which is how CommonMark measures an indent. */
+const expandTabs = (line) => line.split('\t').reduce((out, part) => out.padEnd(out.length + 4 - (out.length % 4)) + part)
+
+const newBlock = () => ({ fence: null, paragraph: false, item: 0, inner: null })
+
+// Reads one line into `block`: true when it stands outside every fence and list item. A twin too, see `headingLines` below.
+function readLine(block, line, depth = 0) {
+  if (block.fence !== null) {
+    const close = FENCE_CLOSE.exec(line)?.[1]
+    if (close !== undefined && close[0] === block.fence[0] && close.length >= block.fence.length) block.fence = null
+    return false
+  }
+  const blank = line.trim() === ''
+  if (block.inner !== null && (blank || line.search(/\S/) >= block.item)) {
+    readLine(block.inner, line.slice(block.item), depth + 1)
+    return false
+  }
+  if (blank) {
+    block.paragraph = false
+    return false
+  }
+  const rule = RULE.test(line)
+  const noItem = rule || depth === MAX_NESTING || (block.paragraph && NUMBER_PAST_ONE.test(line))
+  const marker = noItem ? undefined : LIST_ITEM.exec(line)?.[0]
+  const fence = FENCE_OPEN.exec(line)?.[1] ?? null
+  const text = !rule && marker === undefined && fence === null && !QUOTE_OR_HEADING.test(line)
+  let last = block
+  while (last.inner !== null) last = last.inner
+  // Text under an open paragraph goes on with it, at any indent and however deep in a list the paragraph is, so nothing ends.
+  if (text && last.paragraph) return true
+  block.fence = fence
+  block.paragraph = text && !line.startsWith('    ')
+  block.item = marker?.length ?? 0
+  block.inner = null
+  if (marker !== undefined) {
+    block.inner = newBlock()
+    readLine(block.inner, line.slice(marker.length), depth + 1)
+  }
+  return true
+}
+
 /**
- * One `## <heading>` section's content: from the line after the heading to the next `## ` line, or the end. `undefined` when the heading is absent — kept
+ * The index of every `## ` line that is a heading, in order: the ones in neither a code fence nor a list item (#1045).
+ *
+ * Item text quotes the item format and holds shell comments, so a `## ` line inside a fence is content. Compared line by line, a quoted template groomed a bug
+ * whose own Cause and Fix said `unknown`, and a `## install` comment cut a plan's hash short.
+ *
+ * Twin: `headingLines` in `skills/backlog/tools/import-lib.mjs`, whose comment says what counts as a fence and as a list item, and what is not covered. One
+ * deliberate difference: a heading may be indented here (#348), while that copy takes one at column 0 only. The copies are there, here, in
+ * `skills/backlog-tick/tools/tick-lib.mjs` and in `server/src/items/parse.util.ts`, because a skill's tools import nothing from another skill or the server;
+ * `test/guards/item-reader-twin.test.ts` runs them all over one table, and fails on a new file that looks for a `## ` line by itself.
+ */
+export function headingLines(lines) {
+  const top = newBlock()
+  // An issue body can hold CRLF, and `---\r` is a rule all the same: read as text it would keep a list open and hide the fence below it.
+  return lines.flatMap((raw, i) => (readLine(top, expandTabs(raw.replace(/\r$/, ''))) && raw.trimStart().startsWith('## ') ? [i] : []))
+}
+
+/**
+ * One `## <heading>` section's content: from the line after the heading to the next heading, or the end, both by `headingLines`: a `## ` line inside a code
+ * fence is content and neither starts nor ends a section. `undefined` when the heading is absent — kept
  * apart from `''`, because "the heading is missing" and "the heading is there with nothing under it" are two different reasons in `orchestrate.mjs`'s gate,
  * which imports this function rather than keeping a copy of its own (#705), and backlog-execute's own prose calls out both.
  *
@@ -96,11 +170,10 @@ export function headSha(root) {
 export function extractSection(body, heading) {
   const lines = body.split('\n')
   const wanted = `## ${heading}`.toLowerCase()
-  const idx = lines.findIndex((l) => l.trim().toLowerCase() === wanted)
-  if (idx === -1) return undefined
-  const rest = lines.slice(idx + 1)
-  const end = rest.findIndex((l) => l.trimStart().startsWith('## '))
-  return (end === -1 ? rest : rest.slice(0, end)).join('\n')
+  const headings = headingLines(lines)
+  const at = headings.findIndex((i) => lines[i].trim().toLowerCase() === wanted)
+  if (at === -1) return undefined
+  return lines.slice(headings[at] + 1, headings[at + 1]).join('\n')
 }
 
 /** The section the gate reads for this item: `## Plan` for a task, `## Fix` for a bug. Footer stripped, CRLF normalised. `undefined` for any other section. */
