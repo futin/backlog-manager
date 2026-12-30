@@ -18,7 +18,7 @@ import type { OrchestratorRunsPayload, PrRepoView, ProjectSummary, PullRequestsP
  *
  * **The `prs` tile goes through `PullRequestsService.list()`, so a hub poll can READ GitHub**: `list()` re-reads every repo older than `PR_TTL_MS`. That
  * makes the hub the PR cache's second on-demand reader beside the shell's `PullRequestsProvider` — accepted, because a cache peek would leave the tile empty
- * whenever no board tab is open, which is the normal case when looking from the phone (docs/subsystems/api.md, "Hub widgets").
+ * whenever no board tab is open, which is the normal case when looking from the phone (docs/subsystems/api.md#hub--hub-widgets).
  * The TTL and the shared in-flight read keep a board tab plus the hub at one query per repo per minute.
  *
  * The client has no URL routing, so a tile opens `/` unless the one deep-link reader (`client/src/lib/deep-link.ts`) has a page for it: `run` opens

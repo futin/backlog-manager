@@ -169,10 +169,16 @@ test('the suite lists come from the real tree: jest from test/, node from test:s
 test("this repo's doc and skill guards are selected by the files they read", () => {
   const { jest, node } = readSuites();
   const picks = (file) => selectSuites([file], jest, { wide: file.startsWith('skills/') || file.startsWith('agents/') });
+  const paths = 'test/guards/doc-paths.test.ts';
   const expect = {
-    'CLAUDE.md': ['test/guards/claude-rules.test.ts'],
-    '.claude/rules/board.md': ['test/guards/claude-rules.test.ts', 'test/guards/dialog-count-docs.test.ts'],
-    'docs/subsystems/invariants.md': ['test/guards/dialog-count-docs.test.ts'],
+    'CLAUDE.md': ['test/guards/claude-rules.test.ts', paths],
+    'README.md': [paths],
+    '.claude/rules/board.md': ['test/guards/claude-rules.test.ts', 'test/guards/dialog-count-docs.test.ts', paths],
+    '.claude/DESIGN.md': [paths],
+    'docs/overview.md': [paths],
+    'docs/subsystems/invariants.md': ['test/guards/dialog-count-docs.test.ts', paths],
+    'docs/subsystems/api.md': [paths],
+    'docs/workflows/ci.md': [paths],
     'skills/backlog-orchestrate/SKILL.md': ['test/agents/default-model.test.ts', 'test/guards/skills-plugin-root.test.ts', 'test/guards/skill-plugin-root.test.ts'],
     'skills/backlog-execute/SKILL.md': ['test/agents/agents-shared.test.ts'],
     'skills/backlog-orchestrate/tools/orchestrate.mjs': ['test/runs/remote-runs.test.ts', 'test/orchestrator/uncommitted.test.ts'],

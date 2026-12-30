@@ -252,7 +252,7 @@ describe('rule-tiers helpers', () => {
   });
 
   it('anchorsOf lists every invariants.md anchor in order', () => {
-    expect(anchorsOf('x docs/subsystems/invariants.md#a-b y docs/subsystems/invariants.md#c_d')).toEqual(['a-b', 'c_d']);
+    expect(anchorsOf(`x ${INVARIANTS_REL}#a-b y ${INVARIANTS_REL}#c_d`)).toEqual(['a-b', 'c_d']);
     expect(anchorsOf('none')).toEqual([]);
   });
 
@@ -263,14 +263,14 @@ describe('rule-tiers helpers', () => {
   it('tierOne reads from ## Invariants to the end of the file and sorts bullets by shape', () => {
     const text = [
       '## Layout',
-      '- **Layout** bullet docs/subsystems/invariants.md#x',
+      `- **Layout** bullet ${INVARIANTS_REL}#x`,
       '## Invariants',
       'intro sentence',
-      '- **L** mechanism Why: [invariants.md](docs/subsystems/invariants.md#l)',
+      `- **L** mechanism Why: [invariants.md](${INVARIANTS_REL}#l)`,
       '- **U** short',
       '- plain one',
       '## Conventions',
-      '- **C** Why: [invariants.md](docs/subsystems/invariants.md#c)'
+      `- **C** Why: [invariants.md](${INVARIANTS_REL}#c)`
     ].join('\n');
     const tiers = tierOne(text);
     expect(tiers.linked.map((b) => b.headline)).toEqual(['L', 'C']);
@@ -443,18 +443,18 @@ describe('.claude/rules', () => {
     const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`).join(' ');
     const fixture = [
       '## Invariants',
-      '- **H** Why: [invariants.md](docs/subsystems/invariants.md#a)',
-      '- **H2** Why: [invariants.md](docs/subsystems/invariants.md#b) More.',
+      `- **H** Why: [invariants.md](${INVARIANTS_REL}#a)`,
+      `- **H2** Why: [invariants.md](${INVARIANTS_REL}#b) More.`,
       '- **H3',
       '  tail** Why:',
-      '  [invariants.md](docs/subsystems/invariants.md#c)',
+      `  [invariants.md](${INVARIANTS_REL}#c)`,
       `- **${words(UNLINKED_WORD_CAP)}**`,
       `- **${words(UNLINKED_WORD_CAP + 1)}**`,
       `- ${words(UNLINKED_WORD_CAP)}`,
       `- ${words(UNLINKED_WORD_CAP + 1)}`
     ].join('\n');
     expect(tierOneOffenders(fixture)).toEqual([
-      '3: - **H2** Why: [invariants.md](docs/subsystems/invariants.md#b) More.',
+      `3: - **H2** Why: [invariants.md](${INVARIANTS_REL}#b) More.`,
       `8: ${UNLINKED_WORD_CAP + 1} words`,
       `10: ${UNLINKED_WORD_CAP + 1} words`
     ]);
