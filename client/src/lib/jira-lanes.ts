@@ -360,7 +360,10 @@ export function laneOverrides(folds: JiraLaneFolds, boardId: string): LaneOverri
   return hasOwn(folds, boardId) ? folds[boardId] : {};
 }
 
-/** Whether a lane is open: the person's override when it has one, else the default — open lanes start open, settled lanes folded (§3.6), so finished work costs one line. */
+/**
+ * Whether a lane is open: the person's override when it has one, else the default — open lanes start open, settled lanes folded (§3.6), so finished work
+ * costs one line.
+ */
 export function laneOpen(lane: JiraLane, overrides: LaneOverrides): boolean {
   return hasOwn(overrides, lane.key) ? overrides[lane.key] === 'open' : !lane.settled;
 }
