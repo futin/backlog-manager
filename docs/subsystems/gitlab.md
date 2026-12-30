@@ -7,8 +7,7 @@ GitLab, and its one stored value is its one setting, the `gitlab-sync` document 
 from the repos Jira › Setup › Repositories already maps.
 
 `server/src/gitlab/` is the fourth outbound-calling module, after `agents/`, `tracker/` and `jira/`, and the only one that talks to GitLab. The rules it
-answers to are in [`.claude/rules/gitlab.md`](../../.claude/rules/gitlab.md); the reasoning is in
-[invariants](invariants.md#the-gitlab-token-never-leaves-the-server-never-follows-a-redirect-and-the-poller-is-armed-only-while-a-mapped-repo-is-on-the-site)
+answers to are in [`.claude/rules/gitlab.md`](../../.claude/rules/gitlab.md); the reasoning is at the code
 and, for the cache, in [the five caches](invariants.md#the-tracker-jira-pull-request-gitlab-and-jira-mentions-caches-are-the-five-caches-in-this-server-whose-age-is-a-rendered-value).
 
 ## Configuration

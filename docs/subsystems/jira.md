@@ -176,7 +176,7 @@ The refusals are mapped once: an unreadable store (`DatabaseUnavailableError`, o
 Two more POSTs in the same controller, the first calls this server makes that change anything in Jira: `POST /api/jira/issue/assign` `{ key }` and
 `POST /api/jira/issue/transition` `{ key, transitionId }`. The key travels in the body, not the path. They are the board's two writes to an issue's own
 fields; its third Jira write is the mention reply (`POST /api/jira/mentions/reply`), and a fourth is a new rule, not another route
-([invariants.md](invariants.md#the-boards-jira-writes-are-assign-transition-and-the-mention-reply-nothing-else)). The order is the config writes'
+(`jira-write.controller.ts`). The order is the config writes'
 (guard → validate → configured → the poller), and the controller maps what comes back through `unwrapJira` (§8's table above, `retryAt` verbatim) plus its two
 own sentences.
 
@@ -319,7 +319,7 @@ the key marked uncertain: the next post on that key first reads the thread's new
 catches up) records the comment's `created`, the draft is dropped, and the answer is the mentions payload plus `posted: { id, url }`. Every mentions payload carries, per
 issue, `draft` (from the store) and `session` (`JiraLiveService.replySession(key)`), composed by the controller so the poller never imports the live service. Text must be a
 non-empty string of at most `JIRA_REPLY_MAX_CHARS` (8 000), else 400 `text must be a non-empty string` or `text too long`. The reasoning is in
-[invariants.md](invariants.md#a-reply-draft-session-reads-only-and-only-a-persons-click-posts).
+`mentions.controller.ts`'s header.
 
 ## The Jira settings' reader and writers
 
@@ -521,12 +521,12 @@ killed after 60 s by default (a `fetch failed: git fetch timed out after 60 s` n
   anything else is left in place and named. A branch that existed before the call is never deleted. A fast-forward killed at the same limit is exit `4` with
   the tree named as left behind, a tree it only entered included: it may hold half of origin's files as uncommitted changes.
   It never runs `--force`, `-D`, `prune` or `reset`. Its Table A and B are copies of `shared/jira-branch.ts`'s
-  ([invariants](invariants.md#a-jira-branch-name-obeys-one-rule-and-jiramjs-carries-its-one-hand-kept-copy)); the commands and the JSON are `SKILL.md`'s.
+  (`shared/jira-branch.ts`'s header says why); the commands and the JSON are `SKILL.md`'s.
 
 ## Run (phase 5a)
 
 The server half of the Run action: a Jira ticket becomes a Claude session in a mapped repository. The mechanism's rules are
-[the link-store invariant](invariants.md#a-jira-session-is-a-persisted-link-and-stop-a-quiet-dashboard-or-the-8-hour-backstop-each-end-it) and, for the action,
+the link store's in `server/src/jira/live.service.ts`'s header and the Jira clause of
 [dispatch derives the action](invariants.md#dispatch-derives-the-action-it-never-accepts-one); this is the map of it.
 
 ### The prompt composer
@@ -659,8 +659,8 @@ its own comment.
 
 A skill whose `group` is `review` ([spec](../superpowers/specs/2026-11-20-jira-review-skills-design.md)) is started from an open MR's `Review ▾` on a Delivery
 target row (the split's chevron or the ghost `Review ▾`), never from `Run ▾`, which lists run skills only. The mechanism is in
-[`.claude/rules/jira.md`](../../.claude/rules/jira.md); the reasoning is [in the
-invariants](invariants.md#a-review-skill-is-the-persons-reviewer-held-by-the-bots-gates). The wire is the existing skill action with no `half` and a five-field
+[`.claude/rules/jira.md`](../../.claude/rules/jira.md); the reasoning is at
+`reviewSkillOrThrow` (`jira-dispatch.service.ts`). The wire is the existing skill action with no `half` and a five-field
 `mr`: `GET /api/jira/prompt` takes `mrProject`, `mrIid`, `mrUrl`, `mrSource` and `mrTarget`, dispatch takes `mr: { project, iid, url, source, target }`
 (`parseReviewSkillMr`). Both routes answer 400 `mr must be { project, iid, url, source, target }` for a missing or malformed field, 400 `<name> is a review
 skill and needs an MR`, 400 `<name> is a run skill and takes no MR` and 400 `half is the review bot's only`. The preview composes from the sent values (`jira/`
@@ -818,8 +818,8 @@ Spec §14's phase-0 probe, against a real Cloud site with a scoped token, and wh
 ### Branch and worktree (the repo/branch work)
 
 The look is DESIGN.md §8.9.1 (the card's worktree chip), §8.9.2 (the modal's Worktrees list), §8.9.3 (the Repositories row defaults) and §8.9.5 (the launch
-sheet's Branch section). The rules are [the server never writes git](invariants.md#the-server-never-writes-git) and [one branch-name
-rule](invariants.md#a-jira-branch-name-obeys-one-rule-and-jiramjs-carries-its-one-hand-kept-copy).
+sheet's Branch section). The rules are [the server never writes git](invariants.md#the-server-never-writes-git) and one branch-name rule
+(`shared/jira-branch.ts`).
 
 - **The Branch section** (`components/jira/JiraBranchSection.tsx`, state in `useBranchState`) sits in the launch sheet under the repository. `New` / `Continue`
   / `No branch` — `No branch` is not offered for `execute`. Its one read is `fetchJiraRefs(repo, key)`; the line under the modes is `fetchAgeLine` (`as of last
