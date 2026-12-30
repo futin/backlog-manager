@@ -75,7 +75,8 @@ async function advance(ms: number): Promise<void> {
 const calls = (): number => fetchMock.mock.calls.filter(([u, init]) => u === '/api/jira/mentions' && init?.method === undefined).length;
 
 beforeEach(() => {
-  jest.useFakeTimers();
+  // `queueMicrotask` stays real: React 19 schedules its own work through it, and a faked one is counted by `jest.getTimerCount()` beside the hook's timers.
+  jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
   access = 'ok';
   enabled = true;
   statusPolled = null;

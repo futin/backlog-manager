@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type JSX } from 'react';
 
 import { useAgents } from '../../hooks/useAgents';
 import { useDashboards } from '../../hooks/useDashboards';

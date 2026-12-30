@@ -333,14 +333,14 @@ describe('useOrchestratorRuns', () => {
    *
    * One finding reported honestly rather than glossed over: this specific
    * case CANNOT be made to fail by removing the guard, in the React version
-   * this repo has installed (18.3). Checked by hand before writing this
+   * this repo has installed (18.3 then, and again on 19.3). Checked by hand before writing this
    * (full method in the fix report): a throwaway probe calling a captured
    * `useState` setter — both synchronously and via an async `.then()`,
    * both inside and outside `act()` — after a real `unmount()` produced
    * zero console output and no change to the rendered value, every time.
    * Stripping this hook's own guard entirely and re-running an equivalent
    * case against the REAL hook produced byte-identical output to the
-   * guarded version. React 18 already treats an update targeting a truly
+   * guarded version. React already treats an update targeting a truly
    * unmounted fiber as a fully silent no-op on its own, guard or not — so
    * there is no black-box way to observe the guard's absence once a
    * component is genuinely, finally gone. (The StrictMode case above is the

@@ -1,3 +1,5 @@
+import type { JSX } from 'react';
+
 import { itemStageSpans } from '../../lib/run-stats';
 import { formatClock, formatSpan, inStageMs, stepperDots, stepperStages, stepperTerminal } from '../../lib/run-time';
 import type { StageSpan } from '../../lib/run-stats';

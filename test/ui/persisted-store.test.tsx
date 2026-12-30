@@ -100,7 +100,7 @@ describe('persistedStore', () => {
   });
 
   it('drops an unmounted reader, so a later set reaches no old setter', () => {
-    // React 18 no longer warns on a set after unmount, so the observable is the listener itself: the spy stands in for the `Set`'s `delete`, and a leaked
+    // React no longer warns on a set after unmount, so the observable is the listener itself: the spy stands in for the `Set`'s `delete`, and a leaked
     // listener would also keep this store's old setter alive for the rest of the tab.
     const deleted = jest.spyOn(Set.prototype, 'delete');
     const added = jest.spyOn(Set.prototype, 'add');

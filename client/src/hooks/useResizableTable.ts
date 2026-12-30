@@ -20,7 +20,7 @@ import { useNarrow } from './useNarrow';
  * local draft until the drag or key run ends, and is saved only if a width moved — a press that changed nothing leaves the table with no entry at all.
  */
 export interface ResizableTable {
-  tableProps: { ref: RefObject<HTMLTableElement>; style?: CSSProperties; 'data-resized'?: '' };
+  tableProps: { ref: RefObject<HTMLTableElement | null>; style?: CSSProperties; 'data-resized'?: '' };
   headerProps: (key: string) => { 'data-col': string; 'aria-label'?: string; style?: CSSProperties };
   handle: (key: string) => ReactNode | null;
 }

@@ -1002,7 +1002,9 @@ describe('LaunchSheet', () => {
       localStorage.setItem('backlog-manager.settings', JSON.stringify({ groomDefaultFinish: 'pr' }));
       const calls = stub({ offers: 'pending', plan: { ...PLAN, action: 'groom', prompt: 'Groom task-12.' } });
       renderSheet({ item: ITEM, onClose: () => {} });
-      expect(await screen.findByLabelText('Prompt')).toHaveValue('Groom task-12.');
+      // The field mounts empty and an effect fills it, so the value is waited for, not read off the first render that has the field.
+      const prompt = await screen.findByLabelText('Prompt');
+      await waitFor(() => expect(prompt).toHaveValue('Groom task-12.'));
       expect(screen.queryByLabelText('Finish')).not.toBeInTheDocument();
       expect(screen.getByText(COMMIT_RULE)).toBeInTheDocument();
       expect(calls.some((c) => c.url.includes('/api/agents/branches'))).toBe(false);

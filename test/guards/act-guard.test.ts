@@ -6,8 +6,10 @@ import { actComponent, actGuardMessage, isActWarning } from '../helpers/act-guar
   proved it detects real warnings is recorded on the PR; this suite keeps the recogniser honest without needing jsdom.
 */
 
-// React 18's own shape: the format string first, the component for its `%s` second, the component stack third.
+// React 18's shape: the format string first, behind a `Warning: ` prefix, the component for its `%s` second, the component stack third.
 const ACT = ['Warning: An update to %s inside a test was not wrapped in act(...).\n\nWhen testing, code that causes React state updates…', 'JiraLaunchSheet', ''];
+// React 19's, the installed one: no prefix and no stack argument.
+const ACT_19 = ['An update to %s inside a test was not wrapped in act(...).\n\nWhen testing, code that causes React state updates…', 'JiraLaunchSheet'];
 
 describe('isActWarning', () => {
   it('recognises React’s act warning', () => {
@@ -22,6 +24,13 @@ describe('isActWarning', () => {
     expect(isActWarning([new Error('boom')])).toBe(false);
     expect(isActWarning([])).toBe(false);
     expect(isActWarning([42])).toBe(false);
+  });
+});
+
+describe('React 19’s act warning', () => {
+  it('is recognised without the `Warning:` prefix, and its component is named', () => {
+    expect(isActWarning(ACT_19)).toBe(true);
+    expect(actComponent(ACT_19)).toBe('JiraLaunchSheet');
   });
 });
 

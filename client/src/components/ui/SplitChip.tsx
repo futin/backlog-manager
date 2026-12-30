@@ -31,7 +31,7 @@ export type SplitChipProps = {
   /** On the group and on both halves — a disabled button swallows hover in some browsers, so the group must carry it too. */
   title?: string;
   /** The chevron button: the Popover's anchor, and where Escape hands focus back. */
-  moreRef?: RefObject<HTMLButtonElement>;
+  moreRef?: RefObject<HTMLButtonElement | null>;
 };
 
 /*

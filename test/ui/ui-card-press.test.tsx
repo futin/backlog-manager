@@ -9,7 +9,7 @@ import { Contained, stopCardPress } from '../../client/src/components/ui/CardPre
 /**
  * #658: "keep a press off the enclosing card" — once re-typed at six sites. A card (or lane header, or list row) opens something on click, middle-click and
  * Enter/Space, so a control inside it stops exactly those: click, auxclick, and keydown for Enter and Space ONLY. Every other key must still bubble — stopping
- * all keys once broke Escape, since React 18 delegates at the root — and nothing is ever preventDefault-ed, so the control's own default (a link's
+ * all keys once broke Escape, since React delegates at the root — and nothing is ever preventDefault-ed, so the control's own default (a link's
  * navigation, a button's activation) still happens.
  */
 describe.each<[string, () => ReactElement]>([

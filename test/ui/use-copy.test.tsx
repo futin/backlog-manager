@@ -15,7 +15,8 @@ describe('useCopy', () => {
     Object.defineProperty(navigator, 'clipboard', { value, configurable: true });
   };
 
-  beforeEach(() => jest.useFakeTimers());
+  // `queueMicrotask` stays real: React 19 schedules its own work through it, and a faked one is counted by `jest.getTimerCount()` beside the hook's timers.
+  beforeEach(() => jest.useFakeTimers({ doNotFake: ['queueMicrotask'] }));
   afterEach(() => {
     jest.useRealTimers();
     if (original !== undefined) Object.defineProperty(navigator, 'clipboard', original);

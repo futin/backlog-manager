@@ -48,7 +48,7 @@ export function Popover({
   /** Desktop width in px. Becomes `--ui-popover-width`; the phone shape ignores it. */
   width: number;
   /** The opening control. A `pointerdown` on it (or anything inside it) is not "outside": its click is what toggles the panel. */
-  anchor: RefObject<HTMLElement>;
+  anchor: RefObject<HTMLElement | null>;
   onClose: () => void;
   children: ReactNode;
 }) {

@@ -128,7 +128,7 @@ function TrackerPopover({
   tone: ReturnType<typeof serviceTone>;
   now: number;
   zone: string;
-  anchor: RefObject<HTMLElement>;
+  anchor: RefObject<HTMLElement | null>;
   sweep: ReturnType<typeof useSweep>;
   onOpenSettings: (() => void) | undefined;
   onClose: () => void;

@@ -1,5 +1,5 @@
 import { Fragment } from 'react';
-import type { ReactNode } from 'react';
+import type { JSX, ReactNode } from 'react';
 
 import { useFetched } from '../../hooks/useFetched';
 import { useNow } from '../../hooks/useNow';

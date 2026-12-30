@@ -638,9 +638,12 @@ describe('the keyboard', () => {
   it('Space on a focused card lifts it and opens nothing; Enter on a focused card with no drag opens the issue', async () => {
     await renderBoard();
     // The card points a screen reader at the instructions, which name both keys.
-    const help = document.getElementById(cardOf('A-1')?.getAttribute('aria-describedby') ?? '');
-    expect(help?.textContent).toMatch(/Space/);
-    expect(help?.textContent).toMatch(/Escape/);
+    // dnd-kit portals them in from a mount effect, so the element is looked up on every try.
+    await waitFor(() => {
+      const help = document.getElementById(cardOf('A-1')?.getAttribute('aria-describedby') ?? '');
+      expect(help?.textContent).toMatch(/Space/);
+      expect(help?.textContent).toMatch(/Escape/);
+    });
     const card = await keyLift('A-1');
     expect(announced()).toBe('Lifted A-1');
     expect(card).toHaveAttribute('data-drag', 'lifted');
