@@ -94,6 +94,26 @@ describe('sectionText', () => {
   it('still finds an indented heading as the start of its own section', () => {
     expect(sectionText('  ## Plan\nsteps\n', 'Plan')).toBe('steps');
   });
+
+  /* #1045: a `## ` line inside a code fence is content. A bug that quotes the item template above its own `unknown` Cause and Fix read as groomed. */
+  it('reads no heading inside a code fence', () => {
+    const body = '## Symptom\n\n```\n## Cause\nquoted\n## Fix\nquoted\n```\n\n## Cause\n\nunknown\n\n## Fix\n\nunknown\n';
+    expect(sectionText(body, 'Cause')).toBe('unknown');
+    expect(sectionText(body, 'Symptom')).toBe('```\n## Cause\nquoted\n## Fix\nquoted\n```');
+    expect(deriveGroomed('bugs', body)).toBe(false);
+  });
+
+  // A rule ends the list, so the fence below it is a top-level one. Read with its `\r`, `---` was text of the list item and the quoted Plan groomed the task.
+  it('ends a list at a rule in a CRLF body', () => {
+    const body = ['## Goal', '', '- x', '---', '  ```', '## Plan', '', 'quoted', '  ```'];
+    expect(deriveGroomed('tasks', body.join('\n'))).toBe(false);
+    expect(deriveGroomed('tasks', body.join('\r\n'))).toBe(false);
+  });
+
+  // An issue body reaches the reader through `map-issue.ts` with whatever line endings GitHub stored.
+  it('reads a fence in a CRLF body', () => {
+    expect(sectionText('## Plan\r\n```\r\n## a\r\n```\r\nlast\r\n## Done when\r\n', 'Plan')).toBe('```\r\n## a\r\n```\r\nlast');
+  });
 });
 
 describe('deriveGroomed', () => {
