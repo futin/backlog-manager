@@ -34,7 +34,7 @@
     "@nestjs/platform-express": "^12.8.0",
     "@nestjs/serve-static": "^12.1.2",
     "lookout-widgets": "github:futin/lookout-widgets#v0.2.0",
-    "marked": "^16.4.1",
+    "marked": "^18.4.5",
     "mongoose": "^9.13.6",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

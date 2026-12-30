@@ -216,8 +216,8 @@ importers:
         specifier: github:futin/lookout-widgets#v0.2.0
         version: https://codeload.github.com/futin/lookout-widgets/tar.gz/a9d9adcd6cc0ff300f0138c00ff7f7c637c408c1
       marked:
-        specifier: ^16.4.1
-        version: 16.4.2
+        specifier: ^18.4.5
+        version: 18.4.5
       mongoose:
         specifier: ^9.13.6
         version: 9.13.6
@@ -2392,8 +2392,8 @@ packages:
   makeerror@1.0.12:
     resolution: {integrity: sha512-JmqCvUhmt43madlpFzG4BQzG2Z3m6tvQDNKdClZnO3VbIudJYmxsT0FNJMeiB2+JTSlTQTSbU8QdesVmwJcmLg==}
 
-  marked@16.4.2:
-    resolution: {integrity: sha512-TI3V8YYWvkVf3KJe1dRkpnjs68JUPyEa5vjKrp1XEEJUAOaQc+Qj+L1qWbPd0SJuAdQkFU0h73sXXqwDYxsiDA==}
+  marked@18.4.5:
+    resolution: {integrity: sha512-iabnNqolmUQPpe52I8bWvcPRrqf7Ytl5pxF1Yq3X0A1/+qiCQG0Oj4Pj63WwLuryY0E/Uc6hr852m0VfmKfjlA==}
     engines: {node: '>= 20'}
     hasBin: true
 
@@ -5616,7 +5616,7 @@ snapshots:
     dependencies:
       tmpl: 1.0.5
 
-  marked@16.4.2: {}
+  marked@18.4.5: {}
 
   math-intrinsics@1.1.0: {}
 

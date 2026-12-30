@@ -131,6 +131,9 @@ function inlines(tokens: readonly Token[], marks: AdfMark[] = [], out: AdfInline
         inlines(l.tokens, next, out);
         break;
       }
+      case 'checkbox':
+        // A loose task item's box, which `marked` puts inside the paragraph. `list()` writes the box, and the default branch would post it a second time.
+        break;
       default:
         // Raw HTML, an image, anything a later `marked` adds: the characters the person typed.
         pushLines(out, tok.raw, marks);
@@ -167,7 +170,8 @@ function list(l: Tokens.List): AdfList {
     const content = blocks(item.tokens, 'listItem') as AdfNestable[];
     // ADF wants a list item to open with a paragraph; one that opens with code (or holds nothing) gets an empty one first.
     if (content[0]?.type !== 'paragraph') content.unshift(para([]));
-    // A GFM task item: the lexer strips the box into `task`/`checked`, and ADF's taskList is not allowed in a comment reply's list — so the box is text.
+    // A GFM task item: ADF's taskList is not allowed in a comment reply's list, so the box is text, written here from `task`/`checked` and nowhere else. The
+    // lexer also hands the box over as a `checkbox` token, which `blocks` and `inlines` skip.
     if (item.task) (content[0] as AdfParagraph).content.unshift({ type: 'text', text: item.checked ? '[x] ' : '[ ] ' });
     const first = (content[0] as AdfParagraph).content;
     if (item.task && first[1]?.type === 'text' && first[1].marks === undefined) {
@@ -187,6 +191,9 @@ function blocks(tokens: readonly Token[], container: Container): AdfBlock[] {
   for (const tok of tokens) {
     switch (tok.type) {
       case 'space':
+        break;
+      case 'checkbox':
+        // A tight task item's box, a token beside the item's text. `list()` writes the box, and the default branch would post it as a paragraph of its own.
         break;
       case 'paragraph':
         out.push(para(inlines((tok as Tokens.Paragraph).tokens)));
