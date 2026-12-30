@@ -745,271 +745,64 @@ never writes git.
 
 #### 8.9.3 Setup
 
-Jira › Setup, `Setup.html` and `BoardsTen.html`: §8.6's Settings page applied to the boards this machine follows. A `Band` titled `Setup`, its sub-line naming what the page is and the files it writes (`~/.backlog-manager/settings/jira.json, gitlab-sync.json`), and, since settings-by-product, no pill in the right slot — the page holds a `this browser` card (`Launch defaults`) beside its `this machine` ones, so the scope is each card's pill and the sub-line ends ` · launch defaults in this browser`. Below it, cards composed from `SettingsGroup` / `SettingsRow` (promoted to `components/ui/` for this) in Settings' own two hand-balanced columns, folding to one at Settings' 1100 px rather than at a third breakpoint of its own: Boards over Repositories over GitLab on the left, the cards a person edits (GitLab since #527 — `GitlabSyncGroup`, one `Sync interval` row holding the `Segmented` `pill` GitHub › Settings' `Sync` card draws, scope `this machine`, the hint `<site> · every mapped repo, one sweep` or the server's refusal; drawn only once GitLab is configured and the status carries an interval); Skills alone on the right (phase 5), because Connection is no longer a card in a column but the banner above both. Rejected: boards as tiles with the query editor at the bottom of the page, and Setup as a rail entry of its own beside Jira.
+Jira › Setup (`Setup.html`, `BoardsTen.html`) is §8.6's Settings page applied to the boards this machine follows: a `Band`, the connection banner, then cards
+in Settings' own two hand-balanced columns. Rejected: boards as tiles with the query editor at the bottom of the page, and Setup as a rail entry of its own
+beside Jira.
 
-**The connection banner** (`JiraConnectionGroup`, `.jira-setup-banner`, restyle spec §4.4), a headless `Sheet` named `Connection` (a `region`) above the two columns: a 36 px initials disc (no avatar is served, §8.9; `.jira-setup-av` on a magenta tint), `Connected as <name>` over `<site> · <token kind>` (scopes are not served and are not drawn), then three figures — `Last sweep`, `Every` and `Calls` with the last 429's age under it when there is one — and a health `Pill`, `Healthy` on `ok`, amber for a rate limit or an unreachable site, red for the rest, with the server's own error text in `--red` under the row. There is no pill before the first status read: `Connecting…` already says the state, and a green `Healthy` would claim what nothing has checked. The page still offers no control for the connection, and the line says `restart the server to change it`.
+**Connection** (`JiraConnectionGroup`) is a banner above both columns and not a card in one. It reports the server's `.env` and sets nothing, because a control
+here could only lie.
 
-**Boards.** A `New board` chip in the card's head. One row per board, sorted by name with `off` boards last (spec §1 overrides the mock's order): the name over `boardRowLine`'s sentence — `2 roots · 1 query · 14 issues · every 1m · polled 12 s ago`, zero counts omitted, an `off` board reading `sync off · last polled <age>` — drawn as fact `Pill`s (`boardRowLine`'s `facts`: the same counts and `every 1m`) and, at the end, the age (`not polled yet` when the board was never swept), with the last sweep's failure in `--red` after it, and two 28 px chips, `Open board` (the rail's own navigation threaded down, §8.0, landing on the Board with that board picked) and `Edit`. From the sixth board (`JIRA_BOARD_FILTER_FROM`) a filter field sits above the rows, a substring of the name, per mount; below it the list fits on a screen and a search box is furniture. Settings that are not known draw one row in place of the whole body (`JiraConfigRow`, shared with Repositories and Skills): `loading…` before the first answer, `Jira settings cannot be read — <reason>` in `--red` when the server could not read them. No list, no form, no "none yet" sentence and `New board` disabled, because a save made then would go over data nobody can see. The tile wording `BoardsTen.html` and `NewBoard.html` draw is the mocks' alone.
+**Skills** (`JiraSkillsGroup`; mock `Review-Skills.dc.html` and the 2026-12-11 per-skill model and effort mock, variant B, where the spec differs the spec
+wins). A row is drawn in the Run menu's own shape. Reorder is `↑` / `↓` and not drag-and-drop, for the reasons the Orchestrate order step and Settings ›
+Dashboards chose arrows: keyboard-reachable, no library, testable. `Edit` swaps the row in place for its fields, rather than the mock's sheet. The template is
+the row's title and not a clamped sub-line, which hid the part a person was checking. There is no default mark, because there is no default action.
 
-**Launch defaults.** `JiraLaunchDefaultsGroup` — a `SettingsGroup` titled `Launch defaults` with the `this browser` pill (`pill=`, the Settings cards' prop): `Jira default permission` (the card had a `Jira default action` row beside it until 2026-12-11), moved off Settings › General › Dispatch (settings-by-product) because a Jira card's Run menu is Jira's. It writes `localStorage` through `useSettings`, never `jira.json`, and is not drawn until `GET /api/jira` answers `configured: true`.
+**The board sheet** (`JiraBoardSheet`; `BoardSheet.html`, `NewBoard.html`) is `FormSheet`'s third composer (§8.7), one sheet for new and edit. Its interval is
+the control GitHub › Settings' `Sync` card draws, so the two read alike.
 
-**Skills.** Phase 5's card, under Connection: `SettingsGroup` titled `Skills`; settings never read draw the Boards card's one row (`JiraConfigRow`) and nothing else, and a store that goes down after that puts the row above the list last read, with every write disabled and an open editor's text kept (#1025). Two pinned rows first — the built-ins' labels (`Work it end to end`, `Open with the ticket loaded`) with an `Edit` chip where a skill's `↑` / `↓` / `×` sit and none of those three, because a built-in is code and not a stored row — then one row per skill in the Run menu's own shape (restyle spec §4.4): a `GlyphTile` (`play` and `document` for the built-ins, `sparkle` for a skill), the name over the slash command as a `.jira-setup-code` sub-line followed by the row's model and effort as its own quiet span (`· opus · high`, `· Settings default`, `· opus · default`, `· default · high`; the whole sub-line for a skill with no slash command; the 2026-12-11 per-skill model and effort mock, variant B, where the spec differs the spec wins), the whole template in the row's `title`, and no default mark: there is no default action, so no `default` badge and no `Make default` chip. A skill row (never a built-in, which stays pinned above) carries `↑` and `↓`, two flat 28 px `Chip`s 4 px apart (`.jira-setup-move`), labelled `Move <name> up|down`: a click swaps the skill with its neighbour and stores the whole order (`POST /api/jira/skills/order`), which the Run menu then follows. `↑` is disabled on the first skill and `↓` on the last, both while a write is in flight, while that row's `×` is asking, and after a landed move until the status reload answers, so no click acts on the list drawn before it; a refusal (409 when another tab changed the list) is the server's sentence under the add row, like every other. Arrows over drag-and-drop for the reasons the Orchestrate order step and Settings › Dashboards chose them: keyboard-reachable, no library, testable. At phone width (≤ 700 px) every Skills row wraps: the name keeps the first line beside its tile and the controls sit under it, pushed right, since the three controls left a skill name two letters wide. "Mono" on this page means the code-span treatment, `.jira-setup-code` (`--steel` fill, `--ink`, 4 px radius), never a second face (§8.1 allows none). The template's two-line clamp is gone: the template is a sub-line on the Run menu and nowhere else to read, and a clamp only hid the part a person was checking. The `×` asks through `ui/Confirm` inline in its place, one row at a time. The add row stacks a 36 px name field, a `.sheet-prompt` textarea for the template and an `Add` chip, disabled until both hold something after trim; a refusal is the server's sentence in `--red` under it and changes nothing. The hint lists the three placeholders (`{key}`, `{url}`, `{repo}`), says a template without `{key}` gets the ticket key on a line after it, and says a skill has to exist in the repo or the Claude install and that this list only names it. Jira › Setup › Launch defaults holds `Jira default permission` alone, drawn only while the status says configured. The pair a row shows is the one the launch sheet preselects (spec 2026-12-11), so every built-in that starts a headless session — `Work it end to end`, `Open with the ticket loaded` and the Review bot — gains an `Edit` chip like a skill's; a value stored outside the model or effort lists reads as `Settings default` for that field alone.
-
-**Run and Review groups** (Jira review skills spec §2; mock `Review-Skills.dc.html`). A skill carries a group, and the card draws one at a time behind a
-two-segment switch under its head — `Run <n>` | `Review <n>`, the counts from the list, Run pressed on every render (not persisted) — with the group's one-line
-explainer under it (`Run skills show in a ticket's Run ▾.` / `Review skills show in an MR's Review ▾ and start on that MR's source branch, never a new one.`).
-Each group has its own pinned `Built in` head: Run keeps the two pinned rows above, Review has one, `Review bot` over `request a review, or fix what it found`,
-with an `Edit` chip for its pair, no `↑` / `↓` and no `×`. Then `Your run skills · <n>` / `Your review skills · <n>` (no head at zero), the hint `↑↓ to
-reorder · order = menu order` while the group holds two or more, and the rows; `↑` and `↓` move a skill inside its group's slice and the card still posts the
-whole list, so the first row's `↑` and the last row's `↓` are disabled within the group. A group with no skills draws `No review skills yet.` under its built-in
-row (Run draws nothing extra). The add row sits under the shown group and adds to it, its placeholders per group (`Groom
-ticket` / `/jira-groom {key}`; `Claude code review` / `/code-review high {mr.url}`) and its hint per group: Review's reads `Fills in: {key}, {mr.url}, {mr.iid},
-{mr.source}, {mr.target}, {mr.project} · a template without {key} gets the ticket key on a line after it`. The `×` confirm names the menu that loses the skill
-(`A card's Run menu stops offering it.` / `An MR's Review menu stops offering it.`).
-
-**The inline editor** (`SkillEditor`, spec §2). Each skill row gains an `Edit` chip beside `↑` / `↓` / `×`. It swaps the row, in place and not in a sheet, for
-the add row's two fields pre-filled, a `Group` label over a two-segment `Segmented` `pill` (`Run` | `Review`, with `Review: shows on an open MR, works on its
-source branch` under it while Review is pressed) and the chips `Save` (a 28 px `Chip`, disabled until the name and template hold something after trim) and
-`Cancel` (flat). `Save` posts the skill with its id, so the id and list position are kept, and closes the editor; a refusal is the card's alert row and the
-editor stays open. One editor at a time: opening another, or asking `×` on a row, cancels the first. Escape cancels it through `useDialogEscape` — the card's
-alert row is cleared with it — except while a write is out, when Escape and the Run | Review switch are held as `Cancel` is, so a refusal lands on the typed draft — and a group change moves the skill to the other segment while the shown segment stays where it was. After the Group switch the editor draws a `Model` and an `Effort` `Select` (first option `Settings default`, then the `MODELS` / `EFFORTS` aliases as their labels, stored as the bare alias) with the hint `preselected on Run · still changeable there`, before `Save` / `Cancel`. A built-in's editor is the head, those two selects and `Save` / `Cancel` only — no name, template or group, which are code — and saves through `POST /api/jira/builtin-models`.
-
-**The board sheet.** `JiraBoardSheet`, `BoardSheet.html` and `NewBoard.html`: `FormSheet`'s third composer (§8.7), one sheet for new and edit — titled `New board` under a `new board` kicker, interval `1m`, `Create board` and no delete for a new one; the board's own name under `edit board`, `Save` and `Delete board` for an edit. Three sections on hairline rules, each a 15/500 title over a 13 px `--ink2` line saying what it is for:
-
-- **Name & sync** — two `SettingsRow`s, the name in the 36 px text field and the interval as a `Segmented` `pill` over `SYNC_INTERVALS`, the control GitHub › Settings' `Sync` card draws for a GitHub repo's interval, so the two read alike.
-- **Roots** — one 32 px row per key, the key at 12/500 `--ink2` and a `×`, then a search field whose 420 px `Popover` lists `/api/jira/search` answers (a key already on the board inert, reading `already a root`); a pick adds the key. A row reads the key alone, because only the key is stored, and the mock's `· 7 under it` has no source (spec §1).
-- **Queries** — the four chips `+ Assigned to me`, `+ Open in current sprint`, `+ Unresolved in a project…` (which reveals a project `Select` in place) and `+ Custom JQL`, and one row per query: the label, the JQL in a 13 px textarea, and the check line under it — `4 issues match · checked 3 s ago` in `--green`, or Jira's parse message in `--red` with the textarea's stroke `--red` too — checked 500 ms after the last keystroke.
-
-The footer: a 12 px `--ink3` note (`polled right after you create it` / `polled again right after you save`), `Delete board` (`danger`, edit only, asking through `ui/Confirm` inline in its place), `Cancel` (`flat`), and the action (`ink`), disabled with a title until there is a name and at least one root or query, reading `saving…` for as long as the server takes to sweep the saved board (at most 20 s). A refusal keeps the sheet open with every edit where it was and the server's sentence in `--red` under the footer. While a save or a delete is out nothing closes the sheet: Escape and the scrim do nothing, and ✕ and `Cancel` are disabled (`FormSheet`'s `busy`, which `DashboardSheet` passes too).
-
-**Repositories.** One row per mapped path (`RepoRow`) — the project key as a `Pill` whose `title` is the project's name, so the name is one hover away and not repeated beside a key every Jira user reads (`PAY · Payments` survives only on the unmapped-project warning row), the path in `~` form as a `.jira-setup-code` span, an `N worktrees` toggle chip when this is the path's first row and it has trees, and a `×` — then a `--mustard` warning row for each project with issues on some board and no path, in the spec's words (`no repository yet — PAY cards cannot Start until a path is mapped`, spec §1's override of the mock's), then the add row: a project `Select`, a path field and `Add`. Mustard, not red: an unmapped project is a step not taken yet, not a failure. Settings never read draw the Boards card's one row (`JiraConfigRow`) and nothing else; a store that goes down later draws it above the rows last read, writes disabled, typed text kept (#1025). A refusal is shown under the add row in the server's words and changes nothing locally — the card only ever draws what the status says is stored.
-
-**A path's defaults** (Jira repo/branch, spec §5.1). Under the FIRST row of each distinct path — the defaults belong to the path, not to a project, because one checkout can serve two, and the toggle and the worktree list follow the same once-per-path rule — one wrapping line: a base field (placeholder `e.g. develop`, the path's branches offered as a datalist once the row's one `/refs` read lands), a wider pattern field (placeholder `{key}-{slug}`) and a `Save` chip, posting both values to `/repo-defaults` with an empty field sent as `null` (unset, so the sheet falls back). A pattern `patternProblem` refuses is a hint under the line and never disables `Save` — the server is the judge; a repository the board cannot read says `branches unavailable — <path> <reason>` there, with both fields still usable. A refused save is the server's sentence in the add row's slot and changes nothing.
-
-**A path's worktrees** (M7, the repo/branch final review). Under the same first row, behind the `N worktrees` toggle (collapsed, absent at zero; headed `Open worktrees beside this checkout`) and no longer a stacked row with a count `Pill`: every tree the path has open beside its own checkout (`repoWorktrees`) — ticket or not, detached included — as §8.9.2's own rows (`JiraWorktreeRow`), without the repository column, which is the row above, and in this Setup variant (`projectKey` passed) with a state `Pill` and a ticket `Pill` and the path as a code span; the issue modal's rows are unchanged. The card and the modal find a tree by the key its branch carries, so a Continue on `develop` makes a tree neither shows; this list is where it is still seen and its `Remove` still copied. A row a live session's key is on (`treeLiveKey` over `liveTicketKeys`: any live link, a Run's, a branch's or a manual one, a `starting` reservation, or a confirmed `status.live` entry whose session the sessions payload does not link yet) is disabled and titled `a session is running on <KEY>`; a key-less tree cannot be tied to a session and keeps the title that says so. `/worktrees` is read on mount and again only when the set of mapped paths or of live keys changes, never on a status reload, and the last answer stays drawn while a re-read is out; a path with no tree, or a failed read, draws no row.
-
-**Connection.** A report of the server's `.env` and nothing to set: `Site`, `Signed in as` (the name Jira gives, never an e-mail; in `--red` with the reason while access is not `ok`), `Token` (`classic` or `scoped`, whose hint names the three scopes a scoped token needs and does not claim to have checked them — spec §1), and `Last sweep` (`every 15 s` or `idle`, `· N calls`, then `· last 429 <age> ago` in `--red` inside 15 min or `· no 429 since start`), closing on `restart the server to change it`, because a control here could only lie.
+**Repositories** (`JiraReposGroup`). Base, branch pattern and worktrees belong to a path and not to a project, so they sit under the path's first row only. The
+card and the ticket find a tree by the key its branch carries, so this list is where a tree on `develop` is still seen and removed.
 
 #### 8.9.4 Chip and the Sources card's Jira row
 
-**The status pill.** `JiraChip`: §8.0's GitHub status pill a second time, on the same `.tracker-chip*` classes — one look, because a second family for the same
-pill is how two of them come to disagree — drawn after it in the strip and only while Jira is configured. A 28 px `StatusPill`: a dot, the word `Jira` and the
-age of the newest board's last poll. The tone is `serviceTone` over `jiraDown`: red only when access is neither `ok` nor `rate-limited` (`jiraDown`); grey
-while no board with sync on has been polled; amber while access is `rate-limited` or a board is overdue (polled more than twice its own interval ago); green on time.
-`JIRA_429_RED_MS` feeds neither the pill nor the popover — only the Connection card's `sweepLine` reads it, through `recent429`. The old `Jira · <first name>`, the 26 px avatar, the
-`POLL` and `CALLS` meters and the caret are gone. The accessible name is `Jira: on time|late|down`, or for a grey pill §8.0's two words, `nothing connected` with no board, or `settings unreadable` when the
-server could not read the boards (`configUnreadable`) — with no age, for the reason §8.0 gives (#230).
+**The status pill** (`JiraChip`) is §8.0's GitHub status pill a second time, on the same `.tracker-chip*` classes: a second family for the same pill is how two
+of them come to disagree. Its popover is GitHub's shape with one row per board and a Mentions row. `Sync now` in its head is site-wide (a deviation from spec
+§5, which drew the sync per row), and each row keeps an icon that syncs that board alone. The row that the page on screen shows wears an amber wash, so the
+mark follows the page instead of singling out one row for good.
 
-Its popover is `Popover` at 330 px with the same `ServiceHead` as GitHub's, and like it no longer "a reading with no links and no buttons" (spec §3): the
-identity disc and name, `● connected · acme.atlassian.net` (`not connected` when red), `Sync now`, and two figures — `Last sweep` (`12 s ago · every 15 s`,
-`idle` while the poller is not armed, `settings unreadable` in place of both when they are, over `Jira settings cannot be read — <reason>` in `--red`) and `Calls` (the last tick's spend and `no 429 since start` or `last 429 12 s ago`). The access phrase in `--red`, with
-Jira's detail, follows when access is not `ok`, worded by the Connection card's own `sweepLine` and `accessPhrase` so the two surfaces cannot word one fact two
-ways. Then one row per board — the name over `polled 12 s ago · every 1m` (`last polled · sync off` for an `off` board) with its failure and a refused sync in
-`--red`, wrapping rather than truncating because a failure's sentence is what a person acts on — and a sync icon at its right (`Sync <board>`). Last, one link,
-`Jira setup ↗` (`onOpenSetup`, the shell's pair). **Spec §5 deviation: `Sync now` is site-wide.** The spec's per-row sync is drawn, but the head's button posts
-`POST /api/jira/sweep` with no board — every board, through `useSweep` — and a 429 there reads `Jira asked to wait until HH:MM` and blocks it. A board's icon
-keeps #472's own call, `POST /api/jira/boards/sweep { id }`, which is NOT refused in a 429 window or while the poller is idle, because a manual-only (`off`)
-board is the one an icon exists for; so a row stays enabled when `Sync now` is blocked. GitHub's rows keep `{ repo }` on the one route. In-flight board sweeps
-live in one module store (`useJiraBoardSweeps`), not the popover, so closing and reopening it mid-sweep still says `syncing…`, and a sync pressed on the
-Board page's band (§8.9.1) reads `syncing…` here too.
-
-**The "this page" row.** One row at most wears a left-to-right amber wash built from tokens (`--amber-solid` mixed into `--strip`, `data-here`): the one the
-page on screen shows — the Mentions row on Jira › Mentions, the picked board's row (`pickBoard` over the stored pick) on Jira › Board and Sessions, and none
-on Setup, the ticket page or outside the Jira section. The wash follows the page so it answers "which of these am I looking at", rather than singling out one
-row for good.
-
-**The Mentions row** (Jira mentions phase 1; mock `Sync.dc.html`). Under the board rows, while the mentions check is armed, one more row on the board rows'
-shape: `Mentions · N` over `checked 1 min ago · every 3m` (`checkedAge`, §8.9's one exception to `pollAge`), `· newest 100 tickets checked` when the check
-was truncated, Jira's failure in `--red`, and the board rows' refresh icon, which checks mentions only (`sweepJiraMentions`, `POST /api/jira/mentions/sweep`).
-It wears the amber wash only on Jira › Mentions (above). It reads the status payload's `mentions` summary and never calls the page's hook; a `null` summary — not configured, or a site the check does not support —
-draws no row. The head's site-wide `Sync now` sweeps the boards AND checks mentions.
-
-Below 700 px the pill moves into the rail bar beside GitHub's, one element in one home as §8.0 says; both drop their age there, so ☰ keeps its 36 px.
-
-**The Sources card's Jira row.** Settings › General › Sources (§8.6) closes on one read-only Jira row in every state — `configured · acme.atlassian.net · 2 boards` (`settings cannot be read — <reason>` in the count's place when the server says so), `not configured`, or `checking…` / `unavailable` before Jira has answered, under a `StatusPill` — and carries no control of its own: a board's interval is set on Setup's Boards card beside the roots it polls, and a second picker here would be a second writer of one setting. While Jira is configured the card adds a `Jira setup` `.set-link` — `onOpenJiraPage('setup')`, the shell's pair threaded down from `App`, never a switch of the card's own — so it opens exactly what the rail's tree entry opens. The old `Trackers` row wrote `Jira › Setup` as text for the rail rule; the threaded pair is what lets a link keep that rule.
+**The Sources card's Jira row** (`SourcesGroup`, §8.6) is read-only: a board's interval is set on Setup's Boards card beside the roots it polls, and a second
+picker here would be a second writer of one setting.
 
 #### 8.9.5 Launch sheet
 
-`JiraLaunchSheet` (Jira phase 5; spec §7): `FormSheet`'s fourth composer (§8.7), the one extra tap between a ticket and a running Claude — dispatch edits code in another repository with nobody at a terminal, so this is where the prompt is read before it is sent. It is the board's `LaunchSheet` read for a ticket, and composes the same primitives: scrim, air, 620 px, the shell lift, full-screen under 700 px, §8.6's 36 px controls and the `.sheet-*` field family. The header is a `run` kicker over `<KEY> · <summary>`; the footer is a `launchFootLine` (`Starts in <repo>`, then `on a new worktree`, `on <branch>` or `on the checkout itself` once the branch section has a ready choice; absent before a repository is picked), `Copy prompt` (`flat`, 28 px, reading `Copied` for two seconds, absent without a clipboard API) and `Start session` (`ink`, reading `starting…` while the request is out) — the line says where the session lands so the last click is not a guess (restyle spec §4.5). Escape and the scrim are the shell's, and the sheet is hosted once, in `JiraView`, after the modal (§8.7).
+`JiraLaunchSheet` is `FormSheet`'s fourth composer (§8.7) and the board's `LaunchSheet` read for a ticket: dispatch edits code in another repository with
+nobody at a terminal, so this is where the prompt is read before it is sent. The foot line says where the session lands, so the last click is not a guess.
 
-With the settings store down under an open sheet, the sheet keeps the settings it last read and everything typed, a `.sheet-blocked` line at the top says why, and Start and the Repository pick are disabled (#1025).
-A repository unmapped under an open sheet, clicked or chosen by the sheet itself, stays picked and drawn, with `<path> is not mapped to <PROJECT>` as a `.sheet-blocked` line under it and Start held.
+**Action** is three picture tiles rather than a select, so what Claude will do is seen before it is chosen. There is no default action: the sheet is seeded from
+the row picked in `Run ▾`.
 
-The fields, top to bottom: **Action** (three picture tiles in a `role="group"` named `Action`, each an `aria-pressed` button over a `GlyphTile` — `End to end` (`plan, change, test, PR`), `Ticket loaded` (`you drive`) and `A skill`, whose sub-line is the picked skill's name or `N on this machine` and which is disabled and titled `no skills on this machine` at zero; pressing it with none picked takes the first skill, and a `Skill` `Select` follows only while a skill is the action. A group of buttons and not a radiogroup, for `Segmented`'s reason: each press applies at once. Seeded from the row picked in the `Run ▾` menu — the sheet reads no default action, there is none); **Repository** (the mapped paths: a static line in `~` form when there is one; a `Segmented` of the basenames when there are two to four with distinct ones, the full path as each button's title, and NO option pressed until one is picked — unless the ticket's last session worked in one of them (#503), which is then pressed, and the sheet's first line is a `.sheet-note`, `Prefilled from the last session · <age>`, drawn whenever Open in, the repository or the branch was taken from that session ([jira.md](../docs/subsystems/jira.md)); a `Select` opening on `choose…` for five or more or for basenames that cannot tell two checkouts apart — in every several-path shape the preview waits for a pick rather than guessing); **Prompt** — an editable `.sheet-prompt` textarea in a code box (`.launch-code`) with a `Copy` chip inside it, the foot's handler under a fixed accessible name, seeded with the server's own composition (`GET /api/jira/prompt`; the sheet never builds one), or the server's refusal in the `.sheet-blocked` line with Start disabled, or `loading…` / `choose a repository to see the prompt`. Once the reader types, the box is theirs: Start sends the text as `prompt` and Copy copies it, a later preview never overwrites it, and a `.launch-prompt-meta` line under the box draws `edited · <n> / 4000` in 12 px `--ink3` (`--red` over the cap, Start then disabled with `prompt too long`), `the generated prompt changed — Reset to take it` once the preview moved on, and a 28 px flat `Reset` chip at its right end; typing the text back to the generated one drops the edit. The session is linked to the ticket either way; **Assign to me** and **Move to**, side by side — a `Switch` and a `Select` opening on `leave as is`, both off, the server applying them BEFORE the spawn — assign, then transition, then the session — so a write that landed stands if the spawn then fails; **Permissions**, **Model** and **Effort** on one row, permissions seeded from the action (`plan` for `context`, `acceptEdits` for `execute`) and clamped to the dashboard's ceiling, model and effort seeded from the action's stored pair (the skill's own, or the built-in's from Jira › Setup), else Settings, and never the last launch — each follows the action tile until the reader picks one, and a pick survives a tile switch; and **Remote control**, a `Switch`, for the reason §8's standing rule gives (a raised control marks a state, and this one persists for the session it launches).
-
-**Branch** (Jira repo/branch, spec §5.3, §5.6), under Repository and above Prompt — where the session will work. A `Segmented` of `New` / `Continue` / `No branch`, `No branch` absent for `execute` (an execute with no tree would commit on whatever the mapped checkout holds); each mode keeps its own fields, so flipping away and back returns what was typed. Under it the age of the list, `as of last fetch, N min ago` or `never fetched` (`fetchAgeLine`), at 12 px `--ink3`: the board lists refs and never fetches, so the reader is told how old they are. `New` is a base `Select` (seeded from the path's stored base, else `origin/HEAD`, else the checkout's own branch) and a name field (seeded from the path's pattern); `Continue` is a `Select` grouped `this ticket` (the branches that carry the key), `worktrees` (held by a tree other than the mapped checkout), `local` and `remote` (on `origin` only), with a search field (`.set-text`, `search N branches…`) over it and over the base `Select` — a big repo lists hundreds of `origin/*` branches; every term must match, `Enter` takes the first match, an `N of M` or `no branch matches` count says what is left, and searching never changes the choice on its own (`branchPickerOptions`, `BranchPicker`) — with the word `behind` or `diverged` beside it (`.sheet-static`, 11 px `--ink2`, titled with what it compares) on one `.jira-branch-line` — the session starts from the local tip, so a stale one is worth a word. A repository the board cannot read swaps the age line for one `.sheet-blocked` line, `branches unavailable — <path> <reason>`, and turns both selects into text fields, because `jira.mjs worktree` re-checks on the host what the board could not. Where the session goes is said only when it is not the obvious place: `will work in <path>` when Continue picks a branch another tree already holds, and `works in the mapped checkout itself — no branch, no worktree` for `No branch` — both `.sheet-note`, every path in `~` form (`displayPath`). A Continue on a branch that carries no key (`continueOffTicket`) is accepted and says one more `.sheet-note`, `this tree won't show on the card — it's listed under the repo in Setup` (M7) — drawn only while no refusal is, so the two sentences never stand together. A draft the server would refuse (`draftRefusal`, the same rules) is said in the `.sheet-blocked` line before Start, and a New name that already exists carries a `switch to Continue` chip on that branch, the server's own remedy. The server's own refusal of the same draft reaches the Prompt field's `.sheet-blocked` line through the preview, and a Start it refuses is §8.9.5's `.sheet-error` alert like any other. For `execute` with a branch, an `Open MR when done` `Switch`, off on every open; with `Continue` and that switch or `Review before finishing` on, a `Target` field — the branch the work lands in, so the review's base as well as the MR's target (#567) — with `the repository's default` as its empty option. The choice rides both the preview and Start, so the prompt shown is the prompt sent.
-
-**Settings not known.** While the stored Jira settings are loading or unread, Repository is one line — `loading…`, or `Jira settings cannot be read — <reason>` in
-`.sheet-blocked` — with no Branch section under it, the skill tile reads `not known` in place of a count, the prompt box `the prompt waits on the Jira settings`, and `Start` is disabled with that
-reason first, in review mode too: the server refuses the launch while it cannot read them.
-
-**Review mode** (CodeRabbit review spec §5.4; opened by the review button on a Delivery target row's next row (§8.9.6), never by `Run ▾`). The Action group is ONE pressed, inert tile — `Fix
-review` or `Request review`, sub-line `mr-review-loop on !<iid>`, the play glyph. The Repository select lists only the MR's candidate repos. Branch is two
-static values, `Continue` and the MR's source branch, in place of the `New` / `Continue` / `No branch` segmented, the picker and the Open MR switch. The
-preview, Copy prompt and Start carry the MR and the half; the rest of the sheet is unchanged. The trigger-only variant (review-gate-mr-changes spec §5) is the
-same one tile, sub-line `trigger only · mr-review-loop on !<iid>`, with the branch locked to `none` (one static line,
-`No checkout — posts the review trigger only`) and a read-only prompt box (Copy stays); a 409 `half: 'trigger'` switches an open sheet to it.
-
-`Start` is the only thing the environment can hide (`JiraRunMenu`'s header): none is drawn before the agents status has landed or while the gate says `hidden`, and a `disabled` one carries the first reason that applies as its `title` — `choose a repository`, the dashboard's view of the repository, then the prompt's own refusal (for an edited prompt, the route's: `the prompt is empty`, `prompt too long`). `Copy prompt` waits for the preview and nothing else. A failed Start is the `.sheet-error` `role="alert"` line and the sheet stays open with every field where it was — except when the refusal says the writes stand (`— the assign stands`, `— the Jira writes stand`): the ticket has moved, so the board is reloaded as a landed Start would reload it and `Move to` goes back to `leave as is`, because the fresh read no longer offers that transition; a landed one replaces the form with `started · <session id>`, an `open in dashboard ↗` link and a note that the session's questions appear there — and on the phone, if the dashboard's hooks are installed — and drops the footer, because a second `Start` would be a second session on the same ticket.
+**Review mode**, opened by a Delivery row's review button (§8.9.6) and never by `Run ▾`, is the same sheet with one pressed, inert tile and the branch locked to
+the MR's source branch, not a second sheet.
 
 #### 8.9.6 Delivery
 
 The GitLab connection's surfaces ([spec](../docs/superpowers/specs/2026-11-12-gitlab-connection-design.md) §7; mocks
-`docs/superpowers/specs/2026-11-12-gitlab-connection-mockups/` — `OptionC.dc.html` for Detail, `Cards.dc.html` for the card, `List.dc.html` for the List).
-Every word, tone and mark is `lib/delivery.ts`'s, so a card, a List row and Detail can never call one MR two things; the surfaces only arrange them.
+`docs/superpowers/specs/2026-11-12-gitlab-connection-mockups/`: `OptionC.dc.html` for Detail, `Cards.dc.html` for the card, `List.dc.html` for the List). Every
+word, tone and mark is `lib/delivery.ts`'s, so a card, a List row and Detail can never call one MR two things; the surfaces only arrange them. An answer that
+is not yet known is never drawn as `no MR`, and an unread pipeline never as passing.
 
-**Which tickets draw delivery at all.** Nothing anywhere while GitLab is unconfigured, unarmed, or its answer could not be fetched (`deliveryShown`;
-`useDeliveryIndex` answers `null`) — no band line, no List column, no filter control, and a stored filter reads as `All`. Then per ticket: one whose Jira
-project maps no GitLab project on the site is `hidden` and draws nothing. A sub-task with no MR of its own shows its parent's, one level only, marked
-`via <PARENT>` in Detail; an inherited MR never raises `not merged`.
+**The card, the List and the band** show each ticket's lead MR alone. A failed pipeline outranks open findings in its word, because it blocks the merge
+outright, and a draft never turns amber for findings. The band's GitLab half (mock A, 2026-11-18) is never amber, since a GitLab project has no interval to be
+late against. The quick filter is one value, offered in the Filters panel and, on the List, above the table too.
 
-**Known versus unknown.** A ticket with no MR is only `no MR` once every project its Jira project maps has been read and none was capped. Before that it is
-unknown — the card draws nothing, the List `—`, Detail `GitLab not read yet`, `GitLab could not be read — Settings › General › Sources` (a first read that
-failed) or `more merge requests than were read — some may be missing` (capped) — and no filter but `All` matches it. Known and empty, Detail says
-`no merge request for <KEY> in <repos> in the last 30 days` and the List `no MR`, both `--ink3`; the card draws nothing, since an empty foot already says it.
+**A target row.** The Delivery tab (Jira detail tabs spec §4) draws one row per (project, target branch) and not one lead per ticket, because a merge into
+`develop` says nothing about `demo`.
 
-**The lead MR and its look.** A ticket's lead is its newest opened MR, else merged, else closed (then path, then iid, so it never flickers between sweeps).
-Its look, by state and pipeline:
-
-| MR                     | card chip                  | List / Detail word    | tone    | track (Pushed · MR open · Pipeline · last)  |
-| ---------------------- | -------------------------- | --------------------- | ------- | ------------------------------------------- |
-| merged                 | `!N · merged`              | `merged`              | magenta | every step magenta, last `Merged`           |
-| closed, unmerged       | `!N · closed`              | `closed`              | grey    | on, on, off, grey `Closed`                  |
-| draft (any pipeline)   | `!N · draft`               | `draft`               | grey    | on, grey, off, off                          |
-| pipeline passed        | `!N · ✓ pipeline`          | `pipeline passed`     | green   | on, on, green, off                          |
-| pipeline failed        | `!N · ✕ pipeline failed`   | `pipeline failed`     | red     | on, on, red, off                            |
-| pipeline running       | `!N · ◷ running`           | `pipeline running`    | amber   | on, on, amber, off                          |
-| pipeline canceled      | `!N · pipeline canceled`   | `pipeline canceled`   | grey    | on, on, grey, off                           |
-| open, no pipeline read | `!N · open`                | `open, no pipeline`   | grey    | on, on, off, off                            |
-
-An unknown pipeline reads as absent, never as passing. The amber `not merged` chip follows the lead wherever the ticket is done in Jira and its own lead MR
-is still open.
-
-The track column of that table is the first three steps and the last; the Review step between them is below. With findings the table's open rows change word:
-see
-**Chip precedence**.
-
-**Review step** (CodeRabbit review spec §5.1, §5.3, §5.5; `lib/review-copy.ts`, `reviewMark` in `lib/delivery.ts`). The fourth step, `Review`, on every open MR
-including a draft (a draft still draws it); a merged MR draws it magenta with the rest and a closed one `off`. Its mark follows `reviewState(review, now)`:
-`open`
-amber, `clean` green, `reviewing` and `stale` grey, and `off` (a hollow ring) for `none`, `unknown` and a review not read. The word under it, full shape only:
-`not reviewed`, `reviewing… 4m`, `<n> open · <k> <worst>` (`<n>+ open` when capped, with no severity part), `<n> commit(s) since review`, `last review didn't
-land`,
-`0 open · <n> resolved`, `too long to read`. When the latest read failed its `title` adds ` · not refreshed since <age>` from the last good `readAt`, so a stale
-count never reads as current. The Pipeline step keeps its own word (`pipelineWord`) whatever the review says, so `pipeline passed` and `2 open · 1 major` sit
-side
-by side. The head draws no review word.
-
-**Chip precedence** (`deliveryLook(mr, now)`), for an open MR, worst first: `draft`, then a failed pipeline, then findings to fix — `!N · <n> to fix`, `<n>+ to
-fix`
-when capped, amber — then the pipeline's own chip. The List word and the card chip read the same string; `matchesDelivery` and the band's `failing` are
-unchanged
-by it. A draft never turns amber for findings, and a failed pipeline outranks them because it blocks the merge outright.
-
-**Review row** (`ReviewRow`'s `ReviewSplit`/`ReviewWhy`, drawn by `NextRow`; Jira detail tabs spec §4.4, §4.7; mock `Main.dc.html`; the CodeRabbit review
-spec's `opt-b-open.png` and `opt-b-none.png` for the button). Not a row of its own any more: it is the next row (below) of each EXPANDED target whose
-representative is open and whose next step is Review — `request` or `fix` — so a ticket with two open targets offers two review buttons, each launching on its
-own MR. The sentence names no product (spec §4.7): `Review · <n> open findings · 1 critical, 2 major · reviewed 3h ago` (`Fix review`), `Review · not
-reviewed yet`, `Review · <n> commit(s) since the last review` or `Review · the last review didn't land` (`Request review`), each with `· not refreshed since
-<age>` after a failed read (`reviewRowText`, `lib/review-copy.ts`); amber 14 % for findings to fix, `--strip-hi` and `--ink2` for a request. The button is an
-ink `ui-split-28` with the play glyph — a split's lone main half, no chevron, while this machine has no review skill; with one it gains the chevron (below).
-It is hidden
-where it can never work and disabled while the live-session gate holds (`ReviewRow.tsx`'s header) — then it wears the dashed skin (`.ui-split-dashed`, the
-look `Run ▾` without a repo and a blocked Merge wear), is titled with the gate's sentence, and a reason line (`.jira-dlv-review-why`) sits under the row: a
-7 px green live dot, the session's name at 500 `--ink`, then `is live on this ticket` / `is live on <branch>` and `— <label> waits until it ends or you stop
-it.` at 12 `--ink2`, wrapping rather than ellipsising. Two more reason lines: under a `branch` gate the split stays enabled as a trigger-only review and the
-line ends `— Request review only posts the trigger; fixes wait until it ends.` (`and review skills` added where the `More reviewers` chevron is drawn, whose
-skill rows are then disabled); with a counted zero-file MR it reads `!<iid> has no changes yet — Request review waits for a push.` (`Review
-waits…` for the ghost). While a live `review` link is on the key, `fix` draws the Agent card's `Open session` instead (it asks fix-or-leave). It opens the Run
-launch sheet in review mode (§8.9.5) with that row's MR.
-
-**`Review ▾`** (`ReviewMenu`, `.jira-review`; Jira review skills spec §4; mock `Main.dc.html`'s target row). With at least one review skill the split gains a
-chevron half — always the `Chevron` mark (`components/ui/Chevron.tsx`), never a text `▾`, which the chevrons guard bans — named `More reviewers`; the left half
-stays the bot's preset action. It opens a 340 px `Popover` (Run ▾'s 300 ellipsised the bot row before its iid), `Review menu`,
-in `JiraRunMenu`'s row language (`.jira-run-*`: head, 40 px row, 28 px `sparkle`
-tile, label over a quiet sub-line): head `Built in`, the bot row — `Review bot — request review` over `Posts the review request on !<iid>`, or on the fix half
-`Review bot — fix findings` over `Fixes the open findings on !<iid>` — marked `default`, then head `Your review skills` and one row per review skill, its
-sub-line the leading slash command (`skillCommand`) and its whole template the title. Where the bot split is not drawn — the row's control is `Open session`,
-`Run ▾`, the GitLab chip, or the row has none — every expanded target whose lead MR is open still draws a **ghost `Review ▾`** after that control (or alone, the
-row drawing for it): an outline one-half split reading `Review` over the `Chevron`, named `Review with a skill`, whose menu holds the skills alone, never the
-bot row, because a bot dispatch needs a half. The same `reviewGate` disables the chevron, the ghost and every menu row — dashed skin, the gate's sentence as
-title, the reason line under the row with its tail naming the control that waits (`Review waits until it ends or you stop it.` for the ghost). A pick closes the
-menu and opens the launch sheet in review mode for that skill: one pressed tile, the skill's name over `on !<iid> · <source branch>`, the branch locked to
-`continue` on the MR's source branch (§8.9.5).
-
-**The track** (`DeliveryTrack`, `components/ui/`; `.jira-dlv-*`). Five equal columns — `Pushed`, `MR open`, `Review`, `Pipeline`, then `Merged` or `Closed` —
-the
-steps an array so a step can be inserted without a surface changing (`Review` was, CodeRabbit spec §5.1). Full shape (Detail): a 22 px dot per step on a 2 px
-rail drawn INTO each
-step from the previous one, the label at 12/500 `--ink` (`--ink3` when off) and a word under it at 12 `--ink3` — Pushed and MR open the created-at age,
-Pipeline the table's word, Merged the merged-at age. Marks are a fill and a ring together, never a shade alone: on `--fill-progress`, green `--green-solid`,
-amber `--amber-solid`, red `--red`, magenta `--magenta`, grey `--ink3`, off a hollow `--hairline2` ring; a tick on a reached step and a cross on a failed
-pipeline, in `--on-fill` or `--on-accent` by the fill. Compact shape (the List): the dots alone, 8 px with 6 px rails, `aria-hidden` beside a word that says
-the same.
-
-**The MR chip** (`.jira-mr-chip`): a 22 px pill at 11/500 on a 14 % tint of its tone (grey on `--strip-hi`), shrinking and ellipsising like the worktree
-chip so `Run ▾` keeps its width; `not merged` is the same pill in amber beside it. On the card's foot after the worktree chip; on a deck card, its own line.
-
-**The band's GitLab half** (`.jira-band-gitlab`, on `JiraBandSub`'s row after a 1 × 16 px `--hairline2` divider; mock A, 2026-11-18): the `merge` glyph
-(named `GitLab` for a screen reader), a `Pill` per non-zero count over the matching issues' leads, each MR once — `3 open`, `1 failing` as the `bad` pill,
-`1 merged`, the neutral ones `raised` as the Jira half's — then GitLab's own `PollAge`; `no merge requests` in `--ink3` when all are zero; the dot alone with `not read yet` while a mapped project is unread;
-absent when no matching issue draws delivery. The dot is green, red while any mapped project's last read failed, grey while one is unread — never amber, since
-a GitLab project has no interval to be late against. The age is the oldest `polledAt` among the mapped projects, so the half never claims fresher data than
-its stalest part. `bandDelivery` (`lib/delivery.ts`) builds the parts, and its sentence, `GitLab: 3 open · 1 failing · 1 merged · polled 2 m ago`, is the
-half's `title`. The halves wrap as two words would on a narrow band, and each wraps its pills inside itself.
-
-**The List's Delivery column** (`th.jira-issues-dlv-h`, 256 px, after Status). The compact track, the `!iid` link at 600 `--cyan`, the word at 12 px in its
-tone's ink (the one part that ellipsises), `not merged`, then `+N MR` at 12 `--ink3`; `no MR` or `—` in `--ink3`; an empty cell for a hidden ticket. The
-widths around it:
-
-| column                 | without Delivery | with Delivery |
-| ---------------------- | ---------------- | ------------- |
-| Type, Status, Key      | 100, 116, 110    | 100, 116, 110 |
-| Summary                | the rest         | the rest      |
-| Updated                | 60               | 60            |
-| Delivery               | —                | 256           |
-| Session                | 126              | 126           |
-| Assignee, Sprint       | 124, 76          | 124, 76       |
-| Priority, Run          | 116, 164         | 116, 164      |
-| table `min-width`      | 1120 px          | 1456 px       |
-| scrolls inside         | `max-width:` 1121 | `max-width:` 1457 |
-
-**The quick filter.** `All`, `Has MR`, `Pipeline failing`, `Done, not merged`, `Review open` — a `Delivery` section of 28 px `Chip`s in the Filters panel
-(counted by the
-funnel's badge) and, on the List only, the same value as a `Segmented` right-aligned above the table (`.jira-issues-quick`). It ANDs with the other filters
-per issue with nothing rolled up, so a card is kept only for its own MR. `Has MR` is a lead that is not closed; `Pipeline failing` an open, non-draft lead whose
-pipeline failed (the band's `failing`); `Done, not merged` exactly the `not merged` chip. `Review open` an open lead (own or inherited) whose review state is
-`open`.
-
-**Detail's Delivery tab** (`JiraDeliveryTab`; Jira detail tabs spec §4; mocks `Main.dc.html` and `States.dc.html`). The ticket's MRs grouped by
-(project, target branch) — `deliveryTargets` (`lib/delivery.ts`), each group led by `leadMr` and ordered by `leadOrder`, so the first row is the MR the card
-and the List show. The head line (`.jira-dlv-head`): `Branch <source branch>` in mono when every group shares one, `via <PARENT>` when inherited, and pushed
-right `<N> targets · <M> MRs` (`1 target`, `1 MR`). `none` and `unknown` draw their sentences in place of rows.
-
-- **A target row** (`DeliveryTargetRow`, `details.jira-dlv-tgt`). Its summary only folds: the chevron, `into <target>` (`.jira-dlv-into`), the repo basename
-  only when the groups span more than one project, the `!iid` link (new tab, no referrer), the title ellipsised, the compact five-dot track, the state pill,
-  the review word at `--ink3`, `+N earlier` when older MRs exist, and the age. Expanded, it is `DeliveryPane` for the representative: `!iid ↗`, `<repo> →
-  <target>` at 12 `--ink3`, then (review-gate-mr-changes spec §2) a `.jira-dlv-meta` span `· 37 files changed` (`changesPhrase`: `1 file changed`, `1000+
-  files changed` when capped, `no changes yet` for a counted zero, nothing for an unread `null`; the same 12 px `--ink3`, never amber), `polled <age>` pushed
-  right, the full track, then the next row and the older MRs. No `Also:` line — other targets are rows and the rest are older. The first row opens by default,
-  the others are closed, a strip pill opens its row, and nothing is remembered across tickets.
-- **The next step** (`deliveryNext`, `lib/delivery.ts`, spec §4.5's table). Detail only: the card, List, band, filters and the strip's pill keep
-  `deliveryLook`. The track rings the next step's dot with a dashed `--cyan` outline (`data-next`; dashed so it never reads as a reached green step) and
-  writes `next · <word>` — `review`, `fix <n>` (`<n>+` when capped), `re-review`, `fix pipeline`, `re-run`, `merge`, `mark ready` — in cyan under its label;
-  the compact track rings the same dot, and the row's pill reads `next: <word>` in the same accent. Review comes before Pipeline before Merge; a waiting or
-  done row rings nothing and its pill is `deliveryLook(mr).word`.
-- **The next row** (`NextRow`, `.jira-dlv-next`): a hairline, the sentence on a pill at the left (`.jira-dlv-next-text`, ellipsising), then the row's one
-  control and a quiet `Ignore` (`.jira-dlv-next-btns`). The control is the review button (above), a second `JiraRunMenu` for a failed pipeline (`The
-  pipeline failed — fix it in a Run session.`, disabled with `runBlockTitle` while a run is live), `Merge in GitLab ↗` when reviewed and green (the board
-  never merges GitLab), or `GitLab ↗` for a canceled pipeline or a clean draft (`Still a draft — mark it ready in GitLab.`). A row with no sentence, no
-  control and no `Ignore` draws nothing.
-- **Ignore** (spec §4.5.1). It ignores the next step — Review or Pipeline — for that MR in this browser only: the step draws grey with a tick and the word
-  `ignored`, a button titled `ignored in this browser — click to stop ignoring` that un-ignores; the compact dot goes grey and the ring moves on. Stored in
-  `backlog-manager.jira-ignored-steps` (`hooks/useIgnoredSteps.ts`), keyed `<project>!<iid>` with the step's state and a stamp, so a new review round or a
-  new push drops the ignore on read.
-- **Older MRs** (`.jira-dlv-older`), under the expanded pane: a nested fold, closed, `<N> earlier MRs into <target> · <x merged>, <y closed>` (a zero part
-  left out, `<z open>` when there are any). Each row (`.jira-dlv-orow`): the `!iid` link, its state pill, `from <branch>` in mono only when it differs from
-  the representative's, the title, the age; newest first. No older MRs, no fold.
+**The next row** holds the one control for what is next, which only Detail rings: the card, List, band and filters keep the plain reading, so a failed pipeline
+stays red there however often it is ignored here. The board never merges GitLab; a reviewed, green MR gets a link to it. Review is a step of the track rather
+than a row of its own, so a ticket with two open targets offers two review buttons, each on its own MR. The sentence names no product, since which bot reviews
+is the repository's. With review skills, `Review ▾` (mock `Main.dc.html`) offers them also on rows where the bot has no half, because picking a reviewer must
+not wait on the bot's state.
 
 #### 8.9.7 Mentions
 
