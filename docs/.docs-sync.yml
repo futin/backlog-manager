@@ -8,10 +8,14 @@ docs:
     note: backlog-manager
   - path: README.md
     kind: readme
+    budget: 550
+    budget-reason: issue 828 took out what restated code; what is left is contracts, decisions and operational facts (setup, configuration, commands)
   - path: CLAUDE.md
     kind: index
   - path: docs/subsystems/invariants.md
     kind: subsystem
+    budget: 7000
+    budget-reason: issue 828 took out what restated code; what is left is contracts, decisions and operational facts (why each rule holds)
     note: Invariant rationale
   - path: docs/workflows/development.md
     kind: workflow
@@ -21,15 +25,23 @@ docs:
     note: Publishing a change to the skills
   - path: docs/subsystems/api.md
     kind: subsystem
+    budget: 1000
+    budget-reason: issue 828 took out what restated code; what is left is contracts, decisions and operational facts (routes, stores, env keys)
     note: The API
   - path: docs/subsystems/board.md
     kind: subsystem
+    budget: 900
+    budget-reason: issue 828 took out what restated code; what is left is contracts, decisions and operational facts (each view, its settings)
     note: The board (client)
   - path: docs/subsystems/skills.md
     kind: subsystem
+    budget: 700
+    budget-reason: issue 828 took out what restated code; what is left is contracts, decisions and operational facts (CLIs, run files)
     note: The skills
   - path: docs/subsystems/jira.md
     kind: subsystem
+    budget: 900
+    budget-reason: issue 828 took out what restated code; what is left is contracts, decisions and operational facts (Jira calls, credentials)
   - path: docs/workflows/ci.md
     kind: workflow
   - path: docs/subsystems/releases.md

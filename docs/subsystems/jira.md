@@ -69,6 +69,8 @@ The files are named for what they hold; what the names do not say:
   the import's format, `BM_JIRA_MENTIONS_FILE`); the server is its one writer, no skill reads it.
 - `refs.util.ts` is the repo/branch work's one reader of git — every call a read through `runGit`; `branch-choice.util.ts`'s `parseBranchChoice` (400s) and
   `resolveWorkspace` (409s) are shared by `/prompt` and `dispatch-jira`.
+- `worktree-main.util.ts` places a session's folder by plain reads of `.git`, never a git spawn: `mainCheckoutOf` (branch detection) and `sessionFolders`
+  (every folder a session counts as being in — the `jira.controller.ts` sessions rows and the review dispatch's running check).
 - `session-id.util.ts` holds `isSessionId`, the shape a session id must have to be compared, named and put in the dashboard's stop URL; it sits here so the
   draft route and store can use it, and `agents/jira-agents.controller.ts` re-exports it.
 - `jira.module.ts` provides the client as a factory value, the one place a suite swaps in a fake `fetch`. `JiraConfigRepository`, `JiraLinksRepository` and
@@ -353,7 +355,8 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   (`hooks/persistedStore.ts`), and switched by the rail's tree or by `onOpenJiraPage` — the tree's own pair, built in `App` and handed down — never by an
   in-page control. `ticket` (Jira detail tabs spec §2) is one ticket read by key at the main area's width, the key held by `hooks/useJiraTicketKey.ts`, in the
   address as `/?section=jira&ticket=<KEY>` (Jira ticket URL spec; nothing persisted, no rail row); it is a page only while a key is held, and the modal's `Open
-  full page ↗` or a Cmd-, Ctrl- or middle-click on a card, lane header title, list row or Sessions title opens it, by `pushState` with the origin in
+  full page ↗`, the Mentions page's `Open ticket page`, or a Cmd-, Ctrl- or middle-click on a card, lane header title, list row, Sessions title, children-tree
+  row or a mention's key opens it, by `pushState` with the origin in
   `history.state`, so the
   browser's Back returns to the page it was opened from. The rule and its reasons are
   [invariants.md](invariants.md#the-jira-sections-five-pages-are-switched-by-the-rails-tree-and-the-section-is-drawn-only-when-configured).
@@ -426,7 +429,8 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   through the dialog's `sessionWrite`, which reloads the sessions, the status and the board. The waiting question's text is never drawn, only its state
   label. With agents on, a card also carries the `Subagents` disclosure (`ui/SubagentList.tsx`, #611), closed by default and polling the session's
   subagents every 10 s only while open. Under them the history timeline (`<what ran> · ended <age> ago` — `runLabel`'s Run name, or `how` for a link with no action — and `Reopen`), then `Run ▾`. A `starting` reservation is drawn from `GET /api/jira`'s
-  `live[key]`, never from the sessions payload. `Run ▾` is disabled only while a live `run` link exists or a reservation does: `runChipState` is the UNION of a
+  `live[key]`, never from the sessions payload. With the settings read and a repository mapped, `Run ▾` is disabled only while a live `run` link exists or a
+  reservation does: `runChipState` is the UNION of a
   live `run` link in
   the sessions payload and any `status.live` entry (every live `run` link plus the `starting` reservations, never a `branch` or `manual` link), so a Start that
   just landed reads `live` from whichever source saw it first (ruling 95); a landed Start also re-reads the sessions payload at once.
@@ -714,8 +718,9 @@ timer and re-arms at 15 s. For each live link with a session id: a `working` or 
 first such tick at any age, and so does no row once the link is older than `JIRA_LIVE_GRACE_MS` (2 min) — the grace covers absence only, so the Run gate opens
 the tick the row first reads Quiet — and the link ends — `idle`, or `gone` when the list has no row — once the mark is `JIRA_QUIET_MS`
 (2 min) old. A list of 50 rows is full and proves nothing about an absent session, which stays live for the 8-hour backstop. An ended link whose row is
-`working` or `question` again is re-attached on its own entry, unless the row is `stopping` or the link ended after the list read began — a Stop that landed
-during the read, which the next tick judges on new rows. One `setTimeout`, armed after `confirm` and at boot and pending only while some link is live or
+`working` or `question` again is re-attached on its own entry, unless the row is `stopping` or the link ended after the list read began (an `expired` end is
+exempt, being about the link's age) — a Stop that landed during the read, which the next tick judges on new rows. One `setTimeout`, armed after `confirm` and at
+boot and pending only while some link is live or
 Setup maps a repo; an unreadable list (`markUnreachable`) or agents off leaves the store as it was. Its comment holds the long form.
 
 ### The client half of Run (phase 5b)
@@ -854,5 +859,5 @@ rule](invariants.md#a-jira-branch-name-obeys-one-rule-and-jiramjs-carries-its-on
   sources:
     - server/src/jira
   kind: subsystem
-  verified: 677ee012c2639d9cf57569a3bfa2a3d7a03f7e7c
+  verified: 15710a5146fcb6b6662b7fc6095232445cb5910f
 -->

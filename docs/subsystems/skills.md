@@ -201,7 +201,7 @@ and a byte ratchet on the model-invocable total (4,911 B before #557, 2,398 B af
   writer among them whose files nothing else reads at runtime: it reads the run-state directory (`$BM_ORCH_HOME`), the registry (`$BM_REGISTRY_FILE`) and, by
   recorded lease id, a run's driver transcript (`$BM_CLAUDE_PROJECTS`), and its `record` command writes a sweep, the session's labels and the report beside
   them, once, refusing to overwrite.
-- - `skills/backlog-review/tools/review.mjs` — the review's tool, shared by `/backlog-review` and both gates through `references/procedure.md`. `scope` writes
+- `skills/backlog-review/tools/review.mjs` — the review's tool, shared by `/backlog-review` and both gates through `references/procedure.md`. `scope` writes
   the manifest of reviewer groups to `--out`, folding neighbouring groups up to 10 files and 800 changed lines and then, past those limits when it must, down to
   the config's `maxGroups`, and only then picking each group's model by `smallMaxLines` (`--previous` keeps an earlier round's groups for
   a fix loop, whatever the cap); `merge` reads the group reports, proves every
@@ -533,7 +533,7 @@ Nothing is cleaned up without a yes. A refused call that could change something 
 runs an approved one, once.
 
 **One item at a time, each in its own subagent**, which reads `references/finish-item.md` and runs `backlog-execute <id> --finish pr --base <target>` with
-`--fix-rounds` always, and `--continue-from` and `--open-with-findings` as the check and the answers say ([above](#backlog-execute)). An answer without a flag
+`--fix-rounds` always, and `--continue-from` and `--open-with-findings` as the check and the answers say ([above](#the-eleven)). An answer without a flag
 travels as a sentence beside the trigger. `<target>` is the run's `prTarget`, else its `base`. The subagent's last line — a pull request's URL, `held` or `left:
 <why>` — is what the main session records. An item whose change is already on the target needs no session: the main session closes its issue with a comment that
 names the commit.
@@ -572,8 +572,10 @@ size is printed as a `t.diagnostic` line by every `pnpm run test:skills` run, as
 baseline the first record is measured against.
 
 `backlog-execute` and `backlog-groom` keep the same split for the paths an ordinary session never takes: `skills/backlog-execute/references/pr-mode.md` (the
-whole `--finish pr` flow), `skills/backlog-execute/references/backlog-tick.md` (the reasoning and stops behind a session dispatched under a `[backlog-tick]`
-marker) and `skills/backlog-groom/references/backlog-tick.md` (read in full, before `show`, by a groom carrying that marker).
+whole `--finish pr` flow), with `auto-merge.md` (arming and the wait, shared with groom) and `continue-from.md` (read only with `--continue-from`) beside it,
+`skills/backlog-execute/references/backlog-tick.md` (the reasoning and stops behind a session dispatched under a `[backlog-tick]` marker),
+`skills/backlog-groom/references/pr-mode.md` (groom's own `--finish pr` flow), `points.md` beside it (scoring a plan) and
+`skills/backlog-groom/references/backlog-tick.md` (read in full, before `show`, by a groom carrying that marker).
 
 `skills/pr-resolve/references/classify.md` (the worked examples of a mechanical and a judgment conflict, read in full at the classifying step every time — the
 line between the two is that skill's main content) and `skills/jira/references/review.md` (how a Jira Execute Run with `review` on reviews its own commit before
@@ -598,13 +600,15 @@ in the same checkout, since the review state is stored per branch. The two round
 ### `agents/`
 
 The plugin's own agents, one file each, discovered from this root-level directory by Claude Code's own convention — no `.claude-plugin/plugin.json` declaration
-needed. `backlog-reviewer.md` is the read-only reviewer `backlog-orchestrate` dispatches before every merge, `backlog-execute` before a `pr`-mode push, and
+needed. `backlog-reviewer.md` is the read-only reviewer `backlog-orchestrate` dispatches before every merge, `backlog-execute` before its `pr` mode opens a pull
+request, and
 `/backlog-review` on a person's own checkout; each dispatch is one group of the manifest `review.mjs scope` wrote, and its report grammar (`## Coverage`, a
 quoted `anchor:` per finding, earlier findings marked `resolved` or `open`) is the one `review.mjs merge` parses. What its prompt encodes that the file does not
 explain: prose-only drift keeps its severity only where an agent or tool acts on the stale text, and is otherwise a Minor tagged `drift: `, which
 `/backlog-retro` totals as `totals.driftMinors` (#559). It reads the item's `## Plan` / `## Fix` first and its `## Outcome` last, for the contract-sweep,
-red-proof, sibling-sweep (#909: owed only by an item with a `Sibling search:` line) and `Verify <n>:` lines alone (#627: one per `## Verify` item, a missing one
-Important, a `fail` on a change offered as done Critical), so the
+red-proof, sibling-sweep (#909: owed only by an item with a `Sibling search:` line) and `Verify <n>:` lines (#627: one per `## Verify` item, a missing one
+Important, a `fail` on a change offered as done Critical) — and, when the dispatch carries a `refused calls file`, for a claim that rests on a call the
+session was refused and nothing else shows (Important) — so the
 executor's own verdict cannot anchor the review; it quotes the plan line, as `plan: "…"`, in every unkept-promise finding, and files an observable behaviour
 change the plan never asked for as a `[bug]` Minor tagged `unrequested: `, never Critical or Important on that ground. It looks for the repo's own rules in
 `CLAUDE.md` and `.claude/CLAUDE.md` under any heading, since most registered repos have no `## Invariants` section: a broken invariant or hard limit is
@@ -666,5 +670,5 @@ skill's own `SKILL.md` is the authority on how that skill behaves; this doc is t
     - skills
     - agents
   kind: subsystem
-  verified: 9df7c51b6bbef5a82811b3eeda09f0f2dcefcbb8
+  verified: 15710a5146fcb6b6662b7fc6095232445cb5910f
 -->

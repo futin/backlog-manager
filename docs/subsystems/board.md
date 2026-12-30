@@ -213,8 +213,9 @@ view under `board/orchestrate/` over the one `OrchestrateDraft` the hook returns
    `github`. Settings is pre-project, so it lists `pr` for every project and leaves the refusal to the sheet and to the server's 400.
 
 **Run on, when more than one machine can take the launch.** `components/ui/RunOn.tsx` draws one toggle card per machine at the top of both the launch sheet and
-Orchestrate step 3, and nothing below two machines, so a files project or a setup with no remote is the sheet it always was. A machine the server did not offer
-is drawn disabled with its reason in the card. `useRunOn(project, homeCeiling)` owns the state: one `GET /api/dashboards/offers?project=` per sheet open (`useOffers`), the
+Orchestrate step 3, and nothing below two machines, so a setup with no other entry is the sheet it always was, as is a files project with no
+entry at Home's own address. A machine the server did not offer is drawn disabled with its reason in the card. `useRunOn(project, homeCeiling)` owns the state:
+one `GET /api/dashboards/offers?project=` per sheet open (`useOffers`), the
 pick held as `null` until a person clicks and otherwise derived from the offers (`defaultMachine` — the suggestion, else the first offered, else home), so a
 sheet that opens before the answer lands is on home and moves to the suggestion when it arrives, and a person who has already clicked is never moved. A remote
 pick LOCKS Finish and Merge mode to `pr` (the controls read as PR with the reason beside them) and narrows model and effort to the machine's lists and the
@@ -222,7 +223,8 @@ permission mode to that machine's `maxPermission` (none named reads as `plan`; t
 keeping its "default" option first; a narrowed-away model or effort shows the Settings default (or the first listed) and switching back to home restores the
 Settings default — not the person's pre-lock pick — while Finish and Merge are derived and come back for free. `''`, the "default", is never narrowed: it goes
 out as no key on every machine, and the server fills a remote's model from that machine's list and sends no effort at all (final-review I4). The button reads
-`Start on <label>`, and the request carries `machine` only for a remote pick — a home pick sends today's body, byte for byte. A failed offers read with nothing
+`Start on <label>`, and the request carries `machine` for every pick but Home, a second entry of this machine included — a home pick sends today's body, byte
+for byte. A failed offers read with nothing
 to show is home, with a warning note (`OFFERS_FAILED_TEXT`), because blocking a local launch on a fan-out to other machines would make the board's only launch
 path depend on them. The launched panel's link goes to the machine the launch was sent to, recorded at the send: home (a second entry of this machine included)
 through Settings' `linkBase` as `open in dashboard ↗`, a remote through its offer's `url` as `open in <label>'s dashboard ↗`, and a remote with no `url` shows
@@ -246,8 +248,9 @@ the frontmatter silent. The window is judged against a clock that ticks at least
 open for days still ages its items (#884).
 
 So the first load after upgrading moves genuinely old, never-touched items off the Board. Nothing is lost: grooming one refreshes the stamp and it is back at
-the next load. Two things outrank the arithmetic outright — an item a skill session is working right now, and an item a live orchestrator run has claimed —
-because neither is neglected, whatever its own stamps say: a run writes `started:` inside its own worktree, so the copy the board renders stays silent for the
+the next load. Three things outrank the arithmetic outright — an item a skill session is working right now, an item a live orchestrator run has
+claimed, and an item on hold for a person — because none of them is neglected, whatever its own stamps say: a run writes `started:` inside its own worktree, so
+the copy the board renders stays silent for the
 whole run. Tasks are the exception and never leave — a task rotting for six weeks is a fact to look at, so it keeps its column and gains a `stale` marker
 instead.
 
@@ -467,7 +470,8 @@ answer — the change may or may not be saved` instead and reads the setting aga
 the server's own sentence, on this card and on the four below that save the same way (#1024).
 
 The `Time zone` card (`TimeZoneGroup`, #241), on General: one `Select` over the platform's zones, its first option `Each browser's own (<this browser's zone>)`
-— unset, `null` on the wire. It writes the `timezone` setting through `POST /api/settings/timezone`, drawn from the POST's own canonical answer. The value is
+— unset, `null` on the wire. It writes the `timezone` setting through `POST /api/settings/timezone`: the pick is drawn at once, then the POST's own canonical
+answer. The value is
 the zone EVERY reading on the board is drawn in — a run's clocks, the Runs list's day groups, the range windows, the tracker's and a machine's reset clocks,
 Archive's month groups — so a phone, a laptop and a tailnet browser read one clock for one run. It is read once per page load by `TimeZoneProvider`;
 `lib/time-zone.ts` is the one home of the zone math, and `test/guards/time-zone-guard.test.ts` refuses a `Date`'s local getters and setters and the locale
@@ -565,7 +569,8 @@ One shell-level chip and two item readings (task-45, [spec](../superpowers/specs
   page keeps a `MergeRecord` and draws the row from it in place (`Merged into <base> · <method> · <age>`) until nothing is merging and the newest landing has
   been held `FOLD_MIN_HOLD_MS` (1.5 s), when the held rows fold into receipts (each repo keeping its newest `DEPARTED_KEEP`). A refused merge folds nothing;
   past `MERGE_ANSWER_CAP_MS` (30 s) the row stops saying `merging…` and the outcome line reads `no answer from GitHub yet — the next read shows whether it
-  merged`. A POST is never aborted, so a late answer is still honoured. A Merge answered `merged`/`already-merged` then syncs that PR's repo (#505): one
+  merged`. That cap aborts nothing, so a late answer is still honoured, until `sendJson`'s own deadline (`WRITE_FETCH_TIMEOUT_MS`) aborts the
+  POST. A Merge answered `merged`/`already-merged` then syncs that PR's repo (#505): one
   `postSweep('github', <repo>)` before the page's own re-read, and on `ok` the shell's trackers `reload()`, so the merge's closed issues and the repo's other
   PRs are current without a press of Sync. No other outcome posts one; a refused sweep is silent; it does not go through `useSweep`, so the GitHub pill's
   spinner does not turn. **Refresh.** The band's `Refresh` chip, Cards' head icon and the List's repo chip are three controls on one state: `press(repo | null)`
@@ -843,5 +848,5 @@ with the failure each one encodes. Not restated here.
     - client/src
     - shared/types.ts
   kind: subsystem
-  verified: 9df7c51b6bbef5a82811b3eeda09f0f2dcefcbb8
+  verified: 15710a5146fcb6b6662b7fc6095232445cb5910f
 -->

@@ -67,8 +67,8 @@ a tick executes — a job's `--max-plans` / `--max-prs` / `--max-usage` / `--max
 read by `review.mjs`, [api.md](subsystems/api.md#settings--the-reviewer)) and `headless.json` (the plugin allowlist an orchestrator run's per-item sessions load;
 `POST /api/settings/headless`, read by `orchestrate.mjs headless-settings` at every launch, [api.md](subsystems/api.md#settings--the-orchestrators-plugin-allowlist)).
 Everything else the server owns is MongoDB, not a file, and no skill ever talks to it: the Jira settings ([jira.md](subsystems/jira.md)), the machine list a launch can
-go to ([remote-machine.md](workflows/remote-machine.md)), the board's one shared time zone, the tracker and GitLab sync intervals, the watchdog's config, the Jira link
-store ([jira.md](subsystems/jira.md#the-link-store)) and the mentions the reader dismissed, with their reply drafts and marks
+go to ([remote-machine.md](workflows/remote-machine.md)), the board's one shared time zone, its saved table column widths, the tracker and GitLab sync
+intervals, the watchdog's config, the Jira link store ([jira.md](subsystems/jira.md#the-link-store)) and the mentions the reader dismissed, with their reply drafts and marks
 ([jira.md](subsystems/jira.md#mentions-jira-mentions-phase-1-spec)). The files those used to be are read once, at first boot, and renamed `.migrated-<ISO>`
 ([api.md](subsystems/api.md#database--the-state-store)).
 
@@ -128,8 +128,8 @@ rail ends in a version chip that opens a What's new drawer of every release, rea
 
 Eleven skills under `skills/`, the CLIs beneath them, each the only writer of its own home where it has one ([Interfaces](subsystems/skills.md#interfaces)
 names them), and two agents under
-`agents/`: one the orchestrator dispatches per file group to review an item's branch before it merges (and execute, before a `pr`-mode push; a Jira Execute Run,
-before its transition; and `/backlog-review`, on any checkout), and one that checks each new Critical or Important finding of that review against the code
+`agents/`: one the orchestrator dispatches per file group to review an item's branch before it merges (and execute, before its `pr` mode opens a pull request; a
+Jira Execute Run, before its transition; and `/backlog-review`, on any checkout), and one that checks each new Critical or Important finding of that review against the code
 before it can drive a fix loop, and each clean claim the reviewer tagged `[risk]`, on an approve too.
 `backlog-orchestrate` is the only skill that merges into a base — it works one item per worktree and merges each into the run's base branch (`main` unless the run
 was given `--base`), or leaves a reviewed branch per item in branch mode, or — in PR mode, tracker projects only — merges them onto a run branch of its own and
@@ -159,5 +159,5 @@ the reasoning. If the tiers ever disagree, the code and its tests decide — but
     - agents
     - docs/.docs-sync.yml
   kind: overview
-  verified: 9df7c51b6bbef5a82811b3eeda09f0f2dcefcbb8
+  verified: 15710a5146fcb6b6662b7fc6095232445cb5910f
 -->

@@ -94,5 +94,5 @@ one.
     - scripts/sync-plugin.test.mjs
     - .claude-plugin
   kind: workflow
-  verified: 677ee012c2639d9cf57569a3bfa2a3d7a03f7e7c
+  verified: 15710a5146fcb6b6662b7fc6095232445cb5910f
 -->
