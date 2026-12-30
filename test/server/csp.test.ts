@@ -13,7 +13,7 @@ import { REGISTRY_FILE } from '../../server/src/registry/registry.service';
 import { CSP_POLICY, applySecurityMiddleware } from '../../server/src/security';
 import { clientDistModules } from '../../server/src/static';
 import { renderMarkdown } from '../../client/src/lib/markdown';
-import viteConfig from '../../vite.config';
+import { build } from '../../vite.settings';
 import { listenLoopback } from '../helpers/app';
 import { makeRegistry } from '../helpers/store';
 
@@ -124,7 +124,7 @@ describe('Content-Security-Policy header', () => {
  */
 describe('the client build fits the CSP', () => {
   type InlineLimit = number | ((filePath: string, content: Buffer) => boolean | undefined);
-  const limit = (viteConfig as { build?: { assetsInlineLimit?: InlineLimit } }).build?.assetsInlineLimit;
+  const limit = (build as { assetsInlineLimit?: InlineLimit }).assetsInlineLimit;
 
   it('never inlines a font, so default-src never has to admit data:', () => {
     expect(typeof limit).toBe('function');

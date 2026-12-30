@@ -69,7 +69,7 @@ brief — read that rule file.**
 | `jira.md` | `server/src/jira/**`, `server/src/agents/jira-*.ts`, `skills/jira/**`, `docker-compose.yml`, `shared/jira-branch.ts`, `server/src/agents/session-stop.util.ts` |
 | `orchestrator.md` | `skills/backlog-orchestrate/**`, `server/src/orchestrator/**`, `shared/agent.ts`, `skills/backlog-retro/tools/lib/paths.mjs`, `skills/backlog-retro/tools/lib/reviews.mjs`, `server/src/agents/agents.*.ts`, `server/src/agents/orchestrate-args.service.ts`, `server/src/tracker/map-issue.ts`, `client/src/lib/remote-starting.ts`, `client/src/components/RunControls.tsx`, `server/src/agents/watchdog.service.ts` |
 | `scripts.md` | `scripts/**`, `package.json`, `pnpm-workspace.yaml`, `docker-compose*.yml` |
-| `security.md` | `server/src/*.ts`, `vite.config.ts`, `docker-compose.yml`, `server/src/jira/env.util.ts`, `server/src/jira/refs.util.ts`, `server/src/hub/**`, `server/src/gitlab/**` |
+| `security.md` | `server/src/*.ts`, `vite.config.ts`, `vite.settings.ts`, `docker-compose.yml`, `server/src/jira/env.util.ts`, `server/src/jira/refs.util.ts`, `server/src/hub/**`, `server/src/gitlab/**` |
 | `skills.md` | `skills/**`, `agents/**`, `server/src/tick/tick.service.ts`, `server/src/tick/tick-breaker.util.ts`, `scripts/sync-plugin.mjs` |
 | `tests.md` | `test/**`, `.claude/rules/**` |
 | `tick.md` | `server/src/tick/**`, `skills/backlog-tick/tools/tick.mjs`, `skills/backlog-tick/tools/tick-breaker.mjs` |
@@ -178,6 +178,7 @@ happened.
     - package.json
     - docker-compose.yml
     - vite.config.ts
+    - vite.settings.ts
     - pnpm-workspace.yaml
   kind: index
   verified: 15710a5146fcb6b6662b7fc6095232445cb5910f

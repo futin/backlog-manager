@@ -16,5 +16,5 @@
     "incremental": true,
     "jsx": "react-jsx"
   },
-  "include": ["server/**/*", "shared/**/*", "client/**/*", "test/**/*", "vite.config.ts"]
+  "include": ["server/**/*", "shared/**/*", "client/**/*", "test/**/*"]
 }

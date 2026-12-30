@@ -1833,9 +1833,9 @@ cases), green after. The shim is deliberately not committed — a permanently sh
 ## Loopback bind is the access control (except where noted)
 
 Nothing in this stack has auth in front of it — the item-body route reads every registered project's backlog files straight off disk — so loopback is the access
-control. `BM_BIND` is the single knob for the bind (`main.ts` and `vite.config.ts` read the same variable); `docker-compose.yml` sets it to `0.0.0.0` in both
+control. `BM_BIND` is the single knob for the bind (`main.ts` and `vite.settings.ts` read the same variable); `docker-compose.yml` sets it to `0.0.0.0` in both
 services because there the loopback _publish_ is the boundary and a container-loopback bind would just hide the port. Reach it from another device with your own
-`tailscale serve` in front of the loopback port, which is also what makes `allowedHosts: ['.ts.net']` in `vite.config.ts` meaningful — that list is never
+`tailscale serve` in front of the loopback port, which is also what makes `allowedHosts: ['.ts.net']` in `vite.settings.ts` meaningful — that list is never
 consulted for a bare IP, so it protects nothing on a wildcard bind. With `BM_AGENTS` on, that bind is no longer standing in front of a read surface alone: it
 also fronts a POST that spawns a Claude Code session with file-write permission in another repo. That is a boundary a browser inside the loopback does not
 respect at all, which is exactly why the origin and content-type guard on those two routes exists — the bind and the guard cover different attackers, and
@@ -1887,7 +1887,7 @@ applier was renamed from `applySecurityHeaders` when the gate landed, because it
   open that port itself; since bug-33 the suite opens it through `listenLoopback` and supertest only dials it. The Host header is unchanged, which is the whole
   of what this rule reads.)
 - **`localhost`.**
-- **Any `.ts.net` name.** `pnpm run tailnet` is the one documented remote path, and this mirrors `vite.config.ts`'s `allowedHosts: ['.ts.net']` deliberately, so
+- **Any `.ts.net` name.** `pnpm run tailnet` is the one documented remote path, and this mirrors `vite.settings.ts`'s `allowedHosts: ['.ts.net']` deliberately, so
   the API and the dev server answer to the same set. A tailnet name is minted by Tailscale for a node, not by whoever registers a domain. Matched at a label
   boundary at the **end** of the hostname: `evilts.net` and `ts.net.evil.test` both fail.
 - **`BM_ALLOWED_HOSTS`** — comma-separated, trimmed, lowercased, empty entries ignored; a leading `.` is a suffix match, anything else is exact. The escape

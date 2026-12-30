@@ -1,6 +1,9 @@
 import 'reflect-metadata';
 
-import viteConfig from '../../vite.config';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import * as viteSettings from '../../vite.settings';
 import { HealthController } from '../../server/src/health/health.controller';
 import { ItemsController } from '../../server/src/items/items.controller';
 import { AgentsController } from '../../server/src/agents/agents.controller';
@@ -19,7 +22,7 @@ import { GitlabController } from '../../server/src/gitlab/gitlab.controller';
 const CONTROLLERS = [HealthController, ItemsController, AgentsController, OrchestratorController, GitlabController];
 
 type ViteServer = { host?: string | boolean; proxy?: Record<string, unknown> };
-const server = (viteConfig as { server?: ViteServer }).server ?? {};
+const server: ViteServer = viteSettings.server;
 
 describe('vite dev proxy', () => {
   const proxy = server.proxy ?? {};
@@ -49,5 +52,33 @@ describe('vite dev server bind', () => {
   it('binds loopback unless BM_BIND says otherwise', () => {
     expect(process.env.BM_BIND).toBeUndefined();
     expect(server.host).toBe('127.0.0.1');
+  });
+});
+
+/**
+ * The two suites that pin these settings (this one and test/server/csp.test.ts) import vite.settings.ts, because Vite 8 and its React plugin are ES modules
+ * only and jest cannot load vite.config.ts. That is only worth something while Vite uses the same objects, so the config is read here as text: it takes
+ * `server` and `build` from the settings file, hands both on by name, and sets none of the pinned keys itself.
+ */
+describe('vite.config.ts hands the tested settings to Vite', () => {
+  // Comments out first, or prose that names a key would count as setting it.
+  const source = readFileSync(join(__dirname, '..', '..', 'vite.config.ts'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '');
+
+  it('imports server and build from the settings file', () => {
+    const names = /import\s*\{([^}]*)\}\s*from\s*'\.\/vite\.settings(?:\.ts)?'/.exec(source)?.[1] ?? '';
+    expect(names.split(',').map((name) => name.trim()).filter(Boolean).sort()).toEqual(['build', 'server']);
+  });
+
+  it('passes both on unchanged', () => {
+    const config = /defineConfig\(\{([\s\S]*)\}\)/.exec(source)?.[1] ?? '';
+    expect(config).toMatch(/(^|[\s,])server\s*(,|$)/);
+    expect(config).toMatch(/(^|[\s,])build\s*(,|$)/);
+    expect(config).not.toMatch(/\b(server|build)\s*:/);
+  });
+
+  it.each(['host', 'proxy', 'allowedHosts', 'assetsInlineLimit'])('sets no %s of its own', (key) => {
+    expect(source).not.toMatch(new RegExp(`\\b${key}\\s*:`));
   });
 });

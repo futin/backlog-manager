@@ -105,7 +105,7 @@ export class SameOriginPostGuard implements CanActivate {
  * security gain: a page served over http from this exact host:port is not an
  * attacker we are defending against, since it IS this app.
  *
- * The dev proxy stays inside this too: `vite.config.ts` sets no
+ * The dev proxy stays inside this too: `vite.settings.ts` sets no
  * `changeOrigin`, so a request through :5177 arrives with `Host: localhost:5177`
  * and `Origin: http://localhost:5177` — a match.
  *
