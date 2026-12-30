@@ -31,7 +31,7 @@
   "exclude": [
     "server/src/main.ts",
     "client/src/main.tsx",
-    "server/src/hub/lookout-widgets.d.ts",
+    "client/src/css.d.ts",
     "server/src/database/store-importer.ts",
     "client/src/components/board/orchestrate/types.ts",
     "client/src/components/github/pr-layout-props.ts",

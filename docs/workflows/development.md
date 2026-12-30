@@ -124,9 +124,10 @@ An orchestrator run verifies an item with the same three, resolved off [`package
 builds into the same bind-mounted tree. A host `pnpm run typecheck` then dies on `error TS5033: … EACCES`, with nothing wrong with the code. Deleting `dist/`
 does not fix it: the next `docker compose up` recreates it as root.
 
-`typecheck` then runs `tsc -p tsconfig.vite.json`, which covers `vite.config.ts` alone. Vite 8 and its React plugin ship as ES modules only, and the main
-`tsconfig.json` resolves CommonJS and cannot find them. That is also why the `server` and `build` settings sit in `vite.settings.ts`, which imports nothing
-from Vite: jest can load that file, and the bind, proxy and font checks read it.
+`typecheck` then runs `tsc -p tsconfig.vite.json`, which covers `vite.config.ts` alone and checks it as the ES module Vite loads it as; the main
+`tsconfig.json` compiles to CommonJS and does not include it. Vite 8 and its React plugin ship as ES modules only, which jest's CommonJS loader cannot load.
+That is why the `server` and `build` settings sit in `vite.settings.ts`, which imports nothing from Vite: jest can load that file, and the bind, proxy and
+font checks read it.
 
 Nest 12 ships as ES modules only as well. Node 22.12 and later loads those through `require`, so the CommonJS server build needs nothing, but jest's own loader
 cannot. [`test/helpers/nest-esm-transform.js`](../../test/helpers/nest-esm-transform.js) compiles the `@nestjs` packages to CommonJS for it, wired in

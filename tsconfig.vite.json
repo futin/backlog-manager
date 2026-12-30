@@ -1,5 +1,5 @@
 {
-  // vite.config.ts alone: Vite 8 and its React plugin are ES modules only, which the main config's CommonJS resolution cannot find. `pnpm run typecheck` runs
+  // vite.config.ts alone, checked as the ES module Vite loads it as; the main config compiles to CommonJS and does not include it. `pnpm run typecheck` runs
   // both configs. Not incremental, so this one never writes a build-info file into dist/ (docs/workflows/development.md, Verification).
   "extends": "./tsconfig.json",
   "compilerOptions": {
