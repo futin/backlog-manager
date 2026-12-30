@@ -45,6 +45,8 @@ function item(id: string, section: Section, over: Partial<BacklogItem> = {}): Ba
 }
 
 const free = (): null => null;
+/** Nothing has aged off the Board. */
+const none = (): boolean => false;
 const ids = (rows: GroomRow[]): string[] => rows.map((row) => row.item.id);
 const tick = (rows: GroomRow[], selected: string[], section: Section) => sectionTicks(rows, selected).find((s) => s.section === section);
 
@@ -52,7 +54,7 @@ const MIXED = [item('task-1', 'tasks'), item('idea-1', 'ideas'), item('ref-1', '
 
 describe('groomRows', () => {
   it('lists every open item whose next step is a groom, section by section, each section in the order the board gave', () => {
-    expect(ids(groomRows(MIXED, free))).toEqual(['bug-1', 'ref-1', 'ref-2', 'idea-1', 'task-1']);
+    expect(ids(groomRows(MIXED, free, none))).toEqual(['bug-1', 'ref-1', 'ref-2', 'idea-1', 'task-1']);
   });
 
   it('leaves out a groomed item, a closed one and an out-of-scope one', () => {
@@ -64,30 +66,42 @@ describe('groomRows', () => {
         item('oos-1', 'out-of-scope', { status: 'open' }),
         item('bug-2', 'bugs')
       ],
-      free
+      free,
+      none
     );
     expect(ids(rows)).toEqual(['bug-2']);
   });
 
   it('keeps a blocked item, with its reason', () => {
-    const rows = groomRows(MIXED, (i) => (i.id === 'ref-1' ? 'somebody is on it' : null));
+    const rows = groomRows(MIXED, (i) => (i.id === 'ref-1' ? 'somebody is on it' : null), none);
     expect(rows.find((row) => row.item.id === 'ref-1')?.block).toBe('somebody is on it');
     expect(rows.filter((row) => row.block === null)).toHaveLength(4);
+  });
+
+  it('leaves out an archived item, a blocked one too, so neither its section count nor the opening ticks have it', () => {
+    const rows = groomRows(MIXED, (i) => (i.id === 'ref-2' ? 'taken' : null), (i) => i.id === 'ref-1' || i.id === 'ref-2');
+    expect(ids(rows)).toEqual(['bug-1', 'idea-1', 'task-1']);
+    expect(openingSelection(rows)).toEqual(['bug-1', 'task-1']);
+    expect(tick(rows, [], 'refactors')).toMatchObject({ total: 0, disabled: true });
+  });
+
+  it('drops a ticked item that is archived while the sheet is open from what Start sends', () => {
+    expect(selectedIds(groomRows(MIXED, free, (i) => i.id === 'ref-1'), ['bug-1', 'ref-1'])).toEqual(['bug-1']);
   });
 });
 
 describe('the opening selection', () => {
   it('is every eligible bug, refactor and task, and no idea', () => {
-    expect(openingSelection(groomRows(MIXED, free))).toEqual(['bug-1', 'ref-1', 'ref-2', 'task-1']);
+    expect(openingSelection(groomRows(MIXED, free, none))).toEqual(['bug-1', 'ref-1', 'ref-2', 'task-1']);
   });
 
   it('holds no blocked row', () => {
-    expect(openingSelection(groomRows(MIXED, (i) => (i.id === 'ref-1' ? 'taken' : null)))).toEqual(['bug-1', 'ref-2', 'task-1']);
+    expect(openingSelection(groomRows(MIXED, (i) => (i.id === 'ref-1' ? 'taken' : null), none))).toEqual(['bug-1', 'ref-2', 'task-1']);
   });
 });
 
 describe('section boxes', () => {
-  const rows = groomRows(MIXED, free);
+  const rows = groomRows(MIXED, free, none);
 
   it('come in the order Bugs, Refactors, Ideas, Tasks, each with its count of eligible items', () => {
     expect(sectionTicks(rows, []).map(({ label, total }) => [label, total])).toEqual([
@@ -104,12 +118,12 @@ describe('section boxes', () => {
   });
 
   it('do not wait for a blocked row, and do not count it', () => {
-    const held = groomRows(MIXED, (i) => (i.id === 'ref-2' ? 'taken' : null));
+    const held = groomRows(MIXED, (i) => (i.id === 'ref-2' ? 'taken' : null), none);
     expect(tick(held, ['ref-1'], 'refactors')).toMatchObject({ ticked: true, total: 1, disabled: false });
   });
 
   it('are disabled and unticked with nothing eligible, blocked rows or none at all', () => {
-    const held = groomRows(MIXED, (i) => (i.section === 'refactors' ? 'taken' : null));
+    const held = groomRows(MIXED, (i) => (i.section === 'refactors' ? 'taken' : null), none);
     expect(tick(held, ['ref-1', 'ref-2'], 'refactors')).toMatchObject({ ticked: false, total: 0, disabled: true });
     expect(tick([], [], 'bugs')).toMatchObject({ ticked: false, total: 0, disabled: true });
   });
@@ -122,7 +136,7 @@ describe('section boxes', () => {
 });
 
 describe('what is selected', () => {
-  const rows = groomRows(MIXED, free);
+  const rows = groomRows(MIXED, free, none);
 
   it('reads in the order the rows are drawn, not the order they were ticked', () => {
     expect(selectedIds(rows, toggleRow(toggleRow([], 'task-1'), 'bug-1'))).toEqual(['bug-1', 'task-1']);
@@ -133,21 +147,22 @@ describe('what is selected', () => {
   });
 
   it('drops an item that became blocked while the sheet was open', () => {
-    const later = groomRows(MIXED, (i) => (i.id === 'ref-1' ? 'taken' : null));
+    const later = groomRows(MIXED, (i) => (i.id === 'ref-1' ? 'taken' : null), none);
     expect(selectedIds(later, ['bug-1', 'ref-1'])).toEqual(['bug-1']);
   });
 
   it('drops an item that was groomed while the sheet was open', () => {
     const later = groomRows(
       MIXED.map((i) => (i.id === 'bug-1' ? { ...i, groomed: true } : i)),
-      free
+      free,
+      none
     );
     expect(selectedIds(later, ['bug-1', 'ref-1'])).toEqual(['ref-1']);
   });
 
   it('never takes in an item filed meanwhile, also when its section box was ticked', () => {
     const picked = toggleSection(rows, [], 'refactors');
-    const later = groomRows([...MIXED, item('ref-3', 'refactors')], free);
+    const later = groomRows([...MIXED, item('ref-3', 'refactors')], free, none);
     expect(ids(later)).toContain('ref-3');
     expect(selectedIds(later, picked)).toEqual(['ref-1', 'ref-2']);
     expect(tick(later, picked, 'refactors')).toMatchObject({ ticked: false, total: 3 });

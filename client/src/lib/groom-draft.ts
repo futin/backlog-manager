@@ -37,9 +37,17 @@ export function groomWarning(count: number): string | null {
 /**
  * Every open item whose next step is a groom, by the same `deriveAction` its card's button and the server read. A blocked one stays, with its reason: an item
  * missing from a list this long reads as a bug, and "somebody is on it" is the answer to it.
+ *
+ * An archived one does not stay: it is on the Archive page, not the Board this sheet opens over, and it would open ticked, so one press would spend a session on
+ * the items nobody has touched in weeks. Its own card in Archive still grooms it. `isArchived` is `leavesBoard` (lib/item-stale.ts) as the Board asks it, handed
+ * in and required, so the list and the Board cannot come to disagree about which items are left.
  */
-export function groomRows(items: readonly BacklogItem[], blockFor: (item: BacklogItem) => string | null): GroomRow[] {
-  const open = items.filter((item) => item.status === 'open' && deriveAction(item) === 'groom');
+export function groomRows(
+  items: readonly BacklogItem[],
+  blockFor: (item: BacklogItem) => string | null,
+  isArchived: (item: BacklogItem) => boolean
+): GroomRow[] {
+  const open = items.filter((item) => item.status === 'open' && deriveAction(item) === 'groom' && !isArchived(item));
   return GROOM_SECTIONS.flatMap(({ section }) => open.filter((item) => item.section === section).map((item) => ({ item, block: blockFor(item) })));
 }
 

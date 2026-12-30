@@ -433,6 +433,7 @@ describe('the Orchestrate sheet Reviewer section', () => {
           now={Date.now()}
           executeBlock={null}
           groomBlockFor={() => null}
+          isArchived={() => false}
           starting={false}
           onClose={() => {}}
           refresh={() => {}}

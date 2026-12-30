@@ -26,7 +26,7 @@ export function GroomItemsStep({ draft, starting }: { draft: GroomDraft; startin
         One session grooms the ticked items in order. It leaves an item it cannot settle without you, and you answer those together at the end.
       </div>
       {rows.length === 0 ? (
-        <div className="drawer-empty">nothing in this project is waiting for a groom</div>
+        <div className="drawer-empty">nothing on this project’s board is waiting for a groom</div>
       ) : (
         <>
           <div className="groom-pinned">

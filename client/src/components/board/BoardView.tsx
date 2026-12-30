@@ -430,7 +430,8 @@ export default function BoardView({ source }: { source: SourceSection }) {
      `runBlockFor` below reads the full list. */
   /* The "In progress" filter's aged half (#227): `matches` let every claimed item through unaged, and a stale claim is not live work. Applied here, the
      first line that has the clock. */
-  const visible = matched.filter((i) => (status !== 'started' || liveRank(i, runStageFor(i), now) < 2) && !leavesBoard(i, settings.staleDays, now, runs));
+  const isArchived = (item: BacklogItem): boolean => leavesBoard(item, settings.staleDays, now, runs);
+  const visible = matched.filter((i) => (status !== 'started' || liveRank(i, runStageFor(i), now) < 2) && !isArchived(i));
 
   /* The marker a surviving stale card wears — in practice only ever a task,
      since `leavesBoard` has already taken every other stale section out of
@@ -882,6 +883,7 @@ export default function BoardView({ source }: { source: SourceSection }) {
           // All three asked of `orchestrating`, never of the toolbar's current filter, for the reason `projectName` above is.
           executeBlock={executeBlock(orchestrating, runs, starting)}
           groomBlockFor={groomBlockFor}
+          isArchived={isArchived}
           starting={starting.some((s) => s.project === orchestrating)}
           onClose={() => setOrchestrating(null)}
           // Either side's Start: a run shows in the runs, a groom in the groups.

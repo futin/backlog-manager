@@ -699,7 +699,8 @@ what a single groom costs, so several items in one session cost far less than on
 disabled and its reason in words, while a run is live or starting in the project; the two sides keep their picks when switched.
 
 1. **Items.** A box per section, Bugs, Refactors, Ideas and Tasks, over one row per open item whose next step is a groom. Everything but the ideas opens ticked,
-   because an idea most often needs the user. A blocked item stays listed with the reason its own card would give and cannot be ticked. The ticks are ids: an
+   because an idea most often needs the user. An item that has aged into Archive (`leavesBoard`, handed down by `BoardView` as `isArchived`) is not listed; its
+   own card in Archive still grooms it. A blocked item stays listed with the reason its own card would give and cannot be ticked. The ticks are ids: an
    item filed while the sheet is open joins the list unticked, and one that became blocked leaves the count and the request instead of failing the whole Start.
    Above 8 items a warning says that later plans tend to get thinner; it never refuses. While a run is starting every item is held, so one sentence stands in
    for the list.

@@ -293,6 +293,25 @@ describe('toolbar Orchestrate button', () => {
     expect(within(sheet).getByRole('checkbox', { name: 'select task-78' })).toBeDisabled();
   });
 
+  it('leaves what aged into Archive out of the Groom list, and keeps an old task, which never leaves the Board', async () => {
+    const old = { created: daysAgoDate(90), groomed: null };
+    stub({
+      items: [
+        fakeItem({ id: 'ref-1', section: 'refactors', groomed: null }),
+        fakeItem({ ...old, id: 'ref-2', section: 'refactors' }),
+        fakeItem({ ...old, id: 'idea-1', section: 'ideas' }),
+        fakeItem({ ...old, id: 'bug-1', section: 'bugs', groomed: false }),
+        fakeItem({ ...old, id: 'task-1', groomed: false })
+      ]
+    });
+    await renderNarrowed();
+    await userEvent.click(await screen.findByRole('button', { name: 'Orchestrate' }));
+    const sheet = await screen.findByRole('dialog', { name: 'orchestrate alpha' });
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Groom' }));
+    expect(within(sheet).getAllByRole('checkbox', { name: /^select / }).map((box) => box.getAttribute('aria-label'))).toEqual(['select ref-1', 'select task-1']);
+    expect(within(sheet).getByText('2 of 2 selected · 1 session')).toBeInTheDocument();
+  });
+
   it('says why in the sheet, in place of the list, while a run is starting', async () => {
     stub({ starting: [{ project: '/abs/alpha', requestedAt: new Date().toISOString() }], items: [fakeItem({ id: 'task-77', groomed: false })] });
     await renderNarrowed();
@@ -633,6 +652,7 @@ describe('OrchestrateSheet', () => {
           now={Date.now()}
           executeBlock={null}
           groomBlockFor={() => null}
+          isArchived={() => false}
           starting={false}
           onClose={onClose}
           refresh={refresh}

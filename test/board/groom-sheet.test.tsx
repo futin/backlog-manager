@@ -93,6 +93,7 @@ async function renderSheet(props: SheetProps = {}) {
         now={Date.now()}
         executeBlock={null}
         groomBlockFor={() => null}
+        isArchived={() => false}
         starting={false}
         onClose={onClose}
         refresh={refresh}
@@ -234,7 +235,15 @@ describe('the items step', () => {
     stub();
     await renderSheet({ items: [item('bug-1', 'bugs', { groomed: true })] });
     await toGroom();
-    expect(screen.getByText('nothing in this project is waiting for a groom')).toBeInTheDocument();
+    expect(screen.getByText('nothing on this project’s board is waiting for a groom')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'next' })).toBeDisabled();
+  });
+
+  it('says the same when everything left to groom is archived', async () => {
+    stub();
+    await renderSheet({ isArchived: () => true });
+    await toGroom();
+    expect(screen.getByText('nothing on this project’s board is waiting for a groom')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'next' })).toBeDisabled();
   });
 
