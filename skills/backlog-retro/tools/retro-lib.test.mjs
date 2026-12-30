@@ -638,6 +638,11 @@ test('fitRates refuses to fit too little, or a singular system', async () => {
 test('priceTokens multiplies each token count by its own rate', async () => {
   const { priceTokens } = await import('./lib/rates.mjs');
   assert.equal(priceTokens({ cacheRead: 2e6, cacheCreation: 0, output: 0, input: 0 }, TEST_RATES), 1.0);
+  // Every count and every rate is different, so a kind priced at another kind's rate changes the sum.
+  const rates = { cacheRead: 2, cacheCreation: 3, output: 5, input: 7 };
+  assert.equal(priceTokens({ cacheRead: 1, cacheCreation: 10, output: 100, input: 1000 }, rates), 7532);
+  // A missing count adds nothing, and does not turn the sum into NaN.
+  assert.equal(priceTokens({ cacheRead: 1, cacheCreation: 10, input: 1000 }, rates), 7032);
 });
 
 test('readDriver measures the orchestrating session from its own transcript', async (t) => {
@@ -947,6 +952,29 @@ test('computePrevious differences every headline measure against the record', as
   assert.equal(previous.generatedAt, '2026-09-06T21:03:30.697Z');
 });
 
+// One label out of one is 1 with or without the division, so the shares need a record with several labels.
+test('computePrevious reports each label as its share of all the labels in the record', async (t) => {
+  const { computePrevious, newestRecord } = await import('./lib/totals.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-retro-rec-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  writeRecord(dir, '2026-09-06T21:03:30.697Z', RECORD_TOTALS, {
+    reviews: { 'P/reviews/B-1.md': 'drift', 'P/reviews/B-2.md': 'defect', 'P/reviews/B-3.md': 'drift', 'P/reviews/B-4.md': 'red-proof' },
+    candidates: []
+  });
+  const previous = computePrevious({ totals: RECORD_TOTALS }, newestRecord(dir));
+  assert.deepEqual(previous.labelRates, { drift: 0.5, 'red-proof': 0.25, defect: 0.25, other: 0 });
+});
+
+// An item that was queued and never dispatched had no chance to need a fix loop, so it is not in the denominator.
+test('the fix-loop rate divides by the dispatched items, not by the whole queue', async (t) => {
+  const { computePrevious, newestRecord } = await import('./lib/totals.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-retro-rec-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  writeRecord(dir, '2026-09-06T21:03:30.697Z', RECORD_TOTALS, { reviews: {}, candidates: [] });
+  const now = { ...RECORD_TOTALS, items: { total: 10, dispatched: 4 }, fixLoops: { itemsAffected: 2 } };
+  assert.equal(computePrevious({ totals: now }, newestRecord(dir)).deltas.fixLoopRate.now, 0.5);
+});
+
 test('computePrevious leaves a delta null when either side is unmeasured', async (t) => {
   const { computePrevious, newestRecord } = await import('./lib/totals.mjs');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bm-retro-rec-'));
@@ -1006,6 +1034,18 @@ test('computeTotals totals the drift-tagged Minors, keyed only by projects that 
   const totals = computeTotals(modeSweep([], [review('/P', 2), review('/P', 1), review('/Q', 0)]));
   assert.deepEqual(totals.driftMinors, { total: 3, byProject: { '/P': 3 } });
   assert.deepEqual(computeTotals(modeSweep([], [])).driftMinors, { total: 0, byProject: {} });
+});
+
+// Called directly: JSON turns the `Infinity` of a division by zero into `null`, so a case over `sweep --json` could not fail. The driver is priced, or `allIn`
+// would be null for want of an estimate and its own guard would go untested.
+test('with nothing merged there is no cost per merged item, measured or all-in', async () => {
+  const { computeTotals } = await import('./lib/totals.mjs');
+  const sweep = modeSweep([modeSession('bug-1', { sessionId: 's1', cost: 4 })]);
+  sweep.drivers = [{ driver: 'd1', estimatedCostUsd: 2 }];
+  const totals = computeTotals(sweep);
+  assert.equal(totals.merged, 0);
+  assert.equal(totals.costUsd.allIn, 6);
+  assert.deepEqual(totals.costPerMerged, { measured: null, allIn: null });
 });
 
 test('a fix loop that kept its execute session id is resumed, and its next pass is credited to that mode', async () => {
