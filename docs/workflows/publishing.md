@@ -11,7 +11,7 @@ else. That is why the sync script refuses a tree that is anything less rather th
 
 ```bash
 # 1. commit, on a branch — main refuses a direct push (ci.md §The ruleset)
-git add skills agents
+git add skills agents .claude-plugin
 git commit
 # 2. push the branch, open a PR, and squash-merge it once CI is green — the installer clones main from GitHub, not your working tree
 git push -u origin HEAD

@@ -67,14 +67,14 @@ That is deliberate: if `checks` were skipped on `edited`, the skipped job would 
 CI runs on `ubuntu-latest`. To reproduce it on this machine, in a clean copy of the tree as the non-root `node` user, from the repo root:
 
 ```bash
-docker run --rm --name ci-linux-bm --user root -v "$PWD":/src-ro:ro node:22 bash -c 'apt-get update -qq >/dev/null && apt-get install -y -qq git jq >/dev/null && rm -f /.dockerenv && runuser -u node -- bash -c "set -e; mkdir -p ~/app ~/.local/bin && cd ~/app && tar -C /src-ro --exclude=./node_modules --exclude=\"./*/node_modules\" --exclude=./client/dist --exclude=./dist --exclude=./.claude/worktrees --exclude=./.codegraph --exclude=./.git -cf - . | tar -xf - && git init -q -b main && git add -A && git -c user.name=ci -c user.email=ci@example.com commit -qm snapshot && corepack enable --install-directory ~/.local/bin && export PATH=~/.local/bin:\$PATH COREPACK_ENABLE_DOWNLOAD_PROMPT=0 && pnpm install --frozen-lockfile && pnpm typecheck && pnpm build && pnpm test"'
+docker run --rm --name ci-linux-bm --user root -v "$PWD":/src-ro:ro node:22 bash -c 'apt-get update -qq >/dev/null && apt-get install -y -qq git jq >/dev/null && rm -f /.dockerenv && runuser -u node -- bash -c "set -e; mkdir -p ~/app ~/.local/bin && cd ~/app && tar -C /src-ro --exclude=./node_modules --exclude=\"./*/node_modules\" --exclude=./client/dist --exclude=./dist --exclude=./.claude/worktrees --exclude=./.worktrees --exclude=./.codegraph --exclude=./.git -cf - . | tar -xf - && git init -q -b main && git add -A && git -c user.name=ci -c user.email=ci@example.com commit -qm snapshot && corepack enable --install-directory ~/.local/bin && export PATH=~/.local/bin:\$PATH COREPACK_ENABLE_DOWNLOAD_PROMPT=0 && pnpm install --frozen-lockfile && pnpm typecheck && pnpm build && pnpm test"'
 ```
 
 The local `node:22` image has no `git`, which the orchestrate and backlog suites spawn, so the command installs it; `/.dockerenv` is removed so the copy looks
-like the runner rather than a container. `.claude/worktrees` is excluded because a linked worktree's tree would be copied in whole, `.codegraph` because its
-daemon socket vanishes mid-copy. Debian's git is 2.39, older than the runner's: the one case that quotes git's own "already checked out" refusal accepts both
-the pre-2.42 and the current wording, so the container and the runner agree. Typecheck, build, jest and all but one node case were green this
-way on 2026-10-15; the one left was that git-wording case, re-run alone in the container after its fix.
+like the runner rather than a container. `.claude/worktrees` and `.worktrees` are excluded because each linked worktree in them would be copied in whole,
+`.codegraph` because its daemon socket vanishes mid-copy. Debian's git is 2.39, older than the runner's: the one case that quotes git's own
+"already checked out" refusal accepts both the pre-2.42 and the current wording, so the container and the runner agree. Typecheck, build,
+jest and all but one node case were green this way on 2026-10-15; the one left was that git-wording case, re-run alone in the container after its fix.
 
 ## The ruleset
 

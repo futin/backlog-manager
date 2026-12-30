@@ -37,6 +37,9 @@ table row that no longer matches its file's `paths:`.
 Deliberately not tracked, and each for a stated reason in [`.docs-sync.yml`](.docs-sync.yml): `backlog/` (the store's own items and README), `docs/superpowers/`
 (specs, plans, decision logs), `audits/` (dated findings), and `skills/` + `agents/` — those are the product, not documentation about it.
 
+[`guides/tutor/backlog-tick-deck.html`](guides/tutor/backlog-tick-deck.html) is an interactive lesson about the tick, made by the tutor skill (#336); no sync
+check covers it, so read it as a record of the day it was made, 2026-10-23.
+
 ## Architecture
 
 ### The data plane
