@@ -169,6 +169,7 @@ function renderSheet(items: BacklogItem[] = THREE) {
         now={Date.now()}
         executeBlock={null}
         groomBlockFor={() => null}
+        isArchived={() => false}
         starting={false}
         onClose={onClose}
         refresh={refresh}

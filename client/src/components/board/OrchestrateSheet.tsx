@@ -97,6 +97,7 @@ export function OrchestrateSheet({
   now,
   executeBlock,
   groomBlockFor,
+  isArchived,
   starting,
   onClose,
   refresh
@@ -132,6 +133,9 @@ export function OrchestrateSheet({
   executeBlock: string | null;
   /** Why one item cannot join a groom, or `null`. `BoardView`'s, because the runs, the sync state and the other machines' launches are its reads. */
   groomBlockFor: (item: BacklogItem) => string | null;
+  /** Has this item aged off the Board into Archive? `BoardView`'s own answer. The Groom list leaves such an item out; the Execute queue does not ask, because a
+   *  run drains the project's whole groomed queue on the server's side whatever the Board shows. */
+  isArchived: (item: BacklogItem) => boolean;
   /** A run is starting here: every item is held until it has, and the Groom side says so in place of its list. */
   starting: boolean;
   onClose: () => void;
@@ -158,7 +162,7 @@ export function OrchestrateSheet({
    * length is the size of the project's queue.
    */
   const [step, setStep] = useState<Step>(1);
-  const groom = useGroomDraft({ project, items, blockFor: groomBlockFor, spawnMaxPermission, refresh, onClose });
+  const groom = useGroomDraft({ project, items, blockFor: groomBlockFor, isArchived, spawnMaxPermission, refresh, onClose });
   const [groomStep, setGroomStep] = useState<1 | 2>(1);
   // The opening side only: a block that arrives later must not move a person off the screen they are filling in.
   const [side, setSide] = useState<Side>(executeBlock === null ? 'execute' : 'groom');

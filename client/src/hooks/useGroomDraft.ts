@@ -45,6 +45,7 @@ export function useGroomDraft({
   project,
   items,
   blockFor,
+  isArchived,
   spawnMaxPermission,
   refresh,
   onClose
@@ -52,11 +53,12 @@ export function useGroomDraft({
   project: string;
   items: BacklogItem[];
   blockFor: (item: BacklogItem) => string | null;
+  isArchived: (item: BacklogItem) => boolean;
   spawnMaxPermission: PermissionMode | null;
   refresh: () => void;
   onClose: () => void;
 }): GroomDraft {
-  const rows = groomRows(items, blockFor);
+  const rows = groomRows(items, blockFor, isArchived);
   const [ticked, setTicked] = useState<string[]>(() => openingSelection(rows));
   const [refused, setRefused] = useState<GroomRefusal[]>([]);
   const [pickedMode, setMode] = useState<PermissionMode>(clampMode('auto', spawnMaxPermission));

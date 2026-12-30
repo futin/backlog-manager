@@ -624,7 +624,7 @@ The orchestrate sheet has two sides, a track `Segmented` reading `Execute | Groo
 below. While a run is live or starting the sheet opens on Groom, Execute is disabled and a note says why, since a phone shows no `title`. **Groom** has two
 steps, `items` and `modes`. Items: a checkbox per section with its count (`Bugs 6`, `Ideas` the one that opens unticked) and `11 of 28 selected · 1 session`,
 the two pinned to the top of the scrolling body on `--strip`, then the more-than-8 warning in 12 px `--amber-ink`, then a row per item in the execute list's own
-shape: checkbox, id, a title that wraps in its column, `groom`. A blocked row stays, its checkbox disabled, its reason under the title in 12 px `--ink2`. Modes
+shape: checkbox, id, a title that wraps in its column, `groom`. An archived item has no row. A blocked row stays, its checkbox disabled, its reason under the title in 12 px `--ink2`. Modes
 is what a single groom offers, and refused items are listed there under the error, one line each. Mock: `2026-12-29-multi-groom-mockups/groom-sheet-items.jpg`.
 
 The orchestrate sheet's items step opens with the points row: `max points` and its 36 px `Select` (§8.6) at the left, the count of what is ticked and its points
