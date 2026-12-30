@@ -173,10 +173,10 @@ test("this repo's doc and skill guards are selected by the files they read", () 
   const expect = {
     'CLAUDE.md': ['test/guards/claude-rules.test.ts', paths],
     'README.md': [paths],
-    '.claude/rules/board.md': ['test/guards/claude-rules.test.ts', 'test/guards/dialog-count-docs.test.ts', paths],
+    '.claude/rules/board.md': ['test/guards/claude-rules.test.ts', paths],
     '.claude/DESIGN.md': [paths],
     'docs/overview.md': [paths],
-    'docs/subsystems/invariants.md': ['test/guards/dialog-count-docs.test.ts', paths],
+    'docs/subsystems/invariants.md': [paths],
     'docs/subsystems/api.md': [paths],
     'docs/workflows/ci.md': [paths],
     'skills/backlog-orchestrate/SKILL.md': ['test/agents/default-model.test.ts', 'test/guards/skills-plugin-root.test.ts', 'test/guards/skill-plugin-root.test.ts'],

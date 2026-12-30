@@ -10,7 +10,8 @@ import { useRefreshing } from './useRefreshing';
 /**
  * The shell's one answer to "which projects are registered, and from which sources" (source-sections spec) — read once above `AppShell` so the rail can
  * draw a Files and a GitHub row only for a source that owns a project, and the shell can settle a section whose row has just vanished. Same posture as
- * `TrackersContext` and `JiraContext`: one instance, handed to every reader, because two instances would be two clocks that could hold two answers.
+ * `TrackersContext` and `JiraContext`: one instance, handed to every reader, because two instances would be two clocks that could hold two answers. The
+ * rows come from here and not from `TrackersPayload.projects`, which is the tracker's view of the projects on its own read schedule.
  *
  * `data` and `drawn` are `null` while unknown — nothing has answered yet, or every read so far failed — and a reader must treat `null` as "do not
  * decide", never as "no projects": drawing no rows, or settling away from a section, on an absent answer would move a person off the page they are on

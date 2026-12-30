@@ -398,8 +398,9 @@ export class AgentsService {
   /**
    * REMOTE orchestrates between their locks and their spawn's answer (#719), matched on (machine, repo), the key
    * `remoteStarting.projectBlock` uses, so each remote's reservations are as independent as their starting records. Home's half, which every local entry
-   * shares, lives in `StartingRunsService` (#877), beside the starting entries it hands over to, because `POST /api/trackers/sync` has to read
-   * it and `orchestrator/` cannot import this module. Memory only, like `starting`: a restart mid-spawn loses nothing worth keeping, since the request that
+   * shares (they all run on this machine, so one reservation each would let clicks on two cards start two runs of one project), lives in
+   * `StartingRunsService` (#877), beside the starting entries it hands over to, because `POST /api/trackers/sync` has to read it and `orchestrator/` cannot
+   * import this module. Memory only, like `starting`: a restart mid-spawn loses nothing worth keeping, since the request that
    * held it dies with the process. See `orchestrate()` for why the add and the check never straddle an `await`.
    */
   private readonly remoteOrchestrateSpawning = new Set<RemoteOrchestrateSpawning>();
@@ -2232,7 +2233,8 @@ export class AgentsService {
 
   /**
    * The account a resume goes out on: the one the run's driver session is on, whatever is picked now — a new pick is for new sessions, and moving a run
-   * mid-drain would spend a second account's limit on work the first one started. Only a run whose driver cannot be placed takes the pick, and only that case
+   * mid-drain would spend a second account's limit on work the first one started. Only a run whose driver cannot be placed takes the pick (Home's, never another
+   * local entry's: the run file does not say which card launched it), and only that case
    * reads the store, so a placed run resumes with the database down. A row that cannot be READ is a refusal, not a fallback: the driver may well be on another
    * account, and the next attempt can ask again. Thrown inside `resume()`'s try, so the lock is free for that attempt.
    */

@@ -274,7 +274,9 @@ export class DashboardsService {
     if (typeof valid === 'string') throw bad(valid);
     if (replaces !== undefined && replaces !== null && typeof replaces !== 'string') throw bad('replaces must be a string');
     // The account half of the saving table, judged on the REQUEST's url (a move to another address is a save that is not local, so its pick goes). The raw
-    // `accountId` is read, not `valid`'s: the reader's repair drops a malformed id silently, while a person who sends one must hear `unknown account`.
+    // `accountId` is read, not `valid`'s: the reader's repair drops a malformed id silently, while a person who sends one must hear `unknown account`. A local
+    // entry takes no account text, because a typed name would label an account no launch runs on; a remote takes no `accountId`, which names an account of
+    // this machine's dashboard.
     const sent = rawEntry as Unchecked<DashboardEntryInput>;
     const local = isThisMachine(valid.url, readAgentsConfig(process.env).url);
     if (local && sent.account !== undefined && sent.account !== null) throw bad('a dashboard on this machine picks its account; it takes no account text');

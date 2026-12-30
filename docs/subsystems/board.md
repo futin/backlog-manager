@@ -36,9 +36,7 @@ only while a registered project has that source (`ProjectsProvider`, `lib/source
 decided by `nextShellMove`, `client/src/lib/shell-section.ts`, #739); a provisional landing settles once, and a legacy `Opens on` pin is rewritten on its own
 effect, keyed on the provider's `legacyLanding`, so a deep link or an early click that ends the provisional section never leaves the pin unsettled (#399). Until
 a provisional landing settles the well draws the section's loading shape, so a files-only machine never flashes a GitHub board. The mechanism and every edge is
-[the rule file](../../.claude/rules/board.md) (the Jira section and source-row bullets); the reasons are [the Jira
-section](invariants.md#the-jira-sections-five-pages-are-switched-by-the-rails-tree-and-the-section-is-drawn-only-when-configured) and [the source
-rows](invariants.md#a-source-row-is-drawn-only-while-a-registered-project-has-that-source-and-its-pages-are-switched-by-the-rails-tree) in invariants.md.
+[the rule file](../../.claude/rules/board.md) (the Jira section and source-row bullets); the reasons are in the comments of the code.
 
 A section that fails to render does not take the rail with it (#270). The lazy sections sit inside `SectionBoundary`
 (`client/src/components/SectionBoundary.tsx`), keyed by view (`files:board`, `github:settings`, `runs`, …) so a crash on one source page does not follow the
@@ -238,8 +236,7 @@ read while the item stays still, so both failures, that one and a first read wit
 
 Both sheets, the item modal and the other overlays are on the Escape stack (`useDialogEscape`, called by `Modal` and `FormSheet`, and by `ReleasesDrawer` itself
 since its shell is ui-kit's, #298); `ui/Confirm` (bug-53), `ui/Popover` and the Jira Skills card's inline editor join it while drawn without being dialogs. The
-full list, the ranking and the reasons are [the rule file](../../.claude/rules/board.md) and
-[invariants.md](invariants.md#escape-has-one-owner-and-the-topmost-dialog-is-the-only-one-that-closes).
+ranking and the reasons are in the header of `client/src/hooks/useDialogEscape.ts`; the rule is in [the rule file](../../.claude/rules/board.md).
 
 ### What leaves the Board
 
@@ -374,8 +371,8 @@ TWO pages, picked from the rail's tree and from the band's `General | Dashboards
 each card carries a `Pill` at `neutral` (`this browser` for what is in this browser's `localStorage`, `this machine` for what the API reads off the host), and
 no card mixes the two. The band's sub-line says where each page saves only where it can say it truthfully — Dashboards `saved on this machine`, General names no
 single place, because it holds both kinds of card. A setting about one product lives on that product's own page, not here: Runs › Settings (Orchestrator,
-Orchestrator watchdog, Backlog tick, Orchestrator plugins), Jira › Setup › Launch defaults and GitHub › Settings. The rule and its reasoning: [the rule
-file](../../.claude/rules/board.md), [invariants.md](invariants.md#settings-is-two-pages-the-card-is-the-scope).
+Orchestrator watchdog, Backlog tick, Orchestrator plugins), Jira › Setup › Launch defaults and GitHub › Settings. The rule is in [the rule
+file](../../.claude/rules/board.md).
 
 General draws one readable `.set-col` at every width (spec §4.10; `.set-cols` survives on GitHub › Settings, Jira › Setup and Runs › Settings): Sources,
 Display, Board, Dispatch, Time zone, Reviewer. The old Local and Shared pages merged into it (task-45 added `Trackers` under `Claude Agents`, multi-dashboard
@@ -440,7 +437,7 @@ Since #17 ([spec](../superpowers/specs/2026-09-22-tracker-sync-interval-design.m
 since the source-sections change it lives on **GitHub › Settings** (`GithubSettingsView`): a `Sync` card (`GithubSyncGroup`) with a `Segmented` pill per
 `github` repo (`SYNC_INTERVALS`' keys, never a second list), and an `Access` card (`GithubAccessGroup`) that appears only when the token cannot read some repo,
 or some repo's checks. It is a host card on a page outside Settings, which the scope rule allows: the control governs one source, so it lives in that source's
-section ([invariants.md](invariants.md#a-sources-own-settings-page-may-hold-a-host-card)). The interval is how often THIS machine asks GitHub, so it is the
+section ([the rule file](../../.claude/rules/board.md)). The interval is how often THIS machine asks GitHub, so it is the
 machine's, in the database's `trackerSync` collection. `useTrackers().saveInterval` posts `POST /api/trackers/sync` and refetches, so the pill shows the
 server's value, never the one clicked: a 2xx puts the saved interval in the held payload, the refetch replaces it, and the pill is disabled until that refetch
 has settled (#884). A write with no answer says `the server did not answer — the change may or may not be saved` and refetches too, so the next read decides. A refusal (turning a repo off under a live or paused run) keeps the old value selected and puts the server's sentence in
@@ -763,8 +760,7 @@ in one of this server's own groups never reads it, and nor does one whose entry 
 - `hooks/useSettingSave.ts` (#1024) — the one home of a settings save, for `useTicks`, `useWatchdog`, `TimeZoneProvider`, `useReviewSetting` and
   `useHeadlessSetting`: one POST at a time with later edits merged into one follow-up, the unconfirmed edit handed back as `pending` to draw over the server's
   value, and a refusal told apart from a save nobody answered (`SaveError`). `hooks/useWholeSetting.ts` adds the read for the last two, which are read once and
-  saved whole: one GET, repeated only after an unanswered save, every 15 s (`SETTING_REREAD_MS`) and on focus until one succeeds. Why:
-  [invariants.md](invariants.md#a-settings-save-goes-through-one-hook-and-its-answer-retires-the-reads-before-it).
+  saved whole: one GET, repeated only after an unanswered save, every 15 s (`SETTING_REREAD_MS`) and on focus until one succeeds.
 - `hooks/useRefreshing.ts` (#285) — `useCoalescedFetch` plus the board's mount + window-focus triggers, the one entry every coalesced poller but
   `useJiraBoard` and `useWholeSetting`'s retry goes through. `useRefreshingPoll` beside it also hands out `supersede`, for a hook that writes what it reads:
   calling it retires the reads already asked (#1024). `TimeZoneProvider`, `ProjectsProvider` and `useOrchestratorArchive` pass no `armed` and never poll.
@@ -837,13 +833,9 @@ The rules this surface is held to — one implementation per derivation, board-v
 (`DispatchButton` holds their order; the two newest are the hold, `a run stopped this
 item for a person — clear the hold first`, and right under it, above the unvetted rung, the claims the server
 cannot tell yet, `the comments on this issue have not been read yet — try again in a moment`) and which one lets a
-click through, the dialog escape stack and its ten dialogs, a crashed run rendering as crashed, "queue wait is not work",
-[Settings being two pages whose card IS the scope](invariants.md#settings-is-two-pages-the-card-is-the-scope),
-[the Jira section's tree and its configured-only
-row](invariants.md#the-jira-sections-five-pages-are-switched-by-the-rails-tree-and-the-section-is-drawn-only-when-configured), [the source rows' tree and
-their registered-only rows](invariants.md#a-source-row-is-drawn-only-while-a-registered-project-has-that-source-and-its-pages-are-switched-by-the-rails-tree), and [the content-width stamp that
-the CSP hash travels with](invariants.md#contentwidth-is-stamped-before-first-paint-and-the-csp-hash-travels-with-it) — are in [invariants.md](invariants.md),
-with the failure each one encodes. Not restated here.
+click through, the dialog escape stack and its dialogs, a crashed run rendering as crashed, "queue wait is not work", Settings being two pages whose card IS the
+scope, the Jira section's tree and its configured-only row, the source rows' tree and their registered-only rows, and the content-width stamp that the CSP hash
+travels with — are in [the rule file](../../.claude/rules/board.md), with their reasons at the code or in [invariants.md](invariants.md). Not restated here.
 
 <!-- docs-sync:
   sources:
