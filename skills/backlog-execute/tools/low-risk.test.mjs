@@ -33,6 +33,12 @@ const CASES = [
   ['tests with README', [m('test/a.test.ts', 300, 10), m('README.md', 5, 0)], true, 'tests'],
   ['spec file added', [a('src/foo.spec.ts', 50, 0)], true, 'tests'],
   ['tests/test_x.py added', [a('tests/test_x.py', 5, 0)], true, 'tests'],
+  // TEST_NAME reads whole name parts: `_test.` before the extension (Go's spelling) and `test_` at the very start. 80 lines is over the patch limit, so a name
+  // that only looks like a test and is read as one changes the verdict, not just the category (#1064).
+  ['pkg/server_test.go is tests', [m('pkg/server_test.go', 300, 10)], true, 'tests'],
+  ...['src/latest_news.ts', 'src/contest_rules.py', 'src/mytest.ts'].map((p) => [
+    `only looks like a test ${p}`, [m(p, 80, 0)], false, null, '80 lines, patch limit 40',
+  ]),
   ['test/jest.config.ts is no longer patch: a runner config (#911)', [m('test/jest.config.ts', 1, 0)], false, null, unlisted('test/jest.config.ts')],
   ['setup-env.ts is patch', [m('test/setup-env.ts', 1, 0)], true, 'patch'],
   ['conftest.py is no longer patch: a runner config (#911)', [m('conftest.py', 1, 0)], false, null, unlisted('conftest.py')],

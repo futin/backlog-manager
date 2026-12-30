@@ -1027,6 +1027,37 @@ test('tracker: groom counts planReview off the API and hashes the body', async (
   assert.equal(v.verdict, 'idle');
   assert.equal(v.reason, 'nothing to do: no ready bug or task; 1 plans awaiting review (cap 1)');
 });
+
+// The API lists closed issues too, so both reads of it say `open` themselves (#1064).
+test('tracker: a closed bug or refactor is never groomed', async (t) => {
+  const fx = project(t, { tracker: true });
+  const rows = (status) => [apiItem(fx, 4, { groomed: false, status }), apiItem(fx, 2, { section: 'refactors', groomed: null, status })];
+  // Bodies served on purpose: the walk skips an item whose body it cannot read, which would pass here for the wrong reason.
+  const bodies = { 'gh:futin/x#4': '## Symptom\n\ns\n', 'gh:futin/x#2': '## Why\n\nw\n' };
+  const verdict = (items) => withApi(trackerRoutes(fx, items, { bodies }), (port) => decide(fx, ['--dry-run'], { port }));
+  for (const status of ['done', 'out-of-scope']) {
+    const v = await verdict(rows(status));
+    assert.equal(v.verdict, 'idle', status);
+    assert.ok(v.reason.endsWith('no ungroomed bug or refactor'), v.reason);
+  }
+  const open = await verdict(rows('open').slice(0, 1));
+  assert.equal(open.verdict, 'groom');
+  assert.equal(open.id, '#4');
+});
+
+test('tracker: a closed plan awaiting review does not count toward --max-plans', async (t) => {
+  const fx = project(t, { tracker: true });
+  const items = [
+    apiItem(fx, 8, { section: 'tasks', status: 'done', planReview: true }),
+    apiItem(fx, 9, { section: 'tasks', status: 'done', planReview: true }),
+    apiItem(fx, 4, { groomed: false }),
+  ];
+  const v = await withApi(trackerRoutes(fx, items), (port) => decide(fx, ['--dry-run', '--max-plans', '1'], { port }));
+  assert.equal(v.caps.planReview, 0);
+  assert.equal(v.verdict, 'groom');
+  assert.equal(v.id, '#4');
+});
+
 // --- own-item grooms (planReview) ----------------------------------------
 //
 // A groom of an item a repo writer filed (`filedByUs: true` on the API row, one writer: the server's `mapIssue`) skips the `plan-review` mark: `decide` prints
@@ -2759,6 +2790,37 @@ test('tracker: forget with neither record exits 1; a refused forgotten post exit
   );
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /could not clear the shared record of #12/);
+});
+
+// Both records, made the way they arise: this machine recorded the failure, and the server mapped its comment onto the row (#1064).
+async function bothRecords(t, status) {
+  const fx = project(t, { tracker: true });
+  takeLock(fx);
+  const recorded = await recordFailed(fx, publishRoutes(fx, []));
+  assert.equal(recorded.status, 0, recorded.stderr);
+  assert.equal(readJson(fx.stateFile).items['#12'].outcome, 'failed');
+  const posts = [];
+  const routes = publishRoutes(fx, posts, { status, items: [apiItem(fx, 12, { tickOutcome: shared() })] });
+  const r = await withApi(routes, (port) => tick(fx, ['forget', '12'], { port }));
+  return { fx, posts, r };
+}
+
+test('tracker: forget with a local and a shared record clears both', async (t) => {
+  const { fx, posts, r } = await bothRecords(t, 201);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, 'forgot #12 on every machine\n');
+  assert.equal(posts.length, 1);
+  assert.equal(outcomeJson(posts[0].body.body).outcome, 'forgotten');
+  assert.equal('#12' in readJson(fx.stateFile).items, false);
+});
+
+test('tracker: forget with both records and a refused post exits 1 and says only this machine forgot it', async (t) => {
+  const { fx, posts, r } = await bothRecords(t, 500);
+  assert.equal(r.status, 1);
+  assert.equal(posts.length, 1);
+  assert.ok(r.stderr.includes('(500); forgot it on this machine only — other machines still skip it'), r.stderr);
+  assert.equal(r.stdout, '');
+  assert.equal('#12' in readJson(fx.stateFile).items, false);
 });
 
 test('tracker: forget with a local record and a forgotten shared one posts nothing', async (t) => {
