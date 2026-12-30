@@ -330,6 +330,34 @@ describe('headingLines is one rule in the server, both drift-lib.mjs copies, tic
     });
     if (imported) expect(tools.importer[i]).toEqual(want);
   });
+
+  // The server reads every cached issue body on each board request, and an outsider writes some of them, so a line must cost time in proportion to its length.
+  // A fence pattern that looked for a later backtick again at every length of the run took 2 s on a line that fits GitHub's body cap. The line here is
+  // longer, so such a pattern takes over 2 s and a linear one a few milliseconds. No longer than this: it travels as one argument, which Linux caps at 128 KiB.
+  describe('a very long run of backticks with a backtick after it is read in linear time', () => {
+    const long = [`${'`'.repeat(120_000)} \``, '## a'];
+    const timed = runMjs<Record<string, { got: number[]; ms: number }>>(
+      {
+        drift: 'skills/backlog/tools/drift-lib.mjs',
+        orchestrate: 'skills/backlog-orchestrate/tools/drift-lib.mjs',
+        tick: 'skills/backlog-tick/tools/tick-lib.mjs',
+        importer: 'skills/backlog/tools/import-lib.mjs'
+      },
+      `return Object.fromEntries(Object.entries(m).map(([name, lib]) => {
+         const from = performance.now();
+         const got = lib.headingLines(input);
+         return [name, { got, ms: performance.now() - from }];
+       }));`,
+      long
+    );
+    const from = performance.now();
+    timed.server = { got: headingLines(long), ms: performance.now() - from };
+
+    it.each(['server', 'drift', 'orchestrate', 'tick', 'importer'])('%s', (copy) => {
+      expect(timed[copy].got).toEqual([1]);
+      expect(timed[copy].ms).toBeLessThan(1000);
+    });
+  });
 });
 
 /**

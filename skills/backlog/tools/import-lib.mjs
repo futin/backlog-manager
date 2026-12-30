@@ -26,7 +26,7 @@ export const IMPORT_BODY_CAP = 65000
 const OUTCOME_HEADING = /^## Outcome\s*$/
 const ANY_HEADING = /^## /
 // A backtick fence's info string can hold no backtick, which keeps a line starting with inline code (three backticks, text, three more) from opening one.
-const FENCE_OPEN = /^ {0,3}(`{3,}(?!.*`)|~{3,})/
+const FENCE_OPEN = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})\s*$/
 
 // A list marker and the spaces after it: the match's length is the column the item's content starts at. Five spaces or more after a marker are one space and
