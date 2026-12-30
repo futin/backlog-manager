@@ -556,9 +556,11 @@ export class AgentsService {
       project: item.project,
       allowedModes: modesUpTo(status.spawnMaxPermission),
       // auto, not the ceiling: a dispatched session runs unattended, and often
-      // with nobody at the terminal the permission prompt would appear on — a
-      // mode that stops on the first tool call it cannot self-approve is a
-      // session that silently does nothing. `bypassPermissions`, the rung
+      // with nobody at the terminal the permission prompt would appear on. A
+      // lower rung does not stop there: a refused call returns `is_error`, the
+      // session works around it and still exits 0 with `subtype: "success"`
+      // (measured on CLI 2.1.250), and only `permission_denials` in the
+      // transcript records it. `bypassPermissions`, the rung
       // above, is still refused as a default: asking for the most a host allows
       // is how a convenience becomes an incident. The select is right there if
       // more is wanted, and the ceiling clamps this down on hosts that cap
@@ -1678,9 +1680,9 @@ export class AgentsService {
       // untouched and floors there exactly as it does today.
       //
       // `auto` and not the ceiling — the same trade plan() spells out for a
-      // dispatched session (see its `defaultMode`): a session that stops on
-      // the first tool call it cannot self-approve does nothing, while asking
-      // for the most a host allows is how a convenience becomes an incident.
+      // dispatched session (see its `defaultMode`): a lower rung refuses calls
+      // that the session then works around while still reporting success, and
+      // asking for the most a host allows is how a convenience becomes an incident.
       // The ceiling still clamps this down on a stricter dashboard, so this
       // can never widen what a host permits.
       permissionMode: clampMode(req.permissionMode === undefined || req.permissionMode === '' ? 'auto' : req.permissionMode, status.spawnMaxPermission),

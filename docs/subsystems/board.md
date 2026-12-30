@@ -834,7 +834,7 @@ in one of this server's own groups never reads it, and nor does one whose entry 
 ## Invariants
 
 The rules this surface is held to — one implementation per derivation, board-versus-archive being derived and never stored, the per-item dispatch blocks
-([listed there](invariants.md#environment-level-blocks-hide-the-dispatch-control-per-item-ones-disable-it); the two newest are the hold, `a run stopped this
+(`DispatchButton` holds their order; the two newest are the hold, `a run stopped this
 item for a person — clear the hold first`, and right under it, above the unvetted rung, the claims the server
 cannot tell yet, `the comments on this issue have not been read yet — try again in a moment`) and which one lets a
 click through, the dialog escape stack and its ten dialogs, a crashed run rendering as crashed, "queue wait is not work",

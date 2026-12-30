@@ -13,7 +13,10 @@ import type { AgentsStatus } from '../../../shared/types';
  * fetched, so a control disabled with "the dashboard does not list <path>"
  * stays disabled forever while the thing it names is already fixed. bug-13
  * gave the card's dispatch button a click that re-asks; bug-16 gave the
- * toolbar's Orchestrate button the same click. This is the half they share —
+ * toolbar's Orchestrate button the same click. Polling `useAgents` on a timer
+ * was rejected (it asks for every reader, blocked or not), and so was a
+ * `visibilitychange` listener: in the failing case the tab stays visible and
+ * focused throughout. This is the half the two buttons share —
  * and since #272 they share it through `GatedChip` (components/ui), this
  * hook's one caller, which both controls compose.
  *

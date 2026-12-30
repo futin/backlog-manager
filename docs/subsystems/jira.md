@@ -452,7 +452,7 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   `origin/` itself, so a stored prefix would make every Start exit 4.
   Settings that are loading or unread draw one row in Boards, Repositories and Skills alike (`JiraConfigRow`), with no list and no form. Once Repositories
   and Skills have read theirs, a store that goes down draws that row above the list they last read and disables every write there, so an open editor keeps its
-  text ([invariants.md](invariants.md#a-jira-surface-reads-the-stored-settings-as-one-of-three-states-never-as-empty), #1025).
+  text (#1025, `useLastReadConfig`).
   `JiraConnectionGroup` is a read-only report. Every landed write reloads the shell's status, even if
   the page has gone.
 - **`POST /api/jira/sweep` is site-wide only** — it takes no `{ boardId }` (a deviation from spec §5/§8): the per-board `now` already exists as `boards/sweep`, which
@@ -730,9 +730,9 @@ pressed action tile, a locked `continue` branch (`useBranchState`'s `locked` arg
 label (`JIRA_BUILTIN_LABELS.review`, `Review the MR`) exists for the sessions list. The row itself is `ReviewRow`, under the track of the lead MR only
 (DESIGN.md §8.9.6).
 
-The look is DESIGN.md §8.9.1 (`Run ▾` and the strip), §8.9.2 (the modal's row), §8.9.3 (Skills) and §8.9.5 (the launch sheet). The rules are
-[invariants.md](invariants.md#run--on-a-jira-card-is-never-hidden-for-the-dashboards-sake) (`Run ▾` is never hidden for the dashboard's sake) and the Escape
-section (ten dialogs). The browser still never talks to Jira or the dashboard: every request below is to this server.
+The look is DESIGN.md §8.9.1 (`Run ▾` and the strip), §8.9.2 (the modal's row), §8.9.3 (Skills) and §8.9.5 (the launch sheet). `Run ▾` is never hidden
+for the dashboard's sake (`JiraRunMenu`'s header), and the Escape section counts the ten dialogs. The browser still never talks to Jira or the dashboard: every
+request below is to this server.
 
 - **`Run ▾`** (`components/jira/JiraRunMenu.tsx`) is one component for the card's marker row and the Detail dialog's agent column. It decides nothing:
   `runChipState(issue, status, sessions)` (`lib/jira-actions.ts`) answers `no-repo` (a dashed chip that opens nothing, its title naming `Jira › Setup ›

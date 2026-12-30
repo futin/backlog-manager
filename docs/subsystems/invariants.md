@@ -2155,243 +2155,18 @@ answers `200`. A healthy dashboard plus an unreachable one is the signature of t
 
 Its `POST /api/spawn` takes a `dirName` resolved against projects active inside its `LOOKBACK_HOURS` (24 by default), so a quiet repo has no key to send.
 Accepted, not worked around: the alternative is teaching that app to take an absolute path, which widens the widest write surface it has. This is one of the
-per-item blocks that leave a control on screen (see the `dispatchGate` section below): the button's own `title` and its visually-hidden `aria-describedby` span
-carry the per-item reason (it names the path, and
-nothing else in the UI does), while Settings lists the host-level setup — including the two fixes for this one, a session in that repo or a higher
-`LOOKBACK_HOURS`. That reason states the missing path as fact and the lookback only as a likelihood ("the dashboard does not list X — most likely no Claude
-session there…"), because every reader of the string is one step removed from the dashboard's own answer: the server holds a project map for up to
-`PROJECT_TTL_MS`, and a browser tab holds a copy of that. It used to assert the lookback flatly, which is what made a stale block _confidently wrong_ rather
-than merely late — it sent people to open a session in a repo that already had one (bug-13, below). Environment-level blocks render no button at all; see that
-same section below. Never derive a `dirName` from a path to route around this. The membership check behind it (`status.projectPaths.includes(item.projectPath)`,
+per-item blocks that leave a control on screen (`DispatchGate`, `shared/agent.ts`): the button's own `title` and its visually-hidden `aria-describedby` span
+carry the per-item reason (it names the path, and nothing else in the UI does), while Settings lists the host-level setup — including the two fixes for this
+one, a session in that repo or a higher `LOOKBACK_HOURS`. That reason states the missing path as fact and the lookback only as a likelihood ("the dashboard does
+not list X — most likely no Claude session there…"), because every reader of the string is one step removed from the dashboard's own answer: the server holds a
+project map for up to `PROJECT_TTL_MS`, and a browser tab holds a copy of that. It used to assert the lookback flatly, which is what made a stale block
+_confidently wrong_ rather than merely late — it sent people to open a session in a repo that already had one (bug-13, below). Environment-level blocks render
+no button at all. Never derive a `dirName` from a path to route around this. The membership check behind it (`status.projectPaths.includes(item.projectPath)`,
 in `dispatchGate`, `shared/agent.ts`) is a raw string compare, not a realpath one, even though `agents.service.ts` already calls `realpathSync` elsewhere for
 its own item lookup and could afford one here too: `dispatchGate` is one implementation the board also runs in a browser, which has no filesystem to resolve a
 symlink with, so the server side stays just as literal rather than let the two sides risk giving different answers. Known consequence: a registered project
 whose path reaches its git root through a symlink can show a disabled button even with a live session inside `LOOKBACK_HOURS`, if the dashboard's own recorded
 path and the registry's do not match byte-for-byte.
-
-## Environment-level blocks hide the dispatch control; per-item ones disable it
-
-`dispatchGate` (`shared/agent.ts`) answers with `hidden` / `disabled` / `enabled`, and `dispatchBlock` is the flattened string form of the same ladder for the
-two callers that only refuse (the launch sheet's re-check and the server's). Dispatch off, dashboard unreachable, no `CLAUDE_BIN`, remote answers off — none of
-those is about any one card, all four are true of every card at once, and none is fixable from the board, so they render no button. That is what makes the
-promise in the spec and `.env.example` — with `BM_AGENTS` off the Board "renders exactly as it does today" and "shows no dispatch buttons" — literally true; do
-not "improve" it into a disabled button on forty cards. "On the Board" is deliberate: the Jira card's `Run ▾` is the one stated exception, drawn with agents
-off for the reason [the next section](#run--on-a-jira-card-is-never-hidden-for-the-dashboards-sake) gives.
-
-The per-item blocks are the opposite case and keep their button. There are **ten** of them, not one, and only the first is anything `dispatchGate` itself can
-answer:
-
-- **The dashboard cannot see this item's project** — `dispatchGate`'s own fifth line, the section above.
-- **A local skill session already holds this item** — `progressBlock` (`client/src/lib/item-progress.ts`), and the only one of the ten derived from the item
-  file itself, the plan-review mark aside. It is the exact mirror of the block below it: `started:` has one writer (`backlog.mjs start`) and one clearer (`stop`), so a session grooming or
-  executing an item states that in the frontmatter the board is already reading — `isInProgress` had been deriving it for the card's amber bar since before
-  dispatch existed, and nothing ever wired that predicate into the dispatch path. For a files item it blocks on ANY stamp, fresh or stale, matching `start`'s
-  own rule that any stamp refuses (a TRACKER claim is aged since #227: a stale hand claim no longer blocks, because the tracker's `start` retires it, while a
-  stale claim held by a run or by the board's own dispatched session still does): a stamp nobody is behind is a lie the board must not paper over, and `stop` is the one-command fix for it. What stops an ancient stamp from
-  blocking forever is `isInProgress`'s `status === 'open'` half — `move` never rewrites content, so an archived item's stamp is history rather than a claim. It
-  lives in `item-progress.ts` and not in `shared/agent.ts` beside `runClaimBlock`, breaking that file's otherwise complete ownership of the block vocabulary on
-  purpose: it is built from `isInProgress` and `progressLabel`, which are both already there, `shared/` must not import from `client/`, and hoisting the pair
-  over would be a move made for a block the server has no use for. For a files item the server has no half of its own: that is a decision, not an omission, and
-  its dispatch re-scan is unchanged (`dispatch()` re-checks a TRACKER claim alone, `itemClaimBlock`, #227). The board is not the only surface that can start an
-  item twice, though: an orchestrator run could too, so `orchestrate.mjs` gates an item in progress with a hand copy of `progressBlock`, held to this one by
-  `test/guards/progress-block-twin.test.ts` (#1013). Unlike the run claim, a files item leaves nothing here for the server to catch late: the skills already
-  refuse (`start` will not stamp a file that carries a stamp), so what a second spawn cost was never a corrupted file but a wasted session and a refusal the
-  user had to go and interpret — `backlog-groom` opening the whole "whose marker is this" conversation about a marker its own board set ninety seconds earlier.
-- **A PR for this item is open** — `inReviewBlock` (`shared/agent.ts`), the execute pr-mode spec's decision 9: a tracker issue whose `in-review` label is on,
-  mapped to `inReview: true`. Execute in `pr` mode releases its claim once the branch is pushed, and the issue stays open until the PR merges, so without
-  this rung the item reads ready and a click starts a second execution of work already waiting on a reviewer. Unlike `progressBlock` it lives in `shared/` and
-  the server reads it too, through `itemLadderBlock`, the one home of the order of these rungs — `plan` and `dispatch()` refuse with the same sentence, `a PR is
-  open for this item`, or `in review, but no open PR references this item` (`IN_REVIEW_NO_PR_REASON`) when the mapper's `inReviewNoPr` says no open PR
-  references the issue — the label set by an in-place execute, or left by a PR closed unmerged, guards work no PR carries, and saying a PR is open sent a
-  person looking for one that did not exist (ixray #214) — because the label is on the tracker, where any machine's spawn can see it. Since #995 the no-PR
-  sentence ends with whether `execute/<n>` is on origin and which machine last executed the item, because finished work nobody pushed read the same as work that
-  was lost (two items sat so for a day on 2026-12-05). It never says "unpushed": an in-place execute may have left its work uncommitted or on another branch, a PR
-  closed unmerged may have had its branch deleted, and the server cannot see another machine's git, so "not on origin, last executed on X" is all it knows. Origin
-  is one `matching-refs` read per sync, sent only while an item needs it, and a failed read, a sync that ends before the read, or an issue flagged since it leaves
-  the branch out of the sentence rather than calling it missing. A files item never carries the flag; its guard is the next entry's. **It speaks on an open item
-  only** (#995): it exists to stop a second execution, and a closed issue has none. A rejected issue keeps its label for good and still derives `capture`, which
-  files a new item, so the rung used to disable that chip in Archive with nothing on the board to clear it, Lift being drawn on open items alone. **The guard ends
-  when the work lands, label or
-  no label** (#411): a partial fix ships as `Refs #<n>`, which closes nothing, so after #362 merged #266 kept its label and read "a PR is open" with none
-  open, until a person noticed. The mapper now drops `inReview` while `TrackerPollerService.reviewLifted` holds — a PR whose body references the issue after a
-  keyword (`pullRefs`: GitHub's closing words plus `ref`/`refs`; a bare `#n` mention never counts) merged into the repo's default branch, no referencing PR
-  is open, and that merge is the most recently closed referencing PR (`decidingPull`). The latest, never any: groom's `pr`-mode plan PR says `Refs #<n>` and
-  merges into main before execute runs, so "any merged PR" would lift the guard over an execute PR later closed unmerged and run the item twice. Derived, never
-  written: the server's tracker writes are the thirteen guarded routes and a merge the poller sees is not one, so the label stays on the
-  issue and `review <n> off` stays the person's tidy-up. The issues read already carries every PR with `merged_at`; only the BASE needs `GET /pulls/<n>`, made
-  once per merged PR that could lift a still-labelled OPEN issue and cached for the process (a closed issue is never asked about: no gate reads the flag on a closed item, and its label is never removed, so asking cost every restart ~400 calls, 2026-12-10), a failure leaving the guard on. A latest merge into a feature branch, a
-  latest PR closed unmerged and a base not yet learned all keep it — the first two because the work has not reached the default branch.
-- **An execute branch or tree already holds this files item** — `executeHeldBlock` (`server/src/agents/execute-held.util.ts`, #427), right after the in-review rung
-  and server-side only: `plan` and `dispatch()` refuse with `an execute branch or worktree already holds this item`, and `DispatchButton` stays enabled because the
-  answer is a git read its payload never carries. A `--finish pr` execute leaves `execute/<id>` and `.worktrees/execute-<id>` behind while the item stays in `open/`,
-  so without this a click, or an orchestrator run through `executeHeldGate`, executes it twice. Execute only, a files item only, per request; a failed read is not held.
-  A session that reused a clean linked worktree on its own branch made neither name, and nothing on disk ties that branch to the item, so its item stays unguarded
-  until the PR merges, and its final message says so.
-- **A run stopped this item for a person** — `holdBlock` (`shared/agent.ts`): a groomed tracker item carrying `hold` refuses with `HOLD_REASON`, on the board,
-  in the server's `plan` and `dispatch()` and in the orchestrator's gate. It sits after the two rungs that say the work is done already, and before the two
-  about the plan, because vetting or approving a plan would not settle what the run stopped on. An ungroomed item is let through, so that it can be groomed;
-  the orchestrator's gate, which never grooms, is silent only where its other gates refuse that item already. The reasoning is in
-  [its own section](#an-item-a-run-stopped-for-a-person-is-held-until-the-user-clears-it).
-- **The server has not read this issue's comments yet** — `commentsUnreadBlock` (`shared/agent.ts`): the seconds after a restart, as long as GitHub refuses
-  the comments, or as long as it is not known whether one of the issue's claimants may write to the repo. Then a groomed tracker item carrying `commentsUnread`
-  refuses with `COMMENTS_UNREAD_REASON`. It sits right after the hold because it stands
-  in for it: the hold is derived from those comments. An ungroomed item is let through, as with the hold.
-- **An outsider filed this item and no groom has pinned its body** — `unvettedBlock` (`shared/agent.ts`, #341): a tracker bug or task whose author is not OWNER,
-  nor a MEMBER or COLLABORATOR with write access (#595), mapped to `unvetted: true` until a live claim of ours carries `pin` equal to the body's hash. It reads
-  `UNVETTED_REASON`, and the server's `plan` and `dispatch()` refuse with the same sentence, for the same reason the open PR does: the mark is derived from the
-  tracker, which any machine's spawn can see. It sits after the open PR, which is the stronger fact, and before plan-review, because a groom has to vet the body
-  first (the hold reads between it and the open PR); `itemLadderBlock` holds that order.
-- **Its plan awaits a person's review** — `planReviewBlock` (`shared/agent.ts`), the last rung of `itemLadderBlock`: a plan a tick groomed carries
-  `plan-review` until a person approves it, and the board, `plan` and `dispatch()` refuse with `PLAN_REVIEW_REASON`. The reasoning is the tick's, in
-  [a tick does one unit](#a-tick-does-one-unit-only-when-idle-and-never-executes-a-plan-that-awaits-review). The board's one addition (#368) is that while
-  this rung is the one speaking, and the caller can approve, `DispatchButton` offers an enabled `Review plan` in place of the disabled launch.
-- **An orchestrator run has already claimed this item** — `runClaimBlock` (`shared/agent.ts`), which reads the run payload rather than the item. It has to: a
-  run works each item inside its own git worktree and nothing reaches `main` until the item merges, so while a run holds `task-7` at `reviewing` the `task-7`
-  file `/api/items` scans on `main` looks untouched — no `started:`, no `phase:`, nothing `isInProgress` could key off. The item is not lying; it is telling the
-  truth about `main`. Claimed means a stage in `RUN_CLAIMED_STAGES` (`shared/types.ts`) on a run that is _fresh_: the eight non-terminal stages, `pending` and
-  `preflight` included, because a pending item is already the run's and a manual session that grooms or archives it first leaves the run dispatching into an
-  item that moved under it. The seven exits (`merged`, `branched`, `failed`, `skipped`, `needs-answers`, `ungroomed`, `parked`) are out — the run is finished
-  with the item, and a human picking it up by hand is the intended next move, `parked` most of all (on a tracker project once they have cleared its hold). That
-  list is deliberately NOT `ACTIVE_RUN_STAGES` (client
-  `lib/run-stage.ts`), which answers "does this card show a live stage badge" and correctly excludes `pending`/`preflight`; the two overlap by six members and must
-  not be unified — both are built from `PIPELINE_STAGES` (`shared/types.ts`, #376), the one hand-written spelling of those six, so they share a source, not a list. This block is checked on the board and again in `dispatch()`, the second being the one that holds: the launch sheet fetches its plan once on
-  mount, so a sheet left open while a run starts still shows an enabled launch button, and only the server sees the run as it is at click time.
-- **A groom group has not reached this item yet** — `groomQueuedReason` for this server's groups and `groomElsewhereReason` for a list another session
-  published on its claim (both `shared/agent.ts`). The board gets them behind the run claim (`itemRunBlock`, `client/src/lib/item-surface.ts`), and the server
-  refuses with the same sentences; Archive passes no groups. The reasoning is in [its own section](#a-groom-group-is-a-plan-in-memory-never-a-claim).
-
-`DispatchButton` reads all nine in one order — environment-hidden, then project visibility, then the in-progress stamp, then the open PR, then the hold, then
-the unread comments, then the unvetted mark, then the plan awaiting review, then the run claim, then a queued groom (the execute-held rung is the
-server's alone, so the button passes `null` for it) —
-most fundamental first, so the reason on screen names the thing to fix rather than a symptom of it. With dispatch off or the project invisible there is nothing
-worth saying about either kind of session that might hold the item. The open PR sits after the stamp and before the run claim because it, too, is on the item
-this board renders, while a run claim is the volatile fact about another worktree. The stamp and the run claim are in that order for the same reason: the
-`started:` stamp is
-on the very copy of the item this board is rendering, while a run claim is a fact about another worktree that the next poll can change, so the file wins. They
-coexist only pathologically — a run stamps `started:` on its own worktree's copy, which is exactly why `runClaimBlock` has to exist, so the registry's copy of a
-claimed item normally carries no stamp at all — but a reader who has both is better served by the one they can go and look at.
-
-This was bug-4: the run claim existed nowhere in the ladder, so a card an unattended run already owned kept a live dispatch tab, and clicking it spawned a
-second session against an item held in another worktree on `backlog/<id>`.
-
-The in-progress block was bug-12, the same shape one rung down and with the data in the opposite place: the card rendered its amber in-progress bar and an
-enabled dispatch button side by side, one telling the reader a session held this item and the other offering to start a second one against it.
-
-**One of them lets the click through anyway, and only one: a project-visibility block re-asks the status instead of swallowing the click** (bug-13).
-While its reads succeed, `useAgents` refetches on mount and window focus alone, deliberately — what changes the answer happens outside the tab and you come back
-to the tab afterwards — and that reasoning simply has no purchase on a window that never loses focus (a board on a second monitor, or the only window in use).
-The staleness that follows was argued to be bounded: `PROJECT_TTL_MS`'s own comment said a minute of it "costs a disabled button that would have worked, which
-the sheet's own re-check then corrects". True in exactly one direction, and — as bug-16 later found — only of this control. A stale _enable_ is corrected by
-`LaunchSheet`, because clicking opens it and `plan()` re-derives the block server-side; a stale _disable_ is not, because the sheet that would correct it is
-behind the control the stale answer just made inert. The self-correcting path was unreachable from the state that needed it, so the board sat on a confidently
-actionable message that was no longer true with nothing in the UI able to clear it.
-
-So the click asks. `DispatchButton` takes `reverify` — the board's own `useAgents().reload`, which now RESOLVES to the status it fetched rather than only
-setting state (the setState lands a render too late for the handler that provoked it) — calls it once, marks itself `aria-busy` while it waits, and opens the
-sheet only if `dispatchGate` reads `enabled` against the _fresh_ answer. Worst case is one wasted request and a button that stays disabled, with the reader now
-able to see it was actually asked; the server is authoritative either way and `plan()` re-checks on open regardless. Note the one bound that remains: the
-refetch can still be answered from the server's own `PROJECT_TTL_MS` map, so a re-ask inside that minute can legitimately come back with the same list — the fix
-removes the _unrecoverable_ state, not the cache.
-
-The scope of that exception is the fix, not a gap in it. The run claim keeps swallowing the click: `useOrchestratorRuns` polls every 5s while any run is fresh,
-so it is never stale in this way, and a claimed item genuinely must not be hand-dispatched. The in-progress stamp keeps swallowing it too: it is derived from
-the very item file the board is rendering, so no status refetch could move it. And a button blocked by project visibility _and_ one of those two behaves as that
-block's case — clearing the visibility half would leave the click refused anyway, so there is nothing worth asking. Two alternatives were rejected on the way: a
-polling interval on `useAgents` asks the same question on a timer for every reader whether or not anyone is looking at a blocked button, which is what the
-mount+focus cadence was chosen over; and a `visibilitychange` listener narrows the window without closing it, since the failing case has the tab visible and the
-window focused the whole time.
-
-**A failed read is the one thing that arms a timer on `useAgents`** (#864), and it is not the interval rejected above: that one asked a healthy server forever,
-this one asks only while the last read failed — every 15 seconds (`AGENTS_RETRY_MS`) — and stops at the first answer. It exists because the failure used to
-be written into the state as a flat "off". A laptop that woke before its network did spent its one focus refetch on a failure, the "off" hid every dispatch
-control on the page (an environment block renders none, so there was not even a button to click for a re-ask), and nothing asked again until the window was
-blurred and focused. Now a failed read keeps the status the server last sent, and the state reads "off" only when there has never been one. Keeping an old
-answer is safe for the reason a stale _enable_ is: the server checks again when a dispatch or a run is started. `reload` still resolves to "off" after a
-failure, whatever is on screen, so the click that asked — one on a project-visibility block — opens nothing while the server cannot be reached. A click on a
-control the held status enables never asks: a board chip opens its sheet during an outage too, and that is the kept answer working as meant, since nothing
-starts without the server.
-
-### The toolbar's Orchestrate control asks the same question, from one hook
-
-bug-16 is bug-13 one control over. The board toolbar's Orchestrate button is gated by the same `projectDispatchGate`, renders the same reason string, and sat
-inert behind the same stale `projectPaths` array — bug-13 deliberately did not touch it, because its own Fix and Affects named the per-item control only. Worse
-there than here in one respect: a project-scoped control is the entry point to an unattended queue drain, so the reader who cannot start a run has no per-card
-fallback for the whole queue, and the message sends them to fix something that is already fine.
-
-The mechanism is now shared rather than written twice. `useReverify` (`client/src/hooks/useReverify.ts`) owns "ask once, mark `aria-busy`, act on the fresh
-answer"; both `DispatchButton` and `BoardView`'s toolbar call it, and `test/agents/dispatch-button.test.tsx` passing unchanged is what makes that extraction a refactor
-rather than a rewrite. Since #272 the hook has one caller, `GatedChip` (`client/src/components/ui/GatedChip.tsx`), which both controls compose: it owns the
-rest of the disabled half too — which block shows, `aria-disabled` and the described reason — with the re-ask rule itself in `gateView`
-(`client/src/lib/gate-view.ts`). What the hook deliberately does NOT own is the gate check: the two callers derive different answers (`dispatchGate(item, fresh)` versus
-`projectDispatchGate(fresh, path)`) and have different sibling blocks, so folding the policy in would mean a config object per caller. The drift-prone half is
-the mechanics — a hand-written copy that acts on the stale render, or drops the in-flight guard, looks right and is wrong. The Escape effect the four dialogs
-each carried their own copy of read as one of the stateless idioms this repo repeats on purpose, right up until bug-23: two of those dialogs are mounted
-together by design, so one press ran both callbacks. It is now `hooks/useDialogEscape.ts` — one stack, one listener — which makes it the same lesson as this
-hook rather than the counterexample to it.
-
-Three differences from the per-item case, each a consequence of the control being project-scoped rather than item-scoped:
-
-- **More of its blocks hide.** `showOrchestrate` _hides_ the button for the environment ladder, for an unfiltered board (`projectValue === ALL` leaves the gate
-  `null`). A fresh run hid it too until the sheet gained its Groom side; it now disables Execute inside the sheet (`executeBlock`). That rule must not be
-  re-derived from a status refetch in any case: it comes from
-  `useOrchestratorRuns`, which polls every 5s while any run is fresh and which a status payload cannot see at all. A rendered disabled button is blocked on
-  project visibility, on sync-off (#17), or both — and until #272 it re-asked whenever visibility spoke, even beside sync-off, for an answer that could never
-  open the sheet. It now follows the per-item rule through `gateView`: re-ask only when visibility is the ONLY block.
-- **The project is captured at click time**, not re-read when the answer lands. The filter is a live `<select>`; the sheet has to open for what the reader
-  clicked. There is deliberately no "the filter moved, discard the answer" guard: `orchestrating` is keyed on the project path precisely so a sheet outlives a
-  filter change, and the window is one request wide.
-- **The sheet cannot correct a stale answer in either direction.** `OrchestrateSheet` takes `spawnMaxPermission` alone rather than the whole `AgentsStatus`, and
-  argues against re-running the gate's checks client-side; it calls `fetchMergeCheck` on open and nothing else. Its only server re-check is at **Start**, where
-  the same gate runs server-side and returns an _uncoded_ 409 the sheet renders as an error and stays open on. That second half is not a defect to fix — it is
-  the reason the fix could not be "let the sheet sort it out."
-
-## Run ▾ on a Jira card is never hidden for the dashboard's sake
-
-Run ▾ on a Jira card is never hidden for the dashboard's sake: Copy prompt is its second exit, and only Start hides. The Board's rule just above hides a dispatch
-control whenever the environment makes dispatch impossible, and it is right there because on the Board dispatch is the control's whole job. The Jira card's `Run ▾`
-(`components/jira/JiraRunMenu.tsx`, on every card and again in the Detail dialog's agent column) has a second job the environment cannot take away: it opens the
-launch sheet (`JiraLaunchSheet`), and the sheet's `Copy prompt` needs the server's prompt composer and a clipboard, not the dashboard. A person with `BM_AGENTS`
-off, or a dashboard that is down, still gets the one half of Run that works without it — the exact prompt a session would be told, framed and size-checked by
-the server, ready to paste into a terminal of their own. Hiding the chip to match the Board would delete that for the sake of a consistency nobody asked for.
-Spec §7 states it; this section is where the next person who "tidies" the two controls into one rule reads why they must not.
-
-So the hiding moves down one level, to the one control that really cannot work. `JiraLaunchSheet` asks `projectDispatchGate(status, repo)` — the Board's own
-ladder, called with the repository and not the item — and draws `Start` only for `enabled` and `disabled` (the latter titled with the gate's reason); a `hidden`
-answer, which is the environment ladder, draws no `Start` at all, and neither does a sheet whose agents status has not landed yet, because a dead `Start`
-enabled a moment later is a worse thing to look at than none. The gate is asked with `repo = ''` while no repository is chosen, on purpose: the environment
-block is read before the path, so a `Start` is never drawn and then withdrawn the moment a repository is picked. `Copy prompt` is gated by nothing but the
-preview: it waits for the prompt to load, and is absent only where the browser has no clipboard API, in which case the preview stays a selectable text.
-
-Everything else about the chip is the per-item ladder in a smaller shape, decided in one place (`runChipState`, `lib/jira-actions.ts`, read from the shell's status):
-**no repository mapped** is a dashed chip that opens nothing and says where to fix it in its `title`; **settings that could not be read** are the
-same dashed chip titled with the reason instead, since whether a repository is mapped is then not known (dashed, because a disabled ink chip draws like one that works); **a session already running on the key** is a disabled
-chip, the live strip beside it being the reading; anything else opens the panel. The same reason that keeps a per-item block's button on a Board card — a block
-you can fix is worth a control that says so — keeps these two on the card.
-
-`JiraRunMenu` is also the seventh `Popover` composer (see the Escape section), and the sheet it opens is the seventh dialog: one component serves the card and
-the modal because two copies would be two places to decide what "no repository" looks like.
-
-## A Jira surface reads the stored settings as one of three states, never as empty
-
-With the settings store down `GET /api/jira` still answers 200 and `configured`, with every stored field empty and the reason beside them in `configUnreadable`
-([the server's half](#the-jira-settings-have-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced)). The answer is right — the site, the identity and
-the live sessions are worth drawing — but an empty array carries no trace of why it is empty. Two components checked the flag and about a dozen did not, so an
-outage read as "No review skills yet.", "no repository mapped" and "deleted skill", and the Setup cards kept a working add form under a list nobody had read
-(#916). A rule saying "check the flag" was the state before, and each new reader was one more place to forget it.
-
-So the check is a type. `useJiraContext` returns the stored fields only as `config` (`client/src/lib/jira-config.ts`), a union whose `ready` member is the only one
-that has them, and its `data` lacks them: reading `data.repos` does not compile, and neither does `config.repos` before `config.state` was tested. The provider's
-raw value still holds the whole status, because `useJira` and the tests that supply it speak the wire's shape; only `JiraContext.tsx` reads it.
-
-A failed request over an answer already held stays `ready`: `useJira` keeps the last answer on purpose, and blanking every card on one dropped poll would claim
-more than the failure says. An unreadable card offers no write for the reason the server refuses one: it would be made against data nobody can see.
-
-A surface that holds text a person is typing keeps its body through an outage (#1025). A skill's editor, a repository's defaults and the launch sheet's prompt
-hold their drafts in their own state, so replacing the body with the one sentence for a single poll unmounted them, and the next good poll drew the stored
-text again: a two-second restart of the store took a half-written template. `useLastReadConfig` gives those three the last `ready` settings this mount saw,
-and the live state beside them as `stale`. The sentence is then drawn above the body, every control that writes is disabled and the text fields stay usable.
-With nothing read yet there is nothing to keep, and the surface draws the sentence alone, as above. The rest read `config`, because a list with nothing typed
-in it loses nothing by saying it cannot be read.
 
 ## One run per project, checked twice
 
@@ -2691,63 +2466,6 @@ That reach is why the guard sits at the server root beside `security.ts` and `al
 it, none lists it in `providers:` (Nest registers a `@UseGuards` class as an injectable of the controller's own module), and
 `test/guards/server-layering.test.ts` pins both facts (#593).
 
-## Launch sheet model/effort pickers seed from Settings, never the last launch
-
-The rule is about the BOARD's sheets. The Jira launch sheet narrows it one step, below, and not toward the last launch: its model and effort seed from the action's stored pair, else Settings.
-
-`dispatchDefaultModel` / `dispatchDefaultEffort` (`client/src/lib/settings.ts`, mirroring the dashboard's own `spawnDefaultModel` / `spawnDefaultEffort`) are
-per-device like every other key there, default to `''` — no pick — and are clamped against the same `MODELS`/`EFFORTS` the sheet renders, so a stored name can
-never be one the selects cannot show. For the model, "no pick" does not mean the CLI decides: `AgentsService` fills `DEFAULT_MODEL` (`shared/agent.ts`, `opus`)
-at every home spawn site — dispatch/launch and orchestrate when the request names no valid model, and the orchestrator resume and abort spawns always,
-since neither reads a model from its request (#640) — because a bare `claude -p` takes the host CLI's own default — Sonnet on this machine — and the
-orchestrator's execute sessions were running on a different model from the driver the board launched. `backlog-orchestrate`'s dispatch lines and the reviewer
-agent carry the same value literally, since neither can import from `shared/`; `test/agents/default-model.test.ts` holds them to the constant. Remembering the _last pick_ stays rejected: a sticky `max` from last week quietly spending on a trivial
-groom is the failure a per-launch control exists to prevent, and a default you set once in a row you can go and read is the opposite arrangement. Permission
-mode deliberately has no stored default — it comes from the server's `plan.defaultMode` and is clamped to the ceiling of the machine the launch is for
-(home's, or the remote offer's `maxPermission`, #884), and a remembered mode would fight that ladder. That server-side default is `auto`, because a dispatched session runs unattended: nobody is necessarily at the terminal a permission prompt would
-appear on. What a lower rung actually costs is worth stating precisely, because the earlier wording here ("a session that stops on its first unapprovable tool
-call and silently does nothing") was half right, and half right is worse than wrong. Measured against CLI 2.1.250: it does _not_ stop and it does _not_ do
-nothing. A refused call returns an ordinary `tool_result` with `is_error: true`, the session reads it and **improvises around the refusal**, and the run still
-exits `0` reporting `subtype: "success"`. So the hazard a too-low rung buys is not a wedged session anyone would notice — it is a session that quietly reached
-its conclusion by some other route, with the refusal recorded nowhere but the transcript's `permission_denials` array. That is the failure mode the ladder's
-default sits where it does to avoid. `auto` is still not the top rung — `bypassPermissions` stays a per-launch choice, since asking for the most a host allows
-by default is how a convenience becomes an incident — and the ceiling clamps `auto` down on a dashboard that caps lower, so this never widens a stricter host.
-
-The execute sheet's Finish picker follows the same rule: `executeDefaultFinish` (per-device, default `'in-place'`, clamped by the same `pickOne` over
-`EXECUTE_FINISHES`, so a stored `'merge'`, a number or a missing key reads as in-place) seeds it on every open and the last launch never does. Its Base select
-is the one place the rule goes further — there is no stored base at all, because a branch name remembered from last week is a ref that may no longer exist, so
-the select opens on the literal `main` and is sent only under PR.
-
-**The Jira launch sheet's model and effort seed from the action's stored pair, else Settings — never the last launch.** A Jira skill carries an optional `model` and
-`effort` (the two built-ins that start a session and the Review bot keep theirs in `jiraBuiltinModels`), set once in Jira › Setup › Skills, so a ticket's `Run` opens
-on what that skill is for — a Sonnet groom, an Opus execute — instead of one global default that suits none of them. Each field is derived the way the permission mode
-is: the pick made in this sheet if any, else the current action's pair, else `dispatchDefaultModel` / `dispatchDefaultEffort`. That is a value somebody wrote down in a
-row they can go and read, the opposite of a sticky pick, and it is why the rule above survives: nothing is remembered from a launch, so a `max` chosen last week still
-cannot ride onto a trivial one. A stored value outside `MODELS` / `EFFORTS` reads as absent and a failed status read degrades to Settings, so the sheet always opens.
-
-The Jira launch sheet seeds Open in, the repository and the branch from the ticket's last linked session (#503), and that is not the sticky pick this section
-rejects. The values are this ticket's own — what the previous session on the same ticket ran with — not a global pick from last week carried onto unrelated
-work. Each is re-validated against live state before it is used: the repository only while the project still maps it, Open in only while the dashboard says
-`desktopAvailable`, the branch only while the chosen repository's refs still list it, so a ref that has gone costs nothing but the fallback to today's
-defaults. And none of them spends: a sticky `max` costs money on every launch it rides, while a repository, a surface or a branch decides only where the work
-happens. Model, effort, permissions and the execute finish are the controls that spend or widen, and they still never come from the last launch, on this
-sheet as on every other.
-A groom's sheet is seeded the same way by `groomDefaultFinish` (same default, same `pickOne` clamp), and the PR toggles beside the picker by
-`prAutoMergeDefault`, `prFixDefault` and, for an execute, `prLowRiskAutoMergeDefault` (booleans, default `false`, clamped by `pickBool`, so a stored string
-reads as the default). Fix only has meaning once auto-merge is on, so Settings disables its row while `prAutoMergeDefault` is off — but the stored
-`prFixDefault` is
-left alone, and the sheet sends `fix` only with `autoMerge`. The low-risk row is never disabled by Auto-merge, being the alternative to it, and the sheet draws
-it on only while Auto-merge is off.
-
-`backlog-orchestrate` reaches the same conclusion from the other side. It used to hard-code `--dangerously-skip-permissions` on its headless dispatch, justified
-by a premise the paragraph above disproves — that a prompt inside a headless session is a hang. It now dispatches under `--permission-mode auto` like everything
-else here, and because `auto` can genuinely refuse a call, it reads `permission_denials` off the transcript's last `result` event before it judges an item clean
-(`orchestrate.mjs`'s `readPermissionDenials`, surfaced as `orchestrate.mjs denials`). `sortDenials` then tells by how each refusal's text starts who made it: a
-`permission-check` or `hook` refusal does not stop the item, and the refused calls go to its reviewer; a `classifier` one does, and so does anything
-`unrecognised`, so a refusal Claude Code rewords parks an item rather than passing one. Never move a wording to the harmless side because it is common — only
-because it says nothing about the call being dangerous. The mode each session ran under is recorded on its queue item
-(`RunQueueItem.permissionMode`), so a denial found in a log has the mode that produced it sitting next to it.
-
 ## `linkBase` is per-device and becomes an href
 
 `clampSettings` routes it through `clampOrigin`, which parses it as a URL — the browser's own parser, not a regex — and rejects any scheme but `http(s)`. It is
@@ -2859,32 +2577,6 @@ standalone.
 
 Knowingly out of scope: nothing traps focus, so a drawer opened _after_ the sheet ranks above a sheet still painted over it — ranking by paint order would mean
 a z-index registry.
-
-## The strip's height and the well's gap are one token
-
-The strip's height and the well's gap are one token, `--main-gap`, read by the strip and the Runs page — never a px literal (the tracker strip spec,
-`docs/superpowers/specs/2026-09-28-tracker-header-strip-design.md`).
-
-**Why the strip exists at all.** Since the redesign, `.main` carried a 24 px top margin and a 24 px top-left radius so the grey well would curve in where it
-meets the white rail. It never showed: `body` paints `--board` too, so the margin was grey on grey and the corner was invisible. The strip is `.maincol`'s
-paper — `--frame` since 2026-11-06, the rail's own token, so the rail and the strip are one surface round the well. Decision 63 had made it `--strip`, the one
-white band beside the rail's `--board`; the well, the rail's own grey, then met that white band at its corner and read as a notch cut between two greys. `--frame`
-is a step darker than `--board` on every palette — and the well begins exactly where the strip ends, so its radius is drawn against the frame. `body` stays `--board`: below the fold and behind a short section
-the page is still the well's colour, which the rail's bottom edge expects.
-
-**Why one token.** The same 50 px is three facts: how tall the strip is, where the well starts, and how much the Runs page must give up to fill the viewport
-exactly (`.runs-board` is `100vh` less the two `--body-pad` gutters, and less the strip above `.main`). Three literals kept in step by hand is how a page
-gains a scrollbar precisely the strip's height the first time someone retunes one of them. With `margin-top` gone from `.main` the strip IS the gap, so there
-is nothing left to keep in step — design guard 9 pins that the token is declared twice and read twice.
-
-**Why `0px` on the phone rather than a smaller strip.** Below 700 px the rail is already a top bar, and the chip moves into it; a second band under that bar
-would be two headers stacked on a screen with no height to spare. So the strip is not drawn and the token is zero, which keeps `.runs-board`'s calc correct
-there without a narrow copy of it.
-
-**Why the chip has one home, not two copies hidden by CSS.** `App.tsx` picks the strip or the rail bar from the same `useNarrow` reading the rail uses and
-renders the chip in exactly one. Two mounted chips would be two one-second `useNow` clocks and two popovers able to join the Escape stack — the second of which
-would make "the topmost entry is the only one that closes" depend on which copy happened to mount last. A change of home remounts the chip, which is also what
-closes an open popover instead of leaving it anchored to a chip that moved.
 
 ## A spawn whose outcome is unknown keeps its reservation
 
@@ -3468,97 +3160,6 @@ design doc's own API-shape decision rejected — so for them the rule collapses 
 middle argument omitted, which is exactly why both callers reach for the one function rather than writing their own two- or three-argument `??` chain. A reader
 changing the precedence has one function to change, not one function to find and one more to remember exists.
 
-## Queue wait is not work
-
-`itemDurationMs` (`client/src/lib/run-time.ts`) is the one implementation of "how long did this item take." It measures from an item's first non-`pending`
-`stageAt` arrival — `preflight` counts, because the gate check is the orchestrator doing work on this item; only `pending`, the interval where nothing is
-happening to the item at all, is dropped — to its terminal stamp, or to `now` while the item is still moving. Every surface that prints that reading calls it
-rather than deriving its own: the Runs section's detail-pane row, through `RowTime`
-(`client/src/components/runs/RunRowTime.tsx`), and `aggregateRuns`' `avgItemWorkMs` (`client/src/lib/run-stats.ts`), which averages it over every merged item.
-Nothing else in this codebase reads it.
-
-`run-stats.ts` used to carry a second implementation of the same question, answering it by spanning an item's literal first recorded stamp to its last —
-`pending` included. The two silently disagreed on a real run (`run-20260901-112815`): bug-7 read as 161 minutes of "how long did this item take" under that
-first-to-last reading and 25 minutes under `itemDurationMs` — the other 136 minutes were the four items ahead of it in the queue being worked while bug-7 waited
-its turn, not anything that happened to bug-7 itself. A queue worked one item at a time will always produce this gap for whichever item sits further back in it;
-folding queue wait back into a duration reading is exactly the bug this invariant exists to keep from recurring. The excluded interval is not thrown away —
-`itemQueueWaitMs` (same file) gives it its own reading, printed by the Runs pane as context beside the head time — but it is never added back into any "how long
-did this take" total anywhere in this codebase.
-
-Machine time makes the identical exclusion one level up, for the identical reason. `runStageTotals` (`client/src/lib/run-stats.ts`) — the "where did the time
-go" rollup behind `StageBars` — sums every item's per-stage spans against `MACHINE_STAGES`, the closed list of the seven stages that are the orchestrator
-actually working, and `pending` is not on it: summing every item's queue wait into a run's own "machine time" would report however many run-lengths of pure
-nothing on top of whatever the run actually did — the run-level version of the same mistake `itemDurationMs` exists to prevent at the item level.
-
-A new surface that needs to answer "how long did this item take" imports `itemDurationMs` and reads its result rather than subtracting `stageAt` stamps itself.
-That is not a style preference: it is the only way the drawer, the Runs pane, and any surface built after them are guaranteed to agree with each other, the same
-guarantee `RowTime`'s move out of the run drawer and into a shared component exists to make structural rather than coincidental.
-
-### `stageAt` records first arrivals only, and what that costs the stage rollups
-
-`orchestrate.mjs` guards its `stageAt` write with `if (!(stage in item.stageAt))`, so each stage records its FIRST arrival and nothing else. The field's own doc
-comment on `RunQueueItem.stageAt` (`shared/types.ts`) states this where the shape is declared; it is restated here because `itemStageSpans` is where it actually
-bites. A fix-and-re-review loop's second or third pass through `reviewing`/`fixing` therefore never gets a stamp of its own. That time does not vanish from
-`itemStageSpans`' spans: it folds into whichever span was open when the loop happened — the span belonging to whatever stage's stamp is chronologically just
-before the NEXT stage the item reached for the first time. A `reviewing` → `fixing` → `reviewing` → `merged` item reports one `reviewing` span running from the
-first `reviewing` arrival to `merged`'s arrival; the second trip is real time spent and is indistinguishable from time spent on the first pass.
-
-This is the accepted cost of keeping `stageAt` a shape record rather than a full event log, and it is why the design doc rejected a gantt or timeline rendering
-of this data by name. A per-item stage bar still earns its place, because "which stage ate the most wall time" survives the blur; a timeline would present the
-folded span as one uninterrupted visit, which is the misleading reading. What the blur does NOT license is double-counting — folding an interval into two
-numbers that later get summed is an arithmetic error, not a blur, and the two corrections below exist to keep that distinction.
-
-### The two corrections inside `runStageTotals`
-
-Both were found in review rounds after the function first shipped, and both concern the OPEN span it adds for a still-live item on top of `itemStageSpans`'
-completed ones.
-
-**The open span is gated on the RUN, not the item.** For a run that has stopped — `done`/`aborted`/`failed` — whatever stage an item was frozen in is not "still
-happening"; it is the last thing that happened before nobody was watching. Crediting `now − stamp` to an aborted run's stranded `fixing` item adds however long
-it has been since the abort, however stale the archive is when read. That single unbounded number does not misreport one stage only: `StageBars` sums
-`runStageTotals` across every run in a selected range, so one dead item's ever-growing span keeps inflating a range total that should be fixed forever once
-every run in it has stopped, and the per-run bar — which scales each segment to the largest value in the set — flattens every real stage into a sliver beside
-it. The spec's reasoning for the open span ("so the row for the stage it is in grows as the pane ticks") is about a live run specifically; an archived stopped
-run was an omission in that reasoning rather than something it argued for. `status` is a REQUIRED field of the parameter rather than optional with a default,
-because every real caller has it on hand — `RunDetail`'s resolved `source` and Task 7's `pickAuthority(...)` result both carry a `status` — and an optional
-field is exactly the gap a future caller falls through silently, passing archived data without its `status` and resolving to whatever the default happened to be
-instead of failing to compile.
-
-**`status === 'running'` is not sufficient on its own, because a crashed run keeps it forever.** `init` refuses to overwrite a run file already at that status,
-fresh or stale — recovery is `--resume`/`--abort` only, per "One run per project, checked twice" — so `status` alone cannot separate a run being worked from one
-whose process died days ago. `GET /api/orchestrator/archive` serves that frozen `status`, reaching this function through the one door the `status` gate
-left open, and via `sumStageTotals` the wide tile summing every run in scope. When this was found the LIVE path could not reach that door, because `RunsView`'s
-merge dropped un-fresh entries and `pickAuthority` could never pick one; bug-29 removed that filter, so a stale-but-arriving live entry is now exactly what this
-function receives during a long review or merge. That changed nothing about the fix and everything about how load-bearing it is — the door is now the main one
-rather than a side entrance.
-
-The fix mirrors `runElapsedMs` (`run-time.ts`), which forks on the same distinction for the live board. This function cannot read the same `fresh` flag —
-`OrchestratorArchiveRun` carries no `fresh` field at all, live-backed or archived — so freshness is DERIVED here, by the same `RUN_STALE_MS` heartbeat check the
-server performs once for the live payload, measured directly against `updatedAt`. While fresh the open span still ends at `now`; once stale it ends at
-`updatedAt`, frozen at the run's own last confirmed heartbeat rather than at whatever instant the archive happened to be read.
-
-**The open span's START is corrected too, and this is the double-count case.** `stageAt[item.stage]` is a first arrival, so an item that re-entered its current
-stage after a fix loop has a current-stage stamp that is STALE. An item that went `reviewing` → `fixing` → back to `reviewing` has no fresh `stageAt.reviewing`
-key for the second visit, so that stamp points at the first visit, which precedes a LATER stamp (`fixing`'s own arrival) already recorded on the item. Opening
-the span there would credit the whole interval from the first `reviewing` arrival to `now`, and the first-arrival-to-`fixing` portion is ALREADY counted once as
-the closed `reviewing` span `itemStageSpans` produces from those same two stamps. The span therefore opens at
-`max(the item's own latest parseable arrival across every stamp it has, stageAt[item.stage])`. For an item that never re-entered its current stage that max is a
-no-op, because the current stage's arrival already IS the latest stamp, so no existing case's numbers move; for a re-entered stage it resolves to the later
-stamp the item picked up on its way through the loop, which is exactly where the closed span stopped counting, leaving the open span measuring only the
-genuinely uncounted tail.
-
-An `updatedAt` that will not parse is treated as NOT fresh — an unparseable heartbeat is not evidence a process is alive — but it also leaves no honest instant
-to freeze the span at, so such an item's open span contributes nothing at all beyond its already-summed closed spans. That is this module's "skip rather than
-fabricate" rule, not either extreme a less careful reading reaches for: crediting `now` anyway silently un-fixes the bug, and throwing fails on exactly the
-hand-editable input the module exists to survive.
-
-**The terminal-stage filter is a guarantee, not a redundancy.** A span labelled by a terminal stage (`merged`, `parked`, …) is dropped by the same
-`MACHINE_STAGES.includes(span.stage)` filter that drops `pending`, and a reader who believes the weaker claim could delete it. What is true, but only of files
-the orchestrator itself writes, is that a terminal arrival is the last recorded stamp and `itemStageSpans` opens no span from the last stamp — an ordering
-convention, not a structural invariant. `parsedArrivals` sorts by TIME, and a hand-edited or corrupt file is the input this module exists to survive, so a
-terminal stamp that is not chronologically last WILL open a span and the filter is what stops it counting. The open-span step is guarded separately, by
-`isTerminalStage`.
-
 ## A session's cost is recorded per transcript, and a transcript's identity is its file name
 
 A session's cost is recorded per transcript, and a transcript's identity is its file name, not its session id (task-27).
@@ -3584,58 +3185,6 @@ That is why nothing on the path from run file to view defaults it to `[]` — th
 **Where the reading shows up** — unchanged in WHAT is shown, and renamed by task-38 only because the surfaces were: the **History row** (`wall · $`), the detail
 sheet's **facts strip** (`$ · turns · sessions`, its own `cost` cell), and each item's own usage line. The row prints cost alone because it has one slot's worth
 of room and "what did it cost" is what a list is scanned for; turns and sessions are in the sheet, per run and per item.
-
-## Board-versus-Archive is derived, and "last touched" has three rungs
-
-Board-versus-Archive is derived from `updated ?? lastCommit ?? created` and the run payload, never stored. `isStale`/`leavesBoard`
-(`client/src/lib/item-stale.ts`) are the one implementation, read by both BoardView and ArchiveView, so an item can never be in both surfaces or neither;
-`lastTouched` (`client/src/lib/item-touched.ts`) is the one implementation of the three-rung precedence, read by `isStale` and by Archive's month grouping so a
-column can never be ordered by a date nobody used to decide its contents.
-
-Six rules the predicate encodes and no caller may re-decide: an item **in progress** is never stale (`started` outranks the arithmetic); an item a **fresh
-orchestrator run holds** is never stale either, which is why both functions take `runs` — required, no `[]` default, because a default is what lets the next
-caller reintroduce bug-11 silently (`runHoldsItem`, `shared/agent.ts`, is every stage but the five true exits, so `pending` and `parked` both count, and it is a
-separate function from `runClaimBlock` because a parked item must stay on the Board _and_ stay hand-dispatchable, on a tracker project once a person has cleared
-its hold); an item **on hold** (`BacklogItem.hold`) is
-never stale, which is the same rule once the run file is gone, since its date says how long a person has been asked; a **done or rejected** item is never stale
-(staleness is about neglected work, and a done item is only reachable through the Board's own Done filter); an **unparseable or absent** pair of stamps reads as
-fresh, because a malformed file has to stay where someone will see it; and a **task never leaves the Board**, it gains a `stale` marker instead.
-
-The second rule exists because the item file cannot know: a run stamps `started:`/`phase:` on its own worktree's copy, so the copy the registry points at is
-silent for the whole run — the same reason `runClaimBlock` exists, and `ATTENTION_RUN_STAGES` moved to `shared/types.ts` (beside `RUN_CLAIMED_STAGES`) so a
-`lib/` module could read it without importing a React component.
-
-The window is a client setting (`staleDays`, default 30) — a view decision over a corpus the server already returns whole — and it is the one numeric setting
-whose clamp falls back to the DEFAULT rather than the nearest bound below `min`, because `0` would silently empty three columns.
-
-### The middle rung comes from git, not the item file
-
-The middle rung of "last touched" comes from git, not the item file. `updated:` has exactly one writer (`backlog.mjs start`/`stop`) while the item file has
-several editors, so a groom session that writes Cause and Fix through the editor without `start --as groom` leaves the frontmatter silent — and ixray's bug-7
-aged off the Board on a five-week-old `created:` five days after it was groomed.
-
-`lastCommit` (`server/src/items/git-dates.util.ts`) is the committer date of the last commit touching the file, read once per scan with
-`git log --name-only --relative`, keyed relative to the _project_ path because a registered directory need not be a repo root. Every failure — no git, no repo,
-untracked file, timeout — degrades to `created`, never throws: an unreadable history must not 500 every project's board.
-
-**The container needs `git` installed and `safe.directory` in system config** (Dockerfile); without either the degrade path is silent and the fix is host-only,
-which is how it first shipped invisible.
-
-The result is memoised per project against the commit `HEAD` points at, read off the filesystem — a detached sha, or a symbolic ref resolved through its loose
-file and then `packed-refs`, in the common dir for a linked worktree — and never through a git spawn (#747). `git log -- backlog` is a function of that commit
-and nothing else, so a commit, merge, amend, rebase, reset or checkout moves the key and nothing that leaves history alone does. Until #747 the key was the
-mtimes of `index` and `logs/HEAD`, and `git add` or git's own index refresh moved `index` without moving a single commit date, re-running the whole `git log`
-for an answer it already had. That pair is now only the fallback, for a `HEAD` the reader cannot resolve (an unborn branch, a reftable repository): the
-conservative direction, since it can only recompute more; with neither file present there is no key that can move and it recomputes instead.
-
-It is one of two memos in `items/`, and both are memos rather than the stale cache `ItemsService` refuses because each is keyed on what moves whenever its
-answer can. The other is `scanProject`'s per-file parse memo (`scan.util.ts`, #747): every scan still walks the leaf directories and stats every item file, but
-reads and parses one only when its `ino`, `size`, `mtimeMs` or `ctimeMs` moved — `ino` because `backlog.mjs` writes by temp file + rename, `ctime` because a
-hand edit that restores the mtime still moves it. It holds only what a row derives from the file alone; `lastCommit` (git) and `project`/`projectPath` (the
-registry) are applied on every scan. The commit-date memo exists because the call costs 84–396ms per project and `scanProject` runs on both `/api/items` and
-`/api/projects`; the parse memo because those two routes, both hub tiles and every dispatch's `FilesSource.find` used to read and parse every item file of
-every store, `done/` included, each time. The stats themselves stay synchronous, by measurement (#1049): `statSync` over 5,000 item files takes 12–17 ms, while
-the async form takes 214–282 ms and holds the event loop for 202–271 ms of it, and batches of 64 take 263–278 ms; look again only at tens of thousands of files.
 
 ## A project's source is a committed marker, resolved per request, and an unsupported one never falls back to files
 
@@ -5361,26 +4910,6 @@ the caller is the live reply session of THAT key: `POST /mentions/draft` accepts
 Run's session, a manual link or a hand-made request cannot plant a draft under a ticket. Unlinking one is refused (the person stops it from the mention, where the
 draft's own controls live), and a reply link never shows through the Run readers (`get`, `snapshot`, `confirmed`, `hasConfirmed`), so it neither takes nor frees a Run's reservation. A draft is
 text a stranger's thread may have shaped, which is why it is only ever shown for editing: it reaches Jira after a person has read it, through `/mentions/reply`.
-
-## The review button belongs to the MR, never to Run
-
-A review acts on one merge request's threads, and `Run ▾` is a ticket's menu: it has no MR to name, and a row in it would either guess the lead MR or add a pick
-the launch sheet already owns. So the button lives on the row under the MR's own track, `JiraRunMenu` never offers `review`, and the row opens the sheet
-pre-set: one tile, the MR's source branch locked as `continue`, and only the repos the MR resolves to. A review on any other branch would be a review of a
-different change, and a tile or a branch the person can change would let the sheet disagree with the MR the row drew.
-
-Since the Delivery tab (Jira detail tabs spec §4) the button is per target, not per ticket: every expanded target row whose lead MR is open draws the split in
-its own next row, because a ticket delivered to `develop` and `demo` has two MRs with two review states, and a single lead-only row would hide the second
-one's findings behind the first's. The button and its sentences never name the bot (spec §4.7): which bot reviews is the repository's, so the row opens
-`Review · ` and the `request` prompt tells the session to post the trigger the mr-review-loop skill's trigger step names, rather than a mention this server
-would have to keep in step with every repository and every version of the skill.
-
-Since Jira review skills the button is also a menu, and the choice of reviewer is per MR for the same reason the button is: which reviewer an MR wants is a fact
-about that MR. With a review skill on this machine the split gains a chevron and every other open MR's next row gains a ghost `Review ▾`, because picking a
-reviewer must not wait on the bot's state — a row whose bot review is `clean` or still `reviewing` has no bot half to offer, and a person who wants their own
-reviewer on it should not have to wait for one. The ghost's menu holds the skills alone, never the bot, because a bot dispatch without a half is refused. The
-menu is the Delivery row's, never `Run ▾`'s: each list offers only its own group, so a review skill cannot be started without an MR and a run skill cannot be
-handed one. See [a review skill is the person's reviewer](#a-review-skill-is-the-persons-reviewer-held-by-the-bots-gates).
 
 ## The claim protocol: lowest live comment id wins
 
