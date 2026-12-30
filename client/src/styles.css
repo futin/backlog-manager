@@ -949,15 +949,8 @@ button.rail-count { cursor: pointer }
 .set-row-stacked .set-label { flex: 0 0 auto }
 
 .set-label { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 240px }
-/* 15/500 over a 13 px hint (§8.6/§8.1's "row name"), scoped to a settings row
-   rather than declared on `.set-name` itself: the launch and orchestrate sheets
-   borrow that bare class for their own field labels at 13, the size §8.1 gives
-   a subtitle or hint, and those two surfaces are task 5's to redraw. Scoping keeps
-   this task's figures inside this task's surface. */
-/* The bare class, left at the figures it has always had: `LaunchSheet` and
-   `OrchestrateSheet` draw their field labels with it, and those two surfaces
-   are task 5's to redraw. It has no reader in Settings any more — the rule
-   below is what a settings row uses. */
+/* 15/500 over a 13 px hint (§8.6/§8.1's "row name"), scoped to a settings row rather than declared on `.set-name` itself: the launch and orchestrate sheets
+   draw their field labels with the bare class, at 12/600, and must not change size with a settings row. */
 .set-name { font-size: 12px; font-weight: 600; color: var(--ink) }
 .set-row .set-name { font-size: 15px; font-weight: 500; color: var(--ink) }
 .set-hint { font-size: 13px; font-weight: 400; color: var(--ink2); line-height: 1.45 }
