@@ -61,14 +61,14 @@ paths: ["client/src/**", "shared/agent.ts", "shared/theme.css", "client/index.ht
   time (`runStageTotals`) counts `MACHINE_STAGES` only, so `pending` is never added to a machine-time total.
 - **A client poller built on `useCoalescedFetch` never has two of its own requests in flight: its timer is armed by an answer, and a trigger that lands
   mid-flight folds into one follow-up (`useTrackers`, `useJira` and `useJiraMentions` are the deliberate exceptions, #231).** No poller is a `setInterval`: use
-  `useRefreshing`, `useCoalescedFetch`/`Poll` or `useNewestReadPoll`. Pass `sendGet` the signal. Writing what it polls: `supersede` on install, `isCurrent()` in
-  the read (`useGitlab` by hand).
+  `useRefreshing`, `useCoalescedFetch`/`Poll` or `useNewestReadPoll`. Pass `sendGet` the signal. A coalesced poller that writes its data: `supersede` on
+  install, `isCurrent()` in the read (`useGitlab` by hand).
 - **A settings save goes through `useSettingSave`, never a POST the hook sends itself (#1024).** It covers the five writes `one-home.test.ts` lists; other
   settings writes (sync intervals, table widths, dashboards, Jira's) keep their own. Only a 4xx is a refusal (`writeFailure`); after any other failure a
   whole-config card stays `locked` until a read succeeds. `useTicks().reset` is no settings save. `hooks/useSettingSave.ts`.
 - **Every client GET goes out through `sendGet(url, read, signal?)` (`client/src/lib/http.ts`), the only file that calls `fetch` (#915).** Never call `fetch`
-  elsewhere. A caller's `signal` adds to the deadline; `sendJson` is the write twin. `useFetched` aborts a one-off read that a newer one or a close retires;
-  prefer it. A shared read or a POST runs on. `test/guards/one-home.test.ts`.
+  elsewhere. A caller's `signal` adds to the deadline; `sendJson` is the write twin. Abort a new one-off read that a newer one or a close retires (`useFetched`
+  does); a shared read or a POST runs on. `test/guards/one-home.test.ts`.
 - **`linkBase` becomes an href**, so `clampSettings` routes it through `clampOrigin` — URL-parsed, `http(s)` only. The one settings key a hand-edited
   localStorage value could turn into script execution.
 - **Every derivation has one home in `lib/`, and every look more than one surface draws has one home in `components/ui/`.** Twenty-one behaviours once copied
