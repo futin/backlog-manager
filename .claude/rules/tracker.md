@@ -69,7 +69,11 @@ paths: ["server/src/tracker/**"]
   `claimantLogins` and `unresolvedClaimants` (who still has to be asked about) and for the two routes that post free text: `POST /api/items/comment` answers 400
   to a body with `CLAIM_MARKER` on line 1 — tick outcomes and attention entries go through that route and pass — and `POST /api/items/state` answers 400 to an
   outcome with ANY `bm:` marker on line 1, before it posts or closes anything. `keepsBody` stays a plain `includes`: it picks what the cache keeps, never what a
-  comment means. `bm:groomed-at` and `bm:imported` are issue-body footers, not comment records, and stay outside. `test/guards/marker-readers.test.ts` holds
+  comment means. `bm:groomed-at` and `bm:imported` are issue-body footers, not comment records, so neither check above is made for them. The server still reads
+  the first through `hasMarkerLine`: `sectionText` (`server/src/items/parse.util.ts`) asks it once per line of a section and drops the `bm:groomed-at` line, so
+  a narrower `hasMarkerLine` also makes an empty last `## Plan` or `## Fix` read as groomed on the board (#1045). A skill's tool cannot import it, so
+  `tick-lib.mjs`, both `drift-lib.mjs` files and `import-lib.mjs` run their own copy of that pattern. Only `bm:imported` stays outside the reader altogether.
+  `test/guards/marker-readers.test.ts` holds
   the table of every file that names a marker and fails on an unlisted one, a stale entry, or a test by hand. Why:
   [invariants.md](docs/subsystems/invariants.md#a-bm-comment-marker-counts-only-on-line-1-of-a-repo-writers-comment)
 - **An outsider's tracker issue is executable only while its body matches a pin a groom of ours wrote.** `trustedAssociation(assoc, login, writers)`

@@ -39,7 +39,11 @@ function matchLine(line: string, marker: Marker): readonly string[] | null {
 
 /**
  * Is `marker` on line 1 of this text? The position half alone, for the callers whose question is not "is this a record": which authors a claim read has to
- * ask GitHub about (`claimantLogins`), and which free text a write route refuses. Anything that ACTS on a comment's content goes through `readMarked`.
+ * ask GitHub about (`claimantLogins`, `unresolvedClaimants`), and which free text a write route refuses. Anything that ACTS on a comment's content goes through
+ * `readMarked`.
+ *
+ * One caller hands it no comment at all: `sectionText` (`server/src/items/parse.util.ts`) asks it about each line of an item's section, to drop the
+ * `bm:groomed-at` line. So this also decides whether an empty `## Plan` or `## Fix` over that line counts as groomed on the board (#1045).
  */
 export function hasMarkerLine(text: string | null | undefined, marker: Marker): boolean {
   return matchLine(splitFirstLine(text ?? '').first, marker) !== null;

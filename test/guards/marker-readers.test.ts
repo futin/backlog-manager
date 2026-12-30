@@ -52,7 +52,7 @@ const FILES: Readonly<Record<string, Entry>> = {
   },
   'skills/backlog/tools/drift-lib.mjs': {
     roles: ['exception'],
-    why: '`bm:groomed-at` lives in the issue body, where its author can always change it, and only feeds a hint about how old a plan is'
+    why: '`bm:groomed-at` lives in the issue body, where its author can always change it: it dates a plan for a hint, and is dropped from a section’s text'
   },
   'skills/backlog-orchestrate/tools/drift-lib.mjs': {
     roles: ['exception'],
