@@ -1142,147 +1142,39 @@ a merged runner fix is inert for the _next_ run until HEAD is pushed and `pnpm r
 
 ## `started:` and `phase:` are the lifecycle keys in frontmatter, and neither is a status
 
-The `status:` ban stands (both parsers still throw on it), unaffected by either of these keys — a second answer to "which directory holds this file" is the
-competing source of truth the ban exists to prevent, and neither lifecycle key answers that question. `started` answers a different one — is someone on this
-right now — and an item carrying it is still an open item in `<section>/open/`. `phase` answers a narrower, shorter-lived question on top of that: _which_
-activity currently holds the `started:` marker, `groom` or `execute`. It has no meaning and no lifespan of its own — it is written alongside `started:` only
-when `start` is called with `--as`, and `stop` always removes it, in the same call that decides what happens to `started:`. That one-way coupling is deliberate,
-not an oversight: a `phase` that could outlive its `started:` as a live marker, or go stale independently of it, would be a second axis an item's "where is it
-in its lifecycle" depended on — exactly the ambiguity the `status:` ban already exists to close off, reopened one key over. It was a _two_-way coupling —
-`phase:` and `started:` removed together, never separately — until Task 7's `stop --keep-started` deliberately broke the other direction: it removes `phase:`
-same as any stop, but leaves `started:` behind, because at that point `started:` has already stopped being a live marker and become the archived item's record
-of when work began — a `phase:` still naming an activity would misdescribe finished work as ongoing, so it is exactly the value that must not survive, while
-`started:` surviving is the whole point. `stop` never takes an `--as` of its own for this reason — it reads `phase:` back off the file instead, the one place
-that can't disagree with itself. Surfaced raw by the scanner; "in progress" is `started !== '' && status === 'open'`, decided in the client, because archiving
-deliberately keeps the value as history (see below).
+The `status:` ban stands: both parsers throw on it, because the directory is what says whether an item is open. `started:` answers a different question, whether
+somebody is on the item now, and `phase:` says which activity holds that marker, `groom` or `execute`. A `phase:` never outlives a live marker: every `stop`
+removes it, and `stop --keep-started` (the archive path) leaves `started:` behind as the record of when the work began. So "in progress" is `started` set and
+status open, decided in the client.
 
-`plan-review:` (backlog-tick) is NOT a lifecycle key, and the invariant names it so nobody reads it as a third one. It is `runner-fix:`'s kind: a GATE on an
-item, beside `groomed` (which stays derived exactly as before) and in no sense a status — a second answer to "which directory holds this file" is what the
-`status:` ban refuses, and `plan-review: true` answers "may this be executed", a different question. A tick's groom writes it in the same write as the plan and
-a person deletes it to approve; neither `start` nor `stop` touches it, and both round-trip it with every other unknown key. It is read by presence, any value
-but `false` (trimmed, case-insensitive) counting, and on a tracker project it is the `plan-review` label instead.
+`start` and `stop` are the only commands that re-render an existing item's frontmatter. Both keep unknown keys and the body byte for byte and both stamp
+`updated:`; `move` renames and never opens the file, so a skill calls `stop` before it moves an item. `start --as groom` and `start --as execute` bracket one
+session each, and a session that walks away calls `stop` so no marker is left that nothing will clear.
 
-`groomed-at:` (#322) is the third key the tool writes on its own, and like the other two it is never hand-written. `new` stamps it with `HEAD`'s sha for a bug
-or task (a tracker body carries it as a `<!-- bm:groomed-at <sha> -->` footer line instead, which `body` keeps to exactly one), and a groom `stop` re-stamps it
-(`import` turns the key into that line, with the sha it already had)
-— never an abandon, never an execute stop, never an idea or refactor, none of which changed a plan. It is an anchor, not a state: `drift` derives from it how
-far the base has moved under the paths the plan names, and stores nothing.
+`groom-elapsed:`, `execute-elapsed:`, `groom-tokens:` and `execute-tokens:` are permanent counters that only accumulate, behind one gate: a recognized `phase:`
+and a full timestamp in `started:`. A bare date, the older shape, is still on disk and stays billable for nothing and aged in days only, since UTC midnight is
+not the hour anyone began. A count that cannot be attributed writes no key, never `0`, which would claim the work was tiny. Tokens are every turn of the session
+and its subagents inside the window, without cache reads, which are the re-read context floor and would swamp the signal. Nothing in a transcript marks a turn
+as being about one item, so treat the number as a rough complexity signal and add no heuristic to narrow it. The mechanism is in
+`skills/backlog/tools/backlog.mjs`.
 
-`points:` is the fourth, and it is neither a lifecycle key nor a gate: only a limit a person sets reads it. `backlog.mjs points` rewrites that one line in place
-and leaves every other byte alone,
-`updated:` included: a score is a note about an item and not work on it, and restamping would bring an old item back from Archive for being scored.
-
-`start`/`stop` are still the only two commands that re-render an existing item's frontmatter — `move` renames and never opens the file — so both must round-trip
-unknown keys and the body byte-for-byte, and both stamp `updated:` while doing it, inside `writeItemFile`, the one function they both funnel through rather than
-each writing that line itself (a caller added later can't forget a convention it never has to know about). `move` is deliberately excluded from that stamp —
-opening a file just to change one line would reintroduce the exact risk the plain `renameSync` exists to avoid. Every skill path that moves an item calls `stop`
-immediately beforehand — `backlog-groom`'s moves (an idea promoted to `done/`, anything rejected to `out-of-scope/`), `backlog-execute`'s abandonment path, and
-now `backlog-execute`'s own successful archive too (see the next paragraph) — so `updated:` is never more than one function call older than the move that
-follows it, for every path there is.
-
-Two skills call `start`/`stop`, holding the marker for different spans, and `backlog-execute` now calls two different shapes of `stop`. `backlog-groom` holds
-the marker for one groom session — `start --as groom` once the item and the verdict are both confirmed, `stop` again once that verdict's steps finish, or as
-soon as the session ends without a verdict at all, so an abandoned groom never leaves a stamp nothing will clear — billing whatever elapsed into
-`groom-elapsed:` every time it does. `backlog-execute` picks an item up with `start --as execute` and holds the marker until the work is either parked or
-archived. Walking away without archiving calls plain `stop`: it bills the session into `execute-elapsed:` and clears `started:` along with `phase:`, because
-nobody is working the item anymore and there is nothing left to date. Archiving instead calls `stop --keep-started`: it bills the same way and still drops
-`phase:`, but leaves `started:` in place, because a `move ... done` is about to follow and the archived item should still record _when the work began_, not
-merely _that_ it did — the same historical value a bare `started:` has always carried for this skill, now sitting alongside the elapsed total instead of
-standing in for it. Either skill can stamp an idea now: the original reasoning for refusing one — "an idea has nothing to execute" — held for execute but not
-for groom, since deciding an idea's verdict is itself the active work the marker exists to describe. None of this widens who writes the file: `backlog.mjs` is
-still the single writer, `start`/`stop` and `points` are the only commands that touch an existing item's content, and the round-trip guarantee above covers both
-callers identically.
-
-`groom-elapsed:` and `execute-elapsed:` are permanent, accumulating integer counters — one whole-seconds total per activity, never reset, growing by one more
-`stop`'s worth each time that activity picks the item back up again. `stop` only adds to a bucket when the item has a recognized `phase:` (nothing to bill
-against otherwise — a plain `start` with no `--as` leaves both `started:` and every bucket alone) and when `started:` is the full second-precision timestamp
-shape, never the legacy bare date: UTC midnight is not the hour anyone began work, so treating a bare date as billable would fabricate up to 24 hours nobody
-worked — the marker is still cleared, just never billed. The seconds added are floored at zero, to cover clock skew between whatever machine wrote `started:`
-and whatever machine is now calling `stop`: two machines a few seconds apart must never bill negative time just because the second one's clock reads slightly
-behind the first's. And a bucket that already holds something other than a plain unsigned integer — a hand-edit, or a value some older, buggier build left
-behind — makes `stop` refuse outright rather than reset it to zero: resetting would silently destroy whatever real total was recorded there, and a refusal at
-least leaves the bad value in the file for a human to recover by hand.
-
-`groom-tokens:` and `execute-tokens:` are the token-shaped siblings of those two, and everything in the paragraph above applies to them unchanged: same
-accumulation, same permanence, same DIGITS_ONLY refusal on a corrupt bucket. There are four counters now, two per activity — elapsed time says how long an item
-took, tokens say roughly how much model work it took, and neither implies the other: a session can idle for an hour or burn a million tokens in ten minutes.
-Deliberately ONE gate covers both, not two: the token window _is_ the interval the seconds are computed from, so if that interval is not billable then neither
-is the window over it, and `--abandon`, a phase-less `start` and a legacy bare date each fall out billing nothing without a second rule being written for them.
-
-The count comes from the calling session's own transcript, which it names itself: `CLAUDE_CODE_SESSION_ID` is present in the environment of every Bash tool call
-and the transcript is flushed mid-session rather than at exit (measured, on a live session: 317,222 bytes and 14 completed turns on disk while it was still
-running), so a `stop` running inside the session it is measuring can read that session's own history. There is therefore **no hook** and nothing added to
-`PUBLISHED_PATHS`. The main transcript is found by scanning project directories for `<sessionId>.jsonl`, never by deriving the directory from cwd — the slug
-rule is undocumented, and a `backlog-execute` session's cwd is inside a per-item worktree whose slug is not the main tree's anyway. Subagent turns are NOT in
-that file: they live in a sibling `<sessionId>/subagents/agent-*.jsonl` and are summed too, because a run of this repo's own history spent ~2M tokens on
-reviewer subagents and a number excluding them would be worse than no number.
-
-Three rules inside the count, each an answer rather than an omission. **Dedupe on `requestId`** (falling back to `uuid`): one API turn is written as one record
-per content block — thinking, text, tool_use — each repeating the same `usage` object verbatim, so a naive per-record sum inflates a typical turn 2-3x, and the
-inflated number still looks entirely plausible in isolation. Measured, 25 of 28 turns in one transcript were split this way. **Cache reads are excluded** — the
-number is `input + cache_creation + output`. Measured on one live session, fresh 89,210 against cache_read 804,246: a raw total is ~90% re-read context floor,
-which scales with turn count and prompt size and is close to identical for a trivial item and a hard one, so it would swamp the signal the number exists to
-carry. Cache _creation_ stays in as material genuinely pulled into context; output stays in as the model's own work. (`output_tokens_details.thinking_tokens` is
-a subset of `output_tokens` and `usage.iterations[]` is a breakdown of the top-level fields — adding either double-counts.) **The window's upper bound covers
-the whole second the stamp names**, because both stamps truncate to the second while records carry milliseconds — otherwise the turn that issued the `stop` call
-itself, landing at `:50.900Z` against a stamp of `:50Z`, would fall outside its own window.
-
-Attribution is whole-session-within-the-window, not per-item, and that is stated rather than fixed because there is no tighter mechanism available: nothing in a
-transcript marks a turn as being about item X, so `start`/`stop` is already the finest bracket that exists. Under `backlog-orchestrate` it is very nearly exact
-— each item gets its own headless `backlog-execute` session, so the window covers that session and nothing else, and that is the consumer that matters since it
-is where the expensive items are. For hand grooming in a shared terminal it is noisy by exactly as much as the unrelated work in the window. Treat it as a rough
-complexity signal: right for "which items were expensive", wrong for anything claiming precision. Do not invent a heuristic to narrow it.
-
-A count that cannot be attributed at all — no session id in the environment, no transcript matching it, a file that cannot be read — writes **no key**, not `0`:
-`0` claims the work was tiny, which is a different fact. It is never fatal (the stop still exits 0, and the seconds it did bill are unaffected) but it is never
-silent either — one stderr line names what was missing, the same non-fatal note pattern `registryRoot` uses for a registration it could not make. That note was
-built because every measurement behind this feature came from a headless `sdk-cli` session, so the first non-headless `stop` would either record a number or say
-out loud why it could not.
-
-It recorded a number. Measured 2026-09-05 in a session whose `CLAUDE_CODE_ENTRYPOINT` is `claude-desktop`, through the installed plugin copy rather than the
-working tree: a `start --as groom` / `stop` pair on task-11 billed `groom-elapsed: 43` and `groom-tokens: 6527`, with no stderr note. So
-`CLAUDE_CODE_SESSION_ID` is not `-p`-only, and the mid-session transcript flush the whole mechanism rests on holds outside a headless run too. An independent
-counter over that same 43-second window found 6 records under 3 request ids: deduped `6527` — exactly what the CLI wrote — against a naive per-record sum of
-`13054` and a `cache_read_input_tokens` of `676452`. That last figure restates the cache-read exclusion for a desktop session carrying a large resident context,
-and it runs the same way as the original 9:1 headless measurement only harder — roughly 104x the billed number. The exclusion matters more in an interactive
-session, not less. The terminal TUI (`CLAUDE_CODE_ENTRYPOINT=cli`) is still unmeasured; the entrypoint is set by the harness rather than the skill, and the
-stderr note remains the answer for any environment that turns out to lack the variable.
-
-The `started:` value is a second-precision UTC timestamp (`2026-08-28T14:03:07Z`), not a date, because the useful resolution for "is anyone on this right now"
-is minutes and hours: a bare date rounded everything picked up today to `0d`, which is precisely the work the marker exists to surface, and read as "nothing has
-happened yet". UTC because the value is compared against `Date.now()` on whatever machine renders the board.
-
-Both timestamp shapes are on disk permanently. Every file stamped before `phase:` and elapsed billing existed carries a bare `YYYY-MM-DD`, and no command
-rewrites an existing item's frontmatter on its own initiative — so this is not a migration window that closes, and a reader that drops the date-only branch
-breaks real files. A bare date is aged in DAYS ONLY (`today`, then `Nd`): UTC midnight is not the hour anyone started work, so reading `14h` off `2026-08-26`
-would be inventing it. `elapsedSince` in `client/src/lib/item-age.ts` is the one implementation of both branches.
+Three other keys a tool writes are not lifecycle keys. `plan-review:` is a gate, read by presence, any value but `false` counting: a person approves by deleting
+the line, and on a tracker project it is the `plan-review` label. `groomed-at:` (#322) is the commit a plan was written against, from which `drift` derives
+staleness without storing it. `points:` is read only by a limit a person sets, and setting it leaves `updated:` alone, so a score never brings an old item back
+from Archive.
 
 ## `refactors/` is a peer section, not a facet on ideas
 
-`refactors/` is a peer section, not a facet on ideas: ideas are new, refactors are existing things that should be improved. Prefix `ref` (short because the
-card's meta line is ~118px of nowrap), lifecycle identical to ideas (`open/` → `done/`, promotable to a task with `from:`, rejectable).
-
-`kind: chore | debt` is written by `backlog-capture`, round-tripped by the CLI as an unknown key, passed through verbatim by the API, and badged by the client
-only for the values `REFACTOR_KINDS` lists.
-
-`backlog-execute` refuses the section outright — its refusal gate inspects only a task's `## Plan` and a bug's `## Fix`, so an id from any other section has to
-be turned away by the directory check that runs before it.
+Ideas are new things; refactors are existing things that should be improved. So `refactors/` is its own directory, with prefix `ref` and the lifecycle of ideas
+(`open/` → `done/`, promotable to a task with `from:`, rejectable), and `kind: chore | debt` only says which sort one is. `backlog-execute` refuses the section
+by its directory, before its plan gate, which reads only a task's `## Plan` and a bug's `## Fix`.
 
 ## Editing `skills/` changes nothing until commit + push + `plugin:sync`
 
-A plugin install is a copy, not a link: Claude Code loads `~/.claude/plugins/cache/backlog-manager-marketplace/backlog-manager/<version>/`, never the working
-tree. The drift is silent — `started` shipped in `fcd3d16` and the installed plugin sat on the first commit for weeks. The marketplace source is the private
-repo `futin/backlog-manager` over SSH, sparse-checked-out to the published paths — `PUBLISHED_PATHS` in `scripts/sync-plugin.mjs`, explained in
-[the section on `agents/` and the publish surface](#agents-is-part-of-the-plugins-publish-surface) — which is why an install is ~400KB instead of the ~215MB
-a `directory`
-source copied (`node_modules` and `dist` included — the CLI honours no ignore file; checked against 2.1.246, and it rejects a `file://` source, so a local-only
-git source is not on the table). Git is therefore the publishing boundary: the installer sees pushed commits and nothing else, so `plugin:sync` refuses a dirty
-published path, an unpushed HEAD, or a HEAD behind `origin/main` rather than installing stale code and reporting success. It never commits or pushes for you. It also
-uninstalls and reinstalls rather than calling `claude plugin update`: that command compares the version in `plugin.json` and stops at "already at the latest
-version" however far the commit behind it has moved, and the cache directory is keyed by version, so the alternative would be a patch bump — another commit,
-another push — on every skills edit. A reinstall from a sparse source is cheap enough that the bump buys nothing. It no-ops when the installed copy already
-matches HEAD, verifies every landed published path by hash, and prunes older version copies — skipping any marked `.in_use`, which a running session still has open.
-New skills load on the next Claude Code restart, not in the session that ran the sync.
+A plugin install is a copy of the pushed HEAD, not a link to the working tree, and the drift is silent: the `started` marker shipped and the installed plugin
+stayed on the first commit for weeks. `pnpm run plugin:sync` (`scripts/sync-plugin.mjs`) is the publish step. It refuses a published path that is dirty, an
+unpushed HEAD and a HEAD behind `origin/main`, never commits or pushes for you, reinstalls and compares what landed. New skills load on the next Claude Code
+restart. A directory that has to reach an install is listed twice: in `PUBLISHED_PATHS` there, and in the machine's marketplace `sparsePaths`.
 
 ## `pnpm test` is the union of both runners
 
@@ -2932,155 +2824,28 @@ the run has CLAIMED, and the sheet says that too; a LOCAL run of a tracker proje
 
 ## `backlog.mjs` in a tracker project needs the stack up
 
-Task-46, spec §6.5. A project whose committed marker says `github` has no item files, so every command routes through the backlog-manager
-API on this machine, which holds the credential and does the writing. A project with no marker never reaches any of that code: `files` mode runs the same
-synchronous path it always did, and `test/…/backlog.test.mjs` asserts a files fixture makes zero HTTP requests across
-`init`/`new`/`show`/`board`/`start`/`stop`/`move`.
+A project whose committed marker says `github` has no item files, so every `backlog.mjs` command goes through the API on this machine, which holds the
+credential and does the writing. The mode comes from the marker alone, and a marker the tool cannot read is exit `1`, never a fallback to files: that would
+write item files, on one machine, into a project whose items live on GitHub. There is no offline queue, because a parked write would be a second source of truth
+that no other machine sees. A stack that is down is exit `5`, apart from `1`, because its fix is always the same.
 
-**Mode is read from the marker and nothing else**, by `sourceMode` — the CLI's own copy of `resolveSource`, restated rather than imported for the reason the
-label list is: a plugin skill's `tools/` is a standalone copy of what was pushed, with no build step and no path back into this repo. It carries the same
-load-bearing negative: a marker this tool cannot read is exit `1`, NEVER a fallback to files. Falling back would write item files into a project whose items
-live on GitHub, on one machine, where nothing would ever report them missing.
-
-**There is no offline queue, deliberately.** A write parked on one laptop would be a second source of truth for an item's state, invisible to every other
-machine — which is the exact failure the tracker-backed direction exists to remove. A refused connection is exit `5`, a new code, naming the port and both ways
-to start the stack. A new code rather than reusing `1` because "the store said no" and "there is no store reachable at all" are different things to a caller and
-the second has the same fix every time.
-
-**`jira.mjs` needs the stack ALWAYS** (Jira phase 4), which is why it shares this headline rather than having a "tracker project" qualifier of its own. A Jira
-ticket has no local store to fall back to — there is no files mode to be in — and the token exists only in the server, so there is nothing an offline path
-could do. Its exit-`5` sentence differs from this tool's on purpose: it runs in a MAPPED repository, where `pnpm run dev` starts something else or nothing, so
-it names the backlog-manager checkout the two commands belong to.
-
-**`jira.mjs worktree` is the one exception** (Jira repo/branch, spec §6). It makes no API call at all — it is git only (`fetch`, `worktree add`, a
-`merge --ff-only` on a clean tree, two lines in the repository's `info/exclude`) — so it works with the stack down and never exits `2`, `3`, `5` or `6`. Its own
-codes are `0` (the tree is ready, its path printed as one JSON line), `1` (usage) and a new `4`: git refused, or one of the re-checks that guard a Run stopped
-it — a New branch that already exists, a Continue branch held by the mapped checkout or diverged from `origin` — and nothing was changed, or the sentence names
-what was left behind, with the command that clears it where one is safe to offer; a killed fast-forward names only the `git status` to look with. The
-exception is the command's, not the tool's: every other `jira.mjs` command still needs the stack and still says so with `5`. It is also the tool's first
-git-writing command, and it writes only into the tree it was asked for, the way `orchestrate.mjs worktree` does: no `--force`, no `-D`, no `prune`, no `reset`,
-no merge but `--ff-only`.
-
-**A failed `git worktree add` is judged by what is in the repo, not by its exit code (#886).** Git makes a `-b` branch before the checkout and keeps it when the
-checkout fails, so a refusal that promised "nothing changed" left a branch that turned the next Start into `<branch> exists — Start again with Continue`; and a
-repo's failing `post-checkout` hook makes the add exit non-zero over a tree that is complete. So a clean tree on the branch is a success with a note — except
-when the add was killed at its limit (#913), where the hook never finished and the tree is named as left behind — and a
-branch with no tree is deleted — only one this call made, and only through `update-ref -d <ref> <commit>`, which refuses if it has moved. Everything else is
-somebody's possible work: nothing is deleted, and the refusal prints the command for a person to run.
-
-**`review <id> on|off` is a plain tracker verb, not an exception.** It sets the `in-review` label through `POST /api/items/review`: API only, exit `5` with the
-stack down, and refused in a files project, which has no label to carry. There is no local-file verb left in `backlog.mjs` — `config`, which read and wrote a
-committed file for execute, was the one, and it went when the mode became a trigger flag; in a tracker project the only command that skips the stack is
-`jira.mjs worktree`, above.
-
-**`main` is async, and the entry guard awaits it.** The "every skill CLI exits through `process.exitCode`" rule is about `process.exit()` truncating a
-pipe, which asynchrony has nothing to do with; what it actually requires is that nothing hold the event loop open when `main` returns. Every `fetch` here is
-awaited to completion and each carries `connection: close`, so no pooled socket outlives the call. The source guard accepts `= await main(` for this file,
-`api-call.mjs` and `jira.mjs` — the three whose work is a `fetch` — and still requires the synchronous form of `orchestrate.mjs` and `retro.mjs`, which hold no
-asynchronous work at all.
-
-**Three spellings, one issue.** `31`, `#31` and this project's own URN all name the same item, because three different callers arrive with three different
-handles — a person types the number, a skill's prose says `#31`, and the board posts `BacklogItem.path`. A file-shaped id (`task-31`) and a URN naming another
-repository are each refused with their own sentence: the first is a habit carried across from a files project, the second is a caller asking this project's
-credential to write somewhere else.
+`jira.mjs` needs the stack for every command, having no local store and no token, except `worktree`, which is git only and makes no request. That command judges
+a failed `git worktree add` by what is in the repository rather than by the exit code (#886): git makes the branch before the checkout, and a failing
+`post-checkout` hook reports failure over a complete tree.
 
 ## `import` writes the marker first and deletes the files last
 
-Task-50, spec §8 — phase 5 of the tracker-backed direction, and the phase where a project stops having item files at all.
-`backlog.mjs import github [owner/repo] [--no-forms]` moves a whole `backlog/` store onto GitHub issues through the local API, in one shot, and the ORDER of its
-two writes to the repository is the entire design: the marker goes down first, the item files are deleted last, and everything else happens between them.
+`backlog.mjs import github [owner/repo] [--no-forms]` moves a whole `backlog/` store onto issues. The marker is written first because the server refuses every
+write for a project that is not yet tracker-backed. The files are deleted last, as the commit of the transaction: until then each may be the only copy of its
+item, so a failure deletes nothing and a re-run resumes. The command never commits or pushes; the marker and the deletions are committed together by a person.
 
-**The marker cannot go anywhere but first.** Every request `import` makes is one of the existing item write routes, and `ItemsService.writerFor` answers
-`files` — a 400 reading `this project's items are files — the skills write them directly` — for a project whose marker does not yet say `github`. The 2026-09-17
-draft of this design had the marker written LAST, on the reasonable-sounding argument that a project should not claim to be tracker-backed until its issues exist;
-that draft could not have worked at all, because the first `create` it made would have been refused by the server it was talking to. This is not a bug that
-shipped and was fixed. It is a design that the phase-3 guard made impossible, which is a better outcome and worth recording as one: the invariant "the server is
-the only writer of a tracker project's items, and it refuses a files project" did the work here that a test would otherwise have had to.
+A re-run knows what is already imported from the `<!-- bm:imported from=<id> … -->` footer of each issue, which is on the tracker, where a crash cannot lose it.
+A footer is believed only on an issue this project filed (#870): on a public repository anyone can plant one for an item that was never created, whose file the
+resume would then delete. Counters ride a claim that is released at once, before the issue is closed, because a closed issue takes no claim (#219); a resume
+bills the ones a killed run missed (#806). The `plan-review` mark rides the `create` itself, so no execute gate sees an unread plan (#1023).
 
-**The deletion is the transaction's commit.** It runs after pass 2, outside both `try` blocks, and nothing else in the command deletes anything. That ordering is
-what makes every failure recoverable by re-running: a refusal from §8.1 leaves the project byte-identical, and a failure part way through leaves the marker, the
-issues created so far, and EVERY item file — including the files of items whose issues were never created, which are at that moment the only copy of them
-anywhere. A `try/finally` around either pass would be exactly wrong for that reason. The command never commits and never pushes: the marker and the deletions are
-one change on the repository and have to be staged together by a person who can read the printed list.
-
-**The footer is the idempotency key, and it lives on the tracker.** Each issue body ends with `<!-- bm:imported from=<id> created=<date> tags=<tags> -->` and a
-readable `_Imported from backlog/<path>_` line. A re-run rebuilds `old id → #n` by reading each indexed issue's body and parsing that comment, prints
-`resuming: <k> of <total> item(s) already imported`, and skips those items in pass 1. Two properties make this the right place for the record. It survives a crash
-that killed the importing process between two requests, which a local file would not; and it cannot disagree with the tracker, because it IS on the tracker. **The
-comment and the readable line are two different things**: the id is only ever read from the comment, and the line is for a human reading the issue. The parser
-does require both, as the last two lines of the body (#870), so rewording either one breaks the resume of an import already part way through. An issue with no
-footer is skipped when the map is built: it is somebody's own issue, filed by
-hand, and taking a number off it would map an item onto a stranger's work.
-
-**A footer is believed only on an issue we filed, and one that cannot be believed stops the import** (#870). On a public repository anyone can file an issue
-ending in a valid footer for an item id they read off `backlog/`. Planted before a resume, it made the resume skip that item, never create it, and then delete
-its file. So a footer naming an item of this import needs `filedByUs: true` on the issue's row, and two issues of ours naming one item are refused as well, where
-the later one used to win silently. It is a stop and not a skip because the key is also absent when the server is older or has not yet confirmed a colleague's
-permission: skipping would then create every one of those items a second time. The whole scan runs before the first write, so there is nothing to undo.
-
-The same stop covers an issue of ours that carries an item's marker line without ending in the footer, when no other issue of ours claims that item. Text added
-below the footer in the browser produces exactly that, and so does an issue quoting a footer; reading it as a quote would create the item a second time without
-a word. On an issue without `filedByUs: true` a marker outside the footer is ignored, since otherwise any stranger's quote could block an import. One gap
-remains: an issue of a colleague the server has not confirmed yet, whose footer was also moved, is not noticed and its item is created again.
-
-Three rules keep that key intact across resumes, each learned from migrating this repo's own backlog. Only a footer that ENDS the body is parsed, after dropping
-a `bm:groomed-at` line and blank lines below it: the footer is always appended at the very end, while an item's own text can quote the marker format — and read
-from the top, such an item resolved to `<id>` and was re-created on every resume. Pass 2's cross-link rewrite never touches the marker (`=` is an excluded left
-neighbour in `OLD_ID`): rewritten to
-`from=#4`, the key matched nothing, and the next resume re-created every issue pass 2 had already patched — 72 duplicates here. And pass 2 prepends the
-`_From #n._` line only to a body that does not already open with one, because a resume re-patches every issue a previous pass 2 reached.
-
-The resume does exactly TWO repairs, both on an issue the index still reports as `open`, and the boundary is deliberate. A `done/` or `out-of-scope/` file whose
-issue is open is a run that died between `create` and its close (`state done` / `state out-of-scope`), so the close is made again. Before that, an item that has
-counters while its issue's four are all zero is a run that died between `create` and `release`, so they are billed then (#806): a store past some fifty items
-outlasts a session's two-minute Bash default, and every run killed in that window used to lose one item's counters for good. Any non-zero counter means the
-release landed, and nothing is billed: a second `claim` + `release` pair would add a second permanent record of the same work, and evidence that double-counts
-is not conservative, it is wrong.
-
-**A billing claim the stopped run still holds delays the deletion, not the import** (#806). That claim is live for fifteen minutes, so the refusal names a
-`holder`; the resume prints one line, does everything else and exits `0`, but leaves that item's issue open and keeps EVERY item file. Both halves are needed
-for the re-run it asks for: a closed issue takes no claim, and the files are the only copy of the counters. Keeping all of them, not only that item's, is
-because a re-run refuses a `backlog/` with uncommitted deletions. A claim refused for any other reason stops the import like every other failure.
-
-**Counters ride one synthetic claim, released immediately, BEFORE the close** (spec §14.13). The four counters live in a claim comment (§6.4) and nowhere else,
-so an item carrying any of them is given a claim whose session is `import-<stamp>` and which is released at once with `reason: 'imported'` and the counters
-billed onto it. The order is forced from the other side: `claim` refuses a closed issue, so neither closed shape is closed at creation — a `done/` item is
-closed by `state done` two requests later, and a rejected item that started life as a bug, task, idea or refactor is created OPEN under that section (keeping
-its `type:*` label) and closed by `state out-of-scope` the same way. #219 is what happened when a rejected item was created straight into `out-of-scope`: the
-adapter closed it inside `create`, the claim was refused, and a re-run skipped the item by its footer, so its counters were lost for good. Only a born-rejected
-`oos-N` is still created closed, and since no skill bills counters onto one, an `oos-N` file carrying them is refused before the marker. The cost accepted here
-is one extra comment per item that has counters, which is the cheapest of the options weighed — the alternatives were putting the counters in the body (they
-would be invisible to every reader that knows where counters live) or dropping them (losing the only record of how long somebody spent).
-
-**An over-cap body is cut at a `## ` boundary and links the full file at HEAD** (spec §14.14). `IMPORT_BODY_CAP` is 65,000, under GitHub's 65,536, and `fitBody`
-keeps whole `##` segments from the top (a `## ` line inside a code fence starts none, #1029) and appends `_Truncated. Full text: <SHA-pinned blob link>_`. Whole
-sections rather than a character count, because a body
-stopping mid-sentence reads as corruption while one that ends after its last whole section and says so reads as what it is. The footer's length is subtracted from
-the cap before fitting (with the anchor line's, when there is one), so the footer always survives — a body that lost it to truncation would be re-imported as a
-duplicate issue by the next resume. The link
-is what makes two of §8.1's refusals load-bearing: the link pins `backlog/<path>` at HEAD's sha, so HEAD has to be on some `origin/*` ref (otherwise the link
-404s for everyone else) and `backlog/` has to be clean (otherwise the link shows bytes that differ from what was imported). A resume's one exemption is the
-marker the stopped run wrote itself, while no commit carries it (`??` or `A `): the link never points at it, and without the exemption every resume refused on the
-tool's own file (#218). A committed marker edited by hand is still refused.
-
-**The plan-review mark and the groom anchor move with the item** (#1023). Both were frontmatter keys added after the import was written, and an import that
-copies keys one by one lost each of them without a word. The mark is the costly one: on a tracker the `plan-review` label is the whole of it, so an item a tick
-had groomed and nobody had read arrived as an issue every execute gate let through, and the file that held the mark was then deleted. It rides the `create`
-itself, so no moment exists where the issue is there and the label is not. The anchor is the quiet one: without a `bm:groomed-at` line `planDrift` falls back to
-`created`, which for an imported issue is the time of the import, so a plan that had gone stale before it read `none`. The line goes above the footer, which has
-to stay last, and its length comes out of the cap with the footer's. A `bm:groomed-at` line the text of a bug or task quotes is dropped whether or not the item
-has an anchor of its own: readers take the first such line, so without one the quote would become the anchor.
-
-What stops the next key from going the same way is `IMPORT_KEYS` in `import-lib.mjs`: every key the store knows, as carried or as dropped with the reason. A
-guard in `import-lib.test.mjs` reads the keys out of `backlog.mjs`, `parseItemForGate`, `tick.mjs` and `scan.util.ts` and fails on one the table is missing. A
-key a person made up is not refused, because it is no reason to stop a migration; it is named on stderr before the marker is written. An issue that an older
-version created without the label is NOT repaired by a resume: from there a lost mark and a plan somebody has approved since look the same, and adding the label
-back would undo the approval.
-
-**Three things are lost, and saying which is the point.** A body over the cap keeps only its leading sections plus the link. `tags:` survive in the footer alone,
-because the tracker's label set is the closed seventeen of `labels.ts` and inventing a label per tag would break that. And an item's git history stays in the
-repository — the issue's date is its `created` frontmatter, not the commit that filed it. None of the three is recoverable from the tracker, which is why the
-files' history is worth keeping in git rather than deleting the whole `backlog/` directory.
+Three things are lost on purpose: a body over the cap keeps its first whole sections and a link to the file at HEAD; `tags:` survive in the footer alone,
+because the tracker's label set is closed; and an item's git history stays in the repository.
 
 ## The server never spawns git synchronously in a request path
 

@@ -1639,8 +1639,8 @@ export function moveItem(backlog, id, dest) {
 // a plain `stop`, but leaves `started:` in place — so the absolute above
 // holds without exception again, and the archived item still records
 // *when* the work began even though `updated:` now sits right next to it as
-// the moment it ended. See the paragraph beginning "Two skills call
-// `start`/`stop`" in docs/subsystems/invariants.md for the full reasoning.
+// the moment it ended. docs/subsystems/invariants.md states the rule under
+// "`started:` and `phase:` are the lifecycle keys in frontmatter, and neither is a status".
 //
 // The fourth parameter exists so a caller — real or test — can pin the exact
 // value written, mirroring startItem's own third parameter. startItem and

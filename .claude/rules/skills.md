@@ -2,7 +2,7 @@
 paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src/tick/tick-breaker.util.ts", "scripts/sync-plugin.mjs"]
 ---
 
-# Rules scoped to these paths, mechanism included — CLAUDE.md repeats only the cross-cutting ones' headlines; the reasoning is in docs/subsystems/invariants.md
+# Rules scoped to these paths — CLAUDE.md repeats only the cross-cutting ones' headlines; a reason is at the enforcing code or in docs/subsystems/invariants.md
 
 - **`~/.backlog-manager/registry.json` has exactly one writer**: `skills/backlog/tools/backlog.mjs`. The server only reads it. Register `registryRoot(root)`,
   never `resolveRoot`'s answer, write through a temp file and a rename, and never replace a registry that does not parse. Why:
@@ -16,10 +16,9 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
 - **`~/.backlog-manager/pr-resolve/` has exactly one writer, `pr-resolve.mjs`; the server only reads it.** The server writes neither outcome nor lock. Its
   copies of the tool's rules (`server/src/agents/pr-resolve.util.ts`) change with the tool. Why:
   [invariants.md](docs/subsystems/invariants.md#backlog-managerpr-resolve-has-exactly-one-writer-and-the-server-only-reads-it)
-- **`~/.backlog-manager/resolve-parked/` has exactly one writer, `resolve.mjs`; the server only reads it.** One progress file a run, `<runId>.json` under the
-  project's key, and one `lock` per project beside it, every write a temp file plus a rename; `$BM_RESOLVE_PARKED_HOME` overrides the home. The lock follows
-  `pr-resolve`'s rules, every write renews it, and a session without it writes nothing. The run file is never written. The skill and its states are in
-  `docs/subsystems/skills.md`.
+- - **`~/.backlog-manager/resolve-parked/` has exactly one writer, `resolve.mjs`; the server only reads it.** Write every file by temp file plus rename, under
+  the project's lock and `pr-resolve`'s lock rules: every write renews it, a session without it writes nothing. Never write the run file.
+  `$BM_RESOLVE_PARKED_HOME` overrides the home. The writer is `skills/backlog-resolve/tools/resolve.mjs`; the states are in `docs/subsystems/skills.md`.
 - **A tick does at most one unit of work, only when the project is idle, and never executes a plan that still carries `plan-review`.** A new way of being busy
   goes in `busyReason`, a new gate on execute in both candidate picks (`skills/backlog-tick/tools/tick.mjs`). Write the mark in the same write as the plan. Why:
   [invariants.md](docs/subsystems/invariants.md#a-tick-does-one-unit-only-when-idle-and-never-executes-a-plan-that-awaits-review)
@@ -28,68 +27,22 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
 - **A tick halt is derived from `state.json`'s `recent` and the reset time, never stored, and only a person's Reset clears it.** Change `streakOf` or the
   `tick.json` reader in both copies, `skills/backlog-tick/tools/tick-breaker.mjs` and `server/src/tick/tick-breaker.util.ts`
   (`test/guards/tick-breaker-twin.test.ts`).
-- **`backlog.mjs` in a tracker project and `jira.mjs` always need the stack up, and say so with exit `5` — save `jira.mjs worktree`.**
-  The marker decides the mode — absent or `{"kind":"files"}` runs today's synchronous code byte for byte and makes no HTTP request on any verb;
-  `{"kind":"github"}` with a valid repo routes every command through `http://127.0.0.1:${BM_API_PORT || 4322}`; anything else is exit `1` naming
-  the marker, NEVER a fallback to files. There is no offline queue on purpose: a parked write would be a second source of truth on one laptop.
-  An API that takes a request and never answers is exit `6` after 90 s, its sentence saying whether the write may have landed; so is an answer whose
-  connection drops after the headers (`api-call.mjs`: `null` and `6`; `jira.mjs`: `3`). Ids are `31` /
-  `#31` / this project's own URN; a file-shaped id and another repo's URN are each refused with their own sentence. `review <id> on|off` is the opposite —
-  tracker-only, through `POST /api/items/review`, exit `1` in a files project. `jira.mjs` has no files mode at all: every command but
-  `worktree` is an
-  API call, a refused connection is exit `5` with a sentence naming the backlog-manager checkout (it runs in a mapped repository, where `pnpm run dev` means
-  something else), and its other codes are `2` (a 4xx), `3` (a 5xx) and `6` (no answer within 90 s, `backlog.mjs`'s deadline). `worktree` makes no request — git
-  only, so it works with the stack down — and exits `0`, `1` or `4` (git refused, or a re-check stopped the Run; nothing changed, or
-  the sentence ends `left behind: …`, with the command that clears it where one is safe to offer; a killed fast-forward names only the `git status` to look
-  with), never `2`, `3`, `5` or `6`. After a failed `worktree add` it reads the repo, not the exit
-  code (`settleFailedAdd`, #886): a clean tree on the branch is a success with a `post-checkout hook failed: …` note — unless the add was killed at its 300 s
-  limit (#913), which is exit `4` and names the tree as left behind; no tree means the branch this call made is deleted, only at the commit it was made from
-  (`update-ref -d <ref> <commit>`); anything else is left and named; a branch it did not make is never
-  deleted. A timeout from the fast-forward on names the tree as left behind too, an `entered` one included, with no command that clears it. Why:
+- - **`backlog.mjs` in a tracker project and `jira.mjs` always need the stack up, and say so with exit `5` — save `jira.mjs worktree`.** Read the mode from the
+  marker alone; an unreadable one is exit `1`, never a fallback to files. Queue no write offline. Exits: `5` stack down, `6` no answer (say whether a write may
+  have landed). `jira.mjs worktree` alone makes no request: never `--force`, `-D`, `prune`, `reset` or a non-`--ff-only` merge there
+  (`skills/backlog/tools/backlog.mjs`, `skills/jira/tools/jira.mjs`). Why:
   [invariants.md](docs/subsystems/invariants.md#backlogmjs-in-a-tracker-project-needs-the-stack-up)
-- **`import` writes the marker first and deletes the files last, and the `bm:imported` footer is its idempotency key.** The thirteen write routes refuse a
-  `files` project, so no request `backlog.mjs import github [owner/repo] [--no-forms]` makes could precede the marker; the deletion is the transaction's commit and runs
-  only after pass 2 has rewritten every cross-link. A re-run rebuilds `old id → #n` from the `<!-- bm:imported from=<id> … -->` footer on each indexed issue and
-  skips those items — the footer is on the tracker, where a crash cannot lose it, and the id is never read from the readable `_Imported from …_` line. A footer
-  counts only as the body's last two lines (below them only a `bm:groomed-at` line), and one naming an item of this import on an issue without
-  `filedByUs: true`, or on two issues, is exit `1` before any write, never a skip (#870); one naming any other id is ignored. A marker line
-  anywhere else in a `filedByUs: true` issue (`strayImportMarkers`) is the same exit `1` unless another issue of ours claims that item. Counters
-  ride ONE synthetic `claim` + `release` (`reason: 'imported'`) BEFORE the close, because `claim` refuses a closed issue — so both `done/` and a rejected
-  `bug`/`task`/`idea`/`ref` item are created open and closed by a later `state` request, only a born-rejected `oos-N` is created closed, and an `oos-N` carrying
-  counters is refused before the marker. A resume bills them only for an open issue whose four tracker counters are all zero (#806); while the stopped run's
-  claim is still live it leaves that issue open, finishes the rest and deletes no file, so the next re-run can. The plan-review mark rides the `create`
-  (`planReview: true`, by `isMarked`), never a later request, and a bug's or task's `groomed-at:` becomes the `bm:groomed-at` line right above the footer,
-  both inside the body cap (#1023); a `bm:groomed-at` line a bug's or task's own text quotes is dropped, with or without an anchor to replace it; a resume adds
-  neither to an issue that already exists. `IMPORT_KEYS` (`import-lib.mjs`) names every frontmatter key as
-  carried or dropped, a guard holds it to the keys the readers read, and a key outside it is one stderr line per item, `<id>: not carried over: <keys>`,
-  never a refusal. An over-cap body is cut at a
-  `## ` boundary outside a code fence (a done item's Outcome is likewise its last unfenced `## Outcome`, #1029) and links the file at HEAD, which is why
-  HEAD must be on an `origin/*` ref and `backlog/` must be clean — except that a resume ignores its own uncommitted marker
-  (`?? backlog/source.json` or `A  backlog/source.json`, via `withoutResumeMarker`), which a stopped run always leaves and the link never points at;
-  ` M backlog/source.json` still refuses. Every refusal leaves the project byte-identical, a mid-run
-  failure deletes nothing, and `import` never commits. Why:
-  [invariants.md](docs/subsystems/invariants.md#import-writes-the-marker-first-and-deletes-the-files-last)
-- **`refactors/` is a peer section, not a facet on ideas**: ideas are new, refactors are existing things that should be improved. Prefix `ref`, lifecycle
-  identical to ideas (`open/` → `done/`, promotable to a task with `from:`, rejectable). `kind: chore | debt` is written by `backlog-capture`, round-tripped by
-  the CLI as an unknown key, passed through verbatim by the API, and badged only for the values `REFACTOR_KINDS` lists. `backlog-execute` refuses the section
-  outright. Why: [invariants.md](docs/subsystems/invariants.md#refactors-is-a-peer-section-not-a-facet-on-ideas)
-- **`started:` and `phase:` are the lifecycle keys allowed in frontmatter, and neither is a status** — the `status:` ban stands.
-  `start <id> [--as groom|execute] [--next "<ids>"]` writes `started:` (second-precision UTC) and, with `--as`, `phase: groom` / `phase: execute` (`--next` goes
-  on a tracker claim alone, only beside `--as groom`, and writes nothing here); `stop <id>` bills
-  `groom-elapsed:`/`execute-elapsed:` and `groom-tokens:`/`execute-tokens:` — four permanent, accumulating integer counters behind ONE billable gate — then
-  removes `phase:` and, unless `--keep-started`, `started:` too. Cache reads are excluded from the token count; attribution is whole-session-within-the-window;
-  an unattributable count writes no key, never `0`. `updated:` is stamped by every `start` and every `stop`, never by `move`. Written only by `start`/`stop`,
-  which round-trip unknown keys and the body byte-for-byte; "in progress" is decided in the client. `groomed-at:` (#322) is an anchor, not a lifecycle key:
-  `new` stamps `HEAD` for a bug or task (a tracker body's one `bm:groomed-at` footer, kept to one by `body`), a groom `stop` re-stamps it,
-  `import` moves it into the issue's body unchanged, and nothing else writes it — `drift <id>` derives from it and stores nothing.
-  `plan-review: true` (backlog-tick) is the other non-lifecycle key a tool-written item can carry, `runner-fix:`'s family — a GATE, not a lifecycle key, and not
-  a status: a files project's tick groom always writes it
-  in the same write as the plan (no own-item skip there), every execute gate refuses an
-  item that carries it, and a person approves by deleting the line and committing. It is read by PRESENCE, any value but `false` (trimmed, case-insensitive)
-  counting, so a hand-typed `plan-review: yes` still gates. `points:` is the third non-lifecycle key a tool writes, and only a limit a person sets reads it (the
-  Orchestrate sheet's `max points`, the tick's `maxPoints`, and the Board's `Max points` filter, which only narrows the view): `backlog.mjs points`
-  sets, replaces or clears that one line and leaves every other byte alone (`updated:` is not restamped, so a score never brings an item back from Archive), and
-  `import` carries it through `create`. A groom sets it by the command, never by hand. Why:
+- - **`import` writes the marker first and deletes the files last, and the `bm:imported` footer is its idempotency key.** Delete files only after pass 2, and
+  nothing on a failure or unbilled counters; never commit. Believe a `bm:imported` footer only as the body's last lines on a `filedByUs` issue (#870). Bill
+  counters before the close; put the plan-review mark on the `create`. A new frontmatter key goes into `IMPORT_KEYS` (`skills/backlog/tools/import-lib.mjs`).
+  Why: [invariants.md](docs/subsystems/invariants.md#import-writes-the-marker-first-and-deletes-the-files-last)
+- - **`refactors/` is a peer section, not a facet on ideas** Prefix `ref`, the lifecycle of ideas. `kind: chore | debt` passes through the CLI and API
+  untouched, and the client badges only `REFACTOR_KINDS`. `backlog-execute` refuses the section by directory. Why:
+  [invariants.md](docs/subsystems/invariants.md#refactors-is-a-peer-section-not-a-facet-on-ideas)
+- - **`started:` and `phase:` are the lifecycle keys allowed in frontmatter, and neither is a status** Only `start`/`stop` write them, keeping unknown keys and
+  body byte for byte and stamping `updated:`; `move` never does, so `stop` first. A count with nothing to attribute writes no key, never `0`. Of the other
+  tool-written keys, `plan-review` gates by presence (any value but `false`), `points:` is set only by `backlog.mjs points` without restamping `updated:`, and
+  `drift` derives from `groomed-at:`. Enforced by `skills/backlog/tools/backlog.mjs`. Why:
   [invariants.md](docs/subsystems/invariants.md#started-and-phase-are-the-lifecycle-keys-in-frontmatter-and-neither-is-a-status)
 - **Every skill CLI ends with `process.exitCode = main(...)`, never `process.exit(main(...))`.** `process.exit()` cuts a piped `--json` payload at 65,536 bytes.
   Never bring it back: whoever adds a timer, server or async child closes the handle. `await main(...)` is for `backlog.mjs`, `api-call.mjs`, `jira.mjs` and
@@ -104,8 +57,8 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
 - **A skill or agent `description:` carries routing only, as a `>-` block scalar with no `Trigger:` trailer; only `backlog-tick`, `backlog-retro` and
   `backlog-resolve` are typed-only.** Guarantees go in the SKILL.md body; `test/guards/skill-descriptions.test.ts` pins the shape and a byte ratchet. Why:
   [skills.md](docs/subsystems/skills.md#descriptions-carry-routing-only)
-- **Editing `skills/` changes nothing until it is committed, pushed, and `pnpm run plugin:sync` runs.** An install is a copy of the pushed HEAD, never the
-  working tree; the sync refuses dirty/unpushed/behind states. New skills load on the next Claude Code restart. Why:
+- - **Editing `skills/` changes nothing until it is committed, pushed, and `pnpm run plugin:sync` runs.** An install is a copy of the pushed HEAD, never the
+  working tree; `scripts/sync-plugin.mjs` refuses dirty, unpushed and behind states. New skills load on the next Claude Code restart. Why:
   [invariants.md](docs/subsystems/invariants.md#editing-skills-changes-nothing-until-commit--push--pluginsync)
 - **`agents/` is part of the plugin's publish surface.** Publish a directory in both `PUBLISHED_PATHS` (`scripts/sync-plugin.mjs`) and the machine's
   `sparsePaths`, declared in `~/.claude/settings.json` → `extraKnownMarketplaces.<marketplace>.source`. Never hand-edit `known_marketplaces.json`, a cache
