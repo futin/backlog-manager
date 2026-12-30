@@ -9,7 +9,7 @@ import { DeliveryTrack } from '../ui/DeliveryTrack';
 
 /**
  * DeliveryPane — one Delivery row's expanded pane: one target's lead MR (Jira detail tabs spec §4.2; GitLab connection spec §7.1; DESIGN.md §8.9.6, Delivery
- * › the expanded row). The head (the `!iid ↗` link out, `<repo> → <target>`, and `polled <age>` of the MR's own project pushed right), the full track with
+ * › a target row). The head (the `!iid ↗` link out, `<repo> → <target>`, and `polled <age>` of the MR's own project pushed right), the full track with
  * each step's word, then `children` — the row's next row (`NextRow`). The ticket's delivery is NOT resolved here any more: `JiraDeliveryTab` resolves it
  * once, draws the no-MR and unknown sentences, groups the MRs into targets and draws one of these per open row, so the pane is a drawing of one MR it is
  * handed. The `Also:` line is gone with it — the other targets are rows of their own and the rest of a target are its older MRs (§4.3). `via <parent>` is the

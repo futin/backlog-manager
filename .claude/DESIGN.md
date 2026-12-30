@@ -253,7 +253,7 @@ than clipping under `Sync now`. Then one row per connected repo — its name ove
 <repo>`, `POST /api/github/sweep { repo }`, disabled for an `off` repo). Last, one link, `GitHub page ↗`, which is `onOpenSettings`: the shell's pair, `App`
 setting the section and its page together, never a switch of the popover's own. With no token the rows give way to the `BM_GITHUB_TOKEN` note. The sweep's state
 lives in the pill and not in the popover, which unmounts on close, so a sweep still out when it is reopened still reads `syncing…`. Jira's `Sync now` is
-site-wide where the spec drew a per-board one — a spec §5 deviation, set out in §8.9.4.
+site-wide, with each board's sync on its own row's icon (§8.9.4).
 
 Below 700 px the strip is not drawn and the pills sit in the rail bar between the wordmark and ☰ — one element in one home, chosen by `useNarrow` in JS. There
 they drop their age (`.rail-bar .tracker-chip > span > span:nth-child(3)`) and nothing else (#229): at 375 px the bar's 351 px content box holds the brand (88),
@@ -767,9 +767,9 @@ card and the ticket find a tree by the key its branch carries, so this list is w
 #### 8.9.4 Chip and the Sources card's Jira row
 
 **The status pill** (`JiraChip`) is §8.0's GitHub status pill a second time, on the same `.tracker-chip*` classes: a second family for the same pill is how two
-of them come to disagree. Its popover is GitHub's shape with one row per board and a Mentions row. `Sync now` in its head is site-wide (a deviation from spec
-§5, which drew the sync per row), and each row keeps an icon that syncs that board alone. The row that the page on screen shows wears an amber wash, so the
-mark follows the page instead of singling out one row for good.
+of them come to disagree. Its popover is GitHub's shape with one row per board and a Mentions row. `Sync now` in its head is site-wide. Each row's icon syncs
+that board alone, on its own route, which a 429 window does not refuse: a manual-only board is the one the icon exists for. The row that the page on screen
+shows wears an amber wash, so the mark follows the page instead of singling out one row for good.
 
 **The Sources card's Jira row** (`SourcesGroup`, §8.6) is read-only: a board's interval is set on Setup's Boards card beside the roots it polls, and a second
 picker here would be a second writer of one setting.
@@ -792,16 +792,16 @@ The GitLab connection's surfaces ([spec](../docs/superpowers/specs/2026-11-12-gi
 word, tone and mark is `lib/delivery.ts`'s, so a card, a List row and Detail can never call one MR two things; the surfaces only arrange them. An answer that
 is not yet known is never drawn as `no MR`, and an unread pipeline never as passing.
 
-**The card, the List and the band** show each ticket's lead MR alone. A failed pipeline outranks open findings in its word, because it blocks the merge
-outright, and a draft never turns amber for findings. The band's GitLab half (mock A, 2026-11-18) is never amber, since a GitLab project has no interval to be
-late against. The quick filter is one value, offered in the Filters panel and, on the List, above the table too.
+**The card, the List and the band** read each ticket's lead MR; the List adds only a count of the others. A failed pipeline outranks open findings in its word,
+because it blocks the merge outright, and a draft never turns amber for findings. The band's GitLab half (mock A, 2026-11-18) is never amber, since a GitLab
+project has no interval to be late against. The quick filter is one value, offered in the Filters panel and, on the List, above the table too.
 
 **A target row.** The Delivery tab (Jira detail tabs spec §4) draws one row per (project, target branch) and not one lead per ticket, because a merge into
 `develop` says nothing about `demo`. The ticket's Worktrees fold (§8.9.2) sits on this tab too.
 
 **The next row** holds the control for what is next, which only Detail rings: the card, List, band and filters keep the plain reading, so a failed pipeline
-stays red there however often it is ignored here. The board never merges GitLab; a reviewed, green MR gets a link to it. Review is a step of the track rather
-than a row of its own, so a ticket with two open targets offers two review buttons, each on its own MR. The sentence names no product, since which bot reviews
+stays red there however often it is ignored here. The board never merges GitLab; a reviewed, green MR gets a link to it. The review control is on the next row
+of each expanded target, so a ticket with two open targets offers two review buttons, each on its own MR. The sentence names no product, since which bot reviews
 is the repository's. With review skills, `Review ▾` (mock `Main.dc.html`) offers them also on rows where the bot has no half, because picking a reviewer must
 not wait on the bot's state.
 

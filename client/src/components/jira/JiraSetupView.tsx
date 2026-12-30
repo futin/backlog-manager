@@ -30,8 +30,8 @@ import { GitlabSyncGroup } from './GitlabSyncGroup';
  * `this browser`; the sub-line names both so the band claims neither), then cards composed from `SettingsGroup` / `SettingsRow` in Settings' own two hand-balanced columns
  * (`.set-cols` / `.set-col`, folding to one at Settings' 1100 px — which also covers the plan's "stacking below 700 px"; a third breakpoint for the same
  * card language would let the two pages fold at different widths for no reason). Hand-balanced for §8.6's reason: a masonry reflow would move a card to
- * the other side as its neighbour grew a row. The left column is Boards, then Repositories, then GitLab (#527 — its sweep interval, beside the repos the sweep reads); the right is
- * Skills, then Launch defaults. Connection, the one report, is the banner above both.
+ * the other side as its neighbour grew a row. The left column is Boards, then Repositories, then GitLab (#527 — its sweep interval, beside the repos the sweep
+ * reads); the right is Skills, then Launch defaults. Connection, the one report, is the banner above both.
  *
  * **The Boards card** (this task): a `New board` chip in the head; one row per board in `boardsForSetup`'s order (by name, `off` boards last), each its name
  * over `boardRowLine`'s sentence with the last sweep's failure in red beside it, and two chips — `Open board`, which stores the pick under
