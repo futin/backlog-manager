@@ -13,7 +13,8 @@ export type ParentWalk = { open: () => void; busy: boolean; error: string | null
  *
  * - **Busy is the read's `loading`, and `open` is a no-op while it is set.** The crumb button is `aria-disabled` rather than `disabled`, so its click still
  *   fires mid-read; this guard is what makes a double click one request and one step. It is the render-time flag, so a caller must read `open` from the
- *   render that carries `busy` — a stale closure from before it would not see it.
+ *   render that carries `busy` — a stale closure from before it would not see it. The link is a read and not a write,
+ *   so no write guard holds it: a Move or an Assign may be out at the same time.
  * - **The key ref.** An answer can land after the reader moved on — the modal swapped issue, the page walked or was left — so `step` fires only while the
  *   key shown now is still the one asked on. A ref, because the `.then` closure was made on the render that sent the ask; it is updated every render.
  * - **The "asked for" stamp.** The read's `failed` state is kept per parent key and shared, so on its own it would show a failure on a ticket that never

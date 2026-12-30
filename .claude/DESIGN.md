@@ -667,8 +667,8 @@ browser never talks to Jira: no avatar image, no fetched link, and the one link 
 new tab with no referrer.
 
 **Shared pieces.** A state has one tone on every row that carries it (`lib/tones.ts`), drawn as a `.ui-stripe` edge or a `.ui-stripe-dot` and never as the only
-carrier: the state's word sits in the row. Every page that filters uses one `FilterBar` funnel whose foot reads `Showing N of M` with `Clear`, so there is one
-place the count of what is showing is printed.
+carrier: the state's word sits in the row. The Jira Board, List and Sessions filter through one `FilterBar` funnel whose foot reads `Showing N of M` (the
+optional `showing` prop) with `Clear`, so there is one place the count of what is showing is printed.
 
 #### 8.9.1 Board
 
@@ -697,9 +697,9 @@ already make scannable. Matching is per issue.
 
 **The deck and the view switch.** A deck of the live sessions sits over the lanes, and a session's card also stays in its lane. `Board | List` is a view of one
 board and never a page, so the rail stays the only page switch (§8.0). Rejected: a second row of chips under each deck card for Unlink and Stop; one `Session
-actions` menu holds every action, and Detail's session card draws the same one. The List (`Main.dc.html`) is the same lanes as rows of one table, uncut, since a
-list that hides rows cannot be scanned by eye. Its `Run ▾` shows on a row's hover or focus, so a page of ink buttons never stacks up, and stays in the DOM and
-tabbable.
+actions` menu holds every action, and Detail's session card draws the same one. The List
+(`docs/superpowers/specs/2026-11-05-jira-sessions-page-mockups/canvas/Main.dc.html`) is the same lanes as rows of one table, uncut, since a list that hides rows
+cannot be scanned by eye. Its `Run ▾` shows on a row's hover or focus, so a page of ink buttons never stacks up, and stays in the DOM and tabbable.
 
 **The session table and the Sessions page** (mocks `SessionsB.dc.html`, `SessionTable.dc.html`). Jira › Sessions is a rail page of its own, one row per session,
 Live then Ended, and the one place an ended session, or one on a ticket off the board, is a row.
@@ -708,9 +708,10 @@ Live then Ended, and the one place an ended session, or one on a ticket off the 
 word, an age and the worktree chip, a fact about the ticket and not a control. No crumb names the parent: the lane header does. The priority pill folds Jira's
 five-colour scale into the board's own red, amber and grey, so the card keeps one palette.
 
-**Run** is one button that only opens the menu, and every pick opens the launch sheet first (mock `RunButton.dc.html`). Rejected: a split whose main half ran a
-default action, which skipped the sheet and with it the model and effort the Run starts on. It is never hidden while agents are off. **Run on** (mock
-`run-on-toggle.png`): a sub-task's menu can run its parent story, which owns the branch and is usually on no board; a story under an epic gets no toggle.
+**Run** is one button that only opens the menu, and every pick opens the launch sheet first (mock `RunButton.dc.html`). Rejected: a split whose main half opened
+the sheet on one stored default action: people who run different skills on different tickets have no one action to default to, and the model and effort now
+belong to the skill. It is never hidden while agents are off. **Run on** (mock `run-on-toggle.png`): a sub-task's menu can run its parent story, which owns the
+branch and is usually on no board; a story under an epic gets no toggle.
 
 **Delivery** on a card, deck card and band is §8.9.6's, and the `@ N` **mention mark** is §8.9.7's: pressing it opens the mention modal and never Detail.
 

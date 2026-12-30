@@ -105,7 +105,8 @@ export function JiraSessionCard({
     ? '—'
     : [formatZonedClock(started, zone), elapsedSince(link.startedAt, now)].filter((p) => p !== null).join(' · ');
   const pct = row?.contextPct;
-  // A review session is never offered Stop (Jira detail tabs spec §5.1, decision 5) — on every surface that draws this card, whatever its row carries.
+  // A review session is never offered Stop (Jira detail tabs spec §5.1, decision 5) — on every surface that draws this card, whatever its row carries,
+  // because stopping it is the review loop's own business.
   const stoppable = row?.stopState !== undefined && link.action !== 'review';
   const stopping = row?.stopState === 'stopping';
 

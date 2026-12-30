@@ -21,9 +21,9 @@ import { Popover } from '../ui/Popover';
  * controls row — because two copies would be two places to decide what "no repository" or "a session is running" looks like.
  *
  * **One button, one job.** Run opens the `Run menu` and nothing else: every route to a session goes through a row, and a row opens the launch sheet — where
- * the skill's own model and effort are preselected. It was a split once, its left half running a default action
- * straight away (the former default action, a per-browser setting); that setting and the half are gone, because the people who run different skills on different tickets had no one
- * action to default to, and a Run that skips the sheet also skips the model and effort it now shows. The pill is `.ui-split`'s one-button form (the same shape
+ * the skill's own model and effort are preselected. It was a split once, its left half opening the launch sheet on one
+ * stored default action (a per-browser setting); that setting and the half are gone, because the people who run different skills on different tickets had no
+ * one action to default to, and the model and effort now belong to the skill. The pill is `.ui-split`'s one-button form (the same shape
  * `Review ▾`'s ghost draws) with the `Chevron` mark after the label, named `Run <KEY>`.
  *
  * **It decides nothing itself.** `runChipState` (`lib/jira-actions.ts`) is the one answer, read from the shell's status through `useJiraContext()` and the sessions

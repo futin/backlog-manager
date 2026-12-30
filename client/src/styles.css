@@ -1994,7 +1994,7 @@ button.rail-count { cursor: pointer }
 .jira-list-table tbody:last-of-type .jira-list-row:last-child td:last-child { border-bottom-right-radius: 11px }
 .jira-list-flex { display: flex; align-items: center; gap: 8px; min-width: 0 }
 .jira-list-state { font-weight: 500 }
-/* State is 200 px so `Waiting for plan approval` (~160 px beside the dot) shows whole; the word still ellipsises as a last resort rather than hard-clipping,
+/* State is 190 px so `Waiting for plan approval` (~160 px beside the dot) shows whole; the word still ellipsises as a last resort rather than hard-clipping,
    and the full text is the cell's title. */
 .jira-list-state .jira-list-flex > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis }
 .jira-list-mark { font-size: 12px; font-weight: 400; color: var(--ink3) }

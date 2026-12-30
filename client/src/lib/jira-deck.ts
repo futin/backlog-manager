@@ -14,7 +14,7 @@ import { pollAge } from './tracker';
  *
  * **The deck is the live sessions on this board, one card each.** A session counts for a board when its key is on that board's LOADED list — at any lane
  * depth, a parent's own card as much as a child's — so a ticket two boards both hold shows its card on each of them (the controller's ruling). An off-board
- * lane's head counts too (DESIGN.md §8.9.1): Timify names a sub-task's branch after its parent, so the session sits on a key the board draws only
+ * lane's head counts too: Timify names a sub-task's branch after its parent, so the session sits on a key the board draws only
  * as a lane head, and it would otherwise wait on the person unseen. A session on a ticket off every loaded list that heads no lane still shows on no board
  * (the Sessions page is where it lives). `starting` never comes from `GET /api/jira/sessions`: a
  * reservation has no link until the dashboard answers, so a Starting card is built from the status's `live[key]` entry (`JiraStartingCard`'s and Detail's
@@ -113,7 +113,7 @@ export interface FilteredBoard {
  * the search AND, while a delivery filter is picked and GitLab's index is loaded, the issue's OWN delivery. Filters match per issue: a lane is drawn when its
  * subtree holds a match or its own header matches (`laneViews`), and the deck keeps a live session whose own ticket matches.
  *
- * An off-board lane's head counts for the deck too (DESIGN.md §8.9.1): Timify names a sub-task's branch after its parent, so that session's key is one the
+ * An off-board lane's head counts for the deck too: Timify names a sub-task's branch after its parent, so that session's key is one the
  * board draws only as a lane head. Its issue is a stub built from the lane — `offBoard`, the caller's `offBoardLaneIssues`, handed in because `jira-list`
  * already imports this file — which the predicate cannot judge the way it judges a loaded issue. So the deck keeps such a card exactly while its lane is
  * drawn, and `drawnOff` is that answer, computed once here so the deck and the header's read can never disagree on which off-board lanes the filter left.

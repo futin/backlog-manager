@@ -6,7 +6,8 @@ import type { JiraIssueStatus } from '../../../../shared/types';
  * header kinds that have a status (on-board, and off-board when the stub carries one).
  *
  * The column says the status CATEGORY; this says the name, because `In Review` and `In Progress` are one column and two very different facts to the person
- * reading it, and the dot ties the two readings together. `null` — an off-board stub Jira sent no status for — draws nothing rather than a guessed state.
+ * reading it, and the dot ties the two readings together. A dot and a word rather than a `neutral` `Pill`, so a state does not draw as a chip. `null` — an
+ * off-board stub Jira sent no status for — draws nothing rather than a guessed state.
  */
 export function IssueStatus({ status }: { status: JiraIssueStatus | null }) {
   if (status === null) return null;

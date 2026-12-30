@@ -33,6 +33,7 @@ export function Segmented<T extends string | number>({
     label: string;
     disabled?: boolean;
     count?: number;
+    /** What the short label drops (a repository's full path). */
     title?: string;
     /**
      * A node drawn BEFORE the label — GitHub › PRs' triage leads `Needs you` and `Worth a look` with their level's `Dot` (mock `PRs.dc.html`). Wrapped in an
