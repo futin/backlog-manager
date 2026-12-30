@@ -9,7 +9,7 @@ import { BACKLOG_HUB } from './hub.tokens';
  * contract's routing. Under `/api` like every route (test/guards/vite-proxy.test.ts), and behind the Host allowlist like every route — Lookout polls
  * `http://<machine>.ts.net:<port>/api/hub/widgets` server-side, and `.ts.net` is already allowed, so the allowlist needs no change.
  *
- * Two paths, not one: Nest 11 runs Express 5 / path-to-regexp v8, where a wildcard must be NAMED (`*path` — an unnamed `*` throws at boot) and matches one
+ * Two paths, not one: Nest 12 runs Express 5 / path-to-regexp v8, where a wildcard must be NAMED (`*path` — an unnamed `*` throws at boot) and matches one
  * or more segments, so the bare catalog path needs its own `''` entry.
  *
  * No content-type/origin guard on a POST, unlike every other POST in this server: no widget declares an action, so there is no write path here to guard —

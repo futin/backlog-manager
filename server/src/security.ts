@@ -62,7 +62,7 @@ export function securityHeaders(_req: Request, res: Response, next: NextFunction
 }
 
 /**
- * `{*splat}`, not `*`: Express 5 (Nest 11) parses routes with path-to-regexp
+ * `{*splat}`, not `*`: Express 5 (Nest 12) parses routes with path-to-regexp
  * v8, which rejects a bare wildcard. Exported so AppModule and the test that
  * pins the ordering against ServeStaticModule share one route matcher rather
  * than drifting apart.

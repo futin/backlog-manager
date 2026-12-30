@@ -43,6 +43,15 @@ const config: Config = {
   maxWorkers: Math.min(4, Math.max(1, availableParallelism() - 1)),
   // A worker's memory grows from suite to suite, so one that is over this when it finishes a suite is restarted.
   workerIdleMemoryLimit: '1GB',
+  // Nest 12 ships ESM-only too, and unlike marked below it has no CommonJS build to point at. Node can `require` an ES module, jest's own loader cannot, so
+  // the `@nestjs` packages are compiled to CommonJS on the way in; that file's header says why ts-jest cannot do it. The ts-jest line is the preset's own.
+  transform: {
+    '^.+\\.tsx?$': 'ts-jest',
+    '/node_modules/@nestjs/.+\\.js$': '<rootDir>/test/helpers/nest-esm-transform.js'
+  },
+  // Everything under node_modules stays untransformed except `@nestjs`. A pnpm real path holds two node_modules parts,
+  // `node_modules/.pnpm/<name>/node_modules/@nestjs/…`, so the first one is let through when `.pnpm` follows it and the second one decides.
+  transformIgnorePatterns: ['/node_modules/(?!\\.pnpm/|@nestjs/)'],
   // marked ships ESM-only (package.json "type": "module", no cjs entry), but
   // ts-jest compiles this repo's own code to CommonJS, so a plain `require`
   // of the package hits its .esm.js file and Jest chokes on the bare `export`
