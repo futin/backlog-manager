@@ -55,7 +55,8 @@ export const replyUnconfirmed = (key: string): string =>
  * posts here — this server's own route, never a Jira call): guard → validate (400: key, `invalid session id`, `text must be a non-empty string`, `text too long`)
  * → configured (503) → the `(key, sessionId)` pair must be a LIVE `reply` link in `JiraLiveService` (409 `no reply session for <KEY>` — a run link, an ended
  * reply or another session's does not count, so a stray session cannot plant text on a ticket) → `setDraft` through `save()`. `mentions/draft/discard` `{ key }`
- * drops the ticket's draft, and a key with none writes nothing. Nothing here sends a comment: only `mentions/reply` ever does.
+ * drops the ticket's draft, and a key with none writes nothing. Nothing here sends a comment: only `mentions/reply` ever does. A draft is text a stranger's
+ * thread may have shaped, so it is only ever shown for editing: it reaches Jira after a person has read it.
  *
  * Every answer — `GET` and every POST — is composed by ONE private `payload()`: the poller's payload plus, per issue (in `issues` and `dismissed`), the store's
  * draft and the live service's `replySession`. The poller stays ignorant of drafts and links, so it never imports the live service.

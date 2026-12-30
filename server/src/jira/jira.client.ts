@@ -72,7 +72,11 @@ export function siteBase(site: string): string {
 
 /**
  * A value the SERVER puts into JQL, as a double-quoted string with `\` and `"` backslash-escaped (§10). `key = ${jqlString(key)}` is the only way this
- * codebase interpolates into a query; a person's own JQL is passed verbatim and never goes through here.
+ * codebase interpolates into a query. Keys are checked with `isJiraKey` as well, but the quoting does not rely on it: a walk's keys come out of Jira's own
+ * response, and the roots search is free text, where an unquoted `x" OR project = SECRET` would be a query nobody wrote, run with this server's credentials.
+ *
+ * A person's own JQL (a saved query, the board sheet's check line) is passed verbatim and never goes through here: a filter that silently differs from the one
+ * typed is worse than one Jira rejects out loud.
  */
 export function jqlString(value: string): string {
   return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
@@ -207,7 +211,8 @@ export class JiraClient {
     return this.request('GET', `${gatewayBase(auth.cloudId)}/project/${encodeURIComponent(project)}/statuses`, auth);
   }
 
-  /** One page of projects, fifty at a time from `startAt`. */
+  /** One page of projects, fifty at a time from `startAt` — never by the `nextPage` URL Jira returns, so Basic auth is never sent to an address a response body
+   *  chose. */
   async projects(auth: JiraAuth, startAt: number): Promise<JiraResponse<{ values: { key: string; name: string }[]; isLast: boolean }>> {
     return this.request('GET', `${gatewayBase(auth.cloudId)}/project/search?startAt=${startAt}&maxResults=50`, auth);
   }

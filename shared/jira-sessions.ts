@@ -47,7 +47,8 @@ export type RunBlockPhrase = 'not seen by the dashboard' | 'waiting on you' | 's
  * unknown blocks" true. `quietSince` is persisted while the rows are memory only, so straight after a restart a link can carry `quietSince` with no row at all;
  * `sessionState` reads a null row as `quiet` (its totality rule, above) because for a BADGE "unknown" must never raise an alarm — but for a GATE it is the
  * opposite: a link the server knows nothing current about may be mid-turn, so it blocks. The same holds for a row that fell off a full 50-row list, which
- * leaves `quietSince` standing (the reconciler proves nothing from an absent row in a full list). An unreachable dashboard is `lost`, which blocks too.
+ * leaves `quietSince` standing (the reconciler proves nothing from an absent row in a full list). An unreachable dashboard is `lost`, which blocks too. A wrong
+ * yield would put two sessions to work in one checkout, which is what the gate exists to prevent.
  *
  * The states that want a person (`plan`, `permission`, `reply`, `answer`) block as `waiting on you`: a second Run there would start beside a session that is
  * only paused for an answer. `quiet` without `quietSince` yet — idle for less than one reconcile tick, or no row inside the grace — is `not quiet yet`.

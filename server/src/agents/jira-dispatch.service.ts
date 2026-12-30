@@ -91,7 +91,8 @@ interface ReviewChecked {
  *     key Jira has not moved between projects. Same sentences as that route, so a preview and a Start refuse a request in the same words.
  *  3. the dashboard gate, `projectDispatchGate(status, repo)` — 409 with its reason, or 502 when dispatch is on and the dashboard is unreachable, which is
  *     `dispatch()`'s exact mapping. Then, from the same read, a `desktop` surface while the dashboard no longer says `desktopAvailable` — 409.
- *  3a. a REVIEW only (spec §5.5, §6), from the GitLab poller's cache and nothing else: the MR is cached and open (400), the repo is one of its candidates
+ *  3a. a REVIEW only (spec §5.5, §6), from the GitLab poller's cache and nothing else, so a click costs no GitLab request, the answer is the one the person was
+ *     looking at, and a caller cannot point a session at an MR the poller does not hold: the MR is cached and open (400), the repo is one of its candidates
  *     (`reposFor`, 400), the choice continues the MR's source branch — or, for a trigger-only review, is `none` (400) — a trigger carries no edited prompt
  *     (400), then the state 409s — no review state yet, nothing to review, too many threads, or a half that no longer matches what the sheet previewed (a
  *     `trigger` is accepted exactly where `request` is) — then, where the state's half is `request`, the changes gate (409 `!<iid> has no changes yet`;
@@ -383,6 +384,9 @@ export class JiraDispatchService {
    *   ticket, started by hand in the repo or one of its worktrees. An idle one is not pushing anything; a row in a checkout that is not a candidate is another
    *   clone's branch; a LOCATED link's row is judged by its link above, so it is left out here; an unlocated link's ACTIVE row on the branch still
    *   blocks, because unknown location blocks (a stored branch that differs from the MR's must not hide a session the rows show working on it).
+   *
+   * The links and the rows can be 15 to 60 s old. That is accepted, because a second session slipping through the window costs a redundant comment, and a gate
+   * that asked GitLab or the dashboard on each click would put a request on a button.
    *
    * Synchronous by construction — every read is memory or `sessionFolders`' plain file reads — because `dispatch` runs it between `reserve` and the hold's
    * insert with no `await`, and that is the whole race guarantee.

@@ -150,7 +150,9 @@ import { authorOf, judgeComments, mentionsUser } from './mentions.util';
  * `assignToMe` and `transitionIssue` are the first calls this server makes that change Jira. They are here and not in a controller because everything they
  * must honour is private here: the read gate and the 429 window (a write inside one is refused up front with the stored instant, P1), the 401 bookkeeping,
  * the identity, and the caches. A write that lands is followed by one re-read of the issue, spliced in place into every board cache already holding it, so
- * the card moves on the client's next poll rather than the next sweep (§8, plan R4). The re-read reads the issue itself, so it already carries the write;
+ * the card moves on the client's next poll rather than the next sweep (§8, plan R4). It is a re-read and never a local patch of the cached copy, because a
+ * workflow's post-functions can change more than the field written (a transition that also clears the assignee or sets a resolution), and a patch would draw
+ * the card as the person expected rather than as Jira has it. The re-read reads the issue itself, so it already carries the write;
  * the SWEEP may not — one in flight across the write, or one answered from a search index that has not caught up, carries the pre-write copy. So
  * `sweepBoard` keeps a cached copy whose `updated` is strictly newer than the sweep's (R5, `keepNewer`). There is no per-key queue (R6): these are not
  * read-modify-write on a body, two browsers racing are Jira's last-write-wins, and R5 keeps the caches on the newest answer.

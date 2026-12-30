@@ -44,6 +44,10 @@ import { jiraWriteOrThrow } from './unwrap.util';
  * state-changing route here carries: `application/json` and a same-origin `Origin`, 403 otherwise. The Host allowlist is global and has already answered
  * before a handler runs.
  *
+ * The two issue writes and the mention reply (`mentions.controller.ts`) are the whole of what this server changes in Jira: assign, transition, comment. A
+ * credential that can write to a person's tracker is the sharpest thing it holds, so what it may do with it stays something a reader can count, and another
+ * kind of write (a field edit, create, unassign, assigning anyone else) is a new rule, never a route that "fits the pattern".
+ *
  * The order inside every handler is part of the contract and is the read controller's, extended by the write: guard → validate (400) → configured (503) →
  * write (404 / 409) → re-aim the poller. A malformed body is wrong whatever the environment, so it must not read as an environment problem; and an unconfigured
  * server never touches the Jira settings, so a probe of it writes nothing. `parseBoardWrite` and `parseReposWrite` answer the 400's sentence — it names the field,

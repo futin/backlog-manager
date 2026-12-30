@@ -728,7 +728,8 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
 
   /**
    * Up to `GITLAB_REVIEW_PAGES` pages of discussions, then one fold. Every page must answer 200 with an array (`requireData`) or the whole read fails
-   * — a fold is never built from a partial set, and only a real `[]` says there are no discussions. A page shorter than `GITLAB_PER_PAGE` ends it; a third
+   * — a fold is never built from a partial set (two pages of three could read `clean` about an MR that is not, the one answer that makes a person stop
+   * looking), and only a real `[]` says there are no discussions. A page shorter than `GITLAB_PER_PAGE` ends it; a third
    * page that is still full means there may be more unread (`capped`), and the fold is told so.
    * Failure handling mirrors the detail read: 429 opens the window and stops the sweep, 401 re-reads the identity, an unanswered status is recorded once.
    */
