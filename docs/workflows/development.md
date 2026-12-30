@@ -10,6 +10,9 @@ registry file and each registered project's `backlog/` directory _are_ the backl
 
 pnpm only, pinned by [`packageManager`](../../package.json) and enforced through corepack in the image, which is `node:24-slim`
 ([`Dockerfile`](../../Dockerfile)). Node ≥ 22.13 is this repo's own floor (`engines.node`), not pnpm's.
+`@types/node` follows the major of that floor, 22, and not the image's 24: code must run on the oldest Node the floor allows, and newer types would let a call
+through that Node 22 does not have. So a newer major of the types on the registry does not make them behind; the two numbers move together, and
+`test/guards/node-types.test.ts` fails when only one does.
 
 ```bash
 pnpm install
