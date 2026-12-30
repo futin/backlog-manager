@@ -191,11 +191,11 @@ the reader and grey when it is only a quantity.
 **The shell strip** holds what is true of the machine wherever you stand, the dashboard's rule for its account header: the GitHub and Jira status pills, each
 drawn only while its service is set up. It keeps its height when empty, so the well's top edge never moves. Below 700 px the pills sit in the rail bar.
 
-**The status pills** show only alive or not and how fresh. A poll age and an API budget are things you look up, not things you glance at, so the other numbers
-are in the pill's popover (`Popover`, §8.7). Rejected: the popover as "a reading with no links and no buttons", which spec §3 overrides: it carries the sync
-buttons and one link, and the link goes through the shell, never a switch of the popover's own.
+**The status pills** say alive or not and, at desktop width, how fresh. A poll age and an API budget are things you look up, not things you glance at, so those
+numbers are in the pill's popover (`Popover`, §8.7). Rejected: the popover as "a reading with no links and no buttons", which spec §3 overrides: it carries the
+sync buttons and one link, and the link goes through the shell, never a switch of the popover's own.
 
-**One disclosure mark.** Every fold and caret is `ui/Chevron`; `test/guards/chevrons.test.ts` fails a text triangle in a component or in a `content:` rule.
+**One disclosure mark:** `ui/Chevron`, not a text triangle; `test/guards/chevrons.test.ts` fails a triangle in a component or in a `content:` rule.
 
 ### 8.1 Type
 
@@ -233,18 +233,18 @@ another origin, and a phone on the tailnet should make no third-party fetch.
 | `--green-solid` / `--amber-solid` / `--amber-text` / `--amber-ink` / `--live-ink` | `#7dc242` / `#c4761f` / `var(--ink)` / `#8a5214` / `var(--amber-ink)` |
 | `--on-accent` / `--scrim` / `--shadow` / `--shadow2` | `#ffffff` / `rgba(19,19,19,.28)` / `rgba(0,0,0,.06)` / `rgba(0,0,0,.1)` |
 
-**Every token the sheet sets a word in holds WCAG AA on all four surfaces,** unless its rule paints its own ground or it is a mark glyph or a project hue.
-Rejected: the reference palette's own greys and the first daylight status hues, which failed it on paper. `test/guards/daylight-contrast.test.ts` recomputes the
-pairs from the stylesheets.
+**On daylight, every token the sheet sets a word in holds WCAG AA on all four surfaces,** unless its rule paints its own ground or it is a mark glyph or a
+project hue. Rejected: the reference palette's own greys and the first daylight status hues, which failed it on paper. `test/guards/daylight-contrast.test.ts`
+recomputes the pairs from the stylesheets.
 
-**A control drawn straight on `--board` hovers to `--tile-hover`.** Rejected: `--strip-hi`, which on daylight is 1.02:1 against the board, so a hovered chip
-looked transparent.
+**A chip or segment in a `Band` hovers to `--tile-hover`,** as the board's plan-review chip does. Rejected: `--strip-hi`, which on daylight is 1.02:1 against
+the board, so a hovered chip looked transparent.
 
-**Marks and text are separate tokens,** under the dashboard's names so the two repos keep one vocabulary: `--green` is the text and `--green-solid` the mark,
-and `--amber-solid` is amber's mark. An amber word takes `--amber-text`, the plain ink, where a neighbouring amber mark already warns, and `--amber-ink` where
-the word must carry the hue itself. The live and paused status words read `--live-ink`. The dark themes derive these from their own hues, so they compute what
-they did before the split. A tint mixes its hue's mark token at each site; rejected: a `--X-tint` token per hue as the dashboard has, which would move every
-dark theme's pill fill.
+**Green and amber split into a mark token and a text token,** under the dashboard's names so the two repos keep one vocabulary: `--green` is the text and
+`--green-solid` the mark, and `--amber-solid` is amber's mark. An amber word takes `--amber-text`, the plain ink, where a neighbouring amber mark already warns,
+and `--amber-ink` where the word must carry the hue itself. The live and paused status words read `--live-ink`. The dark themes derive these from their own
+hues, so they compute what they did before the split. A tint mixes its hue's mark token at each site; rejected: a `--X-tint` token per hue as the dashboard has,
+which would move every dark theme's pill fill.
 
 The ramp's two bright fills have their own tokens, and `--on-fill` is the text token on both, the card's live strip included:
 
@@ -428,9 +428,9 @@ construction.
 node, which pulses (§8.4.3), a needs-you control, which fades into a slot the layout already reserves, the wordmark's cursor, which blinks while a run on this
 machine is working, and on the PRs page (§8.11) a check's `run` cell, whose stripes slide, and `.prs-spin`, which turns for a merge or a refresh in flight.
 
-**Reduced motion cancels, it does not only shorten.** The quality floor's blanket rule runs an animation once, instantly, which parks it on its last keyframe;
-where that is not the resting state, the element needs `animation: none` of its own, with `!important` only where the rule it corrects outranks it.
-`test/guards/motion-style.test.ts` holds that table.
+**Under reduced motion, shortening is not always cancelling.** The quality floor's blanket rule runs an animation once, instantly, which parks it on its last
+keyframe; where that is not the resting state, the element needs `animation: none` of its own, with `!important` only where the rule it corrects outranks it.
+`test/guards/motion-style.test.ts` checks the movers in its table.
 
 ### 8.9 Jira
 
@@ -598,9 +598,9 @@ foot that stays in view however long either column grows.
 
 ### 8.10 Releases
 
-**The version chip and the What's new drawer are ui-kit's,** drawn the same in every app that carries them (the drawer over its `Drawer`, §8.7). This board
-places them and maps its tokens to `--uk-*`; rejected: restyling `.uk-*` here, which `test/guards/ui-kit-guard.test.ts` fails. The data is `GET /api/releases`,
-this checkout's own release tags (docs/subsystems/releases.md).
+**The version chip and the What's new drawer are ui-kit's,** so they look the same across the apps that carry them (the drawer over its `Drawer`, §8.7). This
+board places them and maps its tokens to `--uk-*`; rejected: restyling `.uk-*` here, which `test/guards/ui-kit-guard.test.ts` fails. The data is `GET
+/api/releases`, this checkout's own release tags (docs/subsystems/releases.md).
 
 ### 8.11 GitHub › PRs
 
