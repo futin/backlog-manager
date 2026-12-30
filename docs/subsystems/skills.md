@@ -15,9 +15,9 @@ may touch, each CLI's exit codes, the files the tools write and the states the s
 | `backlog-groom`       | plans a bug, promotes an idea or refactor, or rejects               | items; under `--finish pr`, one commit, push and PR of the item's files  |
 | `backlog-execute`     | works one groomed bug or task                                       | the working tree; under `--finish pr`, its own worktree, branch and PR   |
 | `backlog-orchestrate` | drains the groomed queue, one worktree per item, reviewed           | worktrees, branches, the run file; merges into the run's base or keeps the branch |
-| `backlog-resolve`     | finishes what an ended run left parked, one item at a time          | each item's own PR (never merged); removes worktrees and branches on a yes |
+| `backlog-resolve`     | finishes what an ended run left parked, one item at a time          | each item's own PR; removes worktrees and branches; closes a landed issue  |
 | `backlog-retro`       | sweeps every run on the machine into a report and proposes items    | the retro home; items it files                                           |
-| `backlog-tick`        | one unit of work per scheduled tick, only when the project is idle  | the tick home; what the execute or groom it runs writes                  |
+| `backlog-tick`        | one unit of work per scheduled tick, only when the project is idle  | the tick home, an outcome comment; what its execute or groom writes      |
 | `backlog-review`      | reviews a checkout's change against its base; offers to fix         | the review home; the fixes a person accepts, never committed             |
 | `pr-resolve`          | resolves a conflicting GitHub PR, unattended                        | a merge commit pushed to the PR's head, one PR comment, its own home     |
 | `jira`                | reads and moves one Jira ticket                                     | Jira through `/api`; a session link; on a Jira Run, a worktree           |
@@ -29,7 +29,7 @@ may touch, each CLI's exit codes, the files the tools write and the states the s
 **Execute's finish mode** is read from its trigger: `--finish in-place` (the default: no commit, no push) or `--finish pr` with `--base <ref>`, which works in
 `.worktrees/execute-<id>` on `execute/<id>`, commits, has the diff reviewed, pushes that branch and opens a PR into the base. `--auto-merge` (with `--fix`) arms
 GitHub auto-merge on that PR; `--low-risk-auto-merge` does so only when `tools/low-risk.mjs` calls the diff low-risk, by the lists in that file.
-`--continue-from`, `--fix-rounds` and `--open-with-findings` finish an item a run parked (`references/continue-from.md`). Under an `[orchestrator-run` marker
+`--continue-from`, `--fix-rounds` and `--open-with-findings` finish an item a run parked. Under an `[orchestrator-run` marker
 execute ignores the mode: the run owns git. Who may merge, commit and push:
 [invariants](invariants.md#backlog-orchestrate-is-the-only-skill-that-merges-into-a-base-execute-and-groom-commit-and-push-only-in-pr-mode-and-may-arm-github-auto-merge).
 The launch sheets append these flags to the prompt, seeded from the settings `executeDefaultFinish`, `prAutoMergeDefault`, `prFixDefault` and
@@ -37,7 +37,7 @@ The launch sheets append these flags to the prompt, seeded from the settings `ex
 
 **What keeps an executed item from running twice.** On a tracker project an `in-place` execute posts the Outcome as a comment, puts `in-review` on and releases
 its claim; a `pr` one puts `in-review` on after its last push. The gates read an open issue with the label as `a PR is open for this item` (the board says
-`in review, but no open PR references this item` when none does). On a files project the guard of a `pr` execute in a new tree is the name `execute/<id>` or
+`in review, but no open PR references this item` when none does), until a `Refs #<n>` PR merges into the default branch and the label stops counting (#411). On a files project the guard of a `pr` execute in a new tree is the name `execute/<id>` or
 `.worktrees/execute-<id>` (`an execute branch or worktree already holds this item`), until a person deletes a leftover; one that reused a linked worktree leaves
 neither name. An item a session is grooming or executing is gated too. A hand claim silent for 15 minutes no longer gates; one a run or the board's session holds
 gates at any age, so a claim an ended run failed to release is cleared by hand (`backlog.mjs start <n>`, then `stop <n> --abandon`).
@@ -53,8 +53,7 @@ answers in one round before the first claim).
 
 ### The CLIs
 
-A skill's `tools/` import nothing from another skill's, from `server/` or from `shared/`: a rule two of them need is copied, the copy names its original, and a
-suite or a `test/guards/` twin guard holds them together. A file outside its home that a tool writes is named under it below.
+A skill's `tools/` import nothing from another skill's, from `server/` or from `shared/`: a rule two of them need is copied, and the copy names its original.
 
 | CLI (under `skills/<skill>/tools/`)     | writes                                                                                   | exit codes |
 | --------------------------------------- | ---------------------------------------------------------------------------------------- | ---------- |
@@ -83,8 +82,8 @@ directories, `new` needs `--body <file>`, `move` takes `--outcome <file>` as the
 `heartbeat`, `abort`, `comment`, `body`, `review`, `plan-review` and `unhold` exist only there; `import` exists only in files mode. `stop <id> --abandon` is how
 a files marker is dropped, and `abort` releases a claim this machine's own dead session left.
 
-`BM_MACHINE_NAME`, else `<user>@<host>`, is the machine a claim, a tick outcome and an origin stamp's label name. On a public repository the claim comment
-publishes that string, so set the variable.
+`BM_MACHINE_NAME`, else `<user>@<host>`, is the machine a claim and a tick outcome name (an origin stamp takes the variable alone). On a public repository the
+claim comment publishes that string, so set the variable.
 
 Every program a tool starts has a limit, and a call that hit it is no answer, never a "no". A SKILL.md that calls a verb bounded at 300 s asks for
 `timeout: 600000`.
@@ -94,7 +93,7 @@ Every program a tool starts has a limit, and a call that hit it is no answer, ne
 A plan is written against one commit and executed against a later one.
 
 - **The anchor.** `backlog.mjs new` stamps `groomed-at: <HEAD sha>` into a bug's or task's frontmatter, or a `<!-- bm:groomed-at <sha> -->` footer on the last
-  line of an issue's body; a groom's `stop` re-stamps it, and `import` carries it over. A repository with no commits writes none.
+  line of an issue's body; a groom re-stamps it, and `import` carries it over. A repository with no commits writes none.
 - **`backlog.mjs drift <id>`** derives per call which files the plan names changed since the anchor: `none`, `drifted` or `unknown`. `orchestrate.mjs plan`
   shows it, and it is never a verdict.
 - **The marker.** When a plan no longer holds, execute changes no code and writes an Outcome whose first line is exactly `Plan no longer holds: <what broke>`.
@@ -119,7 +118,7 @@ is public once the repo is, so the line holds opaque ids and a short machine lab
 ### `backlog-tick`
 
 A dashboard job fires the skill on a schedule. Every firing asks `tick.mjs decide` whether there is a unit of work and the project is idle, does what the
-verdict says, and reports `record`. The skill is never run by hand.
+verdict says, and reports `record`.
 
 `decide` prints one JSON line: `execute <id>` (the next ready bug or task), `groom <id>` (a bug's fix, or a refactor promoted to a task), `recover` (a stale
 lock was claimed), `busy` or `idle`, each with its reason. Execute wins over groom. What counts as busy:
@@ -137,11 +136,12 @@ lock was claimed), `busy` or `idle`, each with its reason. Execute wins over gro
 A flag wins over `tick.json`. Low-risk auto-merge also needs a lock TTL of 180 minutes or more. `--dry-run` writes nothing. `--peek` is the scheduler's pre-spawn gate: no lock and no `state.json`, exit `10` for `idle` or
 `busy`, and it must repeat every `decide` flag the job's prompt carries. The usage cap fails open: with no reading it holds nothing back. A tracker project is
 `idle` until the server's poller has read its repo, and any project while a usage-limit hold is in force on its account. `status` prints the breaker and the caps
-(`--json`: `breaker` and `caps`); a halted project is restarted from Runs › Ticks.
+(`--json`: `breaker` and `caps`); a halt ends with a Reset on Runs › Ticks,
+a higher `haltAfter` or a later `ok`.
 
 **A tracker failure is published on the issue, so every machine skips it.** `record … failed` posts a `<!-- bm:tick-outcome -->` comment (a fenced
 `{ v: 1, outcome, kind, hash?, reason, host, at }` and a line of prose); the server puts the newest trusted one on the row as `tickOutcome`, and `forget` posts
-`forgotten`. A failure that the API restarting under the tick explains is recorded as `released` instead, so the item is offered again.
+`forgotten`. A failure that the API restarting under the tick explains is recorded as `released` instead, once in a row, so the item is offered again.
 
 **What a tick may not do.** It never promotes an idea, rejects, commits or asks. A groom it runs marks the plan `plan-review`, and nothing executes it until a
 person removes the mark — except a plan for a tracker issue that a repo writer filed (`filedByUs`), which carries no mark. An outsider's issue (`unvetted`) and
@@ -195,7 +195,7 @@ Each home has one writer:
 - **Each project's store**: the skills, one Markdown file per item.
 - **The run file**: `orchestrate.mjs`; the API reads it. The server's control file for a run travels the other way and holds either a pause or a stop.
 - **The retro home** `~/.backlog-manager/retro/` (`$BM_RETRO_HOME`): `retro.mjs record`, which refuses to overwrite a record. The server does not read it.
-- **The tick home** (`$BM_TICK_HOME`): `tick.mjs`. The server writes only `settings/tick.json`, which `decide` and `status` read.
+- **The tick home** (`$BM_TICK_HOME`): `tick.mjs`. The server's one write for it is `settings/tick.json`, which `decide` and `status` read.
 - **The pr-resolve home**: `pr-resolve.mjs`.
 - **The resolve-parked home**: `resolve.mjs`.
 - **The review home** `~/.backlog-manager/reviews/` (`$BM_REVIEW_HOME`): `review.mjs`. The server neither reads nor writes it.
