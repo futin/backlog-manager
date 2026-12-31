@@ -1254,8 +1254,8 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * composes the words; `offers.service.ts` words another machine's (the client's `syncOffReason` pins the same literal from its side). Resolved the way
    * `connectedRepos` resolves a project, per call, so a marker committed or removed a second ago answers correctly.
    *
-   * Why `off` refuses writes at all: the cache is frozen, so a write would be judged against a picture of the issue that may be hours old — a claim race
-   * decided against a comment list nobody has re-read — and the board would not show the write's own result until sync came back on.
+   * Why `off` refuses writes at all: the cache is frozen, so a write would be chosen from a picture of the issue that may be hours old — an item that looks
+   * free and that another machine has claimed since — and the board would not show what others do to the item after the write until sync came back on.
    */
   async syncOffBlock(projectPath: string): Promise<string | null> {
     return (await this.syncOffBlocks([projectPath])).get(projectPath) ?? null;

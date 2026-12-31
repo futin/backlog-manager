@@ -644,15 +644,15 @@ the same collection to gate a tracker write and throws. A decorating value a rou
 
 ## A repo whose sync is off refuses every write path, and cannot be switched off under a live or paused run
 
-An `off` repo's cache is not refreshed after its one first sync, and the item writes decide from it — whether a claim is held, what the body was, which label to
-remove — so a write against it acts on a frozen view, the failure bug-55's phantom claim was, reached on purpose (#17). The pull-request writes and a pull
-request's conflict resolve decide nothing from that cache, and are refused because `off` refuses every write asked of this server for that repo. The refusal is
-`409` with one sentence, `sync is off for <owner/name> — turn it on in GitHub › Settings`, on: every `/api/items/*` write, so every write `backlog.mjs` and
-`orchestrate.mjs` make to a tracker item; dispatch, a grooming group, orchestrate, resume and resolving parked items, because the session each starts writes
-through those routes; an item's abort; stopping or finishing a grooming group; the three pull-request writes; and the conflict resolve. The sentence is composed
-in one server place (`TrackerPollerService.syncOffBlocks`); the client's copy (`syncOffReason`) and it are each pinned to the same literal by a test. Another
-board reads this board's interval from `GET /api/projects` and offers no launch for an `off` repo, and this server derives no remote run from an `off` repo: a
-frozen comment cache would show another machine's run as running for as long as sync stays off.
+An `off` repo's cache is not refreshed after its one first sync, and the board and the skills choose their item writes from it — which item is free, what its
+body was, which label it carries — so a write acts on a frozen view, the failure bug-55's phantom claim was, reached on purpose (#17). The pull-request writes
+and a pull request's conflict resolve decide nothing from that cache, and are refused because `off` refuses every write asked of this server for that repo. The
+refusal is `409` with one sentence, `sync is off for <owner/name> — turn it on in GitHub › Settings`, on: every `/api/items/*` write, so every write
+`backlog.mjs` and `orchestrate.mjs` make to a tracker item; dispatch, a grooming group, orchestrate, resume and resolving parked items, because the session each
+starts writes through those routes; an item's abort; stopping or finishing a grooming group; the three pull-request writes; and the conflict resolve. The
+sentence is composed in one server place (`TrackerPollerService.syncOffBlocks`); the client's copy (`syncOffReason`) and it are each pinned to the same literal
+by a test. Another board reads this board's interval from `GET /api/projects` and offers no launch for an `off` repo, and this server derives no remote run from
+an `off` repo: a frozen comment cache would show another machine's run as running for as long as sync stays off.
 
 **The switch itself refuses `off` under a run.** A run's driver claims, heartbeats, releases and labels through these routes, so turning its repo off mid-drain
 would park the run at its next write, and under a paused run it would park the resume. `POST /api/trackers/sync` therefore answers `409` for `off` while any
@@ -670,7 +670,7 @@ request is not affordable instead: one board render would be a GitHub request pe
 - GitLab merge requests, per GitLab project (`GitlabPollerService`), on `GET /api/gitlab`;
 - Jira mentions, one result for the site (`JiraPollerService`), on `GET /api/jira/mentions` and `GET /api/jira`.
 
-A cache belongs here when its age is rendered. A new cache of a remote service's answers is allowed only where a read per request is not affordable, and it
+A cache belongs here when its age is rendered. A new cache of a list that a screen draws is allowed only where a read per request is not affordable, and it
 sends `polledAt`, renders it, moves it only on a successful read, and keeps its last rows when a read fails whole. The server also keeps a few short-lived
 answers that render none, such as a Jira project's statuses and a prompt preview's ticket ([jira.md](jira.md)), and those are not of this kind.
 `RemoteRunsService`, which derives other machines' runs from the tracker cache, keeps no copy of it, because a copy would be a second age nobody renders.
@@ -685,7 +685,7 @@ answers that render none, such as a Jira project's statuses and a prompt preview
   move `polledAt`. One bad entry on a Jira board is not that: the list is replaced, and the entry is listed in `failures`.
 - A missing item is not proof there is none. A cache is empty after a restart until its first read; an issue filed outside this server (GitHub's page, `gh`,
   another machine) is absent until a later poll brings it, while one filed by a write this server answered as done is there at once; and a list may have been
-  cut (`capped`, `truncated`).
+  cut: `capped` or `truncated` says so, except for the issue limits of a Jira saved query and a Jira root, which say nothing.
 
 **What the skills and another board read from them.** `orchestrate.mjs` builds a tracker run's queue from `GET /api/items`, so from the tracker cache: a named
 id the cache lacks is refused only after one more read, timed to the next 15 s tick and made at once when the stamp is already overdue, and a whole-queue run
