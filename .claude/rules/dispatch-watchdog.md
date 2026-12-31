@@ -22,9 +22,9 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   no `await` between check and `set`; a session is over when its lock is gone and the progress file carries its id. The tracker cache says which item counts,
   except a `pr-open` or `closed` newer than the sync, and an open recorded pull request (`outcomeOf`). `resolve-parked.util.ts` copies `resolve-lib.mjs`: change
   both.
-- **A groom group is a plan in memory, never a claim.** Never write it to disk, a label or an item. The body names a project and ids only. One refused item
-  refuses the group, except in a finish, which drops it. Of this server's groups only a LIVE one blocks a launch; a claim elsewhere also blocks
-  (`groomElsewhereReason`). A files project takes one at a time. Liveness is `sessionProcessLive`, and a failed read changes nothing.
+- **A groom group is a plan in memory, never a claim.** Never write it to disk, a label or an item. The body names a project and ids, never an action or a
+  prompt. One refused item refuses the group, except in a finish, which drops it. Of this server's groups only a LIVE one blocks a launch; a claim elsewhere
+  also blocks (`groomElsewhereReason`). A files project takes one at a time. Liveness is `sessionProcessLive`; a failed read changes nothing.
 - **`isItemId` accepts three shapes, and `#` is the one metacharacter among them.** Never widen it to whitespace, a newline, a quote, `;` or `$`. `#` is safe
   only while the orchestrate prompt carries bare digits (`resolveTrackerIds`): re-check that first when changing either (`shared/agent.ts`).
 - **The orchestrate and Jira spawn prompts are composed server-side.** Never read a prompt from the orchestrate body. Append only what `orchestrate()` proves or
