@@ -303,7 +303,8 @@ time is the 409 `<KEY> is starting`. Every other failure frees the key at once.
 
 `{ action: 'review', mr: { project, iid }, half: 'request' | 'fix' }` is the third built-in, started from a Delivery tab target row, never from `Run ▾`. The dispatch
 judges the merge request from the GitLab poller's cache alone, with no GitLab request for a click: it must be an open one of this key, the repo one of its
-candidates, the branch its own source branch and the half the one the cache still derives. A branch another session is on refuses `fix` and every review skill,
+candidates, the branch its own source branch, and the sent half must be the one the cache still derives (`trigger` is accepted where it derives `request` and a session is on
+the branch). A branch another session is on refuses `fix` and every review skill,
 and turns `request` into the trigger-only half `trigger`, which posts the review trigger and stops. The prompt carries no finding text: the session fetches the
 findings itself through the `mr-review-loop` skill, and `fix` posts no trigger. `jira/` itself takes only `isGitlabProjectPath`, to validate `mr`, from `gitlab/`. The mechanism is in
 `jira-dispatch.service.ts` and `prompt.util.ts`, with the [spec](../superpowers/specs/2026-11-13-coderabbit-review-design.md) and the
