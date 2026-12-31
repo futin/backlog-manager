@@ -346,6 +346,12 @@ describe('GET /api/items and /api/projects', () => {
     expect(res.text).not.toContain('id: bug-2');
   });
 
+  // #1118: the index already leaves this file out, and its path — which a stale tab or a hand-typed URL still holds — must not bring it back.
+  it('404s a real item file of a project whose marker is unsupported', async () => {
+    const ghost = join(sourceless, 'backlog', 'bugs', 'open', 'bug-9-ghost.md');
+    await request(app.getHttpServer()).get('/api/items/body').query({ path: ghost }).expect(404);
+  });
+
   it('404s a path outside every registered store, and a missing param', async () => {
     await request(app.getHttpServer()).get('/api/items/body').query({ path: '/etc/hosts' }).expect(404);
     await request(app.getHttpServer()).get('/api/items/body').expect(404);

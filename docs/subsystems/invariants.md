@@ -542,6 +542,12 @@ beside the real items on another machine's board. Such a project contributes no 
 reading `unsupported` with zero counts and `missing: false`. A `github` marker with no valid `repo` contributes the same (#400), its error prefixed with the
 project's path, while `isTrackerProject` still answers true and `writerFor` still hands out its writer, so the write refusal is what names the bad repo.
 
+The reads that start from a path or a project follow the rule too (#1118). `ItemsService.body` and `find` hand the files adapter only the projects whose source
+is `files`, so a stale file is a 404, and so is an old item file under a healthy `github` marker. `itemsOf` answers no items, `uncommitted` answers
+`known: false`, and `POST /api/agents/orchestrate` is a 400 with the marker's reason, after both run locks and before any spawn. `ItemsService` is the one
+place that decides which projects have item files: `test/guards/server-layering.test.ts` fails on an import of `items/scan.util` or `items/allow.util` from
+outside `server/src/items/`, and the marker table in `test/items/items-sources.test.ts` is where a new reader or a new kind of bad marker goes.
+
 The skills read the marker too. No marker means `files`. For one that is unreadable or unsupported, `backlog.mjs` (every command that acts on an item) and
 `orchestrate.mjs` (`init` and every command that reads the marker) exit 1, the tick answers idle with `unsupported backlog source`, and `resolve.mjs` refuses
 every project not marked `kind: "github"`. `test/guards/source-marker-twin.test.ts` holds `resolveSource`, `backlog.mjs`, `orchestrate.mjs` and the tick to one

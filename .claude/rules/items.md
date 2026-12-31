@@ -16,9 +16,10 @@ paths: ["server/src/items/**", "server/src/git-run.util.ts", "server/src/release
   `SourceKind` widens only with its adapter. Why:
   [invariants.md](docs/subsystems/invariants.md#a-projects-source-is-a-committed-marker-resolved-per-request-and-an-unsupported-one-never-falls-back-to-files)
 - **A tracker project has no item files, and that shows up in three places — and dispatch is NOT one of them.** `GET /api/items/uncommitted` answers `known:
-  false`; `ItemsService.body` and `find` dispatch on the ref's shape, there and nowhere else; `untyped` is a badge nothing derived reads. Dispatch asks nothing
-  about `source`: a stale tracker claim does not block it unless a run or a board-dispatched session holds it, or `staleClaimProbe` finds its holder `working`
-  or `question` here (`progressBlock`, `itemClaimBlock`; the server does not re-check a files item's claim). `resolveTrackerIds` emits bare digits alone. Why:
+  false`, as for an `unsupported` one; `ItemsService.body` and `find` dispatch on the ref's shape, there and nowhere else; `untyped` is a badge nothing
+  derived reads. Dispatch asks nothing about `source`: a stale tracker claim does not block it unless a run or a board-dispatched session holds it, or
+  `staleClaimProbe` finds its holder `working` or `question` here (`progressBlock`, `itemClaimBlock`; the server does not re-check a files item's claim).
+  `resolveTrackerIds` emits bare digits alone. Why:
   [invariants.md](docs/subsystems/invariants.md#a-tracker-project-has-no-item-files-and-that-shows-up-in-three-places)
 - **The middle rung of "last touched" comes from git, not the item file.** `lastCommitDates` (`server/src/items/git-dates.util.ts`) never throws: every failure
   degrades to `created`. The container needs `git` and `safe.directory` (Dockerfile). Its memo is keyed on the `HEAD` commit (on mtimes where `HEAD` will not
@@ -34,5 +35,7 @@ paths: ["server/src/items/**", "server/src/git-run.util.ts", "server/src/release
   for a timeout is a new decision. Only `lastCommitDates` and the releases reader share a pending spawn. `test/server/git-run.test.ts` fails on a `*Sync` spawn
   under `server/src`; synchronous `fs` reads are allowed. Why:
   [invariants.md](docs/subsystems/invariants.md#the-server-never-spawns-git-synchronously-in-a-request-path)
-- **Item bodies are served through a registry-built allowlist** (`allow.util.ts`); a file outside every registered `backlog/` 404s.
+- **Item bodies are served through a registry-built allowlist** (`allow.util.ts`); a file outside the `backlog/` of every registered `files` project 404s.
+  `ItemsService` alone decides which projects have item files: read them through its `itemsOf`, `find` or `body`, never the scanner or the allowlist from
+  outside `items/` (`test/guards/server-layering.test.ts`).
 - **`releases/` is read-only and git only**: `GET /api/releases` reads this checkout's release tags for the rail's version chip, and calls out to nothing.

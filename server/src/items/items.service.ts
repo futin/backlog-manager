@@ -11,7 +11,10 @@ import { ITEM_SOURCES, type ItemSource, type ItemWriter, type SourceContext, typ
 import { uncommittedItemPaths } from './uncommitted.util';
 import { resolveBaseBranch } from './base-branch.util';
 import { answer } from './write-answer.util';
-import type { BacklogItem, ClaimResult, ItemHeld, ItemsIndex, ProjectSummary, RegistryProject, SectionCounts, SourceKind, UncommittedItems } from '../../../shared/types';
+import type { BacklogItem, ClaimResult, ItemHeld, ItemsIndex, ProjectSummary, Registry, RegistryProject, SectionCounts, SourceKind, UncommittedItems } from '../../../shared/types';
+
+/** What is wrong with a `github` marker `canHonour` refuses, in the words `GET /api/items` reports it (`GithubSource.list`). */
+const NO_VALID_REPO = 'backlog/source.json names no valid "repo" (expected "owner/name")';
 
 /**
  * All reads walk the registry and the stores per request, like guide-manager's
@@ -233,12 +236,16 @@ export class ItemsService {
     // meaning, and `known: false` is precisely the shape this endpoint already
     // has for that (task-45, spec §5.5). The sheet's existing `known` gate
     // keeps the chip off; nothing new was added on the client for this.
+    // `unsupported` answers the same (#1118): files may well be there, but this
+    // build cannot say they are the project's items. `missing` (`null`) goes
+    // on to git, which answers `known: false` by itself.
     //
     // Note what does NOT change: `uncommitted` stays a sibling endpoint rather
     // than a `BacklogItem` field, nothing derived reads it, and it still
     // changes no default selection. The rule this answers is CLAUDE.md's, and
     // answering it earlier for one kind of project does not move it.
-    if (resolveSource(entry.path, this.known).kind === 'tracker') return { paths: [], absent: [], known: false };
+    const { source } = this.readingOf(resolveSource(entry.path, this.known));
+    if (source !== 'files' && source !== null) return { paths: [], absent: [], known: false };
     return uncommittedItemPaths(entry.path, ref);
   }
 
@@ -260,11 +267,14 @@ export class ItemsService {
    * says which source to ask, so a caller cannot route its own path to an
    * adapter by asserting a kind. That is the same rule "dispatch derives the
    * action, it never accepts one" states for the agents routes.
+   *
+   * The registry handed over is `registryFor`'s, so a path under a project
+   * whose source is not `files` is one more 404 (#1118).
    */
   async body(requestPath: string): Promise<string | null> {
     const adapter = this.adapterForRef(requestPath);
     if (adapter === undefined) return null;
-    return adapter.body(requestPath, this.registry.load());
+    return adapter.body(requestPath, this.registryFor(adapter));
   }
 
   /**
@@ -275,18 +285,38 @@ export class ItemsService {
    * `AgentsService.findItem` is now a one-line delegate: that method used to
    * hold a second copy of the files adapter's allowlist-and-scan, which meant
    * `plan` and `dispatch` could only ever see a file. Nothing in `agents/`
-   * knows what a URN is any more.
+   * knows what a URN is any more. `registryFor` narrows it exactly as it
+   * narrows `body`, so a stale file is not an item to `plan` or `dispatch`.
    */
   async find(ref: string): Promise<BacklogItem | null> {
     const adapter = this.adapterForRef(ref);
     if (adapter === undefined) return null;
-    return adapter.find(ref, this.registry.load());
+    return adapter.find(ref, this.registryFor(adapter));
+  }
+
+  /**
+   * One registered project's items, through the adapter that serves it: `[]` for a path the registry does not hold, a project with no `backlog/` and a marker
+   * this build cannot honour (#1118). `OrchestrateArgsService.resolveIds` proves a files project's ids with it. It used to call the scanner itself, which
+   * went around the source check and proved them against the stale files of an `unsupported` project.
+   *
+   * Raw string compare on the registry's `path` and one `resolveSource` per request, like every sibling here; only this project's store is read.
+   */
+  async itemsOf(projectPath: string): Promise<BacklogItem[]> {
+    const entry = this.registry.load().projects.find((p) => p.path === projectPath);
+    if (entry === undefined) return [];
+    const reading = this.readingOf(resolveSource(entry.path, this.known));
+    if (reading.adapter === undefined) return [];
+    return (await reading.adapter.list(entry, reading.marker)).items;
   }
 
   /**
    * Does this project's items come from a tracker (task-46)?
    *
-   * One question, asked by one caller: `AgentsService.resolveIds`, which since
+   * `false` is NOT "its items are files": `unsupported`, `missing` and an
+   * unregistered path answer it too (#1118). A caller that wants the files
+   * asks `itemsOf`, and one that must refuse a bad marker `unsupportedReason`.
+   *
+   * One question, asked by one caller: `OrchestrateArgsService.resolveIds`, which since
    * task-47 uses it to decide which VOCABULARY an `ids` list is in — a tracker
    * project's ids are issue numbers, proved against `ItemsService` and
    * normalised to bare digits, where a files project's are `<prefix>-<n>`
@@ -321,6 +351,19 @@ export class ItemsService {
     const entry = this.registry.load().projects.find((p) => p.path === projectPath);
     if (entry === undefined) return null;
     return this.readingOf(resolveSource(entry.path, this.known)).source;
+  }
+
+  /**
+   * Why this project's source is `'unsupported'`, as a sentence that names the marker, or `null` when `sourceOf` answers anything else (#1118). The two
+   * sentences are the ones `GET /api/items` already reports for the same marker: the resolver's own reason, or the bad-repo one for a marker that parsed and
+   * whose adapter refused it (#400).
+   */
+  unsupportedReason(projectPath: string): string | null {
+    const entry = this.registry.load().projects.find((p) => p.path === projectPath);
+    if (entry === undefined) return null;
+    const resolved = resolveSource(entry.path, this.known);
+    if (resolved.kind === 'unsupported') return resolved.reason;
+    return this.readingOf(resolved).source === 'unsupported' ? `${entry.path}: ${NO_VALID_REPO}` : null;
   }
 
   /**
@@ -403,7 +446,7 @@ export class ItemsService {
   async held(projectPath: string, id: string): Promise<ItemHeld> {
     const lookup = writable(this.writerFor(projectPath));
     const repo = lookup.marker.repo;
-    if (!isRepo(repo)) throw new HttpException({ error: 'backlog/source.json names no valid "repo" (expected "owner/name")' }, 400);
+    if (!isRepo(repo)) throw new HttpException({ error: NO_VALID_REPO }, 400);
     const n = issueNumberFor(id, repo);
     if (n === null) throw new HttpException({ error: `${id} does not name an issue in ${repo}` }, 400);
     return localHold(lookup.project.path, n);
@@ -422,6 +465,18 @@ export class ItemsService {
    */
   private adapterForRef(ref: string): ItemSource | undefined {
     return this.sources.get(parseUrn(ref) === null ? 'files' : 'github');
+  }
+
+  /**
+   * The registry an adapter resolves a ref against. For the files adapter it holds only the projects whose source IS files (#1118): `FilesSource` allows the
+   * `backlog/` of every project it is handed, so handing it all of them served the stale item files of an `unsupported` project, and those a `github` one
+   * still has on disk. Which projects have item files is this class's decision, so it is made here and the adapter stays unaware of markers. The tracker
+   * adapter gets the whole registry and reads the markers itself.
+   */
+  private registryFor(adapter: ItemSource): Registry {
+    const registry = this.registry.load();
+    if (adapter.kind !== 'files') return registry;
+    return { ...registry, projects: registry.projects.filter((p) => this.readingOf(resolveSource(p.path, this.known)).source === 'files') };
   }
 }
 

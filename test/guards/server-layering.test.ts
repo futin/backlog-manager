@@ -145,6 +145,17 @@ describe('server layering', () => {
       .filter((edge) => !ALLOWED.has(edge));
     expect(offenders).toEqual([]);
   });
+
+  /* #1118 — which projects have item files is `ItemsService`'s decision, made from each project's source marker. A reader outside `items/` that calls the
+     scanner or builds the allowlist itself goes around that decision, which is how an orchestrate request came to be proved against the stale files of a
+     project whose marker this build cannot honour. The fix for a red here is a method on `ItemsService` (`itemsOf`, `find`, `body`), never an exception. */
+  it('imports items/scan.util and items/allow.util from nowhere outside items/', () => {
+    const READERS = [join('items', 'scan.util'), join('items', 'allow.util')];
+    const importers = allEdges.filter((e) => READERS.includes(resolveSpec(e) ?? ''));
+    // The files adapter is the reader there is; none at all would mean the two moved and this guard is looking at nothing.
+    expect(importers.map((e) => e.file)).toContain(join('items', 'sources', 'files.source.ts'));
+    expect(importers.filter((e) => !e.file.startsWith('items/')).map((e) => `${e.file}: ${e.text}`)).toEqual([]);
+  });
 });
 
 /* A relative spec resolved against the importing file's directory, as a path under `server/src` with no extension; `null` for a package spec. */
