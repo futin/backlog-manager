@@ -343,7 +343,8 @@ one name, and records it as `base`, with the branch asked for in `prTarget`. Eve
 branch and ends by opening one pull request into `prTarget`, which it never merges: CI gates it and a person squash-merges it. It is a third `MergeMode` and not
 a flag, so it travels the route merge mode already travels and a denial degrades it `pr` → `branch` like any run, while `mergeMode` stays `pr`: a degraded run
 still skips the pull and still opens its PR for what merged. **Tracker projects only** (the server answers 400 and `init` exits `1`), because a PR is a publish
-and a files project never pushes.
+and a files project never pushes. If two runs mint one name all the same, the second machine's push is rejected and its item parks; recover with `--abort` and a
+fresh `init`, never `--resume`, because the pull that would let a resume push again is the one PR mode skips.
 
 **The issue closes at the item's merge into the run branch**, not at the PR's merge: left open after its claim was released, the next run would queue it again.
 The price is that a closed issue is only as true as the PR that carries its work, so **a run that ends either has a PR or gives its issues back.** A PR a person
