@@ -44,8 +44,8 @@ The held lookup (`held.util.ts`, below) is memoised nowhere too: a branch delete
 All three are async and time-bounded (the first two since #277): every git spawn in this server goes through `runGit` (`git-run.util.ts`) with a 10 s timeout,
 so a slow repository makes the routes that need git slow and leaves every other route (`/api/health` included) answering normally. A timeout lands in each
 site's existing failure branch; the date read also shares one in-flight spawn between concurrent misses for the same project and fingerprint, the uncommitted
-read shares nothing. No `*Sync` spawn exists under `server/src`; the per-site branches and the reasoning are in
-[invariants.md](invariants.md#the-server-never-spawns-git-synchronously-in-a-request-path).
+read shares nothing. No `*Sync` spawn exists under `server/src`
+([invariants.md](invariants.md#the-server-never-spawns-git-synchronously-in-a-request-path)).
 
 Two adapters are registered (`sources/files.source.ts`, `sources/github.source.ts`). `GET /api/items/body` dispatches on the ref's SHAPE, in `ItemsService` and
 nowhere else: a `gh:<owner>/<repo>#<n>` URN goes to the GitHub adapter, anything else is a filesystem path and goes to files. `ItemsService.find` makes the
@@ -937,8 +937,9 @@ changes nothing and answers 503. The reply's `uncertain` mark is persisted befor
 
 ## Invariants
 
-The rules these modules are held to, and the failures behind them, are in [invariants.md](invariants.md) — the single-writer relationships, the allowlist, the
-origin guard, the derive-never-accept rule for dispatch, and the watchdog's arming conditions. They are not restated here; one home per fact.
+The rules these modules are held to, and the failures behind them, are in [invariants.md](invariants.md) — the single-writer relationships, the
+derive-never-accept rule for dispatch, and the watchdog's arming conditions; the Host allowlist's and the origin guard's are in `allowed-hosts.ts` and
+`origin.guard.ts`. They are not restated here; one home per fact.
 
 <!-- docs-sync:
   sources:

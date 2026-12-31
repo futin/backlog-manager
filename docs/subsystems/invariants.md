@@ -1978,179 +1978,26 @@ of room and "what did it cost" is what a list is scanned for; turns and sessions
 
 ## A project's source is a committed marker, resolved per request, and an unsupported one never falls back to files
 
-Every registered project's items used to be, by definition, the files under its `backlog/`. Phase 1 of the tracker-backed design (task-43,
-[spec](../superpowers/specs/2026-09-17-tracker-backed-backlog-design.md) §3–§4) makes that a question the server asks rather than an assumption it holds:
-`resolveSource` (`server/src/items/sources/resolve.util.ts`) reads the project's own `backlog/source.json` and answers `missing`, `files`, `tracker` or
-`unsupported`, and `ItemsService` dispatches over the adapters registered under `ITEM_SOURCES`. Phase 1 registered exactly one adapter — `FilesSource`, a wrapper around the same
-`scanProject` — so every project on every machine resolved to `files` and the payloads were what they always were plus one `source` field each. That was the
-point: the seam was the change, and a payload diff of exactly those fields is what proved it. Phase 2 (task-45) registered `GithubSource` beside it by appending
-two lines to `items.module.ts`, and `items.service.ts`'s listing control flow did not change — the claim, tested.
+Each registered project's committed `backlog/source.json` says who owns its items. `resolveSource` (`server/src/items/sources/resolve.util.ts`) reads it per
+request, cached nowhere, and answers `missing`, `files`, `tracker` or `unsupported`; `ItemsService` dispatches over the adapters under `ITEM_SOURCES`. The
+marker is committed rather than a per-machine setting because source is a property of the project: every clone agrees who owns the items.
 
-**The marker is per project and committed**, not a per-machine setting, because source is a property of the PROJECT and not of the laptop reading it (spec
-§2.3). A per-machine setting would have to be set again on every clone, and the first machine that had not heard of the tracker would render the repo's stale
-item files as though they were the backlog. Committing it means every clone agrees about who owns the items, and a fresh checkout is correct before anyone
-configures anything. It lives under `backlog/` rather than at the repo root so that `backlog.mjs root`, the `missing` check and every "where is this project's
-backlog" answer keep one home.
-
-**It is read per request and cached nowhere** — one `existsSync`, one `readFileSync`, one `JSON.parse` — which is deliberately the same rule and the same cost
-class as the registry read one module over. The events that change the answer (someone connected a project, someone edited the file) are exactly the events
-that change the registry, so a cache here would go stale on the same events, and it would buy microseconds against a scan that is about to read hundreds of
-files anyway.
-
-**`unsupported` never falls back to `files`.** This is the negative the whole seam rests on, and it is the one a later reader has a plausible reason to
-reverse — "we could not read the marker, so show what is on disk" sounds like graceful degradation. It is not. A project connected to a tracker still has its
-old item files sitting in every clone, and a build that cannot honour the marker would render those files as ghosts beside the real items on another machine's
-board — two boards disagreeing about what is open, with nothing on either saying which is wrong. So an unsupported project contributes no items at all, its
-`/api/projects` row reads `source: 'unsupported'` with all-zero counts, and the reason travels once in `ItemsIndex.errors`, prefixed with the marker's absolute
-path the way a scan error is prefixed with the item file's. A `github` marker with no valid `repo` is the same state reached one layer later (#400): the
-resolver answers `tracker` because it never reads adapter schemas, and the adapter's `ItemSource.canHonour` says no, so `/api/projects` and `sourceOf` agree with
-`/api/trackers` on `unsupported`. They used to say `github`, and the Sources card and the rail filed one project under two sources. `isTrackerProject` and
-`writerFor` still answer tracker and writer for it, on purpose: a broken marker must never read as files, and the write refusal is what names the bad repo.
-`missing` keeps its old meaning exactly — no `backlog/` directory at all — so an unsupported
-project is `missing: false` and a storeless one is `missing: true` with `source: null`. An explicit `{"kind":"files"}` IS honoured: writing the default down
-must not be a way to opt out of it, and `files` never has to be registered for that to work.
-
-**`ItemsService` refuses two adapters of one kind at boot**, with the duplicated kind in the message, rather than letting the last one win. The loser would
-answer nothing, and a board that renders one source's items while another's never appear is wrong without ever saying so; a provider that throws turns that
-into a stack trace at startup.
-
-`SourceKind` is the closed list of adapters THIS BUILD ships — `'files'` alone in phase 1, `'files' | 'github'` since task-45 registered the second one — and it
-widens in the same commit that registers the next adapter, never ahead of one. A kind named in the type with no adapter behind it would be a lie the resolver
-could not keep. `BacklogItem.source` is required rather than optional for the same
-reason `SectionCounts` spells out every section: the shape stays total, so every fixture literal in `test/` has to name its source and the compiler is the
-checklist.
+**`unsupported` never falls back to `files`.** A project connected to a tracker still has its old item files in every clone, so a build that cannot honour the
+marker would draw them as ghosts beside the real items on another machine's board. Such a project contributes no items, one error prefixed with the marker's
+path, and a `/api/projects` row reading `unsupported` with zero counts and `missing: false`. A `github` marker with no valid `repo` reads the same (#400), while
+`isTrackerProject` and `writerFor` still answer tracker and writer for it, so the write refusal is what names the bad repo.
 
 ## The Orchestrate sheet's uncommitted flag is read from git per request and memoised nowhere
 
-`GET /api/items/uncommitted` (`server/src/items/uncommitted.util.ts`, `ItemsService.uncommitted`, `ItemsController.uncommitted`) answers which of one project's
-item files a board-started orchestrator run would not be able to see, and the Orchestrate sheet's step 1 renders that as a chip, a count in the run's own words
-and a `deselect uncommitted (N)` button. This section is the "why" behind five decisions in it, four of which a later reader has a visible, plausible reason to
-reverse.
+`GET /api/items/uncommitted` (`server/src/items/uncommitted.util.ts`, whose header holds the reasons) tells the Orchestrate sheet which of a project's item
+files differ from the run's base, and which of those the base does not hold at all (`absent`). The board reads the working tree and a run reads the base: the
+2026-09-06 sweep counted five items in three projects skipped that way, after the person had walked away.
 
-### The gap it closes
-
-The sheet's queue preview is a pure derivation over the board's own item scan, which reads the **working tree**. The run that follows gates every item at
-`<base>` — `BASE_REF_DEFAULT` in `orchestrate.mjs`, i.e. `main`, unless the sheet's base picker (task-44) chose another branch and the board passed `--base`.
-Since #254 the sheet asks this question at that same base (`?base=`, validated by `resolveBaseBranch` exactly as `POST /api/agents/orchestrate` validates the
-run's own base, and defaulting to `main`); before it, the lookup still asked about `main` whatever was picked, so for any other base the note flagged the wrong
-rows and `deselect uncommitted` dropped items the run would have executed. Every `main` in the rest of this section reads as "the chosen base". Those two
-readings disagree whenever the file on disk is not the file at `main` — which is broader than one situation, and the breadth is
-deliberate (see "one question, two fates" below). In the shape that prompted the task, the sheet previews a ready bug, `buildGatedQueue` reports
-`not committed on main — the worktree this run creates from main would not contain <path>`, and the item is skipped — after the person has walked away from a
-multi-hour unattended operation. The 2026-09-06 cross-run sweep counted five such skips across three projects (bug-12 twice in backlog-manager, bug-13 and bug-7
-in claude-agents-dashboard, bug-16 in ixray). task-29 closes the other half of this at groom time, said by the skill that creates the state; this one is for the
-person who groomed yesterday and is launching today.
-
-### One question, two fates — and why the sheet has to say which
-
-The predicate is "does the working copy differ from `main`". The run's `not committed on main` verdict is strictly narrower: `readBlob(relPath) === null` in
-`buildGatedQueue`, i.e. the path is **absent** from `main`. So a flagged row has one of two futures, and they are not the same news:
-
-- **Absent from `main`.** The run refuses it with that verdict and moves on. One gate verdict spent, no dispatch, no worktree; the cost is the run slot and a
-  second trip for whoever queued it.
-- **Present at `main`, edited since.** The run gates `main`'s copy and then **executes `main`'s bytes**. It may read `ungroomed` there — the sibling case
-  `buildGatedQueue`'s own comment describes, an item committed while ungroomed and groomed only on disk — or it may gate `ready` and simply run the OLDER plan.
-  Either way the work the person just wrote is not the work that happens, and no verdict in the run file records that, which arguably makes this the worse of
-  the two.
-
-Review round 1 of task-32 caught the sheet's note asserting the first fate of both rows ("its gate will report 'not committed on main' and skip them"), which is
-false for the second and reachable by any working-tree touch of an already-groomed, already-committed item — `backlog.mjs start --as groom`'s own `updated:`
-stamp included. It is the predictable mistake, because only the narrow shape has a quotable verdict string, and quoting the run verbatim is one of the feature's
-own goals. **Any surface that states a consequence of this flag must split it.** task-32's resolution split it by hedging — lead with the fact true of every
-flagged row (the run reads `main`'s copy, not the file on screen), then name both fates whenever anything was flagged — because the endpoint answered only
-membership. Since #235 it splits by data: the endpoint reports each row's fate (`absent`, the subset of `paths` that `main` does not hold, from the third read
-in §3), and the note keeps the same lead sentence and then states only the fates actually on screen, each with its own count — the literal
-`not committed on main` appears only when some row is absent, attached to the sentence that counts them, and a fate whose count is 0 is not mentioned at all.
-
-The chip word stays the single term `uncommitted` across the chip, the `deselect uncommitted (N)` button, the endpoint and these docs, even though a
-tracked-and-modified row is one whose _changes_ are uncommitted rather than the item. One vocabulary beats per-row precision here because the note directly
-above the rows now defines the term outright; a chip reading `differs from main` would be more precise about one row and would leave the button and the endpoint
-speaking a different language from it. #235 re-decided this when the per-row fate became knowable and kept the one word: the fate rides in the pill's `title`
-(and the row's `data-fate`, for tests), never as a second visible word, and the note is where each fate is stated as fact. Forking the word would have left
-the button and the endpoint speaking a different language from the rows for the same reason as before.
-
-### 1. No memo — and specifically not the one in the next file over
-
-`lastCommitDates` (`git-dates.util.ts`) sits beside this, does an almost-identical thing (spawn git, read something about `backlog/`), and is memoised. Copying
-that memo here would be wrong in the worst available way: its key is the commit `HEAD` points at (falling back to the mtimes of `.git/index` and
-`.git/logs/HEAD`, #747) — what moves whenever the answer to _its_ question, "when was this file last committed", can change. Editing an item file in the working
-tree, which is the precise event this module exists to report, moves **none** of them. A memo on that key would therefore answer "clean" forever after its first hit, reintroducing the exact false
-negative the feature was built to remove, and it would do so silently — the sheet would simply stop flagging, which looks identical to a project with nothing to
-flag.
-
-The cost is affordable without one. Measured 2026-09-07 across the five projects in this machine's registry, the two original read spawns together took
-50–270ms per project; #235's third read (`ls-tree`, §3) was re-measured 2026-10-02 on three of those projects at 4–9ms, with the whole call at 20–39ms warm —
-and unlike `lastCommitDates`, which runs for **every** registered project on both `/api/items` and `/api/projects` (the two the board fetches on mount and on
-every window focus), this runs for **one** project **once per sheet open**. That asymmetry is the whole reason one of these two functions needs a cache and the
-other must not have one. The client half enforces the cadence too: the effect is keyed on `[project, base]`, so walking the three steps or flipping the mode
-pickers re-asks nothing, and only picking a different base — which changes the answer (#254) — asks again.
-
-**A sibling endpoint, not a `BacklogItem` field**, for `merge-check`'s reason: a field would put an un-memoisable git read inside `scanProject`, which runs for
-every registered project on both `/api/items` and `/api/projects`.
-
-### 2. `main`, not `HEAD`
-
-`git status --porcelain` is the obvious implementation and the wrong one. It compares against `HEAD`, which is the right ref only while the main tree happens to
-be sitting on `main` — and an item committed on a branch that `main` does not contain is _precisely_ one of the cases that gets skipped, which `status` reports
-as a perfectly clean tree. `test/orchestrator/uncommitted.test.ts` case 4 asserts both halves of that: the util reports the file, and `status --porcelain` prints nothing.
-
-Diffing against `main` also covers the sibling case `buildGatedQueue`'s own comment describes without a second question. An item committed while ungroomed and
-groomed only in the working copy _is_ present at `main`, so it never earns the "not committed" verdict — the run gates the stale bytes and reports plain
-`ungroomed`. It differs from `main`, so this flags it. Note that this paragraph and the sheet's own note are the two halves review round 1 found contradicting
-each other: the plan said here that a present item never earns the "not committed" reason, and then wrote a note claiming exactly that reason for every flagged
-row. The sentence that is true of all of them is the one the note now leads with — the run reads `main`'s copy rather than the file on screen — and the fates
-are split after it (see "One question, two fates" above).
-
-### 3. Three git reads: two for membership, with an asymmetry between them, and one for the fate
-
-`git diff --name-only --no-renames main -- backlog` finds tracked files whose working-tree content differs from `main`. It cannot find a file git has never
-tracked — and a brand-new, never-committed item file is exactly that, which is the single most common shape of this failure.
-`git ls-files --others --exclude-standard -- backlog` is the second read, and it is not belt and braces: verified 2026-09-07 against this machine's `ixray`, the
-diff printed nothing and `ls-files --others` printed `backlog/bugs/open/bug-16-….md`, one of the five items the sweep had recorded as skipped. Case 3 in the
-suite asserts the util's answer **and** that the diff-only answer is empty, so a later "simplification" down to one spawn cannot leave the case green.
-
-The third read, added by #235, answers each flagged row's fate: `git ls-tree -r --name-only main -- backlog` lists every path `main` holds, once per request,
-and a flagged path missing from that listing is `absent`. The fate is "does `main` hold this path at all", never "which of the two membership reads found it",
-because neither read implies a fate: an item committed on a branch `main` does not contain is reported by `diff` and is still absent from `main` (case 4), and an
-item `git rm --cached` from the index while still committed on `main` is reported by `ls-files --others` and is still present there (case 27). One spawn rather
-than `cat-file -e main:<path>` per flagged row, because this runs on a request path and each read is awaited in turn. It carries `-c core.quotePath=false`
-like the other two — an escaped listing would not contain a raw non-ASCII path and would misreport an edited item as absent (case 28).
-
-A failure of _any_ of the three reads fails the whole question (`known: false`). Reporting the part that worked — paths without their fates included — would be
-a confident, incomplete statement of fact about someone's repository, which is the one thing this render must never be.
-
-### 4. Both preconditions mirror `blobReaderAt`, and `known: false` is why
-
-The util refuses to answer when the project path is not the repo toplevel, or when `main` does not resolve to a commit. Those are not arbitrary safety rails —
-they are `blobReaderAt`'s own two preconditions (`orchestrate.mjs`), and at that seam the tool has **no blob view at all** and gates the working copy instead.
-So there is no divergence to warn about, and a chip there would be a false positive against a run that is going to read exactly the bytes the board is showing.
-
-`known` is a separate field rather than an empty list because the client has to tell "nothing to flag" from "no idea", and only one of those two may ever become
-a rendered assertion. It is also why `fetchUncommitted` (`client/src/lib/agents.ts`) shape-guards the body and **throws** on a malformed 200 rather than passing
-it through: `known` cannot carry that load on its own, since `undefined` is falsy and a body missing `paths` would happen to suppress the chip today while
-silently asserting the opposite the day someone writes the render guard as `known !== false`. Guard, throw, `.catch` — one path for "no answer", the same
-posture the merge-check hint already takes.
-
-### 5. The default selection is not changed, and that is the feature
-
-The original idea asked for uncommitted rows to be excluded from the default selection. That is refused. `selected === null` in `useOrchestrateDraft` (the
-sheet's draft) is the difference between two different INSTRUCTIONS — "drain the queue" and "run exactly these ids" — and auto-exclusion would force an explicit
-`ids` list into every
-launch that has one flagged row. Two costs follow. The queue snapshot freezes: an item committed while the sheet sat open would be dropped from a run the person
-believes is draining everything. And the board would be overruling the orchestrator's own gate on the strength of a preview that says outright it is not
-authoritative. (An empty queue is refused, and that is no exception: there is no launch there to freeze, only a session that would report nothing to do.)
-
-It also buys almost nothing. The run skips a flagged item at the cost of one gate verdict: no dispatch, no worktree, no session. What the person actually lacked
-was the information, so they get the chip, the run's own verdict string verbatim, and a `deselect uncommitted (N)` button that narrows the selection the same
-way unticking the rows by hand does. The person's act, not the sheet's. `test/orchestrator/orchestrate-uncommitted.test.tsx` case 18 pins it as an assertion about the ABSENT
-`ids` key, not about its value.
-
-### What deliberately does not read this
-
-It is a launch-time fact about a ref, not a lifecycle state. `isStale`, `leavesBoard`, `lastTouched`, `deriveGroomed` and `runClaimBlock` are all untouched; no
-Board card renders it; it reaches no persisted setting and no run file. A chip on every card would also fire during ordinary grooming, when "you have not
-committed this yet" is not news — the sheet is the one place where not knowing costs a run slot. Step 2 of the sheet carries no chip either, and that is a
-decision rather than an omission: the flag is a step 1 fact about membership, and step 1 is where the control that acts on it lives.
+- **Never memoised, and never shared in flight.** An edit moves nothing `lastCommitDates`' memo is keyed on, so a memo would answer "clean" forever.
+- **Compared with the base, never with `HEAD`.** An item committed on a branch the base lacks reads clean to `git status`.
+- **A surface that states a consequence splits the two fates.** An absent item is skipped; one edited since is executed from the base's copy.
+- **The default selection is not changed.** Excluding flagged rows would send an explicit `ids` list and freeze the queue
+  (`client/src/hooks/useOrchestrateDraft.ts`).
 
 ## Every skill CLI exits through `process.exitCode`, never `process.exit()`
 
@@ -2532,18 +2379,11 @@ with no usable identity goes raw to `importUnplaced` — kept, read by nothing. 
 
 ## A store read that gates a write, a spawn or an outbound call fails closed, and one that only decorates a display degrades
 
-The state-store section above states this rule in one sentence; this is why each half is the right one. A read that GATES something decides whether an action
-happens at all — a tracker write behind the sync check, a Jira Start behind the link store's reservation, a mention reply behind its `uncertain` mark — so
-the only answers that cannot be wrong are "yes, from the store" and "not now". Treating an unreachable store as the value a missing file used to give turns an
-outage into a decision: a repo whose sync is `off` would read as the default `15s` and take a write its owner switched off, and an empty link store would let
-a second Run onto a key that already has one. A 503 `database unavailable` with nothing done costs one retry; the wrong decision costs a write nobody can take
-back. A read that only DECORATES — the interval a sweep runs at, the `session` field on a ticket's detail, the `db` field on `GET /api/health` — changes no
-outcome, so failing it would turn a store outage into a board outage for no safety gain. There it degrades to the value a missing file always gave (`15s`,
-`null`, `unavailable`), and the page keeps working with a value that is at worst stale.
-
-The test for which half a read is on is what happens next, not where the read sits: the same `trackerSync` collection is read by `intervals()`, which only
-paces a sweep and degrades, and by `readAll()` inside `syncOffBlocks` (`syncOffBlock` for one project), which gates every tracker write
-and throws. A read that is about to become a gate — a decorating value a route starts to branch on — moves to the throwing call, never the other way.
+A read that gates an action answers from the store or answers 503 `database unavailable` with nothing done. Reading an unreachable store as a missing value
+would turn an outage into a decision: a repo whose sync is `off` would read as the default and take a write its owner switched off. A read that only decorates
+(a sweep's interval, a ticket's `session` field, `db` on `GET /api/health`) degrades instead. Which half a read is on is what happens next: `intervals()` reads
+`trackerSync` to pace a sweep and degrades, while `syncOffBlocks` reads the same collection to gate a tracker write and throws. A decorating value a route starts
+to branch on moves to the throwing call.
 
 ## A repo whose sync is off refuses every write path, and cannot be switched off under a live or paused run
 
@@ -3134,61 +2974,16 @@ sessionId)` it was judged for, since the list was read across an await in which 
 
 ## A tracker project has no item files, and that shows up in three places
 
-An issue is not a file, and three separate surfaces would each have got that wrong on their own (task-45, spec §5.3/§5.5). It was FOUR until task-46: dispatch
-was the fourth, and the section below records what happened to it, because "this used to be a consequence of having no files and is not one any more" is
-exactly the kind of fact a reader needs stated rather than silently removed.
+An issue is not a file, and three surfaces differ for it:
 
-**Dispatch is derived like any other item's, and its per-item block is the live claim (task-46).** Task-45 opened `deriveAction` with
-`if (item.source !== 'files') return null`, ahead of every other branch, because a dispatched session would have run the file-writing skills against a project
-with no files — all three actions were wrong there rather than merely premature. Phase 3 made that false in three separate ways at once, which is why the line
-came out rather than being loosened: the skills detect a tracker project from its own committed marker and write through the API (`backlog.mjs` in API mode),
-the claim protocol gives a tracker item a `started` for `progressBlock` to read, and `ItemsService.find` resolves a URN to the same `BacklogItem` a filesystem
-path resolves to, so `plan` and `dispatch` re-derive the action from exactly the object the board drew its button from.
+- `GET /api/items/uncommitted` answers `known: false`: which item files differ from `main` is a question with no meaning there.
+- `ItemsService.body` and `ItemsService.find` dispatch on the ref's shape, a `gh:<owner>/<repo>#<n>` URN to the tracker adapter and anything else to files.
+  Nothing the caller asserts picks the adapter, and the adapter answers only for a repo a registered project is connected to.
+- An issue with no `type:*` label lands in `ideas` as `untyped`, a badge no predicate reads (`server/src/tracker/map-issue.ts`).
 
-That block stopped being source-blind in #227, and the asymmetry is deliberate. A tracker claim has a heartbeat and a holder, a files stamp has neither, so only
-the tracker claim can be aged: `progressBlock` lets dispatch through over a STALE hand claim, because the protocol already lets any `start` retire it with no
-confirm and the spawned session's own `start` does exactly that, while a files stamp still blocks on ANY stamp, fresh or stale. Two stale tracker holders keep
-the block — a run (a stale run claim is a crashed run, the watchdog's and `--resume`'s) and a session this server dispatched (a `claude -p` waiting on a reply
-sends no heartbeat, so its age says nothing). And the server now re-checks a tracker item's claim at dispatch (`itemClaimBlock`, `dashboard-sessions.util.ts`, in
-`progressBlock`'s order, a stale claim going through `staleClaimProbe`), because the sheet's plan was read once and the claim moves under it; a files item is
-not re-checked there, since its stamp has no heartbeat to age and no holder to name, and refusing it is `start`'s job.
-
-The ORCHESTRATOR followed one phase later, and the two-phase shape is worth keeping on the record. Task-46 could not lift it with dispatch, so it gave the
-refusal a gate of its own on each side: `projectIsFiles` (`client/src/lib/tracker.ts`) hid the toolbar control, and `AgentsService.orchestrate` answered 400
-`orchestrating a tracker project arrives in phase 4` before `resolveIds` — necessary then because `resolveIds` scanned FILES and would otherwise have found
-none of a tracker project's ids and 409ed each one as "not an open bug or task in this project", which is both wrong and unactionable.
-
-**Task-47 (phase 4a) removed both, and what replaced them is `resolveIds` learning the vocabulary rather than a looser gate.** `projectIsFiles` is deleted (it
-had exactly one job and its own doc comment said so), the 400 is gone, and `AgentsService.resolveTrackerIds` now proves a tracker project's ids against
-`ItemsService` where the files path proves them against a directory scan. It accepts all three spellings a caller can hold — `#31`, this project's own URN, and
-the bare `31` (until #270 the URN's `owner/repo` was read past, so another repo's `#31` became this one's; now it is a 400 with `backlog.mjs`'s
-sentence, compared case-insensitively as GitHub compares) — and **emits exactly one: bare digits, before the prompt is composed.** `isItemId`'s doc comment (`shared/agent.ts`) says why that
-normalisation is the load-bearing half: the prompt is the one composition that concatenates caller text,
-`orchestrate.mjs` reads its argv as tokens, and SKILL.md substitutes those tokens into fenced shell commands where `#` opens a comment.
-
-**`GET /api/items/uncommitted` answers `known: false`.** "Which item files differ from `main`" is not a question with a wrong answer for a tracker project; it is
-a question with no meaning, and `known: false` is the shape this endpoint already has for that. The Orchestrate sheet's existing `known` gate keeps the chip
-off, so nothing on the client changed. What did not change either: `uncommitted` stays a sibling endpoint rather than a `BacklogItem` field, and nothing derived
-reads it.
-
-**The body route dispatches on the ref's SHAPE, in one place — and since task-46 so does the item lookup.** `ItemsService.body` sends a
-`gh:<owner>/<repo>#<n>` URN to the GitHub adapter and anything else to files — the seam's one home for that decision, exactly where phase 1's comment said it
-would arrive — and `ItemsService.find` makes the identical dispatch for the agents routes. `AgentsService.findItem`, which used to hold a private copy of the
-files adapter's allowlist-and-scan, is now a one-line delegate to it; that private copy was precisely why a tracker item had no dispatch, and removing it is
-half of the lift. The shape test is the ref's and never the caller's:
-nothing in the request says which source to ask, so a caller cannot route its own filesystem path to an adapter by asserting a kind, which is the same rule
-"dispatch derives the action, it never accepts one" states for the agents routes. The adapter then gates on the REGISTRY, exactly as the files allowlist does: a
-URN naming a repo no registered project is connected to answers `null` and the route 404s, rather than a repo merely sitting in the cache being readable.
-
-**`untyped` is a rendered badge and nothing derived reads it.** An issue with no `type:*` label lands in `ideas` with `untyped: true` and no error — a blank
-issue filed through the web UI is an ordinary state. Two type labels IS an error: the issue claims to be two things, so the item is produced from the first
-label alphabetically AND an entry naming the issue joins `ItemsIndex.errors`, the same tolerant contract a malformed item file gets. `deriveGroomed`, `isStale`,
-`lastTouched` and the orchestrator gate never see `untyped`: an untyped issue is an idea to every predicate until somebody labels it, which is the whole reason
-`ideas` is the fallback rather than a sixth section.
-
-A closed issue's section can change while its labels never do: `completed` (or no reason at all, which GitHub sent before 2022) is `done` with its section
-intact, and any other reason is `terminal` in `out-of-scope`. The `type:*` label stays on the issue, so the original type is recoverable — which the file store
-cannot do, since a rejected item moves into a flat directory that forgets it.
+**Dispatch is not one of them** (task-46): `deriveAction` asks nothing about the source. Its per-item block is the live claim, which unlike a files stamp has a
+heartbeat to age, so a stale one does not block unless a run or a session this server dispatched holds it (#227; `progressBlock`, `itemClaimBlock`). An
+orchestrate request's ids are proved against `ItemsService` and reach the prompt as bare digits (`resolveTrackerIds`).
 
 ## A review is read as facts, and its state is derived where it is drawn
 
@@ -4130,88 +3925,22 @@ files' history is worth keeping in git rather than deleting the whole `backlog/`
 
 ## The server never spawns git synchronously in a request path
 
-Every git read the server makes goes through `runGit` (`server/src/git-run.util.ts`): `execFile`, promisified, so the event loop keeps turning while git runs,
-with a 10 s timeout, and a `null` answer for every failure alike. The rule is that no `execFileSync`, `spawnSync` or `execSync` exists anywhere under
-`server/src`, and `test/server/git-run.test.ts` fails on one.
+Every git read the server makes goes through `runGit` (`server/src/git-run.util.ts`, whose header holds the reasons): async, bounded at 10 s, `null` for every
+failure alike. No `execFileSync`, `spawnSync` or `execSync` stands under `server/src`, and `test/server/git-run.test.ts` fails on one. On 2026-10-15 slow
+bind-mount I/O made `git status` take 5–38 s, and with every request-path git call synchronous, `/api/health`, which does no I/O, took 23 s.
 
-### The incident
-
-2026-10-15: a stray `find /` in the server container slowed Docker's bind-mount I/O. `git status` took 5–38 s inside the container against 75 ms on the host,
-and because every git call in a request path was `execFileSync` or `spawnSync`, each one froze the whole Node process for as long as it ran. `/api/health` —
-which does no I/O at all — took 23 s, `/api/projects` 16 s, `/api/agents/status` 20 s. The slow part was one repository's git; the outage was the entire API's,
-and it looked like a hung server rather than a slow disk, which is the worst thing a loopback-only tool can look like. An async spawn trades that for the honest
-shape: the routes that need git are slow, every other route answers normally. After the fix the route case in `test/server/git-run.test.ts` has `/api/health` answering
-in 58 ms while `/api/items` waits 1.1 s on a fake `git` that sleeps for a second.
-
-### Failure is a value, and a timeout is just another failure
-
-Each call site already had exactly one failure branch, and each degrades rather than throws, so `runGit` answers `null` for a timeout, a non-zero exit, a spawn
-error (`ENOENT`, a `cwd` that is not a directory) and an oversized output alike, and a timeout lands in whatever that site did with `null` before:
-`lastCommitDates` → the empty map (every caller reads it as "fall back to `created`"), `uncommittedItemPaths` → `known: false`, `originRepo` → `null`,
-`resolveBaseBranch` → the same 400 a missing branch gets, `OrchestrateArgsService.branches` → an empty list, and `ReleasesService`'s four reads (2026-10-16, the release
-chip) — `for-each-ref` → the empty shape, `describe` → `current: null` with the releases kept, `remote get-url` → no `url`, `rev-parse` → the answer is not
-memoised. A command that succeeds and prints nothing answers `''`, not `null`, so `show-ref --quiet` callers test `!== null`. Nobody added a "timed out" branch,
-because none of the nine has a reason to treat a slow repository
-differently from an absent one; a site that grows one is making a new decision and should say so here.
-
-**Ten seconds, not five.** The synchronous callers carried 5 s, and that number was a cap on how long the entire process could be frozen, so it had to be short.
-Async removes the freeze; the bound now says only how long one request is willing to wait before it gives up with the degraded answer, and the incident's 5–38 s
-spread says 5 s would have degraded healthy-but-slow repositories too eagerly.
-
-### Sharing a pending spawn is `lastCommitDates`' alone
-
-`lastCommitDates` costs a spawn per registered project on both `/api/items` and `/api/projects`, and it has a cheap, trustworthy key (the commit `HEAD` points
-at, see the middle-rung rule). Async made a new failure possible: a burst of N requests landing while one slow git is still running would each miss the
-memo and spawn their own, so the memo would be bypassed in exactly the situation, a slow repository, where it matters most, and the pile-up would be the
-server's own doing. So concurrent misses for the same project **and the same fingerprint** share one pending promise. A caller under a different fingerprint is
-not handed it, because that spawn began before whatever moved the key. The entry is dropped when its spawn settles, and a failed read is neither memoised nor
-left pending, so the next call retries instead of the project being pinned to the `created` fallback until a commit moves the fingerprint.
-
-`uncommittedItemPaths` and `originRepo` have no such sharing and must not get it. The uncommitted read's whole contract is "per request, memoised nowhere" — its
-subject is the working tree, which the fingerprint does not watch — and a request that arrives after an edit must not be handed a read that began before it. Two
-concurrent calls spawn git twice; `test/server/git-run.test.ts` pins that.
-
-**`ReleasesService` is the one later sharer, on the same terms, so the heading above is narrower than the code** (the release chip, #290; since #301 the read
-is release-kit's `createReleasesReader`). Its key is cheap and trustworthy for the same reason — the root, HEAD and the mtimes of `packed-refs` and `refs/tags`
-under the common git dir — so concurrent requests under one key share one read, a newer key is never handed an older read, the pending entry is dropped when
-it settles, and an incomplete answer is never memoised. Its git still goes through `runGit`, handed to the reader as its git port.
-
-### What was left synchronous, deliberately
-
-The synchronous `fs` reads (`readFileSync`, `readdirSync`, `statSync` in `orchestrator.service.ts`, `scan.util.ts`, `resolve.util.ts`) were not converted.
-During the incident `ls -R` of a backlog took 76 ms while git took 38 s; they were not what stalled anything, and converting them is churn with no failure
-behind it. The grep guard is for spawns only, and scoped to `server/src` — the skills' own CLIs (`skills/**/tools/*.mjs`) legitimately `spawnSync`, because
-nothing there serves requests (each call [has a limit](#a-skill-tool-never-waits-without-a-limit-and-a-timeout-is-never-an-answer)). The one later exception is
-`archive()`'s per-file read (#751):
-it reads every run file ever archived, so it is `fs/promises` (`readOneRunAsync`), while `runs()` and its other readers stay synchronous.
-
-The item scan (`scan.util.ts`) was looked at again on 2026-12-17 (#826), after an audit flagged its synchronous `stat` of every item file, and kept. Measured
-on the WSL2 machine: a synchronous `readdir` plus `stat` of 5,000 item files blocked for 34–96 ms, the same work through `fs/promises` took 145–177 ms, and
-the registry there held 9 projects, all tracker-backed, so the scan had zero files to stat. Skipping `done/` while its directory's mtime stands still is not
-an option either: an in-place edit of a file does not move its directory's mtime, so that memo would serve a stale row — exactly what the per-file
-`ino`/`size`/`mtimeMs`/`ctimeMs` key exists to prevent. What would reopen it: a files project whose scan shows up in a measurement.
+- A timeout lands in the failure branch the call site already had; a site that treats it differently is making a new decision.
+- `lastCommitDates` and the releases reader share a pending spawn among callers under one key. `uncommittedItemPaths` and `originRepo` must not.
 
 ## The server never writes git
 
-Every git command the server runs is a read: `rev-parse`, `for-each-ref`, `rev-list`, `symbolic-ref`, `show-ref`, `check-ref-format`, `log`, `diff`,
-`ls-files`, `remote get-url`, `describe` and `worktree list`, each through `runGit`. Nothing under `server/src` fetches, adds or removes a worktree, checks
-out, commits, merges or pushes; those are the session's — `jira.mjs worktree` on a Jira Run, `orchestrate.mjs` on an orchestrator run, a person in a terminal
-otherwise. This was true before it was written down (Jira repo/branch, spec §6); it is stated now because the server started reading FOREIGN repositories —
-the ones a Jira project is mapped to — whose branches and worktrees the board lists (`server/src/jira/refs.util.ts`).
+Every git command the server runs is a read. Nothing under `server/src` fetches, adds or removes a worktree, checks out, commits, merges or pushes: those are
+the session's (`jira.mjs worktree`, `orchestrate.mjs`, or a person), so a new git call there is a read or it belongs to a session.
 
-**Why a read-only server, and not a convenient `fetch` before listing.** The ref listing the launch sheet draws is as of the repo's last fetch, and it says so
-("as of last fetch, N min ago"). A server that fetched would be a process with no terminal reaching a remote with the person's credentials — a credential
-prompt with nobody to answer it, a lock held against the person's own `git pull` — and it would be doing it in a repository it does not own, on a request
-whose answer is only a list. The session that will work in the tree fetches first, retrying once on a lock, and the worst case of a stale listing is a
-re-check refusal (exit `4`) the person can act on, never a write made behind their back.
-
-**The Worktrees list's Remove copies a command; it never runs one.** Removing a worktree is the one destructive git operation the board offers, and it is
-offered as text on the clipboard — `git -C <repo> worktree remove <path>` — for the same reason: a session the board did not start (Copy prompt, a terminal)
-cannot be seen from here, and a tree it is using must not be pulled from under it by a click.
-
-**Under compose the mounts make it physical.** Both project roots are mounted `:ro`, so a git write from inside the container would fail outright. On a
-host-run API the mount is not there to catch it, which is why this is a rule about the code rather than a property of the deployment: a new git call under
-`server/src` is a read, or it belongs to a session.
+A server that fetched would reach a remote with no terminal for a credential prompt, and could hold a lock against the person's own `git pull`, in a repository
+it does not own. So a branch list is as of the last fetch (`server/src/jira/refs.util.ts`), and the board's Worktrees Remove only copies a command
+(`removeCommand`, `client/src/lib/jira-branch-choice.ts`): a session the board did not start may be using the tree. Under compose both project roots are mounted
+`:ro`; a host-run API has no such guard.
 
 <!-- docs-sync:
   sources:

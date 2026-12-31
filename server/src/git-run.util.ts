@@ -20,7 +20,7 @@ import { promisify } from 'node:util';
  * directory) and an oversized output all `reject` out of `execFile` and all
  * land here in the same `null`. A caller that wants to tell them apart is a
  * caller that has a reason a timeout should behave differently from a missing
- * repo, and none of the six does.
+ * repo, and none does.
  */
 
 const execFileAsync = promisify(execFile);

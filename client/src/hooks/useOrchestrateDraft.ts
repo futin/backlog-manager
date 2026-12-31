@@ -376,7 +376,7 @@ export function useOrchestrateDraft({ project, source, items, spawnMaxPermission
 
   /**
    * Narrow the selection to the committed rows — the person's act, not the
-   * sheet's (Decision 5).
+   * sheet's.
    *
    * The default selection is deliberately NOT changed by this feature:
    * `selected === null` is the difference between "drain the queue" and "run
