@@ -92,9 +92,10 @@ pause, resume or stop the run afterwards.
 - **No auth, one database.** The registry file and each project's `backlog/` directory ARE the backlog data; MongoDB holds only the server's settings and Jira state; there is nothing here to log into.
 - **The app writes no item files.** Filing, grooming, executing and moving items all happen through the skills — at the CLI, inside Claude Code, or in a session
   the board itself spawned. What the board can do is start that work (a dispatch, or an orchestrator run — on this machine or on another machine's dashboard),
-  pause, resume or stop a run, and save its own server-side settings (the files under `~/.backlog-manager/settings/` and the MongoDB collections, listed in
-  [the data plane](docs/overview.md#the-data-plane)); every item on screen is rendered from what is already on disk. A project connected to a tracker has no
-  item files at all: there the skills' writes reach GitHub through this app's API, which holds the credential — see [Architecture](#architecture).
+  pause, resume or stop a run, and save its own server-side settings (the files under `~/.backlog-manager/settings/`, listed in
+  [the data plane](docs/overview.md#the-data-plane), and [the MongoDB stores](docs/subsystems/api.md#database--the-state-store)); every item on screen is
+  rendered from what is already on disk. A project connected to a tracker has no item files at all: there the skills' writes reach GitHub through this app's
+  API, which holds the credential — see [Architecture](#architecture).
 - **Its writes outside your disk are a short, closed list.** A tracker project's issues, through thirteen guarded `/api/items/*` routes; an open pull request's
   merge, auto-merge and update-branch, from GitHub › PRs; the labels a connected repo lacks, which the poller creates on that repo's first successful sync; a
   Jira issue's assignee and status; and a reply comment on a ticket that mentions you, posted only by your click on Post reply, never by a
@@ -393,7 +394,7 @@ out, on purpose,
 | ------------------- | ----------------------------- | ------- |
 | `BM_JIRA_SITE`      | empty                         | The Jira Cloud site, as a hostname only (`acme.atlassian.net`) — no scheme, path, port or query; the server always speaks `https://` and builds every URL itself. One of three Jira credentials, all or none: any one missing or blank reads as not configured, and the Jira poller stays disarmed ([doc](docs/subsystems/jira.md)) |
 | `BM_JIRA_EMAIL`     | empty                         | The Atlassian account `BM_JIRA_TOKEN` belongs to — half of the Basic credential, so it stays in the server process exactly as the token does |
-| `BM_JIRA_TOKEN`     | empty                         | An Atlassian API token: a scoped one needs `read:jira-work`, `write:jira-work` and `read:jira-user`, a classic one works as it is. Process-only — no route returns it or the email, and the browser never talks to Jira |
+| `BM_JIRA_TOKEN`     | empty                         | An Atlassian API token: a scoped one needs `read:jira-work`, `write:jira-work` and `read:jira-user`, and `write:comment:jira` to post a mention reply; a classic one works as it is. Process-only — no route returns it or the email, and the browser never talks to Jira |
 | `BM_JIRA_REPO_ROOT` | `~/Documents/timify-projects` | The second tree mounted read-only into the server container, at the same path: the repositories a Jira project is mapped to (Setup → Repositories). The server reads their branches and worktrees for the launch sheet and never writes them; a mapped repo outside both roots reads as `not mounted into the board`. A path that does not exist is created by Docker's bind mount, as an empty directory (root-owned on Linux), so set it to a directory that already exists |
 
 ### GitLab
