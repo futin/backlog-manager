@@ -517,5 +517,5 @@ in-flight plans, `audits/` the dated whole-repo audit reports.
     - .env.example
     - pnpm-workspace.yaml
   kind: readme
-  verified: 336aaafea17d20daf3bc1f8eef3b6bb1ef5cd490
+  verified: 92112895036f9d7b1f3e1fbcbb01d2bf5c1b4614
 -->

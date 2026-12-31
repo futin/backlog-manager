@@ -181,5 +181,5 @@ of these — most encode a failure that already happened.
     - vite.settings.ts
     - pnpm-workspace.yaml
   kind: index
-  verified: 336aaafea17d20daf3bc1f8eef3b6bb1ef5cd490
+  verified: 92112895036f9d7b1f3e1fbcbb01d2bf5c1b4614
 -->
