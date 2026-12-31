@@ -603,49 +603,15 @@ edit, the reviewer reads the matching rule files against every diff, and `backlo
 
 ## The GitHub token never leaves the server, and the poller is armed only while something is connected
 
-Phase 2 of the tracker-backed design (task-45, [spec](../superpowers/specs/2026-09-17-tracker-backed-backlog-design.md) §5) gave this server a credential and a
-second outbound-calling module. Both facts change what the rest of the app may assume, and neither is covered by a rule that already existed.
+**The token stays in the server process.** `BM_GITHUB_TOKEN` is read from the environment per call (`server/src/tracker/token.util.ts`), no route returns it,
+and the browser never talks to `api.github.com`. What a board or a skill needs to know about the credential is on `GET /api/trackers`: whether one is loaded
+(`hasToken`) and whose it is (`login`), never the value — `orchestrate.mjs` takes the login for its `@mention` from there. `docker-compose.yml` passes the
+variable through as an interpolation with a default, never a literal, because a token committed to the repository can only be fixed by revoking it. Every
+GitHub request goes to one constant host (`server/src/tracker/github.client.ts`).
 
-**The token is process-only.** `BM_GITHUB_TOKEN` is read by `githubToken()` (`server/src/tracker/token.util.ts`) and nowhere else, per call and never cached —
-the same posture `isAllowedHost` takes with `BM_ALLOWED_HOSTS`, and for the same reason: a value read once at boot cannot be changed by a test or fixed by an
-operator without a restart, and the poller's own "armed only while a token is present" rule is a question asked on every tick rather than once. No route returns
-it, no payload carries it, and the browser never talks to `api.github.com` at all — every call is board → this API → GitHub.
-
-That is deliberately the same SHAPE as "the browser never talks to the dashboard", stated separately rather than assumed to be covered by it. The dashboard rule
-is about an ORIGIN the browser must not reach; this one is about a SECRET that must not reach the browser. Neither implies the other, and this app now has both.
-`GET /api/trackers` is what the Sources card and GitHub › Settings read, and it carries `hasToken` and a `login` — whether a credential is loaded, and whose —
-because those are what an operator needs in order to know the right one is in place. `test/tracker/tracker-items.test.ts` asserts the value appears in no response of
-any route this module serves.
-
-**`docker-compose.yml` passes it through as an interpolation with a default, never a literal** — bug-25's rule, applied to a variable where the stake is higher.
-A literal `BM_AGENTS: 'on'` was a wrong default; a literal token would be a credential committed to a repository, and the fix for that is revoking it rather
-than editing the line. Pinned by `test/guards/compose-env.test.ts`, which also asserts the key compose uses is the constant the server reads
-(`GITHUB_TOKEN_ENV`), so a rename that missed one half fails here rather than on a machine with a token set.
-
-**Outbound calls go to one constant host.** `API` in `server/src/tracker/github.client.ts` is the only host any request this module makes can
-reach (`jira/` keeps its own host rule, stated in its token section below), nothing in a request shape names a host, and `repo` is validated (`isRepo`,
-`owner/name` over GitHub's own character set, neither half only dots) before it is interpolated into a path. A repo string arrives from a marker file someone
-committed, which is not a trusted input just because it is not a request body.
-
-**Armed, idle, off — the watchdog's shape, for the watchdog's reasons** (`watchdog.service.ts`'s header). `TrackerPollerService` is a `setTimeout` chain, never a `setInterval`: the next tick is
-scheduled after the current tick's awaits complete, so two ticks can never overlap by construction, and a tick waiting on a slow `api.github.com` can never be
-re-entered by its own successor with two syncs racing for one repo's cache. It arms only while at least one registered project resolves to `github` AND a token
-is present, and disarms on the tick that finds either half missing. A standing interval against a registry where nobody has connected anything is exactly the
-cost the watchdog's own rule exists to refuse — and this loop would make HTTP requests rather than directory reads. `arm()` is called from the bootstrap hook
-and from `GithubSource.begin`, which is reached precisely when a project resolved to `github`: the cheapest honest signal that something is connected, and the
-reason a repo connected after boot is polled from the first board read that touches it. It was `GithubSource.list` until #934, and `list` runs once per project:
-every arm reads the whole `trackerSync` collection, and so did every `summary`, so one board read cost two reads per GitHub project. `ItemsService` now calls
-`begin` at most once per request, and the map `arm()` answers fills every row of that request — then it is dropped, so it is no cache and has no age. Since #822 the chain is `PollChain` (`server/src/poll-chain.util.ts`),
-one home for the GitHub, Jira and GitLab pollers' timer, joined sweep, mid-sweep re-arm and hard stop: the three had been hand-copies, and the copies drifted — the Jira one
-lacked the GitLab one's catch until #712 and the GitHub one until #822, so a throw inside its sweep ended the loop until the next board read re-armed it.
-
-**Since #17, "connected" means connected and on.** Each repo has a sync interval (`15s`, `1m`, `5m`, `off`; kept in the `trackerSync`
-collection), and `shouldPoll` is a token plus at least one connected repo that is either not `off` or still owed its cold-boot sync. That one sync is the exception
-`off` carries: a never-filled cache would leave an `off` repo's columns empty behind `connecting…` forever, a worse lie than a stale age, so the first sweep of a
-process fills it once and every later one skips it. A machine whose every repo is `off` therefore disarms after those syncs, and `POST /api/trackers/sync`
-calls `arm()` so that turning one back on restarts the chain. The tick stays `TRACKER_POLL_MS`, and all four intervals are multiples of it, so the tick is the
-resolution and there is no timer per repo: a `15s` repo is due on EVERY tick with no clock check — which is why no existing tick-count assertion moved — and a
-slower one once its interval has elapsed since its last sync, stamped on failure as well as success so a failing repo is not retried faster than it asked.
+**The poller runs only while it has work.** `TrackerPollerService` is armed while a token is present and some registered project resolves to a `github` repo
+whose sync is on, or that is `off` and still owed its one first sync: a loop that asked GitHub with nothing connected would be pure cost. A repo connected
+after boot is polled from the first board read that touches it. `server/src/tracker/poller.service.ts` holds when it arms and how each repo's interval is kept.
 
 ## The state store is MongoDB and the server boots without it
 
@@ -677,216 +643,49 @@ the same collection to gate a tracker write and throws. A decorating value a rou
 
 ## A repo whose sync is off refuses every write path, and cannot be switched off under a live or paused run
 
-#17, [spec](../superpowers/specs/2026-09-22-tracker-sync-interval-design.md) §6 and §8. An `off` repo's cache is not refreshed, so everything this server
-knows about its issues and claims is as old as the last sync — and every write path decides something from that cache: whether a claim is held, what the body
-was, which label to remove. A write against a frozen view is the same class of failure bug-55's phantom claim was, reached on purpose instead of by accident.
-So `off` refuses them all, with one sentence naming the repo and the fix — `sync is off for <owner/name> — turn it on in GitHub › Settings` —
-composed in exactly one server place (`TrackerPollerService.syncOffBlocks`, which `syncOffBlock` asks about one project) and pinned byte for byte against the
-client's copy (`syncOffReason`), since the client cannot import the server's composer.
+An `off` repo's cache is not refreshed after its one first sync, and every write decides something from it — whether a claim is held, what the body was, which label to remove — so a
+write against it acts on a frozen view, the failure bug-55's phantom claim was, reached on purpose (#17). The server therefore refuses, with `409` and one
+sentence, `sync is off for <owner/name> — turn it on in GitHub › Settings`: every `/api/items/*` write, so every write `backlog.mjs` and `orchestrate.mjs` make
+to a tracker item; every session it would start that writes through them (dispatch, a grooming group, orchestrate, resume, resolving parked items or a pull
+request's conflicts); an item's abort; stopping or finishing a grooming group; and the three pull-request writes. The sentence is composed in one server place
+(`TrackerPollerService.syncOffBlocks`); the client's copy (`syncOffReason`) and it are each pinned to the same literal by a test. Another board reads this
+board's interval from `GET /api/trackers` and offers no launch for an `off` repo, and this server derives no remote run from an `off` repo: a frozen comment cache would
+show another machine's run as running for as long as sync stays off.
 
-The twelve `/api/items/*` writes of `items-write.controller.ts` refuse before any request to GitHub, inside the per-item serialisation for all but
-`create`, whose issue does not exist yet; `dispatch`,
-`orchestrate` and `resume` refuse
-before any spawn; `abort` refuses before its dashboard stop, since a stop followed by a refused release would kill a session and leave its claim live; `plan()` names the same sentence as its block, so the launch sheet never offers what dispatch would refuse; and the board disables — never
-hides — the dispatch control and the Orchestrate chip, because it is a per-project block rather than an environment one. Resume is on the list as belt and
-braces for the route's own 409: a hand-edited file can still turn a repo off under a paused run.
-
-**Why the switch itself refuses `off` under a run.** A run's driver claims, heartbeats, releases and labels through these very routes, so turning its repo off
-mid-drain would park the run at its next write, and under a PAUSED run it would park the resume. `POST /api/trackers/sync` therefore answers 409 for `off`
-while any registered project on that repo has a run file reading `running` or `paused`, a starting entry, or an orchestrate still
-waiting for its spawn (`isReserved`, #877). Any other interval during a run is allowed:
-slowing a live run's sync costs latency, and that is the user's call. The route lives in `OrchestratorModule` for that check alone — it needs the run files and
-the starting entries, and hosting it in `TrackerModule` would be a module cycle. Remote runs are the read-side twin: an `off` repo derives none, because a
-frozen comment cache would otherwise show another machine's run as live for as long as sync stays off.
+**The switch itself refuses `off` under a run.** A run's driver claims, heartbeats, releases and labels through these routes, so turning its repo off mid-drain
+would park the run at its next write, and under a paused run it would park the resume. `POST /api/trackers/sync` therefore answers `409` for `off` while any
+registered project on the repo has a run file reading `running` or `paused`, a starting entry, or an orchestrate still waiting for its spawn. Any other
+interval is allowed during a run: slowing its sync costs latency, and that is the user's call.
 
 ## The tracker, Jira, pull-request, GitLab and Jira-mentions caches are the five caches in this server whose age is a rendered value
 
-`TrackerPollerService` holds every connected repo's issues in memory, per repo, lost on restart and rebuilt by the first sync (task-45, spec §5.1). Every other
-read in this server is per request and uncached — the registry, each project's source marker, the run files, `uncommitted` — and those rules are untouched: this
-poller re-reads all of them on every tick. What it keeps is the one thing behind a network call with an hourly budget.
-The Jira board cache is the second (`JiraPollerService`, one list per board, `polledAt` per board in `GET /api/jira`), allowed for the same reason and kept
-honest the same way; everything below is about the tracker's.
+Each holds, in server memory, what a rate-limited remote service answered, is lost on restart, and sends `polledAt` with it, which the screen prints. A read per
+request is not affordable instead: one board render would be a GitHub request per project, and a busy board would spend the hourly budget in minutes. The five:
 
-**The pull-request cache is the third, and the only one with no clock of its own** (`PullRequestsService`, Plan B of the source-sections change). It is per
-repo and on demand: a `GET /api/prs` re-reads a repo whose entry is older than 60 s and serves it otherwise, and there is no sweep of its own (the other reads are a single PR's, spliced like a write's re-read: `readOne`, which the resolve route calls; and
-`refreshNow`, behind a person's `POST /api/github/sweep` — past the TTL for an unnamed `Sync now`, and inside it for a press that names the repo, which the
-PRs page also sends after its own merge, #505), because the list readers are the shell's one `PullRequestsProvider` — the rail counts open PRs on every page, so the read is no longer a page's —
-and GitHub › PRs and GitHub › Settings' Access card read its answer, plus a Lookout hub's poll of the `prs` tile (`hub/hub-widgets.ts`, the same `list()`,
-so the TTL makes the two one query). Those two 60 s fetches are the cadence and the only things that arm the cache; the shell's is mounted only while a GitHub
-project is registered and the hub's finds no repo to read without one, so a machine with none spends no GraphQL budget on a list nobody is drawing, which is
-what "the poller is armed only while something is connected" asks of it. It is kept honest the same way as the other two: `polledAt` rides on
-every repo's view and the PRs page renders it, and it moves only on a successful read. A failure keeps the last answer — the previous rows, their `polledAt` —
-beside the failure's `access` and `detail`, because a stale list labelled with its age is more use than an empty one, and an emptied list would read as "no open
-PRs", which is a claim about the repo the cache cannot make.
+- tracker issues and comments, per repo (`TrackerPollerService`), on `GET /api/projects` and `GET /api/trackers`;
+- Jira boards, per board (`JiraPollerService`), on `GET /api/jira` and `GET /api/jira/boards/:id/issues`;
+- pull requests, per repo, read on demand with no timer (`PullRequestsService`), on `GET /api/prs`;
+- GitLab merge requests, per GitLab project (`GitlabPollerService`), on `GET /api/gitlab`;
+- Jira mentions, one result for the site (`JiraPollerService`), on `GET /api/jira/mentions` and `GET /api/jira`.
 
-Two rules keep a write and the TTL from contradicting each other (the Plan B fix wave). An accepted update-branch makes the repo due again `PR_UPDATING_MS`
-(30 s, `shared/types.ts`, the one number the page's `updating…` mark also reads) after the write, although its TTL has not run out: GitHub merges the base in
-after it answers, so the page re-reads once when the mark ends — and a re-read served from the 60 s TTL would bring back the head the update has since
-moved, with the row's actions enabled on it, which is the self-caused 409 the row's busy rule exists to prevent. And a list read that lands after a write
-spliced the repo drops its rows (it still counts as an attempt): it carries GitHub's state from before the write, and storing it would put a merged PR back
-on the page for a whole TTL. That holds for a repo's FIRST read too (#398): the read makes the entry before its request goes out, and a splice on an entry
-with no successful read keeps no row but still counts. A successful read likewise clears only a sleep that has run out — one a write recorded while the read
-was out is newer news.
+A cache belongs here when its age is rendered. The server also keeps a few short-lived answers that render none, such as a Jira project's statuses and a prompt
+preview's ticket ([jira.md](jira.md)), and those are not of this kind. `RemoteRunsService`, which derives other machines' runs from the tracker cache, keeps no
+copy of it, because a copy would be a second age nobody renders.
 
-**The GitLab MR cache is the fourth** (`GitlabPollerService`, the GitLab connection, [spec](../superpowers/specs/2026-11-12-gitlab-connection-design.md)
-§6.4). It is per GitLab project — every project a mapped Jira repo's `origin` names on `BM_GITLAB_SITE` — in memory, lost on restart, and rebuilt by the
-sweep the poller runs the moment it arms; `polledAt` rides on every project's view in `GET /api/gitlab` and the board renders it (the band's `GitLab: … ·
-polled 2m ago`, Detail's Delivery head, which prints the lead MR's own project's age). It moves only on a successful read of that project's MR lists. A
-failure keeps the last answer — the MRs, their `polledAt` — and records `failed` beside them, and a detail read that fails keeps that MR's last good
-pipeline, for the Jira poller's reason: a list that empties on a blip makes every chip on the board vanish and flash back on the next sweep, which reads as
-the work disappearing, while a `polledAt` that stops moving is the honest way to say "this is old". It exists for the tracker's reason too — a per-request
-read would be a GitLab request per ticket per render — and it is bounded the same way: a sweep spends at most `GITLAB_PAGES_PER_PROJECT` list pages per
-project and one detail read per open MR, so its request count grows with open MRs, not with history.
+**What a reader may conclude from the age.**
 
-**The Jira mentions cache is the fifth** (`JiraPollerService`, [spec](../superpowers/specs/2026-11-16-jira-mentions-design.md)). It is one result for the
-site — the comments that @-mention the user and still wait on them, the tickets they sit on, dismissed ones included — in memory and lost on restart (the dismissals live in the `jiraMentionDismissals` collection, held in memory by the store and applied when the cache is READ,
-`applyDismissals`, never baked into it), and it is allowed for the others' reason: a per-request read would be a Jira call per page render and per rail poll, and the rail counts mentions on every page. It is
-kept honest their way: `polledAt` rides on `GET /api/jira/mentions` and the page prints it as `checked 1 min ago`, and it moves only on a successful check. A
-failed check keeps the last rows and their `polledAt` and records its own `detail`, because "Nothing waiting" over a list that merely failed to load is a
-claim the cache cannot make. It shares the board poller's chain, boot state, 429 window and call counter instead of owning a second timer, so its calls reach
-the counter behind the Connection card's sweep line and one rate-limit budget covers every Jira call the server makes. The thread a mention opens is a fresh read, never this cache.
+- `polledAt` says when the server last successfully checked that list, not how old a row in it is. GitHub's `304` moves it: the check proved the repo reachable
+  and unchanged, and an age that climbed on a healthy quiet repo would read as broken. A write through this server can change a row without moving it.
+- A read that fails whole keeps the last answer and its `polledAt` and says why beside them, because an emptied list would claim there is nothing there. One bad
+  entry on a Jira board is not that: the list is replaced, and the entry is listed in `failures`.
+- A missing item is not proof there is none. A cache is empty after a restart until its first read, and an issue filed after the last tracker poll is absent
+  until the next one.
 
-The cache is allowed to exist because a per-request fetch is impossible: one board render would be one GitHub request per project, and a person watching the
-board would exhaust 5,000 requests an hour in minutes. It is kept honest by being VISIBLE — `polledAt` travels in `ProjectSummary`, the shell's tracker chip
-prints the sweep's age on its status pill (#228 — the board's band printed `futin/x · polled 12 s ago` before that), the item modal prints it beside the body it drew from that same cache, and the Sources card prints it per repo. A cache
-whose staleness is on screen is a different object from one that is not.
-
-**The orchestrator's queue preview is the fourth reader of that age, and a named id gets one retry before it is refused (bug-41).** `trackerCandidates`
-(`skills/backlog-orchestrate/tools/orchestrate.mjs`) builds a tracker run's whole queue from one `GET /api/items`, which for a tracker project is this cache —
-so an issue GitHub accepted after the last tick is absent from it for up to one poll interval. That produced two failures, and the second was the worse one: a
-`--ids <n>` naming such an issue read as `unknown item id: <n>`, which sounds permanent for a case that clears itself in seconds, and a whole-queue run simply
-left the newest issue out with no message at all. Both are now the age being said out loud. The `--ids` miss sleeps until the next tick is due
-(`trackerRetryDelayMs`, timed off this project's `polledAt` from `GET /api/trackers`, clamped to one window and to zero for a stamp already overdue — a
-disarmed poller will not answer a longer wait either), re-reads the index ONCE, and refuses only on a second miss, with the age in the sentence; the
-whole-queue branch prints `queue built from the tracker cache (polled 12 s ago) …` on stderr, at `plan` and `init` alike, because that branch has no refusal
-to improve and the age IS the fix there. A files project reaches none of it — the files branch of `buildGatedQueue` never enters this function.
-
-What was rejected, and why it stays rejected: giving the READ path `GithubSource.issueNow`'s per-id fresh `GET` (plus a route for the CLI to reach it) would
-close the window exactly rather than wait it out, at the price of a second read path into the adapter and a new way for a preview to spend rate limit — to
-save at most fifteen seconds. `GET /api/items/claim` exists because a CLAIM cannot tolerate being one poll stale; an item's EXISTENCE plainly can. If a case
-ever appears where the wait is not tolerable, that is the design to revisit.
-
-**A `304` leaves the cache unchanged and MOVES `polledAt`.** Every tick sends `If-None-Match`, and an unchanged repo answers `304` at no cost against the
-budget. Task-45 shipped the opposite reading — its authoritative test case said the age did not move, against spec §12.2, and the disagreement was recorded for
-the next phase to settle rather than rediscover. Task-46 settled it in the spec's favour, on 2026-09-18, and this paragraph is the record of why.
-
-The argument that won: a `304` IS a successful check. It proves the repo is reachable, the token works, and nothing has changed since — which is exactly what
-the rendered age is read for. Under the old reading a healthy connection to a repo nobody is editing looked progressively more broken, its age climbing past an
-hour while the poller was in fact confirming the state every fifteen seconds. That is the opposite of what a visible age exists to tell an operator, and it is
-the failure mode that outweighs the other reading's one merit — that "how old are these items" is also a true thing somebody might want. It is still available
-(an item's own `updated` is on every row) and it is not what the band's line claims.
-
-**Issues and comments each have their own high-water mark, and each read paginates to the end.** They are two streams with independent clocks, and treating
-them as one was a defect task-46's own review caught before it merged: `syncRepo` reads issues first, `absorbIssues` advances the mark to the newest issue's
-`updated_at`, and the comments request then sent THAT as its `since` — asking for "every comment at or after the most recently touched issue's timestamp". A
-claim on an issue that anything else has outlived was therefore invisible to a fresh process, permanently, because no later response ever mentions an unedited
-comment again. Nothing read the cache before task-46, so the gap had been harmless and silent; the moment the board's `started`/`phase` and `backlog.mjs stop`
-started reading it, it meant a held item drawn as free and a claim the CLI could not give back. Pagination is the same rule one step on: the issues loop always
-followed `Link` and the comments read did not, so a claim past the first page was lost the same way.
-
-**Neither read asks from its mark itself — both ask from five minutes behind it (`SINCE_OVERLAP_MS`, `sinceFor`).** A separate mark per stream fixed the
-clocks, but not the fact that each stream's listing is eventually consistent. On 2026-09-29 another machine's groom promoted brickwright#22 into #28 and
-closed #22 eighteen seconds later; one poll here got #22's close and #27 but not #28 yet, the mark moved to #22's stamp, and every later `since` excluded #28 —
-the board lacked it for hours while #27 and #29 on either side of it showed, and only a restart's full read would have brought it back. The overlap
-re-reads a few minutes per tick at no cost the cache notices (it upserts by number and by id), and because the request stays the same while the mark
-does, a quiet repo re-sends the same URL and its ETag still earns a `304` — as long as those minutes fit one page; the longer case is under #876 below. The
-mark itself stays the newest stamp the list returned; only the request moves back.
-
-**A `200` whose body cannot be read is a failed read, and its ETag is never kept (#865).** Both streams used to store the ETag before a row was read and to take
-an unreadable page as an empty one. The mark had not moved, so the next tick sent the same URL with that ETag, got a `304`, and a cold board stayed empty with
-access `ok` and a fresh age until the listing next changed. The rule sits in the clients, once each, because every caller would otherwise have to notice it
-alone: a GitHub GET, and any Jira or GitLab read, answered 2xx whose body broke off or did not parse — or, for a GitHub list, is not an array — comes back as
-`status: 0`, the transport failure a timeout already was, so every cache keeps its last good answer. Three answers fall outside it:
-
-- **GitHub's GraphQL, queries included.** It is a POST, so an unreadable 200 keeps its status with `data: null` and `error` set. `readPullList` and `readPull`
-  check `error`, and a GraphQL read added later must too: its `status` alone reads as a success.
-- **A write.** Its 2xx means it landed, and `0` would invite a second one, so it keeps its status. Two cases still answer `0` after landing: a deadline that
-  runs out mid-body, in any client, and a Jira write whose body breaks off. The mention reply treats a `0` as unconfirmed and checks before it posts again.
-- **An empty body.** It is a success with `data: null` (a `204` is one), except on a GitHub list, where it is not an array. The GitLab
-  poller, which knows what each read must carry, then fails two of them itself (`requireData`): an MR's detail with no object and a discussions page that is not
-  an array, because "nothing" there would replace a red pipeline or a review's open findings. A Jira search or a GitLab MR list answered 200 with no body at
-  all still reads as an answer with nothing in it, as does JSON of another shape. No such answer from either has been seen.
-
-`test/server/unreadable-body.test.ts` lists every method of the three clients as a read or an exception. The ETag is also stored only after a read's last page
-is absorbed.
-
-**An ETag is kept only for a list that fits one page with room left on it (#876).** GitHub's ETag covers the page it came with. Page 1's was stored for the
-whole list, so while page 1 stood still a `304` hid every change on page 2; a page of exactly 100 rows has the same hole, because row 101 lands on a page the
-ETag never covered. The issue, comment and per-issue comment reads take it through `wholeListEtag`, which answers `null` for a longer list, and that list is
-then read in full. PR rows
-move the issues mark for the same reason a full page matters: they come back in the issues list, and a hundred of them newer than the newest issue made every
-tick read the same full page again.
-
-Moving the mark is not enough when a hundred rows or more changed within the overlap of each other, as a bulk relabel or an import does: the overlap brings
-them all back, a list that long has no ETag, and with nothing else changing the mark never moves, so every tick paid for the whole list, about 480 requests an
-hour per stream at 15 s. So the overlap is dropped once it has done its work (`heldMark`): when such a list is read in full five minutes or more after its mark
-was first held, a lagging row would have appeared, and later reads ask from one second past the mark, the first stamp not yet read. Not from the mark itself,
-because `since` is inclusive and a bulk edit can put every row under one stamp. The five minutes run on this machine's clock from when it first held the mark,
-not from GitHub's stamp, so clock skew cannot shorten them. A burst therefore costs full reads for about five minutes, then `304`s; the next change moves the
-mark and brings the overlap back.
-
-**An answer sent for before a write never undoes that write (#876).** Reads and this server's own writes share the maps, and an answer already on its way
-when a claim, a move or a delete landed used to be put in over it: a held item drew as free, or a deleted claim came back, until something else changed.
-`upsertNewer` compares GitHub's `updated_at` first, and on a tie, which is common because the stamp is whole seconds, keeps a copy written here after the
-request was sent. The order comes from a counter rather than the clock, since two events in one millisecond, or a clock stepped back, have no order there.
-Only the PR index compares the stamp alone: nothing here writes a PR row.
-
-**A write's own response moves neither mark (#852).** `absorbIssue` used to move the issues mark, past anything the poll had not caught up with. On a repo the
-cold sweep had not reached yet that was far worse than a lag: the first sync then asked only from five minutes before the write, so nearly the whole backlog was
-missing until the next restart, with access `ok` and a fresh age. A mark says "the list has been read up to here", and only the list read can prove that. The
-rule is not "unless cold": a cold read that failed part-way has already set a mark, and a write before the retry must not push it past the unread pages.
-
-**A deletion is invisible to that stream, so every claimed issue is reconciled on its own (bug-55).** `since` returns what was created or edited, and a
-deleted comment is neither, so no repo-wide response can ever say one is gone. `forgetComment` covers the only deletion the protocol makes — a `claim` call
-removing the comment it posted itself, a race loser's or, since #866, one whose second list and release both failed — but only on
-the machine that made it: on 2026-09-22 two machines raced for one issue twice, the protocol picked the right winner both times, and
-both times the loser's deleted claim stayed in the WINNER's cache as a `running`, `fresh` remote run, an `executing` card and the answer `GET /api/items/claim`
-gave, until the process restarted. Each tick now re-reads the comments of every issue the cache holds an unreleased claim on — conditionally, so a quiet held
-issue is a budget-free `304`, and not at all when nothing is held — and a cached comment on that issue the list does not carry is dropped, unless it is younger
-than `RECONCILE_GRACE_MS`, because the listing is eventually consistent and a claim absorbed a second ago may not be in it yet. Fixing the one bag all three
-readers share was chosen over each reader filtering: "ignore a claim with a lower live rival" draws the ghost as the holder again the moment the winner
-releases, since it is then the lowest unreleased claim. A periodic full resync was rejected too — a ghost would live a whole resync period, at a cost that
-scales with the repo's comment count rather than with what is held.
-
-**A closed issue whose unreleased claims have all lapsed is the one exception (#1049).** Nobody releases such a claim, because its session is gone, so the issue
-used to cost a request on every sync for good. "Closed" alone would be too early: a session may close its issue before it releases, and a race loser deleted in
-that window would stay cached as a fresh remote run, which is the ghost above. An issue missing from the cache counts as open. What is accepted: a claim deleted
-on another machine after its issue closed and its heartbeat lapsed stays cached until a restart.
-
-**A gone ISSUE is invisible to it as well, and takes one more question (#1028).** A deleted issue answers `410`, which the reconcile took for the repo's
-failure: a deleted claimed issue kept the whole repo on `error`, and the labels and the later claimed issues were never reached. Both `404` and `410` now mean
-the issue is gone, since the repo-wide reads just succeeded, and `forgetIssue` drops its row with its comments. An issue nobody had claimed was never asked
-about at all, so it stayed on the board as open work. `checkPresence` lists the open issues whole, once an hour and once per `Sync now`, and reads by number
-whatever the cache holds open and the list lacks. The list alone forgets nothing, because it lags and can be cut short; the single read is the evidence, a
-`200` naming another repo included, which is where GitHub sends a transferred issue's old number. An hour, and not every tick, because the list is not
-conditional. A name unlike the marker's is not yet a transfer either: a renamed repo answers under its new name for every issue, so with an open list that came
-back empty, and no row to state that name, the repo itself is asked once before anything is forgotten, and a name it could not learn forgets nothing. What is
-accepted: a deleted CLOSED issue stays in Done until a restart, since finding it would take a read of every issue the repo ever had.
-
-That is also why `readClaim` does not trust a cache MISS. A miss means "this process has not seen it", never "nobody holds it" — a server that started after
-the claim, or a second machine's server, has every right to one — so it falls back to a single fresh per-issue read. The cache stays the fast path and the
-common one; the fallback is what makes the answer safe to act on.
-
-**The comments request is made on every tick, and since task-46 it has a reader.** One conditional request covers every comment in the repo, including edits,
-which is what makes per-item claim watching cheap. Phase 2 made the call with nothing reading it, deliberately, so that the polling loop's shape, its budget and
-its tests would not move in the phase that also introduced the protocol they feed — and that bet paid: task-46 added `TrackerPollerService.comments()` over the
-same cache and changed nothing about the loop. `test/tracker/tracker-poll.test.ts` asserted the call explicitly while it had no reader, precisely because a call with no
-reader is what a later edit deletes as dead. Task-48 gave `comments()` its second reader, `RemoteRunsService`, which derives other machines' runs from the same
-cached comments on every `GET /api/orchestrator/runs` and keeps no cache of its own — this stays the one tracker cache.
-
-**Rate limits are a state, not an exception.** Nothing in `github.client.ts` throws on an HTTP status: every response — including a transport failure, which
-surfaces as `status: 0`, and a call past its 10 s `GITHUB_TIMEOUT_MS` deadline (#584), which is one — comes back as a value the poller turns into `access` and `detail`, because every one of them is something the board renders rather
-than something a request handler should make a 500 out of. A `403`/`429` with `remaining: 0` or a `Retry-After` puts that repo to sleep until the reset and
-records the reset TIME (not a duration, which goes stale the moment it is drawn); a secondary limit backs off sixty seconds. While asleep the repo gets no
-request at all, not even a conditional one: a `304` is free against the budget but a `403` is not, and asking again before the reset is how an app earns a
-secondary limit on top of the one it has.
-
-**The label set has one home and one cross-file guard.** `server/src/tracker/labels.ts` lists the seventeen labels — spec §5.2's eight, `orchestrator:queued` (task-52), `in-review` (execute `pr` mode), `plan-review` (backlog-tick) and the six `points:<n>` — and the poller creates whichever
-are missing on the first successful sync of a repo — idempotently, case-insensitively (GitHub label names preserve case but collide without it), treating a 422
-as success because another machine's poller winning the race still leaves the label there. This is phase 2's ONE write to GitHub, and it is a bootstrap rather
-than a lifecycle write: the issue→item mapping cannot work without the set. `skills/backlog/tools/backlog.mjs`'s `connect` writes issue forms that pre-apply the
-four `type:*` labels and CANNOT import that module — a skill's `tools/` is a standalone copy of what was pushed — so the agreement is enforced the other way
-round: `test/tracker/tracker-labels.test.ts` reads the skill's source as text and asserts the two lists match. A comment asking two files to stay in step is what drifts.
+**What the skills and another board read from them.** `orchestrate.mjs` builds a tracker run's queue from `GET /api/items`, so from the tracker cache: a named
+id the cache lacks is refused only after a second read a poll later, and a whole-queue run prints the cache's age. `tick.mjs` reads `GET /api/trackers` first,
+and a repo whose `access` is not `ok`, or with no `polledAt`, is an idle tick, never an empty backlog. Who wins a claim is decided by a fresh read of GitHub;
+`GET /api/items/claim` answers from the cache and asks GitHub only on a miss, because a miss means this process has not seen the claim, never that nobody holds
+the item. Another machine's runs reach this board from the same cached comments, so they are as old as the tracker's `polledAt`.
 
 ## The Jira settings have exactly one writer, the server, and a file that cannot be imported is never replaced
 
@@ -897,50 +696,6 @@ survive it: a bad entry costs itself and is warned about once, not on every poll
 A store that cannot be read is reported, never treated as empty, and `~/.backlog-manager/settings/jira.json`, now only the first-boot import's source, is never
 replaced when it does not parse. The failure behind it is #270: a board drawn empty over an unreadable file invites a person to create one, and that write
 would have erased every board, query and mapping.
-
-## The board's pull-request writes are merge, auto-merge and update-branch, nothing else, and each re-reads the PR
-
-The PRs page ([spec](../superpowers/specs/2026-10-29-source-sections-design.md), Goal 2; Plan B, task 4) gives this server its third surface that changes
-somebody else's data, after the tracker items and the two Jira writes, and this rule is what keeps it at three calls: **merge** (REST
-`PUT /repos/{repo}/pulls/{n}/merge`), **update-branch** (REST `PUT .../update-branch`) and **auto-merge** (GraphQL `enablePullRequestAutoMerge` /
-`disablePullRequestAutoMerge`), behind `POST /api/prs/merge`, `/auto-merge` and `/update-branch` in `server/src/tracker/pulls.controller.ts`. Close,
-reopen, approve, comment, edit, label or delete a branch is a new rule and a new section here, never another route that "fits the pattern" — for the same
-reason as Jira's: a token that can merge into somebody's `main` is the sharpest thing this server holds, and what it may do with it should be countable.
-
-**GitHub API calls, never local git.** Merge and update-branch are requests to `api.github.com` through the one `GithubClient`; the server checks nothing out,
-fetches nothing and pushes nothing, so [the server never writes git](#the-server-never-writes-git) holds unchanged. Update-branch is GitHub's own (the base
-merged into the head), not a rebase, and it runs on GitHub after the `202`.
-
-**Guarded like every write, tailnet included.** Each POST carries `SameOriginPostGuard` per route (`application/json` and a same-origin `Origin`), and the
-global Host allowlist has already answered — so a tailnet host the allowlist admits may merge exactly as loopback may. There is no loopback-only rule for
-these: the person on the tailnet is the same person, and a write the board offers on one host and refuses on another would be a board that lies about what
-its buttons do. `test/agents/agents-origin-guard.test.ts` holds the three routes in `GUARDED`.
-
-**Serialised per `<repo>#<number>`.** `PullRequestsService.serialise` is `GithubSource.serialise`'s shape — `previous.then(fn, fn)`, the entry dropped once it
-is the tail again — keyed by the PR, never by the repo (a merge of #12 is never queued behind one of #7) and never by the GraphQL node id, which the auto-merge
-mutation needs, the server reads fresh for that one call, and which never leaves the server. Sync off and the sleep are judged INSIDE the chain, when the
-write's turn comes, as `writeChain` judges sync off for the item writes.
-
-**The refusal ladder, in order:** `400` a malformed body · `404` a repo no registered project resolves to · `503` no token · inside the chain `409` sync off
-— `syncOffBlock(path)` of the repo's first registered project, the sentence's one server home, never a copy · `429` the repo asleep in the pool the write spends (#395: `rest` for merge and update-branch, which also reads the
-issue poller's own REST sleep, `graphql` for auto-merge — GitHub counts the two primary budgets apart, so a REST limit never sleeps the GraphQL list read and a
-GraphQL limit never refuses a REST merge) · then GitHub's answer:
-a refusal on its merits (REST `405`/`409`/`422`, or a typed GraphQL error on a `200`) is `409` with GitHub's message; a `401`/`403` that is not a limit is
-`502 the token lacks permission for this — <GitHub's message>`, because a fine-grained token's write permissions cannot be read back and this is where a
-person learns the token is short, so the page disables nothing on a guess; a limit is `429` and sleeps that pool of the repo (`failureVerdict`, the poller's one rule;
-ruling R4 creates the PR-cache entry when none exists, and a secondary limit sleeps the poller's repo too); anything else is `502`. Nothing before the
-GitHub call makes an outbound request.
-
-**Each re-reads the PR.** After every outcome but a limit, the write reads the single PR again and splices it into the PR cache — its row while open, its
-removal once merged or closed — rather than patching the cached row to what the person expected: a merge queue, a required check or GitHub's own
-`mergeable` recomputation can make the PR something other than what was asked for. The answer carries that row as `pr` and `reread`; a failed re-read is
-`reread: false` and never an error, because the write has already happened, as after a Jira write (`jira-write.controller.ts`).
-A merge's `200` splices the PR out even when its re-read fails — GitHub's answer already said it is merged.
-
-**Why the second merge is `already-merged`.** Two clicks on Merge, two tabs, or a merge raced from github.com: the second request is serialised behind the
-first here, or simply arrives after GitHub merged it, and GitHub answers `405` for a PR that is no longer open. That is exactly the state the person asked
-for, so the merge's refusal path re-reads first, and a re-read that says `MERGED` answers `200 already-merged`. An error there would invite the person to
-retry a merge that already stood. A disarm of a PR with no auto-merge armed is `200 noop` and sends no mutation, for the same reason.
 
 <a id="a-jira-session-is-remembered-in-server-memory-only-and-stop-is-the-one-hand-that-clears-it-early"></a>
 
