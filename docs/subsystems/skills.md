@@ -109,6 +109,8 @@ A plan is written against one commit and executed against a later one.
   commits writes none.
 - **`backlog.mjs drift <id>`** derives per call which files the plan names changed since the anchor: `none`, `drifted` or `unknown`. `orchestrate.mjs plan`
   shows it, and it is never a verdict.
+- **What counts as a section.** The board, the tick, the gate and `drift` read an item's sections alike: from a `## ` heading, in any case, to the next one.
+  A `## ` line inside a code fence or a list item is content, so a quoted item template grooms nothing (#1045); a `bm:groomed-at` line is not.
 - **The marker.** When a plan no longer holds, execute changes no code and writes an Outcome whose first line is exactly `Plan no longer holds: <what broke>`.
 - **The mark.** `orchestrate.mjs` reads that line and files `{ planHash, detail, runId, at }` in the project's `stale-plans.json` beside the run file. The
   orchestrator's gate reads the item `ungroomed` while the plan's hash matches, so a re-groom clears it.
