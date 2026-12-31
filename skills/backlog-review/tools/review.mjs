@@ -232,7 +232,12 @@ const LOCKFILES = new Set([
   'Gemfile.lock',
   'composer.lock',
 ]);
-const GENERATED_DIRS = new Set(['dist', 'build', 'coverage', 'node_modules']);
+// Folders whose name says nobody wrote what is in them. `node_modules` says so at any depth. The output names do not: `server/src/coverage/` is a source
+// module, and taking it for a test runner's report left 11 changed files unread under an `approve` (#1106). A build writes beside the manifest it was
+// started from, so an output folder counts only directly under the repo root or a package root — a directory holding one of PACKAGE_MANIFESTS.
+const DEPENDENCY_DIR = 'node_modules';
+const OUTPUT_DIRS = new Set(['dist', 'build', 'coverage']);
+const PACKAGE_MANIFESTS = new Set(['package.json', 'Cargo.toml', 'pyproject.toml', 'go.mod', 'Gemfile', 'composer.json']);
 
 // `scope`'s own flags.
 const SCOPE_OPTIONS = ['--tree', '--base', '--item', '--mode', '--out', '--state', '--previous'];
@@ -322,7 +327,8 @@ const zFields = (text) => text.split('\0').slice(0, -1);
 
 // `--raw` rather than `--name-status`: the same status and old/new paths, plus the modes, which is how a gitlink is recognised. Both listings come from
 // the same diff queue with the same options, so they line up entry for entry; a mismatch means git changed under us and is an error, not a guess.
-function listFiles(top, from, to, item) {
+// `isPackageRoot` is `packageRootReader`'s for this `to`.
+function listFiles(top, from, to, item, isPackageRoot) {
   // `--no-relative` and `--no-color` so neither a `diff.relative` nor a `color.ui=always` in the user's config can change what is parsed.
   const common = ['--no-relative', '--no-color', '-M', '-z', from, to];
   const raw = zFields(git(top, ['diff', '--raw', ...common]));
@@ -361,24 +367,50 @@ function listFiles(top, from, to, item) {
       added: binary ? 0 : Number(added),
       deleted: binary ? 0 : Number(deleted),
     };
-    const reason = skipReason(file, binary, item);
-    files.push({ ...file, decision: reason ? 'skip' : 'review', reason });
+    const { reason, generatedBy } = skipReason(file, binary, item, isPackageRoot);
+    files.push({ ...file, decision: reason ? 'skip' : 'review', reason, ...(generatedBy ? { generatedBy } : {}) });
   }
   if (n !== entries.length) throw new Error('git diff --raw and --numstat disagree on the number of files');
   return files;
 }
 
+// Whether a directory (`packages/a/`) is a package root in `to`. Git's tree and not the disk, because `to` is what is reviewed: a manifest still untracked is
+// in it, one the change deletes is not. Lists the whole tree, so it does that on the first question only and once per scope; a failure throws like any other git
+// failure, since "no package roots" would be an answer nobody gave.
+function packageRootReader(top, to) {
+  let roots = null;
+  return (dir) => {
+    if (roots === null) {
+      const paths = zFields(git(top, ['ls-tree', '-r', '-z', '--name-only', to]));
+      roots = new Set(paths.filter((p) => PACKAGE_MANIFESTS.has(path.posix.basename(p))).map((p) => p.slice(0, p.lastIndexOf('/') + 1)));
+    }
+    return roots.has(dir);
+  };
+}
+
+// What makes a file generated: the outermost folder that decides it, with a trailing slash, or the file's own path for a minified script or a source map
+// outside such a folder; null when nothing does. Depth matters for the output names (see OUTPUT_DIRS), and every doubt ends in null: a generated file read by
+// mistake costs tokens, a source file skipped by mistake is approved unread (#1106).
+function generatedSource(file, isPackageRoot) {
+  const dirs = file.split('/').slice(0, -1);
+  let parent = '';
+  for (const dir of dirs) {
+    if (dir === DEPENDENCY_DIR || (OUTPUT_DIRS.has(dir) && (parent === '' || isPackageRoot(parent)))) return `${parent}${dir}/`;
+    parent += `${dir}/`;
+  }
+  return file.endsWith('.min.js') || file.endsWith('.map') ? file : null;
+}
+
 // First matching rule wins, in this order: the item is read as the contract, and a deleted file stays visible as context, whatever else it was. The item
-// matches by its old path too: a groom or execute that moves `open/x.md` → `done/x.md` is still handed the path it started from.
-function skipReason(file, binary, item) {
-  if (item !== null && (file.path === item || file.oldPath === item)) return 'item';
-  if (file.status === 'D') return 'deleted';
-  if (binary) return 'binary';
-  const segments = file.path.split('/');
-  const base = segments[segments.length - 1];
-  if (LOCKFILES.has(base)) return 'lockfile';
-  if (segments.slice(0, -1).some((s) => GENERATED_DIRS.has(s)) || base.endsWith('.min.js') || base.endsWith('.map')) return 'generated';
-  return null;
+// matches by its old path too: a groom or execute that moves `open/x.md` → `done/x.md` is still handed the path it started from. A `generated` file also names
+// what decided it (`generatedBy`), because that rule goes by names and can be wrong: `merge` prints it, so a person sees what no reviewer read (#1106).
+function skipReason(file, binary, item, isPackageRoot) {
+  if (item !== null && (file.path === item || file.oldPath === item)) return { reason: 'item' };
+  if (file.status === 'D') return { reason: 'deleted' };
+  if (binary) return { reason: 'binary' };
+  if (LOCKFILES.has(path.posix.basename(file.path))) return { reason: 'lockfile' };
+  const generatedBy = generatedSource(file.path, isPackageRoot);
+  return generatedBy === null ? { reason: null } : { reason: 'generated', generatedBy };
 }
 
 const TEST_FILE = /^(.+)\.(?:test|spec)\.([^.]+)$/;
@@ -805,7 +837,8 @@ function scopeCommand(args) {
     process.stdout.write(`${JSON.stringify({ ...summary([], []), noChange: true })}\n`);
     return 0;
   }
-  const files = listFiles(top, from, to, item);
+  const isPackageRoot = packageRootReader(top, to);
+  const files = listFiles(top, from, to, item, isPackageRoot);
   let groups;
   // A fresh full review carries no Minors: it re-reads every file, so an earlier Minor is re-found fresh or not at all. An incremental review and a
   // `--previous` fix-loop round both carry them — the latter because its `merge` rewrites the branch's state, and a round that carried nothing would leave
@@ -824,7 +857,7 @@ function scopeCommand(args) {
     // incremental review splits them: touched in a re-running group → re-checked, untouched → carried as they were, deleted → dropped.
     const prior = readState(stateFile);
     const priorMinor = prior !== null && prior.to === previous.manifest.to ? prior.minor : manifestMinor(previous.manifest);
-    carry = splitCarriedMinor(groups, listFiles(top, previous.manifest.to, to, item), priorMinor, (grp) => grp.rerun);
+    carry = splitCarriedMinor(groups, listFiles(top, previous.manifest.to, to, item, isPackageRoot), priorMinor, (grp) => grp.rerun);
   } else {
     groups = groupFiles(files, item !== null, config);
     if (mode === 'incremental') {
@@ -1171,6 +1204,14 @@ function mergeCommand(args) {
     for (const p of grp.files) if (![...own, retry].some((r) => r?.covered.has(p))) uncovered.push(p);
   }
   uncovered.sort(byPath);
+  // A skipped file is never `uncovered`, so a source folder taken for generated would leave no trace beside an `approve` (#1106). Information only: it changes
+  // neither the verdict nor the exit code. Per folder, so a rebuilt `dist/` is one entry; a manifest from before `generatedBy` names each file instead.
+  const generatedCounts = new Map();
+  for (const f of manifest.files.filter((x) => x.reason === 'generated')) {
+    const by = f.generatedBy ?? f.path;
+    generatedCounts.set(by, (generatedCounts.get(by) ?? 0) + 1);
+  }
+  const generated = [...generatedCounts.keys()].sort(byPath).map((p) => ({ path: p, files: generatedCounts.get(p) }));
 
   // The item checks are a part of the review like a file is, and only one reviewer does them: group 1, or the retry when it was sent them (#868). Judged per
   // file alone, a dead group 1 with no files — or whose files the retry covered — approved a change nobody had checked against its item. A `--carried`
@@ -1328,7 +1369,7 @@ function mergeCommand(args) {
   };
   const counts = { checked, refuted: refutedIds.size, unchecked: checkSummary?.unchecked ?? 0 };
   const claimKeys = { claims: claimIds, ...claimCounts, claimsOverCap: claims.filter((c) => c.status === 'over cap').length };
-  const summary = { verdict, mode: manifest.mode, uncovered, itemChecks, unanchored, stillOpen: stillOpen.length, ...minorCounts, check, ...counts, ...claimKeys };
+  const summary = { verdict, mode: manifest.mode, uncovered, generated, itemChecks, unanchored, stillOpen: stillOpen.length, ...minorCounts, check, ...counts, ...claimKeys };
   process.stdout.write(`${JSON.stringify(summary)}\n`);
   for (const f of survivors) process.stdout.write(`${oneLine(f)}\n`);
   for (const f of stillOpen) process.stdout.write(`${oneLine(f)} (earlier)\n`);

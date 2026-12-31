@@ -204,10 +204,12 @@ and a byte ratchet on the model-invocable total (4,911 B before #557, 2,398 B af
 - `skills/backlog-review/tools/review.mjs` — the review's tool, shared by `/backlog-review` and both gates through `references/procedure.md`. `scope` writes
   the manifest of reviewer groups to `--out`, folding neighbouring groups up to 10 files and 800 changed lines and then, past those limits when it must, down to
   the config's `maxGroups`, and only then picking each group's model by `smallMaxLines` (`--previous` keeps an earlier round's groups for
-  a fix loop, whatever the cap); `merge` reads the group reports, proves every
+  a fix loop, whatever the cap). It skips `node_modules` at any depth, but `dist`, `build` and `coverage` only directly under the repo root or under a directory
+  that holds a package manifest in `to`, since deeper down those are ordinary names for source modules (#1106). `merge` reads the group reports, proves every
   reviewed file appears under some report's `## Coverage`, resolves each finding's `anchor:` quote against `to`, computes the verdict (`approve`, `fix`, or
   `incomplete` when a file went unreviewed or nobody did the item checks of a change that has an item (#868); Minors, counted per kind `bug`, `test`, `docs`,
-  `trivial`, never change it) and records the branch's review state, open Minors included, under `~/.backlog-manager/reviews/` (`$BM_REVIEW_HOME`), the one
+  `trivial`, never change it), names in its `generated` key each folder skipped as generated with its file count, which changes no verdict
+  either, and records the branch's review state, open Minors included, under `~/.backlog-manager/reviews/` (`$BM_REVIEW_HOME`), the one
   directory it owns, so the next incremental review — or a fix loop's `--previous` round — carries them forward instead of dropping them. The state also holds
   a hash of the item that review checked, so `scope` answers "its verdict stands" on an unmoved branch only for that item's text. When the branch's state is not the previous round's own — its `merge` was incomplete and
   wrote none — `scope --previous` carries the earlier Minors that round's manifest recorded instead (#720). `config` prints the resolved reviewer config. It
