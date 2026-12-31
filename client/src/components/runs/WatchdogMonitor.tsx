@@ -522,9 +522,7 @@ export function WatchdogMonitor({
           // a dense ledger table for the RUNS LIST, where a detail pane was
           // the point; nothing in that argument applies to a feed.
           //
-          // Inside `Ledger`, which owns the overflow box (§8.4's "every table
-          // scrolls inside its own sheet") — with no `columns`, so the table
-          // lays out its own five and the primitive only holds the box. See
+          // Inside `Ledger`, which owns the overflow box — with no `columns`, so the table lays out its own five and the primitive only holds the box. See
           // `Ledger`'s own comment for why that variant exists.
           <Ledger label="Sweeper activity">
             <table className="watchdog-table" data-testid="watchdog-events" {...tableProps}>

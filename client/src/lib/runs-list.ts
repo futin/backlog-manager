@@ -206,8 +206,7 @@ export function sortByStartedAtDesc(rows: readonly MergedRun[]): MergedRun[] {
  *  - `status === 'running' || status === 'paused'` is the two statuses a run
  *    can still LEAVE. A run file that has reached `done`/`aborted`/`failed`
  *    but has not been archived yet is still in the payload, and it belongs in
- *    History: "a run reaches History when it has finished, not when it has
- *    stopped reporting" (§8.4.1).
+ *    History: a run reaches it when it has finished, not when it has stopped reporting (§8.4.1).
  *
  * Freshness is deliberately NOT part of it, and that is the correction: the
  * old pinned region gated on `isLive` (i.e. `live.fresh`), so a crashed run —

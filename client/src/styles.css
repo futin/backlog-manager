@@ -4755,9 +4755,7 @@ button.rail-count { cursor: pointer }
 .ui-meter[data-tone="amber"] .ui-meter-fill { background: var(--amber-solid) }
 .ui-meter[data-tone="red"] .ui-meter-fill { background: var(--red) }
 
-/* Ledger — "every table scrolls inside its own sheet" (§8.4). This element
-   owns the overflow box; without it a wide table scrolls the PAGE and takes
-   the rail and the band sideways with it. */
+/* Ledger: this element owns the overflow box; without it a wide table scrolls the PAGE and takes the rail and the band sideways with it. */
 /* `overflow-x: auto` computes `overflow-y` to `auto` as well (CSS Overflow §3: one axis `visible` beside a scrolling one becomes `auto`), so this box is
    the scrollport of every `position: sticky` inside it whether or not it ever scrolls vertically. A `th { position: sticky }` in a ledger therefore
    sticks to the LEDGER, never to the sheet or page around it — and a ledger sized to its content never scrolls on that axis, so the header used to scroll

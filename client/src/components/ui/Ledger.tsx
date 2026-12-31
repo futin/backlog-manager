@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react';
 
 /**
- * Ledger and DayKicker — .claude/DESIGN.md §8.4's "every table scrolls inside
- * its own sheet".
+ * Ledger and DayKicker (.claude/DESIGN.md §8.4, Runs): a wide table scrolls inside its own sheet, never the page.
  *
  * `Ledger` owns the `overflow-x` box, and that is the whole reason it is a
  * component: a table that scrolls the PAGE sideways takes the rail and the
