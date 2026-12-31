@@ -1847,10 +1847,10 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    *
    * Only a limit (`failureVerdict`'s non-null `sleepUntil`, hourly or secondary) goes through `handleFailure` and returns `false`, asking about no further PR
    * this tick: it is a fact about the whole repo's budget, and a limited repo must not spend more requests. Every other failed answer — a `404`, a 5xx, a
-   * transport failure, a 401 or 403 that is not a limit — is a fact about one PR (#421): the repo-wide reads that just succeeded prove the REPO is readable,
-   * so `access` and `detail` stay as they read, and the next PR is still asked about, since stopping would starve every later issue's base behind one PR that
-   * keeps failing. The base stays unknown, the label stays read, and that PR is asked about again after `PULL_BASE_RETRY_MS` (#867), a `404` included: until
-   * then a sync skips it and goes on to the others. A token really revoked is recorded by the next sync's issues read.
+   * transport failure, a 401 or 403 that is not a limit — is a fact about one PR (#421, #441): the repo-wide reads that just succeeded prove the REPO is
+   * readable, so `access` and `detail` stay as they read, and the next PR is still asked about, since stopping would starve every later issue's base behind
+   * one PR that keeps failing. The base stays unknown, the label stays read, and that PR is asked about again after `PULL_BASE_RETRY_MS` (#867), a `404`
+   * included: until then a sync skips it and goes on to the others. A token really revoked is recorded by the next sync's issues read.
    */
   private async learnReviewBases(repo: string, token: string, state: RepoState): Promise<boolean> {
     for (const issue of [...state.issues.values()].sort((a, b) => a.number - b.number)) {

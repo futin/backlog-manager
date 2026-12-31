@@ -15,7 +15,7 @@ are GitHub issues rather than files: there the skills still decide every write, 
 | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | [README.md](../README.md)                            | the human front door — what this is, quick start, the surfaces                                                          |
 | [CLAUDE.md](../CLAUDE.md)                            | the floor every session pays: commands, one line per seam, the rule-file map, the cross-cutting rules                   |
-| [subsystems/api.md](subsystems/api.md)               | the Nest side: what each module owns, which reads are cached and which must never be                                    |
+| [subsystems/api.md](subsystems/api.md)               | the Nest side: the routes other programs call, the stores, the environment and outbound modules                                  |
 | [subsystems/jira.md](subsystems/jira.md)             | the Jira integration's server half: the client, the board poller and its caches, the `/api/jira` read routes            |
 | [subsystems/gitlab.md](subsystems/gitlab.md)         | the read-only GitLab connection: the MR poller and its cache, `/api/gitlab`, and the Jira view's delivery surfaces       |
 | [subsystems/releases.md](subsystems/releases.md)     | the board's own versions: `GET /api/releases` from the checkout's tags, the rail's version chip and the What's new drawer |
@@ -77,7 +77,7 @@ Nest, composed in [`app.module.ts`](../server/src/app.module.ts), every route un
 claude-agents-dashboard, and the only module that can start a session), `tracker/` (GitHub), `jira/` (Jira Cloud, only while `BM_JIRA_SITE`, `BM_JIRA_EMAIL` and
 `BM_JIRA_TOKEN` are all set) and `gitlab/` (read-only, only while `BM_GITLAB_SITE` and `BM_GITLAB_TOKEN` are set; a client that never follows a redirect). Five
 caches in this server render their age: tracker issues, Jira boards, PRs (60 s TTL, no timer), GitLab MRs and Jira mentions. The rest — `items/`, `orchestrator/`,
-`registry/`, `hub/`, `tick/`, `releases/`, `database/`, `settings/` — are read-mostly, and what each owns is in [api.md](subsystems/api.md#modules).
+`registry/`, `hub/`, `tick/`, `releases/`, `database/`, `settings/` — are read-mostly; what another program calls on them is in [api.md](subsystems/api.md#modules).
 
 - **`items/`** resolves which source owns each project's items (its committed `backlog/source.json`, read per request; absent means the files on disk) and serves
   item bodies through a registry-built allowlist, so a file outside every registered `backlog/` cannot be read. Since task-46 it holds the app's ONLY writes to

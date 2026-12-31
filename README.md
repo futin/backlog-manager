@@ -478,7 +478,7 @@ Releases are nightly rollups: `.github/workflows/release.yml` runs at 04:17 UTC 
 
 [`docs/overview.md`](docs/overview.md) is the map, and the one place that lists every doc. One doc per seam, plus the rationale:
 
-- [**The API**](docs/subsystems/api.md) — Nest, every route under `/api`, the GitHub › PRs cache and the guarded writes.
+- [**The API**](docs/subsystems/api.md) — Nest, every route under `/api`: what other programs call, the stores and the environment.
 - [**The board**](docs/overview.md#the-client) — the React SPA: five lazy sections behind a side rail.
 - [**The skills**](docs/subsystems/skills.md) — the eleven published skills, their CLIs and the two agents.
 - [**Jira**](docs/subsystems/jira.md) — the Jira Cloud integration, its read and write routes, the Run half and the `jira` skill.
