@@ -146,7 +146,8 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
 - **A classifier denial degrades a run to branch mode; every other merge failure still parks.** A denied merge or probe stages the item `branched` and records
   the downgrade once (`merge-mode branch --note`); the queue continues, with no attention entry. A conflict, overlapping dirty paths and a base tree not on the
   base still park, as does a rejected or denied push. SKILL.md §2's probe is early warning only, in the tracker merge's `-m` shape on a tracker project, and a
-  resumed or unpaused session probes before its first merge. **The merge is its own Bash call, never chained** (#222).
+  resumed or unpaused session probes before its first merge. **The merge is its own Bash call, never chained** (#222). Why:
+  [invariants.md](docs/subsystems/invariants.md#merge-mode-is-run-scoped-and-a-malformed-one-is-a-400)
 - **Undoing an already-completed orchestrator merge is `git revert -m 1`, never `git reset --hard`** — proved empirically: the reset silently destroyed
   unrelated uncommitted work with no reflog entry to recover it. `git merge --abort` still handles an in-progress conflicted merge. Why:
   [invariants.md](docs/subsystems/invariants.md#undoing-an-already-completed-orchestrator-merge-is-git-revert--m-1-never-git-reset---hard)

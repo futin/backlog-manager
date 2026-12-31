@@ -370,7 +370,7 @@ letting the runner answer.
 
 **Under `decide` the runner answers what a follow-up commit can undo and parks only for a short list of reasons**, which
 [questions.md](../../skills/backlog-orchestrate/references/questions.md) owns and a dispatched `backlog-execute` session carries in either mode, because without
-that rule `decide` parked on trivia and answered what it should never have answered alone (#623). What it settled is recorded by `orchestrate.mjs assume`,
+that rule `decide` parked on trivia and answered what it should never have answered alone (#623, #626). What it settled is recorded by `orchestrate.mjs assume`,
 ordered likeliest to be overruled first, and **the tool refuses `assume` under `park`**. `attention --kind needs-answers` stays legal under `decide`: permission
 to answer is not an obligation to invent. There is no fourth attention kind.
 
