@@ -979,9 +979,9 @@ list alone could let both racers believe they won. A closed issue is refused bef
 
 **Released, live, stale.** A claim with `released` is over for good. An unreleased one is live while its `heartbeat` is younger than `CLAIM_STALE_MS`, 15
 minutes; an unreadable heartbeat is not live. Nothing beats a hand claim by itself, so the skills ask for `heartbeat` between long steps. Stale is unreleased
-and not live. A live claim of anybody else refuses a contesting `claim`, naming the holder's session and host, and a stale one is retired by whoever claims
-next, a run included. The launch controls are stricter: the board's buttons and a run's queue treat an item whose claim is held by a run, or by a session the
-board started, as blocked at any age, while a silent hand claim blocks nothing there (#227).
+and not live. A live claim refuses a later `claim` from anybody but its own run, naming the holder's session and host, and a stale one is retired by whoever
+claims next, a run included. The launch controls are stricter: the board's buttons and a run's queue treat an item whose claim is held by a run, or by a session
+the board started, as blocked at any age, while a silent hand claim blocks nothing there (#227).
 
 **Winning** sets the assignee to the server token's login when it can be read, replacing what was there, adds `in-progress`, removes `orchestrator:queued`, and
 releases every other unreleased stale claim as `stale`. A claim carrying the caller's own `run.runId` is no rival: the run takes its item back and the old claim
