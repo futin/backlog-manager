@@ -8,9 +8,9 @@ response types from `shared/types.ts`; why a module behaves as it does is in the
 
 One directory each under `server/src/`: `health/`, `database/`, `items/`, `agents/`, `tracker/`, `jira/`, `gitlab/`, `orchestrator/`, `hub/`, `releases/`,
 `tick/`, `settings/` and `registry/`. Only `agents/`, `tracker/`, `jira/` and `gitlab/` make outbound calls (`agents/dashboards/` is part of `agents/`;
-`database/` connects to MongoDB). `registry/` reads `~/.backlog-manager/registry.json` and never writes it. Every POST that does something carries the origin guard
-(`server/src/origin.guard.ts`): `403` for a body that is not `application/json` or for another origin's request. A request with no `Origin` passes, which is how
-the skills' tools call. In front of every route is the Host allowlist (`server/src/allowed-hosts.ts`).
+`database/` connects to MongoDB). `registry/` reads `~/.backlog-manager/registry.json` and never writes it. Every POST that does something carries the origin
+guard (`server/src/origin.guard.ts`): `403` for a body that is not `application/json` or for another origin's request. A request with no `Origin` passes, which
+is how the skills' tools call. In front of every route is the Host allowlist (`server/src/allowed-hosts.ts`).
 
 ### `items/`
 
