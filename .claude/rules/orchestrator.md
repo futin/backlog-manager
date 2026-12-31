@@ -6,9 +6,9 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
 
 - **The orchestrator's run file has exactly one writer, one reader — the same relationship the registry has.**
   `skills/backlog-orchestrate/tools/orchestrate.mjs` writes `run.json` (under `$BM_ORCH_HOME`, else `~/.backlog-manager/orchestrator/`);
-  `server/src/orchestrator/` reads it through its own copy of `orchHome()` and never writes. The server reads `run.json` fresh on every request and never
-  caches it; only an archived run file's parse is memoed. Only directories under `orchHome()` are project dirs. A command that can run beside another one of
-  the same run writes through `mutateRun`, with no subprocess or network call under the lock. Why:
+  `server/src/orchestrator/` reads it through its own copy of `orchHome()` and never writes. The server reads `run.json` fresh on every request and never caches
+  it; only an archived run file's parse is memoed. Only directories under `orchHome()` are project dirs. A command that can run beside another one of the same
+  run must write through `mutateRun`, with no subprocess or network call under the lock. Why:
   [invariants.md](docs/subsystems/invariants.md#the-orchestrators-run-file-has-exactly-one-writer-one-reader--the-same-relationship-the-registry-has)
 - **Remote runs ride beside `runs`, never in it** (task-48). `OrchestratorRunsPayload.remote` is other machines' runs on a tracker project, derived by
   `RemoteRunsService` from the poller's cached claim comments — never from a file, no cache or request of its own. `OrchestratorService.runs()` fills `[]` and
@@ -40,15 +40,15 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   [invariants.md](docs/subsystems/invariants.md#a-launch-sent-to-another-machine-rides-in-remotestarting-never-in-starting)
 - **A run's sidecars are archived beside its run file, under a name derived from the archive path and stored nowhere.** `init` takes both names from one
   `archiveStem`; the mover is a denylist (`run.json`, `runs/`, `stale-plans.json`), never an allowlist; sidecars move first, `run.json` renames last; nothing is
-  overwritten, a failed move never fails `init`, and orphans stay. It then keeps the newest 20 sidecar directories and every run file. `archivedRunFiles` alone
-  says which entries are runs.
+  overwritten, a failed move never fails `init`, and orphans stay. It then prunes to 20 sidecar directories, never a run file. In the server only
+  `archivedRunFiles` (`orchestrator.service.ts`) says which entries are runs.
 - **A stale-plan mark is keyed by the plan's hash, so a re-groom clears it and nothing else does.** `orchestrate.mjs` alone writes and reads
   `stale-plans.json`: `stage <id> ungroomed --plan-stale` (never with `--note`, nothing written without the marker line) files it, and `buildGatedQueue` holds
   the item back while the plan still hashes the same. There is no clear verb; `plan` creates no directory, and an absent or malformed file is no marks.
-- **The Claude usage-limit hold has one writer, `orchestrate.mjs`, and a hold counts against nothing.** `writeUsageHold`, called by `watch` and `inspect`;
-  never shorten a later hold still in the future, and take `detectedAt` from the transcript, never the clock. Both readers (`readHoldFiles`,
-  `readUsageHoldTwin`) stay twins; a missing, corrupt or past file is no hold, and only a person deletes one. A limit moves no retry slot, `fixLoops`, watchdog
-  `attempts` or `consecutiveFailures`, or tick breaker, and records no attention entry. Why:
+- **The Claude usage-limit hold has one writer, `orchestrate.mjs`, and a hold counts against nothing.** `writeUsageHold`, called by `watch` and `inspect`; never
+  shorten a later future hold in its account's file, and take `detectedAt` from the transcript's mtime, the clock only when that cannot be read. Both readers
+  (`readHoldFiles`, `readUsageHoldTwin`) stay twins; a missing, corrupt or past file is no hold, and only a person deletes one. A limit moves no retry slot,
+  `fixLoops`, watchdog `attempts` or `consecutiveFailures`, or tick breaker, and records no attention entry. Why:
   [invariants.md](docs/subsystems/invariants.md#the-claude-usage-limit-hold-has-one-writer-and-a-hold-counts-against-nothing)
 - **`backlog-orchestrate` is the only skill that merges into a base; `backlog-execute` and `backlog-groom` commit and push their own branch only in `pr` mode, and may arm GitHub auto-merge on the PR they opened.** Inside a per-item worktree,
   on `backlog/<id>` alone; merged into the run's **base branch** (`main` unless `--base` said otherwise), `--no-ff` only, only once the tree holding that base
@@ -170,18 +170,18 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `--ids` is hoisted too, a hand order included. SKILL.md §9: after a merged runner fix, follow the repo's SKILL.md **and** `orchestrate.mjs` — both or neither.
   Inert for the _next_ run until push + `pnpm run plugin:sync`. Why:
   [invariants.md](docs/subsystems/invariants.md#a-runner-fix-item-is-hoisted-to-the-front-of-the-queue-and-the-marker-is-read-at-base)
-- **A pause request lives in a server-owned file the tool reads at its two dispatch gates; `paused` is a fifth run status and `unpause` its only exit.**
-  `server/src/orchestrator/pause-control.util.ts` writes it, never `run.json`, and `POST /api/agents/pause` is origin-guarded and independent of `BM_AGENTS`.
-  Effectiveness is derived on both sides, never stored. `orchestrate.mjs` refuses only a change to `preflight` or `dispatched` (exit `6`); `heartbeat` never
-  touches a status. Resume for a crashed run stays behind `watchdogStoodDown` wherever `RunControls` draws it; the paused one has no watchdog condition. Why:
-  [invariants.md](docs/subsystems/invariants.md#a-pause-request-is-a-file-the-server-writes-and-the-tool-reads)
-- **A stop is the control file's SECOND `kind`, and nothing resumes a stopped run** (bug-39). Absent `kind` means `'pause'`. One control file per project; a
-  stop is final, so no pause or clear goes over an effective one, or over a file that cannot be read, and the two predicates stay disjoint on both sides. `POST
-  /api/agents/stop` is origin-guarded and independent of `BM_AGENTS`, refuses `cancel: true`, records first and then spawns `--abort` unconditionally, and a
-  refused spawn is still a 200. `stopRequested` is read by the sweeper and `RunControls` and never feeds `watchdogStoodDown`. In `orchestrate.mjs`: `stage`
-  refuses every transition and `unpause` too (exit `10`); `watch` kills only the pid it was given; `takeOverRun`'s `force` and `aborting` stay required
-  parameters, `claim` passes `false` for both, and `force` never overrides an abort's lease; `abort` signals a pid only behind its guards. No `--force` flag, no
-  server-side kill, no sixth `RunStatus`. Why:
+- **A pause request lives in a server-owned file the tool reads at its two dispatch gates; `paused` is a fifth run status and `unpause` its only way back to
+  `running`.** `server/src/orchestrator/pause-control.util.ts` writes it, never `run.json`, and `POST /api/agents/pause` is origin-guarded and independent of
+  `BM_AGENTS`. Effectiveness is derived on both sides, never stored. `orchestrate.mjs` refuses only a change to `preflight` or `dispatched` (exit `6`);
+  `heartbeat` never touches a status. Resume for a crashed run stays behind `watchdogStoodDown` wherever `RunControls` draws it; the paused one has no watchdog
+  condition. Why: [invariants.md](docs/subsystems/invariants.md#a-pause-request-is-a-file-the-server-writes-and-the-tool-reads)
+- **A stop is the control file's SECOND `kind`, and nothing resumes a stopped run** (bug-39). Absent `kind` means `'pause'`. One file per project; no pause or
+  clear goes over an effective stop, or over an unreadable file, and the two predicates stay disjoint on both sides. `POST /api/agents/stop` is origin-guarded,
+  independent of `BM_AGENTS`, refuses `cancel: true`, records first, then spawns `--abort` unconditionally; a refused spawn is still a 200. The sweeper and
+  `RunControls` read `stopRequested`; it never feeds `watchdogStoodDown`. A stop may abandon a worktree. In `orchestrate.mjs` `stage` refuses every change and
+  re-stamp, and `unpause` too (exit `10`); `watch` kills only the pid it was given; `takeOverRun`'s `force` and `aborting` stay required, `claim` passes `false`
+  for both, `force` never overrides an abort's lease; `abort` signals a pid only behind its guards. No `--force` flag, server-side kill or sixth `RunStatus`.
+  Why:
   [invariants.md](docs/subsystems/invariants.md#a-stop-is-the-control-files-second-kind-and-nothing-resumes-a-stopped-run)
 - **A session's cost is recorded per transcript, and a transcript's identity is its file name, not its session id** (task-27).
   `orchestrate.mjs usage <id> --jsonl <file>` is the one writer of `RunQueueItem.usage` — `inspect <id>` (§5) calls the same write: one entry per transcript,

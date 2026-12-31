@@ -23,9 +23,10 @@ is left as it is, copied to `registry.json.corrupt-<ts>`, with the registration 
 `run.json` is `orchestrate.mjs`'s whole state for one project's queue: the queue, each item's stage, the attention list and the timestamps. It lives in
 `$BM_ORCH_HOME/<encodeURIComponent(project)>/`, else `~/.backlog-manager/orchestrator/…`, and only that tool writes it. The server, the client through the
 server, and the other skills' tools that open it (the tick, `backlog-execute`, `backlog-resolve`, `backlog-retro`) only read. Nobody edits it by hand or removes
-it to get past an exit `4`. The server holds its own copy of `orchHome()`, because a Nest service cannot import the `.mjs` tool, and `run-home-twin.test.ts`
-covers the skills' copies, not this one, so change both: a drifted one leaves the board watching an empty directory. The server reads `run.json` fresh on every
-request, because a live run re-stamps it on every heartbeat.
+it to get past an exit `4`. The server holds its own copy of `orchHome()`, because a Nest service cannot import the `.mjs` tool, and
+`test/guards/run-home-twin.test.ts` runs the copies of `backlog-execute` and `backlog-resolve` beside the tool's; the server's, the tick's (`tick-lib.mjs`) and
+the retro's (`lib/paths.mjs`) are kept by hand, so change every copy: a drifted one reads an empty directory, and the board shows no run or a tick can start
+under a live one. The server reads `run.json` fresh on every request, because a live run re-stamps it on every heartbeat.
 
 One writer is not one writer process. `verify` runs detached beside the driver's `watch`, and blind read-modify-writes there lost a `verification` array (#349),
 so a command that can run beside another must write through `mutateRun` (`run.json.lock`), and `abort` takes the same lock around its takeover and applies what
@@ -37,13 +38,14 @@ held (#251). `null`, or no field, means unknown, never the base.
 A superseded run is archived under `runs/` as `<stem>.json`, written once, and `init` moves that run's sidecars into the directory `<stem>/` beside it. No run
 file records where the evidence went: the location is derived from the archive path. So a reader takes only the `.json` entries of `runs/` as runs, and must
 cope with a run that has no sidecar directory, never made or since pruned (`init` keeps only the newest ones, #710). Only directories under `orchHome()` are
-project directories, because other files live there too (#761). `GET /api/orchestrator/runs` and the archive routes skip a run file that does not read or parse,
+project directories, because other files live there too (#761). `GET /api/orchestrator/runs` and the archive routes skip a run file that is not a readable run,
 and an orchestrate launch refuses over a damaged `run.json` (#1027).
 
 ## The Claude usage-limit hold has one writer, and a hold counts against nothing
 
 A session cut off by the account's Claude usage limit looks like a crash. Read as one, it burnt a whole run in a minute: every item behind it hit the same limit
-and parked (#628). So the wait for the reset is a record on disk, and until it passes the driver, the watchdog and the tick start no new work on that account.
+and parked (#628). So the wait for the reset is a record on disk, and until it passes the run that met the limit waits, and the watchdog and the tick start no
+new work on that account; a launch by hand and another project's driver do not read it.
 
 `<orchHome>/usage-hold-<accountUuid>.json` holds `{ until, resetKnown, detectedAt, rateLimitType, message, source: { project, runId, itemId, transcript } }`,
 one file per Claude account, because two accounts on one machine have two limits. Only `orchestrate.mjs` writes it, from `watch` and `inspect`. `usage-hold.json`
@@ -51,8 +53,9 @@ is the file for a writer that cannot tell its own account, and the one an older 
 `until` wins. A reader that cannot tell which account it asks for counts every file. A missing, corrupt or past file is no hold, and nothing clears one but a
 person deleting it. A server older than the per-account files does not see them, so the stack is rebuilt before `pnpm run plugin:sync`.
 
-The server and the tick each read the files through their own copy of the tool's rule, because a skill's tools and the server import nothing from each other
-(`test/guards/usage-hold-twin.test.ts`). The server also counts the home dashboard's usage meter as a hold, read by the watchdog's sweep alone.
+The server and the tick each read the files through their own copy of the tool's rule, because one skill's tools import nothing from another's, and the server
+none of theirs (`test/guards/usage-hold-twin.test.ts`). The server also counts a full window on the home dashboard's usage meter as a hold: the watchdog's sweep
+reads it, and the runs route shows the reading the sweep stored and asks no dashboard itself.
 
 A hold counts against nothing. A limited item is staged nowhere, records no attention entry and moves no retry slot or `fixLoops` (`watch` answers exit `12`);
 the watchdog resumes nothing on a held account and does not count the first resume after the hold against `attempts`; a tick answers `idle` and moves no breaker
@@ -162,11 +165,13 @@ control.kind !== 'stop'
 ```
 
 A missing or unparseable file, `runId`, `requestedAt` or date means not in effect, without throwing. `runId` keeps a request from pausing the project's next
-run, and the date clause is what retires it: `unpause` stamps `unpausedAt` past it, so a resumed run does not depend on the file being deleted. `cancel: true`
-withdraws a pause by deleting it.
+run, and the date clause is what retires it: `unpause` stamps `unpausedAt` past it, so a paused run's resume does not depend on the file being deleted; the
+server does delete the request it read, after spawning that resume, which is only tidying (#877). A crashed run is resumed with its request still in effect, and
+pauses at the next dispatch gate it reaches. `cancel: true` withdraws a pause by deleting it.
 
 - The tool refuses `stage <id> preflight` and `stage <id> dispatched`, the two calls that start work on an item, with exit `6` and nothing written; the driver
-  then runs `finish --status paused`. Only a change of stage is refused, so a live child can still have its session id recorded.
+  then runs `finish --status paused`. The item in flight runs on to its end: refusing a later stage would strand half-finished work in a worktree nobody is
+  coming back to. Only a change of stage is refused, so a live child can still have its session id recorded.
 - `paused` is a run status of its own, not a flag beside `running`, so code that looks for `running` runs, the sweeper among them, passes it by.
 - `unpause` is the only way a paused run gets back to `running`. It writes `status`, `unpausedAt` and `updatedAt` from one clock reading; `heartbeat` never
   changes a status.
@@ -181,30 +186,39 @@ that a person ended this run, in the pause's file.
 
 **The file.** `kind: 'stop'`, in effect by the pause's `runId` and date clauses, so the two predicates are disjoint: a stop is not a stronger pause, which would
 send it down the cooperative path it exists to avoid. A stop is final (#1027): it overwrites a pause, and the server refuses a pause or its `cancel` over an
-effective stop (409) or over a control file it cannot read (503). An earlier run's stop blocks nothing. An unrecognised `kind` reads as a pause.
+effective stop (409) or over a control file it cannot read (503). An earlier run's stop blocks nothing. Neither the server nor the tool deletes an effective
+stop, a resume's clean-up included. An unrecognised `kind` reads as a pause.
 
 **The server.** `POST /api/agents/stop` takes a `running` run, fresh or stale, or a `paused` one (#305), and does not depend on `BM_AGENTS`. It records the
 stop, then tries one `/backlog-orchestrate --abort` spawn, for a run that looks alive too, which evicts a live driver through the run's lease. Only the record
-is guaranteed: once it is on file the answer is a 200 `{ stopRequested, abortSession, abortRefused, unqueueFailed? }`. A stop cannot be withdrawn, so `cancel:
-true` is a 409 and the board asks before it sends the stop (bug-53). The server refuses to resume a stopped run.
+is guaranteed: once it is on file the answer is a 200 `{ stopRequested, abortSession, abortRefused, unqueueFailed? }`, the last naming items whose
+`orchestrator:queued` label could not be removed (#883). A stop cannot be withdrawn, so `cancel: true` is a 409 and the board asks before it sends the stop
+(bug-53). The server refuses to resume a stopped run.
 
 **The payload.** `stopRequested` rides the runs payload, from the same read of the control file as `pauseRequested`. The sweeper and the client both read that
 one field. It is not an input to `watchdogStoodDown`, whose being true is what offers a crashed run's Resume: under a stop the board offers no Resume and the
 sweeper spawns none.
 
+**The work in progress.** A stop abandons the item in flight, which is what sets it apart from a pause: `abort` removes each item's worktree and branch. It
+leaves both for an item with an in-progress `phase:` marker (on a tracker project, one still staged `dispatched`, #265), since that work is not committed, for a
+`parked` or `failed` one (#264), and for one whose live pid `ps` gave no name (#913). A `branched` item keeps its branch, and what git does not finish removing
+is reported.
+
 **The tool.**
 
 - `stage` refuses every change and every re-stamp with exit `10`, nothing written. `10` means "stop now and run `--abort`", where the pause's `6` means "stop at
   the next item boundary and finish". `unpause` refuses with it too, or it would retire the stop unnoticed.
-- `watch` signals the child by the pid it was given, records a session id it just read, and returns `10`.
+- `watch` signals the child by the pid it was given, records a session id it just read, and returns `10`. `inspect` refuses a usage-limit transcript with `10`,
+  and `keepalive` ends on a stop.
 - With a stop on file, `abort` takes the lease even from a driver that still looks alive; `claim` never does. A live driver runs its own `--abort` beside the
   spawned one, so the lease an abort takes is marked `driver.aborting` and another session's abort exits `7` on a fresh mark (bug-54). A hand-run terminal is
   let through.
 - A force stop must reach a child whose driver is dead, so `abort` reads each unfinished item's pid from `<dir>/logs/<id>.pid`, which SKILL.md's launcher
   writes, and only then from `RunQueueItem.pid` (bug-43). It signals only a live `claude` process.
 
-**Rejected:** a `stopped` run status (`aborted` already means a person ended the run), the server writing `run.json` or killing the driver (it has no pid for
-it), `abort --force` (any confused `--resume` session could pass it), and a pause that bites mid-item.
+**Rejected:** a `stopped` run status (`aborted` already means a person ended the run), the server writing `run.json` or killing the driver (it holds no pid for
+one, must never pattern-kill, and the abort's lease already evicts a live one), `abort --force` (any confused `--resume` session could pass it), and a pause
+that bites mid-item (every pause would then abandon a half-finished worktree).
 
 ## `backlog-orchestrate` is the only skill that merges into a base; execute and groom commit and push only in `pr` mode, and may arm GitHub auto-merge
 

@@ -470,11 +470,9 @@ export function pauseRequestEffective(control, run) {
 // `test/guards/control-request-twin.test.ts` runs both pairs of predicates,
 // each through its own `readPauseRequest`, over one table of control files.
 //
-// Read at three places, and they are three different kinds of reader: the
-// `stage` gate (refuse every transition), `cmdWatch`'s per-tick body (kill
-// the child and exit `10`) and `cmdAbort`'s `takeOverRun` argument (take the
-// lease from a driver that may still hold it). Nothing stores the verdict —
-// same rule, same reason as the pause: the inputs all move underneath it.
+// Read by `stage` and `unpause` (refuse), `inspect` (refuse a usage-limit transcript), `status` (print it), `watch` (kill the child, exit `10`), `keepalive`
+// (end) and `abort` (take the lease from a driver that may still hold it). Nothing stores the verdict, the pause's rule for the pause's reason: the inputs all
+// move underneath it.
 export function stopRequestEffective(control, run) {
   if (!controlRequestTimely(control, run)) return false;
   return control.kind === 'stop';
@@ -5289,9 +5287,10 @@ export function ensureExcludeLines(commonDir, patterns) {
 }
 
 // The commit a freshly cut item branch started at, on its queue item. A session that continues a parked item needs it to tell the item's own change from what
-// the base already held: the run branch may be gone by then, and its name may belong to a later run. Read inside the new tree, before anything is committed
-// there, so it is the base as it was at the add and not as it was at `init`. Only for a NEW branch: a reattached one carries the item's work, and its tip
-// recorded here would hide that work. The field helps a later reader and nothing in this run, so a failure is one stderr line and never fails the item.
+// the base already held: the run branch may be gone by then, its name may belong to a later run, and a squash merge leaves none of its commits on the target.
+// Read inside the new tree, before anything is committed there, so it is the base as it was at the add and not as it was at `init`. Only for a NEW branch: a
+// reattached one carries the item's work, and its tip recorded here would hide that work. The field helps a later reader and nothing in this run, so a failure
+// is one stderr line and never fails the item.
 function recordCutCommit(dir, itemId, target) {
   try {
     const head = runBounded('git', ['-C', target, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: spawnTimeoutMs() });
@@ -6021,7 +6020,7 @@ function trackerFinish(run, status) {
   }
 }
 
-// The one exit a `paused` run has, and a `--resume` session's FIRST write
+// The one way a `paused` run gets back to `running`, and a `--resume` session's FIRST write
 // (task-17). Separate from `heartbeat` on purpose: heartbeat is a pure
 // `updatedAt` re-stamp that a run makes hundreds of times and that must
 // never change a status — folding "and also un-pause if paused" into it
@@ -8377,9 +8376,10 @@ function cmdAbort() {
 
   // #427: the one write the teardown makes, onto a fresh read, of only what it decided. Everything else on the file survives — a `verification` array a
   // `verify` beside this wrote, a heartbeat. A session id fills an empty field and never replaces one, the rule `resolveItemSessionId` applied to the older
-  // read: the file's value is the newer fact. `mutateRun`'s `assertDriver` can refuse here, where the old bare write could not: a stale unlocked `heartbeat`, `usage`
-  // or `stage` from a live driver that puts its lease back during the teardown makes this exit `7` with the run still `running` and these entries dropped. That
-  // driver's next `watch` exits `10` and aborts again, re-deriving them; if it died in that window, a person runs `abort`.
+  // read: the file's value is the newer fact. `mutateRun`'s `assertDriver` can refuse here, where the old bare write could not: a live driver's unlocked write
+  // (`usage`, `merge-mode` or `merge-check`, read before the takeover) that puts its lease back during the teardown makes this exit `7` with the run still
+  // `running` and these entries dropped. That driver's next `watch` exits `10` and aborts again, re-deriving them; if it died in that window, a person runs
+  // `abort`.
   const ended = mutateRun(dir, (fresh) => {
     for (const entry of attention) fresh.attention.push(entry);
     for (const item of fresh.queue) {
