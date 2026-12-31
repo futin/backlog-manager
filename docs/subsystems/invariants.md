@@ -586,7 +586,7 @@ machine's disk, and gating it on that switch would mean a run started while agen
 override. The `kind` key is bug-39's; **absent means `'pause'`**, so every file written before it existed goes on meaning what it always meant.
 
 **Why `settings/`, when it is not a setting.** That subdirectory is already the read-write nested mount inside an otherwise read-only `~/.backlog-manager` (see
-"The settings-file exception" below) — it is the only ground this process can write in the container. A control directory anywhere else would either be
+"The watchdog spawns; it never writes the run file" below) — it is the only ground this process can write in the container. A control directory anywhere else would either be
 unwritable there or need a second nested mount for one small file, and a second mount is a deployment fact a future reader has to discover the hard way. The
 directory is chosen for writability; the name overstates what it holds, and `pause-control.util.ts`'s own header says so out loud.
 
@@ -1986,57 +1986,18 @@ is still on that machine, and the refusal naming it is true.
 
 ## The dashboards setting has exactly one writer, the server, and a file that cannot be imported is never replaced
 
-**The machine list** (spec: [2026-10-22-multi-dashboard-design.md](../superpowers/specs/2026-10-22-multi-dashboard-design.md)). One board can start work on this
-machine ("home", id `home`, the dashboard `BM_AGENTS_URL` names) or on another machine's dashboard (a "remote", id = its `name`).
-The `dashboards` document of the `settings` collection (read per call and cached nowhere; `~/.backlog-manager/settings/dashboards.json`, `$BM_DASHBOARDS_FILE` to
-override, is only the first-boot import's source) lists the remotes and carries the person's own presentation: `{ home?, dashboards: [{ name, url, bmUrl, host,
-account?, accountId?, models?, efforts?, enabled? }], order?, strategy?, threshold? }`. It keeps the relationship the Jira settings and `tick.json` have with their reader, with one
-difference that matters: NO skill and no tool reads it. The server writes it (`DashboardsRepository.update`, the only write path, behind `POST
-/api/dashboards/entries`, `/entries/delete`, `/entries/enabled`, `/home` and `/settings`) and the server reads it (`DashboardsRepository.read`) for `GET /api/dashboards`, the offers, the launch routes and the stop route — so what the file
-decides is where THIS server will send a prompt that starts a Claude Code session, and that is why the five POSTs are guarded like every other agents POST and
-why a name is held to `^[A-Za-z][A-Za-z0-9_]{0,23}$`, unique case-insensitively, never `home`, at most eight.
+The `dashboards` document of the `settings` collection lists the dashboards a launch may be sent to, this machine's ("home", the one `BM_AGENTS_URL` names) and
+the remote ones, with the person's presentation of them. `~/.backlog-manager/settings/dashboards.json` is only the first-boot import's source. Only this server
+writes it (`DashboardsRepository.update`, behind the five `POST /api/dashboards/*` routes) and no skill or tool reads it. It decides where this server sends a
+prompt that starts a Claude Code session, so those POSTs are guarded like every other agents POST.
 
-**A file that cannot be imported is never replaced, and no document is the product as it was.** NO document (a fresh install, or a store imported from a missing
-file) is `source: "default"`: home alone, no remote, and every surface the feature adds stays out of sight — `GET /api/dashboards/offers` answers home without fetching any usage, the client draws
-no machine picker, and a request without `machine` is the launch it has always been, byte for byte. That is the promise the whole feature is built around: a
-person who never saves a machine never sees it. A file that cannot be IMPORTED — text that is not JSON, or JSON that is not a plain object (`tick.json`'s
-strictness: a hand-edit in flight is not "no machines") — is left where it is and untouched, the import is retried at every boot, and the store answers
-`unavailable` until it is fixed: the stop-side callers (`homeAloneWhileDown`) read home only and ignore every remote it might have held, while `GET /api/dashboards`, the offers, machines and every launch route answer 503 with the refusal copy (`DashboardsService.stored()`), and the five POSTs answer 503 `<file> cannot be
-imported: <reason> — fix the file and restart; nothing was written`. The same `unavailable` is an unreachable Mongo, where the launch routes and the POSTs answer
-503 `database unavailable` and the stop-side callers carry on as home alone. The stop is the point: importing a bad file as empty would turn a stray comma into "no
-remotes" with nothing left to recover the entries from, and falling back to a last good read would send a launch somewhere the stored value no longer says. A readable file is read forgivingly entry by entry — an
-invalid entry, a case-insensitive duplicate (the first wins) and anything past the eighth is dropped, never an error — because a remote that cannot be
-launched to is a card the person can see and fix, where a thrown error would blank the whole list. That repair is a VIEW, never written back (#349): every
-POST edits the raw object it read and keeps every row and key it did not change — a dropped row, a shadowed duplicate, a ninth entry, a key this version does
-not know — because the old write-the-view shape erased a person's hand-edited row the first time they saved an unrelated setting. The Jira settings' writers
-keep the same contract, by construction (one document per entry). The one exception is a delete, which removes every row of that machine's name, in any case and whether or not it validates (#420):
-a name is one machine case-insensitively, so deleting only the kept row let the next read promote the duplicate it had shadowed into the freed slot, and the
-delete looked like it did nothing. A row of another name — past the cap included — is another machine and stays, the way the Jira settings' `deleteBoard` works.
-An update or a rename holds the same rule for the name it replaces — the old name on a rename (#588): the kept row is replaced in place and every OTHER raw row
-of that old name goes,
-for the same reason — renaming `Box` to `Cox` freed `Box`'s slot and the next read promoted the shadowed `box` into it as a machine nobody had added.
+**A file that cannot be imported is never replaced.** It stays where it is, each boot retries the import, and until it is fixed the store is unavailable: the
+offers, the launches and the writes answer 503, while Stop, release and the reads that can do without the remotes carry on as home alone. Importing it as empty
+would turn a stray comma into "no remotes" with nothing left to recover the entries from, and falling back to a last good read would send a launch somewhere the
+stored value no longer says.
 
-**Tokens are env-only, and no response carries one.** A remote's token is `BM_AGENTS_TOKEN_<NAME uppercased>`, home's is `BM_AGENTS_TOKEN`, and neither is in
-the file, the view or any error: `DashboardsView` carries `tokenSet` (a boolean) and `tokenVar` (the variable's NAME, so the card can say which one to set), and
-an offer is built field by field from the machine so a machine's config, which holds the token, is never spread into it. This is the GitHub and Jira tokens'
-rule applied to a third secret; the file is plain text a person edits and may paste into a bug report, and the variable is what a process manager already
-keeps out of one.
-
-**The write is a compare-and-set on the document's own revision.** `SettingsRepository.update` reads the document, applies the POST's change to the raw value and
-writes it conditional on the `rev` it read — a reader concurrently sees the old complete value or the new complete one. Each POST is a read-modify-write of one field
-family (an entry, the home block, the strategy), so editing one machine never forgets another; and where the old file let the later of two concurrent POSTs win and
-silently drop the other's family, a lost race now re-reads and re-applies once, and a second loss answers 409 `settings changed while saving — try again; nothing was
-written`. The document never holds anything a machine owns: a remote's `host` is the value that machine's claims carry (its `BM_MACHINE_NAME`), recorded here only
-so a stop after a restart can route by it.
-
-**An entry can be switched off, and off means the server does not ask it anything.** Every machine is judged by asking it, and the answer waits for the slowest:
-one laptop that was shut held every launch sheet and the Settings page for the full 5 s budget, and the only way out was Remove, which forgets the entry's URL,
-account, models and place in the order. So the off entry is dropped before the first call, not marked after it. Three choices follow. *Stop and release still
-reach it*, because switching a machine off says "start nothing new there"; the sessions already running there are still this board's, and hiding them from Stop
-would strand them. *The key has one writer*, `/entries/enabled`, and the edit route ignores it, because the edit sheet sends a whole entry it read some time
-ago: if that carried the key, saving a new label would quietly switch a machine back on. *It is not `cfg.enabled`*, which is `BM_AGENTS` — the whole feature
-off, with its own words and setup steps on every surface; folding the two would tell a person to set an environment variable for a switch they had pressed
-themselves. Nothing switches a machine off or on but a person: skipping one automatically after a timeout would hide a machine that had just come back.
+**Tokens are env-only, and no response carries one.** Home's is `BM_AGENTS_TOKEN` and a remote's is `BM_AGENTS_TOKEN_<NAME uppercased>`. What a person saves
+here is plain text they may paste into a bug report; the variable is what a process manager already keeps out of one.
 
 ## Every agents POST is guarded by content-type and origin
 
@@ -2067,472 +2028,24 @@ That reach is why the guard sits at the server root beside `security.ts` and `al
 it, none lists it in `providers:` (Nest registers a `@UseGuards` class as an injectable of the controller's own module), and
 `test/guards/server-layering.test.ts` pins both facts (#593).
 
-## A resume is serialized at three layers
-
-bug-19. On 2026-09-05 two live sessions held one crashed run (`run-20260905-113818`) inside one afternoon, in two different shapes, and earlier that day three
-sessions were spawned against it inside ten seconds. The three were harmless only because a spend limit killed all of them ~600ms in, before any of them reached
-a heartbeat — the design did not stop them.
-
-Two `--resume` sessions on one `run.json` is not a cosmetic race. Both reconcile, both stage-write, and both end in a merge into the run's base; `run.json`'s
-single-writer guarantee is a statement about which PROGRAM writes it, which two instances of that program satisfy while destroying each other's state.
-
-**Why one check could never have been enough.** `--resume` is not a command. `orchestrate.mjs`'s dispatch table has no `resume` entry: it is a prose flow in
-`references/recovery.md` that a session carries out with the ordinary commands. `init` is the only command that takes a lock, and a resume never calls it —
-deliberately, since exit `4` is what `init` answers for the very run file a resume exists to take over. And the fact a check would test does not change fast
-enough to help: a resumed session needs ~90s to reach its first heartbeat, so for that whole window every arriving call re-reads the identical stale run file.
-
-**Layer 1 — the board.** The crashed strip's Resume control had no in-flight guard and, worse, no feedback: a successful resume changed nothing on screen, so a
-click that worked and a click that was swallowed looked identical for a minute and a half. That is what supplies a person's second and third click. It now
-carries a synchronous `busy` flag (the same one `RunControls` already had) and reads `Resuming…` while its own request is out (held, not renamed, while
-another of the component's requests is), and the board's own `resuming` mark holds past the request — see the `noteResume` section above for why that mark's end
-condition had to change from `running` to `running` AND `fresh`. This layer
-alone closes nothing: two tabs, or a click racing a watchdog tick, defeat it.
-
-**Layer 2 — `AgentsService.resume()`.** One lock, `WatchdogEntry.resumeSpawnAt`, on the one method both origins share. Four things about it are decisions, not
-details:
-
-- **Synchronous.** The check and the stamp sit in one run of the event loop, before the method's next `await`. A lock taken after an await is not a lock; it is
-  a check that every concurrent caller passes, which is exactly what `noteBoardResume` — called from the controller, after `await this.agents.resume(...)`
-  returns — could never fix from where it stands.
-- **`RUN_STALE_MS`, not a new number.** The question is "is a resume session believed to be alive in this run", and this app computes liveness once. A resumed
-  session that has not heartbeated in fifteen minutes is dead by the app's own definition and a second resume is then right.
-- **Cleared when the spawn started no session, kept when nobody can say** (#877). After a refusal or a connection never made, keeping the stamp would silence
-  the board's only resume control for a quarter of an hour because the dashboard was briefly down. Grace still covers the failure case, and is untouched — grace
-  is a backoff (write-only from a board click, read only by the sweeper), this is a lock.
-- **Its own code, never `RUN_IN_PROGRESS_CODE`.** That code means "a run is alive for this project, right now", which is false here: the run is crashed and a
-  resume is on its way. Both callers treat that code as a silent success, which is the wrong reaction to being told to wait. The lock's 409 was uncoded until
-  #268 gave it `RESUME_LOCKED_CODE`, because the watchdog has to tell "wait" apart from "refused" (next paragraph).
-
-A consequence to leave alone: with `graceMs` at ten minutes and the lock at fifteen, the sweeper's second attempt is refused at t+10m (no attempt spent, grace
-re-stamped) and lands nearer t+20m. That is correct — the first resume was still inside its own liveness window — and it is pinned by
-`test/watchdog/watchdog-sweep.test.ts`. What is NOT correct, and was until #268, is counting that refusal: it used to log a `failed` line and move bug-35's
-`consecutiveFailures`, so at the five-minute `graceMs` floor and the default cap of 2 the refusals at t+5m and t+10m stood a run down as "stalled" after ONE
-real attempt — the sweeper's own successful spawn spending its refusal ceiling. The watchdog now reads `RESUME_LOCKED_CODE` as "not yet": neither counter
-moves and nothing is logged, and the next try is one grace window on. Raising `graceMs`'s floor to `RUN_STALE_MS` instead was rejected: it would move design
-§5.2's default (ten minutes) along with the floor, and a run whose resume dies early would wait a quarter of an hour where five minutes is enough.
-
-**Layer 3 — the driver lease in the run file.** The durable one, and the only one that can refuse a resume this app never asked for. Occurrence 2 was one
-backlog-manager resume (`claude -p --session-id <new> … -n resume <project>`, this app's spawn) racing a dashboard session-resume
-(`claude -p --resume <existing id>`, `buildSpawnArgs` in the dashboard's own repo). Nothing in backlog-manager requested the second, nothing here can see it,
-and no lock this repo adds to its own server could ever refuse it. The run file is the one component both shapes reach.
-
-`driver: { sessionId, at } | null` is written by `init` and by the new `claim` command and read by every mutating command; `status`, `plan`, `denials`,
-`fix-mode` and `reconcile` stay unchecked, because an evicted session must still be able to find out what happened.
-Identity is `CLAUDE_CODE_SESSION_ID` — the same id
-`backlog.mjs` reads for token accounting, and never a synthetic per-process id, which would present a different identity on every invocation and lock a run out
-of its own second command. **Absent means unclaimed, never locked**: every run file written before this existed lacks the key. An unidentified caller (a
-hand-run terminal) warns and proceeds rather than being refused — refusing would strand the one person recovering a run by hand.
-
-**Two commands take the lease instead of checking it, and that is the rule rather than a hole in it** (review round 1). `abort` and `unpause` are the two whose
-premise is that the previous driver is gone, and guarding them turned the lease into precisely what this section says it must never be — the thing that strands
-a run:
-
-- A crashed run carries the lease of the dead `init` session. `--abort` never claims (its section opens with the bare command), so every abort was refused with
-  `7` — "another session has taken it over", which was false — and `init` refuses any `running` run file, fresh or stale, with `4`. The project was locked out
-  of the orchestrator through every supported path at once.
-- A paused run carries the lease of the session that paused it and then exited. The `--resume` flow reaches `unpause` before `claim`, because a run has to be
-  `running` before there is anything to drive, so a board Resume of a paused run exited `7` on its first write and stopped — task-17's whole pause → resume
-  round trip, with the remaining queue abandoned.
-
-TAKING the lease, rather than merely skipping the check, is what makes this independent of the order the prose prints: an `unpause` that left the old lease in
-place produces a run that is `running`, fresh and foreign-led, which is the one state `claim` refuses — so the brick would have moved one command later instead
-of going away. Both apply `claim`'s own refusal rule, so a run another session is actively heartbeating still refuses both, and the answer there is to pause it
-from the board (a pause needs no lease) and abort the paused run.
-
-The rule lives in the tool rather than in an extra `claim` step in `references/recovery.md`, for the reason SKILL.md gives about prose generally: that file is
-read once by a session that then takes several hundred turns, and a step it skips is a brick. A rule a command applies to itself cannot be skipped.
-
-The guarantee is a deterministic single survivor with no cross-process locking primitive: on a crashed run both resumers may claim, the later write wins, and
-the loser's very next write exits `7` and stops it. Last-writer-wins — the property that makes a racing `stage` dangerous — is what makes `claim` safe, because
-exactly one claim is visible afterwards and every subsequent write is checked against it. `claim` refuses one situation only: a run that is `running`, FRESH,
-and led by someone else. A crashed run is claimable by anybody, which is the point — that is the state a resume exists for, and refusing there would make the
-lease the thing that strands a run.
-
-**A second driver was once this app's own doing, and the fix is a heartbeat, not a process check in the watchdog** (#951). A review runs in the driver's
-foreground and stamped nothing, so one longer than `RUN_STALE_MS` read as a crash, and the sweeper's resume passed all three layers as designed: the run was
-stale, so `claim` was right to grant it. `keepalive` removes the false reading at its source by stamping the run while the review lasts, for as long as the
-driver's own process is in Claude Code's session registry. The other place to ask that question was the sweeper, and it was left alone. The server runs in a
-container, where neither the host's process table nor its registry can be trusted to answer, and `fresh` has more readers than the watchdog — the board's
-`crashed` pill, `init`, `claim` and another machine's Runs page all judge the same stamp — so a check in one of them would leave the rest calling a healthy run
-dead. A driver that dies mid-review still stops being stamped within a minute, and reads as crashed `RUN_STALE_MS` after that.
-
-**The layer-2 lock outlives the sweeper's interest in a run** (review round 1). `resumeSpawnAt` lives on `WatchdogEntry`, and `sweep()` used to prune every
-entry whose run was not `running` — which a `paused` run never is. Any tick, including one armed by a completely different project, deleted the entry and the
-lock with it, and the next Resume click spawned a second session into a run already being resumed. Crashed runs were never exposed, since a crashed run IS
-`status: 'running'`. The keep set now includes `paused`, built in `sweep()` where the payload is read rather than inside `prune()`, so retirement policy stays
-in one place and every genuinely finished status still prunes on the next tick. `test/agents/agents-resume.test.ts`'s paused-lock case passes with or without this — no
-sweep runs inside it — so the pin is `test/watchdog/watchdog-sweep.test.ts`'s own case, which ticks between the two resumes.
-
-Exit `7` rather than `1` for exit `6`'s reason: the reaction is not "fix this call and retry" but stop, write nothing more, exit. `references/recovery.md` says
-so in as many words, and it is the loser stopping on the first refusal that makes the whole thing a guarantee rather than a delay.
-
 ## The watchdog spawns; it never writes the run file
 
-Full design: `docs/superpowers/specs/2026-09-04-orchestrator-watchdog-design.md`.
+On 2026-09-03 `run-20260903-112622` went quiet at its last item (its headless session started a background `sleep` and ended its turn, so the process exited
+under it) and nobody knew for four hours. Every piece worked except a trigger. `WatchdogService` is that trigger and nothing more: it decides _when_
+`/backlog-orchestrate --resume` is spawned, never what the resume does, and it never writes `run.json`. `orchestrate.mjs` stays its one writer, and the resumed
+session's own heartbeat turns the run live again, as if a person had typed the trigger.
 
-On 2026-09-03, `run-20260903-112622` (backlog-manager, four bugs) went quiet at its last item and nobody knew for four hours:
+**Any attempt starts the grace clock; only a success counts against the cap.** A failed spawn waits out grace like a successful one, or a dashboard that is down
+would be asked again on every tick. It does not spend the cap, or a day's outage would exhaust every crashed run before one resume had started. A refusal is
+counted apart, against the same number (bug-35), because one that can never clear would otherwise repeat for as long as the run stayed crashed. The attempts, the
+refusals and the event log live in this server's memory alone: a durable record beside `run.json` would be a second writer in that directory, so a restart
+forgets them and a crashed run can get up to `maxAttempts` more spawns.
 
-| time (UTC) | what happened                                                                                                                                                                                       |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 14:55      | bug-15 enters `reviewing`; the orchestrator dispatches the reviewer subagent                                                                                                                        |
-| 15:02      | the subagent dies: `API Error: 529 Overloaded`                                                                                                                                                      |
-| 15:02:41   | the orchestrator schedules `sleep 120` in the background, prints a status table, ends its turn                                                                                                      |
-| 15:02:46   | the headless `claude -p` process exits — a print-mode session terminates background work a few seconds after its final result. `run.json` stays `status: "running"`, `updatedAt` frozen at 14:58:51 |
-| 15:13      | the run crosses `RUN_STALE_MS` (15 minutes). `RunStrip` renders nothing for a stale run, so the board's only window onto it disappears                                                              |
-| 18:57      | a person types `/backlog-orchestrate --resume` by hand; verdict in 4 minutes, bug-15 merged 19:31                                                                                                   |
-
-Every existing piece had worked: staleness was detected on time, `reconcile` read the disk correctly, and the hand-typed resume finished the item in 35 minutes
-of machine time. The only missing part was a _trigger_ — and the board's silence for a stale run hid the one fact that would have prompted a person to supply
-one. `RunStrip`'s own old doc comment argued, correctly, that a stale run's reported _stage_ can't be trusted (has it moved on three times since, or died
-exactly here?); it then drew the wrong conclusion from that — that the whole strip had to say nothing — when "no heartbeat for 4h" was a fact the payload could
-have stated the entire time. The watchdog (`server/src/agents/watchdog.service.ts`) is the missing trigger and nothing more: it decides _when_ `--resume` is
-spawned, never _what_ `--resume` does, and it is never the run file's writer — that stays `orchestrate.mjs`'s alone (see "The orchestrator's run file has
-exactly one writer" above) — the resumed session's own heartbeat is what turns `run.json` live again, exactly as if a human had typed the trigger themselves.
-
-The user's own ask, verbatim, ahead of any of this being designed: "a self-recovery mechanism that verifies every N minutes if any orchestrator is still running
-… monitors all orchestrators and makes sure that nothing is blocked."
-
-### Armed, idle, off
-
-Three phases, and no standing interval backs any of them:
-
-- **Armed** — a `setTimeout` chain is pending because at least one `run.json` reads `status: "running"`, fresh or crashed alike. Arms on a boot-time scan, on
-  every `GET /api/orchestrator/runs` whose payload already holds a `running` run (the read the board already makes on mount, focus and its own poll), on a
-  successful `orchestrate`/`resume` spawn, and on every `POST /api/agents/watchdog/config` save (`WatchdogService.configure`, since #388), which calls `arm()`
-  and then an unawaited `tick()` regardless of which field changed or what it changed to. That fourth trigger is not a restatement of the first three: `arm()`
-  alone is a no-op whenever a timer is already pending (`watchdog.service.ts`'s own guard, `if (this.timer !== null || this.inFlight !== null) return;`), which
-  is exactly the state a watchdog already watching a crashed-but-disabled run sits in — so an operator flipping `enabled` back on in Settings for an
-  already-crashed run would, without the kick, wait out the already-scheduled next tick (up to a full `tickMs`, a minute by default) before the sweeper acted,
-  rather than see it act on the save itself. `tick()` is fired unawaited not because the spawn it may trigger is unimportant, but because this route's job is to
-  persist a setting and report the state that follows from it — waiting for a live resume spawn, which depends on a third process (the dashboard), would give a
-  settings save the latency profile of a dispatch for no benefit the response body would show. Firing it unconditionally, even immediately after `arm()` may
-  have just started an identical chain, is safe rather than a double-sweep because `tick()`'s own in-flight guard returns the already-running sweep's promise
-  instead of starting a second one. That sweep read its settings before the save, though, so a save during one also marks it out of date (#1027): one more sweep
-  starts the moment it ends, however many saves landed, and a sweep reads the switch and the cap again right before each spawn. Without the second read a
-  person who switched the watchdog off while it waited on the dashboard was told `off` and got a resume all the same.
-- **Idle** — no run file anywhere says `running`; the timer is cleared. A run that finishes normally costs one extra tick, not a lifetime of them.
-- **Off** — `BM_AGENTS` is off (nothing on this server can spawn, so there is nothing to watch for) or `BM_WATCHDOG=off` (the operator's kill switch, below) —
-  no timer ever exists.
-
-A standing `setInterval` was the obvious shape and is deliberately not what shipped. The requirement was that an idle watchdog cost nothing and be _observably_
-idle, and a standing interval fails both halves: it would read every project's run directory once a minute forever on a machine where nothing has run in a
-month, and a Settings State row fed by it could then only ever say "on," never "there is nothing to watch." A chain that exists only while there is something to
-lose track of makes idle a checkable state rather than a claim — and the chain schedules its next link only after the current tick's own awaits resolve, never
-on a bare wall-clock interval, so two ticks can never race the same crashed run for the same spawn.
-
-A run started by typing the trigger with the board never opened for its whole life is never watched; CLAUDE.md already says to start runs from the board, and
-this is one more reason.
-
-### Grace: any attempt starts the clock, only a success counts
-
-The sweeper's own per-run pass checks, in order, `exhausted` before grace, grace before spawn — and the rule that ordering encodes is: **any spawn attempt
-starts the grace clock; only a success counts against the cap.** The two halves close two different failures. Grace applies to a failed attempt exactly as it
-does to a successful one, because a dashboard that is unreachable or out of launch slots would otherwise be re-asked on every single tick for as long as it
-stays down — a retry storm dressed up as monitoring. The cap counts successes only, because those same failures must not _burn_ it either: a dashboard down for
-a day must not leave every crashed run marked `exhausted` without a single resume ever having actually started, or the one thing this feature exists to do would
-silently never happen. `exhausted` is checked _before_ grace so a run that has used its last attempt reads exhausted on the very next tick, rather than making a
-person wait out a whole grace window to be told nobody is coming. The floor on `graceMs` (five minutes) is not a conservative placeholder: the measured time for
-a resumed session to reach its first heartbeat is ninety seconds on a good day (`run-20260903-112622`'s own resume — spawned 18:57:44, heartbeat 18:59:11), and
-the incident this design responds to was itself an overload event, so a resume spawned into the same overload can take several minutes just to run its first
-command.
-
-**bug-35 keeps that half and adds the ledger it was missing.** "The cap counts successes only" is the right answer to an outage and the wrong answer to a
-refusal that can never clear, and nothing in the original rule distinguished the two: a dashboard with remote answers switched off, a revoked token, a project
-the dashboard no longer lists — each answers 409 forever, none of them starts a session, so `attempts` never moved, `watchdogExhausted` read false for as long
-as the run stayed crashed, and the sweeper's only exit was unreachable. Observed as 17 identical `failed` lines over 5h20m, one every twenty minutes, a third
-of the fifty-entry event ring spent saying the same thing while the crashed run they were about to save sat there unresumed and the `stopped`, `spawned` and
-`recovered` lines that would have explained any of it were pushed out. The loop was stable rather than thundering — grace held it to one call per window — which
-is why it survived a whole design review: it cost little and simply never terminated.
-
-So a refusal now moves a SECOND counter, `WatchdogEntry.consecutiveFailures`, and `watchdogFailing(consecutiveFailures, maxAttempts)` is its derivation beside
-`watchdogExhausted`. Three choices in that sentence are load-bearing. **Two counters, not one**, because a refused spawn starting no session is a fact about
-cost: `attempts` is the number of live resume sessions this sweeper has launched, each one a real claim on the run, and a person who raises "Give up after"
-after one genuine attempt and one outage must get the attempt they asked for rather than a slot an outage already spent. **One cap, not a second setting**,
-because the number on that field reads "Give up after" and a person setting it to 3 has said how many times the sweeper may ASK — not how many of those asks
-the dashboard has to accept for the number to mean anything — and it gives a stalled run the same re-entry an exhausted one has, through a control the operator
-already knows. **A rung of its own, not a reuse of `exhausted`**, because `attempts` is 0 in this state and `exhausted`'s line would read "exhausted after 0
-attempts — resume by hand": true, useless, and silent about the refusal that is the actual reason nobody is coming. `'stalled'` is a ninth `WatchdogEventKind`,
-ranked last of the three rungs and logged once per condition behind `stalledLogged`, and its line carries `lastError` because the `failed` events that would
-otherwise explain it are exactly what the next fifty events push out.
-
-The counter is zeroed by anything that proves the run of refusals is over — a spawn that returned a session id, the run heartbeating again, a person's own
-resume from the board — so a transient outage leaves no ceiling behind for the next crash. The `fresh` case clears it on the BRANCH rather than inside the
-`recovered` guard: that guard needs a spawn that started a session, and a run of pure refusals has none, so the one state this field exists for would have been
-precisely the state that never cleared it. `noteBoardResume` clears it for a reason worth stating separately — the stand-down exists to ask a person to act, and a
-person who acts must not be asked again for the same reason the moment their resumed session takes its usual ninety seconds to heartbeat.
-
-**#878 applies the same reading to every flag on the entry.** An entry lives as long as its run, so a flag reset at only one rung of `visit()`'s ladder survives
-any event that leaves the ladder earlier. A usage hold ended by a hand-typed `--resume` left `heldResumePending` set, and the next, unrelated crash got a resume
-free of the cap; `recovered` was set once and never cleared, so a second resume that worked left the feed ending on `spawned`; and a second switch-off logged
-nothing. The `fresh` branch now ends everything that belongs to the crash, and a test compares the whole entry after it, so a flag added later has to be decided
-there. `RUN_IN_PROGRESS_CODE` joined `RESUME_LOCKED_CODE` as a refusal that is not a failure: it says that the run is alive again, and counting it logged a
-`failed` line for a healthy run.
-
-### The Resume coupling: the board offers a hand resume exactly when the sweeper will not
-
-This is the load-bearing rule of the whole feature, and for the length of one branch it was enforced by nothing but two comments.
-
-Two spawns of `/backlog-orchestrate --resume` into one run is the failure it prevents. Nothing else prevents it. `AgentsService.resume()` refuses a _fresh_ run
-— a run that is heartbeating — but says nothing about a second resume of a crashed one, which is the whole state this feature operates in; grace is a backoff
-measured from the last spawn, not a lock, and it only exists inside the sweeper's own bookkeeping. Two concurrent `--resume` sessions each run `reconcile`, each
-stage-write, and each merge, against one `run.json` whose single-writer guarantee (the first invariant in this file) assumes one process — and both end by
-merging to `main`.
-
-What keeps them apart is a coincidence of two rules stated in two places: design §6.1 says the board's crashed strip renders its Resume control only on
-`watchdog.exhausted || !watchdog.enabled`, and design §2.2 says the sweeper's per-run pass returns without spawning on exactly those two conditions (steps 2 and
-3). As shipped, those were two hand-written expressions in two files reviewed as two different tasks, plus prose. The whole-branch review measured what that was
-worth: widening the strip's half to `canResume === true` left the whole suite green.
-
-So the rule is now one function, `watchdogStoodDown` (`shared/agent.ts`), called by the client to decide whether to render the control and by
-`watchdog.service.ts`'s `visit()` to decide whether to return without spawning. The client caller was `RunStrip.tsx`; task-37 deleted it, leaving the sweeper
-the only caller for two merges, and task-38 restored it where §8.4.1 says it belongs: **`RunControls` (`client/src/components/RunControls.tsx`)**, drawn in the
-Runs detail sheet's head. That component is also the Watchdog page's Resume (§8.4.2) — the same component rather than a second control agreeing with it, which
-is why `WatchdogMonitor.tsx` does NOT call the predicate and must not start to: two surfaces, one caller. `test/watchdog/watchdog-coupling.test.tsx`'s reader-list case
-is what holds that, and it is written as an exact set precisely so a third caller cannot be added quietly. Its inputs are single implementations for the
-same reason. `WatchdogStateService.spawningEnabled(config)` is the one answer to "may the watchdog spawn" — it fills the wire's `RunWatchdog.enabled` AND is
-what the sweeper's own gate calls, rather than the sweeper re-testing `config.enabled` under an env check made separately in `sweep()`; that was the second copy
-of a vocabulary, and CLAUDE.md's `isAgentAction` invariant already says which copy goes stale. And `exhausted` is **derived**, never stored — see below.
-
-**bug-35 makes it three inputs, and `failing` is required with no default.** A default would be an opt-out: a caller that left it off would put the board back
-to offering Resume on precisely the runs the sweeper stands down for, which is the coupling failing open — the one direction it must never fail in. The
-compiler is what enforces that, and the one call site it was meant to break is `visit()`'s own object literal. The table in `test/helpers/watchdog-coupling.ts`
-gained a `consecutiveFailures` column and three rows for it, the middle one being the bug's own state: three refusals against a cap of three with `attempts`
-still 0, hand-checked `standsDown: true`, a verdict the shipped code answered `false` to forever.
-
-**bug-39 narrows the biconditional to an implication, in the safe direction.** A stop request suppresses BOTH sides: the sweeper returns before it reaches
-this predicate at all, and `RunControls` draws no Resume in any branch. So "offers a Resume" is now a SUBSET of "the sweeper will not spawn", never a
-superset — the hazard the coupling exists for is a SECOND spawn, and a client offering none cannot cause one. `stopRequested` is deliberately not a third
-input here: this predicate being TRUE is what makes the board offer the control, so a stop expressed through it would light the button up on exactly the runs
-a person just stopped. See "A stop is the control file's second kind" above.
-
-Pinned by two suites and one table, because no single `it` can hold both halves (one needs jsdom and a React tree, the other a real Nest app):
-`test/watchdog/watchdog-coupling.test.tsx` drives the predicate against every row of `test/helpers/watchdog-coupling.ts`, renders `RunControls` for a crashed run in each
-row's state and asserts the Resume appears on exactly that row's verdict, and pins WHO reads `watchdogStoodDown` as an exact set.
-`test/watchdog/watchdog-sweep.test.ts`'s own table case arranges the sweeper for the same rows and asserts it spawns iff the row does not stand down. Each row carries a
-hand-checked `standsDown` literal rather than a derived one: without it, both halves would assert only that they agree with `watchdogStoodDown`, which a
-`watchdogStoodDown` broken into a constant would also satisfy — the two sides would move together and stay "coupled" while saying something false. Sharing a
-fixture across suites is against this repo's usual convention, and is the point here: two copies of the table would be two copies of the rule. Each
-suite also sweeps the same rows a SECOND time under a stop request, rather than the table growing a `stopRequested` column: the answer under a stop does not
-vary by row, so a column would be one rule written out once per row.
-
-### `exhausted` is derived from `attempts` and `maxAttempts`, never stored
-
-`entry.exhausted` used to be a boolean the sweeper set `true` once and never cleared, which `annotate()` then published verbatim onto every crashed run's
-payload. The condition it stood for — `attempts >= maxAttempts` — was meanwhile re-derived by the sweeper from a config file it reads FRESH on every tick. Those
-two disagree the moment `maxAttempts` moves, and moving it is not an exotic act: the strip prints "watchdog: exhausted after 1 — resume by hand", and Settings
-has a control called "Give up after" three rows below the Activity list. Raise it, and from the next tick the sweeper falls through its stand-down and — once
-grace from its own `lastSpawnAt` elapses — spawns again, while the payload still reports `exhausted: true` and the board therefore still renders the Resume
-control and still prints "exhausted after 1". One click there is the second resume.
-
-`watchdogExhausted(attempts, maxAttempts)` (`shared/agent.ts`) is now the one derivation, read by the sweeper's stand-down and by `annotate()`, which takes the
-single watchdog-config read its caller (the runs route or the sweep) passes in as `config` and fills `attempts`, `maxAttempts` and `exhausted` from it — so the boolean and the two numbers printed beside it can never
-describe different moments. The generalisation is the part worth keeping: **a stored flag whose inputs are re-read on every tick is a second copy of the answer,
-and it is the copy that goes stale.** This repo already answers that shape with derivation wherever it matters — "Groomed is derived … never stored",
-"Board-versus-Archive is derived … never stored" — and this is the same rule, found the hard way inside a branch where no single task owned both sides of it.
-
-What survives on the entry is `exhaustedLogged`, and it is strictly smaller than what it replaces: a guard for the once-per-condition `exhausted` event, which
-only a per-entry flag can provide because the event log is a ring buffer that cannot answer "did I already say this" once fifty other lines have pushed it out.
-The sweeper clears it again the tick the derivation reads false, so a run whose cap was raised and then spent again says so a second time rather than exhausting
-in silence. It is a record of what was logged, never of what is true.
-
-### A board resume is a spawn attempt: grace yes, cap no
-
-`POST /api/agents/resume` with `origin: 'board'` spawns the same session through the same method as the sweeper's own resume, and used to leave no trace in
-`WatchdogStateService` at all. The immediate consequence was reachable in one click: `AgentsController.resume` calls `arm()` right after a successful spawn,
-`arm()` can drive a tick synchronously as far as its own grace check, and that tick found the same still-crashed run (a resumed session takes ~90 seconds to
-reach its first `heartbeat`) with no entry, `lastSpawnAt === null`, and so spawned a second `--resume` of its own. The quieter consequence was that Settings'
-Activity list — the answer to "where do I see that it ran" — silently omitted every resume a person started.
-
-`WatchdogService.noteBoardResume(project, sessionId)` closes both. It is called from the controller, beside the `arm()` it must precede, and at controller level
-for the same reason `arm()` is (RULING R3): `WatchdogService` injects `AgentsService`, so the reverse edge would be a cycle Nest cannot construct.
-
-It stamps `lastSpawnAt` and pushes a `spawned` event; it deliberately does **not** increment `attempts`. Design §1 defines grace as "the interval after any
-spawn attempt or failure during which the run is left alone", and a board resume is a spawn attempt by that definition — the same definition under which a
-_refused_ watchdog spawn already stamps the clock. The cap is a different question with a different answer. §1's "Attempt — a resume spawn that returned a
-session id" is written inside §2.2's per-tick loop, about the sweeper's own spawns, and reading it to include this one costs two things it never meant to spend:
-`attempts` feeds the strip's "attempt 1/2" and "exhausted after N" sentences, which would then count spawns the watchdog never made; and — the real damage — the
-Resume control renders precisely when the watchdog has stood down, so counting hand resumes would let a person walk a run's cap to `maxAttempts` using the only
-control the board offers them, permanently retiring the automation on a run it may never have tried at all. Grace asks "is a resume session already on its way
-into this run", which a board resume is; the cap asks "how many times has the watchdog tried on its own before asking a human", to which a board resume is the
-answer, not an instance.
-
-### In-memory state, and what a restart costs
-
-Attempts, phase and the event log live only in `WatchdogStateService`'s memory (`server/src/orchestrator/watchdog-state.service.ts`), lost on every restart,
-deliberately. The alternative — a durable attempt record beside `run.json` — was rejected because the whole run-file design exists to have exactly one writer in
-that directory, and a second writer there, just to count "how many times has the watchdog tried this," would be a permanent structural exception for state that
-does not need to survive a restart to do its job. The cost is bounded and named rather than hidden: a restart forgets every attempt already spent, so a crashed
-run can receive up to `maxAttempts` _more_ spawns after one restart than the cap alone would otherwise allow. That is a bounded over-eagerness, not an unbounded
-pile-up — the price of not teaching a second file how to survive concurrent writers.
-
-### The settings-file exception, and why it is a directory mount
-
-The run watchdog's four knobs (`WatchdogConfigRepository`, `server/src/orchestrator/watchdog-config.repository.ts`) were the first thing this server ever wrote:
-every other JSON file it reads belongs to a skill's own CLI — `registry.json` to `backlog.mjs`, a project's `run.json` to `orchestrate.mjs` — and neither skill has
-anything to say about how eagerly _this server_ watches for a crashed run, so there was no existing single-writer file for the setting to join. Env vars alone
-would have worked too, at the cost of editing `.env` and restarting the container for every change; the user asked for Settings, which needs a store a
-server-side write can actually reach. That store was `settings/watchdog.json` and is now the `watchdog` document of the `settings` collection in MongoDB, where
-the same reasoning picks the database: the server's own settings (the watchdog, the tracker and GitLab sync intervals, the time zone, the `table-columns`
-widths, the dashboards and the Jira settings, below) are state THIS server owns, and one database with compare-and-set writes replaces a handful of files each
-with its own atomic-write and
-unreadable-file rule. The files are the first-boot import's source only (`MigrationService` renames each `<name>.migrated-<ISO>` after importing it).
-
-`docker-compose.yml` still mounts `~/.backlog-manager` read-only for everything else and keeps one nested mount, `~/.backlog-manager/settings`, read-write: it is
-now the home of what the server still writes as files — `tick.json`, `review.json`, `headless.json` and `orchestrator-control/` — and of the import's source
-files and their renames. It is a mount of the _directory_, not of one file, for a mechanical reason: bind-mounting a path that does not yet exist on the host
-creates a directory of that name, never a file — mounting a file directly would either fail on a fresh machine or silently create a directory where a file was
-expected, either way.
-
-Since #461 the mount is pinned rather than remembered: `test/guards/server-write-paths.test.ts` resolves every server writer's default path and fails unless the
-most specific `docker-compose.yml` mount covering it is read-write, and fails on any `server/src` module that writes a file without a row in its table. It
-exists because `jira-links.json` once defaulted outside `settings/`, in the read-only mount, and every save failed into a log line until #460 moved it.
-
-Some of `settings/` is read by a skill's tool as well: `settings/orchestrator-control/`, the pause request (task-17, see "A pause request is a file
-the server writes and the tool reads" above), `settings/tick.json` (#378, read by `skills/backlog-tick/tools/tick-breaker.mjs`), `settings/review.json` (#507,
-below) and `settings/headless.json` (#625, below). Each is still written only by this server — the exception is to the
-"nothing under here is ever read by a skill" half of the sentence, not to the single-writer half. What moved into the database is read by NO skill: no skill,
-`jira.mjs`, `tick.mjs`, `review.mjs` or `orchestrate.mjs` ever talks to Mongo.
-
-The tracker sync intervals (#17, `TrackerSyncRepository` over the `trackerSync` collection; `server/src/tracker/sync-config.util.ts` keeps the file's path for the import)
-are each connected repo's sync interval on this machine. They joined the server's own settings for the watchdog's reason — it is how eagerly THIS server asks
-GitHub, which no skill has anything to say about and which would differ between two machines on one repo, so it cannot live in the committed marker — and follow its
-posture: read fresh, never cached, every failure reading as the default (`15s`), one writer (`write`, reached only from `POST /api/trackers/sync`). It is one
-document per repo rather than a map in one document, because a repo name holds a `.`, which a `$set` by path cannot address, and one document per repo makes each
-write single-document: the whole-map rewrite that once forced #270's refusal ("rewriting from `{}` would silently reset every other repo to `15s`") cannot happen
-by construction. What survives of that refusal is the import's: a `tracker-sync.json` that does not parse is not imported as empty, writes answer 503 until it is
-fixed, and reading it as the default stays harmless. Validation is per entry: a bad value costs its own repo its setting, never a neighbour's. No skill reads it;
-`backlog.mjs` learns of it only through the 409 the server answers while a repo is `off`.
-
-The GitLab sweep interval (#527, `GitlabSyncRepository`, the `gitlab-sync` settings document) is its GitLab twin and takes the same posture — read fresh, cached
-nowhere, every failure reading as the default (`1m`), one writer (`POST /api/gitlab/sync`), a compare-and-set write, a `gitlab-sync.json` that does not parse refused
-at import and left untouched. It is one value, `{ interval }`, not a map, because the GitLab poller reads every mapped project in one sweep. No skill reads it.
-
-The time zone (#241, `TimeZoneRepository` over the `timezone` settings document; `server/src/settings/timezone-config.util.ts` keeps the file's path for the import) holds
-the one zone every device draws the board in. It joined the server's own settings for the watchdog's reason — a value a person sets from Settings, which a
-server-side write must reach — and follows its posture: read fresh, never cached, every failure reading as the default (`null`, each browser's own zone), one
-writer (`POST /api/settings/timezone`). It departs from the other settings on one point: a `timezone.json` that does not parse is recorded `bad` at import
-(imported as nothing, never retried) rather than refused, because it holds one value and the write replaces that value whole — there is nothing a write could lose,
-and the person picking a zone is the repair. A `table-columns.json` that does not parse is treated the same way. No skill reads it.
-
-`settings/review.json` (#507, `server/src/settings/review-config.util.ts`) holds which model and effort review a branch's diff and, optionally, the most group
-reviewers one review runs, and stays a FILE because a skill reads it.
-It follows the time zone's posture point for point — read fresh, never cached, every failure reading as the defaults (`DEFAULT_REVIEW_CONFIG`, flagged `fileError` when the file exists but is
-unusable, so the Settings card can say it was ignored), one writer (`writeReview`, reached only from `POST /api/settings/review`, which answers a body
-`parseReviewConfig` refuses with a 400 and writes nothing), written through `writeJsonAtomic`, and replaced rather than refused when it does not parse. It
-departs on one point: a skill reads it. `skills/backlog-review/tools/review.mjs` reads the same file (both honour `BM_REVIEW_FILE`) when a launch passes no
-`--review-*` flag, and warns and falls back to the same defaults on a bad one, so the board and the skill agree on what is in force; it never writes it.
-
-`settings/headless.json` (#625, `server/src/settings/headless-config.util.ts`) holds the plugin allowlist an orchestrator run's per-item sessions load, and stays a file for the same
-reason. It follows `review.json` — read fresh, never cached, one writer (`writeHeadless`, reached only from `POST /api/settings/headless`, which answers a body
-`parseHeadlessConfig` refuses with a 400 and writes nothing), written through `writeJsonAtomic`, and read by a skill's tool:
-`orchestrate.mjs headless-settings` reads the same file (both honour `BM_HEADLESS_FILE`) at every per-item launch and never writes it. It departs from
-`review.json` on the unreadable file, both ways: the tool reads it as "trim nothing" rather than as the defaults, because guessing which plugins a person meant
-to keep is how a run loses one it needed; and the writer refuses it with a 409 rather than replacing it, because a board write over a file the tool is
-ignoring would silently switch trimming back on. The default list, the name shape and the cap are a hand twin in the tool — a skill's `tools/` imports
-nothing from `shared/` — pinned by `test/guards/headless-twin.test.ts`.
-
-Two switches guard the watchdog, and they answer different questions. `WatchdogConfig.enabled` (the setting's own field, read fresh on every tick) is the
-_user's_ switch: a disabled watchdog still arms, ticks and reports the crashed run it would have resumed — it only withholds the spawn, which is what keeps the
-strip's "off — resume by hand" clause an honest fact rather than a guess produced by nothing watching at all. `BM_WATCHDOG=off` is the _operator's_ switch: no
-timer, no reads, no spawn, full stop. It exists for one concrete, verified reason — the sweeper's boot-time scan reads `orchHome()`, which for a jest suite
-with `BM_ORCH_HOME` unset (`test/helpers/env.ts` gives it a temp default since #941) resolves to the developer's _real_ orchestrator directory.
-This was not a hypothetical: while implementing the sweeper, a read
-of that real directory (read-only, no writes) turned up a live, currently-heartbeating run — `run-20260904-210004`, heartbeat 28 seconds old at the time, which
-was the very run executing this feature's own implementation plan. Had `test/helpers/env.ts` not defaulted `BM_WATCHDOG=off` for every suite first, any test
-that builds `AppModule` with `BM_AGENTS` on would have armed a live sweeper against that directory for the length of every `pnpm test` run — not a stubbed
-spawn, a real `claude -p` session against the developer's own repository. The helper treats an _empty_ `BM_WATCHDOG` the same as absent (`||=`, not `??=`) for
-the identical reason: a shell that exports `BM_WATCHDOG=` with nothing after the `=` is not "off" under `watchdogEnvOff`'s strict, trimmed comparison, and would
-otherwise slip past the one guard meant to catch exactly that.
-
-### The declined prevention layer
-
-Two ways to stop the incident's mechanism at the source were offered and **declined for this round**: a plugin `Stop` hook that could refuse to let an
-orchestrator session end its turn while its own run is `running`, and a `SKILL.md` rule banning `run_in_background` inside the orchestrator entirely. Either
-would have kept `run-20260903-112622`'s own headless session from exiting mid-`sleep` in the first place. Declining them was a deliberate trade, not an
-oversight: the sweeper covers the _outcome_ of a crash, not its cause, so the incident's exact mechanism can still recur — it is now bounded to roughly
-`RUN_STALE_MS` (15 minutes) plus one `tickMs` of dead time plus one resume session's own context floor (~50k tokens, headless) per crash, rather than prevented
-outright. Both declined layers stay on the table for a later round; this design's premise is that sweeping the outcome was enough to close the four-hour gap the
-incident actually produced, without also having to get a hook or a skill-prose rule right on the first try.
-
-### A crashed run renders as crashed, never as nothing
-
-A crashed run renders as crashed, never as nothing. Supersedes the strip's old doctrine that a stale run must render nothing because its stage can't be trusted
-— right about the stage, wrong that the whole strip had to go silent; a run sat crashed for four hours behind exactly that silence.
-
-The surface states only facts the payload carries: heartbeat age, the _last reported_ stage (never claimed current), and the watchdog's own verdict
-(`lib/run-watchdog.ts`'s `watchdogClause`). Badges, card run bars and `runClaimBlock` stay freshness-based — a crashed run does not stop being a live claim on
-its item just because the board now says so out loud.
-
-**Where that surface is, since task-38** (DESIGN.md §8.4.1's moved-rules table): the Runs page's **Live sheet row** — a `--red` dot, a `crashed` pill, and a
-second amber line carrying all three readings at once (`no heartbeat for <age>`, then `last reported <id> at <stage>` or `all items at rest`, then
-`watchdogClause`'s sentence). They travel together in ONE element (`runs-live-crashed-<runId>`) on purpose, and the suite asserts the line rather than three
-nodes, because three independent assertions would let a later edit drop one of them silently and the row would then say less than the strip it replaces did. A
-crashed run is a Live row and never a History one — a run reaches History when it has FINISHED, not when it has stopped reporting — and its detail sheet carries
-the rest.
-
-**The Runs view says the same thing off the same payload** (bug-29): `mergeRuns` no longer filters the live map on `fresh`, so `MergedRun.live` is the DATA
-authority ("does the payload have an entry at all") while `MergedRun.isLive` stays the PRESENTATION gate ("`fresh`") — since task-38 the only thing reading it
-is the breathing dot, and nothing else does. Which SHEET a row is in is decided by `splitLive` on "does the payload still list this run as `running` or
-`paused`", freshness deliberately excluded: gating that on `fresh` is what used to drop a crashed run into history among finished ones, where a reader scanning
-for trouble does not look. It had to be split because the two fields answer different questions: `status` says whether the run is over, `fresh` says whether the
-heartbeat is recent, and a healthy run can outlast `RUN_STALE_MS` between two heartbeats — a merge still can, and a review did until `keepalive` (#951) — (57
-gaps over 15 minutes across this machine's archived runs when this was measured, worst two 249 and 206 minutes). Gating the data on `fresh` handed those windows
-to `useOrchestratorArchive`, which by design never polls, while the 5s live poll kept arriving and being discarded — so the one surface built to watch a run
-happen froze until a reload.
-
-Both status badges (the Runs row, the detail sheet's `status` fact) read `crashed` through `runStatusChip` (`lib/run-stage.ts`), the one implementation of that
-substitution, derived from the live entry and never from `authority` — an archive record carries no `fresh` field and must keep printing its recorded status.
-The DOT beside each reads `runDotTone` (same file), which is one function for the same reason: three surfaces draw it, and every finished run gets no tone at
-all rather than a third colour, because a dot alone cannot tell `done`, `aborted` and `failed` apart and three shades of one dot is the encoding §5 rules out —
-the WORD carries which ending it was.
-
-`crashed` is **not** a sixth `RunStatus`: `RUN_STATUS_GLYPH`/`RUN_STATUS_CLASS` stay exhaustive over the five wire statuses, and the `runs` figure's own
-five-status line still counts a crashed run under `running`, because that is a tally over the archived corpus rather than a claim about any run right now.
-
-`useOrchestratorRuns` polls while any run is `running`, fresh or not. Widened from "any run is fresh" — a crashed run's attempt counter, error text and the
-moment it goes fresh again would otherwise wait for a window focus, and the crashed row would read as a screenshot instead of something live.
-It also polls while the payload's `remoteStarting` is non-empty (multi-dashboard): a `Starting on <machine>` row is cleared by the SERVER's rules, with no run
-file of this machine's to tell the client, so without the poll the row would sit until something else woke it. It arms the same single coalesced request, never
-a second one in flight.
-
-With nothing live it has no timer, so a run started from a terminal reaches the client on the next mount or focus. That is accepted everywhere but Runs ›
-Watchdog, the one page that claims to be watching (#851): it stayed on `no running run` through a whole run, and since `GET /api/orchestrator/runs` is also what
-arms the sweeper for such a run, a crash in that window was not swept either. The page therefore asks for the runs on each watchdog status that is not `armed`
-or names an id the payload does not show running. It is keyed on the status and not on the payload, because an id the server watches and never lists would
-otherwise have every answer start the next read. Arming from `GET /api/agents/watchdog` instead was rejected: the list would still be empty, and a second route
-would have a side effect.
-
-#### Which object describes a run right now — the three tiers behind `pickAuthority`
-
-`pickAuthority` (`client/src/lib/run-authority.ts`) is the ONE rule for "which object describes this run right now", shared by `RunsView.tsx`'s Live and History
-rows and `RunDetail.tsx`'s detail sheet beside them. It exists because a whole-branch review found the two disagreeing about exactly that: a live-backed row
-printed its merged/total and status off a minutes-stale archive snapshot while the detail pane beside it read the 5s live poll, and a run that had just finished
-kept reporting `running` in the pane — elapsed time still climbing — because the pane fell back to that same stale snapshot the instant its `live` prop went
-`null`, instead of using the run file it had _already re-fetched_ for exactly that transition. Both defects were one root cause wearing two faces: two call
-sites each hand-rolling their own `??` chain, free to disagree about the order.
-
-Up to three views of the same run can exist at once, in _decreasing_ order of freshness:
-
-1. `live` — this run's entry from `useOrchestratorRuns`' 5s poll, present whenever the payload carries one at all. The endpoint re-reads each project's
-   `run.json` per request, so an entry exists for as long as that file is the project's current run, whatever its status and however long ago it last stamped a
-   heartbeat. The freshest thing either component can hold, by construction. This tier used to be built and documented as "present only while the server's
-   `fresh` check says the process is still being heard from", which is what bug-29 removed: freshness is a separate field on the entry, and a `running` run in a
-   long review or merge step routinely goes un-fresh while its file goes right on recording real stage stamps. Both callers now pass a possibly-stale entry here
-   on purpose — `live` is the DATA authority ("what does the newest read of the file say"), and whether anyone is still hearing from the process is a separate,
-   presentation-side question (`fresh`, `isCrashed`) that no caller asks this function to answer.
-2. `fetched` — a full run file `RunDetail` fetched on demand (`fetchArchivedRun`) for the currently-selected run. It lands strictly _after_ whatever
-   `useOrchestratorArchive` last held, being a fetch triggered by that selection and so always initiated later, which is why it is at least as fresh as the
-   archive snapshot below whenever it exists. It is also the one thing that can ever correct a run whose live entry has gone away: an entry disappears once that
-   run's `run.json` is no longer the project's current file (`init` archives it into `runs/` before writing the next run's), and a freshly re-read run file
-   still tells the truth about it.
-3. `archive` — `useOrchestratorArchive`'s own snapshot, fetched only on mount and window focus; see that hook's own doc comment for why it carries no poll of
-   its own. This can be minutes stale for a run that is still moving, or for one that moved _and finished_ since the last fetch, which is exactly the case
-   `fetched` exists to correct.
-
-`RunsView`'s list rows have no `fetched` tier at all — fetching every row's full run file just to paint a list would be the "fattening the live poll" cost the
-design doc's own API-shape decision rejected — so for them the rule collapses to `live ?? archive`. That is not a second rule; it is the same function with its
-middle argument omitted, which is exactly why both callers reach for the one function rather than writing their own two- or three-argument `??` chain. A reader
-changing the precedence has one function to change, not one function to find and one more to remember exists.
+**`~/.backlog-manager/settings` is mounted read-write, as a directory.** `docker-compose.yml` mounts the rest of `~/.backlog-manager` read-only. A directory and
+not a file, because bind-mounting a path that does not yet exist on the host creates a directory of that name. `test/guards/server-write-paths.test.ts` fails a
+server writer whose default path no read-write mount covers (#461). Under it only the server writes, and skills' tools read the pause requests in
+`orchestrator-control/`, `tick.json` (`backlog-tick`), `review.json` (`backlog-review`) and `headless.json` (`backlog-orchestrate`). What the server keeps in
+MongoDB, the watchdog's own settings among them, no skill reads.
 
 ## A session's cost is recorded per transcript, and a transcript's identity is its file name
 
@@ -3047,7 +2560,7 @@ reach (`jira/` keeps its own host rule, stated in its token section below), noth
 `owner/name` over GitHub's own character set, neither half only dots) before it is interpolated into a path. A repo string arrives from a marker file someone
 committed, which is not a trusted input just because it is not a request body.
 
-**Armed, idle, off — the watchdog's shape, for the watchdog's reasons.** `TrackerPollerService` is a `setTimeout` chain, never a `setInterval`: the next tick is
+**Armed, idle, off — the watchdog's shape, for the watchdog's reasons** (`watchdog.service.ts`'s header). `TrackerPollerService` is a `setTimeout` chain, never a `setInterval`: the next tick is
 scheduled after the current tick's awaits complete, so two ticks can never overlap by construction, and a tick waiting on a slow `api.github.com` can never be
 re-entered by its own successor with two syncs racing for one repo's cache. It arms only while at least one registered project resolves to `github` AND a token
 is present, and disarms on the tick that finds either half missing. A standing interval against a registry where nobody has connected anything is exactly the
@@ -3059,8 +2572,8 @@ every arm reads the whole `trackerSync` collection, and so did every `summary`, 
 one home for the GitHub, Jira and GitLab pollers' timer, joined sweep, mid-sweep re-arm and hard stop: the three had been hand-copies, and the copies drifted — the Jira one
 lacked the GitLab one's catch until #712 and the GitHub one until #822, so a throw inside its sweep ended the loop until the next board read re-armed it.
 
-**Since #17, "connected" means connected and on.** Each repo has a sync interval (`15s`, `1m`, `5m`, `off`; see the settings-file exception for where it
-lives), and `shouldPoll` is a token plus at least one connected repo that is either not `off` or still owed its cold-boot sync. That one sync is the exception
+**Since #17, "connected" means connected and on.** Each repo has a sync interval (`15s`, `1m`, `5m`, `off`; kept in the `trackerSync`
+collection), and `shouldPoll` is a token plus at least one connected repo that is either not `off` or still owed its cold-boot sync. That one sync is the exception
 `off` carries: a never-filled cache would leave an `off` repo's columns empty behind `connecting…` forever, a worse lie than a stale age, so the first sweep of a
 process fills it once and every later one skips it. A machine whose every repo is `off` therefore disarms after those syncs, and `POST /api/trackers/sync`
 calls `arm()` so that turning one back on restarts the chain. The tick stays `TRACKER_POLL_MS`, and all four intervals are multiples of it, so the tick is the
@@ -3348,7 +2861,7 @@ The Jira integration ([spec](../superpowers/specs/2026-10-15-jira-integration-de
 prompts in MongoDB — `jiraBoards`, `jiraRepos`, `jiraRepoDefaults`, `jiraSkills` and `jiraBuiltinModels`, one document per entry, plus the `jira-extra` document of the `settings`
 collection for the keys of the old file this code does not know. Until the state moved there it was `~/.backlog-manager/settings/jira.json` (`BM_JIRA_FILE`),
 the fourth file under `settings/` and the first one a person was expected to edit by hand as well as through the server; that file is now only the first-boot
-import's source (renamed `jira.json.migrated-<ISO>` once imported). It takes the tracker sync's posture (the settings-file exception above): read fresh on every
+import's source (renamed `jira.json.migrated-<ISO>` once imported). It takes the tracker sync's posture: read fresh on every
 use, cached nowhere, one writer — the server, through eight routes, `POST /api/jira/boards`, `/boards/delete`, `/repos`, `/repo-defaults`, `/skills`,
 `/skills/delete`, `/skills/order` and `/builtin-models` — and a hand-edit now means `mongosh`, whose result the readers are built to survive.
 

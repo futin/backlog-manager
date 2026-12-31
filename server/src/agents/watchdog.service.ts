@@ -94,6 +94,12 @@ import type { OrchestratorRunsPayload, WatchdogConfig, WatchdogStatus } from '..
  * receive up to `maxAttempts` MORE spawns after one. That is a bounded
  * over-eagerness; a second writer in the orchestrator's own directory would
  * be a permanent structural exception.
+ *
+ * ## What was declined
+ *
+ * Stopping a crash at its source (a plugin `Stop` hook refusing to end an orchestrator session's turn while its run is `running`, or a skill rule banning
+ * `run_in_background` there) was declined: the sweeper covers the OUTCOME of a crash, not its cause. So the 2026-09-03 incident can recur; it now costs about
+ * `RUN_STALE_MS` plus one `tickMs` of dead time and one resume session's context, instead of waiting for a person to notice.
  */
 @Injectable()
 export class WatchdogService implements OnApplicationBootstrap, OnApplicationShutdown {
@@ -535,7 +541,8 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     // exactly the freshness `runs()` already computed against RUN_STALE_MS.
     // No second threshold is derived here, on purpose — the strip, the
     // resume route and this sweeper must never disagree about which runs are
-    // dead (CLAUDE.md's "one freshness number").
+    // dead (CLAUDE.md's "one freshness number"). Nor is the driver's process looked for, as `claim` does (#951): from a container this server cannot trust the
+    // host's process table or registry, and `fresh` has more readers than this sweeper, so a long step stays fresh because the driver's `keepalive` stamps it.
     const entry = this.state.upsert(run.runId, run.project);
 
     // 1b. bug-39 — a person asked for this run to END, and nothing resumes a
@@ -838,7 +845,8 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
       // after ONE real attempt at graceMs 300000. Nothing moves and nothing is
       // logged: `lastSpawnAt` is already re-stamped above, so the next try is
       // one grace window on — at the five-minute floor the third such window
-      // is the one past the lock.
+      // is the one past the lock. Raising the `graceMs` floor to `RUN_STALE_MS` instead was rejected: it would move the ten-minute default, and a resume that
+      // died early would wait 15 minutes where 5 is enough.
       //
       // #878 — nor is `RUN_IN_PROGRESS_CODE`: the run began heartbeating between this sweep's one `runs()` read and this spawn, so there was nothing left to
       // resume. The next sweep takes the `fresh` branch and settles the entry there.

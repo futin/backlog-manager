@@ -1112,7 +1112,8 @@ export function watchdogFailing(consecutiveFailures: number, maxAttempts: number
  * call site that has not been considered, which is the intent.
  *
  * A usage-limit hold is deliberately not an input: the sweeper defers its spawn under one rather than standing down, so a hold by itself never brings a Resume
- * up.
+ * up. Nor is a stop request: `true` here is what makes the board offer Resume, so a stop passed through this would light the button on exactly the runs a
+ * person just stopped. The sweeper and `RunControls` both drop out on `stopRequested` without asking.
  */
 export function watchdogStoodDown(w: { enabled: boolean; exhausted: boolean; failing: boolean }): boolean {
   return w.exhausted || w.failing || !w.enabled;

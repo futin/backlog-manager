@@ -23,8 +23,8 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null &
  * The dashboards settings, the `dashboards` settings document instead of `settings/dashboards.json`. `dashboards` is a `refuse` store: a file that does not parse
  * is never imported as empty, and every write answers the refusal copy until the file is fixed (the import is retried at each boot).
  *
- * `read` never throws, because two callers need a VALUE while Mongo is down — Stop and release read it as "home alone" and carry on (the fail-closed posture the
- * old unreadable file had: a remote is only ever IGNORED, never invented). Every other caller turns `unavailable` into a 503 itself. `update` throws
+ * `read` never throws on an unavailable store, because some callers need a VALUE while Mongo is down — Stop and release read it as "home alone" and carry on (a
+ * remote is only ever IGNORED, never invented). The others turn `unavailable` into a 503 themselves. `update` throws
  * `DatabaseUnavailableError` (or `SettingsConflictError` after the compare-and-set's one retry) and is the only write path.
  */
 @Injectable()

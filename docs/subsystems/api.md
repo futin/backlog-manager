@@ -512,7 +512,8 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
 when its `url` is Home's own dashboard (`isThisMachine`, `shared/local-dashboard.ts`), and carries `accountId`, its pick, `null` for none and always for a
 remote. A local entry is this machine with another account: it launches by Home's path with its own `account`, its offers are judged like Home's, its health
 is Home's, and `/entries` takes `accountId` on it by `/home`'s rules below, plus `400 a dashboard on this machine picks its account; it takes no account text`;
-`accountId` on any other entry is `400 accountId is only for an entry on this machine's dashboard`. The file's rules are in
+`accountId` on any other entry is `400 accountId is only for an entry on this machine's dashboard`. How the stored value
+is read and edited is in `dashboards-file.util.ts`; who writes it is in
 [invariants.md](invariants.md#the-dashboards-setting-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced).
 
 `POST /api/dashboards/entries/enabled` with `{ name, enabled }` switches one entry off or on and makes no outbound call. An entry that is off is never contacted

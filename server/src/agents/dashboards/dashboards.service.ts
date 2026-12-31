@@ -95,10 +95,10 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null &
  * route. Every read goes to the repository per call and the token env var is read per call too — nothing here is cached, so an edit or an exported token is
  * seen by the next request, and a test overriding either between cases needs no reset.
  *
- * While the store is unavailable (Mongo down, not yet imported, or its file refused) every method answers 503 — a launch, an offer, a Settings read or write —
- * EXCEPT the two stop-side callers (`ItemsAbortService`'s Stop and release), which pass `homeAloneWhileDown`: they read the list as home alone, the fail-closed
- * posture the old unreadable file had (a remote is only ever ignored, never invented), so a session this machine started can still be stopped with the
- * database down while one dispatched to a remote answers its "no longer configured" 409.
+ * While the store is unavailable (Mongo down, not yet imported, or its file refused) a launch, an offer and a Settings read or write answer 503 — EXCEPT for a
+ * caller that passes `homeAloneWhileDown` and can do without the remotes: Stop and release above all, a run's abort launch, and reads of home or of a label.
+ * Those read the list as home alone (a remote is only ever ignored, never invented), so a session this machine started can still be stopped with the database
+ * down while one dispatched to a remote answers its "no longer configured" 409.
  *
  * The reader silently DROPS a duplicate name and a ninth entry (a hand-edited file must not take its good rows down with it), which makes the write routes the
  * only place a person ever learns of either — so the upsert refuses both as a 400 and never writes such a file. Body checks that need nothing from the file run
@@ -368,7 +368,9 @@ export class DashboardsService {
   /**
    * The off switch, and its only writer. It changes one key of the raw row the view drew — `enabled: false` for off, no key for on — so an unknown key, an
    * invalid row and a shadowed duplicate all stay as they were. Nothing is asked of the machine itself: the switch exists for one that does not answer, and
-   * a save that waited on it would be the very stall it removes. Exact name or a 404, `deleteEntry`'s rule; Home has no row, so it cannot be switched off.
+   * a save that waited on it would be the very stall it removes. Before it, one shut laptop held every launch sheet and the Settings page for the whole time
+   * budget, and the only way out was Remove, which forgets the entry. Nothing flips the switch but a person: skipping a machine after a timeout would hide one
+   * that had just come back. Exact name or a 404, `deleteEntry`'s rule; Home has no row, so it cannot be switched off.
    */
   async setEntryEnabled(body: unknown): Promise<DashboardsView> {
     if (!isPlainObject(body)) throw bad('bad body');

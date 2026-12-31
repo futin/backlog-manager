@@ -164,7 +164,8 @@ export function WatchdogMonitor({
   // sweeper for such a run (`WatchdogStateService.observe`) where `GET /api/agents/watchdog` only reports, so a page that asked for the status alone could
   // watch an unarmed sweeper through a whole run. Each landed status that leaves the payload in doubt therefore asks for the runs once: any phase but `armed`,
   // or an armed sweeper watching an id no `running` run here accounts for — `orphans` below, the same test the placeholder row is drawn by, so a run the
-  // payload still lists as paused after a terminal resumed it counts too.
+  // payload still lists as paused after a terminal resumed it counts too. Arming from `GET /api/agents/watchdog` instead was rejected: the list here would still
+  // be empty, and a second route would have a side effect.
   //
   // Keyed on `status` ALONE, which is a new object per landed read, so this costs at most one runs read per watchdog read. `runs` and `onRunsStale` are left
   // out on purpose: with `runs` in the list, an id the server watches and never lists would have each answer start the next read, as fast as the API replies.
