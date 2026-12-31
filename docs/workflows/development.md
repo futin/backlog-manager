@@ -51,7 +51,8 @@ from the same dev image and receive the source through a bind mount, so a code c
 `docker:up` builds with Docker's layer cache, so neither it nor `docker:sync` is a rebuild from scratch. For that, run `docker compose build --no-cache` and
 then `pnpm run docker:sync`. When the dependencies in the container are stale, delete only their volume: `docker compose down`, then `docker volume rm` with the
 full name `docker volume ls` prints for the one ending in `backlog-manager-node-modules`; the next `docker:up` fills it again from the image. Do not reach for
-`docker compose down -v`: it deletes the `mongo-data` volume too, and with it the board's settings and Jira state.
+`docker compose down -v`: it deletes the `mongo-data` volume too, and with it the board's settings and Jira state. It leaves the `.migrated-*` copies under
+`~/.backlog-manager/settings/` ([api.md](../subsystems/api.md#database--the-state-store)).
 
 `pnpm run docker:run` is the same stack without the development half ([`docker-compose.run.yml`](../../docker-compose.run.yml)): one app container beside
 `mongo` builds both halves and serves the client on the same web port, using less memory than the watch-mode pair because no watcher and no Vite run. It tears

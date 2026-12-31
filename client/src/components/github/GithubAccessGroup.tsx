@@ -10,8 +10,8 @@ import { splitReach } from '../../lib/pr-layouts';
  * person goes to fix a connection, so the PRs page's `N repos hidden` note links here rather than explaining itself.
  *
  * **Two lists, two pills, one fix note.** `Not readable` (a `bad` pill, `N without access`) is the repo the page hides; `Checks not readable` (a `warn` pill,
- * `N without checks`) is a repo the page draws with every PR's checks `unknown` — a fine-grained token without `Checks` and `Commit statuses` reads a private
- * repo's PRs in full and is refused that one field, which until 2026-11-02 the server took for a refusal of the repo. Warn and not bad because the PRs are
+ * `N without checks`) is a repo the page draws with every PR's checks `unknown` — a fine-grained token without `Actions` and `Commit statuses` reads a private
+ * repo's PRs in full but not their checks; until 2026-11-02 the server took the refused checks field for a refusal of the repo. Warn and not bad because the PRs are
  * there and the merge still works; a row, because a person reading `checks unknown` on every card needs to find the sentence and the permission in one place.
  * The fix note names all four permissions once, since one token setting serves both lists.
  *
