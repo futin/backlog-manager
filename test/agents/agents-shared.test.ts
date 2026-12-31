@@ -841,7 +841,7 @@ describe('runClaimBlock', () => {
 });
 
 /*
- * The in-review guard (spec decision 9): execute in `pr` mode labels a tracker issue `in-review` after a successful push, and every per-item gate reads
+ * The in-review guard (spec decision 9): execute in `pr` mode labels a tracker issue `in-review` after its last push (§8), and every per-item gate reads
  * the mapped flag. One sentence, the global-constraints string, shared by the board's button, the server's two ladders and execute's own refusal.
  */
 describe('inReviewBlock', () => {
