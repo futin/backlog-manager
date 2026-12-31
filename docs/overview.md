@@ -89,12 +89,12 @@ Eleven skills under `skills/`, the CLIs beneath them and two agents under `agent
 
 ### Where the rules live
 
-A rule about particular files lives in exactly one `.claude/rules/*.md` file, which a session loads when it reads a file under its `paths:` glob. The rule file
-says what to obey, the mechanism's home is the code, and the reason is at the enforcing code or, for a rule that links it, in
-[subsystems/invariants.md](subsystems/invariants.md). [CLAUDE.md](../CLAUDE.md) holds the rules no path can scope, such as pnpm only, repeats the headline of a
-scoped rule that matters whichever file is touched, and maps each rule file to its paths. If these ever disagree, the code and its tests decide —
-but the disagreement itself is a bug worth fixing in the same sitting. `test/guards/claude-rules.test.ts` guards the rule files instead of `/docs-sync`, because
-what can rot in them is mechanical, such as a dead anchor or a glob that matches nothing.
+[CLAUDE.md](../CLAUDE.md) holds a few short rules of its own, such as pnpm only, and maps each rule file to its paths. Every other rule lives in exactly one
+`.claude/rules/*.md` file, which a session loads when it reads a file under its `paths:` glob; `CLAUDE.md` repeats the headline of one that matters whichever file
+is touched. The rule file says what to obey, the mechanism's home is the code, and the reason is at the enforcing code or, for a rule that links it, in
+[subsystems/invariants.md](subsystems/invariants.md). If these ever disagree, the code and its tests decide — but the disagreement itself is a bug worth fixing
+in the same sitting. `test/guards/claude-rules.test.ts` guards the rule files instead of `/docs-sync`, because what can rot in them is mechanical, such as a dead
+anchor or a glob that matches nothing.
 
 <!-- docs-sync:
   sources:

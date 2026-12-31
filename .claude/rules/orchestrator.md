@@ -44,12 +44,12 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   for; and on a resume, for each item it still holds, save a `needs-answers` one whose claim was released since. It releases at every `CLAIM_RELEASE_STAGES`
   stage, `parked` included and `needs-answers` not, and `finish` releases the rest on every status but `paused` (#240). Why:
   [invariants.md](docs/subsystems/invariants.md#the-driver-owns-a-tracker-items-claim-for-the-whole-item)
-- **A command that changes a field of `claimStateOf` publishes the claim's `state`, after the local write.** Three do not: a `stage` that releases, a `watch`
-  tick that sees a stop request, and `abort`, whose closing `finish` publishes a `needs-answers` item and no other. A failed heartbeat or release is one stderr
-  line, never a failed command; a failed close is exit `9`. Publish nothing the public may not read (`claimStateOf`, `parkWithTexts`, #1030).
+- **A command that changes a field of `claimStateOf` on an item whose claim the run still holds publishes the claim's `state`, after the local write.** Two do
+  not: a `watch` tick that sees a stop request, and `abort`, whose closing `finish` publishes a `needs-answers` item and no other. A failed heartbeat or release
+  is one stderr line, never a failed command; a failed close is exit `9`. Publish nothing the public may not read (`claimStateOf`, `parkWithTexts`, #1030).
 - **The merge happens in whichever tree holds the base, and the run removes only the tree it made.** `orchestrate.mjs merge-check <id>` resolves the site per
   merge; never pass `--force` to `worktree add`, and remove a base tree only when `baseTree.created`. Both merge preconditions, and every HEAD-dependent cleanup
-  command after a merge (`branch -d`, `diff HEAD^1 HEAD`), run in the BASE tree (bug-38). At the project root a prompt runs only what
+  command after a merge (`branch -d`, `diff HEAD^1 HEAD`), run in the BASE tree (bug-38). At the project root a prompt runs only the git commands
   `orchestrate-prompts.test.mjs` allows, SKILL.md §2's `HEAD` probes included. Give git `refs/heads/<base>`, since a same-named tag beats the short name
   (#1027), except in merge-check's `worktree add`, where it would detach HEAD. Check the base's shell-inert shape before any git check (#343), and never create
   a missing branch. Why:
