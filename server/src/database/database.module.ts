@@ -10,9 +10,11 @@ import { MIGRATION_MODEL, UNPLACED_MODEL, importUnplacedSchema, migrationSchema 
 import { MONGO_CONNECT_OPTIONS, mongoUrl } from './mongo-url.util';
 
 /**
- * The Mongoose connection, global so every feature module can inject its models without importing this. `lazyConnection` is the half of "the app boots with
- * Mongo down" that Nest owns: without it `forRootAsync` awaits the first connection (and retries nine times, three seconds apart) before `app.init()` resolves,
- * so a stopped Mongo would stall or fail the boot. `DbStateService` notices a failed first attempt and keeps retrying in the background.
+ * The Mongoose connection, global so every feature module can register and inject its models without importing this. Each feature module registers its own
+ * models beside its repository; another module goes through the exported repository, never the model.
+ *
+ * `lazyConnection` is the half of "the app boots with Mongo down" that Nest owns: without it `forRootAsync` awaits the first connection (and retries nine times,
+ * three seconds apart) before `app.init()` resolves, so a stopped Mongo would stall or fail the boot. `DbStateService` notices a failed first attempt and keeps retrying in the background.
  */
 @Global()
 @Module({

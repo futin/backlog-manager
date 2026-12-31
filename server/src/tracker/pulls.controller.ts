@@ -20,7 +20,7 @@ import {
  * auto-merge, update-branch, nothing else. Every one is a GitHub API call made by `PullRequestsService` through the one `GithubClient`; none runs git, so "the server
  * never writes git" holds.
  *
- * `GET /api/prs` is unguarded, like every read here. The three POSTs each carry `SameOriginPostGuard` per route — `application/json` and a same-origin
+ * `GET /api/prs` is unguarded, like every read here. The four POSTs each carry `SameOriginPostGuard` per route — `application/json` and a same-origin
  * `Origin`, 403 otherwise — the guard every other state-changing route carries; the Host allowlist is global and has answered before any handler runs, so a
  * tailnet host it admits may merge exactly as loopback may.
  *
