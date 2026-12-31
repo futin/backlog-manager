@@ -28,8 +28,8 @@ covers the skills' copies, not this one, so change both: a drifted one leaves th
 request, because a live run re-stamps it on every heartbeat.
 
 One writer is not one writer process. `verify` runs detached beside the driver's `watch`, and blind read-modify-writes there lost a `verification` array (#349),
-so a command that can run beside another writes through `mutateRun` (`run.json.lock`), and `abort` takes the same lock around its takeover and applies what its
-teardown collected to a fresh read (#427). The reader never takes the lock.
+so a command that can run beside another must write through `mutateRun` (`run.json.lock`), and `abort` takes the same lock around its takeover and applies what
+its teardown collected to a fresh read (#427). The reader never takes the lock.
 
 `RunQueueItem.cutCommit` is the sha a new item branch was cut at, for a later session that has to tell the item's own commits from the ones its base already
 held (#251). `null`, or no field, means unknown, never the base.
