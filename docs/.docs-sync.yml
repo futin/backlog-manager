@@ -14,8 +14,8 @@ docs:
     kind: index
   - path: docs/subsystems/invariants.md
     kind: subsystem
-    budget: 7000
-    budget-reason: issue 828 took out what restated code; what is left is contracts, decisions and operational facts (why each rule holds)
+    budget: 1000
+    budget-reason: the contracts several programs share and the reasons CLAUDE.md links to; cut to rule, contract and failure in #1114, #1116 and #1125
     note: Invariant rationale
   - path: docs/workflows/development.md
     kind: workflow
@@ -28,18 +28,14 @@ docs:
     note: Setting up a remote machine
   - path: docs/subsystems/api.md
     kind: subsystem
-    budget: 1000
-    budget-reason: issue 828 took out what restated code; what is left is contracts, decisions and operational facts (routes, stores, env keys)
     note: The API
   - path: docs/subsystems/skills.md
     kind: subsystem
-    budget: 700
-    budget-reason: issue 828 took out what restated code; what is left is contracts, decisions and operational facts (CLIs, run files)
     note: The skills
   - path: docs/subsystems/jira.md
     kind: subsystem
-    budget: 900
-    budget-reason: issue 828 took out what restated code; what is left is contracts, decisions and operational facts (Jira calls, credentials)
+    budget: 450
+    budget-reason: Jira's side cannot be read from this repo; the probed facts, the stored shapes and the calls jira.mjs makes stay (#1125)
   - path: docs/workflows/ci.md
     kind: workflow
   - path: docs/subsystems/releases.md
