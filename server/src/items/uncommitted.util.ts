@@ -56,6 +56,8 @@ import type { UncommittedItems } from '../../../shared/types';
  *    reason that one needed a memo and this one does not). For the same reason
  *    it is its own endpoint rather than a `BacklogItem` field: a field would put
  *    this read inside `scanProject`, which runs for every registered project.
+ *    Nor is the answer a lifecycle state: no board card shows it and nothing derived reads it. A chip on every card would also fire during ordinary
+ *    grooming, when "not committed yet" is not news; the sheet is where not knowing costs a run slot.
  * 2. **The question is "does the working copy differ from `main`", never
  *    "differs from `HEAD`".** `git status --porcelain` compares against
  *    `HEAD`, which is the wrong ref whenever the main tree is not sitting on
