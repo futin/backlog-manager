@@ -181,13 +181,13 @@ describe('POST /api/agents/orchestrate — mergeMode', () => {
     expect(sent.some((s) => s.url.endsWith('/api/spawn'))).toBe(false);
   });
 
-  it("case pr-2: mergeMode: 'pr' on a project whose source is unsupported 400s the same way", async () => {
+  it("case pr-2: mergeMode: 'pr' on a project whose source is unsupported 400s with the marker's reason, not merge mode's", async () => {
     const sent = stubDashboard();
     // A marker naming a kind no adapter in this build serves: `unsupported`, never `files`.
     writeFileSync(join(projectPath, 'backlog', 'source.json'), JSON.stringify({ kind: 'gitlab' }));
     const res = await post({ project: projectPath, mergeMode: 'pr' }).expect(400);
-    expect(res.body.error).toMatch(/\bpr\b/);
-    expect(res.body.error).toMatch(/tracker project/);
+    // #1118: the marker is what is broken, so it is what the answer names — a sentence about merge modes would send the reader to the wrong control.
+    expect(res.body.error).toBe(`${join(projectPath, 'backlog', 'source.json')}: unsupported source kind "gitlab"`);
     expect(sent.some((s) => s.url.endsWith('/api/spawn'))).toBe(false);
   });
 
@@ -195,7 +195,7 @@ describe('POST /api/agents/orchestrate — mergeMode', () => {
     const sent = stubDashboard();
     writeFileSync(join(projectPath, 'backlog', 'source.json'), JSON.stringify({ kind: 'github', repo: 'not a repo' }));
     const res = await post({ project: projectPath, mergeMode: 'pr' }).expect(400);
-    expect(res.body.error).toBe("mergeMode pr needs a tracker project — this project's backlog is not backed by a GitHub repo");
+    expect(res.body.error).toBe(`${projectPath}: backlog/source.json names no valid "repo" (expected "owner/name")`);
     expect(sent.some((s) => s.url.endsWith('/api/spawn'))).toBe(false);
   });
 
@@ -213,6 +213,36 @@ describe('POST /api/agents/orchestrate — mergeMode', () => {
     const res = await post({ project: projectPath, mergeMode: 'pr' }).expect(409);
     expect(res.body.code).toBe(RUN_IN_PROGRESS_CODE);
     expect(sent.some((s) => s.url.endsWith('/api/spawn'))).toBe(false);
+  });
+
+  // --- An unsupported marker (#1118): refused here, before a session that could only fail at `orchestrate.mjs init` ---
+  //
+  // The project keeps its two real, groomed bugs, so `ids: ['bug-1']` is exactly the request a files fallback would accept and spawn.
+  describe.each([
+    ['a kind no adapter serves', '{"kind":"gitlab"}'],
+    ['a marker that is not JSON', '{ not json'],
+    ['a github marker with no valid repo', '{"kind":"github","repo":"not a repo"}']
+  ])('an unsupported marker — %s', (_name, marker) => {
+    beforeEach(() => writeFileSync(join(projectPath, 'backlog', 'source.json'), marker));
+
+    it.each([
+      ['without ids', {}],
+      ['with ids', { ids: ['bug-1'] }]
+    ])('%s: a 400 naming the marker, uncoded, and no spawn', async (_ids, extra) => {
+      const sent = stubDashboard();
+      const res = await post({ project: projectPath, ...extra }).expect(400);
+      expect(res.body.error).toContain('source.json');
+      expect(res.body.code).toBeUndefined();
+      expect(sent.some((s) => s.url.endsWith('/api/spawn'))).toBe(false);
+    });
+
+    it('a fresh run in progress still wins, with RUN_IN_PROGRESS_CODE', async () => {
+      const sent = stubDashboard();
+      writeRun({ ...fixture, project: projectPath, updatedAt: new Date().toISOString() });
+      const res = await post({ project: projectPath, ids: ['bug-1'] }).expect(409);
+      expect(res.body.code).toBe(RUN_IN_PROGRESS_CODE);
+      expect(sent.some((s) => s.url.endsWith('/api/spawn'))).toBe(false);
+    });
   });
 
   // --- Case 5: ids first, the merge-mode flag last ---------------------------

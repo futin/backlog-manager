@@ -18,7 +18,7 @@ is how the skills' tools call. In front of every route is the Host allowlist (`s
 | --- | --- | --- | --- |
 | `GET /api/projects` | another board (`agents/dashboards/remote-board.util.ts`), matching by repo | none | 200 `ProjectSummary[]`; 503 when the registry cannot be read |
 | `GET /api/items` | `backlog.mjs`, `orchestrate.mjs`, `tick.mjs` | none | 200 `ItemsIndex`; 503 as above |
-| `GET /api/items/body` | the same three tools | `?path=` — an item file under a registered `backlog/`, or a `gh:<owner>/<repo>#<n>` URN | 200 `text/plain` Markdown with `x-bm-body-hash`, the sha256 of that text; 404 when there is none to serve. A URN is served from the poller's cache only, so it is 404 until the repo's first poll after a restart |
+| `GET /api/items/body` | the same three tools | `?path=` — an item file under the `backlog/` of a registered files project, or a `gh:<owner>/<repo>#<n>` URN | 200 `text/plain` Markdown with `x-bm-body-hash`, the sha256 of that text; 404 when there is none to serve. A URN is served from the poller's cache only, so it is 404 until the repo's first poll after a restart |
 | `GET /api/items/claim` | `backlog.mjs`, `orchestrate.mjs` | `?project=&id=` | 200 the lowest live claim, else the newest one (released or expired: read `record`; one that lost its race is passed over), else `null`; from the poller's cache, or from one fresh read of the comments when the cache holds no claim. 400 blank parameter; 404 an unregistered or files project, a source this build cannot write to, or an `id` that names no issue there; 502, 503 and 429 as the writes |
 | `GET /api/health` (`health/`) | `tick.mjs`, which tells a restarted API by `bootedAt` | none | always 200 `{ ok: true, bootedAt, db: 'connected' \| 'unavailable' }` |
 

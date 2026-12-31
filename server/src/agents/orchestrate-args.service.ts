@@ -3,7 +3,6 @@ import { HttpException, Injectable } from '@nestjs/common';
 
 import { RegistryService } from '../registry/registry.service';
 import { ItemsService } from '../items/items.service';
-import { scanProject } from '../items/scan.util';
 import { BASE_BRANCH_SHAPE, resolveBaseBranch } from '../items/base-branch.util';
 import { parseUrn } from '../tracker/map-issue';
 import { runGit } from '../git-run.util';
@@ -15,8 +14,8 @@ import type { AgentBranchesPayload, MergeCheckResult, MergeMode, QuestionMode } 
 /**
  * orchestrate-args.service.ts — the "is this orchestrate request legal" half of `POST /api/agents/orchestrate`: the resolvers `spawnOrchestrate` runs
  * over the request body (`resolveIds`, `resolveMergeMode`, `resolveQuestionMode`, `resolveFixLoopLimit`, `resolveBase`, with `resolveIds`'s tracker branch
- * behind `resolveTrackerIds` and `trackerRepoOf`), and the two reads behind the Orchestrate sheet, `branches` and `mergeCheck`, which `AgentsController`
- * calls directly.
+ * behind `resolveTrackerIds` and `trackerRepoOf`) after `refuseUnsupportedSource` has let the project through, and the two reads behind the Orchestrate
+ * sheet, `branches` and `mergeCheck`, which `AgentsController` calls directly.
  *
  * Moved out of `agents.service.ts` in #388 (#351), with no change to any check, wording or status. `AgentsService` still calls the resolvers in
  * the same order, because that order is the refusal order the route answers in — this file decides what each check says, never which runs first.
@@ -31,6 +30,18 @@ export class OrchestrateArgsService {
     private readonly registry: RegistryService,
     private readonly items: ItemsService
   ) {}
+
+  /**
+   * Refuses a project whose `backlog/source.json` this build cannot honour (#1118), with the marker's own reason: `orchestrate.mjs init` refuses the same
+   * marker with exit 1, so a session started for it could only fail where nobody is watching. 400 is what the item write routes answer for it, and it is
+   * uncoded like every other 400 of this route.
+   *
+   * A project that is not registered, or has no `backlog/`, passes: what it is refused for, if anything, is the checks' that follow.
+   */
+  refuseUnsupportedSource(project: string): void {
+    const reason = this.items.unsupportedReason(project);
+    if (reason !== null) throw new HttpException({ error: reason }, 400);
+  }
 
   /**
    * Narrows `POST /api/agents/orchestrate`'s `ids` into the list the prompt
@@ -86,9 +97,9 @@ export class OrchestrateArgsService {
            — `31` on its own is not an item id anywhere else in this app, and
            widening that predicate to accept one would make every caller of it
            accept a number.
-         * **Membership.** Proved against `ItemsService`, never `scanProject`:
-           a tracker project has no item files, and the files scan would find
-           nothing and 409 every id.
+         * **Membership.** Proved against the tracker's issues, never against
+           files: a tracker project has no item files, and a files scan would
+           find nothing and 409 every id.
          * **Spelling.** Every accepted id is NORMALISED TO BARE DIGITS before
            it reaches the composition. That is what keeps CLAUDE.md's `#`
            paragraph true: the orchestrate prompt is the one composition that
@@ -125,9 +136,12 @@ export class OrchestrateArgsService {
     // membership check follows (see CLAUDE.md); a `project` naming nothing
     // in the registry simply has no runnable items, and every id then gets
     // the same honest refusal below.
-    const entry = this.registry.load().projects.find((p) => p.path === project);
+    //
+    // Asked of `ItemsService` rather than of the scanner (#1118): which
+    // projects have item files is its decision, and a scan from here read the
+    // stale ones of a project whose marker this build cannot honour.
     const runnable = new Set(
-      (entry === undefined ? [] : (await scanProject(entry)).items)
+      (await this.items.itemsOf(project))
         // Exactly orchestrate.mjs's own candidate set: open, and one of the
         // two sections GATE_SECTIONS names. Ideas, refactors and
         // out-of-scope have nothing to execute by definition — the same

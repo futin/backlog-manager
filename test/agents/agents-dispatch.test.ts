@@ -247,6 +247,13 @@ describe('POST /api/agents/dispatch', () => {
     expect(sent.some((s) => s.url.endsWith('/api/spawn'))).toBe(false);
   });
 
+  it('404s an item file of a project whose source marker is unsupported, without spawning (#1118)', async () => {
+    const sent = stubDashboard();
+    writeFileSync(join(projectPath, 'backlog', 'source.json'), '{"kind":"gitlab"}');
+    await post({ ...good, itemPath: bugPath('bug-2-a-known-bug.md') }).expect(404);
+    expect(sent.some((s) => s.url.endsWith('/api/spawn'))).toBe(false);
+  });
+
   it('400s an empty prompt', async () => {
     stubDashboard();
     await post({ ...good, itemPath: bugPath('bug-2-a-known-bug.md'), prompt: '   ' }).expect(400, { error: 'prompt is required' });

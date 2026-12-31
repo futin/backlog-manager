@@ -1584,6 +1584,11 @@ export class AgentsService {
     // start at all, and case 8 of the design's server-validation table
     // (task-4-brief.md) pins the lock winning over it, same as it wins over
     // an ids problem.
+    //
+    // First of them, and after the locks for the same reason: with a marker
+    // this build cannot honour (#1118), a sentence about the ids or the merge
+    // mode would name the wrong thing to fix.
+    this.orchestrateArgs.refuseUnsupportedSource(req.project);
     const ids = await this.orchestrateArgs.resolveIds(req.project, req.ids);
     // A remote's is always `pr` — the 400 at the top of `orchestrate` already refused any other value — so it appends `--merge-mode pr`.
     const mergeMode = m.home ? this.orchestrateArgs.resolveMergeMode(req.mergeMode, req.project) : 'pr';

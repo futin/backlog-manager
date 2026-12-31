@@ -439,6 +439,19 @@ describe('GET /api/items/uncommitted', () => {
     });
   });
 
+  // --- case 34 ----------------------------------------------------------
+  //
+  // #1118: the project still has an uncommitted item file, so an answer that fell back to files would be `known: true` and list it.
+  it.each([
+    ['a kind no adapter serves', '{"kind":"gitlab"}'],
+    ['a marker that is not JSON', '{ not json'],
+    ['a github marker with no valid repo', '{"kind":"github","repo":"not a repo"}']
+  ])('case 34: known: false and no paths for an unsupported marker — %s', async (_name, marker) => {
+    write(projectPath, 'backlog/source.json', marker);
+    const res = await request(app.getHttpServer()).get('/api/items/uncommitted').query({ project: projectPath }).expect(200);
+    expect(res.body).toEqual({ paths: [], absent: [], known: false });
+  });
+
   // --- case 13 ----------------------------------------------------------
   it('case 13: 404s an unregistered project, and never asks git about it', async () => {
     // Never created on disk on purpose, exactly as merge-check's own
