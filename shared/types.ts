@@ -2624,7 +2624,7 @@ export const EXECUTE_FINISHES: readonly ExecuteFinish[] = ['in-place', 'pr'];
  *   diff), records the pairs with `orchestrate.mjs assume`, and executes the
  *   item.
  *
- * The two modes are **identical whenever `AskUserQuestion` is reachable** —
+ * The two modes are **identical whenever the question gets an answer** —
  * the ask itself is unchanged, once, best-effort, in both. The mode governs
  * only the unanswered branch, and the tool's absence is in practice the
  * "nobody is watching" signal, so this only ever takes effect in a headless
