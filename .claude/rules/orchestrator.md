@@ -117,25 +117,16 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `mergeModeNote`. **Absent means `merge`; present-but-invalid is a 400, never a clamp.** `pr` runs on a run branch recorded as `base`, with its target in
   `prTarget` and the PR opened at finish (next bullet). Why:
   [invariants.md](docs/subsystems/invariants.md#merge-mode-is-run-scoped-and-a-malformed-one-is-a-400)
-- **PR mode drains onto a run branch and opens one PR per run.** Tracker projects only: `resolveMergeMode` answers `pr` with a 400 for a project whose resolved
-  source is not `github`, and `init --merge-mode pr` exits `1` there, nothing written. `init` mints `backlog/run-<local date>-<n>` (`n` from local refs plus
-  `git ls-remote`, run with a timeout and `GIT_TERMINAL_PROMPT=0`; a failed `ls-remote` is one stderr line and a local-refs mint), creates it with `git branch
-  --no-track <run> refs/heads/<target>` as its last git write, after every refusal, and records `base: <run branch>` and `prTarget: <target>`. `prTarget` and
-  `prUrl` are REQUIRED on `OrchestratorRun`, `null` under `merge`/`branch`, resolved once by `sanitizeMergeFields`, which also nulls a `prUrl` that fails
-  `^https://github\.com/[\w.-]+/[\w.-]+/pull/\d+$` — the one pattern the tool, the server and the client hold. The loop is `merge` mode's (the issue closes at
-  `stage <n> merged --outcome`, at the merge into the run branch) except that SKILL.md §4's per-item pull is skipped, keyed on the REQUESTED `mergeMode`. At a
-  `done`/`failed` finish, and after an `abort` in the session whose `abort` ended the run, with something `merged` — keyed on the REQUESTED `mergeMode` too, so a degraded `pr` run still opens its PR — the driver runs
-  `pr-draft` (writes `<dir>/pr/body.md`, prints `{ title, bodyFile, head, target }`; exit `1` for a run that is not `pr`, has nothing `merged` or already has a
-  `prUrl`), `gh pr list --head <head> --state open` (OPEN PRs only — a reused run branch name must not find an earlier run's merged PR) then `gh pr create`, and
-  `pr --url` (the pattern above, `pr` runs only); a failed or denied `gh` is not a park and moves no status, and no PR opens on `paused`. An ended run left
-  with no PR gives its issues back (#1022): `reopen-merged` (exit `1`, no request, unless the run is `pr`, `done`/`failed`/`aborted`, has something `merged` and
-  no `prUrl`) posts `status: 'open'` to `/api/items/state` per merged item and stamps `reopenedAt`, the stage staying `merged`; a stamped item is passed over, a
-  failure is an `attention` entry and exit `9`, and `pr-draft` writes a `Closes #<n>` line per stamp. `stage <n> merged` of a `pr` run stamps `landedAt` before
-  it asks for the close, and `abort`'s clause, `pr-draft` and `reopen-merged` count such an item with the `merged` ones, whatever its stage. Neither `reopen-merged` nor a `pr --url` on an ended run moves
-  `updatedAt`, which the board reads as the end. The tool
-  makes no GitHub call. `finish`, on every status but `paused` — so `abort` too — deletes a `pr` run's run branch when nothing is `merged`, `rev-list --count
-  <prTarget>..<base>` is `0` and `treeHoldingBranch` finds nobody, by `update-ref -d refs/heads/<base> <sha it read>`, never `branch -d`; anything else keeps it
-  with one stderr line, and the exit code never changes. Why:
+- **PR mode drains onto a run branch and opens one PR per run.** Tracker projects only (400 from `resolveMergeMode`, exit `1` from `init`). `init` mints
+  `backlog/run-<local date>-<n>` as its last git write, after every refusal, and records it as `base`, the target in `prTarget`; `prTarget` and `prUrl` are
+  REQUIRED on `OrchestratorRun`, `null` under `merge`/`branch`. The issue closes at the merge into the run branch; the loop is `merge` mode's but for the
+  per-item pull, skipped on the REQUESTED `mergeMode`. At a `done`/`failed` finish, and after an `abort` in the session whose `abort` ended the run, with
+  something `merged` — a degraded `pr` run included — the driver runs `pr-draft`, `gh pr list --head <head> --state open` (OPEN PRs only), `gh pr create`,
+  then `pr --url`; the tool makes no GitHub call, a failed or denied `gh` is not a park, and no PR opens on `paused`. An ended run left with no PR gives its
+  issues back (#1022): `reopen-merged` reopens each merged item's issue, the stage staying `merged`, and `pr-draft` writes `Closes #<n>` for each. An item
+  stamped `landedAt` (before the close is asked) counts with the `merged` ones, whatever its stage. Neither `reopen-merged` nor a `pr --url` on an ended run
+  moves `updatedAt`. `finish`, on every status but `paused`, deletes the run branch of a `pr` run that merged nothing, only when `rev-list --count
+  <prTarget>..<base>` is `0` and no tree holds it, by compare-and-delete (`update-ref -d`), never `branch -d`; the exit code never changes. Why:
   [invariants.md](docs/subsystems/invariants.md#pr-mode-drains-onto-a-run-branch-and-opens-one-pr-per-run)
 - **`merged` is not the only success exit.** `branched` is its branch-mode sibling and a true exit: out of `RUN_CLAIMED_STAGES`, `ATTENTION_RUN_STAGES`
   and `MACHINE_STAGES`, in `RECONCILE_TERMINAL_STAGES`, counted as completed by `aggregateRuns`; `test/agents/agents-shared.test.ts`'s `Record<RunStage, true>` literal

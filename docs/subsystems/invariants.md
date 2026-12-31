@@ -328,101 +328,35 @@ converse is not enforced, because `branched` under `merge` is what a denial degr
 
 ## `merged` is not the only success exit — `branched` is its branch-mode sibling
 
-`branched` occupies the same terminal position `merged` does: `StageTrack` stays seven nodes and the seventh carries whichever word this item actually reached.
-It is a true exit — the run is finished with the item and holds nothing — so it is out of `RUN_CLAIMED_STAGES` and out of `ATTENTION_RUN_STAGES` (a clean branch
-needs nobody), out of `MACHINE_STAGES` (a terminal arrival opens no span, the same rule "queue wait is not work" already applies to `pending`), in
-`RECONCILE_TERMINAL_STAGES`, and counted as completed by `aggregateRuns` alongside `merged`.
-
-The cheaper option was to reuse `merged` and relabel it in the UI from the run's mode — roughly half the work, and a stored history that states an item merged
-when `main` never received it. This repo has repeatedly paid for honesty in derived state over cheapness (`itemDurationMs`, `lastTouched`, `isStale`), and a run
-archive that lies about what reached `main` is worse than a mechanical sweep across the classification sites.
-
-What keeps that sweep from being a checklist someone forgets is `test/agents/agents-shared.test.ts`'s `Record<RunStage, true>` literal: the compiler demands an entry
-for every union member, and the test then forces each member into one side of both partitions. The one place the mode alone is not enough is `stepperDots`'
-terminal word — an item that has already reached one of the two success exits answers with its **own** stage, and only an item still in flight falls back to the
-run's `mergeModeEffective`, because a run downgraded at item 3 must not redraw items 1 and 2 as having branched when they merged.
-
-Not every `branched` stamp was written by the run that did the work. `SKILL.md` §3's "Recognise a leftover branched item" step, run before pre-flight on every
-item, can find a branch a _previous_ run finished and left waiting on a hand-merge, confirm it with an archive-move probe (`orchestrate.mjs leftover <id>`
-answers `archived` when the `<base>...backlog/<id>` diff moves the item to `done/`, and only for a branch with no worktree and no directory), and stage it
-`branched` in the **current** run's own file without ever dispatching, reviewing or verifying it. This is deliberate — re-running that pipeline over
-already-green work would spend a whole item's budget re-proving what a prior run already proved — but it does mean a `branched` entry in a run's history is not
-proof that run executed the item, only that it correctly recognised the item was already done.
+`branched` is as final as `merged`: the run is finished with the item and holds nothing, it needs nobody, and it counts as completed. It is its own stage, and
+not `merged` relabelled from the run's mode, because a stored history must not say an item merged when the base never received it. An item that has reached
+either exit keeps its own word when the run is downgraded later. A `branched` stamp does not prove the run that wrote it executed the item: a run also stages
+`branched` on a finished branch an earlier run left waiting for a hand merge (SKILL.md §3).
 
 ## PR mode drains onto a run branch and opens one PR per run
 
-release-kit's `main-pr-only` ruleset refuses every direct push to `main` — PR required, three CI contexts, linear history, no bypass actor — and a tracker run
-pushes its base after every merge. Under the ruleset that push is refused, and a refused push parks, because the merge has already landed. So once a repo's
-ruleset is on, every run there would spend one whole item and park at its push, the merge stranded on one laptop. `pr` moves the run's writes off the target:
-the run drains onto a branch of its own, pushes that branch, and ends by opening one pull request into the base it was started against. It never merges that
-PR. CI gates it and a person squash-merges it, which is the point of the ruleset. Design:
-`docs/superpowers/specs/2026-10-15-orchestrate-pr-mode-design.md`.
+A repository whose ruleset refuses a direct push to `main` would park a tracker run at its first push, since the merge has already landed by then. `pr` moves
+the run's writes off the target: `init` mints a branch of the run's own, `backlog/run-<local date>-<n>`, from local and remote refs so two machines cannot pick
+one name, and records it as `base`, with the branch asked for in `prTarget`. Every merge-side reader trusts `base` and so needed no change. The run pushes that
+branch and ends by opening one pull request into `prTarget`, which it never merges: CI gates it and a person squash-merges it. It is a third `MergeMode` and not
+a flag, so it travels the route merge mode already travels and a denial degrades it `pr` → `branch` like any run, while `mergeMode` stays `pr`: a degraded run
+still skips the pull and still opens its PR for what merged. **Tracker projects only** (the server answers 400 and `init` exits `1`), because a PR is a publish
+and a files project never pushes.
 
-**A third `MergeMode`, not a flag.** `pr` rides the route merge mode already travels — Settings default, the sheet's picker, `POST /api/agents/orchestrate`, the
-spawn prompt's compile-time ` --merge-mode pr`, `init`, the run file, the claim — so every hop that validates against `MERGE_MODES` accepted it with no edit.
-A separate `--pr` flag would have needed its own plumbing at each of those hops, and a refusal for the meaningless `--pr --merge-mode branch`. It also makes
-the degrade free: a classifier-denied merge moves `mergeModeEffective` `pr` → `branch` exactly as it moves `merge` → `branch`, and `mergeMode` keeps `pr`, so a
-degraded PR run stays recognisably one — it still skips the pull, and the items it merged before the denial still get their PR.
+**The issue closes at the item's merge into the run branch**, not at the PR's merge: left open after its claim was released, the next run would queue it again.
+The price is that a closed issue is only as true as the PR that carries its work, so **a run that ends either has a PR or gives its issues back.** A PR a person
+closes without merging is that person's to reopen issues for.
 
-**Tracker projects only.** The server answers `pr` with a 400 for a project whose resolved source is not `github`, and `init --merge-mode pr` exits `1` there
-with nothing written. A files project never pushes, a PR is a publish, and the one files project on this machine has no remote ruleset to route around. The
-sheet offers the option only for a `github`-source project and falls back to `merge` from a `pr` Settings default on a files one.
+**An abort opens the PR for what had merged, and `reopen-merged` opens the issues again when no PR can be opened (#1022).** `run-20261224-232300` was aborted
+with seven merged items and no PR, the next run cut a new branch from `main`, and seven issues read completed for four days with none of the fixes on `main`.
+So the session whose `abort` ended the run opens the PR, after the command has returned; one that was refused or told `already aborted` opens nothing, so two
+sessions cannot open two. When there is still no PR, each merged item's issue is reopened with a comment naming the branch that holds the work, and the stage
+stays `merged`: work done twice is visible, work lost behind a closed issue is not. An item whose merge was pushed but which never read `merged` counts too
+(`landedAt`).
 
-**The run branch is the run's `base`, and the target is a new field, `prTarget`.** This is what made most of the feature free. Everything downstream already
-reads `base` — §1's gate, §4's worktree cut, `merge-check`'s base-tree resolution, `cleanup`'s commands, `--resume`, the claim's `ClaimRun.base`, remote runs —
-and each does the right thing once `base` names the run branch. The rejected shape kept `base` as the target and added a `runBranch` that every merge-side
-reader would have had to prefer over it, which is a field each new reader can forget. `prTarget` and `prUrl` are **required** on `OrchestratorRun`, `null`
-under `merge` and `branch`, so every literal that builds a run fails typecheck until it says so; an older run file's absent fields resolve to `null` once, in
-`sanitizeMergeFields`, which also drops a `prUrl` that fails the GitHub PR URL pattern — the board's link-out does not rest on the tool alone, for the reason
-`linkBase` is clamped.
-
-**The run branch is minted, not chosen.** `backlog/run-<local date>-<n>`, `n` one more than the highest already used that day, read from local refs and from
-`git ls-remote` — a tracker project is multi-machine by definition, and two machines starting a run the same day must not mint one name. The remote read runs
-with a timeout and `GIT_TERMINAL_PROMPT=0`, and any failure falls back to local refs with one stderr line: it keys on the call failing, because the failure
-modes worth falling back from are ones a config check cannot see. The branch is created with `git branch --no-track <run> refs/heads/<target>` as `init`'s
-last git write, after every refusal, so a refused `init` leaves no branch. If a collision happens anyway, the second machine's first push is rejected and its
-item parks, and the recovery is `--abort` and a fresh `init`, never `--resume` — the pull that would let a resume push again is the one PR mode skips.
-
-**The issue closes at the item's merge into the run branch, not at the PR's merge.** `stage <n> merged --outcome` closes it after the push, exactly as in
-`merge` mode, so the run branch is pushed after every merge rather than once at the end. Closing at PR merge would leave the item open after its claim was
-released, and the next run would queue it again. The price: a closed issue is only as true as the PR that carries its work, so **a run that ends either has a PR
-or gives its issues back**. A PR that a person closes without merging also leaves closed issues whose work never reached the target. That one is a
-person's decision, and reopening the issues by hand is its fix — cheaper than a "merged but not landed" state every board reader would have to learn.
-
-**An abort opens the PR for what had merged, and `reopen-merged` opens the issues again when no PR can be opened (#1022).** Until 2026-12-28 an aborted run
-opened no PR, on the argument that a person tore it down and an abort should not grow a publish step. `run-20261224-232300` showed the cost: it was aborted with
-seven merged items, the only trace of the owed PR was a `gh pr create` line in the summary of a session nobody read, the next run cut a new branch from `main`,
-and seven issues read completed for four days while none of the fixes was on `main`. A failed or denied `gh pr create` at an ordinary finish has the same
-result. So the session whose `abort` ended the run opens the PR, after the command has returned, because ending a run must not wait for the network; one that was
-refused with `7` or told `already aborted` opens nothing, so two sessions cannot open two. When there is still no PR, `orchestrate.mjs reopen-merged` posts
-`status: 'open'` to `/api/items/state` for each merged item, with a comment naming the branch that holds the work, and stamps `reopenedAt` on the queue item. The
-stage stays `merged`, because that is what happened in the run, and `pr-draft` turns each stamp into a `Closes #<n>` line for a PR opened later by hand. A
-reopened issue is an ordinary open one, so a gate may offer it again: work done twice is visible and a person can stop it, and work that is lost behind a closed
-issue is neither. The server refuses `open` for an issue closed as not planned, since a rejection is final, and `backlog.mjs move` does not offer it.
-
-**`landedAt` covers the item that landed and never read `merged`.** `stage <n> merged` closes the issue before it writes the stage, so a close whose answer was
-lost, or an abort that took the lease while the close was in flight, leaves a parked item with a closed issue, which is the same loss under another stage.
-The command therefore stamps `landedAt` in a `pr` run before it asks for the close, and everything that asks what the PR owes reads both. The stamp is never
-taken back: the push came first, so the work is on the run branch whatever the request answered, and reopening an issue that is still open writes nothing.
-
-**The driver opens the PR; the tool composes it and records it.** `pr-draft` reads the run file and git, writes `<dir>/pr/body.md` and prints
-`{ title, bodyFile, head, target }`; it refuses a run that is not `pr`, one with nothing `merged`, and one whose `prUrl` is already set. The driver asks
-`gh pr list --head <head> --state open` first — a session that died between `gh pr create` and recording the URL left a PR the run file does not know, and
-`gh pr view <head>` would also match a merged PR from an earlier run on a reused branch name — then runs `gh pr create`, and
-`pr --url` records `prUrl` through `^https://github\.com/[\w.-]+/[\w.-]+/pull/\d+$`, refusing anything else and any run that is not `pr`. The tool makes no
-GitHub call: the one network write stays in the driver's own Bash call, where a classifier denial or a refused `gh` is seen, and everything that decides what
-the PR says stays in code a test runs. **A failed or denied `gh pr create` is not a park and does not change the finish status** — every item is merged, pushed
-and closed, and only the PR is outstanding, so the issues are opened again (above) and the summary names the branch and the exact command. No PR opens on
-`paused`, because the run resumes onto the same branch.
-
-**Nothing merged: `finish` deletes the empty run branch, by compare-and-delete.** On every finish but `paused`, and so on every `abort`, which ends through
-`finish`, a `pr` run with no item `merged` loses its local run branch — but only when `rev-list --count <prTarget>..<base>` is `0` and no worktree has the
-branch checked out. The delete is `git update-ref -d refs/heads/<base> <sha it just read>`, which depends on no tree's HEAD; `git branch -d` from the project
-root would judge "merged" against whatever the root has checked out, the HEAD-relative shape `cleanup` was rid of (see [the merge happens in whichever tree
-holds the base](#the-merge-happens-in-whichever-tree-holds-the-base-and-the-run-removes-only-the-tree-it-made)). Either condition failing, or git refusing,
-keeps the branch with one stderr line and never changes `finish`'s exit code: a merge that landed locally with its push refused has commits there that are not
-`finish`'s to destroy. After a PR opens nothing deletes the local run branch — the repo setting deletes only the remote head — which is one reason the mint
-reads local refs as well as `origin`.
+**The driver opens the PR; the tool composes and records it** (`pr-draft`, then `gh pr create`, then `pr --url`). The tool makes no GitHub call, so a refused
+`gh` is seen in the driver's own Bash call. A failed or denied `gh pr create` is not a park and does not change the finish status. No PR opens on `paused`,
+because the run resumes onto the same branch. A `pr` run that merged nothing leaves no run branch behind, unless it holds commits or a tree has it checked out.
 
 ## Question mode is run-scoped, and it only ever takes effect in a headless run
 
