@@ -321,10 +321,10 @@ time is the 409 `<KEY> is starting`. Every other failure frees the key at once.
 `{ action: 'review', mr: { project, iid }, half: 'request' | 'fix' }` is the third built-in, started from a Delivery tab target row, never from `Run ▾`. The
 dispatch takes what it needs of GitLab from the poller's cache alone, with no GitLab request for a click: the merge request must be an open one of this key or
 its parent's (the parent as the fresh Jira read gives it), the repo one of its candidates, the branch its own source branch, and the sent half must be the one
-the cache still derives (`trigger` is accepted where it derives `request` and a session is on the branch). A branch another session is on refuses `fix` and
-every review skill, and turns `request` into the trigger-only half `trigger`, which posts the review trigger and stops. The prompt carries no finding text: the
-session fetches the findings itself through the `mr-review-loop` skill, and `fix` posts no trigger. `jira/` itself takes only `isGitlabProjectPath`, to validate
-`mr`, from `gitlab/`. The mechanism is in `jira-dispatch.service.ts` and `prompt.util.ts`, with the
+the cache still derives (`trigger` is accepted where it derives `request` and a session is on the branch). A branch a review is already starting on refuses
+every review. A branch a session is on refuses `fix` and every review skill, and turns `request` into the trigger-only half `trigger`, which posts the review
+trigger and stops. The prompt carries no finding text: the session fetches the findings itself through the `mr-review-loop` skill, and `fix` posts no trigger.
+`jira/` itself takes only `isGitlabProjectPath`, to validate `mr`, from `gitlab/`. The mechanism is in `jira-dispatch.service.ts` and `prompt.util.ts`, with the
 [spec](../superpowers/specs/2026-11-13-coderabbit-review-design.md) and the [gate's spec](../superpowers/specs/2026-11-30-review-gate-mr-changes-design.md).
 
 ### The review skill action
