@@ -67,9 +67,8 @@ import { PollChain } from '../poll-chain.util';
  * render would be one request per project — and its age being visible on the
  * board is what keeps it honest.
  *
- * The registry's "re-read per request, never cache" rule is UNTOUCHED, and so
- * is `resolveSource`'s. This poller re-reads both on every tick; what it keeps
- * is the ISSUES, which are the one thing here that lives behind a network call
+ * The registry and `resolveSource` are still never cached: this poller
+ * re-reads both on every tick. What it keeps is the ISSUES, which are the one thing here that lives behind a network call
  * with a budget.
  */
 

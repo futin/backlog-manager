@@ -206,8 +206,8 @@ export class WatchdogStateService {
   nextTickAt: string | null = null;
 
   /** Keyed by `runId`, exactly as `runs()` and `prune()` both key their own
-   *  work — a project can have at most one `running` run at a time (CLAUDE.md's
-   *  "one run per project"), but keying by `runId` rather than `project`
+   *  work — a project can have at most one `running` run at a time (`orchestrate.mjs
+   *  init` refuses a second), but keying by `runId` rather than `project`
    *  costs nothing and survives a project starting a fresh run under a new
    *  `runId` without this service needing to notice the old key is stale
    *  itself; `prune()` (called every tick against the current `runs()` read)

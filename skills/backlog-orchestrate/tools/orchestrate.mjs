@@ -3446,9 +3446,8 @@ export function itemFrontmatterHasKey(absPath, key) {
   return false;
 }
 
-// Deliberately `phase:` alone, not `started:` too, even though CLAUDE.md's
-// own invariant describes both keys together as "the marker." The two mean
-// different things once `--keep-started` enters the picture:
+// Deliberately `phase:` alone, not `started:` too, even though a live item
+// carries both. The two mean different things once `--keep-started` enters the picture:
 // `backlog-execute`'s SUCCESSFUL archive
 // path calls `stop --keep-started`, which removes `phase:` but
 // deliberately leaves `started:` behind for provenance — so a plain

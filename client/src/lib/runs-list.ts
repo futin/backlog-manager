@@ -198,11 +198,11 @@ export function sortByStartedAtDesc(rows: readonly MergedRun[]): MergedRun[] {
  * that entry's status is `running` or `paused`. Both halves earn their keep:
  *
  *  - `live !== null` is what "the payload still lists it" means. A run whose
- *    `run.json` has been archived (`init` does that to the previous run before
- *    starting the next, paused runs included) has no live entry, so it is a
- *    past run — which is what makes a `paused` History row a real case rather
- *    than a contradiction of this sheet, and CLAUDE.md's "`init` archives a
- *    paused run like a done one" is the rule that produces it.
+ *    `run.json` has been archived has no live entry, so it is a past run.
+ *    `orchestrate.mjs init` (`cmdInit`) archives whatever run is there and is
+ *    not `running`, a paused one included, before it starts the next — which is
+ *    what makes a `paused` History row a real case rather than a contradiction
+ *    of this sheet.
  *  - `status === 'running' || status === 'paused'` is the two statuses a run
  *    can still LEAVE. A run file that has reached `done`/`aborted`/`failed`
  *    but has not been archived yet is still in the payload, and it belongs in

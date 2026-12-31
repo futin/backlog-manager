@@ -110,7 +110,7 @@ export class PullsController {
 
   /**
    * `POST /api/prs/refresh` — `{ repo? }`; `200` the fresh `PullRequestsPayload`. Unnamed forces every repo the list reads, named forces that one. A read, not a
-   * write: it asks GitHub and changes nothing there, so the "three writes" rule holds. Guarded all the same, because it spends GraphQL budget on a cross-origin
+   * write: it asks GitHub and changes nothing there. Guarded all the same, because it spends GraphQL budget on a cross-origin
    * form's say-so otherwise. 400 here for a malformed `repo`, then the service's 404 / no-token ladder.
    */
   @Post('refresh')

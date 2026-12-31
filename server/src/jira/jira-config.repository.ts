@@ -88,7 +88,7 @@ const SKILLS = 'jiraSkills';
  * site degrades (no boards, no repos) and which gates (503) is decided at each site, never here.
  *
  * Each document is one entry, so a write touches only the entry it targets: a malformed neighbour (or a key this code does not know on an entry) is never
- * rewritten or dropped, which is the file writers' "keep everything else" rule by construction. Validity stays `readBoard` / `readSkill` / `readRepos` /
+ * rewritten or dropped, by construction. Validity stays `readBoard` / `readSkill` / `readRepos` /
  * `readRepoDefaults` — a document edited into something invalid is skipped on every read, with one warning naming the collection and the id when the fault
  * appears, not one per read (`logNewFaults`).
  */
