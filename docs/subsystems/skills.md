@@ -12,7 +12,7 @@ may touch, each CLI's exit codes, the files the tools write and the states the s
 | --------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `backlog`             | prints the board                                                   | nothing                                                                                                                                                                                                                                         |
 | `backlog-capture`     | files one new item                                                 | the item, and the store if the repo has none                                                                                                                                                                                                    |
-| `backlog-groom`       | plans a bug, promotes an idea or refactor, or rejects              | items; under `--finish pr`, one commit, push and PR of the item's files, with auto-merge armed under `--auto-merge` and repaired under `--fix`                                                                                                  |
+| `backlog-groom`       | plans a bug, promotes an idea or refactor, or rejects              | items; under `--finish pr`, a commit, push and PR of the item's files, with auto-merge armed under `--auto-merge` and repaired under `--fix`                                                                                                  |  
 | `backlog-execute`     | works one groomed bug or task                                      | the working tree; under `--finish pr`, a worktree (its own, or the linked one it was started in), branch and PR, with auto-merge armed when its flags ask; on a tracker project the issue's claim, comment and `in-review` label, outside a run |
 | `backlog-orchestrate` | drains the groomed queue, one worktree per item, reviewed          | worktrees and branches, the run file; merges into the run's base or keeps the branch; on a tracker project also pushes (the base, or the item's branch), claims and closes the issues, and in `pr` mode opens the run's one PR                  |
 | `backlog-resolve`     | finishes what an ended run left parked, one item at a time         | each item's own PR; removes worktrees and branches after a yes; closes a landed issue                                                                                                                                                           |
@@ -49,11 +49,13 @@ tracker project a hand claim silent for 15 minutes no longer gates; one a run or
 release is cleared by hand (`backlog.mjs start <n>`, then `stop <n> --abandon`).
 
 **Groom** takes `--finish in-place|pr` too, with `--base <ref>`, `--auto-merge` beside `pr` and `--fix` beside `--auto-merge`. Under `pr` it works in
-`.worktrees/groom-<id>` on `groom/<id>`, stages only the item's own files, commits once, pushes and opens one PR; `pr` is never used under a `[backlog-tick]`
-marker. In place is the default: no push, and no commit unless the prompt asks for one, as a board prompt does. On a files project an item therefore has to be
-committed before an orchestrator run can read it. A groom also writes `## Verify`, which execute answers line by line, and, on a bug, a `Sibling search:` line,
-which execute and the reviewer run again; neither is part of groomed-ness. A groom that writes a plan gives it story points, one of `1, 2, 3, 5, 8, 13`, which
-gate only where a person sets a limit ([invariants](invariants.md#story-points-gate-only-where-a-person-sets-a-limit-and-they-are-relative-to-one-project)).
+`.worktrees/groom-<id>` on `groom/<id>`, stages only the item's own files, commits, pushes and opens one PR, to which `--fix` rounds add commits. A groom with
+nothing to commit (on a tracker project a Reject or a plan with no spec, anywhere one that reached no verdict) opens none. `pr` is never used under a
+`[backlog-tick]` marker. In place is the default: no push, and no commit unless the prompt asks for one, as a board prompt does. On a files project an item
+therefore has to be committed before an orchestrator run can read it. A groom also writes `## Verify`, which execute answers line by line, and, on a bug, a
+`Sibling search:` line, which execute and the reviewer run again; neither is part of groomed-ness. A groom that writes a plan gives it story points, one of `1,
+2, 3, 5, 8, 13`, which gate only where a person sets a limit
+([invariants](invariants.md#story-points-gate-only-where-a-person-sets-a-limit-and-they-are-relative-to-one-project)).
 
 The board's grouped groom is marked in the prompt: `[backlog-group]` (the user may be away, so the session never asks) and `[backlog-group-finish]` (the user
 answers in one round before the first claim).
@@ -92,7 +94,8 @@ exist only there; `import` exists only in files mode. `stop <id> --abandon` is h
 dead session left.
 
 `BM_MACHINE_NAME`, else `<user>@<host>`, is the machine a claim and a tick outcome name (an origin stamp takes the variable alone). On a public repository the
-claim and outcome comments publish that string, and a claim made with no `CLAUDE_CODE_SESSION_ID` names its session `<user>@<host>`, so set the variable.
+claim and outcome comments publish that string, so set the variable. It does not cover the session: a claim made with no `CLAUDE_CODE_SESSION_ID` still names it
+`<user>@<host>`.
 
 Every program a tool starts has a limit, and a call that hit it is no answer, never a "no". A SKILL.md that calls a verb bounded at 300 s asks for
 `timeout: 600000`.
@@ -177,7 +180,7 @@ It never asks. In a detached worktree at the PR's head (`.worktrees/pr-resolve-<
 mechanical hunks and proves the merge with the project's checks; one judgment hunk, or a check failure the merge added, stops the whole resolve with nothing
 pushed. It commits and pushes the PR's own head, never forced and never into a base. Every exit after the lock removes its trees, writes the outcome, posts one
 PR comment and ends on `pr-resolve: pushed`, `pr-resolve: up to date — nothing pushed` or `pr-resolve: stopped — <reason>`. A stop before the lock is taken
-posts no comment, and writes an outcome only once the PR has been read and no other resolve holds it.
+posts no comment, and writes an outcome once the PR has been read; a lock stop writes none.
 
 State is `~/.backlog-manager/pr-resolve/` (`$BM_PR_RESOLVE_HOME`): one `<owner>__<repo>__<N>.json` per PR (`{ sessionId, outcome, reason, fromSha, headSha, at
 }`) and a lock per PR under `locks/`. An outcome older than 30 days is pruned by a later write. The server reads both and writes neither
@@ -188,9 +191,9 @@ State is `~/.backlog-manager/pr-resolve/` (`$BM_PR_RESOLVE_HOME`): one `<owner>_
 The board's Resolve parked on an ended run of this machine spawns `/backlog-manager:backlog-resolve --run <runId>` headless with remote control on, because it
 asks questions; a terminal can run the same trigger. Tracker projects only, one session per project. It checks every parked item without changing anything, asks
 in one round before any work, then finishes one item at a time, each in its own subagent that runs `backlog-execute` into the item's own PR; an item the check
-settles (closed, a pull request already open, held elsewhere, already on the target) gets no subagent, and the session closes the issue of one already on the
-target. Beyond a fetch, its own git writes are the clean-up alone, after a yes: `git worktree remove` without `--force` and `git branch -d`. It merges nothing,
-and never writes the run file.
+settles (closed, a pull request already open, held elsewhere, already on the target, or left for the person) gets no subagent, and the session closes the issue
+of one already on the target. Beyond a fetch, its own git writes are the clean-up alone, after a yes: `git worktree remove` without `--force` and `git branch
+-d`. It merges nothing, and never writes the run file.
 
 State is `~/.backlog-manager/resolve-parked/<encodeURIComponent(main checkout)>/` (`$BM_RESOLVE_PARKED_HOME`): one `<runId>.json` per run
 (`{ project, runId, sessionId, startedAt, updatedAt, questions, items }`, an item being `{ id, state, note, pr, loop, loops, at }`) and one `lock`. An item's
