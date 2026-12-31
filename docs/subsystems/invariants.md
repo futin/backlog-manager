@@ -1926,7 +1926,8 @@ existing `scripts/*.test.mjs` glob.
 409 when the request's action disagrees, so a button cannot promise what the API refuses, and the groomed rule is enforced by the side that reads the file. A
 Jira issue has no file whose state says what comes next, so its action is a pick from a closed set (`parseJiraAction`), and a skill id is proved against the
 stored settings (`resolveJiraActionOrThrow`). Apart from the flags the server owns, the launch sheet's prompt is the one client text a dispatch takes as
-written, because editing it is the point of the sheet (a Jira `reply` refuses one); an execute's or a groom's finish clause is appended by the server.
+written, because editing it is the point of the sheet (a Jira `reply` or `trigger` refuses one); an execute's or a groom's finish clause is appended by the
+server.
 
 ## One run per project, checked twice
 

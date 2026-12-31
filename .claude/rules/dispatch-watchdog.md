@@ -57,7 +57,7 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   resume sends its driver's, or the pick when the driver is placed nowhere; an unreadable driver row refuses (`resumeAccount`). Never retry a refused account
   without it. A launch that needs the pick is a 503 when the store is unavailable, save for `stop`, which then sends no `account` (`agents.service.ts`).
 - **A spawn whose outcome is unknown keeps the reservation its launch took; only one that started nothing drops it.** After a failed spawn, drop one only when
-  nothing started or another record holds the work (orchestrate's `starting`/`remoteStarting` mark, a groom's `unsure` group); an item's also goes once the
+  nothing started or another record holds the work (orchestrate's `starting` mark, a `remoteStarting` entry, a groom's `unsure` group); an item's also goes once the
   launch shows (`launchLanded`). Hold at most `RUN_STALE_MS`, an `unsure` group longer while an item is in progress (`groomLive`).
 - **Read an unknown spawn outcome by `spawnOutcomeUnknown`, never by its text.** `launch()` and `headless()` decide it (`spawn-outcome.util.ts`). A new launch
   path joins `test/agents/spawn-outcome.test.ts`.
