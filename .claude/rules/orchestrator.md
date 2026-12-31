@@ -59,12 +59,12 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   before it stamps `finished`, and `abort` through it, after it takes the lease (bug-40, bug-42). The reason, `finished` or `aborted`, is never a `RunStage`.
   `heartbeat` and `keepalive` beat every held claim; `stage` (unless it releases), `usage`, `inspect`, `verify`, `assume` and each `watch` tick that sees no
   stop request publish their own claimed item's `state` after the local write, as a new command changing a published field must. `progressBlock` lets a silent
-  hand claim pass and blocks a run's or the board session's at any age. A `needs-answers` claim that ended since the stop is not claimed again on a resume: it
-  stays marked `handedOver`, unbeaten and unreleased, and `finished` can still be stamped on it. A takeover by `run.runId` is the server's; its new claim has no
-  stage, so `claim` beats it at once. A failed heartbeat or release is one stderr line and never fails the command; a failed close is exit `9` with nothing
-  written but a `pr` run's `landedAt`. A release bills only what the claim's seed does not already carry (#267). Publish nothing the public may not read:
-  `claimStateOf` and `parkWithTexts` (#1030). The `attention` marker and the server's `ATTENTION_LINE` agree through a guard, never an import. Inside a run a
-  tracker item is its bare issue number. `reconcile` suggests `skip` for another holder's live claim. Why:
+  hand claim pass and blocks a run's at any age, a board session's while its server remembers it. A `needs-answers` claim that ended since the stop is not
+  claimed again on a resume: it stays marked `handedOver`, unbeaten and unreleased, and `finished` can still be stamped on it. A takeover by `run.runId` is the
+  server's; its new claim has no stage, so `claim` beats it at once. A failed heartbeat or release is one stderr line and never fails the command; a failed
+  close is exit `9` with nothing written but a `pr` run's `landedAt`. A release bills only what the claim's seed does not already carry (#267). Publish nothing
+  the public may not read: `claimStateOf` and `parkWithTexts` (#1030). The `attention` marker and the server's `ATTENTION_LINE` agree through a guard, never an
+  import. Inside a run a tracker item is its bare issue number. `reconcile` suggests `skip` for another holder's live claim. Why:
   [invariants.md](docs/subsystems/invariants.md#the-driver-owns-a-tracker-items-claim-for-the-whole-item)
 - **The merge happens in whichever tree holds the base, and the run removes only the tree it made.** git refuses one branch in two trees and `--force` is not
   the way round it, so `orchestrate.mjs merge-check <id>` resolves the site per merge (and runs both preconditions, and records `baseTree: { path, created }`):

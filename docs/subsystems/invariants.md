@@ -1107,8 +1107,8 @@ refuse a groomed item; an ungroomed one stays open to grooming. A run's gate als
 
 **What the driver owes the hold.** A stage can be read only off a claim, so a stop of an item the run holds no claim for claims it first, and `finish` publishes
 a `needs-answers` stage once more before it releases ([the driver's claim](#the-driver-owns-a-tracker-items-claim-for-the-whole-item)). If every publish fails,
-the item is not held and the cost is one more run that stops on it. A resumed run does not claim again a `needs-answers` item whose claim was released or is
-another's, which would publish a stop somebody has since answered as a new one.
+the item is not held and the cost is one more run that stops on it. A resume by itself does not claim again a `needs-answers` item whose claim was released or
+is another's, which would publish a stop somebody has since answered as a new one.
 
 **No comments read is not "no hold".** Comments arrive after issues, and a member's or collaborator's claim counts only once their permission is known. Until
 both, an open item says `commentsUnread`, the whole repo's in the first case and that issue's in the second, and every execute gate refuses a groomed one. The
@@ -1142,7 +1142,7 @@ claim would look like a hand `backlog.mjs start` and a resumed driver could neve
 
 - It claims at `stage <id> preflight`, before the worktree exists. A claim another holder has skips the item.
 - It claims again when an item leaves `parked`, or a `needs-answers` stop it holds no claim for, to go on being worked (#250). A stop of an item it holds no
-  claim for claims too, because [the hold](#an-item-a-run-stopped-for-a-person-is-held-until-the-user-clears-it) is read off that claim.
+  claim for claims too, for [the hold](#an-item-a-run-stopped-for-a-person-is-held-until-the-user-clears-it).
 - `heartbeat` and `keepalive` beat every claim the run still holds, a `needs-answers` item's included (#951).
 - `stage`, `usage`, `inspect`, `verify`, `assume` and each tick of `watch` publish their own claimed item's `state` after the local write, but a `stage` that
   releases sends no last state. A new command that changes a published field must publish it too. Of the `sessionId` it records, `abort` publishes only a
@@ -1162,9 +1162,9 @@ relative to the project root (#1030). A park the tool words itself publishes a t
 - A live claim means somebody is on the item: a contesting claim is refused, naming the holder's session and host. A run skips such an item, and `reconcile`
   suggests `skip` for another holder's live claim, a hand `start`'s included.
 - A silent claim, past `CLAIM_STALE_MS` with no heartbeat, blocks according to who holds it. `progressBlock` lets a silent hand claim pass, and whoever claims
-  next retires it, a run included (#227). A claim a run or the board's own session holds keeps blocking the gates at any age (`progressBlock`, bug-40), so an
-  ended run's leftover keeps its item blocked until that run's `--resume` or `--abort`, or a person's `backlog.mjs start <n>` then `stop <n> --abandon`. A run
-  that is already `aborted` leaves only the second way: another `--abort` does nothing.
+  next retires it, a run included (#227). A run's claim keeps blocking the gates at any age (`progressBlock`, bug-40), and so does a board session's while the
+  server that started it remembers it. So an ended run's leftover keeps its item blocked until that run's `--resume` or `--abort`, or a person's
+  `backlog.mjs start <n>` then `stop <n> --abandon`. A run that is already `aborted` leaves only the second way: another `--abort` does nothing.
 - A claim of the reader's own run, after a crash, is no rival: `claim` with the same `runId` takes over, and releases the old one as `resumed` if it was still
   live; a silent one is retired as `stale`. A resume leaves alone a `needs-answers` claim that ended since the stop. A claim with no `run` is not one a run may
   take over as its own.
