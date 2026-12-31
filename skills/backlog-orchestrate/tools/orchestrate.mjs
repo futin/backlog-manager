@@ -5046,8 +5046,10 @@ function cmdMergeCheck(argv) {
   }
   if (!itemId || itemId.startsWith('-')) throw new OrchestrateError(MERGE_CHECK_USAGE, 1);
 
-  // Everything that can refuse for a reason of THIS call does so before the first write. After `stage merging` lands a
-  // refusal can only come from a step that command composes (a stop request, exit 10), and it still writes nothing.
+  // Everything that can refuse for a reason of THIS call does so before the first write, and a stop request refuses inside the `stage` step (exit `10`) with
+  // nothing written. After `stage merging` lands one step can still refuse: the `baseTree` record below, which is a write of its own under the run lock. The
+  // lease may have moved while git was working (exit `7`), or the lock may not be had in time (exit `1`). Either leaves `merging` on file and no `baseTree`,
+  // and a base worktree this call had just created is named on stderr.
   const root = resolveProjectRoot();
   const dir = projectDir(orchHome(), root);
   const first = readRun(dir);
@@ -5645,9 +5647,11 @@ function cmdCleanup(argv) {
    a gate here; a usage-limit transcript skips the stage and checks the stop itself), `applyUsageEntry`, `sortDenials`, `findItemFilePath` and, for a tracker project, `writeSnapshot`.
    Of the refused calls it prints how many there are, how many are `blocking`, and `refusedFile`, where their texts were saved for the reviewer.
    Everything that can refuse for a reason of THIS call — argv, the lease, the item, the transcript's name and readability, saving that file — does so
-   before the first write, so an unreadable transcript is exit `1` with the stage untouched, as `denials` is today; after `stage`
-   lands the only refusal left is a tracker API one from the snapshot, which leaves `inspecting` and the usage entry written and is
-   safe to re-run (replace-by-slot, and a re-stamp of a stage the item already occupies). */
+   before the first write, so an unreadable transcript is exit `1` with the stage untouched, as `denials` is today. After `stage`
+   lands two refusals are left. The usage entry is a write of its own under the run lock: a lease that moved since is exit `7`, a lock
+   not had in time is exit `1`, and either leaves `inspecting` written and no usage entry. A tracker API refusal from the snapshot
+   leaves both written. A re-run after the `1` or the API refusal is safe (replace-by-slot, and a re-stamp of a stage the item
+   already occupies); a `7` is never re-run, because the run is another session's. */
 const INSPECT_USAGE = 'usage: orchestrate.mjs inspect <itemId> [--jsonl <file>]';
 
 function cmdInspect(argv) {
@@ -9082,6 +9086,9 @@ commands:
 //      is `1` too when it cannot find the process of the session that started
 //      it: no CLAUDE_CODE_SESSION_ID, or no running entry in Claude Code's
 //      registry. Its other ends are all exit `0`, named in `ended`.
+//      A run lock that cannot be had in time is a `1` as well, and the one case
+//      where "nothing written" covers only the refused write: `merge-check`,
+//      `inspect` and a tracker run's `claim` keep what they wrote before it.
 //   3  no run exists for this project (readRun's own refusal) — EXCEPT for
 //      `watch`, which also exits 3 when its own `--budget-ms` elapses with
 //      the child still alive. That second meaning is a deliberate reuse of
@@ -9102,7 +9109,9 @@ commands:
 //      `finish --status paused` — `references/stopping.md`, "Pausing".
 //   7  another session holds this run's driver lease (bug-19): every mutating
 //      command refuses it, and `claim`/`abort` refuse to take over a run that
-//      is `running`, FRESH and already led. Nothing is written. Its own number
+//      is `running`, FRESH and already led. The refused write writes nothing;
+//      a command of several writes (`merge-check`, `inspect`, a tracker run's
+//      `claim`) keeps those it made before the lease moved. Its own number
 //      rather than a `1` for the same reason `6` is: the reaction is not "fix
 //      this call and retry" but STOP — another session is driving this run, so
 //      write nothing more and exit (references/recovery.md). `unpause` is the
