@@ -301,7 +301,7 @@ time is the 409 `<KEY> is starting`. Every other failure frees the key at once.
 judges the merge request from the GitLab poller's cache alone, with no GitLab request for a click: it must be an open one of this key, the repo one of its
 candidates, the branch its own source branch and the half the one the cache still derives. A branch another session is on refuses `fix` and every review skill,
 and turns `request` into the trigger-only half `trigger`, which posts the review trigger and stops. The prompt carries no finding text: the session fetches the
-findings itself through the `mr-review-loop` skill, and `fix` posts no trigger. The mechanism is in
+findings itself through the `mr-review-loop` skill, and `fix` posts no trigger. `jira/` itself takes only `isGitlabProjectPath`, to validate `mr`, from `gitlab/`. The mechanism is in
 [`.claude/rules/jira.md`](../../.claude/rules/jira.md), with the [spec](../superpowers/specs/2026-11-13-coderabbit-review-design.md) and the
 [gate's spec](../superpowers/specs/2026-11-30-review-gate-mr-changes-design.md).
 
