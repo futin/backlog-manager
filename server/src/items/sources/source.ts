@@ -196,9 +196,8 @@ export interface CreatedItem {
 }
 
 /**
- * The write half of one source (task-46, spec §6.2) — nine methods, one per
- * route in `items-write.controller.ts` (the ninth write route, `abort`, lives elsewhere and adds none: it is a
- * `readClaim` and a `release`), each a value-returning call the controller turns into a status.
+ * The write half of one source (task-46, spec §6.2) — one method per write route in `items-write.controller.ts`, plus the `readClaim` read (the other write
+ * route, `abort`, lives elsewhere and adds none: it is a `readClaim` and a `release`), each a value-returning call the controller turns into a status.
  *
  * Every method takes the RESOLVED project and marker rather than a project
  * path: `ItemsService.writerFor` has already gated the path against the
@@ -293,7 +292,7 @@ export interface ItemWriter {
    * itself resolves, or the newest claim when nothing is live (bug-58) — or
    * `null` for an item nobody has ever claimed. The one READ on this
    * interface, and the one read route (`GET /api/items/claim`) beside the
-   * nine writes.
+   * twelve writes.
    *
    * It is here rather than on `ItemSource` because the claim IS the writer's:
    * the protocol writes it, the protocol's vocabulary describes it, and the

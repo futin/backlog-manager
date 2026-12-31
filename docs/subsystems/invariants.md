@@ -878,8 +878,7 @@ stops execute rather than falling back to either mode, for the reason an
 `unsupported` source never falls back to `files`. A permission-layer
 denial of a git or `gh` step stops those steps and hands over the remaining commands; it is never retried another way. In a tracker project the pushed item then
 carries the `in-review` label, which every per-item gate reads as `a PR is open for this item` (the board and server as `in review, but no open PR references
-this item` once no open PR references it, plus where the work was last seen) — see [the thirteen item-write
-routes](#the-thirteen-item-write-routes-are-guarded-refused-for-files-and-serialised-per-item).
+this item` once no open PR references it, plus where the work was last seen) — see [the write side](api.md#the-write-side-task-46-spec-62).
 
 **Groom's `pr` mode is the same argument applied to a third tree** (the groom-PR spec). A groom used to land on disk only — uncommitted, in the checkout it ran
 in — so a spec and plan reached a base only when a person committed them, and a tracker project's plan sat on the issue with nothing to review. Started with
@@ -1811,80 +1810,6 @@ its comment says so. A name is a deliberate act with somewhere to write the reas
 was checked by running the jsdom suites under a throwaway `setupFilesAfterEnv` module that shifts `Date` 400 days forward: red before the change (the same three
 cases), green after. The shim is deliberately not committed — a permanently shifted clock would be a third clock, and the guard is the durable half.
 
-## Loopback bind is the access control (except where noted)
-
-Nothing in this stack has auth in front of it — the item-body route reads every registered project's backlog files straight off disk — so loopback is the access
-control. `BM_BIND` is the single knob for the bind (`main.ts` and `vite.settings.ts` read the same variable); `docker-compose.yml` sets it to `0.0.0.0` in both
-services because there the loopback _publish_ is the boundary and a container-loopback bind would just hide the port. Reach it from another device with your own
-`tailscale serve` in front of the loopback port, which is also what makes `allowedHosts: ['.ts.net']` in `vite.settings.ts` meaningful — that list is never
-consulted for a bare IP, so it protects nothing on a wildcard bind. With `BM_AGENTS` on, that bind is no longer standing in front of a read surface alone: it
-also fronts a POST that spawns a Claude Code session with file-write permission in another repo. That is a boundary a browser inside the loopback does not
-respect at all, which is exactly why the origin and content-type guard on those two routes exists — the bind and the guard cover different attackers, and
-neither substitutes for the other.
-
-**Both halves are pinned**, and asymmetrically for a reason: the dev server's bind is an ordinary import (`test/guards/vite-proxy.test.ts`), while the API entrypoint's
-is read out of `server/src/main.ts`'s SOURCE (`test/guards/server-bind.test.ts`) because `main.ts` calls `bootstrap()` at top level with no `require.main` guard, so
-importing it opens a real socket. The source test resolves the `.listen(...)` arguments through the consts they name and evaluates them against a fabricated
-`process.env`, so it asserts what the expression computes rather than that a `127.0.0.1` string appears somewhere — and a bare `app.listen(PORT)`, the refactor
-that silently binds the wildcard, fails it on the argument count.
-
-What a bind does **not** cover is a name: see [Every route is gated by a Host allowlist](#every-route-is-gated-by-a-host-allowlist) below, where a page in this
-machine's own browser walks straight through the boundary this section draws.
-
-## Every route is gated by a Host allowlist
-
-`isAllowedHost` and `allowedHostGate` (`server/src/allowed-hosts.ts`), and the attack they close is DNS rebinding — bug-22, the sole Critical of the 2026-09-06
-audit.
-
-The bind above draws a boundary around this machine. A browser on this machine is already inside it, which is the reasoning that produced
-[the origin guard](#every-agents-post-is-guarded-by-content-type-and-origin). But that guard asks whether two headers **agree** —
-`new URL(origin).host === req.headers.host` — and both of them belong to the attacking page. A page served from `evil.test`, whose DNS re-resolves to
-`127.0.0.1` after the page loads, sends `Origin: http://evil.test:4322` and `Host: evil.test:4322`: a perfect match. Its `fetch` is genuinely same-origin as far
-as the browser is concerned, so there is no preflight to withhold and `application/json` — the guard's other check — is sent for free. Two checks, one bypass,
-and the request lands on `POST /api/agents/dispatch`, which forwards the attacker's prompt to the dashboard's `/api/spawn` at the dashboard's permission
-ceiling.
-
-An allowlist is the check that attack cannot pass, and the reason is structural rather than statistical: the browser derives `Host` from the URL the attacker's
-own page was loaded from. They choose its value freely, but they cannot make it read `localhost` while the page's origin stays `evil.test` — the authority in
-both headers is theirs by construction. "Do these two headers agree" is a question a rebound page always answers yes to; "is this a name this app answers to" is
-one it always answers no to. The gate asserts an **identity**, where the guard asserts a _relation_.
-
-**Global, not scoped to the agents POSTs.** The guard is route-scoped; the exposure is not. The same rebound page reaches every GET here — `/api/items/body`
-reads any registered project's backlog file straight off disk, `/api/projects` and the orchestrator reader hand over absolute host paths and run state. That
-read surface is precisely what the loopback bind exists to protect, so a fix scoped to the POST routes would have closed the session-spawning half and left the
-original asset open to the same page.
-
-**Registered by the same applier as the CSP**, host gate first (`applySecurityMiddleware`, `security.ts`). One applier, so no app built in this repo — the one
-`main.ts` boots, the ones the suites build — can carry the CSP without also carrying the gate; and that applier already sits ahead of `ServeStaticModule`, which
-the gate needs for the same reason the CSP does: serve-static streams `index.html` itself, so middleware behind it never runs for that request.
-`test/server/allowed-hosts.test.ts` pins that ordering behaviourally — a rebound `GET /` comes back 403 without the page's bytes — rather than by reading source. The
-applier was renamed from `applySecurityHeaders` when the gate landed, because it no longer only applies headers.
-
-**What the list accepts, and why each entry cannot be rebound:**
-
-- **Any IP literal** (`net.isIP`, with IPv6 brackets stripped — `new URL('http://[::1]:4322').hostname` is `'[::1]'`). An IP is not a name, so there is nothing
-  to rebind: for a browser to send `Host: 203.0.113.5` to this socket, the packet would have to route to that address. This rule is also why every pre-existing
-  suite stayed green with no header added to it — the request goes to an ephemeral port on loopback and carries `Host: 127.0.0.1:<port>`. (supertest used to
-  open that port itself; since bug-33 the suite opens it through `listenLoopback` and supertest only dials it. The Host header is unchanged, which is the whole
-  of what this rule reads.)
-- **`localhost`.**
-- **Any `.ts.net` name.** `pnpm run tailnet` is the one documented remote path, and this mirrors `vite.settings.ts`'s `allowedHosts: ['.ts.net']` deliberately, so
-  the API and the dev server answer to the same set. A tailnet name is minted by Tailscale for a node, not by whoever registers a domain. Matched at a label
-  boundary at the **end** of the hostname: `evilts.net` and `ts.net.evil.test` both fail.
-- **`BM_ALLOWED_HOSTS`** — comma-separated, trimmed, lowercased, empty entries ignored; a leading `.` is a suffix match, anything else is exact. The escape
-  hatch for a setup this repo does not ship: a reverse proxy, an mDNS `.local` name, another container calling the API by service name.
-
-Everything else is refused with 403 and `{ error: 'unrecognised Host header' }` — **including an absent or empty `Host`**. HTTP/1.1 requires the header and
-every browser and curl sends it, so defaulting an absent one to "allowed" would reopen the hole to a hand-rolled client. The hostname alone is compared, never
-the port: the port a request arrives on is the port this process chose to listen on, and pinning it here would plant a third copy of `BM_API_PORT` /
-`BM_WEB_PORT` / the tailnet port for no security gain, since an attacker's page must already reach our socket to matter. The variable is read per request with
-no cache, the same posture `BM_AGENTS` has.
-
-**What deliberately did not change.** The origin guard's logic: with the gate in front, its equality inherits the allowlist transitively — an allowlisted `Host`
-plus equality means an allowlisted `Origin` — so it needs no third check and gains no duplicate of this rule. `Origin: null` and the preflight-free form POST
-are still its job. `main.ts` and `BM_BIND`: the bind was never the failure. No `helmet`, no `enableCors()` — neither answers this, and `enableCors` would weaken
-it.
-
 ## The tailnet serve is a script, and its port is read where compose reads it
 
 `scripts/tailnet.mjs` (`pnpm run tailnet`, subcommands `up` | `status` | `down`) is the sanctioned way around the loopback bind above, and the reason it is a
@@ -2001,35 +1926,6 @@ somewhere the stored value no longer says.
 
 **Tokens are env-only, and no response carries one.** Home's is `BM_AGENTS_TOKEN` and a remote's is `BM_AGENTS_TOKEN_<NAME uppercased>`. What a person saves
 here is plain text they may paste into a bug report; the variable is what a process manager already keeps out of one.
-
-## Every agents POST is guarded by content-type and origin
-
-(`server/src/origin.guard.ts`) — this is the one place in the app where loopback is NOT the access control. Nest registers `express.urlencoded` on every
-app it builds, and `application/x-www-form-urlencoded` is a content type a cross-origin HTML form posts with no CORS preflight — so before this guard existed,
-any page in the developer's browser could auto-submit a hidden form at `/api/agents/dispatch` and spawn a session with an attacker-written prompt. The browser
-is already inside the loopback boundary; a bind cannot help. Both halves are load-bearing: a non-`application/json` content type is refused (which forces a
-preflight there is deliberately no `enableCors` to answer), and a present `Origin` that is not this request's own host is refused (which is what closes
-`Origin: null` from a sandboxed iframe). Absent `Origin` stays allowed — curl and every server-side test send none. `GET /api/agents/status` and
-`GET /api/agents/watchdog` are deliberately outside it, like every other GET here. Known consequence: a TLS-terminating proxy in front of this that rewrites
-`Host` without rewriting `Origin` will 403 — the guard compares host and port only, not the scheme, precisely so a `tailscale serve` that preserves `Host` keeps
-working. Known **limit**, closed elsewhere: neither half answers DNS rebinding, where one page controls `Origin` and `Host` together and they agree — see
-[Every route is gated by a Host allowlist](#every-route-is-gated-by-a-host-allowlist), which is the layer that does, and which this guard now sits behind.
-
-`dispatch` is the guard's original, motivating route — the hidden-form story above is its own. `plan` carries the identical guard because it also reads an
-arbitrary registered item and reaches the dashboard; `orchestrate` and `resume` carry it because each spawns a headless session the same way `dispatch` does;
-`watchdog/config` carries it because it writes a settings file that changes this server's own spawn cadence, and because a save there can itself kick an
-immediate spawn (the reason is at `WatchdogService.configure`) — a cross-origin page must not drive either effect. The set has grown from one route to five
-without the guard itself ever changing, which is exactly why this section's own heading used to name a count ("the two agents POSTs…") and went stale the moment
-a third route (`resume`) landed, then again when a fourth and fifth did: `test/agents/agents-origin-guard.test.ts`'s own parametrized route list — `plan`,
-`dispatch`, `orchestrate`, `resume`, `watchdog/config` — is where the actual set lives now, not a number carried in this prose.
-
-That list has since outgrown those five, which is the point of keeping it there. The rule is wider than the list: every POST carries `SameOriginPostGuard`,
-the dashboards' settings included, because they change which machine a launch may be sent to and so are as guarded as the launch itself. A POST missing from
-that suite's `GUARDED` list is pinned in its own route suite instead, so a new one goes into one or the other.
-
-That reach is why the guard sits at the server root beside `security.ts` and `allowed-hosts.ts` rather than inside `agents/`: every module with a POST uses
-it, none lists it in `providers:` (Nest registers a `@UseGuards` class as an injectable of the controller's own module), and
-`test/guards/server-layering.test.ts` pins both facts (#593).
 
 ## The watchdog spawns; it never writes the run file
 
@@ -3294,139 +3190,6 @@ A closed issue's section can change while its labels never do: `completed` (or n
 intact, and any other reason is `terminal` in `out-of-scope`. The `type:*` label stays on the issue, so the original type is recoverable — which the file store
 cannot do, since a rejected item moves into a flat directory that forgets it.
 
-## The thirteen item-write routes are guarded, refused for `files`, and serialised per item
-
-Task-46, spec §6.2. Until this branch every route in this server either read something or spawned a session; these seven CREATE AND CLOSE ISSUES in somebody's
-repository, with a credential the browser never sees. That is a strictly larger consequence than the dispatch route the origin guard was written for, which is
-why every one of them carries `@UseGuards(SameOriginPostGuard)` — one decorator on `ItemsWriteController`, so "is this route guarded" cannot become a
-per-method question. `test/agents/agents-origin-guard.test.ts`'s list is where the guarded set lives, now keyed by full path because it spans two controllers.
-
-A JSON POST with NO `Origin` still passes, by the guard's existing rule, and that is not a hole this branch widened: `backlog.mjs` in API mode is exactly that
-caller. It is a Node process, not a browser; requiring an origin would break every skill while adding nothing a browser cannot forge anyway. The check that
-actually stops a cross-origin form is the content type, which a form cannot send without a preflight there is no CORS to answer.
-
-**One gate, four answers, and none of them makes a network call.** `ItemsService.writerFor(projectPath)` is the whole of it: a raw string compare against the
-registry's own `path` (deliberately not realpath — the `uncommitted` rule, and load-bearing for the same reason: realpath-ing an unregistered path would itself
-be a filesystem touch on a path this server was never given), then `resolveSource` per request, then the adapter's `writer`. It answers `unregistered` → 404,
-`files` → 400 `this project's items are files — the skills write them directly`, `unsupported` → 400 carrying `resolveSource`'s own path-prefixed reason, and
-otherwise the writer. `FilesSource` has NO `writer` field at all, and that absence is the rule rather than a gap: item files are written by the skills and by
-nothing else, and the one check that reads the field is what makes that true for all thirteen routes at once instead of thirteen routes each remembering to ask.
-
-**Every refusal is a value.** `ItemWriter` answers `WriteOutcome`, never throws, and `GithubClient` beneath it answers a `GithubResponse` for every status —
-the same posture, one layer down. `answer` (`write-answer.util.ts` since #270, when the claim READ route
-started sharing it instead of answering 502 for everything but a miss) is the only place a `refused` becomes a status: `no-token` 503, `not-found` 404, `conflict` 409,
-`rate-limited` 429 with the reset TIME, anything else 502 carrying GitHub's own status. Each was chosen for what the READER can do about it — fix the
-environment, fix the id, re-read and retry, wait, or nothing local at all.
-
-**Serialised per item, absorbed into the cache, and `polledAt` untouched.** `GithubSource` keeps a `Map<urn, Promise>` and every write to one URN awaits the
-previous write to that URN: two local sessions (a groom and an execute in two terminals) would otherwise interleave inside the claim protocol's settle window
-and produce two live claims nobody resolves. Across machines the protocol itself is the guard. Each write's response is then upserted into the poller's cache,
-so a capture is on the board on the next read rather than up to fifteen seconds later — but `polledAt` does NOT move, because nothing was polled and the other
-issues in that cache do not have the freshness a moved stamp would claim for them.
-
-**The token never leaves the process.** It is read per call inside the adapter, and no response shape here carries it; a project with no token gets a 503
-naming the ENVIRONMENT VARIABLE, which is the thing an operator can act on.
-
-**`heartbeat` accepts one field on a RELEASED claim (task-48).** A request carrying `finished: { at, status }` is taken on a released claim too, and there it
-sets `finished` and nothing else — no heartbeat, no state, never an un-release. `orchestrate.mjs finish` stamps the run's outcome on its last-touched claim, and
-that claim's terminal stage has normally released it already. `finished` is validated field by field like `run` (a derived run's status IS that value), where
-`state` is still taken outright. It rides the heartbeat route rather than a new write route, because a route for one field would have moved the headline's
-count for nothing; the count did move later, for `queue` below, which is a whole write of its own.
-
-**The eighth write route is `queue` (task-52, [the orchestrator:queued spec](../superpowers/specs/2026-09-23-orchestrator-queued-label-design.md) §2).**
-`POST /api/items/queue`, body `{ project, id, queued }`, adds or removes the advisory `orchestrator:queued` label, and it is everything the seven are: the
-same class decorator, the same `writerFor` gate (so a `files` project is refused before any network call), the same per-URN chain, so a queue write and a claim
-on one item never interleave. `queued` must be a literal boolean — a truthy string silently choosing "add" is the mistake the 400 exists to name. Its one rule of
-its own: a REMOVAL's 404 is success. Every `queued: false` caller is a sweep, whose contract is "the label is not there", and a label already gone — most often
-because a human's won claim swapped it off first — is that contract met, not a failure worth a warning line. The driver reaches GitHub through this route and
-no other way; the headless session never holds the token.
-
-**The ninth write route is `abort` (#225), and it is the one outside `items/`.** `POST /api/items/abort`, body `{ project, id }`, releases a live claim
-whose session was stopped from the dashboard, or died, without running its own closing `stop` — before it, a board-dispatched groom or execute left its item
-reading as in progress on every machine until the heartbeat went stale. It lives in `agents/items-abort.controller.ts` because it calls the dashboard, and
-`agents/`, `tracker/`, `jira/` (since the Jira integration) and `gitlab/` (since the GitLab connection) are the only outbound-calling modules;
-it gates and maps through the same exported
-`writable` and `answer`, carries the same class
-guard, and its release goes through `ItemWriter.release` on the same per-URN chain. Two proofs, one per case: a session THIS server dispatched (an in-memory
-`DispatchRecordsService` entry — lost on restart on purpose, like a starting run) is stopped through the dashboard first, and only a 200 or the `no live
-session` 404 lets the release through; any other session needs the claim's `host` to equal this server's `BM_MACHINE_NAME` and the dashboard's one row for it
-to report it neither `working` nor `question` — a session it does not know is refused, because not found is not the same as not running. The row and not the
-list, whose cap could leave out the very session the claim names (#877). A claim with no record on a
-configured remote's `host` takes both in turn (#862): that machine's dashboard is asked to stop the session, and a 200 releases, but its `no live session` is
-also what it says of a session typed at its own terminal and still working, so the 404 releases only once that dashboard's own row passes the second proof.
-Before #862 the 404 alone released, and the item could be dispatched a second time under a running session. Two dashboards may run on one computer under one
-`host`, this server's own Home among them, and the claim names only the computer: every one of them is asked, one that stopped it releases, and otherwise every
-one has to pass the second proof (#877). A run-held claim, live or
-stale, and a released one are refused before the dashboard is asked anything. The release carries `authority: 'board'`, the release rule's fifth clause, which
-the `release` route never parses — so no HTTP body can reach it, and the one caller that sets it has already made one of those two proofs.
-
-`ItemsAbortService` has a second caller, a groom group's Stop (`POST /api/agents/groom-stop`), which asks it to release the item the group's session holds. It is
-the same service with the same refusals and proofs, so that route adds no write of its own.
-
-**A STALE claim is the abort route's third case (#227), and its default is the opposite of case B's.** Before it, a claim past `CLAIM_STALE_MS` was refused as
-`not claimed` on the reasoning that the protocol retires it at the next `start` — while the board went on showing it held and offered no way to let go of it.
-A stale claim is forfeit by protocol: any `start`, on any machine, retires it with no confirm, so the board doing the same behind a confirm adds no authority.
-A holder this server dispatched still goes through case A, because its heartbeat age says nothing. Any other goes through `staleClaimProbe`
-(`dashboard-sessions.util.ts`), which refuses only on a POSITIVE answer — the claim's `host` is this machine's and the dashboard reports the holder `working` or
-`question`, a late heartbeat rather than a dead session — and proceeds on every unknown, agents off included: case B releases a LIVE claim, so every unknown
-there must refuse; here the claim is already forfeit and the probe is only a guard. The release is `reason: 'stale'`, `by: 'board'`, with no `authority`
-(`release` refuses only a live claim held by somebody else), and it unassigns the issue like `aborted` does, since nothing replaces the assignee after it. The
-dispatch route re-checks the same claim for a tracker item and shares the probe: a run's claim, the board's own session's, or a live one is a 409; a stale one
-proceeds unless the probe refuses.
-
-**The tenth write route is `review` (the execute pr-mode spec, decision 9), and it is `queue`'s twin.** `POST /api/items/review`, body
-`{ project, id, inReview }`, adds or removes the `in-review` label — the tenth tracker label — with everything `queue` has: the class guard, the `writerFor`
-gate, the per-URN chain, a literal boolean or a 400, and a removal's 404 answered as success. The label exists because `pr` mode leaves a tracker issue OPEN
-and UNCLAIMED once its PR is opened: the claim is released after §8's push, and the issue closes only when the PR merges and `Closes #<n>` shuts it. In that
-window every gate would read the item as ready and start a second execution of work already waiting on a reviewer. Since #834 the branch is also pushed at §6
-and after every fix round, but the claim is still held then, and a session that stops without a PR (`open no PR`) releases it and leaves the pushed branch
-unlabelled on purpose, so the next session that wins the claim takes it over. Execute runs `backlog.mjs review <id> on` only after §8’s push, once the
-review approved; a person runs `review <id> off` when the PR closes unmerged, and a `Refs #<n>` PR merged into the default branch
-lifts the flag by derivation without touching the label (#411, the "A PR for this item is open" rung). Every per-item gate reads the mapped `inReview` flag
-through one sentence, `a PR is open for this item` (`IN_REVIEW_REASON`, `shared/agent.ts`, with hand-kept copies in `orchestrate.mjs` and execute's skill
-text) — save that the board and the server say `in review, but no open PR references this item` (`IN_REVIEW_NO_PR_REASON`), plus where the work was last seen
-(#995), while `inReviewNoPr` holds, a
-precision the skills cannot have since they read the label alone: the board's Run button, the server's `plan`/`dispatch` ladder (an uncoded 409) and the orchestrator gate, which turns the item `ungroomed` with that
-reason so no new verdict reaches the run's stages. A files project has no label to carry, so `review` is tracker-only, and a files item's guard is what a
-`--finish pr` execute leaves behind, its `execute/<id>` branch or `.worktrees/execute-<id>` tree (#427): `an execute branch or worktree already holds this item`
-(`EXECUTE_HELD_REASON`), read by the server's `plan`/`dispatch` (`executeHeldBlock`, per request, execute only) and the orchestrator gate. It says what is known and
-never that a PR is open — nothing here asked GitHub — and a leftover branch blocks until a person deletes it. An execute that reused a linked worktree on its own
-branch leaves neither name, so its item has no guard until the PR merges. A tracker item is not asked: a person clears its
-label after a closed PR without being asked to delete a branch.
-
-**The eleventh write route is `plan-review` (backlog-tick), and it is `review`'s twin.** `POST /api/items/plan-review`, body `{ project, id, planReview,
-ifBodyHash? }`, adds or removes the `plan-review` label — the eleventh tracker label — with the class guard, the `writerFor` gate, the per-URN chain, a literal boolean or a 400, and
-a removal's 404 answered as success. The label exists because a tick's groom writes a plan nobody has read, and to every other gate a groomed item reads ready:
-without a mark the board's Run, the server's `plan`/`dispatch` and the orchestrator's queue would each execute it. A literal boolean for `review`'s reason, with
-a sharper edge: coercing `'false'` to truthy would add the hold somebody was trying to lift, and coercing `'true'` the other way would leave an unreviewed plan
-looking approved. `create` and `body` carry the same mark as an optional `planReview` (`runnerFix`'s twin, the 400 included), because `plan-review` has to land
-in the same write as the plan, never after it. In `body` an ADD is a label call on the same chain after the `ifUpdatedAt` check and BEFORE the patch — and
-unlike `runner-fix`'s, CHECKED: a failed add is a refusal with nothing written, so no groomed-but-unmarked plan is ever left behind, and a patch that fails
-after a landed add leaves the hold on the old body, the safe direction. The patch's own response then carries the label and is what the cache absorbs, which a
-tick needs because it reads the item back at once. A REMOVAL stays after the patch, is checked the same way (a 404 is success), and is followed by a re-read,
-because neither label endpoint answers the issue. Not `labels` in the PATCH: that replaces the set and would race a claim's `in-progress` and the driver's
-`orchestrator:queued`. This route only moves the label, so it has no order to keep; it re-reads after a landed change too.
-The body route ADDs it with `true` and removes it with `false`, but only as part of a plan write; approval on its own is this route with `false`, said once, in
-one place (`backlog.mjs plan-review <id> on|off`). The board's Approve plan is the same call plus `ifBodyHash` (#884): the hash of the body on screen, checked
-against a fresh read inside the chain, because the board's copy is up to a poll old and a plan re-groomed in that window would be approved unread. The CLI sends
-none and is not checked, which is why the board must never send none: it would approve unread. `PlanApprove` holds its chip until the modal shows a text whose
-hash the server named, and says why. Every per-item gate reads the mapped `planReview` flag through one sentence, `this plan awaits review`
-(`PLAN_REVIEW_REASON`, `shared/agent.ts`, with a hand-kept copy in `orchestrate.mjs`), always after `inReview`'s. A files project carries the mark as a
-`plan-review: true` frontmatter line instead, so this route, like `review`, is tracker-only.
-
-**The thirteenth write route is `unhold`, and it is the one that moves no label.** `POST /api/items/unhold`, body `{ project, id, commentId, session? }`, ends
-[the hold](#an-item-a-run-stopped-for-a-person-is-held-until-the-user-clears-it) by editing one claim comment. `commentId` must be a positive integer, and it is
-the caller's evidence of which stop it saw. The edit is its only write: a repeat answers as the first did and sends nothing, and an item a run is on again, one
-that was stopped again since and one that is not on hold are each a 409 in their own words.
-
-**Beside the thirteen there are two routes that are reads.** `GET /api/items/held` reports a local `execute/<n>` branch and `.worktrees/execute-<n>` for the
-item modal's Lift review confirmation and decides nothing: a branch git could not be asked about is `null`, never `false`, because `false` would read as
-"nothing here" to a person deciding whether work may be lost. `GET /api/items/claim` answers who holds one item, out of the cache, with no network call — unguarded, like
-every other GET in this app, because it starts nothing and discloses strictly less than `/api/items` already does. It exists because `backlog.mjs start` and
-`backlog.mjs stop` are two PROCESSES: `claim` answers the comment id that identifies the claim, and the `stop` that must release it has no other way to
-rediscover it. Without it the CLI could take an item and never give it back. Spec §6.2 names seven routes and not this one; the deviation is recorded in
-task-46's Outcome.
-
 ## A review is read as facts, and its state is derived where it is drawn
 
 The poller stores what the discussions SAY about CodeRabbit (`foldReview`: the triggers, the findings, the rounds, the commits since) and never what they MEAN.
@@ -3554,6 +3317,9 @@ needs no shared infrastructure. A chosen nickname discloses only what its owner 
 Read from the environment and nowhere else, as `BM_API_PORT` is, and read in BOTH tools. That second half is not symmetry for its own sake: `backlog.mjs` and
 `orchestrate.mjs` both write claims on one machine, and the server's `sameHost` clause compares the two strings raw, so a machine that published the nickname
 from one tool and the hostname from the other could not release its own driver's claim by hand.
+
+On a tracker item, `backlog-execute` sets `in-review` (`backlog.mjs review <id> on`) only after §8’s push, PR opened or not, never after an earlier push of §6
+or of a fix round, so a session that stops before §8 leaves its pushed branch unlabelled for the next claim's winner to take over (#834).
 
 **An aborted release clears the assignee; every other reason keeps it.** Winning a claim SETS the assignee, so it does double duty: a courtesy to a person
 scanning the issue list, and — unavoidably — a second in-progress signal beside the label. After `stopped`, `merged` or `imported` the first reading is the

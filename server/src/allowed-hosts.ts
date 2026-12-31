@@ -28,6 +28,8 @@ import type { NextFunction, Request, Response } from 'express';
  * either: `/api/items/body` reads any registered project's backlog file
  * straight off disk and `/api/projects` hands over absolute host paths — the
  * read surface the loopback bind exists to protect, reachable by the same page.
+ *
+ * No `helmet` and no `enableCors()`: neither answers this, and `enableCors` would weaken it.
  */
 
 /**

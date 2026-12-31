@@ -14,7 +14,7 @@ import type { Request } from 'express';
  * of this guard, which `test/guards/server-layering.test.ts` refuses.
  *
  * Until this branch every route in this app was a read-only GET, so "loopback
- * is the access control" (see the BM_BIND invariant) was the whole story. It no
+ * is the access control" (see `BIND` in main.ts) was the whole story. It no
  * longer is: `POST /api/agents/dispatch` starts a session with file-write
  * permission in another repo, and a bind is no defence against a request the
  * developer's OWN browser is tricked into making — the browser is already

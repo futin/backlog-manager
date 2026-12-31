@@ -795,7 +795,7 @@ so every app built from `AppModule` carries both, the tests' included, and ahead
 to `agents/` because the read routes are exposed to the same page ([security.md](../../.claude/rules/security.md), the Host-allowlist rule).
 
 `origin.guard.ts` is that origin guard, `SameOriginPostGuard`: at the server root because every module with a POST names it in `@UseGuards`, and listed in no
-module's `providers:`. What it checks and why is in [invariants.md](invariants.md#every-agents-post-is-guarded-by-content-type-and-origin).
+module's `providers:`. What it checks and why is in the header of `server/src/origin.guard.ts`.
 
 `atomic-write.util.ts`'s `writeJsonAtomic` is the one way this server replaces a JSON file it owns: `tick.json`, `review.json`, `headless.json` and the
 per-project control files. It writes a temp file beside the target and renames it, so a reader sees the old file or the new one and never half of either; a

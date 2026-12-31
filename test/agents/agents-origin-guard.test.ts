@@ -152,7 +152,8 @@ describe('the agents POST guard', () => {
   };
 
   // This array, not a count in CLAUDE.md's prose, is where the guarded set
-  // actually lives — the agents routes (`pause` is task-17's, `stop` is
+  // actually lives. Every POST carries `SameOriginPostGuard`; one that is not listed here is pinned in its own route suite, so a new one goes into one or
+  // the other — the agents routes (`pause` is task-17's, `stop` is
   // bug-39's), the seven item-write routes task-46 added, `queue`, the
   // eighth (the orchestrator:queued spec, §2), `abort`, the ninth (#225) — the one item write that lives in `agents/`, because it calls the
   // dashboard — `review`, the tenth (the execute pr-mode spec, decision 9), `plan-review`, the eleventh (backlog-tick), `points`, the twelfth (story points), and `unhold`, the thirteenth (clearing a run's hold) — and the five `/api/dashboards` settings POSTs
