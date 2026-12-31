@@ -26,8 +26,9 @@ project tree that isn't `~/Documents/custom-projects` (or, with `BM_JIRA_REPO_RO
 turning dispatch on, giving the GitHub, Jira and GitLab connections their credentials, and naming this machine (`BM_MACHINE_NAME`, which each machine sets in
 its own board's `.env`, so a PR card can link to the session that opened the PR). A reverse proxy also needs its host name in `BM_ALLOWED_HOSTS`, or the API
 answers every request through it with a 403. That key covers the API port, and the whole board under `docker:run`, where the API serves the client. It does not
-cover the dev stack's web port: Vite there admits only an IP, `localhost` and `.ts.net` names, whatever the key says. A TLS-terminating proxy that rewrites
-`Host` without rewriting `Origin` also gets a 403 on every POST: the origin guard compares host and port, not the scheme.
+cover the dev stack's web port: Vite there admits only an IP, `localhost` and `.ts.net` names, whatever the key says. A proxy that rewrites `Host` without
+rewriting `Origin` also gets a 403 on every guarded POST, because the origin guard compares the two's host and port. It ignores the scheme, so a
+TLS-terminating proxy that keeps `Host` passes.
 
 `BM_AGENTS` is **off** by default, and compose passes it through as `${BM_AGENTS:-off}` rather than setting a literal, so that documented default survives the
 documented quick start. The credentials pass through the same way, empty when unset (`${BM_GITHUB_TOKEN:-}`), because a literal there would commit a token, or
