@@ -603,15 +603,16 @@ edit, the reviewer reads the matching rule files against every diff, and `backlo
 
 ## The GitHub token never leaves the server, and the poller is armed only while something is connected
 
-**The token stays in the server process.** `BM_GITHUB_TOKEN` is read from the environment per call (`server/src/tracker/token.util.ts`), no route returns it,
-and the browser never talks to `api.github.com`. What a board or a skill needs to know about the credential is on `GET /api/trackers`: whether one is loaded
-(`hasToken`) and whose it is (`login`), never the value — `orchestrate.mjs` takes the login for its `@mention` from there. `docker-compose.yml` passes the
-variable through as an interpolation with a default, never a literal, because a token committed to the repository can only be fixed by revoking it. Every
-GitHub request goes to one constant host (`server/src/tracker/github.client.ts`).
+**The token stays on the server.** `BM_GITHUB_TOKEN` is read from the environment per call (`server/src/tracker/token.util.ts`), no route returns it, and the
+browser never talks to `api.github.com`. Whether one is loaded (`hasToken`) and whose it is (`login`) are on `GET /api/trackers`, never the value —
+`orchestrate.mjs` takes the login for its `@mention` from there. `docker-compose.yml` passes the variable through as an interpolation with a default, never a
+literal, because a token committed to the repository can only be fixed by revoking it. Every GitHub request goes to one constant host
+(`server/src/tracker/github.client.ts`).
 
 **The poller runs only while it has work.** `TrackerPollerService` is armed while a token is present and some registered project resolves to a `github` repo
 whose sync is on, or that is `off` and still owed its one first sync: a loop that asked GitHub with nothing connected would be pure cost. A repo connected
-after boot is polled from the first board read that touches it. `server/src/tracker/poller.service.ts` holds when it arms and how each repo's interval is kept.
+after boot is polled from the first board read that touches it. `server/src/tracker/poller.service.ts` holds when it arms and how each repo's interval is
+honoured.
 
 ## The state store is MongoDB and the server boots without it
 
@@ -643,14 +644,15 @@ the same collection to gate a tracker write and throws. A decorating value a rou
 
 ## A repo whose sync is off refuses every write path, and cannot be switched off under a live or paused run
 
-An `off` repo's cache is not refreshed after its one first sync, and every write decides something from it — whether a claim is held, what the body was, which label to remove — so a
-write against it acts on a frozen view, the failure bug-55's phantom claim was, reached on purpose (#17). The server therefore refuses, with `409` and one
-sentence, `sync is off for <owner/name> — turn it on in GitHub › Settings`: every `/api/items/*` write, so every write `backlog.mjs` and `orchestrate.mjs` make
-to a tracker item; every session it would start that writes through them (dispatch, a grooming group, orchestrate, resume, resolving parked items or a pull
-request's conflicts); an item's abort; stopping or finishing a grooming group; and the three pull-request writes. The sentence is composed in one server place
-(`TrackerPollerService.syncOffBlocks`); the client's copy (`syncOffReason`) and it are each pinned to the same literal by a test. Another board reads this
-board's interval from `GET /api/trackers` and offers no launch for an `off` repo, and this server derives no remote run from an `off` repo: a frozen comment cache would
-show another machine's run as running for as long as sync stays off.
+An `off` repo's cache is not refreshed after its one first sync, and the item writes decide from it — whether a claim is held, what the body was, which label to
+remove — so a write against it acts on a frozen view, the failure bug-55's phantom claim was, reached on purpose (#17). The pull-request writes and a pull
+request's conflict resolve decide nothing from that cache, and are refused because `off` refuses every write asked of this server for that repo. The refusal is
+`409` with one sentence, `sync is off for <owner/name> — turn it on in GitHub › Settings`, on: every `/api/items/*` write, so every write `backlog.mjs` and
+`orchestrate.mjs` make to a tracker item; dispatch, a grooming group, orchestrate, resume and resolving parked items, because the session each starts writes
+through those routes; an item's abort; stopping or finishing a grooming group; the three pull-request writes; and the conflict resolve. The sentence is composed
+in one server place (`TrackerPollerService.syncOffBlocks`); the client's copy (`syncOffReason`) and it are each pinned to the same literal by a test. Another
+board reads this board's interval from `GET /api/projects` and offers no launch for an `off` repo, and this server derives no remote run from an `off` repo: a
+frozen comment cache would show another machine's run as running for as long as sync stays off.
 
 **The switch itself refuses `off` under a run.** A run's driver claims, heartbeats, releases and labels through these routes, so turning its repo off mid-drain
 would park the run at its next write, and under a paused run it would park the resume. `POST /api/trackers/sync` therefore answers `409` for `off` while any
@@ -668,24 +670,29 @@ request is not affordable instead: one board render would be a GitHub request pe
 - GitLab merge requests, per GitLab project (`GitlabPollerService`), on `GET /api/gitlab`;
 - Jira mentions, one result for the site (`JiraPollerService`), on `GET /api/jira/mentions` and `GET /api/jira`.
 
-A cache belongs here when its age is rendered. The server also keeps a few short-lived answers that render none, such as a Jira project's statuses and a prompt
-preview's ticket ([jira.md](jira.md)), and those are not of this kind. `RemoteRunsService`, which derives other machines' runs from the tracker cache, keeps no
-copy of it, because a copy would be a second age nobody renders.
+A cache belongs here when its age is rendered. A new cache of a remote service's answers is allowed only where a read per request is not affordable, and it
+sends `polledAt`, renders it, moves it only on a successful read, and keeps its last rows when a read fails whole. The server also keeps a few short-lived
+answers that render none, such as a Jira project's statuses and a prompt preview's ticket ([jira.md](jira.md)), and those are not of this kind.
+`RemoteRunsService`, which derives other machines' runs from the tracker cache, keeps no copy of it, because a copy would be a second age nobody renders.
 
 **What a reader may conclude from the age.**
 
-- `polledAt` says when the server last successfully checked that list, not how old a row in it is. GitHub's `304` moves it: the check proved the repo reachable
-  and unchanged, and an age that climbed on a healthy quiet repo would read as broken. A write through this server can change a row without moving it.
-- A read that fails whole keeps the last answer and its `polledAt` and says why beside them, because an emptied list would claim there is nothing there. One bad
-  entry on a Jira board is not that: the list is replaced, and the entry is listed in `failures`.
-- A missing item is not proof there is none. A cache is empty after a restart until its first read, and an issue filed after the last tracker poll is absent
-  until the next one.
+- `polledAt` says when the server last successfully checked that list, not how old a row in it is. The tracker's is the issues read's: the comments are read
+  after it, so while `access` is not `ok` the claims and other machines' runs can be older than it, and after a restart may not have been read at all. GitHub's
+  `304` moves it: the check proved the repo reachable and unchanged, and an age that climbed on a healthy quiet repo would read as broken. A write through this
+  server can change a row without moving it.
+- A read that fails whole keeps the last answer and says why beside it, because an emptied list would claim there is nothing there, and the failure does not
+  move `polledAt`. One bad entry on a Jira board is not that: the list is replaced, and the entry is listed in `failures`.
+- A missing item is not proof there is none. A cache is empty after a restart until its first read; an issue filed outside this server (GitHub's page, `gh`,
+  another machine) is absent until a later poll brings it, while one filed by a write this server answered as done is there at once; and a list may have been
+  cut (`capped`, `truncated`).
 
 **What the skills and another board read from them.** `orchestrate.mjs` builds a tracker run's queue from `GET /api/items`, so from the tracker cache: a named
-id the cache lacks is refused only after a second read a poll later, and a whole-queue run prints the cache's age. `tick.mjs` reads `GET /api/trackers` first,
-and a repo whose `access` is not `ok`, or with no `polledAt`, is an idle tick, never an empty backlog. Who wins a claim is decided by a fresh read of GitHub;
-`GET /api/items/claim` answers from the cache and asks GitHub only on a miss, because a miss means this process has not seen the claim, never that nobody holds
-the item. Another machine's runs reach this board from the same cached comments, so they are as old as the tracker's `polledAt`.
+id the cache lacks is refused only after one more read, timed to the next 15 s tick and made at once when the stamp is already overdue, and a whole-queue run
+prints the cache's age. `tick.mjs` believes the index only after `GET /api/trackers`: no row, an `access` that is not `ok`, no `polledAt`, or a polled repo with
+no item at all is an idle tick, never an empty backlog. Who wins a claim is decided by a fresh read of GitHub; `GET /api/items/claim` answers from the cache and
+asks GitHub only on a miss, because a miss means this process has not seen the claim, never that nobody holds the item. Another machine's runs reach this board
+from the same cached comments, so they are as old as the last comments read that succeeded, which can be older than `polledAt`.
 
 ## The Jira settings have exactly one writer, the server, and a file that cannot be imported is never replaced
 

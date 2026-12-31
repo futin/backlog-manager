@@ -498,7 +498,8 @@ interface RepoState {
    */
   issueWrites: Map<number, number>;
   commentWrites: Map<number, number>;
-  /** The newest `updated_at` the repo-wide LIST read of issues has returned, pull request rows included (#876: they come back in this list, and a hundred of them newer than the newest issue would otherwise make every tick read the same full page again), sent (through `sinceFor`) as the next ISSUES poll's `since`. `null` before the first
+  /** The newest `updated_at` the repo-wide LIST read of issues has returned, pull request rows included (#876, why: see `pulls` below), sent (through
+   * `sinceFor`) as the next ISSUES poll's `since`. `null` before the first
    *  sync, which is what makes that sync a full one. It means "everything up to here has been read from the list", which only that read can prove, so only
    *  `absorbIssues` moves it: a write that moved it cold made the first sync skip almost the whole backlog until the next restart (#852). A list read that
    *  failed part-way leaves it at the last row it returned, which is right as it is — the list is oldest first, so the retry goes on from there. */
@@ -1249,9 +1250,9 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
 
   /**
    * The refusal for a project whose repo's sync is `off` (#17, spec §8), or `null` — a files, unsupported or store-less project, or a repo at any other
-   * interval. The ONE home of that sentence on the server: every refusal of an `off` repo calls this or `syncOffBlocks` and none composes the words (the client's
-   * `syncOffReason` pins the same literal from its side). Resolved the way `connectedRepos` resolves a project, per call, so a marker
-   * committed or removed a second ago answers correctly.
+   * interval. The ONE home of that sentence on the server: every refusal of a repo that is `off` on THIS machine calls this or `syncOffBlocks` and none
+   * composes the words; `offers.service.ts` words another machine's (the client's `syncOffReason` pins the same literal from its side). Resolved the way
+   * `connectedRepos` resolves a project, per call, so a marker committed or removed a second ago answers correctly.
    *
    * Why `off` refuses writes at all: the cache is frozen, so a write would be judged against a picture of the issue that may be hours old — a claim race
    * decided against a comment list nobody has re-read — and the board would not show the write's own result until sync came back on.

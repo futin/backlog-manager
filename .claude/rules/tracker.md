@@ -41,10 +41,10 @@ paths: ["server/src/tracker/**"]
   issues are ruled in `tracker/poller.service.ts`. The others: `tracker/pulls.service.ts`, `jira/poller.service.ts`, `gitlab/poller.service.ts`. Why:
   [invariants.md](docs/subsystems/invariants.md#the-tracker-jira-pull-request-gitlab-and-jira-mentions-caches-are-the-five-caches-in-this-server-whose-age-is-a-rendered-value)
 - **A repo whose sync is off refuses every write path, and cannot be switched off under a live or paused run.** `TrackerPollerService.syncOffBlock(s)` is the
-  one server home of the sentence, `syncOffReason` the client's copy. `409` from every item write, spawn that writes, abort, grooming stop or finish and
-  pull-request write, before any GitHub request or stop; an unavailable store or refused import is `503`, never that sentence. `POST /api/trackers/sync` refuses
-  only `off`, under a `running`/`paused` run file, starting entry or reservation; a failed revert says `interval: 'off'`. `RemoteRunsService` drops `off` repos.
-  Why:
+  one server home of the sentence, `syncOffReason` the client's copy. `409` from every item write, dispatch, grooming group, orchestrate, resume,
+  resolve-parked, abort, grooming stop or finish, conflict resolve and pull-request write, before any GitHub request or stop; an unavailable store or refused
+  import is `503`, never that sentence. `POST /api/trackers/sync` refuses only `off`, under a `running`/`paused` run file, starting entry or reservation; a
+  failed revert says `interval: 'off'`. `RemoteRunsService` drops `off` repos. Why:
   [invariants.md](docs/subsystems/invariants.md#a-repo-whose-sync-is-off-refuses-every-write-path-and-cannot-be-switched-off-under-a-live-or-paused-run)
 - **The board's pull-request writes are merge, auto-merge and update-branch, nothing else, and each re-reads the PR.** Guarded POSTs (`PullsController`);
   `PullRequestsService.write` answers `409` sync off and `429` pool asleep before any GitHub call. A sent write re-reads unless limited; a failed re-read is

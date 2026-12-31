@@ -238,8 +238,8 @@ export const JIRA_PAGE_SIZE = 100;
 
 const UNSUPPORTED = 'Jira Server/DC is not supported';
 
-/** The mentions check's cache, kept because a read per request would be a Jira call for every page render and rail poll (the rail counts mentions on every page):
- *  `polledAt` moves only on a successful check, and `detail` says why the latest one failed (`null` after a success). */
+/** The mentions check's cache, kept because a read per request would be a Jira call for every page render and rail poll (the rail counts mentions on every
+ *  page): `polledAt` moves only on a successful check, and `detail` says why the latest one failed (`null` after a success). */
 export interface MentionsCache {
   polledAt: string | null;
   detail: string | null;
