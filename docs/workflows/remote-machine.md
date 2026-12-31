@@ -111,5 +111,5 @@ through the card (`Stop & release`).
     - docker-compose.run.yml
     - server/src/allowed-hosts.ts
   kind: workflow
-  verified: 6df4c0175a74c8f9f80372be717f28abc1eb1121
+  verified: 336aaafea17d20daf3bc1f8eef3b6bb1ef5cd490
 -->

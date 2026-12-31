@@ -41,10 +41,11 @@ first. `off` stops only the automatic sweeps: `Sync now`, a repos save and the c
 carries the effective value as `interval`, in every state.
 
 **Per project, per sweep**: the opened MRs, then merged and closed MRs updated within `GITLAB_FINISHED_DAYS` (30), each `order_by=updated_at&sort=desc`, at
-`GITLAB_PER_PAGE` (100) rows a page and at most `GITLAB_PAGES_PER_PROJECT` (5) pages — a spent budget after a full page sets `capped`, and the order means it
-cuts the oldest finished MRs, and an open one only past 500 of them in one project. Then one detail read per kept open MR, for its head pipeline, and — when it
-is due — its review. So a sweep's request count is bounded by `1 + projects × 5 + open MRs × (1 + 3)` (the `1` being an identity read when one is due; the `3`
-the review's discussion pages), plus one identity read for each 401 that `/user` then answers well.
+`GITLAB_PER_PAGE` (100) rows a page and at most `GITLAB_PAGES_PER_PROJECT` (5) pages in all — a list that still wants a page once they are spent sets
+`capped`, and the order of the reads cuts `closed` first, then the oldest merged, and an open one only past 500 of them in one project. Then one detail read
+per kept open MR, for its head pipeline, and — when it is due — its review. So a sweep's request count is bounded by
+`1 + projects × 5 + open MRs × (1 + 3)` (the `1` being an identity read when one is due; the `3` the review's discussion pages), plus one identity read for each
+401 that `/user` then answers well.
 
 **Failure keeps the last answer.** A failed list keeps the project's MRs and `polledAt` and sets `failed` (a 403/404 is `cannot-read`, that project's problem
 line; a 429, or a 401 that proves the token refused, stops the sweep without setting it); a failed detail read keeps that MR's last pipeline, and a failed
@@ -97,5 +98,5 @@ click, so a review is decided on the age of the last read and the sheet's half i
   sources:
     - server/src/gitlab
   kind: subsystem
-  verified: 677ee012c2639d9cf57569a3bfa2a3d7a03f7e7c
+  verified: 336aaafea17d20daf3bc1f8eef3b6bb1ef5cd490
 -->

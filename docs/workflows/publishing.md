@@ -83,10 +83,9 @@ and hands over the one command that fixes it — `claude plugin install backlog-
 timeout, and after Ctrl-C during the reinstall. When it is the uninstall that did not finish, the script reads the installed record first: a plugin that is
 gone gets the same message, and one still recorded gets a line saying so, where running `plugin:sync` again finishes the job.
 
-**Edited, pushed, synced — and a running orchestrator run still behaves the old way.** A run resolves its own skill files through the plugin-root path its skill
-text was loaded with — the copy it started with. Which copy a run follows after merging a fix to the runner itself is the orchestrator's own rule, in
-[the invariant rationale](../subsystems/invariants.md); the short version is that a sync makes the new behaviour available to the _next_ run, not the current
-one.
+**Edited, pushed, synced — and a running orchestrator run is now half old, half new.** A run's skill text is the copy it loaded, but the install directory is
+named by the plugin version, so a sync at the same version replaces the tools under it and the run's next tool call runs the new code. Which copy a run follows
+after merging a fix to the runner itself is the orchestrator's own rule, in [the invariant rationale](../subsystems/invariants.md).
 
 <!-- docs-sync:
   sources:
@@ -94,5 +93,5 @@ one.
     - scripts/sync-plugin.test.mjs
     - .claude-plugin
   kind: workflow
-  verified: 15710a5146fcb6b6662b7fc6095232445cb5910f
+  verified: 336aaafea17d20daf3bc1f8eef3b6bb1ef5cd490
 -->

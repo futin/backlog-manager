@@ -404,5 +404,5 @@ A probe run read-only on 2026-10-16 against a real Cloud site with a scoped toke
   sources:
     - server/src/jira
   kind: subsystem
-  verified: 15710a5146fcb6b6662b7fc6095232445cb5910f
+  verified: 336aaafea17d20daf3bc1f8eef3b6bb1ef5cd490
 -->

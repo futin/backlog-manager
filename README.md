@@ -78,11 +78,11 @@ picks unless the launch overrides it.
 
 ### Orchestrator runs
 
-`/backlog-orchestrate` is the largest of the skills and the only one that merges (GitHub does the merge for `--finish pr` runs, never the skill). It drains
-every ready bug and task one at a time, each in its own worktree and headless `/backlog-execute` session, into the run's base branch (`main` unless `--base
-<ref>`), or leaves a reviewed `backlog/<id>` branch per item, or — tracker projects — collects them onto a run branch and opens one pull request. A run's state
-lives in `run.json` under `~/.backlog-manager/orchestrator/`, outside the repo; the app reads it to render live runs, history and the watchdog that resumes a
-crashed run ([the orchestrator in the skills doc](docs/subsystems/skills.md)).
+`/backlog-orchestrate` is the largest of the skills and the only one that merges (a `--finish pr` execute or groom opens a pull request and leaves the merge to
+GitHub). It drains every ready bug and task one at a time, each in its own worktree and headless `/backlog-execute` session, into the run's base branch (`main`
+unless `--base <ref>`), or leaves a reviewed `backlog/<id>` branch per item, or — tracker projects — collects them onto a run branch and opens one pull request.
+A run's state lives in `run.json` under `~/.backlog-manager/orchestrator/`, outside the repo; the app reads it to render live runs, history and the watchdog
+that resumes a crashed run ([the orchestrator in the skills doc](docs/subsystems/skills.md)).
 
 Start runs from the board's Orchestrate control rather than by typing the trigger into a terminal: the board composes the prompt, picks the merge mode, and can
 pause, resume or stop the run afterwards.
@@ -178,9 +178,9 @@ That brings up two containers — the Nest API on `:4322` and the Vite dev serve
 | `http://localhost:5177` | Vite dev server: hot reload, proxies `/api` through to the API container    |
 | `http://localhost:4322` | The API directly, and the built client bundle once `pnpm run build` has run |
 
-The server container sees only the tree mounted from `BM_PROJECT_ROOT` (default `~/Documents/custom-projects`), so set it in `.env` to the directory that holds
-your repos. A project outside `BM_PROJECT_ROOT` is invisible to the container and is reported as missing on `/api/projects` rather than silently dropped from
-the board — widen the mount if you keep backlogs elsewhere.
+The server container sees your repos only through two mounted trees, `BM_PROJECT_ROOT` (default `~/Documents/custom-projects`) and `BM_JIRA_REPO_ROOT` (the
+[Jira repos](#jira)), so set `BM_PROJECT_ROOT` in `.env` to the directory that holds your repos. A project outside both is invisible to the container and is
+reported as missing on `/api/projects` rather than silently dropped from the board — widen the mount if you keep backlogs elsewhere.
 
 `pnpm run docker:down` stops it; `pnpm run docker:sync` tears down and rebuilds — useful after a dependency change, since `node_modules` lives in a named volume
 seeded from the image rather than in the bind mount.
@@ -517,5 +517,5 @@ in-flight plans, `audits/` the dated whole-repo audit reports.
     - .env.example
     - pnpm-workspace.yaml
   kind: readme
-  verified: 15710a5146fcb6b6662b7fc6095232445cb5910f
+  verified: 336aaafea17d20daf3bc1f8eef3b6bb1ef5cd490
 -->

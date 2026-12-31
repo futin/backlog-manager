@@ -7,7 +7,8 @@ directory _are_ the data, and everything the app displays about a backlog is der
 
 The plugin half and the app half share one rule that explains most of the design: **the skills write, everything else reads.** The server and the client never
 touch an item file, and each file that holds state has exactly one writer. The one place the server writes items is a TRACKER project (task-46), whose items
-are GitHub issues rather than files: there the skills still decide every write, and the server carries it out, because the credential lives nowhere else.
+are GitHub issues rather than files: there a skill, or for a few writes a person on the board (releasing a claim, approving a plan, lifting a review or a
+hold), asks for the write, and the server carries it out, because the credential lives nowhere else.
 
 ## Map
 
@@ -110,5 +111,5 @@ anchor or a glob that matches nothing.
     - agents
     - docs/.docs-sync.yml
   kind: overview
-  verified: 15710a5146fcb6b6662b7fc6095232445cb5910f
+  verified: 336aaafea17d20daf3bc1f8eef3b6bb1ef5cd490
 -->
