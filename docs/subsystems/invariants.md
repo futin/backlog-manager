@@ -586,9 +586,9 @@ machine's disk, and gating it on that switch would mean a run started while agen
 override. The `kind` key is bug-39's; **absent means `'pause'`**, so every file written before it existed goes on meaning what it always meant.
 
 **Why `settings/`, when it is not a setting.** That subdirectory is already the read-write nested mount inside an otherwise read-only `~/.backlog-manager` (see
-"The watchdog spawns; it never writes the run file" below) — it is the only ground this process can write in the container. A control directory anywhere else would either be
-unwritable there or need a second nested mount for one small file, and a second mount is a deployment fact a future reader has to discover the hard way. The
-directory is chosen for writability; the name overstates what it holds, and `pause-control.util.ts`'s own header says so out loud.
+"The watchdog spawns; it never writes the run file" below) — it is the only ground this process can write in the container. A control directory anywhere else
+would either be unwritable there or need a second nested mount for one small file, and a second mount is a deployment fact a future reader has to discover the
+hard way. The directory is chosen for writability; the name overstates what it holds, and `pause-control.util.ts`'s own header says so out loud.
 
 **Why a file and not a field on `run.json`.** That file has exactly one writer. A pause request starts in a browser, reaches this server, and has to arrive at a
 headless session that may be minutes into a `claude -p` child; the filesystem is the only channel between those two processes. A second writer on `run.json`
@@ -658,8 +658,8 @@ paused Resume that is already there, so neither state has two Resumes to keep in
 (`client/src/hooks/useOrchestratorRuns.ts`) exists because a paused run is neither fresh nor running, so nothing else would poll it after a Resume click — and a
 resumed session takes ninety seconds to several minutes to reach its first heartbeat. It expires on its own so a resume that never started cannot pin a tab to
 polling. What it did NOT close, until bug-19: two browser tabs could both click Resume on the same run, since the `resuming` placeholder is per-tab state and
-`resume()` refused a _fresh_ run rather than a second resume of a stopped one. The server-side resume lock is what closes that (see below); the mark's own job
-is unchanged.
+`resume()` refused a _fresh_ run rather than a second resume of a stopped one. `AgentsService.resume()`'s lock (`resumeSpawnAt`) is what closes that; the mark's
+own job is unchanged.
 
 **The mark ends on `running` AND `fresh`, not on `running` alone** (bug-19). A crashed run _is_ `status: 'running'` with a stale heartbeat — that pair is
 `isCrashed` — so the original end condition was already satisfied the instant the mark was written on the one surface that most needed it. The crashed strip's
@@ -1994,9 +1994,9 @@ writes it (`DashboardsRepository.update`, behind the five `POST /api/dashboards/
 prompt that starts a Claude Code session, so those POSTs are guarded like every other agents POST.
 
 **A file that cannot be imported is never replaced.** It stays where it is, each boot retries the import, and until it is fixed the store is unavailable: the
-offers, the launches and the writes answer 503, while Stop, release and the reads that can do without the remotes carry on as home alone. Importing it as empty
-would turn a stray comma into "no remotes" with nothing left to recover the entries from, and falling back to a last good read would send a launch somewhere the
-stored value no longer says.
+Settings and machines reads, the offers, the launches and the writes answer 503; Stop, release and a resume whose driver's account is known carry on. Importing
+it as empty would turn a stray comma into "no remotes" with nothing left to recover the entries from, and falling back to a last good read would send a launch
+somewhere the stored value no longer says.
 
 **Tokens are env-only, and no response carries one.** Home's is `BM_AGENTS_TOKEN` and a remote's is `BM_AGENTS_TOKEN_<NAME uppercased>`. What a person saves
 here is plain text they may paste into a bug report; the variable is what a process manager already keeps out of one.
@@ -2017,10 +2017,10 @@ working. Known **limit**, closed elsewhere: neither half answers DNS rebinding, 
 `dispatch` is the guard's original, motivating route — the hidden-form story above is its own. `plan` carries the identical guard because it also reads an
 arbitrary registered item and reaches the dashboard; `orchestrate` and `resume` carry it because each spawns a headless session the same way `dispatch` does;
 `watchdog/config` carries it because it writes a settings file that changes this server's own spawn cadence, and because a save there can itself kick an
-immediate spawn (see "The watchdog spawns" below) — a cross-origin page must not drive either effect. The set has grown from one route to five without the guard
-itself ever changing, which is exactly why this section's own heading used to name a count ("the two agents POSTs…") and went stale the moment a third route
-(`resume`) landed, then again when a fourth and fifth did: `test/agents/agents-origin-guard.test.ts`'s own parametrized route list — `plan`, `dispatch`, `orchestrate`,
-`resume`, `watchdog/config` — is where the actual set lives now, not a number carried in this prose.
+immediate spawn (the reason is at `WatchdogService.configure`) — a cross-origin page must not drive either effect. The set has grown from one route to five
+without the guard itself ever changing, which is exactly why this section's own heading used to name a count ("the two agents POSTs…") and went stale the moment
+a third route (`resume`) landed, then again when a fourth and fifth did: `test/agents/agents-origin-guard.test.ts`'s own parametrized route list — `plan`,
+`dispatch`, `orchestrate`, `resume`, `watchdog/config` — is where the actual set lives now, not a number carried in this prose.
 
 That list has since outgrown those five, which is the point of keeping it there. The rule is wider than the list: every POST carries `SameOriginPostGuard`,
 the dashboards' settings included, because they change which machine a launch may be sent to and so are as guarded as the launch itself. A POST missing from
@@ -2037,6 +2037,10 @@ under it) and nobody knew for four hours. Every piece worked except a trigger. `
 `/backlog-orchestrate --resume` is spawned, never what the resume does, and it never writes `run.json`. `orchestrate.mjs` stays its one writer, and the resumed
 session's own heartbeat turns the run live again, as if a person had typed the trigger.
 
+**The heartbeat is the only evidence that a driver is alive.** A run is crashed when `run.json` says `running` and its heartbeat is `RUN_STALE_MS` (15 minutes)
+old or older; the server looks for no process. So the driver must stamp the run through every long step: `watch` does it for a session and for a verification,
+`keepalive` for a review (#951), and a long merge needs a `heartbeat` of its own. A run left unstamped that long reads as crashed, and `claim` grants it.
+
 **Any attempt starts the grace clock; only a success counts against the cap.** A failed spawn waits out grace like a successful one, or a dashboard that is down
 would be asked again on every tick. It does not spend the cap, or a day's outage would exhaust every crashed run before one resume had started. A refusal is
 counted apart, against the same number (bug-35), because one that can never clear would otherwise repeat for as long as the run stayed crashed. The attempts, the
@@ -2046,8 +2050,8 @@ forgets them and a crashed run can get up to `maxAttempts` more spawns.
 **`~/.backlog-manager/settings` is mounted read-write, as a directory.** `docker-compose.yml` mounts the rest of `~/.backlog-manager` read-only. A directory and
 not a file, because bind-mounting a path that does not yet exist on the host creates a directory of that name. `test/guards/server-write-paths.test.ts` fails a
 server writer whose default path no read-write mount covers (#461). Under it only the server writes, and skills' tools read the pause requests in
-`orchestrator-control/`, `tick.json` (`backlog-tick`), `review.json` (`backlog-review`) and `headless.json` (`backlog-orchestrate`). What the server keeps in
-MongoDB, the watchdog's own settings among them, no skill reads.
+`orchestrator-control/`, `tick.json` (`backlog-tick`), `review.json` (`backlog-review`) and `headless.json` (`backlog-orchestrate`). No skill opens the
+database: what the server keeps in MongoDB, the watchdog's own settings among them, a skill gets through the API or not at all.
 
 ## A session's cost is recorded per transcript, and a transcript's identity is its file name
 

@@ -434,7 +434,7 @@ Verification tails arrive with `fetchArchivedRun` (`client/src/lib/agents.ts`) w
 
 **Selection** is one run across both sheets. The first live run is selected on arrival — so a reader lands on the current item's stage track with no second click — and with nothing live, the newest History row is. **Empty states** are unchanged: `no runs yet` when there is nothing anywhere, `no runs in this range` when the range or project filter empties the list, with the figure strip hidden alongside it.
 
-**Rules that moved here.** Each of these is stated in `CLAUDE.md` and reasoned in `docs/subsystems/invariants.md` against a surface this redesign deleted. Each rule stood; only its home moved, and the invariants entry was edited in place to name the new surface rather than removed. The table says where each rule lives now.
+**Rules that moved here.** Each of these was reasoned against a surface this redesign deleted. Each rule stood; only its home moved. The table says where each rule lives now; the reason is at the code, and for some in `docs/subsystems/invariants.md`.
 
 | Rule | Home |
 |---|---|

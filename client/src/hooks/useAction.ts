@@ -57,8 +57,8 @@ export function useAction(): Action {
    *
    * `busyRef` is the GUARD. It has to be a ref rather than the state below because `setBusy(true)` does not change the value `busy` holds in this render's
    * closure: two clicks dispatched before React re-renders both read `false` and both fire. A state-backed check only catches a second click that arrives
-   * after a repaint — which is most of them, and is the shape bug-19's own occurrence had (three clicks inside ten seconds), but it is not the guarantee the
-   * invariant states. A ref is assigned and read in the same synchronous turn, so "the only layer that can catch a second click before the first answer
+   * after a repaint — which is most of them, and is the shape bug-19's own occurrence had (three clicks inside ten seconds), but it is not the guarantee layer
+   * 1 needs. A ref is assigned and read in the same synchronous turn, so "the only layer that can catch a second click before the first answer
    * lands" is true of every second click rather than of the slow ones. Measured: with the ref removed, two clicks in one tick send two POSTs.
    *
    * `busy` is the RENDERING. A ref does not re-render, and a control has to swap itself for its in-flight word (`Resuming…`, `launching…`, `starting…`)

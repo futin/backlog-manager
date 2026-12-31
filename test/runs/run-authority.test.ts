@@ -1,8 +1,8 @@
 import { pickAuthority } from '../../client/src/lib/run-authority';
 
 /**
- * `pickAuthority` is the one `live ?? fetched ?? archive` rule both Runs surfaces call (docs/subsystems/invariants.md, the three tiers behind
- * pickAuthority). These pin its three readings: the first present tier wins in order, `undefined` is "nothing to say" exactly as `null` is, and the
+ * `pickAuthority` is the one `live ?? fetched ?? archive` rule both Runs surfaces call (`client/src/lib/run-authority.ts` says what the
+ * three tiers are). These pin its three readings: the first present tier wins in order, `undefined` is "nothing to say" exactly as `null` is, and the
  * fallback answers only when every preferred tier is empty.
  */
 describe('pickAuthority', () => {

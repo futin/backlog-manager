@@ -3,7 +3,7 @@ import type { RunWatchdog } from '../../shared/types';
 
 /**
  * The one table of watchdog states both halves of the Resume coupling are
- * driven from — `test/watchdog-coupling.test.ts` (the client's half)
+ * driven from — `test/watchdog/watchdog-coupling.test.tsx` (the client's half)
  * and `test/watchdog/watchdog-sweep.test.ts`'s own table case (the sweeper's per-run
  * pass).
  *

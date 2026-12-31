@@ -670,7 +670,7 @@ describe('watchdog sweeper', () => {
   // --- 7d: the sweeper half of the Resume coupling --------------------------
   //
   // Driven from `COUPLING_ROWS` (test/helpers/watchdog-coupling.ts), the same
-  // table `test/watchdog-coupling.test.ts` drives the client's half from.
+  // table `test/watchdog/watchdog-coupling.test.tsx` drives the client's half from.
   // Together the two suites assert the one rule that keeps a board click
   // and a sweep from both spawning `--resume` into one run: **the board offers
   // a hand resume exactly when this sweeper declines to spawn one.** Neither

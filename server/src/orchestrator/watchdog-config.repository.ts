@@ -9,9 +9,10 @@ import { clampWatchdogConfig, watchdogFile } from './watchdog-config.util';
 
 /**
  * The watchdog's settings (design §5), the `watchdog` settings document instead of `settings/watchdog.json`. The clamp is unchanged and still lives in
- * `watchdog-config.util.ts`; what moved is where the bytes sit. A `watchdog.json` that does not parse (or is not an object) is REFUSED at import rather than
- * recorded empty: its writer used to refuse a file it could not read (#641, the #270 rule) because merging a patch over defaults would replace the operator's
- * other fields, and that stays true — the store answers the import-refusal copy until the file is fixed.
+ * `watchdog-config.util.ts`; what moved is where the bytes sit. A stored setting and not env vars, because an env var would need `.env` edited and the
+ * container restarted for every change, and the person asked for Settings. A `watchdog.json` that does not parse (or is not an object) is REFUSED at import
+ * rather than recorded empty: its writer used to refuse a file it could not read (#641, the #270 rule) because merging a patch over defaults would replace the
+ * operator's other fields, and that stays true — the store answers the import-refusal copy until the file is fixed.
  *
  * Both methods throw `DatabaseUnavailableError` while Mongo or the import is not ready. Every caller decides what that means for it: the sweep spawns nothing,
  * the status and settings routes answer 503, and the runs route degrades to "no watchdog strip".

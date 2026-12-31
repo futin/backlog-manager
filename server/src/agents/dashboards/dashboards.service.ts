@@ -65,7 +65,8 @@ export interface Machine {
   efforts: string[];
   /**
    * Switched off in Settings › Dashboards: the offers, the machines read and a launch leave it alone. The list keeps it, because a Stop has to reach a session
-   * that already runs there. Not `cfg.enabled`, which is `BM_AGENTS` and the same for every machine. Always false for Home, which has no switch.
+   * that already runs there. Not `cfg.enabled`, which is `BM_AGENTS` and the same for every machine: folding the two would tell a person to set an environment
+   * variable for a switch they pressed themselves. Always false for Home, which has no switch.
    */
   off: boolean;
   cfg: AgentsConfig;
@@ -97,6 +98,7 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null &
  *
  * While the store is unavailable (Mongo down, not yet imported, or its file refused) a launch, an offer and a Settings read or write answer 503 — EXCEPT for a
  * caller that passes `homeAloneWhileDown` and can do without the remotes: Stop and release above all, a run's abort launch, and reads of home or of a label.
+ * A resume whose driver's account is known does not need the list (`AgentsService.resumeAccount`).
  * Those read the list as home alone (a remote is only ever ignored, never invented), so a session this machine started can still be stopped with the database
  * down while one dispatched to a remote answers its "no longer configured" 409.
  *

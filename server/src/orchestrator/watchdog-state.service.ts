@@ -108,9 +108,9 @@ export interface WatchdogEntry {
    * than joined by a second — because a resumed session that has not
    * heartbeated in fifteen minutes is dead by the app's own definition, and a
    * second resume is then the right answer. Cleared again when the spawn it
-   * was taken for throws: a spawn that never started a session must not
-   * silence the board's only resume control for a quarter of an hour because
-   * the dashboard was briefly down.
+   * was taken for started nothing: that must not silence the board's only
+   * resume control for a quarter of an hour because the dashboard was briefly
+   * down. Kept when nobody can say whether it did (#877, `AgentsService.resume()`).
    */
   resumeSpawnAt: string | null;
   /**
