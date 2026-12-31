@@ -878,7 +878,7 @@ stops execute rather than falling back to either mode, for the reason an
 `unsupported` source never falls back to `files`. A permission-layer
 denial of a git or `gh` step stops those steps and hands over the remaining commands; it is never retried another way. In a tracker project the pushed item then
 carries the `in-review` label, which every per-item gate reads as `a PR is open for this item` (the board and server as `in review, but no open PR references
-this item` once no open PR references it, plus where the work was last seen) — see [the write side](api.md#the-write-side-task-46-spec-62).
+this item` once no open PR references it, plus where the work was last seen) — see [the claim protocol](#the-claim-protocol-lowest-live-comment-id-wins).
 
 **Groom's `pr` mode is the same argument applied to a third tree** (the groom-PR spec). A groom used to land on disk only — uncommitted, in the checkout it ran
 in — so a spec and plan reached a base only when a person committed them, and a tracker project's plan sat on the issue with nothing to review. Started with
@@ -1982,10 +1982,14 @@ Each registered project's committed `backlog/source.json` says who owns its item
 request, cached nowhere, and answers `missing`, `files`, `tracker` or `unsupported`; `ItemsService` dispatches over the adapters under `ITEM_SOURCES`. The
 marker is committed rather than a per-machine setting because source is a property of the project: every clone agrees who owns the items.
 
-**`unsupported` never falls back to `files`.** A project connected to a tracker still has its old item files in every clone, so a build that cannot honour the
-marker would draw them as ghosts beside the real items on another machine's board. Such a project contributes no items, one error prefixed with the marker's
-path, and a `/api/projects` row reading `unsupported` with zero counts and `missing: false`. A `github` marker with no valid `repo` reads the same (#400), while
-`isTrackerProject` still answers true and `writerFor` still hands out its writer, so the write refusal is what names the bad repo.
+**`unsupported` never falls back to `files`.** A clone can still carry stale item files, so a build that cannot honour the marker would draw them as ghosts
+beside the real items on another machine's board. Such a project contributes no items, one error prefixed with the marker's path, and a `/api/projects` row
+reading `unsupported` with zero counts and `missing: false`. A `github` marker with no valid `repo` contributes the same (#400), its error prefixed with the
+project's path, while `isTrackerProject` still answers true and `writerFor` still hands out its writer, so the write refusal is what names the bad repo.
+
+The skills read the marker too. No marker means `files`. For one that is unreadable or unsupported, `backlog.mjs` (every command that acts on an item) and
+`orchestrate.mjs` exit 1, the tick answers idle with `unsupported backlog source`, and `resolve.mjs` refuses every project not marked `kind: "github"`.
+`test/guards/source-marker-twin.test.ts` holds `resolveSource`, `backlog.mjs`, `orchestrate.mjs` and the tick to one verdict.
 
 ## The Orchestrate sheet's uncommitted flag is read from git per request and memoised nowhere
 
@@ -1993,9 +1997,10 @@ path, and a `/api/projects` row reading `unsupported` with zero counts and `miss
 files differ from the run's base, and which of those the base does not hold at all (`absent`). The board reads the working tree and a run reads the base: the
 2026-09-06 sweep counted five items in three projects skipped that way, after the person had walked away.
 
-- **Never memoised, and never shared in flight.** An edit moves nothing `lastCommitDates`' memo is keyed on, so a memo would answer "clean" forever.
-- **Compared with the base, never with `HEAD`.** With that branch checked out, an item the base lacks reads clean to `git status`.
-- **A surface that states a consequence splits the two fates.** An absent item is skipped; one edited since is executed from the base's copy.
+- **Three git reads, never fewer; never memoised, never shared in flight.** An edit moves nothing `lastCommitDates`' memo is keyed on, so a memo would answer
+  "clean" forever.
+- **Compared with the base, never with `HEAD`.** With another branch checked out, an item committed there but absent from the base reads clean to `git status`.
+- **A surface that states a consequence splits the two fates.** An absent item is skipped; one edited since is gated and executed from the base's copy.
 - **The default selection is not changed.** Excluding flagged rows would send an explicit `ids` list and freeze the queue
   (`client/src/hooks/useOrchestrateDraft.ts`).
 
@@ -2379,11 +2384,13 @@ with no usable identity goes raw to `importUnplaced` — kept, read by nothing. 
 
 ## A store read that gates a write, a spawn or an outbound call fails closed, and one that only decorates a display degrades
 
-A read that gates an action answers from the store or stops the action with nothing done; a route then answers 503 `database unavailable`. Reading an
-unreachable store as a missing value would turn an outage into a decision: a repo whose sync is `off` would read as the default and take a write its owner
-switched off. A read that only decorates (a sweep's interval, a ticket's `session` field, `db` on `GET /api/health`) degrades instead. Which half a read is on
-is what happens next: `intervals()` reads `trackerSync` to pace a sweep and degrades, while `syncOffBlocks` reads the same collection to gate a tracker write
-and throws. A decorating value a route starts to branch on moves to the throwing call.
+A read that gates an action answers from the store or stops the action: a route answers 503 `database unavailable` (a refused or failing import, with its own
+copy), a sweep does nothing, and where a caller asks to carry on without the remote machines (Stop, release, a run's abort launch) the machine list reads as
+home alone. Reading an unreachable store as a missing value would turn an outage into a decision: a repo whose sync is `off` would read as the default and take
+a write its owner switched off. A read that only decorates (a sweep's interval, a ticket's `session` field, `db` on `GET /api/health`) degrades instead: it
+changes no outcome, so failing it would turn a store outage into a board outage. Which half a read is on is what happens next: `intervals()` reads `trackerSync`
+to pace a sweep and degrades, while `syncOffBlocks` reads the same collection to gate a tracker write and throws. A decorating value a route starts to branch on
+moves to the throwing call.
 
 ## A repo whose sync is off refuses every write path, and cannot be switched off under a live or paused run
 
@@ -2981,10 +2988,10 @@ An issue is not a file, and three surfaces differ for it:
   Nothing the caller asserts picks the adapter, and the adapter answers only for a repo a registered project is connected to.
 - An issue with no `type:*` label lands in `ideas` as `untyped`, a badge no predicate reads (`server/src/tracker/map-issue.ts`).
 
-**Dispatch is not one of them** (task-46): `deriveAction` asks nothing about the source. Its per-item block is the live claim, which unlike a files stamp has a
-heartbeat to age, so a stale one does not block unless a run or a session this server dispatched holds it, or the dashboard still reports its holder working
-on this machine (#227; `progressBlock`, `itemClaimBlock`, `staleClaimProbe`). An orchestrate request's ids are proved against `ItemsService` and reach the
-prompt as bare digits (`resolveTrackerIds`).
+**Dispatch is not one of them** (task-46): `deriveAction` asks nothing about the source. Its claim block is the live claim, which unlike a files stamp has a
+heartbeat to age, so a stale one does not block unless a run or a session this server dispatched holds it, or the dashboard reports its holder `working` or
+`question` on this machine (#227; `progressBlock`, `itemClaimBlock`, `staleClaimProbe`). An orchestrate request's ids are proved against `ItemsService` and
+reach the prompt as bare digits (`resolveTrackerIds`).
 
 ## A review is read as facts, and its state is derived where it is drawn
 
@@ -3114,16 +3121,18 @@ Read from the environment and nowhere else, as `BM_API_PORT` is, and read in BOT
 `orchestrate.mjs` both write claims on one machine, and the server's `sameHost` clause compares the two strings raw, so a machine that published the nickname
 from one tool and the hostname from the other could not release its own driver's claim by hand.
 
-On a tracker item, `backlog-execute` sets `in-review` (`backlog.mjs review <id> on`) only after §8’s push, PR opened or not, never after an earlier push of §6
-or of a fix round, so a session that stops before §8 leaves its pushed branch unlabelled for the next claim's winner to take over (#834).
+On a tracker item, outside an orchestrator run, `backlog-execute` in `pr` mode sets `in-review` (`backlog.mjs review <id> on`) only after §8’s push (its
+`references/pr-mode.md`), PR opened or not, never after an earlier push of §6 or of a fix round, so a session that stops before §8 leaves its pushed branch
+unlabelled for the next claim's winner to take over (#834). In `in-place` mode, where nothing is pushed, a verified fix gets the label right before the claim is
+released.
 
-**An aborted release clears the assignee; every other reason keeps it.** Winning a claim SETS the assignee, so it does double duty: a courtesy to a person
-scanning the issue list, and — unavoidably — a second in-progress signal beside the label. After `stopped`, `merged` or `imported` the first reading is the
-true one and the field stays, because it is the only record of who did the work that is visible without opening the issue. After `aborted` neither reading
-holds: the session was torn down mid-item, so it records no work, and what a reader sees is an issue owned by a machine that is gone. That is the same false
-signal `in-progress` is removed for, arriving through the other field the protocol writes, so it comes off with it — and nothing is lost, because the claim
-comment keeps the whole history either way. Keying on the reason rather than on the release is what keeps the two cases apart, and `aborted` is a word both
-`abort` commands already write.
+**An `aborted` release and the board's `stale` one clear the assignee; every other reason keeps it.** Winning a claim SETS the assignee, so it does double duty:
+a courtesy to a person scanning the issue list, and — unavoidably — a second in-progress signal beside the label. After `stopped`, `merged` or `imported` the
+first reading is the true one and the field stays, because it is the only record of who did the work that is visible without opening the issue. After `aborted`
+neither reading holds: the session was torn down mid-item, so it records no work, and what a reader sees is an issue owned by a machine that is gone. That is
+the same false signal `in-progress` is removed for, arriving through the other field the protocol writes, so it comes off with it — and nothing is lost, because
+the claim comment keeps the whole history either way. Keying on the reason rather than on the release is what keeps the two cases apart, and `aborted` is a word
+both `abort` commands already write. The board's `stale` release (#227) clears it too: nothing replaces the assignee after it.
 
 **A loser DELETES its own comment; a stale claim is RELEASED, never deleted.** That distinction is the whole reason a claim is a comment rather than a flag. A
 losing claim is litter this call chain created seconds ago and nobody has read. A stale claim is the permanent record of work somebody did, carrying the
