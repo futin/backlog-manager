@@ -81,10 +81,9 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
 - **A usage-limit hold is judged after the stand-down ladder and before grace, and the first successful spawn after it moves no `attempts`** (#628). Judge a run
   by its driver's account; a driver placed nowhere by the pick, else the default; an unreadable one by every account's hold. The meter is home's, behind
   `BM_AGENTS` and a reachable health answer (`watchdog.service.ts`).
-- **The dashboards setting is one `settings` document, written only by the server, and a file that cannot be imported is never replaced.**
-  `DashboardsRepository.update` is the only write, behind five `SameOriginPostGuard` POSTs. A POST edits the raw object and keeps every row and key it did not
-  change, save a delete, an update or a rename, which drop every other raw row of the old name, in any case, valid or not (#349, #420, #588). An unavailable
-  store is a 503, save for a caller that passes `homeAloneWhileDown` or catches it. Build a machine answer field by field, never from a `Machine`, whose `cfg`
-  holds the token. A remote launch takes a GitHub tracker project; an execute or a run there ends in `pr` only. Offers, health and launches skip an off entry;
-  Stop and release still reach it. Why:
+- **The dashboards setting is one `settings` document, written only by the server, and a file that cannot be imported is never replaced.** Write only through
+  `DashboardsRepository.update`, behind `SameOriginPostGuard`. Edit the raw object, keeping every row and key a POST did not change; a delete, update or rename
+  also drops every other raw row of the old name, in any case, valid or not (#420). An unavailable store throws, save for a caller that passes
+  `homeAloneWhileDown`. Build a machine answer field by field: a `Machine`'s `cfg` holds the token. A remote launch takes a GitHub tracker project,; an execute
+  or a run there ends in `pr` only. Launches skip an off entry; Stop and release still reach it. Why:
   [invariants.md](docs/subsystems/invariants.md#the-dashboards-setting-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced)

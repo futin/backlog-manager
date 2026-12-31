@@ -4,14 +4,11 @@ paths: ["server/src/tracker/**"]
 
 # Rules scoped to these paths — CLAUDE.md repeats only the cross-cutting ones' headlines; a reason is at the enforcing code or in docs/subsystems/invariants.md
 
-- **The claim protocol is one comment per session per issue, and the LOWEST live comment id wins.** `server/src/tracker/claim.ts` says what a claim is,
-  `GithubSource.claim` takes one: list · post · settle · list, the UNION deciding. Trust no comment on its say-so: author and shape are checked and a future
-  heartbeat clamped (#266). Only the call that posted a claim may delete it: a loser does, releasing it as `lost` if that fails; a claimant whose second list
-  failed releases as `lost`, deleting if that fails (#807, #866). Every other claim is released, never deleted. Never read an unreadable comment list as empty.
-  Release only for the holder, the claim's run (`runId`), the holder's host (`host`, proved by `backlog.mjs abort`), the board (`authority`, never from a body),
-  or anyone once the claim is dead; a claim with no `run` or `host` matches none. Heartbeat only for the holder or its run, dead claims included. Every release
-  through the route removes `in-progress`; `aborted` and `stale` also clear the assignee. `host` comes from the CLI, never the server, `BM_MACHINE_NAME` first
-  in both tools. The mapper never expires a claim. `next` is a plan, never a claim: `tracker/groom-queue.ts`. Why:
+- **The claim protocol is one comment per session per issue, and the LOWEST live comment id wins.** `GithubSource.claim` takes one: list · post · settle · list,
+  the UNION deciding. Never read an unreadable comment list as empty. Only the call that posted a claim may delete it (#807, #866); every other claim is
+  released, never deleted. The section lists who may release and who may heartbeat; a claim with no `run` or `host` matches none. Every release through the
+  route removes `in-progress`; `aborted` and `stale` also clear the assignee. `host` comes from the CLI, never the server, `BM_MACHINE_NAME` first in both
+  tools. The mapper never expires a claim. `next` is a plan, never a claim (`tracker/groom-queue.ts`). Why:
   [invariants.md](docs/subsystems/invariants.md#the-claim-protocol-lowest-live-comment-id-wins)
 - **A `bm:` comment marker is read through one reader, and it counts only on line 1 of a repo writer's comment.** Parse through `readMarked`
   (`server/src/tracker/marker.util.ts`), never test a marker by hand (`test/guards/marker-readers.test.ts`); `hasMarkerLine` alone only where the question is
@@ -23,7 +20,7 @@ paths: ["server/src/tracker/**"]
   failing closed (#595). `claim`, `release`, `heartbeat` and `unhold` refuse while a claimant is unresolved. `unvetted` applies to bugs and tasks only, is
   separate from `groomed`, and sits above `planReview`; every execute gate refuses it (`UNVETTED_REASON`, hand copy in `orchestrate.mjs`). Only `pinBody`, from
   the `body` route into the writing session's live claim, writes a pin; a claim read or edit that fails after the PATCH is a `pinWarning`, never a refusal.
-  `filedByUs` is the authorship fact alone, set by `mapIssue`, changed by no pin. Why:
+  `filedByUs` is authorship alone: no pin changes it. Why:
   [invariants.md](docs/subsystems/invariants.md#an-outsiders-tracker-issue-is-executable-only-while-its-body-matches-a-pin-a-groom-of-ours-wrote)
 - **An item a run stopped for a person is held until the user clears it.** `deriveHold` (`server/src/tracker/hold.ts`) derives it from the run's claim comment;
   add no label. Only `GithubSource.unhold` writes `cleared`, after `clearVerdict` over a fresh read; `mapIssue` alone sets `hold`, on open issues. Every execute

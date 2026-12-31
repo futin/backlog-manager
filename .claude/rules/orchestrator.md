@@ -13,9 +13,8 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
 - **Remote runs ride beside `runs`, never in it** (task-48). `OrchestratorRunsPayload.remote` is other machines' runs on a tracker project, derived from the
   poller's cached claim comments (`remote-runs.util.ts`): never from a file, no cache or request of its own. `OrchestratorService.runs()` fills `[]` and only
   the controller overwrites it, so the `RUN_IN_PROGRESS_CODE` lock, `runClaimBlock` and the watchdog stay local-only. Drop, never merge, a derived run that any
-  local run file carries, current or archived. Status is the newest `finished` stamp's unless another claim heartbeated after it, else `running`. `project` is
-  this machine's registry path; ask `runIsOf(run, project)` (`shared/agent.ts`), never `run.project ===` (#1028). Count a remote queue with `queueTotalOf`,
-  never `queue.length` (`null` is an older driver, drawn `N of M claimed`). Send a verification `tail` on an item's last entry only (#761), and publish none
+  local run file carries, current or archived. `project` is this machine's registry path; ask `runIsOf(run, project)` (`shared/agent.ts`), never `run.project
+  ===` (#1028). Count a remote queue with `queueTotalOf`, never `queue.length`. Send a verification `tail` on an item's last entry only (#761), and publish none
   (#1030). A remote row is read-only: no `RunControls`, no `archive/run` fetch. Why:
   [invariants.md](docs/subsystems/invariants.md#remote-runs-ride-beside-runs-never-in-it)
 - **A launch sent to another machine rides in `remoteStarting`, never in `starting`, and blocks only the item or machine it names.** Memory only. A card
@@ -34,67 +33,34 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `fixLoops`, watchdog `attempts` or `consecutiveFailures`, or tick breaker, and records no attention entry. Why:
   [invariants.md](docs/subsystems/invariants.md#the-claude-usage-limit-hold-has-one-writer-and-a-hold-counts-against-nothing)
 - **`backlog-orchestrate` is the only skill that merges into a base; `backlog-execute` and `backlog-groom` commit and push their own branch only in `pr` mode,
-  and may arm GitHub auto-merge on the PR they opened.** Inside a per-item worktree, on `backlog/<id>` alone; merged into the run's **base branch** (`main`, or
-  `--base <ref>`; under `pr` mode the run branch, and `--base` names the PR's target), `--no-ff` only, only once the tree holding that base is verified to have
-  it checked out. `pr-resolve` (a PR's base into that PR's head, in its own detached worktree, the head pushed, never forced) and a Jira Run (on the branch it
-  was started on, pushed only as `server/src/jira/prompt.util.ts` says) also commit, and neither merges into a base; `backlog-resolve`'s clean-up and `jira.mjs
-  worktree` write git without a commit. An in-place execute or groom, and a capture, commit only because a board prompt ends in `COMMIT_RULE`
-  (`shared/agent.ts`), and never push. By their own rules execute and groom commit only when their trigger says `--finish pr`: each commits, pushes `-u` and
-  runs `gh pr create` only in a tree that holds that one item's work alone (`.worktrees/execute-<id>`, or for execute the linked worktree it starts in, when
-  clean, on a named branch that is neither `<base>` nor a `backlog/…` one, with no commits beyond `<base>`; `.worktrees/groom-<id>`), never to `<base>`, never
-  with force, execute never under an `[orchestrator-run` marker and groom never under a `[backlog-tick]` one, and neither merges into a base. With
-  `--auto-merge` either may then arm GitHub auto-merge on the PR it opened, and an execute with `--low-risk-auto-merge` and no `--auto-merge` may too, only
-  after `low-risk.mjs` calls its diff low-risk; never a `gh pr merge` without `--auto`, and GitHub performs the merge behind its own branch protection
-  (`skills/backlog-execute/references/auto-merge.md`). The orchestrator's push half is task-47's and is exactly three commands, none of them ever run for a
-  files project: `pull --ff-only origin refs/heads/<base>` in the base tree before each item's worktree (and once at `init`), `push origin refs/heads/<base>`
-  after each merge and before `stage <n> merged`, and `push -u origin backlog/<n>` from the item worktree under branch mode. **A rejected or classifier-denied
-  push PARKS, never degrades** — the merge has already landed, so `branched` would be false. PR mode pushes its run branch through that same push and adds no
-  fourth git command; its one extra remote write is the finish's `gh pr create`, run by the driver in a Bash call of its own, never by the tool. Why:
+  and may arm GitHub auto-merge on the PR they opened.** Merge only `backlog/<id>`, `--no-ff`, into the run's recorded base, in a tree verified to have it
+  checked out. An in-place execute or groom, and a capture, commit only on the board prompt's `COMMIT_RULE`, never push. Execute's `pr` mode never runs under an
+  `[orchestrator-run` marker, nor groom's under a `[backlog-tick]` one; neither pushes to `<base>` or with force, nor runs `gh pr merge` without `--auto`. A run
+  pushes for a tracker project only, by the section's three commands; a rejected or denied push PARKS, never degrades. Why:
   [invariants.md](docs/subsystems/invariants.md#backlog-orchestrate-is-the-only-skill-that-merges-into-a-base-execute-and-groom-commit-and-push-only-in-pr-mode-and-may-arm-github-auto-merge)
-- **On a tracker project the DRIVER owns each item's claim, and the execute session never touches the issue** (task-47). The dispatched session runs none of
-  `start`/`stop`/`heartbeat`/`move`/`comment`: it writes its `## Outcome` to the path the run marker names, and `snapshot` joins that to the issue body for the
-  reviewer and `verify`. The driver claims at `preflight`; again when work leaves `parked`, or a `needs-answers` it holds no claim for, for a non-release stage
-  (#250); and at a `parked`/`needs-answers` stop holding none. A claim another holder has skips the item (exit `0`); at a stop, any other refusal writes the
-  stop with one stderr line. Release at a terminal stage, never at `needs-answers`; `finish` releases what is still held on every status but `paused` (#240),
-  before it stamps `finished`, and `abort` through it, after it takes the lease (bug-40, bug-42). The reason, `finished` or `aborted`, is never a `RunStage`.
-  `heartbeat` and `keepalive` beat every held claim; `stage` (unless it releases), `usage`, `inspect`, `verify`, `assume` and each `watch` tick that sees no
-  stop request publish their own claimed item's `state` after the local write, as a new command changing a published field must. `progressBlock` lets a silent
-  hand claim pass and blocks a run's at any age, a board session's while its server remembers it. A `needs-answers` claim that ended since the stop is not
-  claimed again on a resume: it stays marked `handedOver`, unbeaten and unreleased, and `finished` can still be stamped on it. A takeover by `run.runId` is the
-  server's; its new claim has no stage, so `claim` beats it at once. A failed heartbeat or release is one stderr line and never fails the command; a failed
-  close is exit `9` with nothing written but a `pr` run's `landedAt`. A release bills only what the claim's seed does not already carry (#267). Publish nothing
-  the public may not read: `claimStateOf` and `parkWithTexts` (#1030). The `attention` marker and the server's `ATTENTION_LINE` agree through a guard, never an
-  import. Inside a run a tracker item is its bare issue number. `reconcile` suggests `skip` for another holder's live claim. Why:
+- **On a tracker project the DRIVER owns each item's claim, and the execute session never touches the issue** The dispatched session runs none of
+  `start`/`stop`/`heartbeat`/`move`/`comment` and writes its `## Outcome` to the path the run marker names. The driver claims at `preflight`, and at a
+  `parked`/`needs-answers` stop it holds no claim for; it releases at a terminal stage, never at `needs-answers`, and `finish` releases the rest on every status
+  but `paused` (#240). A command that changes a published field publishes the claim's `state` after the local write. A failed heartbeat or release is one stderr
+  line, never a failed command; a failed close is exit `9`. Publish nothing the public may not read (`claimStateOf`, `parkWithTexts`, #1030). Why:
   [invariants.md](docs/subsystems/invariants.md#the-driver-owns-a-tracker-items-claim-for-the-whole-item)
-- **The merge happens in whichever tree holds the base, and the run removes only the tree it made.** git refuses one branch in two trees and `--force` is not
-  the way round it, so `orchestrate.mjs merge-check <id>` resolves the site per merge (and runs both preconditions, and records `baseTree: { path, created }`):
-  a tree holds the base → merge there; none does → create `.worktrees/_base-<sanitised ref>`, merge, remove at the end of the run only if `baseTree.created`;
-  none does and `worktree add` refuses (a tree mid-rebase reports `detached`, so only the create shows it) → park. A base worktree the run did not create is
-  never removed. **"The main tree" and "the tree holding `main`" are not synonyms**: the `symbolic-ref` precondition, the dirty-path probe and **every cleanup
-  command that follows a merge** (bug-38) run in the BASE tree; `orchestrate.mjs cleanup <id>` runs the delete and the runner-fix diff there and, for a `merged`
-  item with no `baseTree`, exits `1` before removing anything, never falling back to the project root. The line is whether a command **depends on** the HEAD of
-  the tree it runs in, never whether it names it: at the root the driver's own commands stay only `show-ref --verify refs/heads/…`, the `worktree` verbs, a
-  `diff`/`log` with an explicit `<base>...backlog/<id>` range and an abort's `branch -D backlog/<id>`, plus the §2 merge probes of `HEAD` into itself and the
-  merge line §10 prints and never runs; `orchestrate-prompts.test.mjs` pins that closed allowlist. An older run file's absent `base` is `'main'`, resolved once,
-  in `sanitizeMergeFields`. The base is validated twice (`resolveBase`, `assertUsableBase`), the shell-inert shape first (#343); neither git check after it is
-  the rule alone, a missing branch is never created, and the base picker lists only names of that shape. The tool and the skill text hand git
-  `refs/heads/<base>`, since a tag of the same name wins over the short one (#1027); only merge-check's `worktree add <path> <base>` and the review get the
-  short name. Why: [invariants.md](docs/subsystems/invariants.md#the-merge-happens-in-whichever-tree-holds-the-base-and-the-run-removes-only-the-tree-it-made)
+- **The merge happens in whichever tree holds the base, and the run removes only the tree it made.** `orchestrate.mjs merge-check <id>` resolves the site per
+  merge; never pass `--force` to `worktree add`, and remove a base tree only when `baseTree.created`. A git command that depends on HEAD (both merge
+  preconditions, `branch -d`, `diff HEAD^1 HEAD`) runs in the BASE tree, never at the project root, whose allowlist `orchestrate-prompts.test.mjs` pins
+  (bug-38); `cleanup <id>` refuses a `merged` item with no `baseTree` rather than use the root. Give git `refs/heads/<base>`, since a tag of the same name wins
+  over the short one (#1027). Check the base's shell-inert shape before any git check (#343), and never create a missing branch. Why:
+  [invariants.md](docs/subsystems/invariants.md#the-merge-happens-in-whichever-tree-holds-the-base-and-the-run-removes-only-the-tree-it-made)
 - **Merge mode is run-scoped: chosen per launch, defaulted from Settings, and carried spawn → prompt → `init` → run file.** `MergeMode` (`shared/types.ts`) is
-  `merge | branch | pr`, `isMergeMode` its one guard, and `orchestrate.mjs` keeps its own `MERGE_MODES` copy in the same order, pinned equal by
-  `test/guards/run-vocabulary-twin.test.ts`, as `RUN_STAGES` and `QUESTION_MODES` are. The sheet sends `mergeMode` on **every** launch; `init` writes
-  `mergeMode`, `mergeModeEffective` (moves `merge` or `pr` → `branch` once, never back) and `mergeModeNote`. **Absent means `merge`, or `pr` on a launch sent to
-  another machine, which refuses `merge` and `branch`; a value that is not a mode is a 400, never a clamp.** `pr` runs on a run branch recorded as `base`, with
-  its target in `prTarget` and the PR opened at finish (next bullet). Why:
-  [invariants.md](docs/subsystems/invariants.md#merge-mode-is-run-scoped-and-a-malformed-one-is-a-400)
+  `merge | branch | pr`, `isMergeMode` its one guard, and `orchestrate.mjs` keeps its own `MERGE_MODES` copy, pinned equal by
+  `test/guards/run-vocabulary-twin.test.ts`. The sheet sends `mergeMode` on **every** launch; `init` writes `mergeMode`, `mergeModeEffective` (moves `merge` or
+  `pr` → `branch` once, never back) and `mergeModeNote`. **Absent means `merge`, or `pr` on a launch sent to another machine, which refuses `merge` and
+  `branch`; a value that is not a mode is a 400, never a clamp.** `pr` runs on a run branch recorded as `base`, with its target in `prTarget` and the PR opened
+  at finish (next bullet). Why: [invariants.md](docs/subsystems/invariants.md#merge-mode-is-run-scoped-and-a-malformed-one-is-a-400)
 - **PR mode drains onto a run branch and opens one PR per run.** Tracker projects only (400 from `resolveMergeMode`, exit `1` from `init`). `init` mints
-  `backlog/run-<local date>-<n>` as its last git write, after every refusal, and records it as `base`, the target in `prTarget`; `prTarget` and `prUrl` are
-  REQUIRED on `OrchestratorRun`, `null` under `merge`/`branch`. The issue closes at the merge into the run branch; the per-item pull is skipped on the REQUESTED
-  `mergeMode`. The driver opens the PR at a `done`/`failed` finish, and after an `abort` in the session whose `abort` ended the run, with something `merged` or
-  stamped `landedAt` (a degraded `pr` run included), never on `paused`; a failed or denied `gh` is not a park. An ended run left with no PR gives the issues of
-  those same items back (`reopen-merged`, #1022), and a `merged` stage stays `merged`. Neither `reopen-merged` nor a `pr --url` on an ended run moves
-  `updatedAt`. `finish` deletes the empty run branch of a `pr` run that merged nothing, never on `paused`, never one a tree has checked out, and never by
-  `branch -d`. The steps: `skills/backlog-orchestrate/references/tracker.md`. Why:
+  `backlog/run-<local date>-<n>` as its last git write and records it as `base`, the target in `prTarget`. Skip the per-item pull on the REQUESTED `mergeMode`.
+  The driver, never the tool, opens the PR, when an item is `merged` or stamped `landedAt` (a degraded `pr` run included), never on `paused`; a failed or denied
+  `gh` is not a park. An ended run left with no PR gives those items' issues back (`reopen-merged`, #1022), and a `merged` stage stays `merged`. Neither
+  `reopen-merged` nor a `pr --url` on an ended run moves `updatedAt`. The steps: `skills/backlog-orchestrate/references/tracker.md`. Why:
   [invariants.md](docs/subsystems/invariants.md#pr-mode-drains-onto-a-run-branch-and-opens-one-pr-per-run)
 - **`merged` is not the only success exit.** `branched` is its branch-mode sibling and a true exit: out of `RUN_CLAIMED_STAGES`, `ATTENTION_RUN_STAGES`
   and `MACHINE_STAGES`, in `RECONCILE_TERMINAL_STAGES`, counted as completed by `aggregateRuns`; `test/agents/agents-shared.test.ts`'s `Record<RunStage, true>` literal
@@ -112,11 +78,10 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `fixLoops`, moved only by `stage <id> fixing --fix-loop`, which never refuses a loop past the limit. A resume neither sends nor changes it. A remote run has
   no `fixLoopLimit` and no reader fills one in. Why: [invariants.md](docs/subsystems/invariants.md#the-fix-loop-limit-is-run-scoped-and-read-from-the-run-file)
 - **A classifier denial degrades a run to branch mode; no other merge failure does.** A denied merge stages that item `branched`; a denied merge or probe
-  records the downgrade once (`merge-mode branch --note`) and the queue continues, with no attention entry. A refusal or conflict caused by a moved base is
-  first resolved and verified again in the item's worktree, and parks only when that fails. Overlapping dirty paths, a base tree not on the base and a rejected
-  or denied push park; a rejected push is not tried in the worktree. SKILL.md §2's probe is early warning only, in the tracker merge's `-m` shape on a tracker
-  project, and a resumed or unpaused session probes before its first merge. **The merge is its own Bash call, never chained** (#222). Why:
-  [invariants.md](docs/subsystems/invariants.md#merge-mode-is-run-scoped-and-a-malformed-one-is-a-400)
+  records the downgrade once and the queue continues, with no attention entry. A refusal or conflict caused by a moved base is first resolved and verified again
+  in the item's worktree, and parks only when that fails. Overlapping dirty paths, a base tree not on the base and a rejected or denied push park. SKILL.md §2's
+  probe is early warning only, in the tracker merge's `-m` shape on a tracker project, and a resumed or unpaused session probes before its first merge. **The
+  merge is its own Bash call, never chained** (#222). Why: [invariants.md](docs/subsystems/invariants.md#merge-mode-is-run-scoped-and-a-malformed-one-is-a-400)
 - **Undoing an already-completed orchestrator merge is `git revert -m 1`, never `git reset --hard`** — proved empirically: the reset silently destroyed
   unrelated uncommitted work with no reflog entry to recover it. `git merge --abort` still handles an in-progress conflicted merge. Why:
   [invariants.md](docs/subsystems/invariants.md#undoing-an-already-completed-orchestrator-merge-is-git-revert--m-1-never-git-reset---hard)
@@ -141,12 +106,11 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `heartbeat` never touches a status. Resume for a crashed run stays behind `watchdogStoodDown` wherever `RunControls` draws it; the paused one has no watchdog
   condition. Why: [invariants.md](docs/subsystems/invariants.md#a-pause-request-is-a-file-the-server-writes-and-the-tool-reads)
 - **A stop is the control file's SECOND `kind`, and nothing resumes a stopped run** (bug-39). Absent `kind` means `'pause'`. One file per project; no pause or
-  clear goes over an effective stop, or over an unreadable file, and the two predicates stay disjoint on both sides. `POST /api/agents/stop` is origin-guarded,
-  independent of `BM_AGENTS`, refuses `cancel: true`, records first, then spawns `--abort` unconditionally; a refused spawn is still a 200. The sweeper and
-  `RunControls` read `stopRequested`; it never feeds `watchdogStoodDown`. A stop may abandon a worktree. In `orchestrate.mjs` `stage` refuses every change and
-  re-stamp, and `unpause` too (exit `10`); `watch` kills only the pid it was given; `takeOverRun`'s `force` and `aborting` stay required, `claim` passes `false`
-  for both, `force` never overrides an abort's lease; `abort` signals a pid only behind its guards. No `--force` flag, server-side kill or sixth `RunStatus`.
-  Why:
+  clear goes over an effective stop, or over an unreadable file. `POST /api/agents/stop` is origin-guarded, independent of `BM_AGENTS`, refuses `cancel: true`,
+  records first, then spawns `--abort` unconditionally; a refused spawn is still a 200. The sweeper and `RunControls` read `stopRequested`; it never feeds
+  `watchdogStoodDown`. In `orchestrate.mjs` `stage` refuses every change and re-stamp, and `unpause` too (exit `10`); `watch` kills only the pid it was given;
+  `takeOverRun`'s `force` and `aborting` stay required, `claim` passes `false` for both, and `force` never overrides an abort's lease. No `--force` flag,
+  server-side kill or sixth `RunStatus`. Why:
   [invariants.md](docs/subsystems/invariants.md#a-stop-is-the-control-files-second-kind-and-nothing-resumes-a-stopped-run)
 - **A session's cost is recorded per transcript, and a transcript's identity is its file name, not its session id** (task-27).
   `orchestrate.mjs usage <id> --jsonl <file>` is the one writer of `RunQueueItem.usage` — `inspect <id>` (§5) calls the same write: one entry per transcript,

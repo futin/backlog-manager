@@ -246,10 +246,10 @@ base](#the-merge-happens-in-whichever-tree-holds-the-base-and-the-run-removes-on
 item's own branch first, to be verified there), and there is no force-push and no history rewrite.
 
 **For a tracker project, and only for one, the run pushes,** because the project is shared by definition: a merge that stayed on one laptop would be a run
-reporting `merged` for work nobody else can see. It is three commands: `pull --ff-only origin refs/heads/<base>` before each item's worktree, `push origin
-refs/heads/<base>` after each merge and before `stage <n> merged` (the tool cannot see a push, so the close is tied to the stage), and `push -u origin
-backlog/<n>` from the item worktree under branch mode. For a files project the run pushes nothing. **A rejected or classifier-denied push parks and never
-degrades:** a denied MERGE degrades the run to branch mode because nothing landed
+reporting `merged` for work nobody else can see. It is three commands: `pull --ff-only origin refs/heads/<base>` once at `init` and before each item's
+worktree, `push origin refs/heads/<base>` after each merge and before `stage <n> merged` (the tool cannot see a push, so the close is tied to the stage), and
+`push -u origin backlog/<n>` from the item worktree under branch mode. For a files project the run pushes nothing. **A rejected or classifier-denied push parks
+and never degrades:** a denied MERGE degrades the run to branch mode because nothing landed
 ([merge-failures.md](../../skills/backlog-orchestrate/references/merge-failures.md)), but the push of a base follows a merge that has, and `branched` would be
 false.
 
