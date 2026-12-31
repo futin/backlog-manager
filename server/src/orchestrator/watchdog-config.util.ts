@@ -15,10 +15,10 @@ import { WATCHDOG_LIMITS, type WatchdogConfig } from '../../../shared/types';
  * watches for a crashed run — that is not a fact about a backlog item or an
  * orchestrator run, it is a fact about this process's own behaviour — so
  * there is no existing single-writer file for it to join, and `settings/` is
- * a directory neither `backlog.mjs` nor `orchestrate.mjs` ever read. Files
- * added later are read by them or by other skills' tools, the pause requests in
- * `settings/orchestrator-control/` (`pause-control.util.ts`, task-17) and
- * `headless.json` (#625) among them. They are still this server's to write and
+ * a directory neither `backlog.mjs` nor `orchestrate.mjs` ever read. Some of
+ * the files added later are read by them or by other skills' tools: the pause
+ * requests in `settings/orchestrator-control/` (`pause-control.util.ts`,
+ * task-17), `headless.json` (#625), `review.json` and `tick.json`. They are still this server's to write and
  * nobody else's; they live under `settings/` for the mount reason below. None
  * of that changes anything about THIS file.
  *

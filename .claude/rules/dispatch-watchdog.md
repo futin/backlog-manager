@@ -50,15 +50,15 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   `RUN_STALE_MS`, clears it only when nothing started, and refuses with `RESUME_LOCKED_CODE`, never `RUN_IN_PROGRESS_CODE` (#268). The third is the driver
   lease, next bullet.
 - **The driver lease refuses with exit `7`.** `orchestrate.mjs` writes `driver: { sessionId, at } | null` from `CLAUDE_CODE_SESSION_ID`; absent means unclaimed.
-  `claim` and `abort` refuse only a run that is `running`, fresh and led by another session, and `abort` skips that after a recorded stop request. `unpause`
-  takes the lease of a paused run without that check.
+  `claim` and `abort` refuse only a run that is `running`, fresh and led by another session. A recorded stop lets `abort` past a driver's lease, never past
+  another session's `abort` still under way. `unpause` takes the lease of a paused run without that check.
 - **A resume re-reads the control file before it spawns** (#877). A newer stop refuses, and clean-up removes only the pause request it saw.
 - **Every home launch names the picked account, and a resume names its run's own.** `launchInProject`, `orchestrate` and `stop` send `Machine.accountId`; a
   resume sends its driver's, or the pick when the driver is placed nowhere; an unreadable driver row refuses (`resumeAccount`). Never retry a refused account
   without it. A launch that needs the pick is a 503 when the store is unavailable, save for `stop`, which then sends no `account` (`agents.service.ts`).
 - **A spawn whose outcome is unknown keeps the reservation its launch took; only one that started nothing drops it.** After a failed spawn, drop one only when
-  nothing started or another record holds the work (orchestrate's `starting` mark, a `remoteStarting` entry, a groom's `unsure` group); an item's also goes once the
-  launch shows (`launchLanded`). Hold at most `RUN_STALE_MS`, an `unsure` group longer while an item is in progress (`groomLive`).
+  nothing started or another record holds the work (orchestrate's `starting` mark, a `remoteStarting` entry, a groom's `unsure` group); an item's also goes once
+  the launch shows (`launchLanded`). Hold at most `RUN_STALE_MS`, an `unsure` group longer while an item is in progress (`groomLive`).
 - **Read an unknown spawn outcome by `spawnOutcomeUnknown`, never by its text.** `launch()` and `headless()` decide it (`spawn-outcome.util.ts`). A new launch
   path joins `test/agents/spawn-outcome.test.ts`.
 - **The sweeper's prune keeps `paused` runs, because an entry is no longer only its bookkeeping.** `resumeSpawnAt` lives for `RUN_STALE_MS`, not "while the
@@ -78,8 +78,8 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
 - **`exhausted` and `failing` are derived from one config read, never stored, and `failing` is a required input of `watchdogStoodDown`.** Keep the rungs `off`,
   `exhausted`, `stalled` apart. The `fresh` branch ends the whole crash (#878): decide any new `WatchdogEntry` flag there and in the sweep test.
   `disabledLogged` clears in `sweep()` alone, and `stoppedLogged` never does.
-- **A usage-limit hold is judged after the stand-down ladder and before grace, and the first successful spawn after it moves no `attempts`** (#628). Judge a run by
-  its driver's account; a driver placed nowhere by the pick, else the default; an unreadable one by every account's hold. The meter is home's, behind
+- **A usage-limit hold is judged after the stand-down ladder and before grace, and the first successful spawn after it moves no `attempts`** (#628). Judge a run
+  by its driver's account; a driver placed nowhere by the pick, else the default; an unreadable one by every account's hold. The meter is home's, behind
   `BM_AGENTS` and a reachable health answer (`watchdog.service.ts`).
 - **The dashboards setting is one `settings` document, written only by the server, and a file that cannot be imported is never replaced.**
   `DashboardsRepository.update` is the only write, behind five `SameOriginPostGuard` POSTs. A POST edits the raw object and keeps every row and key it did not
