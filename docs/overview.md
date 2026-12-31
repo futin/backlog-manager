@@ -77,7 +77,8 @@ Nest, composed in [`app.module.ts`](../server/src/app.module.ts), every route un
 claude-agents-dashboard, and the only module that can start a session), `tracker/` (GitHub), `jira/` (Jira Cloud, only while `BM_JIRA_SITE`, `BM_JIRA_EMAIL` and
 `BM_JIRA_TOKEN` are all set) and `gitlab/` (read-only, only while `BM_GITLAB_SITE` and `BM_GITLAB_TOKEN` are set; a client that never follows a redirect). Five
 caches in this server render their age: tracker issues, Jira boards, PRs (60 s TTL, no timer), GitLab MRs and Jira mentions. The rest — `items/`, `orchestrator/`,
-`registry/`, `hub/`, `tick/`, `releases/`, `database/`, `settings/` — are read-mostly; what another program calls on them is in [api.md](subsystems/api.md#modules).
+`registry/`, `hub/`, `tick/`, `releases/`, `database/`, `settings/` — are read-mostly; what another program calls on them is in
+[api.md](subsystems/api.md#modules).
 
 - **`items/`** resolves which source owns each project's items (its committed `backlog/source.json`, read per request; absent means the files on disk) and serves
   item bodies through a registry-built allowlist, so a file outside every registered `backlog/` cannot be read. Since task-46 it holds the app's ONLY writes to

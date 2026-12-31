@@ -30,8 +30,8 @@ export function mongoUrl(env: NodeJS.ProcessEnv = process.env): string {
  * server that still accepts connections gets both attempts in full, so six seconds. Both ends are errors `isDriverUnavailable` maps to the 503. A write that
  * ran out of time may still have landed, as after any lost connection.
  *
- * `connectTimeoutMS` also bounds the driver's heartbeat, so a Mongo that stalls for longer than that is marked down sooner than with the default 30 seconds, and
- * comes back by itself.
+ * `connectTimeoutMS` also bounds the driver's heartbeat, so a Mongo that stalls for longer than that is marked down sooner than with the default 30 seconds,
+ * and comes back by itself.
  *
  * Two things follow for code that writes. Work that may honestly take longer carries its own limit (`MIGRATION_TIMEOUT_MS`, through `withOperationLimit`). And
  * a transaction goes through `boundedTransaction`, because the driver repeats one that timed out for two minutes.
