@@ -752,6 +752,11 @@ dispatch unless `staleClaimProbe` finds its session still working on this machin
 releases every other unreleased stale claim as `stale`. A LIVE claim carrying the caller's own `run.runId` is no rival: the run takes its item back and that
 claim is released as `resumed`; a stale one is retired as `stale` like any other.
 
+On a tracker item, outside an orchestrator run, `backlog-execute` in `pr` mode sets `in-review` (`backlog.mjs review <id> on`) only after §8’s push (its
+`references/pr-mode.md`), PR opened or not, never after an earlier push of §6 or of a fix round, so a session that stops before §8 leaves its pushed branch
+unlabelled for the next claim's winner to take over (#834). In `in-place` mode, where nothing is pushed, a verified fix gets the label right before the claim is
+released.
+
 **Only the call that posted a claim may delete it; every other claim is released, never deleted**, because it is the record of work done and carries the
 counters. A loser deletes its own comment, and when that fails the comment is released as `lost` instead (#807). A claimant whose second list fails does not
 know whether it won: it releases its own comment as `lost`, deletes it if that edit fails, and reports the failure (#866). When GitHub takes neither, the claim

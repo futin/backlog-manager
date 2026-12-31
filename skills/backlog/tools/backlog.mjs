@@ -816,7 +816,7 @@ const API_DOWN_CODE = 5
 
 // How long a claim stays live without a heartbeat, mirroring the server's `CLAIM_STALE_MS` (`shared/types.ts`), which is itself a named alias of
 // `RUN_STALE_MS`. The CLI genuinely cannot import it — a plugin skill's `tools/` is a standalone copy of what was pushed, with no path back into the repo —
-// so this is the second copy, and it is NAMED for the reason the server's is: the invariant says the window exists as an alias precisely so phase 4 can give
+// so this is the second copy, and it is NAMED for the reason the server's is: its comment says the window exists as an alias precisely so phase 4 can give
 // a skill claim a longer one, and an unnamed literal buried in `stop` is the copy that would silently disagree when it moves. Only `stop` reads it, to decide
 // whether another session's claim is still somebody's property or merely litter; the authority on that question is the server, which re-decides it on every
 // `claim`. Exported only for `test/guards/claim-window-twin.test.ts`, which pins it equal to the server's and to `tick-lib.mjs`'s copy (#657): a change to

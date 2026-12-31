@@ -54,8 +54,7 @@ nothing to commit opens none: on a tracker project a Reject or a plan with no sp
 a `[backlog-tick]` marker. In place is the default: no push, and no commit unless the prompt asks for one, as a board prompt does. On a files project an item
 therefore has to be committed before an orchestrator run can read it. A groom also writes `## Verify`, which execute answers line by line, and, on a bug, a
 `Sibling search:` line, which execute and the reviewer run again; neither is part of groomed-ness. A groom that writes a plan gives it story points, one of `1,
-2, 3, 5, 8, 13`, which gate only where a person sets a limit
-([invariants](invariants.md#story-points-gate-only-where-a-person-sets-a-limit-and-they-are-relative-to-one-project)).
+2, 3, 5, 8, 13`, which gate only where a person sets a limit.
 
 The board's grouped groom is marked in the prompt: `[backlog-group]` (the user may be away, so the session never asks) and `[backlog-group-finish]` (the user
 answers in one round before the first claim).
