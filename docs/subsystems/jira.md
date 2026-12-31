@@ -114,8 +114,9 @@ update a query keeps its id only when the stored board holds it, and every other
 (`normaliseRepoPath`): trimmed, `~` expanded, absolute with no empty, `.` or `..` segment, one trailing `/` dropped.
 
 The refusals are mapped once: an unreadable store (`DatabaseUnavailableError`, or an import the server refused) is a 503 through the global filter, a lost compare-and-set twice a 409 (`SettingsConflictError`),
-`JiraUnknownIdError` a 404 `unknown board` or `unknown skill` by the entry kind it carries. The rule for the writers is
-[invariants.md](invariants.md#the-jira-settings-have-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced).
+`JiraUnknownIdError` a 404 `unknown board` or `unknown skill` by the entry kind it carries. Each writer touches one document, never the whole store
+(`jira-config.repository.ts` says why), and the server is their only caller
+([invariants](invariants.md#the-jira-settings-have-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced)).
 
 ### The issue writes (phase 3)
 
@@ -260,6 +261,9 @@ What the session is held to:
 is identified by `(key, sessionId)`, so a key may hold several, and `how` is `run`, `branch`, `manual` or `reply`. Live links are capped at `JIRA_LIVE_CAP` (100)
 and expire after `JIRA_LIVE_TTL_MS` (8 h); a `starting` reservation is never written. History is kept to `JIRA_HISTORY_PER_KEY` (20) and 90 days.
 
+`reserve` is the synchronous per-key gate, and it judges the two kinds differently: a Run only on a quiet key, a review by where the key's sessions are (it refuses
+another review, or a Run `locate` cannot place).
+
 ### `POST /api/agents/dispatch-jira`
 
 `{ key, repo, action, assign, transitionId, mode, branch?, base?, openMr?, review?, target?, permissionMode?, model?, effort?, remoteControl?, surface?,
@@ -302,7 +306,7 @@ judges the merge request from the GitLab poller's cache alone, with no GitLab re
 candidates, the branch its own source branch and the half the one the cache still derives. A branch another session is on refuses `fix` and every review skill,
 and turns `request` into the trigger-only half `trigger`, which posts the review trigger and stops. The prompt carries no finding text: the session fetches the
 findings itself through the `mr-review-loop` skill, and `fix` posts no trigger. `jira/` itself takes only `isGitlabProjectPath`, to validate `mr`, from `gitlab/`. The mechanism is in
-[`.claude/rules/jira.md`](../../.claude/rules/jira.md), with the [spec](../superpowers/specs/2026-11-13-coderabbit-review-design.md) and the
+`jira-dispatch.service.ts` and `prompt.util.ts`, with the [spec](../superpowers/specs/2026-11-13-coderabbit-review-design.md) and the
 [gate's spec](../superpowers/specs/2026-11-30-review-gate-mr-changes-design.md).
 
 ### The review skill action

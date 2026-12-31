@@ -45,7 +45,8 @@ request count is bounded by `1 + projects × 5 + open MRs × (1 + 3)` (the `1` b
 
 **Failure keeps the last answer.** A failed list keeps the project's MRs and `polledAt` and sets `failed` (a 403/404 is `cannot-read`, that project's
 problem line); a failed detail read keeps that MR's last pipeline, and a failed review read keeps its last good review flagged `failed`. One 429 stores one
-`retryAt`. A 2xx that cannot be read counts as a failed read (#865), except the MR list, where an empty body or JSON of another shape reads as no MRs.
+`retryAt`. A 2xx that cannot be read counts as a failed read (#865), except the MR list, where an empty body or JSON of another shape reads as no MRs
+and replaces what was kept.
 
 **Identity** (`GET /user`) is asked at bootstrap and whenever the SHA-256 fingerprint of (site, token) changes, independent of arming, so a refused token
 shows even when no repo is mapped; a 401 inside a sweep forces a re-read, and an unanswered identity is retried after `GITLAB_IDENTITY_RETRY_MS`.

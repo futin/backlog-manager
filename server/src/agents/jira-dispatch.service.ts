@@ -385,8 +385,8 @@ export class JiraDispatchService {
    *   clone's branch; a LOCATED link's row is judged by its link above, so it is left out here; an unlocated link's ACTIVE row on the branch still
    *   blocks, because unknown location blocks (a stored branch that differs from the MR's must not hide a session the rows show working on it).
    *
-   * The links and the rows can be 15 to 60 s old. That is accepted, because a second session slipping through the window costs a redundant comment, and a gate
-   * that asked GitLab or the dashboard on each click would put a request on a button.
+   * The links and the rows can be 15 to 60 s old. That is accepted, because a gate that asked GitLab or the dashboard on each click would put a request on a
+   * button. A second session slipping through the window costs a redundant comment on a `request`, and more on a `fix` or a review skill, which commit and push.
    *
    * Synchronous by construction — every read is memory or `sessionFolders`' plain file reads — because `dispatch` runs it between `reserve` and the hold's
    * insert with no `await`, and that is the whole race guarantee.
