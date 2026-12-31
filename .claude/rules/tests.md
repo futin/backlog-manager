@@ -5,9 +5,9 @@ paths: ["test/**", ".claude/rules/**"]
 # Rules scoped to these paths — CLAUDE.md repeats only the cross-cutting ones' headlines; a reason is at the enforcing code or in docs/subsystems/invariants.md
 
 - **Every `.claude/rules/` file carries `paths:` and says what to obey; the mechanism's home is the code.** A file without `paths:` loads in every session.
-  Bullets only, at most one `invariants.md` link each, 80 words without one; a linked CLAUDE.md bullet is headline and link, byte-equal here
-  (`test/guards/claude-rules.test.ts`). A glob fires on a read, never on `Write`, `Grep`, `Glob` or `codegraph_explore`: open the matching rule file yourself
-  before such an edit. Why:
+  Bullets only, at most one `invariants.md` link each, 80 words without one and 120 with; a linked CLAUDE.md bullet is headline and link, byte-equal in the rule
+  file that fences the rule (`test/guards/claude-rules.test.ts`). A glob fires on a `Read`, never on `Write`, `Grep`, `Glob` or `codegraph_explore`: open the
+  matching rule file yourself before such an edit. Why:
   [invariants.md](docs/subsystems/invariants.md#path-scoped-clauderules-reach-a-headless-run-in-a-linked-worktree-task-35)
 - **A suite that hands an app to supertest listens once, on `127.0.0.1`, via `listenLoopback` (`test/helpers/app.ts`)** — never on the wildcard, never per
   request, and never papered over with `jest.retryTimes`. `watchdog-sweep.test.ts` alone passes `createApp({ listen: true })`.
@@ -17,12 +17,13 @@ paths: ["test/**", ".claude/rules/**"]
   `now` explicitly. A literal behind a name passes the guard, so only a commented exception may use one.
 - **Jest suites sit one level down in `test/<feature>/`; node suites sit beside the tool they cover, and the node globs do not descend, so a node suite one
   level deeper never runs** — never at the top of `test/`; `test/guards/` for a source guard across the repo; jsdom by docblock. Node suites are
-  `skills/*/tools/*.test.mjs` and `scripts/*.test.mjs`. Prose cases for `backlog-groom`, `backlog-execute` and the reviewer go in
-  `skills/backlog/tools/backlog.test.mjs`, which reads those files and never imports them. Why:
+  `skills/*/tools/*.test.mjs` and `scripts/*.test.mjs`. The prose cases for groom's stamp order and its `Groomed on disk only` line (orchestrate's half
+  included) and for execute's pre-review checks (the reviewer's half included) live in `skills/backlog/tools/backlog.test.mjs`, which reads those files and
+  never imports them. Why:
   [invariants.md](docs/subsystems/invariants.md#where-a-test-file-sits-decides-which-runner-executes-it)
 - **A jsdom test whose component fetches on mount settles that fetch inside `act()`** — await what it renders, else `settle()` (`test/helpers/settle.ts`) once
   in the suite's render helper. `test/helpers/act-guard.ts` (`setupFilesAfterEnv`) fails any test that logs a React `not wrapped in act(...)` warning, naming
-  the component; never filter the warning or mock `console.error` to pass it. Reasoning in `docs/workflows/development.md` (#668).
+  the component; never filter the warning or mock `console.error` to pass it. The guard's header says why (#668).
 - **A test that waits for a request it did not await bounds the wait by real time** — `waitUntil` (`test/helpers/wait-until.ts`): fast `setImmediate`
   turns, then real 5 ms sleeps up to a deadline; never a bare count of turns, which a Mongo round trip on a loaded runner outlasts (#753).
   `test/guards/turn-bounded-wait.test.ts` fails any `setImmediate` loop under a numeric bound with no real clock; its closed allowlist admits a deliberate

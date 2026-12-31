@@ -2,9 +2,8 @@ import type { ConnectOptions } from 'mongoose';
 
 /**
  * The one connection variable. The host default points at the compose `mongo` service's PUBLISHED port (`127.0.0.1:27018`, loopback only); inside compose the
- * `server` service sets it by topology to `mongo:27017` — same database name and replica-set parameters. `replicaSet=rs0` is what makes transactions and the
- * settings writer's compare-and-swap legal, and `directConnection=true` lets the host dial the published port without resolving the member's in-network name
- * (`mongo:27017`), which only compose's DNS knows.
+ * `server` service sets it by topology to `mongo:27017` — same database name and replica-set parameters. `replicaSet=rs0` is what makes transactions legal, and
+ * `directConnection=true` lets the host dial the published port without resolving the member's in-network name (`mongo:27017`), which only compose's DNS knows.
  */
 export const DEFAULT_MONGO_URL = 'mongodb://127.0.0.1:27018/backlog-manager?replicaSet=rs0&directConnection=true';
 

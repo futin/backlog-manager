@@ -1184,12 +1184,13 @@ restart. A directory that has to reach an install is listed twice: in `PUBLISHED
 
 ## Where a test file sits decides which runner executes it
 
-Each runner finds its suites by a glob and nothing else: jest's `testMatch` is `test/**/*.test.ts(x)`, and `test:skills` is
-`node scripts/test-tmpdir.mjs skills/*/tools/*.test.mjs scripts/*.test.mjs` (a `node --test` launcher, #243). A file that matches none is not skipped in any way
-a gate can see: no runner opens it, so it is green by absence (`test:skills` once named a bare directory and ran no tests at all, `e1f58e4`). So a jest suite
-sits one level down, in `test/<feature>/` or `test/guards/`, and a node suite sits at the `tools/` level beside its tool: the node globs do not descend, and
-`tools/lib/x.test.mjs` would never run. A new orchestrate case goes into the `orchestrate*.test.mjs` file for its topic; a file that grows past ~60 s on an idle
-run is split again rather than grown, because `node --test` runs a file's tests one after another (#390).
+Each runner finds its suites by a glob and nothing else: jest's `testMatch` is `test/**/*.test.ts(x)`, and `test:skills` is `node scripts/test-tmpdir.mjs
+skills/*/tools/*.test.mjs scripts/*.test.mjs` (a `node --test` launcher, #243). A file that matches none is not skipped in any way a gate can see: no runner
+opens it, so it is green by absence (`test:skills` once named a bare directory and ran no tests at all, `e1f58e4`). Jest's glob descends, so where a jest suite
+sits is a convention: one level down, in `test/<feature>/` or `test/guards/`, because a flat `test/` of some 300 suites could not be navigated and a deeper
+suite breaks the `../../` paths all the others share. The node globs do not descend, so a node suite sits beside its tool, at the `tools/` level or in
+`scripts/`: `tools/lib/x.test.mjs` would never run. A new orchestrate case goes into the `orchestrate*.test.mjs` file for its topic; a file that grows past ~60
+s on an idle run is split again rather than grown, because `node --test` runs a file's tests one after another (#390).
 
 ## Dispatch derives the action; it never accepts one
 
@@ -1354,8 +1355,9 @@ files differ from the run's base, and which of those the base does not hold at a
 ## Path-scoped `.claude/rules` reach a headless run in a linked worktree (task-35)
 
 Every file under `.claude/rules/` carries a `paths:` glob and says what to obey; the mechanism's home is the code, and the reason is at the enforcing code or
-here. `paths:` is mandatory because a file without one loads at `session_start` in every session. CLAUDE.md's linked headlines are a subset of the rule files'
-bullets, byte-equal; `test/guards/claude-rules.test.ts` pins that and the rest of the tier shape.
+here. A copy of the mechanism in a rule file drifts from the code and is loaded again on every matching read. `paths:` is mandatory because a file without one
+loads at `session_start`, so every session pays for its words. CLAUDE.md's linked headlines are a subset of the rule files' bullets, byte-equal;
+`test/guards/claude-rules.test.ts` pins that and the rest of the tier shape.
 
 Measured with the `InstructionsLoaded` hook on Claude Code 2.1.268 (2026-09-13): a glob fires for a headless `claude -p`, in a linked worktree, and for a custom
 subagent's read. It does not fire for `Write`, `Grep`/`Glob` or `codegraph_explore`. So CLAUDE.md's `## Rule files` table names the file to open before such an
@@ -1411,14 +1413,16 @@ slower one once its interval has elapsed since its last sync, stamped on failure
 ## The state store is MongoDB and the server boots without it
 
 The server's own state (its settings, the Jira link store, and the mention dismissals, drafts and marks) lives in MongoDB. What stays a file is what a skill
-reads or writes: `registry.json`, each project's `backlog/`, `run.json`, `review.json`, `tick.json`, `headless.json` and `orchestrator-control/`. No skill or
-skill tool talks to Mongo; one that needs a server value asks the server's route. The move was not about scale: each JSON file had its own atomic-write,
-unreadable-file and lost-update rules, and the later of two writes won.
+reads or writes: `registry.json`, each project's `backlog/`, `run.json`, `review.json`, `tick.json`, `headless.json`, `orchestrator-control/`, `pr-resolve/` and
+`resolve-parked/`. No skill or skill tool talks to Mongo; one that needs a server value asks the server's route. The move was not about scale: each JSON file
+had its own atomic-write, unreadable-file and lost-update rules, and the later of two writes won.
 
 **The server never waits for it.** A stopped or silent Mongo is a state the board shows (`GET /api/health` answers `db: 'unavailable'`, `ok` stays true), never
 a failed boot, and every wait on it is bounded (#879). A read that gates a write, a spawn or an outbound call fails closed with 503 `database unavailable`, and
-a read that only decorates a display degrades ([the rule](#a-store-read-that-gates-a-write-a-spawn-or-an-outbound-call-fails-closed-and-one-that-only-decorates-a-display-degrades)).
-`POST /api/agents/stop` and `jira-stop` work through an outage; `test/server/outage.test.ts` lists what each write route does.
+a read that only decorates a display degrades ([the
+rule](#a-store-read-that-gates-a-write-a-spawn-or-an-outbound-call-fails-closed-and-one-that-only-decorates-a-display-degrades)). `POST /api/agents/stop` and
+`jira-stop` work through an outage; `test/server/outage.test.ts` lists what each write route does. The compose `mongo` is a one-member replica set because two
+writes run in a transaction, the first-boot import and the Jira skill reorder, which a standalone `mongod` refuses.
 
 Mongo holds no secrets and has no authentication, so publishing it on loopback only is the access control (`docker-compose.yml`,
 `test/guards/compose-env.test.ts`). The connection bounds, the first-boot import and the write-through are explained where they are enforced:

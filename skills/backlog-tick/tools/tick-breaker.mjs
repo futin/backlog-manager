@@ -9,9 +9,9 @@
 // side fails that guard rather than letting `decide` stop a project the board shows as healthy. Each side's own suite still pins its rows by hand.
 //
 // The breaker exists because a failed unit is a full headless session: when the cause is the environment (a red base, a broken toolchain, a lost token), the
-// per-item skip does not help, since the next tick picks the next item and fails the same way. Only a person's Reset clears a halt, with no expiry, because an
-// environment that broke at night is still broken in the morning. Groom and execute failures count together for the same reason, and `forget` (the per-item
-// retry) leaves the streak alone.
+// per-item skip does not help, since the next tick picks the next item and fails the same way. A halt has no expiry, because an environment that broke at night
+// is still broken in the morning: a person's Reset ends it, as do a higher `haltAfter` and a later `ok` (below). Groom and execute failures count together for
+// the same reason, and `forget` (the per-item retry) leaves the streak alone.
 //
 // Nothing stores a `halted` flag, which would be a second fact free to drift from the records. The streak is derived from `state.json`'s `recent` on every read
 // (`tick-state.mjs` writes it), so lowering N below a project's streak halts it at the next `decide`, raising N un-halts it, and a Reset is nothing but a
