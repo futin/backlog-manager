@@ -14,7 +14,9 @@ import { numberHeader, raceDeadline, startDeadline, transportMessage, type Deadl
  *
  * 1. **One constant host.** `API` below is the only host any request here can
  *    reach; nothing in a request shape names a host, and `repo` is validated
- *    (`isRepo`) before it is interpolated into a path. Spec §11: the server
+ *    (`isRepo`) before it is interpolated into a path. The one URL that is not
+ *    built here is a next page's, out of a response header, so `page` checks
+ *    its host (`refuseForeignPage`) before the token goes with it. Spec §11: the server
  *    now holds a credential, so "where can this call go" has to be answerable
  *    by reading one file. Since the PRs page, one GraphQL endpoint too
  *    (`graphql()`), on the same host; its repo travels as a variable, checked by
@@ -302,8 +304,12 @@ export class GithubClient {
   /** The next page of a paginated read, by the URL GitHub's own `Link` header
    *  gave — never a page number this client computed. Following the server's
    *  cursor is what keeps pagination correct while rows are being updated
-   *  underneath it. */
+   *  underneath it. Its host is still checked: a URL that is not on `API` is a
+   *  failed read, never the end of the list, since a caller that stopped there
+   *  would decide on part of it. */
   async page<T extends unknown[]>(url: string, opts: { token: string }): Promise<GithubResponse<T>> {
+    const bad = refuseForeignPage<T>(url, this.rate);
+    if (bad !== null) return bad;
     return this.list<T>(url, opts);
   }
 
@@ -764,6 +770,13 @@ export function refuseRepo<T>(repo: string, rate: RateLimit): GithubResponse<T> 
 /** `refuseRepo`'s sibling for a commit sha: `null` for 40 lowercase hex, else the same no-request refusal. */
 function refuseSha<T>(sha: string, rate: RateLimit): GithubResponse<T> | null {
   return typeof sha === 'string' && /^[0-9a-f]{40}$/.test(sha) ? null : refusal<T>(`not a commit sha: ${JSON.stringify(sha)}`, rate);
+}
+
+/** `refuseRepo`'s sibling for the one URL this file does not build, a next page's: `null` when it is on `API`, else the same no-request refusal. The parsed
+ *  origin is compared, never a string prefix, which `https://api.github.com.example.com` and `https://api.github.com@example.com` would both pass. */
+function refuseForeignPage<T>(url: string, rate: RateLimit): GithubResponse<T> | null {
+  if (URL.canParse(url) && new URL(url).origin === API) return null;
+  return refusal<T>(`the next page is not on ${API}, so it was not read`, rate);
 }
 
 /** A call refused before any request, and an answer that was no answer (`unreadable`): `status: 0`, the transport failure's shape, the reason as `error`. */

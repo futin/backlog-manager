@@ -65,6 +65,34 @@ describe('a repo whose owner or name is only dots', () => {
   });
 });
 
+/** `page` is the one call handed a whole URL, and the URL is a response header's: the host is checked before the token goes with it. */
+describe('a next page', () => {
+  const NEXT = 'https://api.github.com/repositories/1/issues?page=2';
+
+  it('is read with the token when it is on the API host', async () => {
+    const impl = jest.fn(fake({ body: [{ number: 1 }] }));
+    const answer = await new GithubClient(impl as unknown as typeof fetch).page(NEXT, { token: TOKEN });
+    expect(answer).toMatchObject({ status: 200, data: [{ number: 1 }] });
+    expect(impl).toHaveBeenCalledTimes(1);
+    expect(impl).toHaveBeenCalledWith(NEXT, expect.objectContaining({ headers: expect.objectContaining({ authorization: `Bearer ${TOKEN}` }) }));
+  });
+
+  it.each([
+    ['another host', 'https://example.com/repos/futin/x/issues?page=2'],
+    ['a host that only starts like the API', 'https://api.github.com.example.com/repos/futin/x/issues?page=2'],
+    ['the API host as a user name', 'https://api.github.com@example.com/repos/futin/x/issues?page=2'],
+    ['the API host without TLS', 'http://api.github.com/repos/futin/x/issues?page=2'],
+    ['the API host on another port', 'https://api.github.com:8443/repos/futin/x/issues?page=2'],
+    ['a path with no host', '/repos/futin/x/issues?page=2']
+  ])('is refused without a request when it names %s', async (_name, url) => {
+    const impl = jest.fn(fake());
+    const answer = await new GithubClient(impl as unknown as typeof fetch).page(url, { token: TOKEN });
+    expect(impl).not.toHaveBeenCalled();
+    // A failed read, never an empty last page: a caller that took it for the end of the list would decide on part of it.
+    expect(answer).toMatchObject({ status: 0, data: null, next: null, error: expect.stringContaining('not on https://api.github.com') });
+  });
+});
+
 describe('executeRefs', () => {
   // The trailing slash is the filter: without it GitHub also matches `execute-foo`.
   it('asks for heads/execute/, slash included', async () => {
