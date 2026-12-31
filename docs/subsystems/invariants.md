@@ -1374,7 +1374,7 @@ A label with no live run behind it (a crash, a run on another machine that died 
 
 On a tracker project the orchestrator's driver claims an item's issue, not the session it dispatches: that session has no `run.json` and no run id, so its
 claim would look like a hand `backlog.mjs start` and a resumed driver could never take it back. The dispatched `backlog-execute` session never runs `start`,
-`stop`, `heartbeat`, `move` or `comment` on the item.
+`stop`, `heartbeat`, `move` or `comment` on the item. It writes its `## Outcome` to the file the run marker names.
 
 **What the driver writes, and when.**
 
@@ -1382,14 +1382,15 @@ claim would look like a hand `backlog.mjs start` and a resumed driver could neve
 - It claims again when an item leaves `parked`, or a `needs-answers` stop it holds no claim for, to go on being worked (#250). A stop of an item it holds no
   claim for claims too, because [the hold](#an-item-a-run-stopped-for-a-person-is-held-until-the-user-clears-it) is read off that claim.
 - `heartbeat` and `keepalive` beat every claim the run still holds, a `needs-answers` item's included (#951).
-- `stage`, `usage`, `verify`, `assume` and each tick of `watch` publish their own item's `state` after the local write. A new command that changes a published
-  field must publish it too; `inspect` writes `usage` and leaves publishing it to a later command.
+- `stage`, `usage`, `inspect`, `verify`, `assume` and each tick of `watch` publish their own claimed item's `state` after the local write, but a `stage` that
+  releases sends no last state. A new command that changes a published field must publish it too. Of the `sessionId` it records, `abort` publishes only a
+  `needs-answers` item's, and a `watch` tick that sees a stop request publishes nothing.
 - It releases at a terminal stage. `finish` on any status but `paused` releases what is still held (#240), and `abort` gets there through its closing `finish`,
   after taking the run's lease, because it releases on the `runId` alone (bug-40, bug-42).
 - `finish` stamps `finished` on the last-touched claim, released or not, and `attention` posts a marked comment that the server reads from trusted authors only.
 
 **What the claim carries.** `run` (`ClaimRun`) rides every claim, because a run's items are claims on different issues and only this groups them. `state`
-(`ClaimState`) is read tolerantly, field by field, so a claim from another build says less instead of failing, and `hold.ts` decides from its stage. A `parked`
+(`ClaimState`) is read tolerantly, field by field, so a claim from another build says less instead of failing. A `parked`
 hold is read off the release reason and a `needs-answers` one off `state.stage`: renaming a stage frees every item held at it, and no longer publishing
 `state.stage` frees the `needs-answers` ones. The comment is public on a public repository, so it says less than the run file: no verification output, and paths
 relative to the project root (#1030). A park the tool words itself publishes a text of its own in the attention comment.
@@ -1398,11 +1399,12 @@ relative to the project root (#1030). A park the tool words itself publishes a t
 
 - A live claim means somebody is on the item: a contesting claim is refused, naming the holder's session and host. A run skips such an item, and `reconcile`
   suggests `skip` for another holder's live claim, a hand `start`'s included.
-- A silent claim, past `CLAIM_STALE_MS` with no heartbeat, blocks according to who holds it. A hand claim's blocks nothing and is retired by whoever claims next,
-  a run included (#227). A claim a run or the board's own session holds keeps blocking the gates at any age (`progressBlock`, bug-40), so an ended run's leftover
-  keeps its item blocked until that run's `--resume`, or a person's `backlog.mjs start <n>` then `stop <n> --abandon`.
-- A claim of the reader's own run, after a crash, is no rival: `claim` with the same `runId` takes over and releases the old one as `resumed`. A resume leaves
-  alone a `needs-answers` claim that ended since the stop. A claim with no `run` is not one a run may take over as its own.
+- A silent claim, past `CLAIM_STALE_MS` with no heartbeat, blocks according to who holds it. `progressBlock` lets a silent hand claim pass, and whoever claims
+  next retires it, a run included (#227). A claim a run or the board's own session holds keeps blocking the gates at any age (`progressBlock`, bug-40), so an
+  ended run's leftover keeps its item blocked until that run's `--resume` or `--abort`, or a person's `backlog.mjs start <n>` then `stop <n> --abandon`.
+- A claim of the reader's own run, after a crash, is no rival: `claim` with the same `runId` takes over, and releases the old one as `resumed` if it was still
+  live; a silent one is retired as `stale`. A resume leaves alone a `needs-answers` claim that ended since the stop. A claim with no `run` is not one a run may
+  take over as its own.
 - A live claim is released only by its holder, its own run, a caller on the holder's host or the board, and heartbeaten only by its holder or its own run. A
   comment that is gone does not prove its session lost a race (#866).
 
