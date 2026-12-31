@@ -7,8 +7,8 @@ response types from `shared/types.ts`; why a module behaves as it does is in the
 ## Modules
 
 One directory each under `server/src/`: `health/`, `database/`, `items/`, `agents/`, `tracker/`, `jira/`, `gitlab/`, `orchestrator/`, `hub/`, `releases/`,
-`tick/`, `settings/` and `registry/`. Only `agents/`, `tracker/`, `jira/` and `gitlab/` call out to another program over the network (`agents/dashboards/` is
-part of `agents/`). `registry/` reads `~/.backlog-manager/registry.json` and never writes it. Every POST that does something carries the origin guard
+`tick/`, `settings/` and `registry/`. Only `agents/`, `tracker/`, `jira/` and `gitlab/` make outbound calls (`agents/dashboards/` is part of `agents/`;
+`database/` connects to MongoDB). `registry/` reads `~/.backlog-manager/registry.json` and never writes it. Every POST that does something carries the origin guard
 (`server/src/origin.guard.ts`): `403` for a body that is not `application/json` or for another origin's request. A request with no `Origin` passes, which is how
 the skills' tools call. In front of every route is the Host allowlist (`server/src/allowed-hosts.ts`).
 
@@ -26,8 +26,8 @@ A scan that cannot read something reports it in `ItemsIndex.errors` and lists th
 
 #### The write side (task-46, spec §6.2)
 
-Twelve POST routes under `/api/items/`, in `items-write.controller.ts`, for tracker projects only, called by `backlog.mjs` and, for `heartbeat`, `release`,
-`queue`, `claim`, `state` and `comment`, by `orchestrate.mjs`:
+Twelve POST routes under `/api/items/`, in `items-write.controller.ts`, for tracker projects only. `backlog.mjs` calls all of them but `queue`;
+`orchestrate.mjs` calls `heartbeat`, `release`, `queue`, `claim`, `state` and `comment`.
 
 | Route       | Body                                                      | Does                                                                                                                                                 | Answers                                        |
 | ----------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
@@ -52,7 +52,7 @@ else 502 `{ error, status }`. Writes to one item run one at a time in this proce
 ### `tracker/`
 
 `GET /api/trackers` — `orchestrate.mjs` and `tick.mjs`. 200 `TrackersPayload`: `platforms` (`hasToken`, `login`, the rate limit; never the token) and one row
-per registered project with its `source`, `repo`, `polledAt`, `access`, `detail` and sync `interval`; 503 when the registry cannot be read. A tool trusts a
+per registered project with its `source`, `repo`, `polledAt`, `access`, `detail` and sync `interval`; 503 when the registry cannot be read. Both tools trust a
 tracker project's rows in `GET /api/items` only once its row here has a `polledAt`: the cache is in memory and a restart empties it.
 
 ### `jira/`
@@ -101,8 +101,8 @@ server-side over the tailnet.
 ### `settings/` — the orchestrator's plugin allowlist
 
 `~/.backlog-manager/settings/headless.json` (`$BM_HEADLESS_FILE`) holds the plugins a run's per-item sessions load. The server writes it
-(`POST /api/settings/headless`); `orchestrate.mjs headless-settings` reads it at every launch and trims nothing when it cannot read it, so the board refuses to
-overwrite an unreadable one.
+(`POST /api/settings/headless`); `orchestrate.mjs headless-settings` reads it at every launch and trims nothing when the file exists and cannot be read, so the
+board refuses to overwrite such a file.
 
 ### `tick/` — the tick breaker's board
 
@@ -116,7 +116,7 @@ it down: a route that needs the store answers 503 `{ error: 'database unavailabl
 page falls back to the default. Why: [invariants.md](invariants.md#the-state-store-is-mongodb-and-the-server-boots-without-it).
 
 A store that was once a JSON file under `~/.backlog-manager/settings/` is imported from it at first boot, and the file is renamed `<name>.migrated-<ISO>`.
-"Bad file" below is what a file that cannot be parsed does: `empty` starts the store empty, `refuse` answers 503 until a person fixes the file.
+"Bad file" below is what a file that cannot be parsed does: `empty` starts the store empty, `refuse` answers 503 until a person fixes the file and restarts.
 
 **The stores.**
 
@@ -135,7 +135,7 @@ A store that was once a JSON file under `~/.backlog-manager/settings/` is import
 The `settings` collection holds one small value per document, changed by compare-and-set. A tier 1 store lives in the server's memory and is written through to
 MongoDB behind it (`database/write-through.ts`).
 
-The files the server or a tool keeps, none of them in MongoDB: `registry.json` (written by `backlog.mjs`); each project's `backlog/` (written by the skills);
+Among the files that stay outside MongoDB: `registry.json` (written by `backlog.mjs`); each project's `backlog/` (written by the skills);
 `orchestrator/` (run state, written by `orchestrate.mjs`, read by the server); `settings/orchestrator-control/` (a pause request, written by the server, read by
 `orchestrate.mjs`); `review.json`, `headless.json`, `tick.json` and the tick home (above).
 
@@ -151,7 +151,8 @@ Outbound destinations, each reached by one module and never by the browser:
 | `api.atlassian.com`, and `<BM_JIRA_SITE>` for two probes | `jira/` | `BM_JIRA_EMAIL` with `BM_JIRA_TOKEN` |
 | `<BM_GITLAB_SITE>`, `GET` only | `gitlab/` | `BM_GITLAB_TOKEN` |
 
-Environment keys the server reads. Test seams and the CLIs' own keys are in the [README's Configuration](../../README.md#configuration).
+Environment keys the server reads. Path overrides (`*_FILE`, `*_HOME`, `BM_RELEASES_ROOT`) and the CLIs' own keys are in the
+[README's Configuration](../../README.md#configuration).
 
 | Key | Default | Opens |
 | --- | --- | --- |
