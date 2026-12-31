@@ -52,30 +52,20 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   [invariants.md](docs/subsystems/invariants.md#the-claude-usage-limit-hold-has-one-writer-and-a-hold-counts-against-nothing)
 - **`backlog-orchestrate` is the only skill that merges into a base; `backlog-execute` and `backlog-groom` commit and push their own branch only in `pr` mode, and may arm GitHub auto-merge on the PR they opened.** Inside a per-item worktree,
   on `backlog/<id>` alone; merged into the run's **base branch** (`main` unless `--base` said otherwise), `--no-ff` only, only once the tree holding that base
-  is verified to have it actually checked out. Execute, groom, `pr-resolve` and a Jira Run also commit, and none of them merges into a base:
-  `pr-resolve` merging a PR's base into that PR's head in its own detached worktree and pushing the head, never forced (`skills/pr-resolve/SKILL.md`), a Jira
-  Run committing on the branch it was started on, an Execute one pushing it only with Open MR on, a review one pushing its fixes to the open MR
-  (`server/src/jira/prompt.util.ts`); `backlog-resolve`'s clean-up (worktrees and merged branches removed) and `jira.mjs worktree` (fetch, tree, `--ff-only`)
-  write git without a commit. An in-place execute or groom, and a capture, commit only because a board prompt ends in `COMMIT_RULE` (`shared/agent.ts`), and
-  never push. By their own rules execute and groom commit only
-  when their trigger says `--finish pr` (`skills/backlog-execute/references/pr-mode.md`, `skills/backlog-groom/references/pr-mode.md`): each commits, pushes
-  `-u` and runs `gh pr create` only in a tree that holds that one item's work alone — execute in one it cut from local `<base>` as `.worktrees/execute-<id>` on
-  `execute/<id>` (or a clean reused worktree with no commits beyond `<base>`), groom in `.worktrees/groom-<id>` on `groom/<id>`, `<id>` with no `#` — never to
-  `<base>`, never with force, execute never under an `[orchestrator-run` marker and groom never under a `[backlog-tick]` one, and neither merges. With
-  `--auto-merge` either may then arm GitHub auto-merge on the PR it opened — and an execute with `--low-risk-auto-merge` (and no `--auto-merge`) may too, but
-  only after `skills/backlog-execute/tools/low-risk.mjs` calls its diff low-risk, run once, and then exactly as `--auto-merge --fix` would; any other outcome of
-  the classifier arms nothing (`skills/backlog-execute/references/auto-merge.md`, the one procedure both read):
-  `gh pr merge <pr> --auto --<method>`, never a `gh pr merge` without `--auto`, and only after the repo's `allow_auto_merge` is checked — at once only on a
-  `mergeStateStatus` of `BLOCKED` or `BEHIND`, elsewhere only once every check has concluded green, since gh merges an already-mergeable PR at once. GitHub
-  performs the merge into the base, behind its own branch protection; the `--fix` loop's `git merge origin/<base>` is a merge into the PR's own branch, never
-  into a base. The orchestrator's push half is task-47's
-  and is exactly three commands, none of them ever run for a files project: `pull --ff-only origin refs/heads/<base>` in the base tree before each item's
-  worktree (and once at `init`, bounded at 60 s with terminal prompts off),
-  `push origin refs/heads/<base>` after each merge and
-  before `stage <n> merged`, and `push -u origin backlog/<n>` from the item worktree under branch mode. **A rejected or classifier-denied push PARKS, never
-  degrades** — the merge has already landed, so `branched` would be false — which is the one exception to the classifier-denial rule. PR mode pushes its run
-  branch through that same `push origin refs/heads/<base>` and adds no fourth git command; its one extra remote write is the finish's `gh pr create`, run by the
-  driver in a Bash call of its own, never by the tool. Why:
+  is verified to have it checked out. `pr-resolve` (a PR's base into that PR's head, in its own detached worktree, the head pushed, never forced) and a Jira
+  Run (on the branch it was started on, pushed only as `server/src/jira/prompt.util.ts` says) also commit, and neither merges into a base;
+  `backlog-resolve`'s clean-up and `jira.mjs worktree` write git without a commit. An in-place execute or groom, and a capture, commit only because a board
+  prompt ends in `COMMIT_RULE` (`shared/agent.ts`), and never push. By their own rules execute and groom commit only when their trigger says `--finish pr`:
+  each commits, pushes `-u` and runs `gh pr create` only in a tree that holds that one item's work alone (`.worktrees/execute-<id>`, or for execute a clean
+  reused worktree with no commits beyond `<base>`; `.worktrees/groom-<id>`), never to `<base>`, never with force, execute never under an `[orchestrator-run`
+  marker and groom never under a `[backlog-tick]` one, and neither merges. With `--auto-merge` either may then arm GitHub auto-merge on the PR it opened, and
+  an execute with `--low-risk-auto-merge` may too, only after `low-risk.mjs` calls its diff low-risk; never a `gh pr merge` without `--auto`, and GitHub
+  performs the merge behind its own branch protection (`skills/backlog-execute/references/auto-merge.md`). The orchestrator's push half is task-47's and is
+  exactly three commands, none of them ever run for a files project: `pull --ff-only origin refs/heads/<base>` in the base tree before each item's worktree
+  (and once at `init`, bounded at 60 s with terminal prompts off), `push origin refs/heads/<base>` after each merge and before `stage <n> merged`, and
+  `push -u origin backlog/<n>` from the item worktree under branch mode. **A rejected or classifier-denied push PARKS, never degrades** — the merge has
+  already landed, so `branched` would be false. PR mode pushes its run branch through that same push and adds no fourth git command; its one extra remote
+  write is the finish's `gh pr create`, run by the driver in a Bash call of its own, never by the tool. Why:
   [invariants.md](docs/subsystems/invariants.md#backlog-orchestrate-is-the-only-skill-that-merges-into-a-base-execute-and-groom-commit-and-push-only-in-pr-mode-and-may-arm-github-auto-merge)
 - **On a tracker project the DRIVER owns each item's claim, and the execute session never touches the issue** (task-47). The run claims at
   `stage <n> preflight` — before the worktree exists — and again on a `stage` out of `parked` to a non-release stage (#250), and at a `parked` or
@@ -106,36 +96,19 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   reads each item's claim and suggests `skip` for another run's live one; a files run's output is byte-identical. Why:
   [invariants.md](docs/subsystems/invariants.md#the-driver-owns-a-tracker-items-claim-for-the-whole-item)
 - **The merge happens in whichever tree holds the base, and the run removes only the tree it made.** git refuses one branch in two trees and `--force` is not
-  the way round it, so the merge site is resolved per merge, by `orchestrate.mjs merge-check <id>` (which also runs both preconditions and records `baseTree: {
-  path, created }` on the run), into three exhaustive outcomes: a tree holds it → merge there; none does → create `.worktrees/_base-<sanitised ref>`, merge,
-  remove at the end of the run only if `baseTree.created`; none does and `worktree add` refuses → park. Outcome 3 is detected by
-  the create failing, never by the scan, because a worktree **mid-rebase reports `detached`** and so is invisible to it. A base worktree the run did not create
-  is never removed — the same sentence as "authority stops at worktrees it created itself". **"The main tree" and "the tree holding `main`" are not synonyms**:
-  the `symbolic-ref` precondition and the dirty-path probe both follow the merge into the BASE tree, and so does **every cleanup command that follows a merge**
-  (bug-38) — `branch -d` and the runner-fix pickup's `diff HEAD^1 HEAD` are both HEAD-relative and were both reading `main` on a `--base` run. Both are now
-  `orchestrate.mjs cleanup <id>`'s, which runs them in `baseTree.path` as `merge-check` recorded it and, for a `merged` item with no `baseTree` on the run,
-  exits `1` before removing anything: it never falls back to the project root, because that fallback is exactly this bug. Its `worktree remove` is plain, run
-  from the root (repo-wide, so correct there), and its one destructive step — finishing a delete git began and could not finish — is licensed by git's own
-  "failed to delete" message alone. A `branch -d`
-  refusal is evidence of a missing merge ONLY from the base tree; from anywhere else it is evidence of a misaimed command, and `git branch --merged <base>`
-  settles which. The line is whether a command **depends on** the HEAD of the tree it runs in, NEVER whether it names it — `branch -d` names no HEAD and is
-  wholly HEAD-relative, as are `branch --merged`, `branch --contains`, a bare `diff` and a `status`, so a "names HEAD" criterion would reinstate this bug. The
-  four shapes that may stay at the project root are HEAD-independent by construction: `show-ref --verify refs/heads/…`, the `worktree` verbs, a
-  `diff`/`log` given an explicit `<base>...backlog/<id>` range, and an abort's `branch -D backlog/<id>` (`-D` skips the merged check, the only part of
-  `branch -d` that reads HEAD). `orchestrate-prompts.test.mjs` pins exactly that list as a closed allowlist, over every `git` word in the fenced commands of
-  SKILL.md and every `references/` file — a text guard cannot decide HEAD-dependence, so it fails closed: a new project-root command, bare or `-C "$PWD"`, and
-  a `-C` value that is not a tree it knows go red until someone adds it with its reason. `base` is required on
-  `OrchestratorRun`, carried spawn → prompt → `init` → run file, and an older run file's absent `base` is resolved to `'main'` **once**, in
-  `sanitizeMergeFields`. Validity is checked twice, same
-  order both times (`resolveBase`, `assertUsableBase`): legal ref name first — the shell-inert shape `[A-Za-z0-9._/-]`, no leading `-` (#343;
-  `BASE_BRANCH_SHAPE`, hand-copied as `BASE_SHAPE` and tick.mjs's `REF_SHAPE`), then `check-ref-format --branch` — then `refs/heads/<base>` exists, and the
-  base picker (`OrchestrateArgsService.branches`) lists only names matching that shape. The ordering is for what the value does NEXT, not
-  for the existence check — `refs/heads/<base>` can never start with a `-`, and membership alone refuses every value the name check does; the base is
-  substituted for `<base>` in SKILL.md's shell commands, which is where a leading `-` or whitespace would bite. Neither check alone is the rule:
-  `check-ref-format --branch` accepts `origin/main`, a SHA and any unknown name. A missing branch is a refusal, never a create. The tool and
-  the skill text hand git `refs/heads/<base>` (`branchRef`, `baseRevision`; the pull, push, merge and diff in SKILL.md and its references), since a tag of the
-  base's name wins over the short one or makes it ambiguous, on the remote too; merge-check's `worktree add <path> <base>` stays short, or HEAD would be
-  detached, and §7 hands the review the short name, which `review.mjs scope` resolves to the branch itself (`baseRevision`) (#1027). Why:
+  the way round it, so `orchestrate.mjs merge-check <id>` resolves the site per merge (and runs both preconditions, and records `baseTree: { path, created }`):
+  a tree holds the base → merge there; none does → create `.worktrees/_base-<sanitised ref>`, merge, remove at the end of the run only if `baseTree.created`;
+  none does and `worktree add` refuses (a tree mid-rebase reports `detached`, so only the create shows it) → park. A base worktree the run did not create is
+  never removed. **"The main tree" and "the tree holding `main`" are not synonyms**: the `symbolic-ref` precondition, the dirty-path probe and **every cleanup
+  command that follows a merge** (bug-38) run in the BASE tree; `orchestrate.mjs cleanup <id>` runs the delete and the runner-fix diff there and, for a
+  `merged` item with no `baseTree`, exits `1` before removing anything, never falling back to the project root. Its `worktree remove` is plain, run from the
+  root, and its one destructive step — finishing a delete git began — is licensed by git's own "failed to delete" message alone. The line is whether a command
+  **depends on** the HEAD of the tree it runs in, never whether it names it: at the root stay only `show-ref --verify refs/heads/…`, the `worktree` verbs, a
+  `diff`/`log` with an explicit `<base>...backlog/<id>` range and an abort's `branch -D backlog/<id>`; `orchestrate-prompts.test.mjs` pins that closed
+  allowlist. An older run file's absent `base` is `'main'`, resolved once, in `sanitizeMergeFields`. The base is validated twice in the same order
+  (`resolveBase`, `assertUsableBase`): the shell-inert shape (#343), then `check-ref-format --branch`, then `refs/heads/<base>` exists; neither git check alone
+  is the rule, a missing branch is never created, and the base picker lists only names of that shape. The tool and the skill text hand git `refs/heads/<base>`,
+  since a tag of the same name wins over the short one (#1027); only merge-check's `worktree add <path> <base>` and the review get the short name. Why:
   [invariants.md](docs/subsystems/invariants.md#the-merge-happens-in-whichever-tree-holds-the-base-and-the-run-removes-only-the-tree-it-made)
 - **Merge mode is run-scoped: chosen per launch, defaulted from Settings, and carried spawn → prompt → `init` → run file.** `MergeMode` (`shared/types.ts`) is
   `merge | branch | pr`, `isMergeMode` its one guard, and `orchestrate.mjs` keeps its own `MERGE_MODES` copy in the same order, pinned equal by
@@ -183,12 +156,10 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   refuses a loop past the limit. A resume neither sends nor changes it. `ClaimRun` does not carry it, so a remote run has no `fixLoopLimit` and no reader fills
   one in. Why:
   [invariants.md](docs/subsystems/invariants.md#the-fix-loop-limit-is-run-scoped-and-read-from-the-run-file)
-- **A classifier denial degrades a run to branch mode; every other merge failure still parks.** Denied means the item is staged `branched`, the downgrade is
-  recorded once (`merge-mode branch --note`), the queue continues, and there is no attention entry. A conflict, overlapping dirty paths and a main tree not on
-  `main` still park. SKILL.md §2's preflight probe is early warning, never a guarantee — the verdict is per call; in a tracker project it takes the tracker
-  merge's `-m` shape, and a resumed or unpaused session probes before its first merge. **The merge is its own Bash call, never chained** — a push chained onto
-  it turned a would-be park into a degrade (#222). Why:
-  [invariants.md](docs/subsystems/invariants.md#a-classifier-denial-degrades-the-run-every-other-merge-failure-parks)
+- **A classifier denial degrades a run to branch mode; every other merge failure still parks.** A denied merge or probe stages the item `branched` and records
+  the downgrade once (`merge-mode branch --note`); the queue continues, with no attention entry. A conflict, overlapping dirty paths and a base tree not on the
+  base still park, as does a rejected or denied push. SKILL.md §2's probe is early warning only, in the tracker merge's `-m` shape on a tracker project, and a
+  resumed or unpaused session probes before its first merge. **The merge is its own Bash call, never chained** (#222).
 - **Undoing an already-completed orchestrator merge is `git revert -m 1`, never `git reset --hard`** — proved empirically: the reset silently destroyed
   unrelated uncommitted work with no reflog entry to recover it. `git merge --abort` still handles an in-progress conflicted merge. Why:
   [invariants.md](docs/subsystems/invariants.md#undoing-an-already-completed-orchestrator-merge-is-git-revert--m-1-never-git-reset---hard)
