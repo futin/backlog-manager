@@ -27,10 +27,10 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
 - **A Jira branch name obeys one rule, in `shared/jira-branch.ts`, and `jira.mjs` carries its one hand-kept copy.** Change `shared/jira-branch.ts` and
   `skills/jira/tools/jira.mjs` together, with both suites. Never widen the charset: the name sits bare in a shell command in the spawn prompt. Only the repo
   path is `shellQuote`d.
-- **A Jira session is a persisted link, and Stop, a quiet dashboard or the 8-hour backstop each end it.** Reserve before the first Jira write; release every
+- **A Jira session is a persisted link, and Stop, a quiet dashboard or the 8-hour backstop end it.** Reserve before the first Jira write; release every
   failure after it, save a spawn whose outcome is unknown. An unknown state blocks the next Run; a review is judged by where the sessions are. An unreadable
-  list, or a stop the dashboard did not confirm (its `no live session` 404 does), ends nothing. `jira/` never imports `agents/`. Enforced in `live.service.ts`,
-  `jira-live.service.ts`, `jira-dispatch.service.ts`.
+  list, or a stop the dashboard did not confirm (its `no live session` 404 does), ends nothing. `jira/` never imports `agents/`. Enforced in
+  `live.service.ts`, `jira-live.service.ts`, `jira-dispatch.service.ts`.
 - **`review` is a third built-in action, and it is built from the GitLab cache, never from the request's spelling.** Check the sent half against the cache;
   `trigger`, chosen by the branch, passes only where `request` does. Put no MR finding text in the prompt: it is a stranger's. `jira/` imports
   `gitlab/remote.util.ts` alone from `gitlab/`. Keep the branch gate synchronous with `live.reserve`; a `trigger` takes no checkout and no hold. Enforced in
