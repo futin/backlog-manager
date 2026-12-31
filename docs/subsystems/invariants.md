@@ -360,70 +360,36 @@ because the run resumes onto the same branch. A `pr` run that merged nothing lea
 
 ## Question mode is run-scoped, and it only ever takes effect in a headless run
 
-Question mode is run-scoped, and it only ever takes effect in a headless run. `QuestionMode` (`shared/types.ts`) is `decide | park`, with `isQuestionMode` as
-its one guard for the reason `isMergeMode` has one, and it travels the exact route `mergeMode` does: Settings seed (`orchestrateDefaultQuestionMode`, default
-`park`) → sheet → the spawn prompt's compile-time ` --question-mode decide` → `init` → one `run.json` field.
+`QuestionMode` is `decide | park`. It travels merge mode's route: the `orchestrateDefaultQuestionMode` setting (default `park`), the sheet, the spawn prompt's
+` --question-mode decide`, `init`, one `run.json` field. It is one field, not three, because nothing moves it mid-run. `park` is the default and appends nothing;
+an absent value means `park` and an unusable one is a 400, never clamped, because the value is read out of the archive months later.
 
-**`park` is the default and appends nothing**, so a default run's prompt stays byte-identical to what shipped before the field existed — inverted from merge
-mode's silent `merge` and following the same rule, that whichever value is the default appends nothing.
-
-**Absent means `park`; present-but-invalid is a 400, never a clamp**, for `mergeMode`'s reason restated in this field's terms: the value is written verbatim
-into `run.json` and read out of the archive months later, so a typo resolving to the default would put a claim there that no caller made.
-
-**One field, not three** — nothing degrades or promotes a question mode mid-run the way a denied merge moves `merge` → `branch`, so a `questionModeEffective`
-would record a divergence that cannot occur.
-
-The two modes are **identical whenever `AskUserQuestion` is reachable**: the ask itself (SKILL.md §3, once, best-effort) is unchanged in both, and the mode
-governs only the unanswered branch — which gives the feature its one doctrine, repeated in the Settings hint, the sheet's hint, SKILL.md §3 and here: want
-control over a question, start the run from a harness that has `AskUserQuestion`; start it from the board and you are choosing between skipping the item and
+**The two modes are identical whenever `AskUserQuestion` is reachable**: the run asks once in both, and the mode governs only the unanswered branch. Want
+control over a question, start the run from a harness that has `AskUserQuestion`; start it from the board and the choice is between skipping the item and
 letting the runner answer.
 
-What a `decide` run settled is recorded by `orchestrate.mjs assume <id> --json <file>`, the one writer of `RunQueueItem.assumptions`, appending rather than
-replacing, and **the tool refuses it under `park`** — exit `1`, run file byte-identical — the same division of labour `stage <id> merged` under branch mode
-keeps, because SKILL.md is re-read on every one of a run's several hundred turns and prose drifts where a tool refusal does not. The converse is deliberately
-not enforced: `attention --kind needs-answers` stays legal under `decide`, because `decide` is permission to answer and not an obligation to invent.
-
-**Under `decide` the runner decides anything a follow-up commit can undo and parks only for five reasons** — irreversible or outside the repo; contradicts the
-item, a recorded decision or the repo's rules; a wrong premise; a product fork no document settles; a step only the owner can take — after first researching
-the item, its comments, the repo's rules, `docs/` and the code for an answer already written down. The mechanism's one home is
-`skills/backlog-orchestrate/references/questions.md`; a dispatched `backlog-execute` session carries the same five reasons in its marker rules, in either
-mode, because it never escalates. `park` is unchanged: it never answers, and still records every question verbatim. **The order of the `assumptions` array is
-the overrule ranking** — likeliest-to-be-overruled first, each answer one line naming the choice, the alternative it beat and why — and the schema did not
-change: `RunQueueItem.assumptions` stays `{ question, answer }[]` and the Runs page's detail sheet (`RunDetail.tsx`) renders it in order. Why: `decide` without a rule parked on
-trivia and answered questions it should never have answered alone, and the assumptions it recorded arrived unranked, so a reviewer could not tell which one to
-check first (#623, #626).
-
-**No fourth `ATTENTION_KIND`** — that list stays the closed set of three and means "a human must look at this item", which a decided-and-merged item does not
-warrant; the same precedent a classifier denial already set, one section above.
+**Under `decide` the runner answers what a follow-up commit can undo and parks only for a short list of reasons**, which
+[questions.md](../../skills/backlog-orchestrate/references/questions.md) owns and a dispatched `backlog-execute` session carries in either mode, because without
+that rule `decide` parked on trivia and answered what it should never have answered alone (#623). What it settled is recorded by `orchestrate.mjs assume`,
+ordered likeliest to be overruled first, and **the tool refuses `assume` under `park`**. `attention --kind needs-answers` stays legal under `decide`: permission
+to answer is not an obligation to invent. There is no fourth attention kind.
 
 ## The fix-loop limit is run-scoped, and read from the run file
 
-The fix-loop limit is how many times a run may send one item back to be fixed before it hands the item to a person. It is a whole number from 1 to 6
-(`FIX_LOOP_LIMIT_MIN`, `FIX_LOOP_LIMIT_MAX`, `isFixLoopLimit`), 2 by default, and it travels `questionMode`'s route: Settings seed
-(`orchestrateDefaultFixLoops`) → sheet → the spawn prompt's ` --fix-loops <n>` → `init` → one `run.json` field, `fixLoopLimit`.
+The limit is how many times a run sends one item back to be fixed before it hands it to a person: a whole number from 1 to 6, 2 by default. It travels question
+mode's route (`orchestrateDefaultFixLoops`, the sheet, ` --fix-loops <n>`, `init`, `run.json`'s `fixLoopLimit`). Absent means 2 at every hop, and the default
+appends nothing. An unusable value is refused (400, `init` exit `1`), never clamped, because a clamp would start an unattended run on a limit nobody chose; only
+the browser's own setting clamps, since it seeds a control a person then sees.
 
-**Absent means 2 at every hop**: an older browser, a skill installed before the flag, a hand-typed trigger and a run file written before the field all read as
-the two loops every run used to have, and the default appends nothing to the prompt. **Present but unusable is refused, never clamped**: the endpoint answers
-400 and `init` exits `1` with nothing written, because a clamp would start an unattended run on a limit nobody chose. Only the browser's own setting clamps,
-since it seeds a control a person then sees.
+- **One counter.** Review findings and failing checks spend the same `fixLoops`, moved only by `stage <id> fixing --fix-loop`. Two would double the number a
+  person picked.
+- **The driver reads the limit from the run file, never from the trigger it remembers**: a resumed or unpaused driver never saw that trigger, and a resume
+  neither sends nor changes the limit.
+- **The tool counts a loop past the limit and does not refuse it.** A person may answer "keep fixing", and a refusal would leave that loop uncounted. So an item
+  can end above its limit, and a reader must not treat that as corrupt.
+- **A claim carries no limit**, so another machine's run shows its loop count alone: a filled-in default would state a limit that run may not have.
 
-**One shared counter.** Review findings and failing checks spend the same `RunQueueItem.fixLoops`, written only by `stage <id> fixing --fix-loop`. Two counters
-would double the number a person picked, and an item that alternates between a red check and a new finding would get both budgets.
-
-**The driver reads the limit from the run file, never from the trigger it remembers.** `stage --fix-loop` prints `fixLoops` and `fixLoopLimit` on one line, and
-`status --json` carries both. A resumed or unpaused driver never saw a trigger that named the limit, and a resume neither sends nor changes it.
-
-**The tool counts a loop past the limit; it does not refuse one.** The limit says where the driver stops on its own. A person asked about the item may answer
-"keep fixing", and that loop has to run and be counted: a refusal in the tool would leave it uncounted or not run at all. So an item can end above its limit,
-and a reader must not treat that as corrupt.
-
-**One field, not a pair**, for question mode's reason: nothing moves the limit mid-run, so an "effective" twin would record a difference that cannot occur.
-
-**A claim carries no limit.** `ClaimRun`, the run block a claim comment publishes, is read by machines on other versions, and nothing there acts on the limit.
-So another machine's run is served without the field, and its loop count is shown alone: a default filled in would state a limit that run may not have.
-
-A single-item run (`backlog-execute --finish pr`, a tick's execute) is no orchestrator run, has no run file, and keeps its own two fix rounds unless
-`--fix-rounds` gives it another number.
+A single-item run (`backlog-execute --finish pr`, a tick's execute) has no run file and keeps its own two fix rounds unless `--fix-rounds` gives another number.
 
 ## `orchestrate.mjs` is always invoked from the project root, never from inside a per-item worktree
 

@@ -134,19 +134,15 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   [invariants.md](docs/subsystems/invariants.md#merged-is-not-the-only-success-exit--branched-is-its-branch-mode-sibling)
 - **The tool refuses `stage <id> merged` under branch mode** — exit `1`, nothing written. The converse is deliberately _not_ enforced: `stage <id> branched` is
   legal under `merge` mode too. Why: [invariants.md](docs/subsystems/invariants.md#merge-mode-is-run-scoped-and-a-malformed-one-is-a-400)
-- **Question mode is run-scoped, and it only ever takes effect in a headless run.** `QuestionMode` (`shared/types.ts`) is `decide | park`, `isQuestionMode` its
-  one guard; the default `park` appends nothing to the prompt. Absent means `park`; present-but-invalid is a 400, never a clamp; one field, not three.
-  `orchestrate.mjs assume <id> --json <file>` is the one writer of `RunQueueItem.assumptions` and is refused under `park` (exit `1`);
-  `attention --kind needs-answers` stays legal under `decide`. No fourth `ATTENTION_KIND`. Why:
-  [invariants.md](docs/subsystems/invariants.md#question-mode-is-run-scoped-and-it-only-ever-takes-effect-in-a-headless-run)
-- **The fix-loop limit is run-scoped, and read from the run file.** `run.json`'s `fixLoopLimit` is a whole number from `FIX_LOOP_LIMIT_MIN` to
-  `FIX_LOOP_LIMIT_MAX` (1 to 6, `isFixLoopLimit`), written once by `init --fix-loops <n>` and moved by nothing; `orchestrate.mjs` holds the three constants by
-  hand, pinned by `test/guards/run-vocabulary-twin.test.ts`. Absent means `FIX_LOOP_LIMIT_DEFAULT` (2) at every hop, resolved once in `sanitizeMergeFields`,
-  and the default appends nothing to the prompt; present-but-invalid is a 400 (`resolveFixLoopLimit`) or `init`'s exit `1`, nothing written, never a clamp.
-  Review findings and red checks share one counter, `fixLoops`, whose only writer is `stage <id> fixing --fix-loop`; that call prints both numbers and never
-  refuses a loop past the limit. A resume neither sends nor changes it. `ClaimRun` does not carry it, so a remote run has no `fixLoopLimit` and no reader fills
-  one in. Why:
-  [invariants.md](docs/subsystems/invariants.md#the-fix-loop-limit-is-run-scoped-and-read-from-the-run-file)
+- **Question mode is run-scoped, and it only ever takes effect in a headless run.** `QuestionMode` (`shared/types.ts`) is `decide | park`; the default `park`
+  appends nothing. Absent means `park`; present-but-invalid is a 400, never a clamp; one field, not three. `orchestrate.mjs assume <id> --json <file>` is the
+  one writer of `RunQueueItem.assumptions` and is refused under `park` (exit `1`); `attention --kind needs-answers` stays legal under `decide`. No fourth
+  `ATTENTION_KIND`. Why: [invariants.md](docs/subsystems/invariants.md#question-mode-is-run-scoped-and-it-only-ever-takes-effect-in-a-headless-run)
+- **The fix-loop limit is run-scoped, and read from the run file.** `run.json`'s `fixLoopLimit` is a whole number 1 to 6 (`isFixLoopLimit`), written once by
+  `init --fix-loops <n>` and moved by nothing. Absent means 2 at every hop (resolved once in `sanitizeMergeFields`) and the default appends nothing to the
+  prompt; present-but-invalid is a 400 (`resolveFixLoopLimit`) or `init`'s exit `1`, never a clamp. Review findings and red checks share one counter,
+  `fixLoops`, moved only by `stage <id> fixing --fix-loop`, which never refuses a loop past the limit. A resume neither sends nor changes it. A remote run has
+  no `fixLoopLimit` and no reader fills one in. Why: [invariants.md](docs/subsystems/invariants.md#the-fix-loop-limit-is-run-scoped-and-read-from-the-run-file)
 - **A classifier denial degrades a run to branch mode; every other merge failure still parks.** A denied merge or probe stages the item `branched` and records
   the downgrade once (`merge-mode branch --note`); the queue continues, with no attention entry. A conflict, overlapping dirty paths and a base tree not on the
   base still park, as does a rejected or denied push. SKILL.md §2's probe is early warning only, in the tracker merge's `-m` shape on a tracker project, and a
