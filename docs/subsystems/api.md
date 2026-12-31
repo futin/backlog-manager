@@ -72,8 +72,8 @@ The routes a tool calls here, both from `jira.mjs`, both guarded, both answering
 
 `GET /api/dashboards/usage?account=` — `tick.mjs`. Always 200 `{ usage: { fiveHour: { pct, resetsAt }, fetchedAt } | null }`.
 
-With `BM_AGENTS` on, these `/api/agents/*` routes start a Claude Code session: `dispatch`, `orchestrate`, `resume`, `dispatch-groom`, `dispatch-jira`,
-`dispatch-pr-resolve` and `dispatch-resolve-parked`. With it off they refuse.
+With `BM_AGENTS` on, these `/api/agents/*` routes start a Claude Code session: `dispatch`, `orchestrate`, `resume`, `dispatch-groom`, `groom-finish`,
+`dispatch-jira`, `dispatch-pr-resolve` and `dispatch-resolve-parked`. With it off they refuse.
 
 ##### Launching on another machine
 
@@ -159,7 +159,7 @@ Environment keys the server reads. Path overrides (`*_FILE`, `*_HOME`, `BM_RELEA
 | `PORT`, `BM_BIND` | `4322`, `127.0.0.1` | where the API listens |
 | `BM_ALLOWED_HOSTS` | empty | extra `Host` names, beyond IP literals, `localhost` and `.ts.net` |
 | `BM_MONGO_URL` | `mongodb://127.0.0.1:27018/backlog-manager?replicaSet=rs0&directConnection=true` | the state store |
-| `BM_AGENTS` | off; `on`, `1` or `true` enable | every route that calls a dashboard |
+| `BM_AGENTS` | off; `on`, `1` or `true` enable | starting, stopping and watching sessions on a dashboard |
 | `BM_AGENTS_URL` | `http://127.0.0.1:4173` | the home dashboard |
 | `BM_AGENTS_TOKEN`, `BM_AGENTS_TOKEN_<NAME>` | empty | the home and remote dashboards' tokens |
 | `BM_MACHINE_NAME` | empty | this machine's name, for the **Release claim** check and PR origin stamps |
