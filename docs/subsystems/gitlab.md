@@ -30,23 +30,26 @@ with, so the two can never disagree. An MR that names none of its project's keys
 
 ## The poller
 
-`arm()` sweeps at once and runs at bootstrap (after the Jira settings import has settled), on every repos save and from the sweep route; a sweep that maps zero
-projects on the site disarms. One sweep is in flight at a time.
+`arm()` runs at bootstrap (after the Jira settings import has settled), on every repos save and from the sweep route. It sweeps at once, unless a next sweep is
+already scheduled or one is in flight: a save then waits for the scheduled one, and if the one in flight ends with none scheduled, `arm()` runs again. A sweep
+that maps zero projects on the site disarms. One sweep is in flight at a time.
 
-**The cadence is a setting** (#527): the `gitlab-sync` settings document (`settings/gitlab-sync.json` is only the first-boot import's source),
-`{ "interval": "15s" | "1m" | "5m" | "off" }`, one value per machine, picked on Jira › Setup's `GitLab` card; `1m` (`DEFAULT_GITLAB_INTERVAL`) when nothing
-valid is stored or the database is unavailable. A change takes effect at once. `off` stops only the automatic sweeps: `Sync now`, a repos save and the cold-boot
-sweep still run, and the status keeps reading `connected`. The status carries the effective value as `interval`, in every state.
+**The cadence is a setting** (#527): the `gitlab-sync` settings document (`settings/gitlab-sync.json` is only the first-boot import's source), `{ "interval":
+"15s" | "1m" | "5m" | "off" }`, one value per machine, picked on Jira › Setup's `GitLab` card; `1m` (`DEFAULT_GITLAB_INTERVAL`) when nothing valid is stored or
+the database is unavailable. A change counts from the save and never sweeps by itself: the pending sweep is re-timed to it, an open 429 window still coming
+first. `off` stops only the automatic sweeps: `Sync now`, a repos save and the cold-boot sweep still run, and the status keeps reading `connected`. The status
+carries the effective value as `interval`, in every state.
 
 **Per project, per sweep**: the opened MRs, then merged and closed MRs updated within `GITLAB_FINISHED_DAYS` (30), each `order_by=updated_at&sort=desc`, at
 `GITLAB_PER_PAGE` (100) rows a page and at most `GITLAB_PAGES_PER_PROJECT` (5) pages — a spent budget after a full page sets `capped`, and the order means it
 cuts the oldest finished MRs, never an open one. Then one detail read per kept open MR, for its head pipeline, and — when it is due — its review. So a sweep's
-request count is bounded by `1 + projects × 5 + open MRs × (1 + 3)` (the `1` being an identity read when one is due; the `3` the review's discussion pages).
+request count is bounded by `1 + projects × 5 + open MRs × (1 + 3)` (the `1` being an identity read when one is due; the `3` the review's discussion pages),
+plus one identity read for each 401 that `/user` then answers well.
 
-**Failure keeps the last answer.** A failed list keeps the project's MRs and `polledAt` and sets `failed` (a 403/404 is `cannot-read`, that project's
-problem line); a failed detail read keeps that MR's last pipeline, and a failed review read keeps its last good review flagged `failed`. One 429 stores one
-`retryAt`. A 2xx that cannot be read counts as a failed read (#865), except the MR list, where an empty body or JSON of another shape reads as no MRs
-and replaces what was kept.
+**Failure keeps the last answer.** A failed list keeps the project's MRs and `polledAt` and sets `failed` (a 403/404 is `cannot-read`, that project's problem
+line; a 429, or a 401 that proves the token refused, stops the sweep without setting it); a failed detail read keeps that MR's last pipeline, and a failed
+review read keeps its last good review flagged `failed`. One 429 stores one `retryAt`. A 2xx that cannot be read counts as a failed read (#865), except the MR
+list, where an empty body or JSON of another shape reads as no MRs and replaces what was kept.
 
 **Identity** (`GET /user`) is asked at bootstrap and whenever the SHA-256 fingerprint of (site, token) changes, independent of arming, so a refused token
 shows even when no repo is mapped; a 401 inside a sweep forces a re-read, and an unanswered identity is retried after `GITLAB_IDENTITY_RETRY_MS`.

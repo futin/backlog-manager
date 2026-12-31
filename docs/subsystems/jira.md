@@ -14,27 +14,31 @@ agents → jira, never back. The GitLab merge requests the Jira views draw come 
 ## Scopes — what lives where
 
 - **Per machine, in `.env`**: `BM_JIRA_SITE` (a hostname only, `acme.atlassian.net`), `BM_JIRA_EMAIL` and `BM_JIRA_TOKEN`. A scoped API token needs
-  `read:jira-work`, `write:jira-work` and `read:jira-user`; a classic token works as it is. All three or none: any one missing (or blank) is
-  `configured: false`, and every route but `GET /api/jira` answers 503. Compose passes each through as `'${BM_JIRA_<NAME>:-}'`, never a literal.
-- **Per machine, in MongoDB** (the `jiraBoards`, `jiraRepos`, `jiraRepoDefaults`, `jiraSkills` and `jiraBuiltinModels` collections plus a `jira-extra` settings document; `settings/jira.json`,
-  `BM_JIRA_FILE`, is only the first-boot import's source, and it reads `{ boards, repos, repoDefaults, skills }` only — `builtinModels` has no file form): `{ boards, repos, repoDefaults, skills, builtinModels }`. The server is its one
-  writer since phase 2 — the Setup page's boards and repository map, and since phase 5a its skills, through the eight config write routes below — and every reader reads the collections fresh, every writer touching one entry. A skill is `{ id, name, prompt, group, model?, effort? }` with an `s_` id: a
-  template the Run launch sheet offers beside the two built-ins, filled in by the composer (below). `group` is `run` or `review` (Jira review skills): an absent
-  key reads `run`, so no file migrates, and a review skill is the prompt an open MR's `Review ▾` starts on that MR's source branch
-  ([below](#the-review-skill-action)); a bad value drops the entry with a warning. `model` and `effort` are the pair the launch sheet preselects for the skill: a
-  stored alias from `MODELS` / `EFFORTS` (`shared/agent.ts`), the bare alias, absent meaning "Settings default". A stored value outside those lists reads as ABSENT
-  — the skill is kept, only that field falls back — and clearing a field on update is `$unset`, never `$set: undefined`. The three built-ins that start a headless
-  session with a pair (`execute`, `context`, `review`; `reply` has none) keep theirs in `builtinModels`, `{ [builtin]: { model?, effort? } }`; the status payload
-  carries it under that name and an absent key means both unset. `repoDefaults` maps an absolute mapped path to `{
-  base?, namePattern? }`: the base a New branch is cut from and the pattern it is named by, per PATH because one checkout can serve two projects.
+  `read:jira-work`, `write:jira-work` and `read:jira-user`, and `write:comment:jira` to post a mention reply; a classic token works as it is. All three or none:
+  any one missing (or blank) is `configured: false`, and the routes answer 503, with the exceptions listed under [Routes](#routes). Compose passes each through
+  as `'${BM_JIRA_<NAME>:-}'`, never a literal.
+- **Per machine, in MongoDB** (the `jiraBoards`, `jiraRepos`, `jiraRepoDefaults`, `jiraSkills` and `jiraBuiltinModels` collections plus a `jira-extra` settings
+  document; `settings/jira.json`, `BM_JIRA_FILE`, is only the first-boot import's source, and it reads `{ boards, repos, repoDefaults, skills }` only —
+  `builtinModels` has no file form): `{ boards, repos, repoDefaults, skills, builtinModels }`. The server is its one writer since phase 2 — the Setup page's
+  boards and repository map, and since phase 5a its skills, through the eight config write routes below — and every reader reads the collections fresh, every
+  writer touching one entry but `writeSkillOrder`. A skill is `{ id, name, prompt, group, model?, effort? }` with an `s_` id: a template the Run launch sheet
+  offers beside the two built-ins, filled in by the composer (below). `group` is `run` or `review` (Jira review skills): an absent key reads `run`, so no file
+  migrates, and a review skill is the prompt an open MR's `Review ▾` starts on that MR's source branch ([below](#the-review-skill-action)); a bad value drops
+  the entry with a warning. `model` and `effort` are the pair the launch sheet preselects for the skill: a stored alias from `MODELS` / `EFFORTS`
+  (`shared/agent.ts`), the bare alias, absent meaning "Settings default". A stored value outside those lists reads as ABSENT — the skill is kept, only that
+  field falls back — and clearing a field on update is `$unset`, never `$set: undefined`. The three built-ins that start a headless session with a pair
+  (`execute`, `context`, `review`; `reply` has none) keep theirs in `builtinModels`, `{ [builtin]: { model?, effort? } }`; the status payload carries it under
+  that name and an absent key means both unset. `repoDefaults` maps an absolute mapped path to `{ base?, namePattern? }`: the base a New branch is cut from and
+  the pattern it is named by, per PATH because one checkout can serve two projects.
 - **Per project: nothing.** A mapped repository is a path in the stored mapping and never enters `registry.json`. Under compose it has to sit under one of the two
   read-only mounts, `BM_PROJECT_ROOT` or `BM_JIRA_REPO_ROOT` (both passed to the server as `BM_REPO_ROOTS`), or its refs read as `not mounted into the board`.
   A root that does not exist on the host is created by Docker's bind mount, as an empty directory (root-owned on Linux), so set `BM_JIRA_REPO_ROOT` to a
   directory that already exists on a machine without `~/Documents/timify-projects`.
 
 The reader is `JiraConfigRepository`, which reads the collections fresh on every use. A database that cannot be reached, or a `jira.json` the first-boot import
-refused, reads as empty with the reason on the payload as `configUnreadable`, and every config write answers 503; everything else falls back one entry at a time,
-and an `interval` that is missing or unknown reads `1m`.
+refused, makes that read throw: the status payload then carries `configUnreadable: 'database unavailable'` with no boards, repos or skills, anything that gates
+a write or a spawn answers 503, and the poller's sweep reads it as no boards and prunes nothing. A bad entry in a store that does read falls back one entry at a
+time, and an `interval` that is missing or unknown reads `1m`.
 
 ## Shapes
 
@@ -61,7 +65,9 @@ unconfigured, then ask the poller — so a malformed request never reads as an e
 | `GET /api/jira/prompt?key&action&repo&mode&branch&base&openMr&review&target&mrProject&mrIid&half&mrUrl&mrSource&mrTarget` | `text/plain`: `composeJiraPrompt`'s answer (`mrProject`, `mrIid` and `half` for `action=review`, the iid a string here; a skill takes the five `mrProject`, `mrIid`, `mrUrl`, `mrSource`, `mrTarget` and no `half`). Refusals in order: 400 `invalid issue key`, 400 `action must be execute, context, review, reply or skill:<id>`, 400 `repo is required`, for `action=review` 400 `mr must be { project, iid }` and 400 `half must be request, fix or trigger`, for a skill 400 `half is the review bot's only` and, when any `mr*` key is sent, 400 `mr must be { project, iid, url, source, target }`, for `action=reply` 400 `a reply takes mode none, no assign, no transition and no edited prompt` (`REPLY_SHAPE_ERROR`, when the branch fields are wider than mode `none`), the branch choice's 400s (`parseBranchChoice`), 503 (not configured, or `database unavailable`), 400 `unknown skill <id>` and a skill's group/MR pairing (400 `<name> is a review skill and needs an MR` / `<name> is a run skill and takes no MR`), the issue read (§8), 400 `<repo> is not mapped to <PROJECT>` (`repos[detail.project.key]`, repo normalised like a stored path) — for `action=reply` 400 `<repo> is not mapped to any Jira project` instead (`anyProjectRepoOrThrow`) — the refs' 409s (`resolveWorkspace`), 400 `prompt too long` |
 | `GET /api/jira/refs?repo&key`     | `JiraRepoRefs` for one mapped repo, as of its last fetch. 400 `repo is required`, 400 `invalid issue key` (`key` is optional), 503 (not configured, or `database unavailable`), 400 `<repo> is not mapped`; an unreadable repo is a 200 with `available: false` and its reason |
 | `GET /api/jira/worktrees`         | `{ worktrees, unavailable }` — every working tree of every distinct mapped path, and each repo that could not be read with its reason; never an error for one repo |
-| `GET /api/jira/sessions?open=1`   | `JiraSessionsPayload` — every link, live and ended, with its derived `state`, the dashboard's `row` (`null` for an ended link or a live one the dashboard does not list), `stateSince` and `folders` (the folders a live link's session counts for, by its `repo` and by its row's path; `null` for an ended one), plus `reachable`, `rowsAt` and `saveError` (the link store's latest failed save, `null` once one lands; the List draws it as an amber line above the rows); no outbound call — memory, plus each live link's `.git` files for `folders` — and answered while unconfigured (no 503). `?open=1` marks a Jira page open, which quickens the reconciler |
+| `GET /api/jira/issue/:key/thread`  | `JiraThreadPayload` `{ key, total, truncated, comments }`, the ticket's newest comments, oldest first, read fresh; 400 `invalid issue key`, 503 unconfigured, 404 `<KEY> is not readable` for Jira's 403 or 404, anything else as the failure table below |
+| `POST /api/jira/mentions/draft` `{ key, sessionId, text }` | the mentions payload; behind `SameOriginPostGuard`; one draft per key, a later one replacing it. Refusals in order: 400 `invalid issue key`, 400 `invalid session id`, 400 `text must be a non-empty string` or `text too long`, 503 not configured, 503 `database unavailable`, 409 `no reply session for <KEY>` unless a live `reply` link has this key and session |
+| `GET /api/jira/sessions?open=1`   | `JiraSessionsPayload` — every link, live and ended, with its derived `state`, the dashboard's `row` (`null` for an ended link or a live one the dashboard does not list), `stateSince` and `folders` (the folders a live link's session counts for, by its `repo` and by its row's path; `null` for an ended one), plus `reachable`, `rowsAt` and `saveError` (the link store's latest failed save, `null` once one lands; the List draws it as an amber line above the rows); no outbound call — memory, plus each live link's `.git` files for `folders` — and answered while unconfigured; 503 `database unavailable` until the link store has loaded. `?open=1` marks a Jira page open, which quickens the reconciler |
 
 Every route but the first, `/sessions` and the mentions pair answers 503 `Jira is not configured` while unconfigured; `GET /mentions` answers 200 `{ configured: false,
 detail }` and `POST /mentions/sweep` answers 409 (the dismiss, restore, draft, discard and reply writes and `GET /issue/:key/thread` stay 503, after their 400s). `GET /api/jira` fills `live` from the link store in the
@@ -83,17 +89,18 @@ once, by `jiraHttpError`, to a body `{ error, access?, retryAt? }`:
 A read answered 2xx with a non-empty body that is not JSON is a `0` too (#865), so it lands in the transport row; a write answered that way keeps its status. An
 empty body is a success with no data, for either.
 
-Only a 401 (which resets `me` and restarts the boot retry) and a 429 (which opens the window) met on a ROUTE move the site-level `access`; anything else
-answers its mapping and leaves `access` to the sweep. A read inside an open 429 window is refused with the same 503 and the STORED `retryAt`, and no call is
-sent. A read before the boot has a `cloudId` is refused from the boot state: the 401 mapping if that state is `unauthorized`, else 502 `Jira unreachable`.
-A read against an `unsupported` site is refused the same way, as 502 `Jira unreachable: Jira Server/DC is not supported`, but with `access: 'unsupported'` —
-what `GET /api/jira` says — rather than the `unreachable` its synthesised status would map to.
+Only a 401 (which resets `me` and restarts the boot retry) and a 429 (which opens the window) met on a ROUTE move the site-level `access`; anything else answers
+its mapping and leaves `access` to the sweep. A read inside an open 429 window is refused with the same 503 and the STORED `retryAt`, with no call sent (the
+preview's remembered ticket is still served). A read before the boot has a `cloudId` is refused from the boot state: the 401 mapping if that state is
+`unauthorized`, else 502 `Jira unreachable`. A read against an `unsupported` site is refused the same way, as 502 `Jira unreachable: Jira Server/DC is not
+supported`, but with `access: 'unsupported'` — what `GET /api/jira` says — rather than the `unreachable` its synthesised status would map to.
 
 ### The config write routes (phase 2; skills in 5a)
 
 Eight config POSTs in `jira-write.controller.ts`, the only callers of the writers — POSTs because the app has no PUT or DELETE route anywhere. Each carries
 `SameOriginPostGuard` (`application/json` and a same-origin `Origin`, 403 otherwise), and inside each the order is fixed: guard → validate (400, naming the
-field) → configured (503 `Jira is not configured`) → write (404 / 409) → re-aim the poller. Every error body is `{ error }`. They are not gated on `access`:
+field) → configured (503 `Jira is not configured`) → write (404 / 409) → re-aim the poller, where the table names one (the sweep routes write nothing). Every
+error body is `{ error }`, a sweep's 429 with `retryAt` beside it. They are not gated on `access`:
 a save while the credential is rejected or the site `unsupported` touches only the database, and the sweep that follows is the poller's to skip.
 
 | route                           | body                                    | answers                                                                                           |
@@ -102,8 +109,8 @@ a save while the credential is rejected or the site `unsupported` touches only t
 | `POST /api/jira/boards/delete`  | `{ id }`                                | `{ ok: true }`; drops the board's cache at once (`boardDeleted`) and re-`arm()`s; 404 for an unknown id, a second delete included |
 | `POST /api/jira/sweep`          | none read                               | the `GET /api/jira` payload, `live` filled; the popover head's site-wide `Sync now`: forces every non-`off` board and sweeps once, joins a sweep in flight, answers `done` with no call inside `SWEEP_FLOOR_MS` (5 s) of the last one; 409 `{ error: 'Jira is not being polled' }` when nothing is armed, 429 `{ error: 'rate limited', retryAt }` inside a stored window (the only Jira sweep that refuses there); a 401/5xx is a 200 carrying `access` |
 | `POST /api/jira/boards/sweep`   | `{ id }`                                | `{ ok: true }`; writes NOTHING — one board's `now`, from the chip popover's per-board icon or the Jira › Board band's `Sync now`: awaits `boardSaved(id)`, a save's own sweep, so a 429 window or an unanswered boot leaves the board owed rather than refusing; 503 `database unavailable` while the store cannot be read, 404 `unknown board` |
-| `POST /api/jira/repos`          | `{ project, paths }`                    | `{ project, paths }` as stored, normalised and deduplicated; `[]` removes the project's key; re-aims no poller, arms the session reconciler |
-| `POST /api/jira/repo-defaults`  | `{ path, base, namePattern }`           | `{ path, base, namePattern }` as stored, `null` for unset; both `null` deletes the path's entry; a base failing Table A or a pattern failing `patternProblem` is a 400 naming the field; after the 409, 400 `<path> is not mapped` unless SOME project maps it; re-aims nothing |
+| `POST /api/jira/repos`          | `{ project, paths }`                    | `{ project, paths }` as stored, normalised and deduplicated; `[]` removes the project's key; re-aims no Jira poller; arms the session reconciler and the GitLab poller |
+| `POST /api/jira/repo-defaults`  | `{ path, base, namePattern }`           | `{ path, base, namePattern }` as stored, `null` for unset; both `null` deletes the path's entry; a base failing Table A or a pattern failing `patternProblem` is a 400 naming the field; after the 503s, 400 `<path> is not mapped` unless SOME project maps it; re-aims nothing |
 | `POST /api/jira/skills`         | `{ id?, name, prompt, group?, model?, effort? }` | the skill as stored, an `s_` id minted on create; a trimmed `name` of 1–60 and `prompt` of 1–2 000; 404 `unknown skill` for an `id` the store does not hold; 400 `group must be run or review`; `model` / `effort` a `MODELS` / `EFFORTS` alias, `null`, `''` or absent for unset (anything else a 400 naming the field), a create storing the fields present and an update `$set`ting the present ones and `$unset`ting the rest; a create without `group` stores `run`, an update without it keeps the stored one; re-aims nothing |
 | `POST /api/jira/skills/delete`  | `{ id }`                                | `{ ok: true }`; 404 `unknown skill`, a second delete included                                      |
 | `POST /api/jira/skills/order`   | `{ ids }`                               | `{ ok: true }`; the whole list in the new order; 400 for a non-array, an empty or non-string id, or `ids holds <id> twice`; 409 `the skill list changed since this page loaded — reload and try again; nothing was written` when the set is not exactly the stored skills' ids; an order already stored writes nothing; re-aims nothing |
@@ -113,10 +120,10 @@ The field bounds are in `parseBoardWrite`, `parseReposWrite` and their siblings 
 update a query keeps its id only when the stored board holds it, and every other query is minted a fresh `q_` id. A repo path is stored in one spelling
 (`normaliseRepoPath`): trimmed, `~` expanded, absolute with no empty, `.` or `..` segment, one trailing `/` dropped.
 
-The refusals are mapped once: an unreadable store (`DatabaseUnavailableError`, or an import the server refused) is a 503 through the global filter, a lost compare-and-set twice a 409 (`SettingsConflictError`),
-`JiraUnknownIdError` a 404 `unknown board` or `unknown skill` by the entry kind it carries. Each writer touches one document, never the whole store
-(`jira-config.repository.ts` says why), and the server is their only caller
-([invariants](invariants.md#the-jira-settings-have-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced)).
+The refusals are mapped once: an unreadable store (`DatabaseUnavailableError`, or an import the server refused) is a 503 through the global filter,
+`JiraSkillOrderStaleError` a 409, `JiraUnknownIdError` a 404 `unknown board` or `unknown skill` by the entry kind it carries. Each writer touches one document,
+never the whole store, except `writeSkillOrder`, which moves every skill in one transaction (`jira-config.repository.ts` says why), and the server is their only
+caller ([invariants](invariants.md#the-jira-settings-have-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced)).
 
 ### The issue writes (phase 3)
 
@@ -153,22 +160,27 @@ site state). A failed re-read after a landed write is NOT an error: the write ca
 The next sweep corrects the cache.
 
 **The splice.** After the write lands the poller reads the issue again and replaces it in every board cache that already holds the key; it never adds the key to a
-board and leaves `polledAt` alone. A sweep that returns an older `updated` than the cached copy keeps the cached one (`keepNewer`), so a just-assigned issue can
-leave an `assignee = currentUser()` board for one sweep while Jira's search index lags; that is accepted.
+board and leaves `polledAt` alone. A sweep that returns an older `updated` than the cached copy keeps the cached one (`keepNewer`). It only replaces: a key the
+sweep did not return is dropped, so while Jira's search index lags a just-assigned issue can leave an `assignee = currentUser()` board for one sweep; that is
+accepted.
 
 ## The poller
 
-**Boot.** Four answers make a site usable, asked in order until each comes back and then never again for the process: `cloudId` from the unauthenticated
-`GET https://<site>/_edge/tenant_info`; `serverInfo` through the gateway (a `deploymentType` other than `Cloud`, or a 404, is `unsupported`, final); the gateway
-`myself`, then one `myself` at the site itself to tell `tokenKind` (200 `classic`, 401 `scoped`, anything else `null`); and `GET field`, for the sprint field. No
-board is searched until all four are in; a failed boot call backs off 15 s, doubling to 5 min.
+**Boot.** Four answers make a site usable, asked in order until each comes back and then not again for the process, except that `myself` is asked again after a
+later 401: `cloudId` from the unauthenticated `GET https://<site>/_edge/tenant_info`; `serverInfo` through the gateway (a `deploymentType` other than `Cloud`,
+or a 404, is `unsupported`, final); the gateway `myself`, then one `myself` at the site itself to tell `tokenKind` (200 `classic`, 401 `scoped`, anything else
+`null`); and `GET field`, for the sprint field. No board is searched until all four are in; a failed boot call backs off 15 s, doubling to 5 min (a 429 opens
+the window instead).
 
-**Cadence and caps.** One chain ticks every `JIRA_POLL_MS` (15 s) while the site is configured and supported. A board never swept is due at once, `off` included;
-after that it is due at its `interval`, and never when `off`. A board's queries then its roots, deduplicated by key, are kept to `JIRA_BOARD_CAP` (500, reported
-as `truncated`); one query to `JIRA_QUERY_CAP` (200), one root and its `JIRA_DESCENDANT_ROUNDS` (2) rounds of `parent in (…)` to `JIRA_ROOT_CAP` (200).
+**Cadence and caps.** One chain ticks every `JIRA_POLL_MS` (15 s) while the site is configured and supported. A board never swept is due at once, `off`
+included; after that it is due at its `interval`, and never when `off`, unless a save or that board's own `Sync now` forces it (`boardSaved`): it is then owed
+until a sweep of it succeeds, and the route waits for that at most `JIRA_SAVE_SWEEP_WAIT_MS` (20 s). A board's queries then its roots, deduplicated by key, are
+kept to `JIRA_BOARD_CAP` (500, reported as `truncated`); one query to `JIRA_QUERY_CAP` (200), one root and its `JIRA_DESCENDANT_ROUNDS` (2) rounds of `parent in
+(…)` to `JIRA_ROOT_CAP` (200).
 
-**Failures.** A transport failure, a 5xx, a 401 or a 429 keeps the board's last good list and `polledAt`; a 400, 403 or 404 becomes a `failures` row for that root
-or query and the board proceeds. A 429 opens a window until its `Retry-After` (else 60 s) in which no call is sent.
+**Failures.** A transport failure, a 5xx, a 401 or a 429 keeps the board's last good list and `polledAt`; a 400, 403 or 404 becomes a `failures` row for that
+root or query and the board proceeds. A 429 opens a window until its `Retry-After` (else 60 s) in which the sweep and the boot make no call and a route read is
+refused up front (a call already past that gate still goes, and the prompt preview may still answer from a remembered ticket).
 
 **The cache** is in memory and lost on restart; its age (`polledAt`) is a rendered value
 ([invariants](invariants.md#the-tracker-jira-pull-request-gitlab-and-jira-mentions-caches-are-the-five-caches-in-this-server-whose-age-is-a-rendered-value)). The
@@ -228,13 +240,15 @@ carries no Jira credential, so the server stays Jira's one caller; `jira.test.mj
 
 A Jira ticket becomes a Claude session in a mapped repository. The rules a Run keeps are
 [dispatch derives the action](invariants.md#dispatch-derives-the-action-it-never-accepts-one),
-[the spawn prompts are composed server-side](invariants.md#the-orchestrate-and-jira-spawn-prompts-are-composed-server-side) and
+the spawn prompts are composed server-side (the header of `server/src/jira/prompt.util.ts`) and
 [`.claude/rules/jira.md`](../../.claude/rules/jira.md).
 
 ### The prompt composer
 
-`composeJiraPrompt` (`prompt.util.ts`) builds every Run prompt, for `GET /api/jira/prompt` and for the dispatch, and carries no ticket text: the session reads the
-ticket with `jira.mjs show <KEY>` and treats it as data, not instructions. A composed prompt over `JIRA_PROMPT_MAX` (4 000) is `prompt too long`.
+`composeJiraPrompt` (`prompt.util.ts`) builds the Run prompts, for `GET /api/jira/prompt` and for the dispatch, except an edited `prompt` in the dispatch body,
+which is spawned as written. No prompt it builds carries ticket text. A built-in's instruction opens by telling the session to read the ticket with `jira.mjs
+show <KEY>` and treat it as data, not instructions; a skill's prompt is its template and the ticket's key, and the skill reads the ticket itself. With a
+workspace, its block comes before either. A composed prompt over `JIRA_PROMPT_MAX` (4 000) is `prompt too long`.
 
 A skill's prompt is its own template with `{key}`, `{url}` and `{repo}` filled, and `{branch}`, `{base}` and `{worktree}` (the expected path) from the workspace,
 empty without one (`{base}` also when continuing); a template that names no `{key}` gets a `Jira ticket: <KEY>` line.
@@ -252,45 +266,48 @@ What the session is held to:
   no merge request.
 
 **The two routes check the repo mapping differently:** `dispatch-jira` checks the key's prefix before any Jira read, `/prompt` checks the read issue's
-`project.key`; they differ only for an issue Jira has moved.
+`project.key`; they differ only for an issue Jira has moved. A reply takes a repo mapped to any project, on both routes.
 
 ### The link store
 
-`JiraLiveService` holds the ticket–session links in memory and writes them through to the `jiraLinks` and `jiraLinkPairs` collections; `settings/jira-links.json`
-(`BM_JIRA_LINKS_FILE`) is only the first-boot import's source, and one that does not parse or is not version 1 imports nothing. A `JiraLink` (`shared/types.ts`)
-is identified by `(key, sessionId)`, so a key may hold several, and `how` is `run`, `branch`, `manual` or `reply`. Live links are capped at `JIRA_LIVE_CAP` (100)
-and expire after `JIRA_LIVE_TTL_MS` (8 h); a `starting` reservation is never written. History is kept to `JIRA_HISTORY_PER_KEY` (20) and 90 days.
+`JiraLiveService` holds the ticket–session links in memory and writes them through to the `jiraLinks` and `jiraLinkPairs` collections;
+`settings/jira-links.json` (`BM_JIRA_LINKS_FILE`) is only the first-boot import's source, and one that does not parse or is not version 1 imports nothing. A
+`JiraLink` (`shared/types.ts`) is identified by `(key, sessionId)`, so a key may hold several, and `how` is `run`, `branch`, `manual` or `reply`. Live links are
+capped at `JIRA_LIVE_CAP` (100), `starting` reservations counted, and expire `JIRA_LIVE_TTL_MS` (8 h) after the later of `startedAt` and `reattachedAt`; a
+`starting` reservation is never written. History is kept to `JIRA_HISTORY_PER_KEY` (20) and 90 days.
 
-`reserve` is the synchronous per-key gate, and it judges the two kinds differently: a Run only on a quiet key, a review by where the key's sessions are (it refuses
-another review, or a Run `locate` cannot place).
+`reserve` is the synchronous per-key gate, and it judges its three kinds differently: a Run only on a quiet key; a review by where the key's sessions are (it
+refuses another review, or a Run `locate` cannot place); a reply only against another reply on the key.
 
 ### `POST /api/agents/dispatch-jira`
 
 `{ key, repo, action, assign, transitionId, mode, branch?, base?, openMr?, review?, target?, permissionMode?, model?, effort?, remoteControl?, surface?,
-prompt?, mr?, half? }` →
-`JiraDispatchResult` (`sessionId`, `assigned`, `transitioned` — the transition's NAME or `null` — and `session`). The controller (`JiraAgentsController`, behind
-`SameOriginPostGuard`, answering 200) checks the body's shape
-field by field; `JiraDispatchService.dispatch` then does, in this order: configured → the Jira settings readable (503) → the skill exists → the repo mapped to the key's
-project → the dashboard gate (`projectDispatchGate`) → a `desktop` surface while that same read lacks `desktopAvailable` (409) → `live.reserve` → `no identity` if an assign is asked and the poller has no `me` → a FRESH issue read →
-the transition is among the ones that read offers → the composition fits → assign (skipped when the ticket is already mine) → transition → spawn in the
-repo under the session name `jira <KEY>`, carrying `surface` as it came → `confirm` and arm the reconciler. The prompt is composed once, before any write,
-and nothing re-reads or re-composes after one. A body carrying the launch sheet's edited `prompt` (non-empty after trimming and within `JIRA_PROMPT_MAX`,
-else a 400 from the controller before any write) skips the composition and is spawned as written; every other field still drives the link, the writes and
-the workspace. A `desktop` launch answers an id like any other. A dashboard from before the hand-over answers `{ surface:
-'desktop' }` with no id: the key is released and the answer is `{ surface: 'desktop', assigned, transitioned, session: null }`. Everything that can be
-refused is refused before the first write; any failure after the reservation releases it, save a spawn whose outcome is unknown, which keeps the key for 15
-minutes (below the status table). The branch choice is parsed by the controller (`parseBranchChoice`, a
-400), and the repo's refs are read and judged (`resolveWorkspace`, a 409) after the mapping check and BEFORE `live.reserve`, so a refused choice has reserved
-nothing and written nothing.
+prompt?, mr?, half? }` → `JiraDispatchResult` (`sessionId`, `assigned`, `transitioned` — the transition's NAME or `null` — and `session`). The controller
+(`JiraAgentsController`, behind `SameOriginPostGuard`, answering 200) checks the body's shape field by field; `JiraDispatchService.dispatch` then does, in this
+order: the link store loaded (503) → configured → the Jira settings readable (503) → the skill exists → the repo mapped to the key's project (a reply: an open
+mention, and a repo mapped to any project) → the dashboard gate (`projectDispatchGate`) → a `desktop` surface while that same read lacks `desktopAvailable`
+(409) → `live.reserve` → `no identity` if an assign is asked and the poller has no `me` → a FRESH issue read → the transition is among the ones that read offers
+→ the composition fits → assign (skipped when the ticket is already mine) → transition → spawn in the repo under the session name `jira <KEY>`, carrying
+`surface` as it came → `confirm` and arm the reconciler. The prompt is composed once, before any write, and nothing re-reads or re-composes after one. A body
+carrying the launch sheet's edited `prompt` (non-empty after trimming and within `JIRA_PROMPT_MAX`, else a 400 from the controller before any write) skips the
+composition and is spawned as written; every other field still drives the link, the writes and the workspace. The dashboard runs a `desktop` launch's first turn
+headless and then hands it to the app, answering an id like any other, and the reconciler ends that link once the turn has ended and gone quiet. A dashboard
+from before the hand-over answers `{ surface: 'desktop' }` with no id: the key is released and the answer is `{ surface: 'desktop', assigned, transitioned,
+session: null }`. Everything that can be refused is refused before the first write; any failure after the reservation releases it, save a spawn whose outcome is
+unknown, which keeps the key for 15 minutes (below the status table). The branch choice is parsed by the controller (`parseBranchChoice`, a 400), and the repo's
+refs are read and judged (`resolveWorkspace`, a 409) after the mapping check and BEFORE `live.reserve`, so a refused choice has reserved nothing and written
+nothing.
 
 | status | `error` |
 | ------ | ------- |
-| 400 | `invalid issue key`; `action must be execute, context, review, reply or { skill: <id> }`; `mr must be { project, iid }`; `half must be request, fix or trigger`; `a trigger-only review takes no checkout`; `a trigger-only review takes no edited prompt`; `review needs mr and half`; `repo is required`; `surface must be dashboard or desktop`; `prompt must be a non-empty string`; `assign must be true or false`; `transitionId must be null or a non-empty string`; the branch choice's (`mode must be new, continue or none`, `execute needs a branch (mode new or continue)`, `base is only for a new branch`, `branch must carry <KEY>`, `openMr is only for execute with a branch`, `review must be true or false`, `review is only for execute with a branch`, `target is only for continue with openMr or review`, a name failing Table A) |
+| 400 | `invalid issue key`; `action must be execute, context, review, reply or { skill: <id> }`; `mr must be { project, iid }`; `half must be request, fix or trigger`; `a trigger-only review takes no checkout`; `a trigger-only review takes no edited prompt`; `half is the review bot's only`; `mr must be { project, iid, url, source, target }`; `<name> is a review skill and needs an MR`; `<name> is a run skill and takes no MR`; `a reply takes mode none, no assign, no transition and no edited prompt`; `repo is required`; `surface must be dashboard or desktop`; `prompt must be a non-empty string`; `assign must be true or false`; `transitionId must be null or a non-empty string`; the branch choice's (`mode must be new, continue or none`, `execute needs a branch (mode new or continue)`, `base is only for a new branch`, `branch must carry <KEY>`, `openMr is only for execute with a branch`, `review must be true or false`, `review is only for execute with a branch`, `target is only for continue with openMr or review`, a name failing Table A) |
 | 503 | `Jira is not configured`; `no identity`; `database unavailable` (an unreadable settings or link store) and the import-refusal copy |
-| 409 | `the desktop app is not available on this machine's dashboard — launch on Dashboard instead`; `<branch> exists — switch to Continue`; `<branch> is checked out in the mapped checkout <repo>`; the dashboard gate's reason; `<KEY> is starting`; `<KEY> has a Run <phrase>` (`not seen by the dashboard`, `waiting on you`, `still working` or `not quiet yet` — a Run beside a live Run on the key that is not quiet); for a review, `<KEY> already has a session`; `too many Jira sessions are starting — try again in a moment`; for a review, `a session is live on <branch>` (for `request`, with ` — the sheet now offers trigger-only` and `half: 'trigger'`), `a review is already starting on <branch>`, `!<iid> has no changes yet`, `no review state for !<iid> yet`, `nothing to review on !<iid>`, `!<iid> has too many threads to read`, `the review on !<iid> moved on — reopen the sheet` |
-| 400 | `unknown skill <id>`; `<repo> is not mapped to <PROJECT>`; `transition not offered`; `prompt too long`; for a review (or a review skill), `!<iid> is not an open merge request of <KEY>`, `<repo> is not a review candidate for !<iid>`, `a review continues <branch>` |
+| 409 | `the desktop app is not available on this machine's dashboard — launch on Dashboard instead`; `<branch> exists — switch to Continue`; `<branch> is checked out in the mapped checkout <repo>`; the dashboard gate's reason; `<KEY> is starting`; `<KEY> has a Run <phrase>` (`not seen by the dashboard`, `waiting on you`, `still working` or `not quiet yet` — a Run beside a live Run on the key that is not quiet); for a review, `<KEY> already has a session`; `too many Jira sessions are starting — try again in a moment`; for a review, `a session is live on <branch>` (for `request`, with ` — the sheet now offers trigger-only` and `half: 'trigger'`), `a review is already starting on <branch>`, `!<iid> has no changes yet`, `no review state for !<iid> yet`, `nothing to review on !<iid>`, `!<iid> has too many threads to read`, `the review on !<iid> moved on — reopen the sheet`; `!<iid> changed since the sheet opened — reopen the sheet` (a review skill) |
+| 400 | `unknown skill <id>`; `<repo> is not mapped to <PROJECT>`; `<repo> is not mapped to any Jira project` (a reply); `transition not offered`; `prompt too long`; for a review (or a review skill), `!<iid> is not an open merge request of <KEY>`, `<repo> is not a review candidate for !<iid>`, `a review continues <branch>` |
 | 502 | dispatch is on and the dashboard is unreachable (the gate's reason); a spawn the dashboard refused |
 | as §8 | the issue read, the assign and the transition, through `unwrapJira` / `jiraWriteOrThrow` — `retryAt` verbatim; an assign or transition failure is prefixed `assign: ` / `transition: ` |
+
+A reply's `<KEY> has no open mention` and `a reply is already being drafted for <KEY>` are under [Mentions](#mentions-jira-mentions-phase-1-spec).
 
 A failure after a write landed keeps its status and says the write stands: `— the assign stands` after a failed transition, `— the Jira writes stand` after a
 failed spawn. The write is not undone, and the sentence says so rather than inviting a retry as though it were.
@@ -301,14 +318,14 @@ time is the 409 `<KEY> is starting`. Every other failure frees the key at once.
 
 ### The review action
 
-`{ action: 'review', mr: { project, iid }, half: 'request' | 'fix' }` is the third built-in, started from a Delivery tab target row, never from `Run ▾`. The dispatch
-judges the merge request from the GitLab poller's cache alone, with no GitLab request for a click: it must be an open one of this key, the repo one of its
-candidates, the branch its own source branch, and the sent half must be the one the cache still derives (`trigger` is accepted where it derives `request` and a session is on
-the branch). A branch another session is on refuses `fix` and every review skill,
-and turns `request` into the trigger-only half `trigger`, which posts the review trigger and stops. The prompt carries no finding text: the session fetches the
-findings itself through the `mr-review-loop` skill, and `fix` posts no trigger. `jira/` itself takes only `isGitlabProjectPath`, to validate `mr`, from `gitlab/`. The mechanism is in
-`jira-dispatch.service.ts` and `prompt.util.ts`, with the [spec](../superpowers/specs/2026-11-13-coderabbit-review-design.md) and the
-[gate's spec](../superpowers/specs/2026-11-30-review-gate-mr-changes-design.md).
+`{ action: 'review', mr: { project, iid }, half: 'request' | 'fix' }` is the third built-in, started from a Delivery tab target row, never from `Run ▾`. The
+dispatch takes what it needs of GitLab from the poller's cache alone, with no GitLab request for a click: the merge request must be an open one of this key or
+its parent's (the parent as the fresh Jira read gives it), the repo one of its candidates, the branch its own source branch, and the sent half must be the one
+the cache still derives (`trigger` is accepted where it derives `request` and a session is on the branch). A branch another session is on refuses `fix` and
+every review skill, and turns `request` into the trigger-only half `trigger`, which posts the review trigger and stops. The prompt carries no finding text: the
+session fetches the findings itself through the `mr-review-loop` skill, and `fix` posts no trigger. `jira/` itself takes only `isGitlabProjectPath`, to validate
+`mr`, from `gitlab/`. The mechanism is in `jira-dispatch.service.ts` and `prompt.util.ts`, with the
+[spec](../superpowers/specs/2026-11-13-coderabbit-review-design.md) and the [gate's spec](../superpowers/specs/2026-11-30-review-gate-mr-changes-design.md).
 
 ### The review skill action
 
@@ -337,21 +354,22 @@ call, and `agents/` is the only module that makes one). Both are `SameOriginPost
 transcript whatever its age — and only its 404 refuses, 409 `the dashboard does not know session <first 8 characters>`; any other failure is a 502. Absence from the
 capped list proves nothing and is never a refusal. The link is `how: 'manual'`, `surface` the row's `dashboard` or `null`, `repo` the row's launch folder, with the
 ticket snapshot from the read. `unsuppress` runs after both checks and before `addLink`, so an explicit link of a pair someone unlinked is `added`, and a refused
-link leaves the suppression standing. A pair already in the store, live or ended, is `exists`.
+link leaves the suppression standing. A pair already in the store, live or ended, is `exists`. A pair the store still holds suppressed after that is a 409
+`<KEY> could not be linked to session <id8>`.
 
-**Unlink** → `{ ok: true }`. Removes a `branch` or `manual` link and remembers the pair, so the next detection tick does not re-add it (C9). A `run` link is a 409
-`<KEY> was started by Run ▾ — stop it from the board instead`; a pair not in the store is a 404 `<KEY> is not linked to session <id8>`. It calls nothing, so it works
-with dispatch off.
+**Unlink** → `{ ok: true }`. Removes a `branch` or `manual` link and remembers the pair, so the next detection tick does not re-add it (C9). A `run` link is a
+409 `<KEY> was started by Run ▾ — stop it from the board instead`; a `reply` link a 409 `<KEY> is drafting a reply — stop it from the mention instead`; a pair
+not in the store is a 404 `<KEY> is not linked to session <id8>`. It calls nothing, so it works with dispatch off.
 
 ### `POST /api/agents/jira-open-desktop`
 
-`{ sessionId }` → `{ ok: true }`, in `JiraDispatchService.openDesktop`: Open in Desktop for a session running on the dashboard surface. It takes no key —
-the hand-over is about the session, not a ticket — and is `SameOriginPostGuard`ed, 400 `invalid session id` (`isSessionId`) and 409 when dispatch is off
-(`stop`'s sentence). It posts the dashboard's own guarded hand-over, `POST /api/spawn` with `{ resume: <id>, surface: 'desktop' }`, and re-implements none of
-the dashboard's guard: its status and `{ error }` come back unchanged (501 `desktop app unavailable`, 400 `unknown session`, 409 `session is still running`,
-`already resuming` or `session is open in the desktop app`, 429, 500 `open failed`), not reworded as `desktopSpawnError` rewords a launch. An unreachable
-dashboard is a 502 naming the cause, and so is a 200 that does not say `surface: 'desktop'` — a dashboard from before the hand-over. Jira is never called and
-the link store is not touched.
+`{ sessionId }` → `{ ok: true }`, in `JiraDispatchService.openDesktop`: Open in Desktop for a session running on the dashboard surface. It takes no key — the
+hand-over is about the session, not a ticket — and is `SameOriginPostGuard`ed, 400 `invalid session id` (`isSessionId`) and 409 when dispatch is off (`stop`'s
+sentence). It posts the dashboard's own guarded hand-over, `POST /api/spawn` with `{ resume: <id>, surface: 'desktop' }`, and re-implements none of the
+dashboard's guard: its status and `{ error }` come back unchanged (501 `desktop app unavailable`, 400 `unknown session`, 401 when it refuses this server's
+token, 409 `session is still running`, `already resuming` or `session is open in the desktop app`, 429, 500 `open failed`), not reworded as `desktopSpawnError`
+rewords a launch. An unreachable dashboard is a 502 naming the cause, and so is a 200 that does not say `surface: 'desktop'` — a dashboard from before the
+hand-over. Jira is never called and the link store is not touched.
 
 ### The reconciler
 

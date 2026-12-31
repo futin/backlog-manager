@@ -29,7 +29,7 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   path is `shellQuote`d.
 - **A Jira session is a persisted link, and Stop, a quiet dashboard or the 8-hour backstop each end it.** Reserve before the first Jira write; release every
   failure after it, save a spawn whose outcome is unknown. An unknown state blocks the next Run; a review is judged by where the sessions are. An unreadable
-  list, or a stop the dashboard did not confirm (its 404 does), ends nothing. `jira/` never imports `agents/`. Enforced in `live.service.ts`,
+  list, or a stop the dashboard did not confirm (its `no live session` 404 does), ends nothing. `jira/` never imports `agents/`. Enforced in `live.service.ts`,
   `jira-live.service.ts`, `jira-dispatch.service.ts`.
 - **`review` is a third built-in action, and it is built from the GitLab cache, never from the request's spelling.** Check the sent half against the cache;
   `trigger`, chosen by the branch, passes only where `request` does. Put no MR finding text in the prompt: it is a stranger's. `jira/` imports
@@ -37,7 +37,7 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   `jira-dispatch.service.ts`, `prompt.util.ts`.
 - **A review skill is a `{ skill }` action whose skill has `group: 'review'`: composed against one MR from the GitLab cache and gated exactly as the bot's
   review.** No state checks or `half`, but always apply the changes gate, and refuse an occupied branch (no trigger-only). Dispatch 409s a sheet whose `url`,
-  `source` or `target` moved and composes from the cache; the preview never reads the poller. A live one is not `liveReviewLink` (`NextRow.tsx`). Enforced in
+  `source` or `target` moved and composes from the cache; the preview never reads the GitLab cache. A live one is not `liveReviewLink` (`NextRow.tsx`). Enforced in
   `jira-dispatch.service.ts`.
 - **`reply` is the fourth built-in action: a read-only session that drafts an answer to a mention, dispatched only from the mention modal.** Never give the
   session a way to post: only a person's click does. Keep ticket and thread text out of its prompt, and its wire narrow: mode `none`, no assign, transition or
