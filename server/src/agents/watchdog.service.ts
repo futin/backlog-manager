@@ -98,8 +98,8 @@ import type { OrchestratorRunsPayload, WatchdogConfig, WatchdogStatus } from '..
  * ## What was declined
  *
  * Stopping a crash at its source (a plugin `Stop` hook refusing to end an orchestrator session's turn while its run is `running`, or a skill rule banning
- * `run_in_background` there) was declined: the sweeper covers the OUTCOME of a crash, not its cause. So the 2026-09-03 incident can recur; it now costs about
- * `RUN_STALE_MS` plus one `tickMs` of dead time and one resume session's context, instead of waiting for a person to notice.
+ * `run_in_background` there) is declined for now: the sweeper covers the OUTCOME of a crash, not its cause. So the 2026-09-03 incident can recur; it now costs
+ * about `RUN_STALE_MS` plus one `tickMs` of dead time and one resume session's context, instead of waiting for a person to notice.
  */
 @Injectable()
 export class WatchdogService implements OnApplicationBootstrap, OnApplicationShutdown {
@@ -541,8 +541,10 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     // exactly the freshness `runs()` already computed against RUN_STALE_MS.
     // No second threshold is derived here, on purpose — the strip, the
     // resume route and this sweeper must never disagree about which runs are
-    // dead (CLAUDE.md's "one freshness number"). Nor is the driver's process looked for, as `claim` does (#951): from a container this server cannot trust the
-    // host's process table or registry, and `fresh` has more readers than this sweeper, so a long step stays fresh because the driver's `keepalive` stamps it.
+    // dead (CLAUDE.md's "one freshness number"). Nor is the driver's process looked for, as `keepalive` does (#951): from a container this server cannot trust
+    // the host's process table or registry, and `fresh` has more readers than this sweeper (the board's `crashed` pill, `init`, `claim`, another machine's Runs
+    // page), so the answer has to be in the stamp. A long step stays fresh because the driver stamps it: `watch` through a session and a verification,
+    // `keepalive` through a review.
     const entry = this.state.upsert(run.runId, run.project);
 
     // 1b. bug-39 — a person asked for this run to END, and nothing resumes a
@@ -597,7 +599,7 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     //    not two `if`s that happen to cover the same pair — because "the
     //    board offers a hand resume exactly when this sweeper will not spawn
     //    one" is the whole safety argument, and it survives only as long as
-    //    both sides read the same sentence. `test/watchdog-coupling.test.ts`
+    //    both sides read the same sentence. `test/watchdog/watchdog-coupling.test.tsx`
     //    and this suite's own table case drive the two halves from one table
     //    of states so a change to either goes red.
     //
@@ -676,7 +678,7 @@ export class WatchdogService implements OnApplicationBootstrap, OnApplicationShu
     const exhausted = watchdogExhausted(entry.attempts, config.maxAttempts);
     const failing = watchdogFailing(entry.consecutiveFailures, config.maxAttempts);
     if (watchdogStoodDown({ enabled, exhausted, failing })) {
-      // WHICH of the two it is decides only which line gets logged, never
+      // WHICH of the three it is decides only which line gets logged, never
       // whether this returns. `off` is reported ahead of `exhausted` when
       // both hold, preserving the order the two separate steps had: an
       // operator who has just switched the sweeper off is owed the fact they

@@ -45,13 +45,14 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   in `StartingRunsService`, so the sync switch and every item launch but a capture read it too. An item reserves in `itemSpawning`, which a capture neither
   takes nor reads. Never list which 409s carry a code, and never count the route's 409 reasons (`RUN_IN_PROGRESS_CODE`, `shared/types.ts`). Why:
   [invariants.md](docs/subsystems/invariants.md#one-run-per-project-checked-twice)
-- **A resume is serialized at three layers, and only the third one can refuse a resume this app never asked for** (bug-19). The board's mark ends on `running`
-  **and `fresh`**. `AgentsService.resume()` takes `resumeSpawnAt` before its next `await`, holds it `RUN_STALE_MS`, clears it only when nothing started, and
-  refuses with `RESUME_LOCKED_CODE`, never `RUN_IN_PROGRESS_CODE` (#268). It re-reads the control file before the spawn; a newer stop refuses, and clean-up
-  removes only the pause request it saw (#877).
-- **The driver lease refuses with exit `7`, and `abort` and `unpause` TAKE it rather than check it.** `orchestrate.mjs` writes
-  `driver: { sessionId, at } | null` from `CLAUDE_CODE_SESSION_ID`; absent means unclaimed. `claim` refuses only a run that is `running`, fresh and led by
-  another session.
+- **A resume is serialized at three layers, and only the third one can refuse a resume this app never asked for** (bug-19). The board's Resume guards its own
+  in-flight click, and its mark ends on `running` **and `fresh`**. `AgentsService.resume()` takes `resumeSpawnAt` before its next `await`, holds it
+  `RUN_STALE_MS`, clears it only when nothing started, and refuses with `RESUME_LOCKED_CODE`, never `RUN_IN_PROGRESS_CODE` (#268). The third is the driver
+  lease, next bullet.
+- **The driver lease refuses with exit `7`.** `orchestrate.mjs` writes `driver: { sessionId, at } | null` from `CLAUDE_CODE_SESSION_ID`; absent means unclaimed.
+  `claim` and `abort` refuse only a run that is `running`, fresh and led by another session, and `abort` skips that after a recorded stop request. `unpause`
+  takes the lease of a paused run without that check.
+- **A resume re-reads the control file before it spawns** (#877). A newer stop refuses, and clean-up removes only the pause request it saw.
 - **Every home launch names the picked account, and a resume names its run's own.** `launchInProject`, `orchestrate` and `stop` send `Machine.accountId`; a
   resume sends its driver's, or the pick when the driver is placed nowhere; an unreadable driver row refuses (`resumeAccount`). Never retry a refused account
   without it. A launch that needs the pick is a 503 when the store is unavailable, save for `stop`, which then sends no `account` (`agents.service.ts`).
@@ -72,8 +73,8 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   (`watchdog.service.ts`)
 - **Any spawn attempt starts the grace clock; a success counts against the attempt cap and a refusal against the refusal ceiling, which is the same number.**
   `exhausted` is decided before grace. A board resume gets grace, never the cap (`noteBoardResume`, BEFORE `arm()`). Only a returned session id moves
-  `attempts`; a refusal or unknown outcome moves `consecutiveFailures` (#877), save `RESUME_LOCKED_CODE` and `RUN_IN_PROGRESS_CODE`, which move and log
-  nothing.
+  `attempts`; a refusal or unknown outcome moves `consecutiveFailures` (#877), save `RESUME_LOCKED_CODE` and `RUN_IN_PROGRESS_CODE`, which move neither counter
+  and log nothing.
 - **`exhausted` and `failing` are derived from one config read, never stored, and `failing` is a required input of `watchdogStoodDown`.** Keep the rungs `off`,
   `exhausted`, `stalled` apart. The `fresh` branch ends the whole crash (#878): decide any new `WatchdogEntry` flag there and in the sweep test.
   `disabledLogged` clears in `sweep()` alone, and `stoppedLogged` never does.
@@ -81,10 +82,9 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   its driver's account; a driver placed nowhere by the pick, else the default; an unreadable one by every account's hold. The meter is home's, behind
   `BM_AGENTS` and a reachable health answer (`watchdog.service.ts`).
 - **The dashboards setting is one `settings` document, written only by the server, and a file that cannot be imported is never replaced.**
-  `DashboardsRepository.update` is the only write, behind five `SameOriginPostGuard` POSTs; keep its mutate pure, so outbound checks run before it. A POST edits
-  the raw object and keeps every row and key it did not change, save a delete, an update or a rename, which drop the other raw rows of the name they remove
-  (#349, #420, #588). `/entries/enabled` is the off switch's one writer. An unavailable store is a 503 before any write or outbound call, save for a caller
-  passing `homeAloneWhileDown`: it reads home alone, so a remote is ignored, never invented. No token reaches a view or error: build machine answers field by
-  field. A remote launch takes a GitHub tracker project and `pr` only, and is re-judged at launch. A local entry is this machine, never a remote. Offers, health
-  and launches skip an off entry; Stop and release still reach it. Hold a new read of a remote, or of home's account list, to 5 s. Why:
+  `DashboardsRepository.update` is the only write, behind five `SameOriginPostGuard` POSTs. A POST edits the raw object and keeps every row and key it did not
+  change, save a delete, an update or a rename, which drop every other raw row of the old name, in any case, valid or not (#349, #420, #588). An unavailable
+  store is a 503, save for a caller that passes `homeAloneWhileDown` or catches it. Build a machine answer field by field, never from a `Machine`, whose `cfg`
+  holds the token. A remote launch takes a GitHub tracker project; an execute or a run there ends in `pr` only. Offers, health and launches skip an off entry;
+  Stop and release still reach it. Why:
   [invariants.md](docs/subsystems/invariants.md#the-dashboards-setting-has-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced)

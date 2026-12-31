@@ -38,8 +38,9 @@ export class DashboardsController {
 
   /**
    * Which machines `project` can run on, and the suggestion (multi-dashboard task 4, `OffersService`). Read-only and unguarded like every GET; always a 200
-   * once the query is well formed, because a machine that cannot be reached is an answer (not offered, with its reason), never an error. The path is the
-   * project's registry path, compared raw like every membership check here — an unregistered path is simply a project no remote can know.
+   * once the query is well formed, because a machine that cannot be reached is an answer (not offered, with its reason), never an error (an unavailable store
+   * is still a 503). The path is the project's registry path, compared raw like every membership check here — an unregistered path is simply a project no
+   * remote can know.
    */
   @Get('offers')
   offers(@Query('project') project: unknown): Promise<ProjectOffers> {
@@ -48,8 +49,9 @@ export class DashboardsController {
   }
 
   /**
-   * Every machine's health and usage, for the Settings › Dashboards page (`MachinesService`). Read-only and unguarded like every GET, and always a 200: an
-   * unreachable machine is an answer (`reachable: false` with its error), never an error. A distinct path segment, so it cannot collide with `@Get()` or `offers`.
+   * Every machine's health and usage, for the Settings › Dashboards page (`MachinesService`). Read-only and unguarded like every GET, and an unreachable
+   * machine is an answer (`reachable: false` with its error), never an error, while an unavailable store is a 503. A distinct path segment, so it cannot
+   * collide with `@Get()` or `offers`.
    */
   @Get('machines')
   machines(): Promise<MachinesStatus> {

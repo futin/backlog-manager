@@ -493,8 +493,9 @@ export class AgentsService {
 
   /**
    * The Claude account picked for Home's launches (Settings › Edit Home), `null` when they run on the dashboard's own default. Every home launch asks here, or
-   * reads the `Machine` it already resolved. An unavailable store is its 503: a launch that cannot learn the pick would spend whatever the default is. The one
-   * caller that passes `homeAloneWhileDown` is Stop, which has to work with the database down and then goes out without an account.
+   * reads the `Machine` it already resolved. An unavailable store is its 503: a launch that cannot learn the pick would spend whatever the default is. Two
+   * callers pass `homeAloneWhileDown` and then get no account: a stopped run's abort launch, which has to work with the database down, and `accountName`, which
+   * only words a refusal.
    */
   private async pickedAccount(opts: { homeAloneWhileDown?: boolean } = {}): Promise<{ id: string; name: string | null } | null> {
     const home = await this.dashboards.machine(undefined, process.env, opts);
@@ -1844,6 +1845,9 @@ export class AgentsService {
     // sessions inside ten seconds is what it looked like on
     // run-20260905-113818, and they were harmless only because a spend limit
     // killed all three ~600ms in.
+    //
+    // The lock cannot see a resume this app never asked for (the dashboard's own session-resume): the driver lease in `orchestrate.mjs` leaves one driver of
+    // those.
     //
     // Three properties, none of them optional:
     //

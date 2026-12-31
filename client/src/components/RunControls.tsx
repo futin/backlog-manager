@@ -42,15 +42,11 @@ import type { OrchestratorRun, RunQueueItem, RunWatchdog } from '../../../shared
  * `watchdog` key that is absent by construction and hide the control on every
  * paused run, and dropping it from the crashed one reopens the double spawn.
  *
- * **The crashed branch dispatches through `act` like every other branch, and
- * that is bug-19's layer 1.** `act`'s `useAction` guard is the only guard
- * that can catch a second click before the first answer lands — the hosts'
- * own `resuming` mark is set from `onChanged`, i.e. AFTER the request settles,
- * so for the whole in-flight window nothing above that line has changed on
- * screen (occurrence 1 was three clicks inside ten seconds against a control
- * that looked identical after each). A second, branch-local state variable
- * would be a synchronous guard that does not cover every branch, which is no
- * guard at all.
+ * **The crashed branch dispatches through `act` like every other branch, and that is bug-19's layer 1.** Alone it closes nothing: a second tab, or a click
+ * racing a sweep on a stale payload, passes it, and `AgentsService.resume()`'s lock is what refuses those. `act`'s `useAction` guard is the only guard that can
+ * catch a second click before the first answer lands — the hosts' own `resuming` mark is set from `onChanged`, i.e. AFTER the request settles, so for the whole
+ * in-flight window nothing above that line has changed on screen (occurrence 1 was three clicks inside ten seconds against a control that looked identical
+ * after each). A second, branch-local state variable would be a synchronous guard that does not cover every branch, which is no guard at all.
  *
  * Everything below is decided from the `run` entry alone. The host passes no
  * hint about which controls to show, so a second host could not disagree.
