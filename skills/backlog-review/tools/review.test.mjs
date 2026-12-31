@@ -374,18 +374,109 @@ test('scope gives each skip reason, and reviews a plain file', () => {
   assert.deepEqual(r.manifest.groups.map((grp) => grp.files), [['keep.mjs']]);
 });
 
-// The name rules behind `lockfile` and `generated`, at any depth. The reviewed ones only look alike: a rule loosened to a substring would skip real source,
-// and a generated directory's name counts only for a directory, never for a file called that.
+// The name rules behind `lockfile` and `generated`. The reviewed ones only look alike: a rule loosened to a substring would skip real source, and a
+// generated directory's name counts only for a directory, never for a file called that. `web/` is a package, which is what makes `web/coverage/` output.
 test('scope skips every lockfile name, minified scripts and source maps, and not files named like them', () => {
   const lockfiles = ['package-lock.json', 'web/yarn.lock', 'Cargo.lock', 'poetry.lock', 'go.sum', 'Gemfile.lock', 'composer.lock'];
   const generated = ['public/app.min.js', 'public/app.css.map', 'dist/a.js', 'build/out.js', 'web/coverage/report.js', 'web/node_modules/dep/index.js'];
   const reviewedFiles = ['src/lock.mjs', 'src/map.mjs', 'src/min.js', 'scripts/build.mjs', 'src/coverage.mjs', 'scripts/dist', 'my-node_modules/a.mjs'];
-  const repo = repoWith({}, Object.fromEntries([...lockfiles, ...generated, ...reviewedFiles].map((p) => [p, 'x\n'])));
+  const repo = repoWith({ 'web/package.json': '{}\n' }, Object.fromEntries([...lockfiles, ...generated, ...reviewedFiles].map((p) => [p, 'x\n'])));
   const r = scope(repo);
   assert.equal(r.status, 0, r.stderr);
   for (const p of lockfiles) assert.deepEqual([fileOf(r.manifest, p)?.decision, fileOf(r.manifest, p)?.reason], ['skip', 'lockfile'], p);
   for (const p of generated) assert.deepEqual([fileOf(r.manifest, p)?.decision, fileOf(r.manifest, p)?.reason], ['skip', 'generated'], p);
   for (const p of reviewedFiles) assert.equal(fileOf(r.manifest, p)?.decision, 'review', p);
+});
+
+// Asserts each path's decision, reason and `generatedBy` at once; `undefined` for a file nobody took for generated, which must not carry the key at all.
+function assertGenerated(manifest, expected) {
+  for (const [p, by] of Object.entries(expected)) {
+    const file = fileOf(manifest, p);
+    assert.deepEqual([file?.decision, file?.reason, file?.generatedBy], by === undefined ? ['review', null, undefined] : ['skip', 'generated', by], p);
+    assert.equal(Object.hasOwn(file, 'generatedBy'), by !== undefined, p);
+  }
+}
+
+// #1106: a source module may be called `coverage`, `build` or `dist`. Taken for generated, it goes unread and the review still approves.
+test('scope reviews a source folder named like build output', () => {
+  const sources = ['server/src/coverage/a.ts', 'server/src/build/b.ts', 'src/dist/c.ts'];
+  const repo = repoWith({ 'package.json': '{}\n' }, Object.fromEntries(sources.map((p) => [p, 'x\n'])));
+  const r = scope(repo);
+  assert.equal(r.status, 0, r.stderr);
+  assertGenerated(r.manifest, Object.fromEntries(sources.map((p) => [p, undefined])));
+  for (const p of sources) assert.ok(groupOf(r.manifest, p), `${p} is in no group`);
+});
+
+test('scope skips build output under the repo root and under a package root', () => {
+  const bare = scope(repoWith({}, { 'dist/a.js': 'x\n', 'build/out.js': 'x\n', 'coverage/lcov.info': 'x\n', 'dist/app.min.js': 'x\n', 'public/app.min.js': 'x\n' }));
+  assert.equal(bare.status, 0, bare.stderr);
+  assertGenerated(bare.manifest, {
+    'dist/a.js': 'dist/',
+    'build/out.js': 'build/',
+    'coverage/lcov.info': 'coverage/',
+    'dist/app.min.js': 'dist/',
+    'public/app.min.js': 'public/app.min.js',
+  });
+  // Every manifest name makes a package root, not `package.json` alone.
+  const manifests = ['package.json', 'Cargo.toml', 'pyproject.toml', 'go.mod', 'Gemfile', 'composer.json'];
+  const repo = repoWith(
+    { 'packages/a/package.json': '{}\n', ...Object.fromEntries(manifests.map((name, i) => [`apps/p${i}/${name}`, 'x\n'])) },
+    {
+      'packages/a/dist/deep/x.js': 'x\n',
+      'packages/a/dist/deep/build/z.js': 'x\n',
+      'packages/a/coverage/lcov-report/y.html': 'x\n',
+      'packages/b/dist/x.js': 'x\n',
+      ...Object.fromEntries(manifests.map((_, i) => [`apps/p${i}/build/x.js`, 'x\n'])),
+    },
+  );
+  const r = scope(repo);
+  assert.equal(r.status, 0, r.stderr);
+  assertGenerated(r.manifest, {
+    'packages/a/dist/deep/x.js': 'packages/a/dist/',
+    'packages/a/dist/deep/build/z.js': 'packages/a/dist/',
+    'packages/a/coverage/lcov-report/y.html': 'packages/a/coverage/',
+    'packages/b/dist/x.js': undefined,
+    ...Object.fromEntries(manifests.map((_, i) => [`apps/p${i}/build/x.js`, `apps/p${i}/build/`])),
+  });
+});
+
+test('scope reads package roots from the snapshot: a new manifest counts, a deleted one does not', () => {
+  const repo = repoWith({ 'packages/gone/package.json': '{}\n' }, { 'packages/gone/package.json': null, 'packages/gone/dist/x.js': 'x\n', 'packages/new/dist/x.js': 'x\n' });
+  const before = scope(repo, ['--mode', 'full']);
+  assert.equal(before.status, 0, before.stderr);
+  assertGenerated(before.manifest, { 'packages/gone/dist/x.js': undefined, 'packages/new/dist/x.js': undefined });
+  // Untracked and uncommitted, as a package somebody is just adding is.
+  write(repo, 'packages/new/package.json', '{}\n');
+  const after = scope(repo, ['--mode', 'full']);
+  assert.equal(after.status, 0, after.stderr);
+  assertGenerated(after.manifest, { 'packages/gone/dist/x.js': undefined, 'packages/new/dist/x.js': 'packages/new/dist/' });
+});
+
+test('scope skips node_modules at any depth with no package root near it', () => {
+  const r = scope(repoWith({}, { 'a/b/node_modules/dep/index.js': 'x\n', 'a/b/node_modules/dep/dist/index.js': 'x\n' }));
+  assert.equal(r.status, 0, r.stderr);
+  assertGenerated(r.manifest, { 'a/b/node_modules/dep/index.js': 'a/b/node_modules/', 'a/b/node_modules/dep/dist/index.js': 'a/b/node_modules/' });
+});
+
+// The listing covers the whole repo, so it is read only when a folder's name leaves the question open, and once however many files ask it. An unreadable one
+// fails the scope: read as "no package roots" it would hand reviewers a build, and nobody would learn why.
+test('scope lists the snapshot at most once, only when it has to, and fails when git cannot', () => {
+  const runWith = (repo, action) => {
+    const dir = fs.mkdtempSync(path.join(root, `ls${counter++}-`));
+    const log = path.join(dir, 'calls');
+    fs.writeFileSync(log, '');
+    const env = { ...hangingGit(root, ' ls-tree ', `echo call >> "${log}"${action}`), BM_REVIEW_HOME: dir, BM_REVIEW_FILE: path.join(dir, 'none.json') };
+    const out = path.join(dir, 'manifest.json');
+    const r = spawnSync(process.execPath, [SCRIPT, 'scope', '--tree', repo, '--base', 'main', '--mode', 'full', '--out', out], { encoding: 'utf8', env });
+    return { ...r, calls: fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).length, wrote: fs.existsSync(out) };
+  };
+  const open = repoWith({}, { 'src/dist/a.js': 'x\n', 'src/dist/b.js': 'x\n', 'lib/build/c.js': 'x\n' });
+  const once = runWith(open, '');
+  assert.deepEqual([once.status, once.calls], [0, 1], once.stderr);
+  const plain = runWith(repoWith({}, { 'src/a.js': 'x\n', 'dist/a.js': 'x\n' }), '');
+  assert.deepEqual([plain.status, plain.calls], [0, 0], plain.stderr);
+  const failed = runWith(open, '; echo boom >&2; exit 128');
+  assert.deepEqual([failed.status, failed.stdout, failed.stderr, failed.wrote], [1, '', 'git ls-tree failed: boom\n', false]);
 });
 
 // Every work-tree file (outside .git) with its bytes, for a before/after comparison.
@@ -1226,7 +1317,8 @@ test('a --previous manifest or findings file of the wrong shape exits 1 and writ
 // The retro filename shape, which no group, retry or merged-by-name file of ours may match for any group file.
 const RETRO_NAME = /^((?:[a-z]+-)?\d+)-(\d+)\.md$/;
 
-// A hand-written manifest: `groups` is [{ files, rerun?, earlier? }]; every file is a `review` file, `skipped` adds skipped ones. Returns the dir and paths.
+// A hand-written manifest: `groups` is [{ files, rerun?, earlier? }]; every file is a `review` file, `skipped` adds skipped ones as [path, reason,
+// generatedBy?]. Returns the dir and paths.
 // `toFiles` / `fromFiles` ({ path: content }) seed a real repo the anchors resolve against: `from` is a commit of `fromFiles`, `to` a commit of `toFiles`. By
 // default every group file holds `const x = 1;` … `const x = 100;`, so an anchor `const x = N;` resolves to line N.
 function mergeFixture({ groups, skipped = [], extra = {}, toFiles = null, fromFiles = {} }) {
@@ -1252,7 +1344,7 @@ function mergeFixture({ groups, skipped = [], extra = {}, toFiles = null, fromFi
   const hex = (c) => c.repeat(40);
   const files = [
     ...groups.flatMap((grp) => grp.files).map((p) => ({ path: p, oldPath: null, status: 'M', added: 1, deleted: 0, decision: 'review', reason: null })),
-    ...skipped.map(([p, reason]) => ({ path: p, oldPath: null, status: 'M', added: 1, deleted: 0, decision: 'skip', reason })),
+    ...skipped.map(([p, reason, by]) => ({ path: p, oldPath: null, status: 'M', added: 1, deleted: 0, decision: 'skip', reason, ...(by ? { generatedBy: by } : {}) })),
   ];
   const manifest = {
     tree: repo, base: 'main', mode: 'full', modeReason: null, from: fromId, to: toId, mergeBase: hex('a'), head: hex('c'), item: null, config: DEFAULTS, files,
@@ -1293,7 +1385,7 @@ test('coverage complete gives an empty uncovered list', () => {
   const r = merge(fx, ['--reports', g1, g2]);
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(r.summary, {
-    verdict: 'approve', mode: 'full', uncovered: [], itemChecks: 'none', unanchored: 0, stillOpen: 0, minor: 0,
+    verdict: 'approve', mode: 'full', uncovered: [], generated: [], itemChecks: 'none', unanchored: 0, stillOpen: 0, minor: 0,
     minorByKind: { bug: 0, test: 0, docs: 0, trivial: 0 }, minorCarried: 0, minorUntouched: 0, minorResolved: 0,
     check: [], checked: 0, refuted: 0, unchecked: 0, ...NO_CLAIMS,
   });
@@ -1547,6 +1639,28 @@ test('fallbacks are listed', () => {
   const bad = mergeFixture({ groups: [{ files: ['a.mjs'] }] });
   const report = reportFile(bad.dir, 'task-1-1.g1.md', { coverage: clean('a.mjs') });
   assertMergeRefused(bad, merge(bad, ['--reports', report, '--fallback', '2:speed']), '--fallback must be <n>:model or <n>:effort, got "2:speed"', '2:speed');
+});
+
+// #1106: a wrongly skipped file is not `uncovered`, so without this key an `approve` says nothing about it.
+test('merge names the generated files nobody read', () => {
+  const skipped = [
+    ['public/app.min.js', 'generated', 'public/app.min.js'],
+    ['dist/a.js', 'generated', 'dist/'],
+    ['dist/b.js', 'generated', 'dist/'],
+    ['dist/cjs/c.js', 'generated', 'dist/'],
+    ['pnpm-lock.yaml', 'lockfile'],
+  ];
+  const fx = mergeFixture({ groups: [{ files: ['a.mjs'] }], skipped });
+  const r = merge(fx, ['--reports', reportFile(fx.dir, 'task-1-1.g1.md', { coverage: clean('a.mjs') })]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual([r.summary.verdict, r.summary.uncovered], ['approve', []]);
+  assert.deepEqual(r.summary.generated, [{ path: 'dist/', files: 3 }, { path: 'public/app.min.js', files: 1 }]);
+  assert.deepEqual(Object.keys(r.summary).slice(0, 4), ['verdict', 'mode', 'uncovered', 'generated']);
+  // The report still lists files, not folders.
+  assert.match(fs.readFileSync(fx.out, 'utf8'), /^- dist\/cjs\/c\.js — generated$/m);
+  // A manifest an older `scope` wrote has no `generatedBy`.
+  const old = mergeFixture({ groups: [], skipped: [['dist/b.js', 'generated'], ['dist/a.js', 'generated']] });
+  assert.deepEqual(merge(old).summary.generated, [{ path: 'dist/a.js', files: 1 }, { path: 'dist/b.js', files: 1 }]);
 });
 
 test('no groups and no reports', () => {
@@ -2044,7 +2158,7 @@ test('merge counts Minors per kind on stdout and prints none of them', () => {
   assert.equal(r.status, 0, r.stderr);
   assert.equal(
     r.stdout,
-    `${JSON.stringify({ verdict: 'approve', mode: 'full', uncovered: [], itemChecks: 'none', unanchored: 0, stillOpen: 0, minor: 10, minorByKind: { bug: 3, test: 2, docs: 1, trivial: 4 }, ...ZERO_CARRY, ...NO_CHECKS })}\n`,
+    `${JSON.stringify({ verdict: 'approve', mode: 'full', uncovered: [], generated: [], itemChecks: 'none', unanchored: 0, stillOpen: 0, minor: 10, minorByKind: { bug: 3, test: 2, docs: 1, trivial: 4 }, ...ZERO_CARRY, ...NO_CHECKS })}\n`,
   );
 });
 
@@ -2279,7 +2393,7 @@ test('merge folds carried and re-checked earlier Minors in with the fresh ones',
   const r = run({});
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(r.summary, {
-    verdict: 'approve', mode: 'full', uncovered: [], itemChecks: 'none', unanchored: 0, stillOpen: 0, minor: 7,
+    verdict: 'approve', mode: 'full', uncovered: [], generated: [], itemChecks: 'none', unanchored: 0, stillOpen: 0, minor: 7,
     minorByKind: { bug: 4, test: 1, docs: 2, trivial: 0 }, minorCarried: 5, minorUntouched: 3, minorResolved: 1, ...NO_CHECKS,
   });
   assert.deepEqual(r.lines, []);

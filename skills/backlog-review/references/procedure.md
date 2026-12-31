@@ -112,13 +112,14 @@ node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-review/tools/review.mjs" merge --mani
 ```
 
 Its stdout is the only part of the review that enters this session's context: one JSON line,
-`{"verdict":…,"mode":…,"uncovered":[…],"itemChecks":…,"unanchored":n,"stillOpen":n,"minor":n,`
+`{"verdict":…,"mode":…,"uncovered":[…],"generated":[…],"itemChecks":…,"unanchored":n,"stillOpen":n,"minor":n,`
 `"minorByKind":{"bug":n,"test":n,"docs":n,"trivial":n},"minorCarried":n,"minorUntouched":n,"minorResolved":n,`
 `"check":[…],"checked":n,"refuted":n,"unchecked":n,`
 `"claims":[…],"claimsChecked":n,"claimsRefuted":n,"claimsUnchecked":n,"claimsOverCap":n}`, then one line per Critical/Important finding as
-`<path>:<line> — <Severity>: <text>` (earlier findings still open end `(earlier)`). `itemChecks` says whether the change was checked
-against the item: `done`, `none` when there is no item, or `missing` when group 1's reviewer left no report with a verdict — which makes the verdict
-`incomplete` exactly as an uncovered file does, whatever `uncovered` says. `stillOpen` counts earlier Critical/Important findings only. `minor` is
+`<path>:<line> — <Severity>: <text>` (earlier findings still open end `(earlier)`). `generated` lists what no reviewer read because `scope` took it for
+generated, one `{"path":…,"files":n}` per folder (or per minified script or source map outside one), and never changes the verdict. `itemChecks`
+says whether the change was checked against the item: `done`, `none` when there is no item, or `missing` when group 1's
+reviewer left no report with a verdict — which makes the verdict `incomplete` exactly as an uncovered file does, whatever `uncovered` says. `stillOpen` counts earlier Critical/Important findings only. `minor` is
 every open Minor in the merged report, fresh and carried, a finding the check refuted included (as a `bug`); `minorByKind` splits it by kind;
 `minorCarried` is how many of those came from earlier rounds, `minorUntouched` the part of that carried without a reviewer (their file was not re-reviewed
 this round), and `minorResolved` how many earlier Minors a reviewer marked resolved or whose file this increment deleted. Minors never print a line of

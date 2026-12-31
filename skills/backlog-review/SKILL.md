@@ -105,6 +105,8 @@ From `merge`'s stdout and nothing else — never the report body:
 - earlier findings: how many Critical/Important were handed out (the manifest's groups' `earlier` entries whose severity is not `Minor`), how many came
   back resolved (that count less `stillOpen`), and the still-open ones (`(earlier)` lines). Earlier Minors are reported by the Minor line above and
   nowhere else, so an earlier Minor left open is never counted as resolved;
+- when `generated` is not empty, on an `approve` too: `not reviewed, taken for generated: <path> (<files> files), …`, one `<path>` per entry. No reviewer read
+  those files and the verdict says nothing about them, so a source folder in that list is for the person to see;
 - the merged report's path.
 
 **`incomplete`** is a coverage failure, said plainly: these files were never reviewed (the `uncovered` list), or nobody checked the change against the item
