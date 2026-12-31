@@ -1401,7 +1401,8 @@ relative to the project root (#1030). A park the tool words itself publishes a t
   suggests `skip` for another holder's live claim, a hand `start`'s included.
 - A silent claim, past `CLAIM_STALE_MS` with no heartbeat, blocks according to who holds it. `progressBlock` lets a silent hand claim pass, and whoever claims
   next retires it, a run included (#227). A claim a run or the board's own session holds keeps blocking the gates at any age (`progressBlock`, bug-40), so an
-  ended run's leftover keeps its item blocked until that run's `--resume` or `--abort`, or a person's `backlog.mjs start <n>` then `stop <n> --abandon`.
+  ended run's leftover keeps its item blocked until that run's `--resume` or `--abort`, or a person's `backlog.mjs start <n>` then `stop <n> --abandon`. A run
+  that is already `aborted` leaves only the second way: another `--abort` does nothing.
 - A claim of the reader's own run, after a crash, is no rival: `claim` with the same `runId` takes over, and releases the old one as `resumed` if it was still
   live; a silent one is retired as `stale`. A resume leaves alone a `needs-answers` claim that ended since the stop. A claim with no `run` is not one a run may
   take over as its own.
