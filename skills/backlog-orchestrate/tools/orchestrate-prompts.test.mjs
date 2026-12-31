@@ -2152,8 +2152,8 @@ test("every --detail and --note value is the driver's own words", () => {
   // SKILL.md and left this file — the one CLAUDE.md sends a reader to before
   // touching merge mode — still prescribing the value it had just removed. The
   // canonical statement of a command and the command itself are two copies of
-  // one contract, so one scan reads both. The `merge-mode` values are no longer
-  // in it; it stays listed for the runner-fix `stage merged --note` it carries.
+  // one contract, so one scan reads both. It spells no `--detail`/`--note`
+  // value today; it stays listed so that one written back there is scanned.
   const FILES = [
     SKILL_MD,
     path.join(SKILLS_ROOT, 'backlog-orchestrate', 'references', 'recovery.md'),
