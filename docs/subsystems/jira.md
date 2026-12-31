@@ -354,8 +354,7 @@ call, and `agents/` is the only module that makes one). Both are `SameOriginPost
 transcript whatever its age — and only its 404 refuses, 409 `the dashboard does not know session <first 8 characters>`; any other failure is a 502. Absence from the
 capped list proves nothing and is never a refusal. The link is `how: 'manual'`, `surface` the row's `dashboard` or `null`, `repo` the row's launch folder, with the
 ticket snapshot from the read. `unsuppress` runs after both checks and before `addLink`, so an explicit link of a pair someone unlinked is `added`, and a refused
-link leaves the suppression standing. A pair already in the store, live or ended, is `exists`. A pair the store still holds suppressed after that is a 409
-`<KEY> could not be linked to session <id8>`.
+link leaves the suppression standing. A pair already in the store, live or ended, is `exists`.
 
 **Unlink** → `{ ok: true }`. Removes a `branch` or `manual` link and remembers the pair, so the next detection tick does not re-add it (C9). A `run` link is a
 409 `<KEY> was started by Run ▾ — stop it from the board instead`; a `reply` link a 409 `<KEY> is drafting a reply — stop it from the mention instead`; a pair
@@ -373,8 +372,9 @@ hand-over. Jira is never called and the link store is not touched.
 
 ### The reconciler
 
-`JiraLiveReconciler` (`agents/jira-live.service.ts`) reads the dashboard's session list to end and re-attach links and to detect a session by its branch. It reads only while a link is live or
-Setup maps a repo: every 15 s while a Jira page is open, every 60 s otherwise; a list of 50 rows is full and proves nothing about an absent session. Its comment holds the rules.
+`JiraLiveReconciler` (`agents/jira-live.service.ts`) reads the dashboard's session list to end and re-attach links and to detect a session by its branch. It
+reads only while dispatch is on and either a link is live or Setup maps a repo: every 15 s while a Jira page is open, every 60 s otherwise. A list of 50 rows is
+full and proves nothing about an absent session. Its comment holds the rules.
 
 ## The probe facts the code encodes
 

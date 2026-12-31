@@ -37,8 +37,8 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
   `jira-dispatch.service.ts`, `prompt.util.ts`.
 - **A review skill is a `{ skill }` action whose skill has `group: 'review'`: composed against one MR from the GitLab cache and gated exactly as the bot's
   review.** No state checks or `half`, but always apply the changes gate, and refuse an occupied branch (no trigger-only). Dispatch 409s a sheet whose `url`,
-  `source` or `target` moved and composes from the cache; the preview never reads the GitLab cache. A live one is not `liveReviewLink` (`NextRow.tsx`). Enforced in
-  `jira-dispatch.service.ts`.
+  `source` or `target` moved and composes from the cache; the preview never reads the GitLab cache. A live one is not `liveReviewLink` (`NextRow.tsx`). Enforced
+  in `jira-dispatch.service.ts`.
 - **`reply` is the fourth built-in action: a read-only session that drafts an answer to a mention, dispatched only from the mention modal.** Never give the
   session a way to post: only a person's click does. Keep ticket and thread text out of its prompt, and its wire narrow: mode `none`, no assign, transition or
   edited prompt, dashboard surface only. Its reservation is apart from a Run's. Enforced in `prompt.util.ts`, `jira-dispatch.service.ts`,

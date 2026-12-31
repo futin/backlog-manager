@@ -2414,7 +2414,8 @@ export interface JiraOpenDesktopRequest {
  * without waiting for the status reload.
  *
  * A desktop launch answers the same shape: the dashboard runs its first turn headless and hands it to the app after, so it has an id and a live entry like
- * any other, and the reconciler ends that link once the turn has ended and gone quiet. The `{ surface: 'desktop' }` arm is a dashboard from before that hand-over, whose app minted the id — nothing to confirm, so `session` is `null`.
+ * any other, and the reconciler ends that link once the turn has ended and gone quiet. The `{ surface: 'desktop' }` arm is a dashboard from before that
+ * hand-over, whose app minted the id — nothing to confirm, so `session` is `null`.
  */
 export type JiraDispatchResult = { assigned: boolean; transitioned: string | null } & (
   | (AgentDispatchResult & { session: { name: string; startedAt: string; repo: string } })
