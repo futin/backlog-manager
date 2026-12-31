@@ -6,9 +6,9 @@ paths: ["server/src/items/**", "server/src/git-run.util.ts", "server/src/release
 
 - **The thirteen `/api/items/*` write routes are guarded like the agents POSTs, refused for a `files` project, and serialised per item.** Twelve sit in
   `items-write.controller.ts`, guarded on the class, behind `writerFor`; `abort` is `agents/items-abort.*`, whose `authority: 'board'` no body sets.
-  `write-answer.util.ts` maps a writer's refusal to its status; `write-gate.util.ts` answers 404 or 400 for a project that cannot be written. No response
-  carries the token, writes never move `polledAt`, the body PATCH never carries `labels`; `GET /api/items/claim` and `/held` are unguarded reads. Route rules:
-  `items-write.controller.ts` (bodies), `items/sources/github.source.ts`.
+  `write-answer.util.ts` maps writer refusals to statuses, `write-gate.util.ts` unwritable projects (404, 400). No response carries the token, writes never move
+  `polledAt`, the body PATCH never carries `labels`; `GET /api/items/claim`, `/held` are unguarded. Rules: `items-write.controller.ts`,
+  `items/sources/github.source.ts`.
 - **A project's source is a committed marker, resolved per request, and an `unsupported` one never falls back to `files`.** `resolveSource`
   (`server/src/items/sources/resolve.util.ts`) reads `backlog/source.json` per request and caches nothing; no marker means `files`, and an explicit
   `{"kind":"files"}` is honoured. An unsupported marker contributes no items and one error. A `github` marker with no valid `repo` resolves `tracker` and lists
