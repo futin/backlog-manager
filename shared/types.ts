@@ -881,7 +881,7 @@ export interface PrResolvePayload {
 }
 
 // ── Resolve parked items ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-// `docs/subsystems/api.md`. Resolve parked starts one `backlog-resolve` session on an ended run's parked items; the server keeps the in-memory reservation
+// Resolve parked starts one `backlog-resolve` session on an ended run's parked items; the server keeps the in-memory reservation
 // (`agents/resolve-parked.service.ts`) and reads the session's progress file and lock, and says of every parked item whether it still needs work.
 
 /** Where a resolve session is with one item, as it writes it. `checking`, `asks` and `working` are the ones only a live session can be in. */
@@ -3139,7 +3139,7 @@ export const RUN_STALE_MS = 15 * 60 * 1000;
  * The orchestrator's run-state file for one project, as written by
  * `orchestrate.mjs` (Task 3) at `~/.backlog-manager/orchestrator/<project
  * key>/run.json`. The server hands it on with its damaged entries repaired
- * (`sanitizeRun`, docs/subsystems/api.md) and otherwise as written — this
+ * (`sanitizeRun`, server/src/orchestrator/orchestrator.service.ts) and otherwise as written — this
  * app never writes one. `status` mirrors the run file's own lifecycle, not
  * any one item's: `running` until every queued item has left the pipeline
  * (merged or otherwise), then `done`; `aborted`/`failed` record how a
