@@ -158,7 +158,7 @@ export default function BoardView({ source }: { source: SourceSection }) {
   //
   // task-37: `noteResume`/`resuming` are no longer read here. They belonged to
   // the Resume control on `RunStrip`, which left the Board with the strip —
-  // resume is the Runs section's now (§8.4.1's moved-rules table), and this
+  // resume is the Runs section's now, and this
   // view has no control that can start one. The hook still exports both for
   // that surface; what it no longer has on this page is a second caller.
   const { runs, starting, remote, remoteStarting, refresh: refreshRuns } = useOrchestratorRunsContext();
@@ -185,7 +185,7 @@ export default function BoardView({ source }: { source: SourceSection }) {
   const [orchestrating, setOrchestrating] = useState<string | null>(null);
   /*
    * Task 12's `openRunProject` — which project's run drawer is open — is gone
-   * with `RunDrawer` itself (task-37, DESIGN.md §8.3's "What leaves"). The
+   * with `RunDrawer` itself (task-37). The
    * drawer's whole content is the Runs page's detail sheet now, always beside
    * the list rather than behind a click, so there is no per-project overlay
    * state for this view to hold and no fourth dialog on the Escape stack.
@@ -206,7 +206,8 @@ export default function BoardView({ source }: { source: SourceSection }) {
   /* #387 — the `Awaiting review` filter. Like `maxPoints` below, not persisted: off on every mount. The pile it narrows to is transient — a person
      reads it down to nothing — so a remembered toggle would reload, a day later, into a board narrowed to plans someone has since approved: an empty board
      for no visible reason, the objection the query above is plain state for. Two controls flip it, the band's `PlanReviewChip` and the panel's
-     `Plan review` › `Awaiting review` chip, and both read this one value. */
+     `Plan review` › `Awaiting review` chip, and both read this one value. It is a toggle of its own that composes with `Status`, not a fifth status pill,
+     which the panel's width has no room for. */
   const [awaitingReview, setAwaitingReview] = useState(false);
   /* The `Max points` limit, `null` for "Any". Plain state like `awaitingReview` and for the same reason: a limit hides everything nobody scored, so a remembered
      one would reload into a mostly empty board for no visible reason. Not the Orchestrate sheet's limit either — that one narrows a run and opens on "any". */
@@ -239,10 +240,11 @@ export default function BoardView({ source }: { source: SourceSection }) {
 
   // Fail-open on a stale stored project — `failOpenProject` (lib/item-surface.ts) owns why; the answer feeds the chip (`All projects`), count and title.
   const projectValue = failOpenProject(registered, project, ALL);
-  /* The band's title names the scope the board is showing: the picked project's name, or `All projects` — the same words as the pressed chip, so title
-     and panel never disagree. It replaced the 13 px count line (`9 open in brickwright`) that used to be the band's only reading of the picked project;
-     the columns' own counts already say how many. Off `projectValue`, so a stale stored path titles itself `All projects` like the board it fails open to. The rail tab
-     still says `Board`: that names the place, this names what is in it. */
+  /* The band's title names the scope the board is showing: the picked project's name, or `All projects` — the same words as the pressed chip, so title and
+     panel never disagree — because the picker is behind a popover and nothing else on the band would say which project the board shows. It replaced the 13 px
+     count line (`9 open in brickwright`) that used to be the band's only reading of the picked project; the columns' own counts already say how many. Off
+     `projectValue`, so a stale stored path titles itself `All projects` like the board it fails open to. The rail tab still says `Board`: that names the place,
+     this names what is in it. */
   const bandTitle = registered.find((p) => p.path === projectValue)?.name ?? 'All projects';
 
   /* How many filters are set, for the filter button's badge and raised look, and for whether Clear all does anything. Off `projectValue` — the
@@ -613,12 +615,12 @@ export default function BoardView({ source }: { source: SourceSection }) {
 
   return (
     <div className="board">
-      {/* The page header is a band, not a card (DESIGN.md §8.2/§8.3): the
+      {/* The page header is a band, not a card (DESIGN.md §8.3): the
           19/500 title alone — no count line under it, which the title naming
           the scope made redundant — then right-aligned the
           plan-review chip, the 36 px search field, the filter track — `FilterBar`: the
           funnel that opens the Filters panel, `Sort: <key> (<dir>)` and the
-          button that opens Sort by — and, last, the page's ONE ink chip,
+          button that opens Sort by — and, last, the band's ONE ink chip,
           Orchestrate. */}
       <Band title={bandTitle}>
         <PlanReviewChip
@@ -695,7 +697,7 @@ export default function BoardView({ source }: { source: SourceSection }) {
         {/* Task 13: the "drain this project's groomed queue" control. `showOrchestrate` (computed above) is its show-rules — a narrowed board and
             the environment ladder; a live or starting run blocks only the sheet's Execute side — and hiding is decided here, before anything renders. The disabled half is
             `GatedChip` (#272), the one implementation it shares with DispatchButton: the visibility block is re-asked (bug-16) and sync-off is not.
-            task-37 drew it as the page's one ink chip (DESIGN.md §8.3). */}
+            task-37 drew it as the band's one ink chip (DESIGN.md §8.3). */}
         {showOrchestrate && (
           <GatedChip
             variant="ink"

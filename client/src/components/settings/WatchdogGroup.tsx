@@ -263,7 +263,7 @@ export function WatchdogGroup({ onOpenWatchdog }: { onOpenWatchdog?: () => void 
           §8.6). The sentence used to end by naming Runs › Watchdog and leaving
           the reader to find it; the rail can name that destination now, so this
           row opens it through the rail's own section setter rather than
-          describing where it is. One row rather than two because both sentences
+          describing where it is, so the link and the rail cannot disagree. One row rather than two because both sentences
           still answer the same question a person arriving here has — where does
           this live, and where do I watch it work. */}
       {/* The live status line (brief; mock `Idle · checked 12 s ago`): the sweeper's phase as the Runs monitor words it (`stateWord`, one wording for

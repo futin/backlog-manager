@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { readStyles, ruleBlocks } from '../helpers/css-rule';
 
 /**
- * task-40's test cases 7 and 8 — DESIGN.md §8.8's moving elements (three until
- * the wordmark's cursor made four), and the one mechanism that silences them all.
+ * task-40's test cases 7 and 8 — DESIGN.md §8.8's moving elements and the one
+ * mechanism that silences them all.
  *
  * Why this reads the stylesheet as text rather than computing styles: jsdom
  * evaluates no media query in `getComputedStyle`, so a `prefers-reduced-motion`
@@ -60,8 +60,8 @@ const blocks = reducedMotionBlocks();
  * is the rule the design section states: the flag is needed only where the
  * unconditional rule outranks the override. `.board-card-stage-glyph`'s is two
  * classes deep (`.board-card-stage .board-card-stage-glyph`), so source order
- * cannot win; the four in the table each share their own selector with the
- * rule they correct, and come after it.
+ * cannot win; each one in the table shares its own selector with the
+ * rule it corrects, and comes after it.
  */
 const MOVERS = [
   {

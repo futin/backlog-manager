@@ -192,6 +192,7 @@ export function SourcesGroup({
         )}
       </SettingsRow>
 
+      {/* Read-only like the rest, and with no `.set-link`: GitLab has no page of its own here, and what it polls is set in Jira › Setup › Repositories. */}
       <SettingsRow name="GitLab" hint={<Lines lines={gitlabHint} />}>
         <StatusPill tone={gitlabPill.tone} word={gitlabPill.word} />
       </SettingsRow>

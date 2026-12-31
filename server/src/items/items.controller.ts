@@ -43,8 +43,7 @@ export class ItemsController {
    * that any surface stating a consequence split it. A docstring on the
    * transport is the wrong place to restate a two-branch rule that will drift
    * from the one copy of it, so this points at `uncommitted.util.ts`'s header
-   * and docs/subsystems/invariants.md's "One question, two fates" instead —
-   * the body now carries each row's fate as `absent`, the subset of `paths`
+   * instead. The body now carries each row's fate as `absent`, the subset of `paths`
    * `main` does not hold, and the rule for stating it lives there too. (Review
    * round 2: this comment was the rule's own first counter-example, shipped
    * in the commit that wrote the rule.)
@@ -74,11 +73,11 @@ export class ItemsController {
   }
 
   /**
-   * Who holds one item, or `null` — the eighth item route (task-46) and the
+   * Who holds one item, or `null` — an item route (task-46) and the
    * only READ among the claim protocol's.
    *
-   * A GET, and therefore in THIS controller rather than beside the eight
-   * writes: it starts nothing, reads no caller-supplied path (`project` has to
+   * A GET, and therefore in THIS controller rather than beside the
+   * writes (`items-write.controller.ts`): it starts nothing, reads no caller-supplied path (`project` has to
    * match a registry entry exactly), and discloses strictly less than
    * `/api/items` already does to any same-origin reader. That is the same
    * reasoning `uncommitted` above carries for being unguarded.

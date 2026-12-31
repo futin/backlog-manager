@@ -233,7 +233,7 @@ describe('runs list bounded-scroll stylesheet rules (task-16)', () => {
   });
 });
 
-/* 2026-09-17: the wide board. The figure strip stands as a 320 px right rail once the BOARD is 1400 px wide (DESIGN.md §8.4.1, "Wide"), and every one of
+/* 2026-09-17: the wide board. The figure strip stands as a 320 px right rail once the BOARD is 1400 px wide (DESIGN.md §8.4, "The wide board"), and every one of
    the things deciding that is invisible to jsdom for the same reason the cases above are: a container query is layout. What these pin is the text — that
    the query exists once, that the grid lives only under it, that the strip is placed one figure wide in column two, and that the measuring frame is the
    container and nothing above it is. The last of those is the one that fails silently in the wrong direction: `container-type: inline-size` applies layout

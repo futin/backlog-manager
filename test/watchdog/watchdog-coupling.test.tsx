@@ -21,8 +21,11 @@ import type { OrchestratorRun } from '../../shared/types';
  * other a Nest app in node and no single `it` can hold both.
  *
  * What the two halves together assert, and why it needs saying in a file of
- * its own: **the board offers a hand resume exactly when the watchdog will not
- * spawn one.** That sentence is the only thing standing between a person's
+ * its own: **with no stop on file, the board offers a hand resume on exactly the
+ * rows where the watchdog has stood down.** Under a stop neither side acts, so
+ * the runs offering a Resume are a subset of those the sweeper will not spawn
+ * for, never a superset: the safe direction, since the hazard is a second spawn.
+ * That sentence is the only thing standing between a person's
  * click and the sweeper's next tick both driving `--resume` into the same
  * `run.json` — `AgentsService.resume()` refuses a *fresh* run, not a second
  * resume of a crashed one, and grace is a backoff measured from the last
@@ -35,7 +38,7 @@ import type { OrchestratorRun } from '../../shared/types';
  * task-37 deleted the client surface this suite used to drive (`RunStrip`'s
  * crashed strip), leaving the coupling vacuously true for two merges and this
  * file standing on a source scan alone. task-38 restored it in the place
- * DESIGN.md §8.4.1's moved-rules table names: the Runs detail sheet's head,
+ * DESIGN.md §8.4.1's moved rules name: the Runs detail sheet's head,
  * which is `RunControls`.
  *
  * So the rendering leg below renders `RunControls` for a crashed run in each

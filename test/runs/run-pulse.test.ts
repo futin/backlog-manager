@@ -7,7 +7,7 @@ import rawFixture from '../fixtures/orchestrator-run.json';
 import type { OrchestratorRun, OrchestratorRunsPayload, StartingRun } from '../../shared/types';
 
 /**
- * `runsWorking` — the one answer the rail's wordmark cursor blinks on (.claude/DESIGN.md §8.0, dashboard-redesign-ports task 4).
+ * `runsWorking` — the one answer the rail's wordmark cursor blinks on (.claude/DESIGN.md §8.8, dashboard-redesign-ports task 4).
  *
  * The case this suite exists for is the crashed one. A run whose file still says `running` but whose heartbeat has gone stale is crashed, not working
  * (`isCrashed`, lib/run-watchdog.ts), and a cursor that kept blinking for it would tell a person glancing at the rail that work is happening on a run the

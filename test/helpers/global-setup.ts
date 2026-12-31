@@ -68,8 +68,8 @@ export default async function globalSetup(): Promise<void> {
   // lands inside one per-run root that `global-teardown.ts` removes (#243 — `tmp-root.ts` has the incident and the reasoning).
   process.env.BM_JEST_TMP_ROOT = claimTmpRoot();
   // Third job: the one memory replica set every suite file's own database lives on (spec "Testing"). A replica set, not a bare `mongod`, because the code under
-  // test uses transactions and the settings writer's compare-and-swap. Started once here and published through the REAL `process.env`, like `TZ` above: forked
-  // workers inherit it. The base is split in two because each suite file appends its own database name between them (`test/helpers/env.ts`, `mongo.ts`).
+  // test uses transactions. Started once here and published through the REAL `process.env`, like `TZ` above: forked workers inherit it. The base is split in
+  // two because each suite file appends its own database name between them (`test/helpers/env.ts`, `mongo.ts`).
   // The binary is cached under `~/.cache/mongodb-binaries` (what CI caches), not the default `node_modules/.cache`, which a clean install wipes.
   process.env.MONGOMS_DOWNLOAD_DIR ||= join(homedir(), '.cache', 'mongodb-binaries');
   const replSet = await MongoMemoryReplSet.create({ replSet: { count: 1 } });

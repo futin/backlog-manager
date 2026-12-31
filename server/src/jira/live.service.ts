@@ -46,10 +46,11 @@ const same = (a: SeqPair, key: string, sessionId: string): boolean => a.key === 
 
 /**
  * Which Jira tickets have a session linked to them — live and ended (Jira sessions, spec §5; it grew out of phase 5's memory-only live map). The state is the
- * link store (`links.repository.ts`; `~/.backlog-manager/settings/jira-links.json` is only the first-boot import's source) held in memory: it is loaded once at the import's step 5 and every change but a
- * `starting` reservation is written through to Mongo — per document, an upsert or a delete, through three `WriteThrough`s (the links, and the `suppressed`
- * and `neverLink` pairs). A write that fails is logged and costs nothing else — the memory is the truth for this run of the server, and a launch must never
- * fail because its history could not be saved. Keeping it free of `agents/` and of the poller means `jira/` gains no new
+ * link store (`links.repository.ts`; `~/.backlog-manager/settings/jira-links.json` is only the first-boot import's source) held in memory. A stored link
+ * outlives the process it names, so nothing on load says it still runs: the reconciler judges it from the rows. It is loaded once at the import's step 5 and
+ * every change but a `starting` reservation is written through to Mongo — per document, an upsert or a delete, through three `WriteThrough`s (the links, and
+ * the `suppressed` and `neverLink` pairs). A write that fails is logged and costs nothing else — the memory is the truth for this run of the server, and a
+ * launch must never fail because its history could not be saved. Keeping it free of `agents/` and of the poller means `jira/` gains no new
  * dependency: `AgentsModule` already imports `JiraModule`, so the dispatch reserves, confirms or releases through this provider, the reconciler reads
  * `confirmed()` and ends entries, and the controller composes `live` / `session` from `snapshot()`. The poller never sees it.
  *
@@ -59,12 +60,15 @@ const same = (a: SeqPair, key: string, sessionId: string): boolean => a.key === 
  * and eviction count both maps. `unlink` refuses a `reply` link too: it is ended from the mention, never removed by hand.
  *
  * The Run gate is `run`-only, and quiet-only for a Run (spec 2026-11-17-jira-quiet-run-gate-design.md): a live Run on the key refuses the next one until
- * every live Run there yields (`runYields`), while a review keeps the strict one-run check. A Run is `starting` from `reserve` until `confirm` hands it the
- * dashboard's session id; `reserve` is a synchronous check-and-set, so two concurrent dispatches for the same key cannot both pass it, and it ignores `branch`
- * and `manual` links, which the user started outside this board. `get`, `snapshot`, `confirmed` and `hasConfirmed` read the `run` entries alone, for the same reason: their readers (the gate, Stop's
- * starting check, the run chip) are about the Run on the key, and a detected branch link showing through them would block a Run or offer a Stop that is not
- * the board's to give. `release` undoes a reserve whose spawn started nothing and refuses to touch a confirmed entry — a late failure path must never drop a
- * session that did start. `keepUnanswered` is the other failure (#877): a spawn that never said what it did keeps its key for `RUN_STALE_MS`.
+ * every live Run there yields (`runYields`). A review (`reserve(…, 'review')`) is judged by where the key's sessions sit instead: a starting reservation,
+ * another live review on the key, or a live Run that `locate` cannot place, refuses it, and a located Run is left to dispatch's branch gate, since a Run
+ * that has since moved off the MR's branch is no reason to hold a review. A Run is `starting` from `reserve` until `confirm` hands it the dashboard's
+ * session id; `reserve` is a synchronous check-and-set, so two concurrent dispatches for the same key cannot both pass it, and it ignores `branch` and
+ * `manual` links, which the user started outside this board. `get`, `snapshot`, `confirmed` and `hasConfirmed` read the `run` entries alone, for the same
+ * reason: their readers (the gate, Stop's starting check, the run chip) are about the Run on the key, and a detected branch link showing through them would
+ * block a Run or offer a Stop that is not the board's to give. `release` undoes a reserve whose spawn started nothing and refuses to touch a confirmed entry —
+ * a late failure path must never drop a session that did start. `keepUnanswered` is the other failure (#877): a spawn that never said what it did keeps its key
+ * for `RUN_STALE_MS`.
  *
  * The dashboard rows the reconciler last read live here too, in memory only (`setRows`, `rowFor`, `reachable`), with the time a Jira page was last read
  * (`notePageRead`, `pageOpen`), which sets the reconciler's pace. None of it is persisted: it is a cache of the dashboard's state, never a link.

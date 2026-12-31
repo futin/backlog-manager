@@ -8,6 +8,8 @@ import type { OrchestratorRunsPayload, PrRepoView, ProjectSummary, PullRequestsP
  * hub-widgets.ts — this board's four Lookout hub tiles, served as widget catalog contract v1 under `/api/hub/widgets` through the `lookout-widgets`
  * package (#249, docs/subsystems/api.md#hub--hub-widgets).
  *
+ * The package declares its types only through `package.json#exports`, which `moduleResolution: "bundler"` reads.
+ *
  * **Read-only, and that is the point, not a v1 shortcut.** The package does no authentication, and Lookout's POST is server-to-server with no `Origin`
  * header, so an action route here could not pass the guard every other POST in this server carries (`SameOriginPostGuard`) — it would have to be a write
  * path with no guard at all, and the item files and the tracker are written only through guarded routes and the skills. No widget declares an action, so
@@ -18,11 +20,11 @@ import type { OrchestratorRunsPayload, PrRepoView, ProjectSummary, PullRequestsP
  *
  * **The `prs` tile goes through `PullRequestsService.list()`, so a hub poll can READ GitHub**: `list()` re-reads every repo older than `PR_TTL_MS`. That
  * makes the hub the PR cache's second on-demand reader beside the shell's `PullRequestsProvider` — accepted, because a cache peek would leave the tile empty
- * whenever no board tab is open, which is the normal case when looking from the phone (docs/subsystems/api.md#hub--hub-widgets).
+ * whenever no board tab is open, which is the normal case when looking from the phone.
  * The TTL and the shared in-flight read keep a board tab plus the hub at one query per repo per minute.
  *
  * The client has no URL routing, so a tile opens `/` unless the one deep-link reader (`client/src/lib/deep-link.ts`) has a page for it: `run` opens
- * Runs › History and `prs` GitHub › PRs; `open-total` and `projects` span every source, so `/` is their page.
+ * Runs › History and `prs` GitHub › PRs (#328); `open-total` and `projects` span every source, so `/` is their page.
  * No `icon` either: the board's favicon is a `data:` URI in `client/index.html` and the contract wants a relative path — an invalid icon is dropped anyway.
  *
  * The reductions are small exported pure functions so the suite hits them directly; `createBacklogHub` only wires them to the getters.

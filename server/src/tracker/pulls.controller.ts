@@ -20,9 +20,13 @@ import {
  * auto-merge, update-branch, nothing else. Every one is a GitHub API call made by `PullRequestsService` through the one `GithubClient`; none runs git, so "the server
  * never writes git" holds.
  *
- * `GET /api/prs` is unguarded, like every read here. The three POSTs each carry `SameOriginPostGuard` per route — `application/json` and a same-origin
+ * The count is the rule. A token that can merge into somebody's main is the sharpest thing this server holds, so what it may do with it stays countable: close,
+ * reopen, approve, comment, edit, label or branch delete would be a new rule, never another route that fits the pattern.
+ *
+ * `GET /api/prs` is unguarded, like every read here. The four POSTs each carry `SameOriginPostGuard` per route — `application/json` and a same-origin
  * `Origin`, 403 otherwise — the guard every other state-changing route carries; the Host allowlist is global and has answered before any handler runs, so a
- * tailnet host it admits may merge exactly as loopback may.
+ * tailnet host it admits may merge exactly as loopback may. There is no loopback-only rule for these: the person on the tailnet is the same person, and a write
+ * the board offers on one host and refuses on another would be a board that lies about what its buttons do.
  *
  * The order is the contract: guard → validate (`400`, here, naming the field) → the service's ladder (`404` repo not registered, `503` no token, then inside
  * the per-PR chain `409` sync off and `429` asleep) → GitHub. A malformed body is wrong whatever the environment, so it never reads as an environment fact.
@@ -106,7 +110,7 @@ export class PullsController {
 
   /**
    * `POST /api/prs/refresh` — `{ repo? }`; `200` the fresh `PullRequestsPayload`. Unnamed forces every repo the list reads, named forces that one. A read, not a
-   * write: it asks GitHub and changes nothing there, so the "three writes" rule holds. Guarded all the same, because it spends GraphQL budget on a cross-origin
+   * write: it asks GitHub and changes nothing there. Guarded all the same, because it spends GraphQL budget on a cross-origin
    * form's say-so otherwise. 400 here for a malformed `repo`, then the service's 404 / no-token ladder.
    */
   @Post('refresh')

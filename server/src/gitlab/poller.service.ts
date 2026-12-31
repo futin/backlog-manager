@@ -44,6 +44,8 @@ import { DatabaseUnavailableError } from '../database/database-unavailable.error
  * reads `JiraConfigRepository.read().repos` per sweep and hears a repos save through `JiraLiveService.onReposChanged`, the callback list that exists so `jira/` names
  * nobody who listens.
  *
+ * It is a cache because a read per request would be a GitLab request per ticket per render.
+ *
  * **Failure keeps the last good answer.** A project whose list read fails keeps its MRs and its `polledAt` as they were and records the failure beside them;
  * a detail read that fails keeps that MR's last good pipeline. The Jira poller's reasoning: a list that empties on a blip makes every chip on the board
  * vanish and flash back on the next sweep, which reads as the work disappearing — while a `polledAt` that stops moving is the honest way to say "this is
@@ -603,6 +605,7 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
           await this.listFailed(run, target.path, prev, res);
           return;
         }
+        // Unlike the detail and discussions reads, not held to `requireData`: a 2xx that is no array reads as no MRs and replaces the cached ones.
         const list = Array.isArray(res.data) ? res.data : [];
         rows.push(...list);
         if (list.length < GITLAB_PER_PAGE) break;
@@ -728,7 +731,8 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
 
   /**
    * Up to `GITLAB_REVIEW_PAGES` pages of discussions, then one fold. Every page must answer 200 with an array (`requireData`) or the whole read fails
-   * — a fold is never built from a partial set, and only a real `[]` says there are no discussions. A page shorter than `GITLAB_PER_PAGE` ends it; a third
+   * — a fold is never built from a partial set (two pages of three could read `clean` about an MR that is not, the one answer that makes a person stop
+   * looking), and only a real `[]` says there are no discussions. A page shorter than `GITLAB_PER_PAGE` ends it; a third
    * page that is still full means there may be more unread (`capped`), and the fold is told so.
    * Failure handling mirrors the detail read: 429 opens the window and stops the sweep, 401 re-reads the identity, an unanswered status is recorded once.
    */

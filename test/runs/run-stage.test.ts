@@ -244,8 +244,8 @@ describe('runStatusChip', () => {
  * `undefined` for every finished run is the interesting verdict, and it is a
  * READING rather than a gap: `.ui-dot`'s base rule paints `--ink3`, and
  * §8.4.1's own argument for printing the status WORD beside the dot is that
- * "a dot alone cannot tell `done`/`aborted`/`failed` apart, and three colours
- * of the same dot is the encoding §5 rules out". A map that gave each of the
+ * "a dot alone cannot tell done from aborted from
+ * failed (§5)". A map that gave each of the
  * three a tone would satisfy every rendering test on this board and quietly
  * undo that argument, which is why it is pinned here rather than left to the
  * component suites.

@@ -311,6 +311,8 @@ export class AgentsController {
    * `AgentsService` ⇄ `WatchdogService` cycle that injecting `WatchdogService`
    * into the service would create, fire-and-forget with no accompanying
    * `tick()` because the run this just resumed is fresh again, not crashed.
+   *
+   * No starting mark, unlike `orchestrate`: a resumed run already has a run file, so the board lists it and was never blank.
    */
   @UseGuards(SameOriginPostGuard)
   @Post('resume')
@@ -492,6 +494,8 @@ export class AgentsController {
    * A save while Mongo is down is a 503 `{ error: 'database unavailable' }`, and one over a `watchdog.json` the first-boot import refused answers the import
    * copy (503, #641's rule moved to the import); a save that lost its compare-and-set twice is a 409. Each throws before `configure` arms or ticks.
    */
+  // Guarded because a save changes this server's own spawn cadence and can itself kick an immediate spawn (`WatchdogService.configure`):
+  // a cross-origin page must drive neither.
   @UseGuards(SameOriginPostGuard)
   @Post('watchdog/config')
   @HttpCode(200)

@@ -30,7 +30,8 @@ import { numberHeader, raceDeadline, startDeadline, transportMessage, type Deadl
  *    DNS, a dropped socket, a deadline (rule 4) — is the one exception and it
  *    is caught here too, surfacing as `status: 0` with the message in `error`.
  *    So does a GET whose 2xx body cannot be read (`unreadable`, #865): it did not succeed, and no caller has to notice that for itself.
- *    A GraphQL query is a POST and keeps its status, with `data: null` and `error` set, which its callers check.
+ *    A GraphQL query is a POST and keeps its status, with `data: null` and `error` set, which its callers check — a GraphQL read added later must too,
+ *    since its status alone reads as a success.
  * 4. **Every call carries a deadline** (#584) — `GITHUB_TIMEOUT_MS`, a
  *    `setTimeout` plus an `AbortController` raced against the call and its
  *    body read, the Jira and GitLab clients' shape and for their reason: not

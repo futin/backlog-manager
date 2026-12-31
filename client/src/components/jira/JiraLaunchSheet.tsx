@@ -89,12 +89,15 @@ export const PREVIEW_SETTLE_MS = 350;
  * known) and `Move to` (`leave as is` is `transitionId: null`). Neither is applied by this file: the server does it BEFORE the spawn — assign, then
  * transition, then the session — so a write that landed stands if the spawn then fails, and the refusal says so (`jiraWritesStand`).
  *
- * **Open in: Dashboard | Desktop** is the board `LaunchSheet`'s control (the §8.2/§8.6 pill `Segmented`), drawn only while home's dashboard says
+ * **Open in: Dashboard | Desktop** is the board `LaunchSheet`'s control (the §8.6 pill `Segmented`), drawn only while home's dashboard says
  * `desktopAvailable`, for any action, and preselected from the ticket's last linked session's `surface` when it names one, else from the dashboard's
  * `launchSurfaceDefault` — seeded once, the first render the status is known, never from this board's Settings. Without it no `surface` is sent. The
  * dashboard runs a desktop launch's first turn headless and then hands it to the app, so permissions, model and effort still apply to that turn; only remote
  * control does not (the dashboard forces it off), so its Switch is disabled and reads Off. The session still has an id and a live entry, so the started state
  * links to it like any other.
+ *
+ * **No machine picker.** Start stays Home-only under multi-dashboard and `dispatch-jira` takes no `machine`: the mapped repository is a path in this machine's
+ * Jira settings and means nothing on another.
  *
  * **A ticket that already had a session opens from that session's setup** (#503): Open in, the repository and the branch (Continue on its branch), each
  * resolved on its own against live state — the repository only when the project still maps it, Open in only while the control is drawn, the branch only

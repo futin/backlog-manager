@@ -126,7 +126,7 @@ export function stubIssue(key: string, snapshot: { summary: string; type: string
 }
 
 /**
- * An off-board lane's parent as an issue, for its Agents-deck card (`.claude/DESIGN.md` §8.9.1): Timify
+ * An off-board lane's parent as an issue, for its Agents-deck card: Timify
  * names a sub-task's branch — and so its session link — after the PARENT, which no loaded list holds; the board draws it only as the lane head a card
  * names. It is `stubIssue`'s shape, built from the lane's stub rather than a link snapshot, so the stub's own type and status objects stand in for the
  * snapshot's bare name — no glyph is re-read from a name when the board already holds the real one. Nothing is invented: a null type reads as `stubType('')`

@@ -71,7 +71,7 @@ describe('containers in the stylesheets', () => {
   });
 });
 
-/** The page caps its single-column panes at a readable measure, but the Ticket tab is two columns and takes the main area's whole width (DESIGN.md §8.9.2). */
+/** The page caps its single-column panes at a readable measure, but the Ticket tab is two columns and takes the main area's whole width. */
 describe('Jira ticket page pane width', () => {
   const at = (selector: string): number => rules.findIndex((r) => r.selector === selector);
   const capped = '.jira-page-body .jira-tabpanel';

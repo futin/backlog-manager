@@ -61,16 +61,14 @@ import { PollChain } from '../poll-chain.util';
  * ## The cache, and why this one is allowed to exist
  *
  * **In memory, per repo, lost on restart, rebuilt by the first sync.** This is
- * one of the three caches in the server whose AGE IS A RENDERED VALUE (the Jira
- * board caches in `jira/poller.service.ts` and the PR cache in `pulls.service.ts` are the others): `polledAt` travels
+ * one of the five caches in the server whose AGE IS A RENDERED VALUE (CLAUDE.md names them): `polledAt` travels
  * in `ProjectSummary` and the board draws it (spec §5.5). It exists because
  * GitHub's hourly rate limit makes a per-request fetch impossible — one board
  * render would be one request per project — and its age being visible on the
  * board is what keeps it honest.
  *
- * The registry's "re-read per request, never cache" rule is UNTOUCHED, and so
- * is `resolveSource`'s. This poller re-reads both on every tick; what it keeps
- * is the ISSUES, which are the one thing here that lives behind a network call
+ * The registry and `resolveSource` are still never cached: this poller
+ * re-reads both on every tick. What it keeps is the ISSUES, which are the one thing here that lives behind a network call
  * with a budget.
  */
 
@@ -499,7 +497,8 @@ interface RepoState {
    */
   issueWrites: Map<number, number>;
   commentWrites: Map<number, number>;
-  /** The newest `updated_at` the repo-wide LIST read of issues has returned, pull request rows included (#876), sent (through `sinceFor`) as the next ISSUES poll's `since`. `null` before the first
+  /** The newest `updated_at` the repo-wide LIST read of issues has returned, pull request rows included (#876, why: see `pulls` below), sent (through
+   * `sinceFor`) as the next ISSUES poll's `since`. `null` before the first
    *  sync, which is what makes that sync a full one. It means "everything up to here has been read from the list", which only that read can prove, so only
    *  `absorbIssues` moves it: a write that moved it cold made the first sync skip almost the whole backlog until the next restart (#852). A list read that
    *  failed part-way leaves it at the last row it returned, which is right as it is — the list is oldest first, so the retry goes on from there. */
@@ -1250,12 +1249,12 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
 
   /**
    * The refusal for a project whose repo's sync is `off` (#17, spec §8), or `null` — a files, unsupported or store-less project, or a repo at any other
-   * interval. The ONE home of that sentence on the server: the write routes, dispatch, orchestrate, resume and abort all call this and none of them composes the
-   * words (the client's `syncOffReason` pins the same literal from its side). Resolved the way `connectedRepos` resolves a project, per call, so a marker
-   * committed or removed a second ago answers correctly.
+   * interval. The ONE home of that sentence on the server: every refusal of a repo that is `off` on THIS machine calls this or `syncOffBlocks` and none
+   * composes the words; `offers.service.ts` words another machine's (the client's `syncOffReason` pins the same literal from its side). Resolved the way
+   * `connectedRepos` resolves a project, per call, so a marker committed or removed a second ago answers correctly.
    *
-   * Why `off` refuses writes at all: the cache is frozen, so a write would be judged against a picture of the issue that may be hours old — a claim race
-   * decided against a comment list nobody has re-read — and the board would not show the write's own result until sync came back on.
+   * Why `off` refuses writes at all: the cache is frozen, so a write would be chosen from a picture of the issue that may be hours old — an item that looks
+   * free and that another machine has claimed since — and the board would not show what others do to the item after the write until sync came back on.
    */
   async syncOffBlock(projectPath: string): Promise<string | null> {
     return (await this.syncOffBlocks([projectPath])).get(projectPath) ?? null;
@@ -1612,7 +1611,9 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * each reader. A reader-side "ignore a claim with a lower live rival" was
    * weighed and rejected: once the winner releases, the ghost is the lowest
    * unreleased claim and is drawn as the holder again — and the cache itself
-   * would still be wrong.
+   * would still be wrong. A periodic full resync was rejected too: a ghost would
+   * live a whole resync period, at a cost that scales with the repo's comment
+   * count rather than with what is held.
    *
    * **Cost.** Only issues with an unreleased claim are asked about, so a repo
    * with nothing running costs zero extra requests, and each re-check is
@@ -1847,10 +1848,10 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    *
    * Only a limit (`failureVerdict`'s non-null `sleepUntil`, hourly or secondary) goes through `handleFailure` and returns `false`, asking about no further PR
    * this tick: it is a fact about the whole repo's budget, and a limited repo must not spend more requests. Every other failed answer — a `404`, a 5xx, a
-   * transport failure, a 401 or 403 that is not a limit — is a fact about one PR (#421): the repo-wide reads that just succeeded prove the REPO is readable,
-   * so `access` and `detail` stay as they read, and the next PR is still asked about, since stopping would starve every later issue's base behind one PR that
-   * keeps failing. The base stays unknown, the label stays read, and that PR is asked about again after `PULL_BASE_RETRY_MS` (#867), a `404` included: until
-   * then a sync skips it and goes on to the others. A token really revoked is recorded by the next sync's issues read.
+   * transport failure, a 401 or 403 that is not a limit — is a fact about one PR (#421, #441): the repo-wide reads that just succeeded prove the REPO is
+   * readable, so `access` and `detail` stay as they read, and the next PR is still asked about, since stopping would starve every later issue's base behind
+   * one PR that keeps failing. The base stays unknown, the label stays read, and that PR is asked about again after `PULL_BASE_RETRY_MS` (#867), a `404`
+   * included: until then a sync skips it and goes on to the others. A token really revoked is recorded by the next sync's issues read.
    */
   private async learnReviewBases(repo: string, token: string, state: RepoState): Promise<boolean> {
     for (const issue of [...state.issues.values()].sort((a, b) => a.number - b.number)) {

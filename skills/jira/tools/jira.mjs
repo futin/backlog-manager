@@ -397,8 +397,10 @@ const BRANCH_CHARSET = /^[A-Za-z0-9._/-]+$/
 
 /**
  * Table A — a copy of `branchNameProblem` in shared/jira-branch.ts, not an import: no skill's `tools/` imports `shared/` (an installed skill is a standalone
- * copy of the pushed HEAD with no path back to it). A rule changed there has to be changed here by hand; this suite pins the same rows. Why `name` cannot be
- * a branch, or `null` — first hit wins. The allowlist is narrower than git's on purpose: the name rides a shell command line in the spawn prompt.
+ * copy of the pushed HEAD with no path back to it). A rule changed there has to be changed here by hand; this suite pins the same rows. The check is not
+ * redundant with the server's: a person can paste the prompt into a terminal and edit the line, and this tool is the last thing between that line and `git
+ * worktree add`. Why `name` cannot be a branch, or `null` — first hit wins. The allowlist is narrower than git's on purpose: the name rides a shell command
+ * line in the spawn prompt.
  */
 export function branchNameProblem(name) {
   if (name === '') return 'is empty'

@@ -42,7 +42,8 @@ export const JIRA_DETECT_READS_PER_TICK = 5;
  */
 export const JIRA_DETECT_RETRY_MS = 5 * 60_000;
 
-/** The two statuses that mean a session is still doing something — the test `ItemsAbortService` case B already makes, and for the same reason. */
+/** The two statuses that mean a session is still doing something (`ItemsAbortService` case B makes the same test). Only these keep a link live: the dashboard
+ *  keeps an exited session as `idle` for its whole lookback, so a row being present proves nothing and only "not busy" reads as ended. */
 const ACTIVE = new Set(['working', 'question']);
 
 /**
@@ -78,6 +79,8 @@ function worksAgain(link: JiraLink, row: DashboardRow | undefined, readAt: numbe
  * and ends NOTHING — lost contact is not evidence about any session, and the 8-hour expiry is the floor. For each live entry that holds a session id: a
  * `working` or `question` row clears its Quiet mark; any other row, at any age, or — past the grace — no row in a list shorter than the cap (`gone`), is Quiet — marked on the
  * first such tick, and ended (`idle`, or `gone`) once that mark is JIRA_QUIET_MS old. A full list proves nothing about an absent session, so it is left alone.
+ * The mark has its own clock because a session is quiet after every finished turn: ending on the link's age alone would end it between two turns of one
+ * conversation.
  * Never touched: a `starting` entry (no session id — its own Start or `RUN_STALE_MS` settles it) and an entry younger than the grace whose row is absent.
  * Then, C5: an ENDED entry whose row is `working` or `question` again, in a list read after the end and not `stopping`, is re-attached (`worksAgain`) — its
  * own entry re-opened, the 8-hour clock restarted — so a session the user resumed comes back without the history growing, and one the user just stopped does

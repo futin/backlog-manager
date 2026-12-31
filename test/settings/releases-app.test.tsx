@@ -9,7 +9,7 @@ import { App } from '../../client/src/App';
 import type { ReleasesResponse } from '../../shared/types';
 
 /*
-  The version chip and the What's new drawer as the SHELL wires them (docs/subsystems/releases.md): `AppShell` owns ui-kit's `useWhatsNew` under this
+  The version chip and the What's new drawer as the SHELL wires them: `AppShell` owns ui-kit's `useWhatsNew` under this
   board's own storage key, and the drawer, which it renders outside the rail. The hook's own behaviour — no timer, a failed or malformed read keeping the
   last answer — is ui-kit's suite's; what is here is that the shell passes the key this board always used and wires the chip and the drawer to it.
   Through `<App />` because `AppShell` is unexported, with `nav.test.tsx`'s stubs for the two sections that would otherwise fetch, and a `fetch` routed by

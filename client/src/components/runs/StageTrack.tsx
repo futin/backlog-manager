@@ -155,12 +155,12 @@ import { useTimeZone } from '../../hooks/TimeZoneContext';
  * an array this function would then throw away.
  */
 /**
- * The four states a node is DRAWN in — `StepperDot`'s three plus `skipped`,
+ * The five states a node is DRAWN in — `StepperDot`'s four plus `skipped`,
  * the one this component derives for itself (see the file header for why it
  * is not a lib concern).
  *
  * Only `fixing` can ever be `skipped`, which is the design's own scope
- * (§8.4.3: "skipped — `fixing` on a run that ran no fix loop"), and the three
+ * (§8.4.3: a `fixing` node on a run that ran no fix loop), and the three
  * conditions are each load-bearing:
  *
  *  - `state === 'hollow'` — a node the item actually arrived at is `filled`

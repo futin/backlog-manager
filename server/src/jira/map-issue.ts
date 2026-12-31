@@ -6,10 +6,11 @@
  * Four decisions carry the design.
  *
  * 1. The Done window lives HERE and only here (§3). A root's done children would otherwise pile up on the board forever, and a query author has JQL for the
- *    rest; dropping at map time means the cache, the board payload and the client never see an expired issue and none of them has a second copy of the 14. The
- *    boundary is inclusive (exactly 14 days old is kept) and it applies to the `done` category alone — a stale `resolutiondate` left by an earlier close must
- *    never drop an issue that has since been reopened. The window falls back to `updated` when Jira recorded no resolution (an issue moved into a done status
- *    by a workflow that sets none). `ctx.now: null` turns it off: the search route is asked for a specific issue and must get it however old it is.
+ *    rest; dropping at map time means the cache, the board payload and the client never see an expired issue and none of them has a second copy of the 14. It
+ *    happens before the caps, so an expired issue never takes a place a live one needed. The boundary is inclusive (exactly 14 days old is kept) and it applies
+ *    to the `done` category alone — a stale `resolutiondate` left by an earlier close must never drop an issue that has since been reopened. The window falls
+ *    back to `updated` when Jira recorded no resolution (an issue moved into a done status by a workflow that sets none). `ctx.now: null` turns it off: the
+ *    search route is asked for a specific issue and must get it however old it is.
  * 2. The sprint is the ACTIVE one, else the last by id (§3). A carried-over issue sits in several sprints at once (the field is an array — P4), and the one a
  *    person means is the one running now; with none running, the most recently created is the nearest to "where this is headed". `pickSprintField` is the same
  *    rule one level up, for the field itself: `gh-sprint` schema, the one NAMED `Sprint` if several, else the lowest numeric id — numeric, because as text

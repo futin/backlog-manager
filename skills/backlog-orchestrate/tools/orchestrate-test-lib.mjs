@@ -32,7 +32,7 @@ delete process.env.CLAUDE_CONFIG_DIR;
 // Every test gets its own throwaway BM_ORCH_HOME (so nothing here ever
 // touches a developer's real ~/.backlog-manager/) and its own throwaway
 // project directory (a real, if empty, git repo — orchestrate.mjs resolves
-// "which project" for every command but `init` by walking up from its own
+// "which project" for every command but `init`, `plan` and `denials` by walking up from its own
 // cwd looking for a .git entry, exactly the way skills/backlog/tools/
 // backlog.mjs's resolveRoot does; see orchestrate.mjs's own comment on why
 // that duplication is deliberate rather than an import). t.after cleans up

@@ -29,12 +29,11 @@ export type DotTone = 'live' | 'paused' | 'warn' | 'crashed' | 'done' | 'ramp-re
  * paints `--ink3`, and that quiet grey is the honest answer for a dot whose
  * subject is in no state worth colouring — a run row's, when its run has
  * finished. Before this, the nearest thing the props could say
- * was `done`, which is `--fill-progress`: the exact token §8.3 gives a LIVE
- * run, so a board with nothing running drew the same green as one mid-run. The
+ * was `done`, which is `--fill-progress`: the exact token a LIVE
+ * run wears, so a board with nothing running drew the same green as one mid-run. The
  * cost of the optional prop is that a mistyped tone name now paints the quiet
  * dot instead of failing to compile; the alternative was a ninth tone whose
- * rule would have duplicated the base's one declaration, which is the synonym
- * §8.2 rules out for tokens.
+ * rule would have duplicated the base's one declaration.
  */
 export function Dot(props: { size?: 8 | 10; breathe?: boolean } & ({ tone?: DotTone } | { hue: number })) {
   const { size = 8, breathe } = props;

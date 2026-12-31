@@ -1,9 +1,9 @@
 // backlog-execute's low-risk diff classifier. After execute opens a PR with `--low-risk-auto-merge`, it runs `low-risk.mjs --base <base>` in its tree and only
 // a verdict of `lowRisk: true` lets it arm GitHub auto-merge. The rule is LISTED OR REFUSED (#911): every file must be a kind this file names — docs, tests or
 // patch source (`kindOf`) — and a path that is none of them refuses the whole change, so a path nobody thought of costs a person one click instead of merging
-// unseen. Markdown an agent reads as instructions (a skill, a command, a rule file, anything in a dot folder) is not docs at any depth (#1030). The lasting
-// description is docs/subsystems/skills.md. The rules must hold on ANY registered project, so nothing here reuses `scripts/ci-scope.mjs`, whose prefixes are
-// this repo's. They are constants, not per-project configuration.
+// unseen. Markdown an agent reads as instructions (a skill, a command, a rule file, anything in a dot folder) is not docs at any depth (#1030). The rules must
+// hold on ANY registered project, so nothing here reuses `scripts/ci-scope.mjs`, whose prefixes are this repo's. They are constants, not per-project
+// configuration.
 //
 // Exit codes: 0 for either verdict (a git failure is a `lowRisk: false` verdict whose reason is git's error, never a crash), 2 for a usage error.
 //

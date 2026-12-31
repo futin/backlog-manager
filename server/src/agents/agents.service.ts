@@ -493,8 +493,9 @@ export class AgentsService {
 
   /**
    * The Claude account picked for Home's launches (Settings › Edit Home), `null` when they run on the dashboard's own default. Every home launch asks here, or
-   * reads the `Machine` it already resolved. An unavailable store is its 503: a launch that cannot learn the pick would spend whatever the default is. The one
-   * caller that passes `homeAloneWhileDown` is Stop, which has to work with the database down and then goes out without an account.
+   * reads the `Machine` it already resolved. An unavailable store is its 503: a launch that cannot learn the pick would spend whatever the default is. Two
+   * callers pass `homeAloneWhileDown` and then get no account: a stopped run's abort launch, which has to work with the database down, and `accountName`, which
+   * only words a refusal.
    */
   private async pickedAccount(opts: { homeAloneWhileDown?: boolean } = {}): Promise<{ id: string; name: string | null } | null> {
     const home = await this.dashboards.machine(undefined, process.env, opts);
@@ -1273,14 +1274,8 @@ export class AgentsService {
       throw new HttpException({ error: gate.reason }, !status.reachable ? 502 : 409);
     }
     if (gate.control === 'disabled') {
-      // Still the same raw string compare against `status.projectPaths`,
-      // deliberately not realpath, and deliberately not a dirName derived
-      // from the path to route around the dashboard's own membership check
-      // — see the "A project the dashboard cannot see cannot be dispatched
-      // to" invariant in CLAUDE.md, which this exists to uphold a second
-      // time for a route dispatchGate itself never sees. `gate.reason` is
-      // `projectDispatchGate`'s own wording, identical to what this line
-      // built by hand before the hoist.
+      // Still `projectDispatchGate`'s raw string compare against `status.projectPaths`, and no dirName derived from the path to get round the dashboard's own
+      // membership check: its doc comment says why. `gate.reason` is that function's own wording, identical to what this line built by hand before the hoist.
       throw new HttpException({ error: gate.reason }, 409);
     }
 
@@ -1424,8 +1419,8 @@ export class AgentsService {
           // which refusals carry the code. This line used to carry both, and
           // bug-21 falsified both at a stroke by adding a lock below and
           // giving it this SAME code. A hand-maintained count of a list that
-          // lives elsewhere is the drift class CLAUDE.md's origin-guard
-          // invariant already records going stale once inside a single
+          // lives elsewhere goes stale, as the list of origin-guarded
+          // routes once did inside a single
           // branch — so the count is gone rather than incremented, and the
           // one place that describes where this code appears is the
           // constant's own doc comment.
@@ -1851,6 +1846,9 @@ export class AgentsService {
     // run-20260905-113818, and they were harmless only because a spend limit
     // killed all three ~600ms in.
     //
+    // The lock cannot see a resume this app never asked for (the dashboard's own session-resume): the driver lease in `orchestrate.mjs` leaves one driver of
+    // those.
+    //
     // Three properties, none of them optional:
     //
     // **Synchronous.** The check and the stamp sit in one run of the event
@@ -2167,13 +2165,12 @@ export class AgentsService {
    * take `orchestrator:queued` off every queue item the run never claimed, and
    * answer the ids whose removal was refused.
    *
-   * **Why the server does it, and not only the driver.** The driver reads a
-   * stop only at its dispatch gates, so a stop pressed at the start of a long
-   * execute session would leave the queue labelled for that whole session —
-   * and a dead driver reads nothing at all. The server holds the token and the
-   * run file's queue, so it can answer "the plan is off" within one request.
-   * The spawned `--abort` repeats the sweep, which is what makes a partial
-   * failure here a warning rather than a fault.
+   * **Why the server does it, and not only the driver.** A dead driver reads
+   * nothing at all, and a live one sweeps only once it reaches its own
+   * `--abort`, so until then the queue would stay labelled. The server holds
+   * the token and the run file's queue, so it can answer "the plan is off"
+   * within one request. The spawned `--abort` repeats the sweep, which is what
+   * makes a partial failure here a warning rather than a fault.
    *
    * **Never-claimed is `claim === undefined`.** An item with a claim has had
    * its label swapped for `in-progress` by the claim itself (§3.3), and one
@@ -2235,7 +2232,8 @@ export class AgentsService {
    * The account a resume goes out on: the one the run's driver session is on, whatever is picked now — a new pick is for new sessions, and moving a run
    * mid-drain would spend a second account's limit on work the first one started. Only a run whose driver cannot be placed takes the pick (Home's, never
    * another local entry's: the run file does not say which card launched it), and only that case reads the store, so a placed run resumes with the database
-   * down. A row that cannot be READ is a refusal, not a fallback: the driver may well be on another account, and the next attempt can ask again. Thrown inside
+   * down. A placed run's account is named even when nothing is picked, because the dashboard's default may have changed while the run was paused. A row that
+   * cannot be READ is a refusal, not a fallback: the driver may well be on another account, and the next attempt can ask again. Thrown inside
    * `resume()`'s try, so the lock is free for that attempt.
    */
   private async resumeAccount(cfg: AgentsConfig, run: Pick<OrchestratorRun, 'driver'>, known?: DriverAccount): Promise<string | null> {

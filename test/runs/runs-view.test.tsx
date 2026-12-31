@@ -899,7 +899,7 @@ describe('RunsView', () => {
   // deliberately so — but what it means moved with task-38, and the move is
   // worth stating: `isLive` no longer decides which SHEET a row is in
   // (`splitLive` does that on presence and status, so a crashed run is a Live
-  // row, which is the whole point of §8.4.1's moved-rules table). What it
+  // row, which is the whole point of §8.4.1's moved rules). What it
   // still decides is the breathing dot, which is the one mark that asserts
   // "this board is hearing from the process right now" — and a `running` run
   // with a silent heartbeat is a crashed process, so breathing for it would
@@ -1895,7 +1895,7 @@ describe('RunsView history paging (task-16)', () => {
     expect(screen.getByTestId('watchdog-state')).toBeInTheDocument();
   });
 
-  // 2026-09-17: the measuring frame the wide-board container query reads (styles.css `.runs-frame`, DESIGN.md §8.4.1 "Wide") wraps HISTORY alone —
+  // 2026-09-17: the measuring frame the wide-board container query reads (styles.css `.runs-frame`, DESIGN.md §8.4, "The wide board") wraps HISTORY alone —
   // Watchdog has no strip to stand as a rail and renders none. A frame is a plain block a later edit can drop without any render changing under 1400 px,
   // which is every jsdom width, so the wrapping itself is pinned here rather than left to the stylesheet guard alone.
   it('History renders inside the measuring frame; Watchdog does not', async () => {
@@ -2234,7 +2234,7 @@ describe('RunsView · a running run whose heartbeat has gone stale', () => {
 
     await userEvent.click(screen.getByTestId(`runs-row-${RUN_LIVE.runId}`));
 
-    // task-38: a crashed run is a LIVE row (§8.4.1's moved-rules table), and
+    // task-38: a crashed run is a LIVE row (§8.4.1's moved rules), and
     // a Live row's earned status reading is a `Pill` rather than the
     // `.runs-status` word a History row carries — a running, fresh run draws
     // no pill at all, so the word only appears where it is earned. The detail
@@ -2634,7 +2634,7 @@ describe('session usage', () => {
 
 /**
  * task-38's own acceptance surface (DESIGN.md §8.4.1, spec §4.1) — the
- * readings shape D introduced, and the moved-rules table's client half.
+ * readings shape D introduced, and the moved rules' client half.
  *
  * These sit in their own describe rather than being folded into the blocks
  * above because what they pin is the SHAPE of the page: which sheet a row is
@@ -2682,11 +2682,8 @@ describe('RunsView · shape D (task-38)', () => {
 
   /**
    * The crashed Live row, and the reason this is ONE assertion over one
-   * element rather than three: §8.4.1's moved-rules table says the three
-   * readings "travel together or the row says less than the strip it
-   * replaces did", and three independent `toHaveTextContent` calls would let
-   * a future edit drop one of them silently while the other two kept the case
-   * green.
+   * element rather than three: the three readings travel together, or the card says less than the strip it replaced did (§8.4.1), and three independent
+   * `toHaveTextContent` calls would let a future edit drop one of them silently while the other two kept the case green.
    */
   it('carries all three of a crashed run’s readings together on one line', async () => {
     const crashedLive: OrchestratorRunsPayload['runs'] = [

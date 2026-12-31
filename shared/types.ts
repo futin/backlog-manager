@@ -229,13 +229,9 @@ export interface BacklogItem {
    * literal in `test/` has to name its source and the compiler is the
    * checklist, the same reason `SectionCounts` spells out every section.
    *
-   * Two readers on the client since task-45, and they are the two worth
-   * knowing about: `deriveAction` (`shared/agent.ts`) answers `null` for any
-   * row that is not `'files'`, which is what hides the dispatch control on a
-   * tracker project, and `lib/tracker.ts` reads `ProjectSummary.source` (not
-   * this one) to decide which projects get a tracker reading. Nothing else
-   * branches on it — the board draws a tracker row exactly as it draws a file
-   * row.
+   * `deriveAction` (`shared/agent.ts`) asks nothing about it, so dispatch is
+   * offered on a tracker row too. The client components that do treat the two
+   * kinds differently read it where they do (`git grep 'item.source'`).
    */
   source: SourceKind;
   /**
@@ -422,6 +418,9 @@ export interface BacklogItem {
    * nothing on a card, and never read as `0`, because an item nobody has scored is not a small one. No dispatch or orchestrator gate reads it. Three limits a
    * person sets do: the Board's `Max points` filter, the Orchestrate sheet's points filter, and a tick's `maxPoints` (`TickConfig`), which leaves an item above
    * it, or one nobody has scored, unexecuted.
+   *
+   * No limit is built in, because a score is a guess made before the work: a gate nobody chose would turn a wrong guess into an item that never runs, or push a
+   * groom to write the number that gets its item through, and the number would stop meaning anything.
    */
   points?: Points;
   /**
@@ -791,9 +790,10 @@ export interface PullRequestRow {
   mergeState: string;
   /** `reviewDecision`; `null` when the repo requires no review. */
   review: 'approved' | 'changes-requested' | 'review-required' | null;
-  /** The head commit's `statusCheckRollup.state`; `none` when the commit has no checks at all; `unknown` when this token may not read them — a
-   *  fine-grained token without `Checks: Read-only` and `Commit statuses: Read-only` on a private repo, which GitHub refuses per field while delivering the
-   *  rest of the PR (`PrRepoView.checksDetail` carries its sentence). Not `none`: the commit may well have checks, so the page claims nothing either way. */
+  /** The head commit's `statusCheckRollup.state`; `none` when the commit has no checks at all; `unknown` when the server could not read them. GitHub refuses
+   *  that field to every fine-grained token on a private repo while delivering the rest of the PR, and the server then reads the Actions runs and commit
+   *  statuses instead, which takes `Actions: Read-only` and `Commit statuses: Read-only` (`PrRepoView.checksDetail` carries the sentence). Not `none`: the
+   *  commit may well have checks, so the page claims nothing either way. */
   checks: 'success' | 'failure' | 'pending' | 'none' | 'unknown';
   /** How many checks the head commit has, and how many of them fail or still run — GitHub's per-state tallies of check runs and status contexts summed
    *  (`checkCounts` in `pulls.query.ts`). `null` whenever `checks` is `none` or `unknown`, and when GitHub sent no tallies: the page then says the bare word.
@@ -803,7 +803,10 @@ export interface PullRequestRow {
   autoMerge: { method: MergeMethod; enabledAt: string } | null;
   /** GitHub's own `viewerCanUpdateBranch`: false when the head is already up to date with its base OR this token may not update it. */
   canUpdateBranch: boolean;
-  /** The session stamp a skill wrote into the PR body, parsed (`parseOriginStamp`), or `null`. Only this goes on the wire: a PR body is public text, can be long, and is not the page's to draw. */
+  /** The session stamp a skill wrote into the PR body, parsed (`parseOriginStamp`), or `null`. Only this goes on the wire: a PR body is public text, can be
+   *  long, and is not the page's to draw.
+   *  The tracker resolves no machine and builds no link: `AgentsModule` imports `TrackerModule`, so the tracker cannot inject `DashboardsService`, and the
+   *  client joins the row with `GET /api/dashboards`. */
   origin: PrOrigin | null;
 }
 
@@ -881,7 +884,7 @@ export interface PrResolvePayload {
 }
 
 // ── Resolve parked items ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-// `docs/subsystems/api.md`. Resolve parked starts one `backlog-resolve` session on an ended run's parked items; the server keeps the in-memory reservation
+// Resolve parked starts one `backlog-resolve` session on an ended run's parked items; the server keeps the in-memory reservation
 // (`agents/resolve-parked.service.ts`) and reads the session's progress file and lock, and says of every parked item whether it still needs work.
 
 /** Where a resolve session is with one item, as it writes it. `checking`, `asks` and `working` are the ones only a live session can be in. */
@@ -1001,7 +1004,8 @@ export interface GitlabMr {
   headSha: string | null;
   pipeline: GitlabPipeline | null;
   keys: string[];
-  /** The CodeRabbit review's facts; `null` is NOT READ (merged, closed, not read yet, never read successfully) and never means "no review" (spec 4.2). */
+  /** The CodeRabbit review's facts; `null` is NOT READ (merged, closed, not read yet, never read successfully) and never means "no review" (spec 4.2). A merged
+   *  or closed MR is not read because it is not worth the three requests. */
   review: GitlabReview | null;
   /**
    * How many files the MR changes, from the detail read's `changes_count` (spec 2026-11-30 §1). `capped` is GitLab's `"1000+"`: the count is a floor. `null`
@@ -1213,7 +1217,9 @@ export interface JiraBoard {
   interval: SyncInterval;
 }
 
-/** Which menu a skill belongs to: a `run` skill starts from a ticket's Run ▾, a `review` skill runs against one open MR from its Review ▾. */
+/** Which menu a skill belongs to: a `run` skill starts from a ticket's Run ▾, a `review` skill runs against one open MR from its Review ▾. A field on one list
+ *  and not a second list: one id space, one order the card slices per group, and a group change keeps the skill's id and position. The cost is that one id can
+ *  be offered in the wrong menu, which is why every surface that starts a skill filters by group. */
 export type JiraSkillGroup = 'run' | 'review';
 
 /** A prompt template the Start sheet offers beside `execute` and `context`. `prompt` is the template itself, not a rendered prompt. */
@@ -1601,7 +1607,8 @@ export interface JiraLink {
   skillAtSpawn: { name: string; group: JiraSkillGroup } | null;
   /**
    * A `review` link that only asked CodeRabbit to review (the `trigger` half) and so changes no code: it holds the key against another review but never a
-   * branch. Written only as `true`; absent for every other link and for a link from before the field (spec 2026-11-30-review-gate-mr-changes §5).
+   * branch, and it is not the ticket's live review on the client (`JiraTicketBody`). Written only as `true`; absent for every other link and for a link from
+   * before the field (spec 2026-11-30-review-gate-mr-changes §5).
    */
   triggerOnly?: boolean;
 }
@@ -2410,7 +2417,8 @@ export interface JiraOpenDesktopRequest {
  * without waiting for the status reload.
  *
  * A desktop launch answers the same shape: the dashboard runs its first turn headless and hands it to the app after, so it has an id and a live entry like
- * any other. The `{ surface: 'desktop' }` arm is a dashboard from before that hand-over, whose app minted the id — nothing to confirm, so `session` is `null`.
+ * any other, and the reconciler ends that link once the turn has ended and gone quiet. The `{ surface: 'desktop' }` arm is a dashboard from before that
+ * hand-over, whose app minted the id — nothing to confirm, so `session` is `null`.
  */
 export type JiraDispatchResult = { assigned: boolean; transitioned: string | null } & (
   | (AgentDispatchResult & { session: { name: string; startedAt: string; repo: string } })
@@ -2495,8 +2503,8 @@ export interface StopResult {
  *
  * So no site in this repo enumerates where it appears or counts a route's
  * 409 reasons. That tally has now gone stale in five files across two
- * branches, which is the same failure CLAUDE.md's origin-guard invariant
- * already records for its own route list. What a caller may rely on is the
+ * branches, which is the same failure the list of origin-guarded routes
+ * once had. What a caller may rely on is the
  * MEANING above and nothing narrower; what a caller must never do is guess
  * from the `error` prose, which is the fragility this replaced
  * (OrchestrateSheet.tsx's own history: a message-substring match broke
@@ -2616,7 +2624,7 @@ export const EXECUTE_FINISHES: readonly ExecuteFinish[] = ['in-place', 'pr'];
  *   diff), records the pairs with `orchestrate.mjs assume`, and executes the
  *   item.
  *
- * The two modes are **identical whenever `AskUserQuestion` is reachable** —
+ * The two modes are **identical whenever the question gets an answer** —
  * the ask itself is unchanged, once, best-effort, in both. The mode governs
  * only the unanswered branch, and the tool's absence is in practice the
  * "nobody is watching" signal, so this only ever takes effect in a headless
@@ -3139,7 +3147,7 @@ export const RUN_STALE_MS = 15 * 60 * 1000;
  * The orchestrator's run-state file for one project, as written by
  * `orchestrate.mjs` (Task 3) at `~/.backlog-manager/orchestrator/<project
  * key>/run.json`. The server hands it on with its damaged entries repaired
- * (`sanitizeRun`, docs/subsystems/api.md) and otherwise as written — this
+ * (`sanitizeRun`, server/src/orchestrator/orchestrator.service.ts) and otherwise as written — this
  * app never writes one. `status` mirrors the run file's own lifecycle, not
  * any one item's: `running` until every queued item has left the pipeline
  * (merged or otherwise), then `done`; `aborted`/`failed` record how a
@@ -3494,7 +3502,7 @@ export type RemoteRun = OrchestratorRun & {
   /**
    * Every registered path of the repo on this machine, in registry order, `project` first (#1028). A claim names a repo, not a checkout, so the run is each
    * checkout's alike: a reader that compared `project` answered "no run here" for the second one, and the launch lock let a second driver into the repo.
-   * One entry in the common case; never empty.
+   * One entry in the common case; never empty. One row per checkout was the other option, and would have counted one run twice in every list and total.
    */
   projects: string[];
   /**
@@ -4524,8 +4532,10 @@ export interface ClaimRun {
  * (`server/src/tracker/claim-state.ts`), which reads it tolerantly — field by
  * field, dropping any that is mis-shaped. Task-48's cross-machine run assembly
  * only DRAWS a remote run from it. `hold.ts` also decides from it, on `stage`
- * alone: that is what says a run stopped the item for a person, so a build that
- * renames a stage or stops publishing one frees every held item. It is declared here rather
+ * or, for a `parked` item, on the release reason: that is what says a run
+ * stopped the item for a person, so a build that renames a stage frees every
+ * item held at it, and one that stops publishing `stage` frees the
+ * `needs-answers` ones. It is declared here rather
  * than inside the tool because the tool cannot export a type at all (a plugin
  * skill's `tools/` is plain `.mjs`), and a shape whose whole purpose is to be
  * read by a second program needs one written-down home.

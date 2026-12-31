@@ -12,7 +12,7 @@
 // synchronous `fs`, every child is `spawnSync` — and that is not an accident
 // of how it grew. Its entry guard is `process.exitCode = main(...)` and never
 // `process.exit()`, which is safe only while nothing holds the event loop
-// open (CLAUDE.md: "all three skill CLIs exit through `process.exitCode`");
+// open (the `process.exitCode` rule in `.claude/rules/skills.md`);
 // `main` returning a number rather than a promise is what makes every one of
 // its dozens of commands provably free of a dangling handle.
 //

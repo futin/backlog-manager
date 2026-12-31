@@ -399,7 +399,7 @@ describe('SideRail · the source rows', () => {
 });
 
 /*
-  The wordmark (dashboard-redesign-ports task 4; .claude/DESIGN.md §8.0): a `BACKLOG` kicker over `› manager▌`, whose cursor blinks while a run on this
+  The wordmark (dashboard-redesign-ports task 4; .claude/DESIGN.md §8.8): a `backlog manager▌` prompt over its kicker, whose cursor blinks while a run on this
   machine is working. `working` is the rail's whole input for it, so these cases drive the prop directly; what decides the prop — `runsWorking` and the
   three views reporting it — is test/runs/run-pulse.test.ts and nav.test.tsx's.
 */

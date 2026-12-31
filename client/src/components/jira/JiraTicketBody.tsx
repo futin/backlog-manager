@@ -195,6 +195,7 @@ export function JiraTicketBody({
 
   const me = data?.me ?? null;
   const assignBlock = me === null ? 'no identity' : src.assignee?.accountId === me.accountId ? 'already assigned to you' : null;
+  // No title while the detail is still out: nothing is wrong, it has simply not arrived.
   const moveBlock = failure !== null ? 'transitions unavailable' : detail !== null && detail.transitions.length === 0 ? 'no transitions offered' : null;
 
   /** An Assign or a Move: one guard, one error line, one key stamp; a landed one asks the frame to re-read only while its key is still shown. */

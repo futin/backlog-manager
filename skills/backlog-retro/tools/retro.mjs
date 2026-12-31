@@ -244,7 +244,7 @@ function buildSweep({ home, project }) {
   // a sweep and its own totals can never disagree.
   sweep.totals = computeTotals(sweep);
   // The ONE place `sweep` opens the retro home, and it opens it READ-ONLY.
-  // `record` stays that directory's only writer (CLAUDE.md's invariant).
+  // `record` stays that directory's only writer (`.claude/rules/skills.md`).
   sweep.previous = computePrevious(sweep, newestRecord(retroHome(), { scope: project }));
   return sweep;
 }

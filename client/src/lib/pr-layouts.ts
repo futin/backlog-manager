@@ -30,9 +30,9 @@ export type PrLevel = 'needs-you' | 'worth-a-look' | 'quiet';
 export const LEVELS: readonly PrLevel[] = ['needs-you', 'worth-a-look', 'quiet'];
 
 /**
- * A repo the token cannot read — its last read said `forbidden` or `not-found`. Every layout, the band's `N open in M repos` and the toolbar's hidden count read
- * this one function (spec, "Reach of a repo"). A transient failure (`rate-limited`, `error`) is NOT no-access: the repo is still readable, so it stays shown, beside
- * its last answer and a line saying what went wrong.
+ * A repo the token cannot read — its last read said `forbidden` or `not-found`. Every layout, the band's `N open in M repos` and the toolbar's hidden count
+ * read this one function (spec, "Reach of a repo"). A transient failure (`rate-limited`, `error`) is NOT no-access: the repo is still readable, so it stays
+ * shown, beside its last answer and a line saying what went wrong, and its rows keep their actions: a failed refresh is no reason to stop offering a merge.
  */
 export function isNoAccess(repo: PrRepoView): boolean {
   return repo.access === 'forbidden' || repo.access === 'not-found';
@@ -180,7 +180,7 @@ export function parseLayout(v: unknown): PrLayout {
 
 /**
  * The switcher's options, at every width: the List (Inbox and Matrix folded into one table, spec `2026-12-02-prs-track-redesign-design.md` §4.6) and Cards.
- * No width rule: the List stacks its table below a container width instead of leaving the switcher, so the stored choice and the drawn layout are always one.
+ * No width rule: the List stacks its table below a window width instead of leaving the switcher, so the stored choice and the drawn layout are always one.
  */
 export const PR_LAYOUT_OPTIONS: ReadonlyArray<{ value: PrLayout; label: string }> = [
   { value: 'list', label: 'List' },

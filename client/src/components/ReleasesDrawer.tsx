@@ -4,7 +4,7 @@ import { useDialogEscape } from '../hooks/useDialogEscape';
 import { useNarrow } from '../hooks/useNarrow';
 
 /**
- * The What's new drawer (.claude/DESIGN.md §8.10, docs/subsystems/releases.md): every release this checkout carries, newest first, behind the rail's
+ * The What's new drawer (.claude/DESIGN.md §8.10): every release this checkout carries, newest first, behind the rail's
  * version chip. The drawer itself — the scrim, the panel, the ✕ and every entry's markup — is ui-kit's (`ReleasesDrawer`, spec D15/D16 in futin/release-kit
  * `docs/superpowers/specs/2026-10-18-shared-releases-ui-design.md`); this wrapper is the two things that stay this app's: Escape and the phone shape.
  *

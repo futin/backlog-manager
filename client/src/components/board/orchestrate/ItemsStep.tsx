@@ -94,6 +94,9 @@ export function ItemsStep({ draft }: StepProps) {
           fate, `backlog.mjs start --as groom`'s own `updated:` stamp
           included.)
 
+          Both consequences are written out, because a pill's colour alone
+          cannot say which one a flagged row will meet.
+
           The verdict string stays on screen VERBATIM in the absent
           sentence — `not committed on main` is what the run writes
           into the run file's reasons, so a person who finds the skip

@@ -12,7 +12,8 @@ import { promisify } from 'node:util';
  * lets a slow git make the routes that need git slow, and leaves every other
  * route answering normally. That is the entire reason this module exists, so
  * nothing here may ever block: no `*Sync` spawn, ever, anywhere
- * under `server/src` (`test/server/git-run.test.ts` greps for it).
+ * under `server/src` (`test/server/git-run.test.ts` greps for it). Synchronous `fs` reads are not the same case and stay: in that incident `ls -R` of a
+ * backlog took 76 ms while git took 38 s (the item scan's own measurement is in `scan.util.ts`, #1049).
  *
  * Failure is a VALUE, not an exception, because every call site already had
  * exactly one failure branch and each degrades rather than 500s: a timeout, a
@@ -20,7 +21,7 @@ import { promisify } from 'node:util';
  * directory) and an oversized output all `reject` out of `execFile` and all
  * land here in the same `null`. A caller that wants to tell them apart is a
  * caller that has a reason a timeout should behave differently from a missing
- * repo, and none of the six does.
+ * repo, and none does.
  */
 
 const execFileAsync = promisify(execFile);

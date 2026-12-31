@@ -11,7 +11,11 @@ import ts from 'typescript';
  *
  * Behaviour cannot be the guard: a call with no limit is green in every case that does not hang that one call, which is every case but the one nobody wrote.
  * So this reads the source. Each tool file that starts programs has ONE runner, a function named `runBounded`, which refuses to run without a limit; the guard
- * holds every other line of the file to going through it. `docs/subsystems/invariants.md` has the reasoning.
+ * holds every other line of the file to going through it. The runner is copied, never imported, because a skill's `tools/` imports nothing from another's:
+ * pruning one skill must not break the rest.
+ *
+ * A 300 s limit is past the Bash tool's 120 s default, so the SKILL.md prose at such a call asks for `timeout: 600000`. The signal at the limit is SIGTERM, on
+ * which git removes its lock files. A child that ignored it would still be waited for: accepted, because git does not, and SIGKILL would leave the lock files.
  *
  * It parses rather than matching text, unlike its neighbours: these tools carry long comments that quote `spawnSync(`, regexes that hold quotes, and nested
  * template strings, and a hand-written blanker over those would be a second thing to keep right. What it cannot see, stated so nobody reads more into a green:

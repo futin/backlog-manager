@@ -12,10 +12,11 @@ import { join } from 'node:path';
  * starts throwing. Three cases across two suites went red exactly that way with nothing changed, and every orchestrator run on this repo parked at
  * `verify` until they were fixed.
  *
- * Behaviour cannot be the guard, which is the entire reason this file is a text scan. A fresh absolute date is green on the day it is written and for
- * thirty days afterwards, so the suite that introduces the next one passes every check on the way in — the same reason `supertest-bind.test.ts` reads
- * source rather than measuring a bind. The fix for a red here is a `daysAgo*` call from `test/helpers/dates.ts`, or an allowlist entry below saying
- * why this literal is load-bearing. That sentence is what the bug exists to force.
+ * Behaviour cannot be the guard, which is the entire reason this file is a text scan. A fresh absolute date is green on the day it is written and for thirty
+ * days afterwards, so the suite that introduces the next one passes every check on the way in — the same reason `supertest-bind.test.ts` reads source rather
+ * than measuring a bind. A run with `Date` shifted 400 days forward does find the class, and was used once to prove the fix; it is not committed, because it
+ * would be a third clock beside the fixture's and the real one. The fix for a red here is a `daysAgo*` call from `test/helpers/dates.ts`, or an allowlist entry
+ * below saying why this literal is load-bearing. That sentence is what the bug exists to force.
  *
  * Scope, and both halves of it are deliberate:
  *

@@ -67,8 +67,9 @@ tasks. Items that were decided against are not on the board at all: out-of-scope
 
 ### The skills
 
-Each skill's trigger, what it refuses and the CLI beneath it (`backlog.mjs`, `orchestrate.mjs`, `tick.mjs`, `retro.mjs`, `review.mjs`, `jira.mjs`,
-`pr-resolve.mjs`, `resolve.mjs`) are in [the skills doc](docs/subsystems/skills.md#the-eleven).
+What each skill does and may write, and the CLI beneath it (`backlog.mjs`, `orchestrate.mjs`, `tick.mjs`, `retro.mjs`, `review.mjs`, `jira.mjs`,
+`pr-resolve.mjs`, `resolve.mjs`) with its exit codes, are in [the skills doc](docs/subsystems/skills.md#the-eleven); each skill's trigger and refusals are in
+its `SKILL.md`.
 
 The plugin also ships two agents, `backlog-manager:backlog-reviewer` and `backlog-manager:backlog-finding-checker`, both read-only ([the
 agents](docs/subsystems/skills.md#agents)). Every review — the orchestrator's before a merge, `/backlog-execute`'s before a `pr`-mode pull request, a Jira Execute Run's
@@ -91,9 +92,10 @@ pause, resume or stop the run afterwards.
 - **No auth, one database.** The registry file and each project's `backlog/` directory ARE the backlog data; MongoDB holds only the server's settings and Jira state; there is nothing here to log into.
 - **The app writes no item files.** Filing, grooming, executing and moving items all happen through the skills — at the CLI, inside Claude Code, or in a session
   the board itself spawned. What the board can do is start that work (a dispatch, or an orchestrator run — on this machine or on another machine's dashboard),
-  pause, resume or stop a run, and save its own server-side settings (the files under `~/.backlog-manager/settings/` and the MongoDB collections, listed in
-  [the data plane](docs/overview.md#the-data-plane)); every item on screen is rendered from what is already on disk. A project connected to a tracker has no
-  item files at all: there the skills' writes reach GitHub through this app's API, which holds the credential — see [Architecture](#architecture).
+  pause, resume or stop a run, and save its own server-side settings (the files under `~/.backlog-manager/settings/`, listed in
+  [the data plane](docs/overview.md#the-data-plane), and [the MongoDB stores](docs/subsystems/api.md#database--the-state-store)); every item on screen is
+  rendered from what is already on disk. A project connected to a tracker has no item files at all: there the skills' writes reach GitHub through this app's
+  API, which holds the credential — see [Architecture](#architecture).
 - **Its writes outside your disk are a short, closed list.** A tracker project's issues, through thirteen guarded `/api/items/*` routes; an open pull request's
   merge, auto-merge and update-branch, from GitHub › PRs; the labels a connected repo lacks, which the poller creates on that repo's first successful sync; a
   Jira issue's assignee and status; and a reply comment on a ticket that mentions you, posted only by your click on Post reply, never by a
@@ -202,7 +204,8 @@ started for its default `mongodb://127.0.0.1:27018/...` (`BM_MONGO_URL` override
 
 Set `BM_GITHUB_TOKEN` in `.env` (the scopes it needs are in [Configuration](#github)), restart the stack, then in the project run `backlog.mjs connect github
 <owner>/<repo>` for an empty store or `backlog.mjs import github` to move an existing one. From then on the project's items are issues, its claims are issue
-comments, and GitHub › PRs lists its open pull requests. The commands and what each refuses are in [the skills doc](docs/subsystems/skills.md).
+comments, and GitHub › PRs lists its open pull requests. The commands are `backlog.mjs`'s, and its usage text says what each takes; [the skills
+doc](docs/subsystems/skills.md#the-clis) has its two modes.
 
 Tracker behaviour worth knowing: a claim is one issue comment per session, and the lowest live comment id wins; an issue filed by someone without write
 access to the repo — a read-only org member included (#595) — cannot be executed until a groom of ours pins its body; and an `in-review` item becomes ready
@@ -290,7 +293,7 @@ part of the default setup.
 
 The URL says `http://`, but the hop between phone and this machine is WireGuard-encrypted end to end and the HTTP exists only inside that tunnel; the origin
 guard compares host and port, not scheme, so the dispatch POSTs work through it
-([why](docs/subsystems/invariants.md#the-tailnet-serve-is-a-script-and-its-port-is-read-where-compose-reads-it)). The browser still marks it Not secure, and
+([why](scripts/tailnet.mjs)). The browser still marks it Not secure, and
 secure-context APIs (service workers, clipboard, `getUserMedia`) stay unavailable; nothing here needs one. If that ever changes, `tailscale serve --bg
 --https=443 http://127.0.0.1:$BM_WEB_PORT` gets a real Let's Encrypt cert, at the cost of the matching-port property (`--https` accepts only 443, 8443 and
 10000). Never use `tailscale funnel` (it publishes to the public internet) or `--set-path` (the SPA references `/assets` and `/api` absolutely).
@@ -311,13 +314,14 @@ Five sections behind a side rail, each loaded on first visit. A source's section
   repo's sync interval.
 - **Jira** — drawn only while the three `BM_JIRA_*` credentials are set. Board shows the synced Jira boards, with assign and transition (drag a card onto one drop zone per allowed transition, or lift it with Space); Setup holds the boards,
   the repositories each project maps to, the skills a Run or a merge request's review can start (each with an optional model and effort the launch sheet preselects), and the launch default (permission).
-  A card's Run ▾ opens a menu of skills, and a pick starts a session in the ticket's worktree, or copies its prompt. The Board draws one column per status and one lane per parent. A ticket opens in tabs (Ticket, Delivery, Agent,
-  Children & comments), in a modal or on a full ticket page whose address you can reload or share.
-  Board's view switch draws the same tickets as a List, Sessions lists the agent sessions linked to tickets, and an Execute Run's **Review before
-  finishing** switch (on by default) reviews its commit against the ticket before it moves the ticket and pushes. Mentions lists the unanswered @-mentions
-  of you: dismiss one, or draft a reply with a read-only session, edit it and post it. With GitLab connected, a ticket's Delivery tab draws one row per
-  target branch, each with its merge requests and the Pushed → MR open → Review → Pipeline → Merged track, and a **Request review** or **Fix review** button
-  that opens the launch sheet for a session on the merge request's CodeRabbit review; `Review ▾` on an open MR offers your review skills instead.
+  A card's Run ▾ opens a menu of skills, and a pick starts a session in the ticket's worktree, or copies its prompt. The Board draws three columns, one per
+  status category, and one lane per parent. A ticket opens in tabs (Ticket, Delivery, Agent, Children & comments), in a modal or on a full ticket page whose
+  address you can reload or share. Board's view switch draws the same tickets as a List, Sessions lists the agent sessions linked to tickets, and an Execute
+  Run's **Review before finishing** switch (on by default) reviews its commit against the ticket before it moves the ticket and pushes. Mentions lists the
+  unanswered @-mentions of you: dismiss one, or draft a reply with a read-only session, edit it and post it. With GitLab connected, a ticket's Delivery tab
+  draws one row per target branch, each with its merge requests and the Pushed → MR open → Review → Pipeline → Merged track, and a **Request review** or **Fix
+  review** button that opens the launch sheet for a session on the merge request's CodeRabbit review; `Review ▾` on an open MR offers your review skills
+  instead.
 - **Runs** — History (live and finished orchestrator runs, their cost, time and rework, with pause, resume and stop), Watchdog (the sweeper that resumes a
   crashed run), Ticks (each project's tick record, its halt, and its Reset) and Settings (the orchestrator's launch defaults, the watchdog policy, the backlog
   tick's caps and the plugins an orchestrator run's sessions keep). While the Claude usage limit is hit, orchestrator runs, the watchdog and
@@ -365,7 +369,7 @@ out, on purpose,
 | `BM_REPO_ROOTS`               | set by compose                     | Both roots (`BM_PROJECT_ROOT` and `BM_JIRA_REPO_ROOT`), `:`-joined, each with its mount's default — compose sets it for the server container, so do not set it yourself. It lets the server tell a path outside every mount from a missing one; unset on a host-run API, where that check is skipped |
 | `BM_MONGO_URL`                | `mongodb://127.0.0.1:27018/backlog-manager?replicaSet=rs0&directConnection=true` | The MongoDB a server run on the host connects to — the state store holding the settings and the Jira state. Compose sets its own, `mongodb://mongo:27017/backlog-manager?replicaSet=rs0`, for the server container whatever this says, so this matters only for `pnpm run dev`. No auth and no secrets in the store, so never widen the publish |
 | `BM_MONGO_PORT`               | `27018`                            | Host side of the `mongo` service's publish, loopback only (`127.0.0.1:<port>:27017`; the container side is fixed). Set it only when something else already holds `27018`, and move `BM_MONGO_URL` with it |
-| `BM_MACHINE_NAME`             | `<user>@<host>`, for a claim only  | The machine name a tracker claim records, read by `backlog.mjs` and `orchestrate.mjs` from their own environment, and by this server (through compose) for the board's **Release claim** check on a session it did not dispatch ([the rule](docs/subsystems/api.md)) and for `GET /api/dashboards`, which reports it as this machine's name so the PRs page can match a PR's origin stamp. Set it in both places. On a public repository the claim comment publishes it, so set a name you chose rather than publish your OS username and hostname. It is also the label in the origin stamp on every PR a skill opens (session id and name only, never a URL), which the board matches to this machine or to a remote's host or name to link a PR card to its session — each machine sets its own. The stamp has no `<user>@<host>` fallback: unset, or with any character outside letters, digits, `.`, `_` and `-` (so no `@`) or over 64 of them, it carries no machine name |
+| `BM_MACHINE_NAME`             | `<user>@<host>`, for a claim only  | The machine name a tracker claim records, read by `backlog.mjs` and `orchestrate.mjs` from their own environment, and by this server (through compose) for the board's **Release claim** check on a session it did not dispatch ([the rule](server/src/agents/items-abort.service.ts)) and for `GET /api/dashboards`, which reports it as this machine's name so the PRs page can match a PR's origin stamp. Set it in both places. On a public repository the claim comment publishes it, so set a name you chose rather than publish your OS username and hostname. It is also the label in the origin stamp on every PR a skill opens (session id and name only, never a URL), which the board matches to this machine or to a remote's host or name to link a PR card to its session — each machine sets its own. The stamp has no `<user>@<host>` fallback: unset, or with any character outside letters, digits, `.`, `_` and `-` (so no `@`) or over 64 of them, it carries no machine name |
 
 ### Dispatch and the watchdog
 
@@ -383,7 +387,7 @@ out, on purpose,
 
 | Key               | Default | Purpose |
 | ----------------- | ------- | ------- |
-| `BM_GITHUB_TOKEN` | empty   | The credential the tracker poller and GitHub › PRs read for every project whose committed `backlog/source.json` names GitHub. A fine-grained token needs Issues read and write, Pull requests read and write, Contents write, Checks and Commit statuses read (a classic one, `repo`); `.env.example` says why each. A write the token may not make fails with GitHub's own message. Absent is a supported state (the poller stays disarmed and the Sources card says `no token`). Process-only — it reaches no payload, no URL and no log line, and the browser never talks to GitHub |
+| `BM_GITHUB_TOKEN` | empty   | The credential the tracker poller and GitHub › PRs read for every project whose committed `backlog/source.json` names GitHub. A fine-grained token needs Issues read and write, Pull requests read and write, Contents write, Actions and Commit statuses read (a classic one, `repo`); `.env.example` says why each. A write the token may not make fails with GitHub's own message. Absent is a supported state (the poller stays disarmed and the Sources card says `no token`). Process-only — it reaches no payload, no URL and no log line, and the browser never talks to GitHub |
 
 ### Jira
 
@@ -391,7 +395,7 @@ out, on purpose,
 | ------------------- | ----------------------------- | ------- |
 | `BM_JIRA_SITE`      | empty                         | The Jira Cloud site, as a hostname only (`acme.atlassian.net`) — no scheme, path, port or query; the server always speaks `https://` and builds every URL itself. One of three Jira credentials, all or none: any one missing or blank reads as not configured, and the Jira poller stays disarmed ([doc](docs/subsystems/jira.md)) |
 | `BM_JIRA_EMAIL`     | empty                         | The Atlassian account `BM_JIRA_TOKEN` belongs to — half of the Basic credential, so it stays in the server process exactly as the token does |
-| `BM_JIRA_TOKEN`     | empty                         | An Atlassian API token: a scoped one needs `read:jira-work`, `write:jira-work` and `read:jira-user`, a classic one works as it is. Process-only — no route returns it or the email, and the browser never talks to Jira |
+| `BM_JIRA_TOKEN`     | empty                         | An Atlassian API token: a scoped one needs `read:jira-work`, `write:jira-work` and `read:jira-user`, and `write:comment:jira` to post a mention reply; a classic one works as it is. Process-only — no route returns it or the email, and the browser never talks to Jira |
 | `BM_JIRA_REPO_ROOT` | `~/Documents/timify-projects` | The second tree mounted read-only into the server container, at the same path: the repositories a Jira project is mapped to (Setup → Repositories). The server reads their branches and worktrees for the launch sheet and never writes them; a mapped repo outside both roots reads as `not mounted into the board`. A path that does not exist is created by Docker's bind mount, as an empty directory (root-owned on Linux), so set it to a directory that already exists |
 
 ### GitLab
@@ -438,9 +442,10 @@ Paths the tools and the server keep their state in, or read another tool's state
 Ports: API `4322`, Vite `5177`. Only the host side moves, via `BM_API_PORT` / `BM_WEB_PORT` in `.env` — inside the compose stack they are fixed. In a project
 connected to a tracker, `BM_API_PORT` is also what the skills dial, so the stack has to be up for any `backlog.mjs` command there. On the host both processes
 bind `127.0.0.1`, and under compose both ports publish on `127.0.0.1` — nothing here has auth in front of it, so loopback is the access control. `BM_BIND` moves
-the bind if you really need to; to reach the board from another device, put a `tailscale serve` in front of the loopback port instead — `pnpm run tailnet` is
-that command, see [Read it from your phone](#8-optional-read-it-from-your-phone). `vite.settings.ts` also reads `API_HOST` and `WEB_PORT`; compose sets them
-(`server`, `5177`), and nobody needs to set them by hand.
+the bind if you really need to (read [What binds where](docs/workflows/development.md#what-binds-where) first); to reach the board from another device, put a
+`tailscale serve` in front of the loopback port instead — `pnpm run tailnet` is that command, see [Read it from your
+phone](#8-optional-read-it-from-your-phone). `vite.settings.ts` also reads `API_HOST` and `WEB_PORT`; compose sets them (`server`, `5177`), and nobody needs to
+set them by hand.
 
 ## Development
 
@@ -478,12 +483,12 @@ Releases are nightly rollups: `.github/workflows/release.yml` runs at 04:17 UTC 
 
 [`docs/overview.md`](docs/overview.md) is the map, and the one place that lists every doc. One doc per seam, plus the rationale:
 
-- [**The API**](docs/subsystems/api.md) — Nest, every route under `/api`, the GitHub › PRs cache and the guarded writes.
+- [**The API**](docs/subsystems/api.md) — Nest, every route under `/api`: what other programs call, the stores and the environment.
 - [**The board**](docs/overview.md#the-client) — the React SPA: five lazy sections behind a side rail.
 - [**The skills**](docs/subsystems/skills.md) — the eleven published skills, their CLIs and the two agents.
 - [**Jira**](docs/subsystems/jira.md) — the Jira Cloud integration, its read and write routes, the Run half and the `jira` skill.
 - [**GitLab**](docs/subsystems/gitlab.md) — the read-only GitLab connection behind the Jira views' merge requests and CodeRabbit review.
-- [**Releases**](docs/subsystems/releases.md) — the rail's version chip and its What's new drawer.
+- [**Releases**](docs/subsystems/releases.md) — the release tags and the route behind the rail's version chip and its What's new drawer.
 - [**Invariant rationale**](docs/subsystems/invariants.md) — the rules the others are held to, and the failure each one encodes.
 
 Four workflow docs cover the procedures: [running the app](docs/workflows/development.md), [publishing a skill edit](docs/workflows/publishing.md),

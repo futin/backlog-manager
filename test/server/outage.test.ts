@@ -40,8 +40,9 @@ import type { OrchestratorRun } from '../../shared/types';
  * is wide. The refusals themselves are asserted by status and by the absence of every outbound call.
  *
  * Route inventory — every `@Post` under `server/src`, by what it writes:
- *   covered, tier 2 settings (503): Jira boards, boards/delete, boards/sweep, repos, repo-defaults, skills, skills/delete, skills/order, builtin-models; dashboards entries,
- *   entries/delete, entries/enabled, home, settings; time zone; GitLab sync; tracker sync; watchdog config.
+ *   covered, tier 2 settings (503; `settings/table-columns` has its case in test/server/table-columns.controller.test.ts): Jira boards, boards/delete,
+ *   boards/sweep, repos, repo-defaults, skills, skills/delete, skills/order, builtin-models; dashboards entries, entries/delete, entries/enabled, home,
+ *   settings; time zone; GitLab sync; tracker sync; watchdog config.
  *   covered, tier 1 (memory is the truth): jira-link and jira-unlink answer 200 with `saveError` set; Jira mentions dismiss, restore, draft, discard and reply
  *   answer 503 and (reply) post nothing to Jira.
  *   covered, a read of the Jira settings (503): dispatch-jira, refused before the reservation, the assign or the spawn.

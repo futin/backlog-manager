@@ -8,10 +8,11 @@ import { join } from 'node:path';
  *
  * Read per request, never cached: one `existsSync`, one `readFileSync`, one
  * `JSON.parse` per call. That is deliberately the same cost class — and the
- * same rule — as the registry's own read, which CLAUDE.md states outright:
- * "The server re-reads it per request, never writes, never caches." The
- * question this file answers moves for exactly the same reasons the registry
- * moves (someone connected a project, someone edited a file on disk mid
+ * same rule — as the registry's own read
+ * (`server/src/registry/registry.service.ts`): read on every call, never
+ * written by the server, never cached. The question this file answers moves
+ * for exactly the same reasons the registry moves (someone connected a
+ * project, someone edited a file on disk mid
  * session), so a cache here would go stale on the same events and buy a few
  * microseconds against a scan that is about to read hundreds of files anyway.
  *
@@ -27,7 +28,8 @@ import { join } from 'node:path';
  * that renders the other four and reports the fifth.
  */
 
-/** The one spelling of the marker's file name, relative to `backlog/`. */
+/** The one spelling of the marker's file name, relative to `backlog/`: under the store, not the repo root, so `backlog.mjs root`, the `missing` check and every
+ *  "where is this project's backlog" answer keep one home. */
 export const SOURCE_MARKER = 'source.json';
 
 /**

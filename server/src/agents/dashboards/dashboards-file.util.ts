@@ -51,7 +51,11 @@ export function dashboardsFile(env: NodeJS.ProcessEnv = process.env): string {
   return env.BM_DASHBOARDS_FILE || join(env.HOME || homedir(), '.backlog-manager', 'settings', 'dashboards.json');
 }
 
-/** The env var that holds a remote's token: `BM_AGENTS_TOKEN_` + its name uppercased. The name rule keeps this a valid, collision-free identifier. */
+/**
+ * The env var that holds a remote's token: `BM_AGENTS_TOKEN_` + its name uppercased. The name rule keeps this a valid, collision-free identifier. A token is read
+ * from the environment only and never saved with the entry: what a person saves in Settings is plain text they may paste into a bug report, and a process manager
+ * already keeps the variable out of one.
+ */
 export function tokenVar(name: string): string {
   return `BM_AGENTS_TOKEN_${name.toUpperCase()}`;
 }

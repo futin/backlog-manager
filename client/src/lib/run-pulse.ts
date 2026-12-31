@@ -3,7 +3,7 @@ import { isCrashed } from './run-watchdog';
 import type { OrchestratorRun, StartingRun } from '../../../shared/types';
 
 /**
- * run-pulse.ts — "is a run on this machine working right now", the one answer the rail's wordmark cursor blinks on (.claude/DESIGN.md §8.0).
+ * run-pulse.ts — "is a run on this machine working right now", the one answer the rail's wordmark cursor blinks on (.claude/DESIGN.md §8.8).
  *
  * Its own file rather than a line in `run-watchdog.ts`, which is the nearest neighbour: that module is every sentence the client prints ABOUT the watchdog,
  * and this is not one — it is a presence reading over the whole payload, read by the shell rather than by any run surface. `isCrashed` is borrowed from

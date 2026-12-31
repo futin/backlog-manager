@@ -6,7 +6,7 @@ import { join, relative } from 'node:path';
  * `${CLAUDE_PLUGIN_ROOT}`. The Bash tool's environment carries no such variable. So a command written with the bare `$CLAUDE_PLUGIN_ROOT` reaches the shell
  * untouched, expands to the empty string, and runs `node "/skills/…"` — which is how every skill in this repo shipped until sessions started printing
  * "CLAUDE_PLUGIN_ROOT unset" and guessing the plugin cache path by hand. Nothing else fails when this regresses: the skill loads, the command is plausible,
- * and the first sign is a MODULE_NOT_FOUND in somebody's run. Reasoning: docs/subsystems/skills.md, next to "The plugin install".
+ * and the first sign is a MODULE_NOT_FOUND in somebody's run.
  *
  * The guard covers EVERY file under `skills/`, not only the SKILL.md files, and refuses the bare spelling anywhere — prose included. The `references/`
  * files and the tools' usage headers are never substituted, so their spelling does not decide whether a command works; it is guarded anyway because a

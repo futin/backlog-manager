@@ -13,8 +13,8 @@ const LOCK_FILE = 'lock';
 const STATE_FILE = 'state.json';
 const LAST_DECIDE_FILE = 'last-decide.json';
 
-// How much history `state.json` keeps. The per-item records in `items` are the working set; `recent` is only what the tick's own report shows an operator, and
-// an unbounded one would grow for as long as the project lives.
+// How much history `state.json` keeps. The per-item records in `items` are the working set; `recent` is what the breaker's streak is derived from and what the
+// report and the board show, and an unbounded one would grow for as long as the project lives. It stays well above the largest `haltAfter` (10).
 const RECENT_MAX = 50;
 
 // --- atomic write --------------------------------------------------------

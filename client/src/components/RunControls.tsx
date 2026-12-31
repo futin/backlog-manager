@@ -13,17 +13,11 @@ import type { OrchestratorRun, RunQueueItem, RunWatchdog } from '../../../shared
 /**
  * RunControls — Pause / Cancel / Stop / Resume for one orchestrator run (task-17).
  *
- * **Why one component, at the top level of `components/`.** Two surfaces
- * hosted these controls: the board's run drawer and the Runs view's detail
- * pane (`runs/RunDetail.tsx`). task-37 deleted the first — the run's detail is
- * the Runs page's own sheet now, never a second copy on the Board — and
- * task-38 collapsed the board's remaining Resume affordances (the crashed
- * strip's and the paused strip's) into this one component, drawn in the Runs
- * detail sheet's HEAD. So there is one host, and it is the only place any run
- * state offers a Resume: **exactly one Resume per run state, never two to keep
- * in agreement.** The component nevertheless stays at the top level rather
- * than moving under `runs/` — it is read from a lazy chunk, and
- * `lib/view-keys.ts` sits at the top level for the same reason.
+ * **Why one component, at the top level of `components/`.** The board's run drawer and the Runs view's detail pane (`runs/RunDetail.tsx`) each hosted these
+ * controls. task-37 deleted the first — the run's detail is the Runs page's own sheet now, never a second copy on the Board — and task-38 collapsed the
+ * board's remaining Resume affordances (the crashed strip's and the paused strip's) into this one component. It has two hosts, the Runs detail sheet's HEAD
+ * and the Watchdog page's crashed rows (`runs/WatchdogMonitor.tsx`): **one component, so the two can never disagree about a run's Resume.** It stays at the
+ * top level rather than moving under `runs/` — it is read from a lazy chunk, and `lib/view-keys.ts` sits at the top level for the same reason.
  * A copy per host would be two hand-written renderings of one table, which
  * is precisely the failure `watchdogStoodDown`'s own doc comment records: a
  * rule that lived as two expressions that merely agreed survived a whole
@@ -42,18 +36,14 @@ import type { OrchestratorRun, RunQueueItem, RunWatchdog } from '../../../shared
  * `watchdog` key that is absent by construction and hide the control on every
  * paused run, and dropping it from the crashed one reopens the double spawn.
  *
- * **The crashed branch dispatches through `act` like every other branch, and
- * that is bug-19's layer 1.** `act`'s `useAction` guard is the only guard
- * that can catch a second click before the first answer lands — the hosts'
- * own `resuming` mark is set from `onChanged`, i.e. AFTER the request settles,
- * so for the whole in-flight window nothing above that line has changed on
- * screen (occurrence 1 was three clicks inside ten seconds against a control
- * that looked identical after each). A second, branch-local state variable
- * would be a synchronous guard that does not cover every branch, which is no
- * guard at all.
+ * **The crashed branch dispatches through `act` like every other branch, and that is bug-19's layer 1.** Alone it closes nothing: a second tab, or a click
+ * racing a sweep on a stale payload, passes it, and `AgentsService.resume()`'s lock is what refuses those. `act`'s `useAction` guard is the only guard that can
+ * catch a second click before the first answer lands — the hosts' own `resuming` mark is set from `onChanged`, i.e. AFTER the request settles, so for the whole
+ * in-flight window nothing above that line has changed on screen (occurrence 1 was three clicks inside ten seconds against a control that looked identical
+ * after each). A second, branch-local state variable would be a synchronous guard that does not cover every branch, which is no guard at all.
  *
  * Everything below is decided from the `run` entry alone. The host passes no
- * hint about which controls to show, so a second host could not disagree.
+ * hint about which controls to show, so the two hosts cannot disagree.
  */
 
 /** The only fields of a runs-payload entry this component reads — a `Pick`
@@ -181,7 +171,7 @@ export function RunControls({
    * hides the control outright (the dashboard cannot spawn for anyone, and a
    * disabled button explaining that on every resumable run is noise), the
    * project-visibility block keeps its button `aria-disabled` with the reason
-   * as its title (CLAUDE.md's disable-don't-hide rule — that is the one answer
+   * as its title (`.claude/rules/board.md`'s disable-don't-hide rule — that is the one answer
    * a tab can hold while it is already wrong), `aria-disabled` is never the
    * native attribute (a genuinely disabled button leaves the tab order, and
    * the whole point of keeping this one is that a keyboard user can reach it
@@ -203,7 +193,7 @@ export function RunControls({
     if (!gate.canResume) return null;
     const blocked = gate.blockedReason ?? waiting;
     return (
-      /* §8.8's third moving thing: a needs-you control FADES into the slot its
+      /* §8.8: a needs-you control FADES into the slot its
          host already reserves rather than snapping in or shoving the row
          beside it. One class on the one component both surfaces draw — the
          Runs detail head and the Watchdog page's rows — so the fade arrives

@@ -26,7 +26,7 @@ import type { BacklogItem, ItemHold, RunQueueItem, RunStage } from '../../../sha
  *
  * The card's use of it (now through `liveKind` below) is unchanged; the rendering rule it used to encode is
  * not. The two lists chose the live strip's COLOUR until task-37 — amber for a
- * blocked run, cyan for a running one — and DESIGN.md §8.3 takes that second
+ * blocked run, cyan for a running one — and task-37 took that second
  * tone away: one `--fill-live` hatched fill covers both, and the stage word
  * alone carries the distinction, because this design marks state by ink and
  * never by accent (§5). What the two lists still decide is whether there is a
@@ -52,7 +52,7 @@ export type LiveBar = {
    * involved, either because a hand session holds the file or because the run
    * has stopped and is waiting on one.
    *
-   * It no longer picks a fill: DESIGN.md §8.3 draws one `--fill-live` strip for
+   * It no longer picks a fill: one `--fill-live` strip covers
    * both. It is kept because it is the precedence's own verdict in a shape a
    * test can read without a render, and because the card still marks the two
    * apart in its markup (`data-tone`) for anything that needs to tell them
@@ -112,7 +112,7 @@ export function liveKind(item: BacklogItem, stage: RunStage | undefined, now: nu
  * ONLY thing that can say an orchestrated item is live.
  *
  * The two stage lists and the hand session's own words are deliberately NOT
- * merged into one list, and DESIGN.md §8.3 says so outright: `reviewing` is a
+ * merged into one list: `reviewing` is a
  * `RunStage` (shared/types.ts) and `grooming`/`executing`/`in progress` are
  * `progressLabel`'s own three (`client/src/lib/item-progress.ts:39-43`), off a
  * `phase:` key. They are two axes that happen to print in the same 24 px strip.

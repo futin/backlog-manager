@@ -9,8 +9,9 @@ import { CLAIM_HEARTBEAT_SKEW_MS, newestClaim, type ParsedClaim } from './claim'
  * ## Why the list is read off a claim
  *
  * A groom of several items is one session working down a list, and only the machine that started it knew the list. The claim is the one thing that session
- * already writes where every machine reads, and it brings an owner and an age: a session that crashes stops beating, and its list runs out with it. No label
- * to clean up, no second record that can disagree with the claim, and no extra request.
+ * already writes where every machine reads, and it brings an owner and an age: a session that crashes stops beating, and its list runs out with it. No label to
+ * clean up, no second record that can disagree with the claim, and no extra request. The session writes it rather than the launch, because it skips items and
+ * leaves unclear ones, so a list fixed at the launch would be wrong by the second item.
  *
  * ## What it is not
  *

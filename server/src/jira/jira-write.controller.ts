@@ -39,10 +39,14 @@ import { jiraWriteOrThrow } from './unwrap.util';
  * sweep, and ten write routes, eight of them config writes (Jira phase 2, spec §5 and §8; the two skill routes, `POST /skills` and
  * `POST /skills/delete`, are phase 5's, `POST /repo-defaults` the repo/branch work's, and `POST /skills/order` the 2026-11-17 skill-order spec's, `POST /builtin-models` the 2026-12-11 skill-model-effort spec's),
  * `POST /boards`, `POST /boards/delete`, `POST /repos`, `POST /repo-defaults`, `POST /skills`, `POST /skills/delete`, `POST /skills/order` and `POST /builtin-models`, the only callers of the
- * writers in `config.util.ts`, and two of them writes to JIRA itself (phase 3), `POST /issue/assign` and
+ * writers in `JiraConfigRepository`, and two of them writes to JIRA itself (phase 3), `POST /issue/assign` and
  * `POST /issue/transition`, the first calls this server makes that change anything outside `~/.backlog-manager`. They are POSTs (the app has no PUT or DELETE route anywhere) and each carries `SameOriginPostGuard`, the one guard every other
  * state-changing route here carries: `application/json` and a same-origin `Origin`, 403 otherwise. The Host allowlist is global and has already answered
  * before a handler runs.
+ *
+ * The two issue writes and the mention reply (`mentions.controller.ts`) are the whole of what this server changes in Jira: assign, transition, comment. A
+ * credential that can write to a person's tracker is the sharpest thing it holds, so what it may do with it stays something a reader can count, and another
+ * kind of write (a field edit, create, unassign, assigning anyone else) is a new rule, never a route that "fits the pattern".
  *
  * The order inside every handler is part of the contract and is the read controller's, extended by the write: guard → validate (400) → configured (503) →
  * write (404 / 409) → re-aim the poller. A malformed body is wrong whatever the environment, so it must not read as an environment problem; and an unconfigured
@@ -53,8 +57,9 @@ import { jiraWriteOrThrow } from './unwrap.util';
  * so there is nothing to refuse, and a person whose token expired must still be able to fix their boards. Only the sweep that follows is affected, and it is
  * the poller's business to be a no-op there.
  *
- * Two failures are the writers' own and are mapped here, once: `SettingsConflictError` is a 409 from the global filter (a compare-and-set that lost its race twice; nothing was written, and an unreadable store is the filter's 503), and `JiraUnknownIdError` is a 404 `unknown board` or `unknown skill` by the kind it carries (the board sentence and
- * status are the read route's for a malformed or absent id). Anything else the writer throws is an I/O failure and stays Nest's 500.
+ * Two failures are the writers' own and are mapped here, once: `JiraSkillOrderStaleError` is a 409 (the skill list moved under a re-order; nothing was written),
+ * and `JiraUnknownIdError` is a 404 `unknown board` or `unknown skill` by the kind it carries (the board sentence and status are the read route's for a
+ * malformed or absent id). An unreadable store is the global filter's 503, and anything else the writer throws stays Nest's 500.
  *
  * The two issue writes differ from the config writes in what they are gated on, and the difference is deliberate (§8): they ARE refused while `access` is
  * `unauthorized`, and while the identity is unknown for an assign — those refusals live in the poller (`assignToMe` / `transitionIssue`, R2), which owns the
@@ -129,9 +134,9 @@ export class JiraWriteController {
    * mechanism that survives a sweep already in flight (that sweep read the file before the ask), a 401, a 5xx or an opened 429 window — the board simply
    * stays owed and the next tick pays it — so a click inside a 429 window spends no call and is not refused; the status the client re-reads says why.
    *
-   * The order is the config writes': guard → validate (400) → configured (503) → then the file must be readable (409, the writers' sentence — a board the
-   * file cannot list is not one this route can name) and must hold the id (404 `unknown board`, the read route's words). An `off` board is swept too: a
-   * manual-only board is the one a `now` exists for.
+   * The order is the config writes': guard → validate (400) → configured (503) → then the Jira settings must be readable (503 `database unavailable` — a board an
+   * unreadable store cannot list is not one this route can name) and must hold the id (404 `unknown board`, the read route's words). An `off` board is swept
+   * too: a manual-only board is the one a `now` exists for.
    */
   @Post('boards/sweep')
   @HttpCode(200)

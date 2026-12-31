@@ -12,9 +12,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 // `connect` asks git for the origin remote rather than hand-parsing `.git/config`, and spawnSync is the only way to do that. It is SYNCHRONOUS on purpose:
-// see this file's closing entry-guard comment for why nothing here may hold the event loop open, and CLAUDE.md's "all three skill CLIs exit through
-// process.exitCode" invariant, which names `spawnSync` children as one of the three shapes that stay safe under that rule (a spawnSync child is reaped before
-// the call returns, so it never keeps a handle open past main()).
+// see this file's closing entry-guard comment for why nothing here may hold the event loop open, and the `process.exitCode` rule in
+// `.claude/rules/skills.md` (a spawnSync child is reaped before the call returns, so it never keeps a handle open past main()).
 import { spawnSync } from 'node:child_process'
 
 // `import`'s text half (task-50), in a module of its own so each transformation is provable from a table rather than through a fake API and a git fixture. One
@@ -817,7 +816,7 @@ const API_DOWN_CODE = 5
 
 // How long a claim stays live without a heartbeat, mirroring the server's `CLAIM_STALE_MS` (`shared/types.ts`), which is itself a named alias of
 // `RUN_STALE_MS`. The CLI genuinely cannot import it — a plugin skill's `tools/` is a standalone copy of what was pushed, with no path back into the repo —
-// so this is the second copy, and it is NAMED for the reason the server's is: the invariant says the window exists as an alias precisely so phase 4 can give
+// so this is the second copy, and it is NAMED for the reason the server's is: its comment says the window exists as an alias precisely so phase 4 can give
 // a skill claim a longer one, and an unnamed literal buried in `stop` is the copy that would silently disagree when it moves. Only `stop` reads it, to decide
 // whether another session's claim is still somebody's property or merely litter; the authority on that question is the server, which re-decides it on every
 // `claim`. Exported only for `test/guards/claim-window-twin.test.ts`, which pins it equal to the server's and to `tick-lib.mjs`'s copy (#657): a change to
@@ -868,8 +867,8 @@ function apiDownMessage() {
 
 // One request, and the only place this file touches the network.
 //
-// `connection: close` so no socket is kept alive past the call: this file's entry guard requires that nothing hold the event loop open (see its comment, and
-// CLAUDE.md's "all three skill CLIs exit through process.exitCode" invariant), and an agent-pooled keep-alive socket is exactly the handle that would.
+// `connection: close` so no socket is kept alive past the call: this file's entry guard requires that nothing hold the event loop open (see its comment, and the
+// `process.exitCode` rule in `.claude/rules/skills.md`), and an agent-pooled keep-alive socket is exactly the handle that would.
 //
 // No `Origin` header at all, deliberately. `SameOriginPostGuard` allows an absent origin — a non-browser caller cannot forge its way past a check a browser
 // enforces — and sending a made-up one would be this file claiming to be a page it is not.
@@ -1029,6 +1028,7 @@ function sessionIdentity(env = process.env) {
 // string to everybody, and the default spells out the OS username and the machine's real hostname — which on this author's laptop is a router-assigned UUID
 // that says nothing to a person and plenty to a stranger. A name the owner of the box chose reads better to the next person AND discloses only what they
 // picked. Hashing would hide the same thing and cost the readability bug-46 added the field for; a digest is a word no reader can act on.
+// And it would hide little: a bare digest is brute-forced from a handful of names, and an HMAC needs a secret every machine shares, for a lock that needs none.
 //
 // Blank reads as unset, deliberately: `ClaimRecord.host` says absence means "the machine was not recorded", so an empty setting has to degrade to the default
 // rather than put a claim on the board held by the empty string.
@@ -1352,7 +1352,8 @@ const itemNumberOf = (item) => Number(/\d+$/.exec(item.id)?.[0] ?? 0)
 //
 // Execute tokens never choose here (#1006), because the counter is a bill, not a size, and what it covers differs from item to item: a hand-run or ticked execute
 // counts its own subagents, reviewers included; an orchestrated one does not, since the driver dispatches the reviewers; and a killed session is counted by
-// nobody. Nothing on the item says which of the three it was, so two such numbers do not compare.
+// nobody. Nothing on the item says which of the three it was, so two such numbers do not compare: two items with the same score once read 189,021 and
+// 4,005,905 tokens.
 export function pickPointsRefs(finished) {
   const newerFirst = (a, b) => (a.created === b.created ? itemNumberOf(b) - itemNumberOf(a) : a.created < b.created ? 1 : -1)
   return POINTS.flatMap((points) => {
@@ -1639,8 +1640,8 @@ export function moveItem(backlog, id, dest) {
 // a plain `stop`, but leaves `started:` in place — so the absolute above
 // holds without exception again, and the archived item still records
 // *when* the work began even though `updated:` now sits right next to it as
-// the moment it ended. See the paragraph beginning "Two skills call
-// `start`/`stop`" in docs/subsystems/invariants.md for the full reasoning.
+// the moment it ended. docs/subsystems/invariants.md states the rule under
+// "`started:` and `phase:` are the lifecycle keys in frontmatter, and neither is a status".
 //
 // The fourth parameter exists so a caller — real or test — can pin the exact
 // value written, mirroring startItem's own third parameter. startItem and
@@ -2159,12 +2160,13 @@ function warnToStderr(message) {
 // tiny"), and stopItem writes no key at all for it.
 //
 // Every failure also emits one line through `warn`, because the alternative is
-// a feature that silently records nothing forever. Every measurement behind
-// this code came from a headless `sdk-cli` session; whether an INTERACTIVE
-// session exports CLAUDE_CODE_SESSION_ID was never observed, so the first
-// interactive `stop` after this ships either records a number or says out loud
-// why it could not. `warn` is a parameter so tests can collect those lines
-// instead of printing them; no real call site passes one.
+// a feature that silently records nothing forever. A desktop session exports
+// CLAUDE_CODE_SESSION_ID and flushes its transcript mid-session, so it is
+// billed like a headless one (measured 2026-09-05,
+// `CLAUDE_CODE_ENTRYPOINT=claude-desktop`). The terminal TUI (`cli`) has not
+// been measured; there, as anywhere else, the line says why nothing was
+// recorded. `warn` is a parameter so tests can collect those lines instead of
+// printing them; no real call site passes one.
 //
 // `env` is the whole source of truth, HOME included, rather than a mix of the
 // passed object and process-level state — that is what lets a test point the
@@ -2557,7 +2559,7 @@ const IMPORT_USAGE = `usage: backlog.mjs import github [owner/repo] [--no-forms]
 moves every item file under backlog/ onto GitHub issues through the local API, which must be running.
 the item files are deleted only after every issue exists and every cross-reference has been rewritten, and nothing is committed for you.`
 
-// The three verbs that exist only in a tracker project. Each names the routes it needs, which is why they are not in files mode: there is no item file to
+// Verbs that exist only in a tracker project. Each names the routes it needs, which is why they are not in files mode: there is no item file to
 // heartbeat, no timeline to comment on, and a files body is edited by whoever is holding the file.
 const HEARTBEAT_USAGE = `usage: backlog.mjs heartbeat <id>`
 // `abort`'s only argument is the item, deliberately: there is no `--force`, and no flag naming the holder. Everything this verb is allowed to assert it
@@ -4036,6 +4038,7 @@ async function runCommand(argv) {
 
     // The four counters are a permanent record of work somebody did, and the tracker keeps them in a claim comment (§6.4) — so an item that has any is given
     // one synthetic claim, released immediately with the counters billed onto it. Always before the item's close: `claim` refuses a closed issue.
+    // Writing the counters into the issue's body instead is rejected: every reader that knows where counters live would miss them there.
     const billCounters = async (ref, counters) => {
       const claimed = await apiPost('claim', { project, id: ref, phase: 'execute', session })
       await pace()

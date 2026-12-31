@@ -34,6 +34,7 @@ const LEAVES: { section: Section; status: ItemStatus; rel: string }[] = [
  * The per-file parse memo (#747). Before it every `scanProject` read and parsed every item file of the store — `done/` included — on every board load, every
  * 15 s client poll while a tracker syncs, both hub tiles of every 60 s hub poll, and every dispatch's `FilesSource.find`. Now each scan still walks the
  * directories and stats every file, but reads and parses a file only when its stat fingerprint moved.
+ * `done/` is not skipped while its directory's mtime stands still (#826): an in-place edit of a file does not move it, so that memo would serve a stale row.
  *
  * The key is `ino`, `size`, `mtimeMs` and `ctimeMs` together. `ino` because `backlog.mjs` writes by temp file + rename, so an edit is a new inode even inside
  * one mtime tick; `ctime` because a hand edit that restores the mtime (`touch -r`, an editor preserving it) still moves it — and nothing in userland can set

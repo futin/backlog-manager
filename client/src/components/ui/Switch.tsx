@@ -1,6 +1,6 @@
 /**
- * Switch — the pill member of the 36 px control family (.claude/DESIGN.md §8.2,
- * §8.6: "a recessed `--steel` track under a raised `--strip` option").
+ * Switch — the pill member of the 36 px control family (.claude/DESIGN.md §8.6): a recessed `--steel` track under a raised
+ * `--strip` option.
  *
  * The on/off rows take this rather than a bare checkbox, and the shape states
  * §8's standing rule outright: a raised control marks a STATE, never a button.

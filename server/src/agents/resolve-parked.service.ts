@@ -52,8 +52,8 @@ const refuse = (error: string, status: number): never => {
  * The board's Resolve parked action (#251): `dispatch` is `POST /api/agents/dispatch-resolve-parked`, `list` is `GET /api/agents/resolve-parked`.
  *
  * It starts one session and reads; the session decides. Which items are still parked, what happened to each and what to ask about them is the skill's to find,
- * so nothing here is passed on but the run's id, and nothing here writes a file: the progress file and the lock are `resolve.mjs`'s, the run files
- * `orchestrate.mjs`'s.
+ * so nothing here is passed on but the run's id (the server could work some of that out, but an answer worked out twice is two answers, and the button's would
+ * be the older one), and nothing here writes a file: the progress file and the lock are `resolve.mjs`'s, the run files `orchestrate.mjs`'s.
  *
  * One session a project at a time, whichever run it was started for: two would work on the same repo's branches, and an item parked in both runs would be
  * finished twice. The map is memory only, for `PrResolveService`'s reason: a restart has no spawn in flight, and the lock and the progress file survive it.
@@ -156,8 +156,9 @@ export class ResolveParkedService {
 
   /**
    * This server's own entry for a project, if its session is still going; one that is over is dropped here. The session's end is the lock it removed with
-   * `finish`, beside a progress file it wrote: a lock that was never there is a session still starting. A spawn that never answered has no id, so it is taken from
-   * a lock younger than the reservation, which only the session that got the project can hold.
+   * `finish`, beside a progress file it wrote: a lock that was never there is a session still starting, and the file alone says nothing, being there from the
+   * session's first minute. A spawn that never answered has no id, so it is taken from a lock younger than the reservation, which only the session that got the
+   * project can hold.
    */
   private async entryOf(project: string, now: number, cfg: AgentsConfig): Promise<Entry | null> {
     const entry = this.live.get(project);

@@ -10,7 +10,7 @@ import type { Machine } from './dashboards/dashboards.service';
  * dashboard saying no, and a connection that was never made. It is wrong for the rest. A call that timed out, a connection that dropped after the request
  * went out, and a 2xx carrying no session id all leave the question open, and dropping the reservation on one of them let the next click start a second
  * session on the same work. `AgentsService.launch` tells the two apart, and `SpawnOutcomeUnknown` carries the open answer to whoever holds a reservation,
- * which keeps it for at most `RUN_STALE_MS`.
+ * which keeps it for at most `RUN_STALE_MS`. The accepted price is that wait after a launch that did die; the alternative was two sessions.
  */
 
 /** Ends every unknown outcome's sentence, because the reader is the only one who can go and look. */
@@ -19,7 +19,10 @@ export const SPAWN_UNKNOWN_SUFFIX = ' — a session may have started; look for i
 /** The machine a launch was judged for, as much of it as a starting entry records: never its `cfg`, which holds the token. */
 export type LaunchedOn = Pick<Machine, 'id' | 'label' | 'host' | 'home'>;
 
-/** A spawn that failed without saying whether a session started. Still the 502 `{ error }` such a failure has always been. */
+/**
+ * A spawn that failed without saying whether a session started. Still the 502 `{ error }` such a failure has always been. It is a class and not a phrase in the
+ * message because every launch path decides on it, and a reworded sentence must not change what they decide.
+ */
 export class SpawnOutcomeUnknown extends HttpException {
   /** What `spawnOutcomeUnknown` reads: a property rather than `instanceof`, for the realm boundary `dashboardError`'s comment describes. */
   readonly spawnOutcomeUnknown = true;

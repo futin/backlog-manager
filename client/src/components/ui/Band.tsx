@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react';
 
 /**
- * Band — the page header (.claude/DESIGN.md §8.2's "the page header is a band,
- * not a card", applied by §8.3/§8.4/§8.5/§8.6).
+ * Band — the page header.
  *
  * A band rather than a card because a page header is not one more object
  * competing with the objects under it: it sits directly on `--board`, carries

@@ -187,7 +187,7 @@ test('9. nothing to disable prints nothing', (t) => {
   assert.equal(r.stderr, '');
 });
 
-test('10. run from a linked worktree it refuses, like every verb but init', (t) => {
+test('10. run from a linked worktree it refuses, like every verb that walks up from its cwd', (t) => {
   const f = fixture(t);
   fs.writeFileSync(path.join(f.project, 'README.md'), 'seed\n'); // git worktree add needs a commit, and an empty repo has nothing to commit
   const wt = addWorktree(f.project, 'task-7', 'backlog/task-7');

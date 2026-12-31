@@ -50,6 +50,9 @@ import { HomeAccountsService } from './home-accounts.service';
  * names; `null` is the dashboard's own default, and a remote's is always `null` because its label is free text. A LOCAL entry — a row whose url is Home's own
  * (`isThisMachine`) — is this machine again: `home: true` with its own id, label and `accountId`, Home's `cfg` (url and token), and no `host` or `bmUrl`, so
  * every `m.home` branch launches, budgets and stops it as Home; only the places that need "the one Home entry" look at `id`. `models` / `efforts` are what that account can run, the whole list when the entry does not narrow it.
+ *
+ * The pick is stored here and not set on the dashboard, so that picking one never changes the default the dashboard's own sessions and the scheduled ticks run
+ * on.
  */
 export interface Machine {
   id: string;
@@ -62,7 +65,8 @@ export interface Machine {
   efforts: string[];
   /**
    * Switched off in Settings › Dashboards: the offers, the machines read and a launch leave it alone. The list keeps it, because a Stop has to reach a session
-   * that already runs there. Not `cfg.enabled`, which is `BM_AGENTS` and the same for every machine. Always false for Home, which has no switch.
+   * that already runs there. Not `cfg.enabled`, which is `BM_AGENTS` and the same for every machine: folding the two would tell a person to set an environment
+   * variable for a switch they pressed themselves. Always false for Home, which has no switch.
    */
   off: boolean;
   cfg: AgentsConfig;
@@ -92,10 +96,11 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null &
  * route. Every read goes to the repository per call and the token env var is read per call too — nothing here is cached, so an edit or an exported token is
  * seen by the next request, and a test overriding either between cases needs no reset.
  *
- * While the store is unavailable (Mongo down, not yet imported, or its file refused) every method answers 503 — a launch, an offer, a Settings read or write —
- * EXCEPT the two stop-side callers (`ItemsAbortService`'s Stop and release), which pass `homeAloneWhileDown`: they read the list as home alone, the fail-closed
- * posture the old unreadable file had (a remote is only ever ignored, never invented), so a session this machine started can still be stopped with the
- * database down while one dispatched to a remote answers its "no longer configured" 409.
+ * While the store is unavailable (Mongo down, not yet imported, or its file refused) a launch, an offer and a Settings read or write answer 503 — EXCEPT for a
+ * caller that passes `homeAloneWhileDown` and can do without the remotes: Stop and release above all, a run's abort launch, and reads of home or of a label.
+ * A resume whose driver's account is known does not need the list (`AgentsService.resumeAccount`).
+ * Those read the list as home alone (a remote is only ever ignored, never invented), so a session this machine started can still be stopped with the database
+ * down while one dispatched to a remote answers its "no longer configured" 409.
  *
  * The reader silently DROPS a duplicate name and a ninth entry (a hand-edited file must not take its good rows down with it), which makes the write routes the
  * only place a person ever learns of either — so the upsert refuses both as a 400 and never writes such a file. Body checks that need nothing from the file run
@@ -265,7 +270,8 @@ export class DashboardsService {
    *
    * A rename also moves what this server remembers of launches sent there (#1027): both maps name the machine by its id, and a record left under the old one
    * made Stop & release answer "no longer configured" for a dashboard that still is. After the write and only then — a refused or failed save renamed nothing —
-   * and outside the mutate, which must stay pure. A delete is not a rename: there is no new name for its records to follow.
+   * and outside the mutate, which must stay pure, and before the view is read back, so a failed read cannot skip it. A delete is not a rename: there is no new
+   * name for its records to follow, and they stay on purpose, because the work is still on that machine and a refusal naming it is true.
    */
   async upsertEntry(body: unknown): Promise<DashboardsView> {
     if (!isPlainObject(body)) throw bad('bad body');
@@ -365,7 +371,9 @@ export class DashboardsService {
   /**
    * The off switch, and its only writer. It changes one key of the raw row the view drew — `enabled: false` for off, no key for on — so an unknown key, an
    * invalid row and a shadowed duplicate all stay as they were. Nothing is asked of the machine itself: the switch exists for one that does not answer, and
-   * a save that waited on it would be the very stall it removes. Exact name or a 404, `deleteEntry`'s rule; Home has no row, so it cannot be switched off.
+   * a save that waited on it would be the very stall it removes. Before it, one shut laptop held every launch sheet and the Settings page for the whole time
+   * budget, and the only way out was Remove, which forgets the entry. Nothing flips the switch but a person: skipping a machine after a timeout would hide one
+   * that had just come back. Exact name or a 404, `deleteEntry`'s rule; Home has no row, so it cannot be switched off.
    */
   async setEntryEnabled(body: unknown): Promise<DashboardsView> {
     if (!isPlainObject(body)) throw bad('bad body');

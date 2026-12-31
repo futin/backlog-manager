@@ -74,8 +74,7 @@ describe('run stepper stylesheet rules', () => {
    * at a glance if the digits line up.
    *
    * This asserted two readings until task-37; the other was
-   * `.run-strip-elapsed`, which left with the run strip (DESIGN.md §8.3's
-   * "What leaves"). It is not replaced by a second assertion here because
+   * `.run-strip-elapsed`, which left with the run strip (task-37). It is not replaced by a second assertion here because
    * nothing replaced the rule: task-36 set `font-variant-numeric: tabular-nums`
    * on `body`, so the Board's surviving live reading
    * (`.board-card-live-mark`) and the Runs section's own inherit it, and the

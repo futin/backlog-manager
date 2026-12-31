@@ -108,9 +108,9 @@ export interface WatchdogEntry {
    * than joined by a second — because a resumed session that has not
    * heartbeated in fifteen minutes is dead by the app's own definition, and a
    * second resume is then the right answer. Cleared again when the spawn it
-   * was taken for throws: a spawn that never started a session must not
-   * silence the board's only resume control for a quarter of an hour because
-   * the dashboard was briefly down.
+   * was taken for started nothing: that must not silence the board's only
+   * resume control for a quarter of an hour because the dashboard was briefly
+   * down. Kept when nobody can say whether it did (#877, `AgentsService.resume()`).
    */
   resumeSpawnAt: string | null;
   /**
@@ -157,15 +157,11 @@ export interface WatchdogEntry {
   /** The once-per-condition guard for the `disabled` line, cleared by any sweep that reads spawning as enabled, whether the run is crashed, fresh or paused (#878). */
   disabledLogged: boolean;
   /**
-   * bug-39 — the once-per-condition guard for the `stopped` line, exactly
-   * the shape `disabledLogged` above has. It is NOT a record that a stop was
-   * ever requested: `stopRequested` is derived per request from the control
-   * file, and this flag only answers "have I already said so in the log".
-   * Never cleared, unlike `exhaustedLogged`: a stop has no withdrawal on the
-   * board since bug-53, and the one way its file can still go — pause's
-   * `cancel`, or a hand delete — leaves the next thing the sweeper does with
-   * this entry a spawn, which logs a line of its own, so there is no second,
-   * genuinely new stop of the same run for a cleared flag to re-announce.
+   * bug-39 — the once-per-condition guard for the `stopped` line, exactly the shape `disabledLogged` above has. It is NOT a record that a stop was ever
+   * requested: `stopRequested` is derived per request from the control file, and this flag only answers "have I already said so in the log". Never cleared,
+   * unlike `exhaustedLogged`: a stop has no withdrawal on the board since bug-53, and the one way its file can still go, a hand delete (`cancel` is refused
+   * over a stop, #1027), leaves the next thing the sweeper does with this entry a spawn, which logs a line of its own, so there is no second, genuinely new
+   * stop of the same run for a cleared flag to re-announce.
    */
   stoppedLogged: boolean;
   /**
@@ -210,8 +206,8 @@ export class WatchdogStateService {
   nextTickAt: string | null = null;
 
   /** Keyed by `runId`, exactly as `runs()` and `prune()` both key their own
-   *  work — a project can have at most one `running` run at a time (CLAUDE.md's
-   *  "one run per project"), but keying by `runId` rather than `project`
+   *  work — a project can have at most one `running` run at a time (`orchestrate.mjs
+   *  init` refuses a second), but keying by `runId` rather than `project`
    *  costs nothing and survives a project starting a fresh run under a new
    *  `runId` without this service needing to notice the old key is stale
    *  itself; `prune()` (called every tick against the current `runs()` read)
@@ -346,7 +342,7 @@ export class WatchdogStateService {
    * so the day those two drifted the board would offer a hand resume against
    * a sweeper that was still spawning — exactly the hazard the derived
    * `exhausted` closes on the other half. This is `isAgentAction`'s argument
-   * (CLAUDE.md) applied to a second vocabulary: a hand-written copy of a
+   * (`shared/agent.ts`) applied to a second vocabulary: a hand-written copy of a
    * decision is the copy that goes stale.
    *
    * `config` is a required parameter — the read is asynchronous now (Mongo), so this

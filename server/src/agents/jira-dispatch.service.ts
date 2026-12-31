@@ -91,7 +91,8 @@ interface ReviewChecked {
  *     key Jira has not moved between projects. Same sentences as that route, so a preview and a Start refuse a request in the same words.
  *  3. the dashboard gate, `projectDispatchGate(status, repo)` — 409 with its reason, or 502 when dispatch is on and the dashboard is unreachable, which is
  *     `dispatch()`'s exact mapping. Then, from the same read, a `desktop` surface while the dashboard no longer says `desktopAvailable` — 409.
- *  3a. a REVIEW only (spec §5.5, §6), from the GitLab poller's cache and nothing else: the MR is cached and open (400), the repo is one of its candidates
+ *  3a. a REVIEW only (spec §5.5, §6), from the GitLab poller's cache and nothing else, so a click costs no GitLab request, the answer is the one the person was
+ *     looking at, and a caller cannot point a session at an MR the poller does not hold: the MR is cached and open (400), the repo is one of its candidates
  *     (`reposFor`, 400), the choice continues the MR's source branch — or, for a trigger-only review, is `none` (400) — a trigger carries no edited prompt
  *     (400), then the state 409s — no review state yet, nothing to review, too many threads, or a half that no longer matches what the sheet previewed (a
  *     `trigger` is accepted exactly where `request` is) — then, where the state's half is `request`, the changes gate (409 `!<iid> has no changes yet`;
@@ -106,11 +107,12 @@ interface ReviewChecked {
  *     nothing, transitioned nothing and spawned nothing, and leaves the live map exactly as it found it. Refs the server cannot read (`available: false`) make
  *     no refusal; `jira.mjs worktree` re-checks both on the host. The resolved workspace is what the composition carries, so the spawned prompt names the
  *     same worktree the preview did.
- *  4. `live.reserve` — the per-ticket Run gate, synchronous, so of two Starts that both cleared step 3 exactly one passes it. A Run passes beside live Runs
- *     on the key that are all quiet (`yieldToQuiet`, spec 2026-11-17-jira-quiet-run-gate-design.md); a review — the bot's or a skill's — reserves in
- *     `review` mode: refused by a starting reservation, by any live review on the key, and by any live Run on the key that no fresh row places (spec
- *     2026-11-30-review-gate-mr-changes §3) — a located Run is left to 4b, which compares where it is with the MR's branch. A refusal here reserved nothing
- *     and so releases nothing: releasing would drop the OTHER request's starting entry.
+ *  4. `live.reserve` — the per-ticket Run gate, synchronous, so of two Starts that both cleared step 3 exactly one passes it. It comes before any write, or
+ *     two Starts would each assign and transition the ticket before one learned it had lost. A Run passes beside live Runs on the key that are all quiet
+ *     (`yieldToQuiet`, spec 2026-11-17-jira-quiet-run-gate-design.md); a review — the bot's or a skill's — reserves in `review` mode: refused by a starting
+ *     reservation, by any live review on the key, and by any live Run on the key that no fresh row places (spec 2026-11-30-review-gate-mr-changes §3) — a
+ *     located Run is left to 4b, which compares where it is with the MR's branch. A refusal here reserved nothing and so releases nothing: releasing would drop
+ *     the OTHER request's starting entry.
  *  4b. a REVIEW (bot or skill) only: the live-session branch gate (`branchBusy`, synchronous too), then the branch hold. Another dispatch's hold is 409 `a
  *     review is already starting on <branch>`; a session on the branch is 409 `a session is live on <branch>` for `fix` and skills, the same sentence with
  *     ` — the sheet now offers trigger-only` and `half: 'trigger'` for `request`, and no refusal at all for `trigger` — it is what made it one; a `trigger`
@@ -255,8 +257,10 @@ export class JiraDispatchService {
 
   /**
    * Step 3a: a review's checks, all against the GitLab poller's cache and the request (spec §5.5, §6) — no GitLab call, so the dispatch sees exactly what the
-   * board drew the button from. The 400s come before the 409s because a malformed pick is wrong whatever the review's state; within each group the order is
-   * the spec's, and the first failure wins.
+   * board drew the button from. The price is that a review is decided on cache age (the sweep runs at this machine's interval, and may be `off`), so dispatch
+   * can accept a review the MR has since outgrown; the half check and the session's own read of the MR catch that, rather than a live read on every click. The
+   * 400s come before the 409s because a malformed pick is wrong whatever the review's state; within each group the order is the spec's, and the first failure
+   * wins.
    *
    * - The MR: cached under the project path exactly as sent (`findMr` does not fold case) and `opened`. A merged or closed MR is "not an open merge request",
    *   the same sentence as one the cache never held — the reader's next move is the same.
@@ -381,6 +385,10 @@ export class JiraDispatchService {
    *   ticket, started by hand in the repo or one of its worktrees. An idle one is not pushing anything; a row in a checkout that is not a candidate is another
    *   clone's branch; a LOCATED link's row is judged by its link above, so it is left out here; an unlocated link's ACTIVE row on the branch still
    *   blocks, because unknown location blocks (a stored branch that differs from the MR's must not hide a session the rows show working on it).
+   *
+   * The links and the rows can be 15 to 60 s old. That is accepted, because a gate that asked GitLab or the dashboard on each click would put a request on a
+   * button. A second session slipping through the window costs one more trigger comment where it is a `trigger`; every other review may fix and push, a `request`
+   * too (`reviewText`), so there it costs two sessions writing one branch.
    *
    * Synchronous by construction — every read is memory or `sessionFolders`' plain file reads — because `dispatch` runs it between `reserve` and the hold's
    * insert with no `await`, and that is the whole race guarantee.
@@ -694,7 +702,8 @@ export class JiraDispatchService {
    *
    * - no entry at all: a map whose every slot is a starting entry, which `reserve` will not evict — `too many Jira sessions are starting …`;
    * - a reservation still waiting on the dashboard — `<KEY> is starting`;
-   * - a review (`strict`), which does not take the quiet gate: any live Run refuses it — `<KEY> already has a session`, today's words;
+   * - a review (`strict`), which does not take the quiet gate: another live review, or a live Run that cannot be placed, holds the key — `<KEY> already has a
+   *   session`, today's words;
    * - a Run held by a live Run that does not yield — `<KEY> has a Run <phrase>`, the phrase `runBlock`'s (the shared `runBlockPhrase` of the newest such
    *   link), so the 409 and the disabled chip's title name the same state in the same words;
    * - else the cap sentence again, defensively: with a confirmed link live the cap evicts instead of refusing, so a Run refused with every live Run yielding

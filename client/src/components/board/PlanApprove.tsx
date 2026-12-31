@@ -25,8 +25,9 @@ import type { BacklogItem } from '../../../../shared/types';
  *   `plan approved` note in place of the chip and asks the board to re-read (`onApproved`), so the dispatch chip above stops reading `Review plan` once the
  *   fresh item lands. The note ends when the item asks again: the mark is back, or it stands over another text than the approved one (`useDoneNote`, #1043). A
  *   refusal prints the server's sentence verbatim and the chip comes back.
- * - **Files** — no request at all. A line saying why, and `Copy prompt`, which copies a sentence a Claude session can act on (`planApprovePrompt`). It reads
- *   `Copied` for 2 s; with no clipboard API, or a refused write, the prompt is drawn below so it can be selected by hand — `WorktreeRow`'s posture, and `useCopy`'s state machine.
+ * - **Files** — no request at all, because the board never writes item files. A line saying why, and `Copy prompt`, which copies a sentence a Claude session
+ *   can act on (`planApprovePrompt`). It reads `Copied` for 2 s; with no clipboard API, or a refused write, the prompt is drawn below so it can be selected by
+ *   hand — `WorktreeRow`'s posture, and `useCopy`'s state machine.
  *
  * Drawn only for an item `awaitsPlanReview` answers true for — open and carrying the mark, the rule the band chip counts and the Board's `Awaiting review`
  * filter narrows by; anything else renders nothing, so the modal can mount it unconditionally.

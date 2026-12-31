@@ -235,9 +235,10 @@ export interface TrackerWord {
 type Outcome = Pick<ResolveParkedItem, 'issue' | 'pr' | 'counts' | 'state' | 'note' | 'loop' | 'loops'>;
 
 /**
- * Whether an item still needs work, and which of the session's words about it still hold. The tracker decides, except about a pull request the session opened or
- * an issue it closed since the last sync: those the cache cannot know yet, and without the file's word the item would flash back as parked. After the session is
- * gone, what it said holds only as long as the item's state does not contradict it.
+ * Whether an item still needs work, and which of the session's words about it still hold. The tracker decides, except about a pull request the session opened
+ * or an issue it closed since the last sync: those the cache cannot know yet, and without the file's word the item would flash back as parked. After that sync
+ * the tracker decides, or a pull request closed without merging would hide its item for good. A `left` or `held` item keeps its note, which is the only place
+ * that says why. After the session is gone, what it said holds only as long as the item's state does not contradict it.
  *
  * One pull request the tracker's index never ties to the item: the run's own, which names no issue and may hold the item's finished work. The session records it
  * as the item's, so it is asked about by its number, and the item counts again only once it is closed.

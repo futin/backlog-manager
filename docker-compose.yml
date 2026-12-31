@@ -22,7 +22,7 @@
 # POST /api/agents/dispatch spawns a Claude Code session with file-write
 # permission in another repo. It is still the right boundary for other machines
 # — but it is no boundary at all against a page in this machine's own browser,
-# which is why those two POST routes additionally check content-type and
+# which is why every agents POST additionally checks content-type and
 # Origin (server/src/origin.guard.ts).
 #
 # Reaching this from elsewhere (a phone, another machine on the tailnet) is a
@@ -208,7 +208,7 @@ services:
 
   # The state store. No auth and no secrets in it (tokens stay in `.env`), so the PUBLISH is the access control: loopback only, never `0.0.0.0` — and
   # `pnpm run tailnet` publishes the web port alone, never this one. `--bind_ip_all` is the container's own interface, behind that publish; a replica set
-  # (one member) because the server uses transactions and compare-and-swap writes, which a standalone mongod refuses.
+  # (one member) because the server uses transactions, which a standalone mongod refuses.
   mongo:
     image: mongo:8
     restart: unless-stopped

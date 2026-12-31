@@ -352,11 +352,12 @@ function AppShell() {
   const narrow = useNarrow();
 
   /*
-    The version chip and the What's new drawer (DESIGN.md §8.10, docs/subsystems/releases.md). The shell owns all of it — the read, the unseen dot over
+    The version chip and the What's new drawer (DESIGN.md §8.10). The shell owns all of it — the read, the unseen dot over
     `localStorage`, and the drawer, which renders here beside the rail rather than inside it: the phone rail hides with a transform, and a transformed
     ancestor turns a `position: fixed` panel into one positioned inside it. The wiring is ui-kit's `useWhatsNew` (spec D17): it reads `/api/releases` on
     mount and again as the drawer opens, mirrors storage in memory so a storage that throws still settles the dot, and never writes a version below the
-    stored one. The key is passed in and is the one this board always used, so no viewer's dot resets with the move.
+    stored one. The key is passed in and is the one this board always used, so no viewer's dot resets with the move. There is no poll: a new release
+    reaches the server only when someone pulls or fetches tags, and the chip is rarely looked at.
   */
   const whatsNew = useWhatsNew({ storageKey: RELEASES_LAST_SEEN_KEY });
   const releaseChip = whatsNew.chip ? { ...whatsNew.chip, onOpen: whatsNew.show } : undefined;
@@ -403,10 +404,9 @@ function AppShell() {
             api={api}
           />
           {whatsNew.open && whatsNew.data && <ReleasesDrawer data={whatsNew.data} onClose={whatsNew.close} />}
-          {/* The strip over the well (§8.0). `.maincol` is `--strip` (white) while the rail is `--board`, so the well's 24 px top-left
-            curve is drawn against white — it was grey on grey while `.main` made its own gap with a margin, because `body` is --board and stays so.
-            The strip is always in the tree, empty without a tracker, so its height (`--main-gap`, which `.runs-board` subtracts) never depends on
-            whether one is connected; CSS hides it below 700 px. */}
+          {/* The strip over the well (§8.0). `.maincol` paints --frame, the rail's own token, so rail and strip are one surface round the well (styles.css).
+            The strip is always in the tree, empty without a tracker, so its height (`--main-gap`, which `.runs-board` subtracts) never depends on whether
+            one is connected; CSS hides it below 700 px. */}
           <div className="maincol">
             <div className="topstrip">{narrow ? null : chip}</div>
             <main className="main">

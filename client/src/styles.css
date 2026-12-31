@@ -38,8 +38,8 @@
      the 700 px block where the strip is not drawn (design guard 9; the tracker strip spec, §1.1). Were they two literals, retuning one and not the other
      would give the Runs page a scrollbar exactly the strip's height. The dashboard's own figure. */
   --main-gap: 50px;
-  /* Split into three named edges, because the card's face is padded 14/16/12
-     (DESIGN.md §8.3): the top edge is deeper than the bottom, since the title
+  /* Split into three named edges, because the card's face is padded 14/16/12:
+     the top edge is deeper than the bottom, since the title
      sits under a live strip that may or may not be there and the marker row
      under it carries its own breathing room. A `t x b` triple cannot be
      indexed in CSS, so the edges are declared apart rather than guessed back
@@ -131,15 +131,9 @@ button, input, select, textarea { font-family: inherit; font-variant-numeric: in
 :root[data-width="full"] .wrap.wide { max-width: none }
 
 /* ── Shell and rail ───────────────────────────────────────────────────────────
-   .claude/DESIGN.md §8.0. The rail is the dashboard's own shipped rail, figure
-   for figure — 240 px, 24 px padding, rows 4 px apart, the same wordmark and
-   the same sub-nav tree — because the two apps sit in neighbouring tabs and a
-   reader switching between them should see one sidebar, not two that nearly
-   agree. It used to be this board's own 280 px with 32/16 padding, and the
-   difference read as a bug from the first side-by-side. Two departures from
-   the reference mock remain, both the dashboard's too: 36 px rows rather than
-   44 (the 44 survives on the phone menu, where a row is a thumb target), and a
-   sub-nav hung 24 px in — the icon's centreline — rather than 36.
+   .claude/DESIGN.md §8.0. The rail is 240 px, the dashboard's own shipped width, because the two apps sit in neighbouring tabs; it used to be this board's
+   own 280 px, and the difference read as a bug from the first side-by-side. Its rows and sub-nav are the restyle Shell mock's: 40 px rows (44 on the phone
+   menu, where a row is a thumb target) over 28 px sub-rows indented 38 px.
 
    The height is divided by --font-scale because .shell{zoom} leaves 100vh
    resolving against the UNZOOMED viewport: at 120% a plain 100vh rail is drawn
@@ -152,10 +146,9 @@ button, input, select, textarea { font-family: inherit; font-variant-numeric: in
   padding: 24px 12px;
   background: var(--frame);
 }
-/* The app's only wordmark, in the rail rather than the page: a terminal prompt — `backlog manager▌` at 14/700 with the 11/400 `this machine` kicker stacked 4 px under it (§8.0;
-   the dashboard's own, from its design handoff "1h"). One face, not a mono (§1 allows exactly one). Left-aligned in a column, because the prompt is a
-   line of text and the kicker labels it from below. The 24 px under it is padding rather than a margin so the phone block's `padding: 0` takes it away
-   in the same breath. */
+/* The app's only wordmark, in the rail rather than the page: a terminal prompt — `backlog manager▌` at 14/700 with the 11/400 `this machine` kicker stacked
+   4 px under it. One face, not a mono (§1 allows exactly one). Left-aligned in a column, because the prompt is a line of text and the kicker labels it from
+   below. The space under it is padding rather than a margin so the phone block's `padding: 0` takes it away in the same breath. */
 .rail-brand {
   display: flex; align-items: center; gap: 10px;
   line-height: 1; color: var(--ink); padding: 0 6px 16px;
@@ -203,23 +196,9 @@ button, input, select, textarea { font-family: inherit; font-variant-numeric: in
 .rail-count:not(button) { pointer-events: none }
 button.rail-count { cursor: pointer }
 
-/* The sub-nav tree, drawn only for the open section (§8.0). Hung 24 px in — the
-   icon's centreline, 16 px of row padding plus half a 16 px icon — so the stem
-   falls straight down through the icons above it. */
+/* The sub-nav tree, drawn only for the open section (§8.0): quiet 28 px rows at 12.5 px, indented past the tile, the current page a white row like the
+   section's own. Told apart by weight, ink AND ground, because a resting row fainter than `--ink2` beside an `--ink` one reads as disabled. */
 .rail-sub { display: flex; flex-direction: column; gap: 1px; padding: 4px 0 6px 38px }
-/* Stem and tick as two background layers on the row itself rather than a
-   border on a wrapper: it is what lets the LAST row stop its stem at its own
-   centre, which is the whole shape of an L-tree. A wrapper border would run
-   the full height and leave a tail hanging under the last tick.
-
-   The dashboard's tree exactly: a 12 px tick in `--hairline2`, the label 20 px
-   in, 14/400 `--ink2` at rest and 14/500 `--ink` when it is the open view — so
-   the open view is told apart by weight AND ink, where an `--ink3` row beside
-   an `--ink` one read as disabled rather than as merely not chosen. 7 px of
-   vertical padding rather than a min-height, the dashboard's own measure — a
-   ~32 px row, since a button's line-height is the UA's `normal` rather than
-   body's 1.4, in both apps; the phone block still adds its 40 px floor. */
-/* A quiet sub-list: 28 px rows at 12.5 px, the current page a white row at 600 (the white row replaces the old stem-and-tick dot). */
 /* `width: 100%` because each entry now sits in its own `.rail-group` (the positioning parent of its pending-count pill), and a `<button>` in a block wrapper
    shrinks to its content where the old flex column stretched it. */
 .rail-sublink {
@@ -231,9 +210,8 @@ button.rail-count { cursor: pointer }
 .rail-sublink:hover { color: var(--ink) }
 .rail-sublink.on { color: var(--ink); font-weight: 600; background: var(--strip) }
 
-/* Settings sits under a 1 px rule with 24 px of air either side: it is about
-   the board, the rows above it are about the work (§8.0). Inset 4 px at each
-   end, as the dashboard's is, so the rule stops short of the rows' fills. */
+/* Settings sits under a 1 px rule: it is about the board, the rows above it are about the work. Inset at each end, so the rule stops short of the rows'
+   fills. */
 .rail-rule { border-top: 1px solid var(--hairline2); margin: 10px 6px }
 
 /* The version chip's placement (DESIGN.md §8.10): the wrapper around ui-kit's `VersionChip`, which draws the pill itself (28 px, `--uk-chip-bg` well, hairline,
@@ -307,16 +285,16 @@ button.rail-count { cursor: pointer }
   .rail-bar { display: flex; align-items: center; gap: 8px }
   /* The bar has no slack (#229). At 375 px its content box is 351 px: brand 88 + ☰ 36 + two gaps leave ~211 for the pills, and two pills with their ages
      (`GitHub 12 s`, `Jira 12 s`) measure ~215. Every item but ☰ is `flex: none`, so the deficit would land on ☰ — the phone's only section switch, which
-     DESIGN.md §8.0 says never gives up space — and push it past `.rail`'s `overflow-x: hidden`. So ☰ stays 36 × 36 and the pills drop their age here: the
+     must never give up space — and push it past `.rail`'s `overflow-x: hidden`. So ☰ stays 36 × 36 and the pills drop their age here: the
      button's `aria-label` still says it, and the popover prints it one tap away. The age is the pill's third span, reached structurally because guard 7
      forbids restating a `ui-status` token outside the primitives block; a pill with no age has no third span and the rule matches nothing. */
   .rail-menu { flex: none }
   .rail-bar .tracker-chip > span > span:nth-child(3) { display: none }
-  /* In a bar the wordmark is a label rather than a page heading: the prompt drops to 17 px and the cursor scales with it (8 × 17, 6 px from the
-     word). The kicker stays at 11 px where the dashboard's bar draws 10 — guard 3's floor (test/guards/design-guards.test.ts), which this board keeps. */
+  /* In the phone bar the brand loses its padding. The kicker stays at 11 px where the dashboard's bar draws 10 — guard 3's floor
+     (test/guards/design-guards.test.ts), which this board keeps. */
   .rail-brand { padding: 0 }
   /* The mock's full 44 px row, kept for the phone alone: here the row is a
-     thumb target rather than a pointer one (§8.0's table). */
+     thumb target rather than a pointer one. */
   .rail-link { min-height: 44px }
   /* The phone menu's last row: no foot to sink to, so a fixed gap under the rows instead, and the menu's own bottom padding beneath it. The narrow chip's 44 px
      hit area overhangs its pill by 8 px each way, and `.rail` is `overflow-x: hidden` (which makes its y-axis clip too): 12 px above and 8 px + the rail's 8 px
@@ -406,7 +384,7 @@ button.rail-count { cursor: pointer }
 .board > .board-columns { flex: 1 }
 /* Task 13's `.board-orchestrate` — the toolbar's filled cyan "drain this
    project's queue" button — is gone with the toolbar (task-37). The control is
-   the page's ONE ink `Chip` now (DESIGN.md §8.3), and both attribute states it
+   the band's ONE ink `Chip` now (DESIGN.md §8.3), and both attribute states it
    carried, `[aria-disabled]` and `[aria-busy]`, moved with it into the chip's
    own family at the end of this file: they are a chip's states wherever a chip
    is drawn, and bug-16's ordering constraint (busy declared after disabled, so
@@ -569,9 +547,8 @@ button.rail-count { cursor: pointer }
    rather than by a line around it (§5), and the hairline this replaced was
    doing the job the ground now does — on daylight it sat two points off the
    fill and vanished, which is the failure §8's own intro warns about.
-   Hover changes the cursor and nothing else: a card is a button by role, and
-   this design marks nothing by hover. The old `border-color` hover and the two
-   live-state border recolourings went with it.
+   A card is a button by role, and hover changes its fill alone (the rule
+   below): no stroke and no lift.
    `overflow: hidden` is what clips the live strip's own top corners to the
    card's radius; the strip reaches the card's left and right edges because the
    padding lives on `.board-card-face` alone, never here. */
@@ -835,7 +812,7 @@ button.rail-count { cursor: pointer }
   background: color-mix(in srgb, var(--red) 10%, var(--strip));
 }
 /* The live strip: 24 px across the card's top edge, `--fill-live` under the
-   `.hatch` utility, 11/500 `--ink` text — the stage word left, the elapsed
+   `.hatch` utility, 11/500 `--on-fill` text — the stage word left, the elapsed
    reading right (DESIGN.md §8.3). "Which of these twelve is anyone on" is a
    question asked of a whole column at once, and neither the 3 px amber inset
    this began as nor the small footer chip before it could answer it at a
@@ -848,7 +825,7 @@ button.rail-count { cursor: pointer }
    which word and still keeps the two axes apart; nothing about the derivation
    moved, only this fill.
    `--on-fill`, the token task-37 added to every theme block for exactly this
-   (§8.2): DESIGN.md §8.3 wrote the ink as `--ink`, which is right on daylight
+   (§8.2) and not `--ink`, which is right on daylight
    (#131313 on #F5A15C, 7.3:1) and wrong on the four dark themes, where `--ink`
    is near-white and this fill is a bright amber — 1.4:1 on midnight (the `:root` palette),
    for 11 px type. `--on-accent` fails the other way round, for
@@ -902,7 +879,7 @@ button.rail-count { cursor: pointer }
 .board-card-queued > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 /* The held band (DESIGN.md §8.3): a run stopped this item for a person. The queued band's box and `.ui-pill-warn`'s pair, both declared again here rather
    than shared, because a band is not a pill and the two are pinned equal by test/board/queued-strip-style.test.ts. The tint and not `--fill-live`: solid
-   amber under the hatch means somebody is on the item now, and this is the item nobody may take. */
+   amber under the hatch is the live strip, and this is the item nobody may take. */
 .board-card-held {
   display: flex; align-items: center; gap: 8px;
   height: 24px; padding: 0 var(--card-pad-x);
@@ -913,7 +890,7 @@ button.rail-count { cursor: pointer }
 .board-card-held > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 
 /* ---------------------------------------------- Settings section
-   The page is a band over two hand-balanced columns of cards (DESIGN.md §8.6).
+   The page is a band over cards (DESIGN.md §8.6).
    Every card is the `Sheet` primitive and every control is one of the 36 px
    family, so what is declared here is only what is genuinely this page's: how
    the cards are placed, and how a row inside one is laid out. */
@@ -926,17 +903,12 @@ button.rail-count { cursor: pointer }
    second one here would put 32 px between the title and the first card. */
 .set { display: flex; flex-direction: column }
 
-/* `.set-cols` is Jira › Setup's two-column grid now (`JiraSetupView`); Settings itself is one `.set-col` since Task 8 (spec §4.10) and no longer reads it.
-   Two hand-balanced columns (§8.6). An explicit two-track grid rather than
-   `auto-fit` or a masonry pass: which side a card sits on is a placement this
-   page makes once, in `SettingsView`'s markup, so that a reader who learnt
-   where `Dashboards` is does not find it on the other side of the page after
-   a knob above it grew a row.
-   1100 px is Settings' OWN breakpoint and is deliberately NOT the 700 px phone
-   break every other split on this board uses (`.board-columns`, `.runs-split`,
-   the rail): a settings row is a label beside a control, so two of them side by
-   side run out of width for the row itself long before the board's columns run
-   out of width for a card. Do not unify it with the others. */
+/* `.set-cols` is the two-column grid of Jira › Setup, GitHub › Settings and Runs › Settings; the Settings section itself is one `.set-col` (§8.6). An
+   explicit two-track grid rather than `auto-fit` or a masonry pass: which side a card sits on is a placement each page makes once, in its own markup, so
+   that a reader who learnt where a card is does not find it on the other side of the page after a card above it grew a row. 1100 px is this grid's OWN
+   breakpoint and is deliberately NOT the 700 px phone break every other split on this board uses (`.board-columns`, `.runs-split`, the rail): a settings row
+   is a label beside a control, so two of them side by side run out of width for the row itself long before the board's columns run out of width for a card.
+   Do not unify it with the others. */
 .set-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start }
 @media (max-width: 1100px) { .set-cols { grid-template-columns: 1fr } }
 .set-col { display: flex; flex-direction: column; gap: 16px; min-width: 0 }
@@ -977,15 +949,8 @@ button.rail-count { cursor: pointer }
 .set-row-stacked .set-label { flex: 0 0 auto }
 
 .set-label { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 240px }
-/* 15/500 over a 13 px hint (§8.6/§8.1's "row name"), scoped to a settings row
-   rather than declared on `.set-name` itself: the launch and orchestrate sheets
-   borrow that bare class for their own field labels, which §8.1 sizes at 13 as
-   a control label, and those two surfaces are task 5's to redraw. Scoping keeps
-   this task's figures inside this task's surface. */
-/* The bare class, left at the figures it has always had: `LaunchSheet` and
-   `OrchestrateSheet` draw their field labels with it, and those two surfaces
-   are task 5's to redraw. It has no reader in Settings any more — the rule
-   below is what a settings row uses. */
+/* 15/500 over a 13 px hint (§8.6/§8.1's "row name"), scoped to a settings row rather than declared on `.set-name` itself: the launch and orchestrate sheets
+   draw their field labels with the bare class, at 12/600, and must not change size with a settings row. */
 .set-name { font-size: 12px; font-weight: 600; color: var(--ink) }
 .set-row .set-name { font-size: 15px; font-weight: 500; color: var(--ink) }
 .set-hint { font-size: 13px; font-weight: 400; color: var(--ink2); line-height: 1.45 }
@@ -1171,8 +1136,8 @@ button.rail-count { cursor: pointer }
    still drawing the header they belonged to; task-39 put Archive on
    `BoardColumn` too, and all six went with the surface that was still asking
    for them. That leaves `--magenta` with no column job at all — the capture
-   dispatch control (`.dispatch-word.capture`) is now its one reader, which
-   §8.2 already recorded as where the tick's hue was heading.
+   dispatch control (`.dispatch-word.capture`) is now one of its readers, and
+   the one guard 8 pins.
    `align-items: center` where the old header baselined: a dot has no baseline
    worth aligning to, and the pill beside the name is a box rather than a word. */
 .board-col-head { display: flex; align-items: center; gap: 8px; min-width: 0 }
@@ -1248,12 +1213,11 @@ button.rail-count { cursor: pointer }
 /* ---------------------------------------------- run controls
    The orchestrator run strip, the crashed strip, the paused strip and the
    starting placeholder stood here — every `.run-strip*` rule, ~280 lines —
-   until task-37 took the three components that drew them off the Board
-   (DESIGN.md §8.3's "What leaves"). Nothing in `client/src` renders one now;
+   until task-37 took the three components that drew them off the Board.
+   Nothing in `client/src` renders one now;
    what is left in this file is the control row both surviving hosts share.
 
-   Where each reading went is DESIGN.md §8.4.1's own table, and the Runs
-   section is where task 3 lands it: a crashed run is a Live row with its
+   Each reading now lives in the Runs section: a crashed run is a Live row with its
    clause, a starting entry is a Live row reading `starting… · <age>`, and
    Resume — for a crashed run and for a paused one alike — is the detail
    sheet's head, which is `RunControls` below. */
@@ -1262,7 +1226,7 @@ button.rail-count { cursor: pointer }
    drawn in the Runs detail sheet's head and in the Watchdog page's Watching
    rows — one component, so one layout rule here and no look of its own.
    task-38 took `.run-controls-btn` away: Pause, Cancel and Resume are 28 px
-   `Chip`s now (DESIGN.md §8.4.1's "drawn as 28 px chips"), and the chip's
+   `Chip`s now (DESIGN.md §8.4.1), and the chip's
    family — including its `[aria-disabled='true']` rule, which is why a
    natively disabled button is still never used here — lives once in the ui
    primitives block. This rule is layout only: the row the controls sit in. */
@@ -1347,7 +1311,7 @@ button.rail-count { cursor: pointer }
    look. */
 .item-facts { display: flex; flex-direction: column; gap: 14px }
 .item-facts-proj { display: flex; align-items: center; gap: 8px }
-/* 12/400 — §8.1's "project name beside its dot", the same reading the card's
+/* 12/400, §8.1's meta role, the same reading the card's
    foot gives the same pair. */
 .item-facts-proj-name { font-size: 12px; color: var(--ink2) }
 .item-facts-list { display: flex; flex-direction: column; gap: 10px; margin: 0 }
@@ -1994,7 +1958,7 @@ button.rail-count { cursor: pointer }
 .jira-list-table tbody:last-of-type .jira-list-row:last-child td:last-child { border-bottom-right-radius: 11px }
 .jira-list-flex { display: flex; align-items: center; gap: 8px; min-width: 0 }
 .jira-list-state { font-weight: 500 }
-/* State is 200 px so `Waiting for plan approval` (~160 px beside the dot) shows whole; the word still ellipsises as a last resort rather than hard-clipping,
+/* State is 190 px so `Waiting for plan approval` (~160 px beside the dot) shows whole; the word still ellipsises as a last resort rather than hard-clipping,
    and the full text is the cell's title. */
 .jira-list-state .jira-list-flex > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis }
 .jira-list-mark { font-size: 12px; font-weight: 400; color: var(--ink3) }
@@ -3659,8 +3623,7 @@ button.rail-count { cursor: pointer }
    attention entries all wear the run drawer's own classes verbatim
    (.run-drawer-chips, .run-drawer-item*, .run-drawer-attn*) — this sheet has
    been their only reader since task-37 deleted that component.
-   What is genuinely new here is the FACTS STRIP (task-38, §8.4.1's body item
-   1), which replaced the loose row of spans the old `.run-detail-head`
+   What is genuinely new here is the FACTS STRIP (task-38, §8.4.1), which replaced the loose row of spans the old `.run-detail-head`
    carried: the status chip, the mode pill, the elapsed reading and the cost
    are facts about the run rather than identity, so they left the head for a
    grid of label-over-value cells that wraps at the sheet's own width. */
@@ -3751,7 +3714,7 @@ button.rail-count { cursor: pointer }
   font-weight: 400;
 }
 
-/* The parked block (§8.4.1, body item 5): a card of its own on the run's sheet, because it is the one part of an ended run that still asks for something. The
+/* The parked block (§8.4.1): a card of its own on the run's sheet, because it is the one part of an ended run that still asks for something. The
    amber is `.run-drawer-attn`'s stroke, and the tint stays on the head: twelve tinted rows would read as twelve alarms. */
 .parked-block { margin: 20px 0 0; border: 1px solid color-mix(in srgb, var(--amber-solid) 35%, var(--hairline)); border-radius: 12px; background: var(--strip); overflow: hidden }
 .parked-head { display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: color-mix(in srgb, var(--amber-solid) 8%, var(--strip)) }
@@ -3952,13 +3915,13 @@ button.rail-count { cursor: pointer }
   animation: none;
 }
 
-/* ── The four node states, told apart by FILL AND RING TOGETHER (§8.4.3) ──
-   Never by four shades of one colour: §5 rules that encoding out, and the one
+/* ── The five node states, told apart by FILL AND RING TOGETHER (§8.4.3) ──
+   Never by shades of one colour: §5 rules that encoding out, and the one
    pair a reader most needs separated — "never needed" from "not there yet" —
    is unfilled in both cases, so the stroke has to carry it.
      `box-shadow` draws every ring rather than `border`, and that is
    load-bearing: a border would eat into the dot's own 12 px box (or push the
-   seven columns apart if it did not), so the four states would render at
+   seven columns apart if it did not), so the five states would render at
    three different diameters and the rail would meet them at three different
    places. A spread shadow sits outside the box and changes nothing about
    layout. */
@@ -4603,10 +4566,9 @@ button.rail-count { cursor: pointer }
   border-color: color-mix(in srgb, var(--amber-solid) 45%, var(--hairline2));
 }
 .ui-chip-warn:hover:not(:disabled) { background: color-mix(in srgb, var(--amber-solid) 22%, var(--strip)) }
-/* `Confirm` (bug-53) — the question and its two answers, drawn in the row the clicked control came from rather than floating over it (§8.7: nothing
-   else on this board floats but `Popover`'s panels). Full `--ink` for the question rather than `.run-controls-note`'s quiet `--ink2`: that tone says "a state,
-   not an alert", and this one IS asking for attention. It wraps rather than holding one line, because it names an item id and the consequences, and a Watchdog
-   row is narrower than the detail sheet's head. */
+/* `Confirm` (bug-53) — the question and its two answers, drawn in the row the clicked control came from rather than floating over it (§8.7). Full `--ink`
+   for the question rather than `.run-controls-note`'s quiet `--ink2`: that tone says "a state, not an alert", and this one IS asking for attention. It wraps
+   rather than holding one line, because it names an item id and the consequences, and a Watchdog row is narrower than the detail sheet's head. */
 .ui-confirm { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap }
 .ui-confirm-text { font-size: 12px; color: var(--ink); max-width: 52ch }
 /* `[aria-disabled]`, not `:disabled`, and it is a second state rather than a
@@ -4641,7 +4603,7 @@ button.rail-count { cursor: pointer }
 .ui-chip[aria-busy='true'] { color: var(--ink2); cursor: progress }
 
 /* Pill — §1's status micro-label at 11/500, 999 px (§4's radius-full). */
-/* 22x20 is a FLOOR, not a fixed box (§8.3 sizes the column count pill at it):
+/* 22x20 is a FLOOR, not a fixed box (the column count pill's size):
    a two-digit count fits inside 22 px and a three-digit one has to be allowed
    to grow, where a fixed width would clip a board with 100 open bugs. The
    height is fixed, because every pill in a row has to sit on one line.
@@ -4778,9 +4740,9 @@ button.rail-count { cursor: pointer }
 .ui-spread-todo { background: var(--ink3) }
 .ui-spread-caption { font-size: 12px; font-weight: 400; color: var(--ink3) }
 
-/* Meter — the strip chip's line meter (§8.0 shell strip, §7's meter row at chip size; the tracker strip spec, §3). Label over value, both 11 px — guard 3's
-   floor, where the dashboard draws 9.5 — and a 3.5 px flat --steel track. The fill has NO transition: it advances once a second, and a tween would draw
-   the clock a second late forever. Tone is the root's `data-tone`, one of the three accents every theme declares. */
+/* Meter — the line meter (§7's meter row; built for the strip chip, the tracker strip spec, §3). Label over value, both 11 px — guard 3's
+   floor, where the dashboard draws 9.5 — and a 3.5 px flat --steel track. The fill has no transition (ui/Meter.tsx says why). Tone is the
+   root's `data-tone`, one of the three accents every theme declares. */
 .ui-meter { display: inline-flex; flex-direction: column; gap: 3px; flex: none }
 /* The head may wrap: a popover row's value can be a whole access sentence in a 120 px meter, and it breaks onto its own lines there rather than
    running out of the track. The chip keeps its meters on one line by letting them grow instead (the old meters). */
@@ -4793,9 +4755,7 @@ button.rail-count { cursor: pointer }
 .ui-meter[data-tone="amber"] .ui-meter-fill { background: var(--amber-solid) }
 .ui-meter[data-tone="red"] .ui-meter-fill { background: var(--red) }
 
-/* Ledger — "every table scrolls inside its own sheet" (§8.4). This element
-   owns the overflow box; without it a wide table scrolls the PAGE and takes
-   the rail and the band sideways with it. */
+/* Ledger: this element owns the overflow box; without it a wide table scrolls the PAGE and takes the rail and the band sideways with it. */
 /* `overflow-x: auto` computes `overflow-y` to `auto` as well (CSS Overflow §3: one axis `visible` beside a scrolling one becomes `auto`), so this box is
    the scrollport of every `position: sticky` inside it whether or not it ever scrolls vertically. A `th { position: sticky }` in a ledger therefore
    sticks to the LEDGER, never to the sheet or page around it — and a ledger sized to its content never scrolls on that axis, so the header used to scroll
@@ -4957,7 +4917,7 @@ button.rail-count { cursor: pointer }
 .ui-switch.on .ui-switch-opt:first-of-type { color: var(--ink3) }
 .ui-switch.on .ui-switch-opt:last-of-type { color: var(--ink) }
 
-/* Modal — the sidecar (§8.7). The board's ONE modal: air on every side, the
+/* Modal — the sidecar (§8.7). The one modal shell: air on every side, the
    scrim over everything behind it, and the design's single shell lift (§5) —
    the one other floating surface, `Popover`, takes a smaller lift and no scrim,
    which is what keeps this lift meaning "this is over the page" rather than
@@ -5124,7 +5084,7 @@ button.rail-count { cursor: pointer }
 
 /* Popover — the panel under a control (§8.7). Absolute against the caller's `position: relative` wrapper, which also holds the opening control, so it hangs
    8 px below it with the right edges together and nothing is measured in JS. A hairline border and the SMALL lift (`0 8px 24px`) rather than the dialogs'
-   `0 24px 64px`: those mean "this is over the page", and a panel that hides nothing and has no scrim must not borrow the same word. `z-index: 20` clears the
+   `0 24px 64px`: those mean "this is over the page", and a panel with no scrim must not borrow the same word. `z-index: 20` clears the
    page's own stacking — Archive's sticky month kickers are 1 and the rail is 5 — and stays below both dialog scrims (60, 70).
 
    `width` reads `--ui-popover-width`, which the component sets inline; an inline `width` would outrank the phone rule below and keep the panel desktop-wide.
@@ -5156,7 +5116,7 @@ button.rail-count { cursor: pointer }
   width: auto; max-width: none; max-height: 70vh; overflow-y: auto;
 }
 
-/* Chevron — the one disclosure mark (§6, §8.0). One 10×10 path drawn in an 11 px box (the dashboard's is 9: the board's caret has been 11 since §8.0, and it is
+/* Chevron — the one disclosure mark (§6, §8.0). One 10×10 path drawn in an 11 px box (the dashboard's is 9; 11 is
    guard 3's floor). `currentColor`, so the wrapper's colour is the mark's. `up` and `right` rotate the one path with a 160 ms turn. The reduced-motion
    override names the three direction classes rather than `.chev`, on purpose: guard 7 counts the bare `.chev` selector across the whole sheet, so the
    override cannot be a second one. Every `Chevron` carries exactly one direction class, and the block follows the base rule, so source order wins. */

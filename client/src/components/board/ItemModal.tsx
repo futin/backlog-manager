@@ -31,7 +31,7 @@ function groupDigits(n: number): string {
 const NO_REMOTE_HOSTS: ReadonlySet<string> = new Set();
 
 /**
- * ItemModal — the item's detail, and the ONE modal this app draws
+ * ItemModal — the item's detail, drawn in `Modal`, the one modal shell this app has
  * (.claude/DESIGN.md §8.7, the design spec's §6.1 and §12.3).
  *
  * It composes `Modal`, which owns the scrim, the exit, the Escape key and the

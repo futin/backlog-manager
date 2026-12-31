@@ -6,6 +6,8 @@ import { projectLabel } from '../../lib/project-label';
  * title. The card and an on-board lane header both draw it from `ticketWorktrees`' answer for their OWN key, computed once by the page; a ticket with none
  * draws nothing — and so does one whose read failed, which is why this takes the trees and never requests them: it has no error state to draw. A tree on a
  * detached HEAD has no branch (`JiraWorktree.branch` is `null`), so its one chip reads the tree directory's name instead of drawing empty.
+ *
+ * A marker and not a `Chip`: it is a fact about the ticket, not a control.
  */
 export function TreeMark({ trees }: { trees: readonly Pick<JiraWorktree, 'path' | 'branch'>[] }) {
   if (trees.length === 0) return null;

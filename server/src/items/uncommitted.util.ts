@@ -35,7 +35,8 @@ import type { UncommittedItems } from '../../../shared/types';
  * them with one question is the point (task-32) — and since #235 the answer
  * also says WHICH fate each flagged row has (`absent`, Decision 3), so the
  * sheet's note can state only the fates actually on screen, each with its
- * count, instead of hedging over both whenever anything is flagged.
+ * count, instead of hedging over both whenever anything is flagged. Any other
+ * surface that states a consequence of the flag splits the two the same way.
  *
  * Three decisions a later reader will otherwise "fix", all deliberate:
  *
@@ -52,7 +53,11 @@ import type { UncommittedItems } from '../../../shared/types';
  *    2026-10-02 on three of this machine's projects, warm cache: the whole
  *    call 20–39ms) — and this runs for ONE project ONCE per sheet open, never on the
  *    board's poll path the way `lastCommitDates` does (which is the whole
- *    reason that one needed a memo and this one does not).
+ *    reason that one needed a memo and this one does not). For the same reason
+ *    it is its own endpoint rather than a `BacklogItem` field: a field would put
+ *    this read inside `scanProject`, which runs for every registered project.
+ *    Nor is the answer a lifecycle state: no board card shows it and nothing derived reads it. A chip on every card would also fire during ordinary
+ *    grooming, when "not committed yet" is not news; the sheet is where not knowing costs a run slot.
  * 2. **The question is "does the working copy differ from `main`", never
  *    "differs from `HEAD`".** `git status --porcelain` compares against
  *    `HEAD`, which is the wrong ref whenever the main tree is not sitting on

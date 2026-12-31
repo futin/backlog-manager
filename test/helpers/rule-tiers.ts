@@ -159,11 +159,21 @@ export function compareTiers(
  */
 export const UNLINKED_WORD_CAP = 80;
 
-/** Rule-file bullets that break the anchor contract: two or more anchors, or none on a bullet over `UNLINKED_WORD_CAP` words. */
+/**
+ * The most words a rule-file bullet with a `Why:` link may carry, the link's own two tokens included. The reason is in the linked section and the mechanism in
+ * the code, so past 120 words a bullet is repeating one of them, and every session that reads a file under the rule file's `paths:` pays for the copy.
+ */
+export const LINKED_WORD_CAP = 120;
+
+/**
+ * Rule-file bullets that break the anchor contract: two or more anchors, none on a bullet over `UNLINKED_WORD_CAP` words, or one on a bullet over
+ * `LINKED_WORD_CAP`.
+ */
 export function ruleBulletOffenders(bullets: TierBullet[]): string[] {
   return bullets.flatMap((b) => {
     if (b.anchors.length > 1) return [`${b.line}: ${b.headline ?? b.joined.slice(0, 60)} cites ${b.anchors.length} anchors`];
     if (b.anchors.length === 0 && b.words > UNLINKED_WORD_CAP) return [`${b.line}: ${b.words} words, no anchor`];
+    if (b.anchors.length === 1 && b.words > LINKED_WORD_CAP) return [`${b.line}: ${b.words} words, one anchor`];
     return [];
   });
 }

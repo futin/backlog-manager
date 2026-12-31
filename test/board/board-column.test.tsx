@@ -257,8 +257,8 @@ describe('BoardColumn', () => {
 
 describe("the card's marker row", () => {
   /**
-   * The regression guard for "the marker row renders whenever dispatch is
-   * available, markers or not" (DESIGN.md §8.3). An ungroomed bug in a visible
+   * The regression guard for one rule: the marker row renders whenever
+   * dispatch is available, markers or not (DESIGN.md §8.3 keeps the chip drawn). An ungroomed bug in a visible
    * project earns no marker at all — not `groomed`, not `kind`, not `done`,
    * not `stale` — so a row that only appeared when `markers.length > 0` would
    * leave its dispatch chip nowhere to sit, and the control that a reader must
@@ -290,8 +290,7 @@ describe("the card's marker row", () => {
 
 describe('what left the Board', () => {
   /**
-   * `RunStrip`, `StartingStrip` and `RunDrawer` are gone (DESIGN.md §8.3's
-   * "What leaves"), and this is the half no render can prove: a component
+   * `RunStrip`, `StartingStrip` and `RunDrawer` are gone (task-37), and this is the half no render can prove: a component
    * still imported but never mounted would pass every case above while
    * shipping in the bundle and inviting a second copy of rules that have
    * moved to Runs.

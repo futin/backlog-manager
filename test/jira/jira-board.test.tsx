@@ -1679,7 +1679,7 @@ describe('Run ▾ on the card, and the deck card for a live key', () => {
   });
 
   /*
-    DESIGN.md §8.9.1, an off-board lane's head on the deck: Timify names a sub-task's branch after its PARENT, so the session runs on a key no loaded list holds — here PAY-99, which
+    An off-board lane's head on the deck: Timify names a sub-task's branch after its PARENT, so the session runs on a key no loaded list holds — here PAY-99, which
     ALPHA draws only as the off-board lane head PAY-131 names. Its session gets an ordinary deck card; the lane header gains nothing.
   */
   describe('a session on an off-board lane parent', () => {

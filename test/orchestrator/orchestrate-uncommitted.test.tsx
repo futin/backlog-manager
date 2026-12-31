@@ -368,7 +368,7 @@ describe('OrchestrateSheet — the uncommitted flag', () => {
 
   // --- case 18 ----------------------------------------------------------
   //
-  // Decision 5's pin, and the assertion has to be about the ABSENT KEY rather
+  // The unchanged default selection's pin, and the assertion has to be about the ABSENT KEY rather
   // than its value: the difference between "drain the queue" and "run exactly
   // these ids" is whether `ids` is there at all, and an implementation that
   // auto-excluded flagged rows would send a two-id list here — a run that

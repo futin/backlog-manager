@@ -30,8 +30,7 @@ import { OrchestratorRunsProvider } from '../../client/src/hooks/OrchestratorRun
  *
  * This file was `orchestrator-strip.test.tsx` until task-37, and it carried
  * two more suites: `RunStrip`'s own (the live, crashed and paused strips) and
- * the board's rendering of them. Both went with the component (DESIGN.md
- * §8.3's "What leaves"). A one-chip replacement followed and was itself removed
+ * the board's rendering of them. Both went with the component (task-37). A one-chip replacement followed and was itself removed
  * later: the Runs page now owns every reading of a live run, and the Board band
  * carries none.
  *

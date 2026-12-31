@@ -21,8 +21,8 @@
 // tools/backlog.mjs, even though a couple of things below (the git-root
 // walk, an ISO timestamp helper) are close cousins of functions already
 // written there. Plugin skill directories are installed as independent
-// copies of whatever shipped at sync time, and CLAUDE.md's own invariants
-// call out that a later prune of one skill's tools/ must never break
+// copies of whatever shipped at sync time, and a later prune of one
+// skill's tools/ must never break
 // another's — so the two tools duplicate a few small helpers on purpose
 // rather than share a module neither can safely assume the other has.
 // Anywhere this file re-derives something backlog.mjs already has, the
@@ -130,8 +130,8 @@ export function runBounded(command, args, { timeout, ...options } = {}, { timeou
 //
 // **Every one of these calls is a CHILD PROCESS.** `fetch` is asynchronous and
 // `main` below is not, deliberately — see `api-call.mjs`'s own header for the
-// whole argument, and CLAUDE.md's "all three skill CLIs exit through
-// process.exitCode" invariant for what it protects. `spawnSync` reaps the
+// whole argument, and the `process.exitCode` rule in
+// `.claude/rules/skills.md` for what it protects. `spawnSync` reaps the
 // child before this function returns, so nothing asynchronous ever exists in
 // THIS process.
 //
@@ -470,11 +470,9 @@ export function pauseRequestEffective(control, run) {
 // `test/guards/control-request-twin.test.ts` runs both pairs of predicates,
 // each through its own `readPauseRequest`, over one table of control files.
 //
-// Read at three places, and they are three different kinds of reader: the
-// `stage` gate (refuse every transition), `cmdWatch`'s per-tick body (kill
-// the child and exit `10`) and `cmdAbort`'s `takeOverRun` argument (take the
-// lease from a driver that may still hold it). Nothing stores the verdict —
-// same rule, same reason as the pause: the inputs all move underneath it.
+// Read by `stage` and `unpause` (refuse), `inspect` (refuse a usage-limit transcript), `status` (print it), `watch` (kill the child, exit `10`), `keepalive`
+// (end) and `abort` (take the lease from a driver that may still hold it). Nothing stores the verdict, the pause's rule for the pause's reason: the inputs all
+// move underneath it.
 export function stopRequestEffective(control, run) {
   if (!controlRequestTimely(control, run)) return false;
   return control.kind === 'stop';
@@ -542,7 +540,10 @@ export function archiveStem(archiveDir, runId) {
 
 // Moves a finished run's SIDECAR artefacts out of the flat, project-scoped
 // state directory and into `destDir` (`runs/<stem>/`, the sibling of that
-// run's archived `<stem>.json`). Everything under `<dir>` moves EXCEPT three
+// run's archived `<stem>.json`). Sidecars are keyed by item id, so left flat a
+// later run's dispatch of the same item overwrites the first attempt's
+// transcript, reviewer report and verify output without a word; that has lost
+// all but the last log of an item three runs took. Everything under `<dir>` moves EXCEPT three
 // names: `run.json`, which cmdInit renames itself moments later, `runs`, the
 // archive folder this would otherwise bury inside its own newest entry, and
 // `stale-plans.json` (#322), which is not a run's sidecar at all but
@@ -693,8 +694,10 @@ export function pruneArchivedSidecars(archiveDir, keep) {
 //
 // Keyed by the PLAN's hash rather than cleared by anybody, and that is the
 // whole of how a mark goes away: a re-groom rewrites `## Plan`, the hash moves,
-// and the entry — still on disk — simply stops matching. There is no "clear"
-// verb and no second writer for one to need. The next `--plan-stale` for the
+// and the entry — still on disk — simply stops matching. The hash leaves out the
+// line endings and the `bm:groomed-at` footer, so re-stamping or rewriting the
+// same plan clears nothing. There is no "clear" verb, which would be a second
+// way to dispatch the same stale plan, and no second writer for one to need. The next `--plan-stale` for the
 // same id replaces the entry, which is the prune.
 //
 // Project-level state rather than a run's sidecar, so `archiveSidecars` leaves
@@ -887,7 +890,7 @@ function refuseLinkedWorktree(info) {
 // dispatches run backlog.mjs INSIDE a worktree on purpose — the item file
 // they read and stamp is the worktree's own copy.
 //
-// Every command but `init` uses this — not a `--project` flag — to decide
+// Every command but `init`, `plan` and `denials` uses this — not a `--project` flag — to decide
 // which project's run.json it means. That asymmetry is deliberate, not an
 // oversight: `init` is the one command that can plausibly run from
 // somewhere other than the project itself (a server endpoint spawning the
@@ -1310,8 +1313,7 @@ const CLAIM_USAGE = 'usage: orchestrate.mjs claim';
 // asserting it there refused every abort with exit `7` — "another session has
 // taken it over", which was false — and `init` then refused the project with
 // exit `4` forever, since it refuses any `running` run file fresh or stale.
-// That is the lease becoming the thing that strands a run, which
-// docs/subsystems/invariants.md names as the one outcome it must never produce.
+// That is the lease becoming the thing that strands a run, the one outcome it must never produce.
 //
 // It lives in the TOOL rather than in an extra `claim` step in
 // references/recovery.md's `--abort` section, for the reason SKILL.md's own
@@ -2238,6 +2240,9 @@ function applyStaleMarks(gated, marks) {
 // — nobody chose the order it arrives in, and exempting `--ids` would defeat
 // the hoist on the one surface CLAUDE.md tells you to start runs from.
 //
+// An order a person did arrange on that sheet is hoisted over too: executing a marked item repairs machinery the rest of the run depends on, whoever arranged
+// the queue.
+//
 // The gate itself is untouched: membership and verdicts are decided before
 // this function is reached, and this only reorders. An ungroomed marked item
 // therefore hoists too and appears first in the preview labelled `ungroomed` —
@@ -2992,9 +2997,11 @@ function trackerRelease(run, item, reason, counters = undefined) {
  *
  * Advisory, and so best-effort in the strongest sense this file has (§3.2):
  * the label is not state the run ever reads back — no gate, queue builder or
- * claim looks at it — so a write that did not land costs a reader one wrong
- * hint, where failing or parking over it would trade real work for that
- * hint. This function never throws and never changes a command's exit code.
+ * claim looks at it, and it is not the assignee, which says who last worked
+ * the issue and would make a planned item look like a worked one — so a write
+ * that did not land costs a reader one wrong hint, where failing or parking
+ * over it would trade real work for that hint. This function never throws and
+ * never changes a command's exit code.
  *
  * Four shapes of failure, reported differently on purpose:
  *
@@ -3439,10 +3446,9 @@ export function itemFrontmatterHasKey(absPath, key) {
   return false;
 }
 
-// Deliberately `phase:` alone, not `started:` too, even though CLAUDE.md's
-// own invariant describes both keys together as "the marker." The two mean
-// different things once `--keep-started` enters the picture (see that
-// invariant's own long paragraph): `backlog-execute`'s SUCCESSFUL archive
+// Deliberately `phase:` alone, not `started:` too, even though a live item
+// carries both. The two mean different things once `--keep-started` enters the picture:
+// `backlog-execute`'s SUCCESSFUL archive
 // path calls `stop --keep-started`, which removes `phase:` but
 // deliberately leaves `started:` behind for provenance — so a plain
 // `started:` with no `phase:` is a NORMAL completed item, not a crash.
@@ -3897,7 +3903,7 @@ function cmdInit(argv) {
 
   // The same worktree refusal resolveProjectRoot applies to a cwd-derived
   // root, applied here to the `--project`-derived one — bug-2's second
-  // entry point. init is the one command that never walks up from cwd, so
+  // entry point. init never walks up from cwd, so
   // without this a worktree path handed straight to `--project` would key a
   // run under a directory nothing else ever reads, and every subsequent
   // command (correctly resolving the real project root) would report exit 3
@@ -4132,7 +4138,7 @@ function cmdInit(argv) {
   // meaning for every later command, "the branch this run merges into", and the target moves to `prTarget`.
   const runBranch = mergeMode === 'pr' ? mintRunBranch(project, base) : null;
 
-  // A non-running existing run (done/aborted/failed) is archived rather
+  // A non-running existing run (done/aborted/failed/paused) is archived rather
   // than discarded: `runs/<stem>.json` is the only place a finished run's
   // full history survives once run.json itself is about to be replaced, and
   // `runs/<stem>/` beside it is the only place that run's SIDECARS survive
@@ -4144,7 +4150,10 @@ function cmdInit(argv) {
   // their own. By the time execution reaches here, `queue` above has
   // already been built and validated successfully — so none of this can run
   // only to be followed by a throw that leaves the project without any
-  // run.json at all.
+  // run.json at all. With no run.json there is no run to name, so flat
+  // sidecars left by a run that never wrote one are not moved, a deliberate
+  // non-goal: `runs/orphan-<new runId>/` would file them under a run that
+  // never produced them.
   if (existing) {
     const archiveDir = runsArchiveDir(dir);
     fs.mkdirSync(archiveDir, { recursive: true });
@@ -4602,7 +4611,7 @@ function cmdStage(argv, out = console.log) {
       console.error(`${itemId} is staged '${stage}' ${consequence}: ${e.message}`);
     }
     if (claimed !== null && !claimed.won) {
-      /* Another run holds it. The item is SKIPPED and the loop moves on, exit
+      /* Another holder has it. The item is SKIPPED and the loop moves on, exit
          `0` — a refusal here is information about the world, not a failure of
          this call. This is the one place a `stage` command writes a stage
          other than the one it was given, and it says so in the note. An item
@@ -4844,7 +4853,9 @@ function trackerLogin() {
  * entry, and it is the journal of record, so a failure is one stderr line and
  * never a failure of the command. The comment is what turns the board's strip
  * badge into a phone notification, through the `@mention` — omitted, rather
- * than guessed, when no login is known.
+ * than guessed, when no login is known. Known risk: the token is the user's own,
+ * and GitHub may not notify a user of their own mention; the fix for that is a
+ * GitHub App identity, not a workaround here.
  */
 function trackerAttention(run, itemId, kind, detail) {
   try {
@@ -5282,9 +5293,10 @@ export function ensureExcludeLines(commonDir, patterns) {
 }
 
 // The commit a freshly cut item branch started at, on its queue item. A session that continues a parked item needs it to tell the item's own change from what
-// the base already held: the run branch may be gone by then, and its name may belong to a later run. Read inside the new tree, before anything is committed
-// there, so it is the base as it was at the add and not as it was at `init`. Only for a NEW branch: a reattached one carries the item's work, and its tip
-// recorded here would hide that work. The field helps a later reader and nothing in this run, so a failure is one stderr line and never fails the item.
+// the base already held: the run branch may be gone by then, its name may belong to a later run, and a squash merge leaves none of its commits on the target.
+// Read inside the new tree, before anything is committed there, so it is the base as it was at the add and not as it was at `init`. Only for a NEW branch: a
+// reattached one carries the item's work, and its tip recorded here would hide that work. The field helps a later reader and nothing in this run, so a failure
+// is one stderr line and never fails the item.
 function recordCutCommit(dir, itemId, target) {
   try {
     const head = runBounded('git', ['-C', target, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: spawnTimeoutMs() });
@@ -6014,7 +6026,7 @@ function trackerFinish(run, status) {
   }
 }
 
-// The one exit a `paused` run has, and a `--resume` session's FIRST write
+// The one way a `paused` run gets back to `running`, and a `--resume` session's FIRST write
 // (task-17). Separate from `heartbeat` on purpose: heartbeat is a pure
 // `updatedAt` re-stamp that a run makes hundreds of times and that must
 // never change a status — folding "and also un-pause if paused" into it
@@ -7722,7 +7734,7 @@ const RECONCILE_TERMINAL_STAGES = new Set(['merged', 'branched', 'failed', 'skip
 // a retry the limit never earned. Below the worktree rungs, because a
 // continuation runs INSIDE the worktree and there is none to run in.
 export function suggestReconcileAction({ worktreeExists, itemBranchExists, marker, sessionId, claim, limit = null }) {
-  // task-48: another run's LIVE claim outranks everything the worktree says —
+  // task-48: another holder's LIVE claim outranks everything the worktree says —
   // whatever is on disk here, the item is somebody else's now, and the one
   // thing this run must not do is resume or re-dispatch it. `references/
   // recovery.md` maps `skip` to `stage <n> skipped --note "claimed elsewhere …"`.
@@ -8370,9 +8382,10 @@ function cmdAbort() {
 
   // #427: the one write the teardown makes, onto a fresh read, of only what it decided. Everything else on the file survives — a `verification` array a
   // `verify` beside this wrote, a heartbeat. A session id fills an empty field and never replaces one, the rule `resolveItemSessionId` applied to the older
-  // read: the file's value is the newer fact. `mutateRun`'s `assertDriver` can refuse here, where the old bare write could not: a stale unlocked `heartbeat`, `usage`
-  // or `stage` from a live driver that puts its lease back during the teardown makes this exit `7` with the run still `running` and these entries dropped. That
-  // driver's next `watch` exits `10` and aborts again, re-deriving them; if it died in that window, a person runs `abort`.
+  // read: the file's value is the newer fact. `mutateRun`'s `assertDriver` can refuse here, where the old bare write could not: a live driver's unlocked write
+  // (`usage`, `inspect`, `merge-mode` or `merge-check`, read before the takeover) that puts its lease back during the teardown makes this exit `7` with the run
+  // still `running` and these entries dropped. That driver's next `watch` exits `10` and aborts again, re-deriving them; if it died in that window, a person
+  // runs `abort`.
   const ended = mutateRun(dir, (fresh) => {
     for (const entry of attention) fresh.attention.push(entry);
     for (const item of fresh.queue) {
@@ -8759,7 +8772,7 @@ function cmdReopenMerged(argv) {
 // disable, the write refused — prints nothing on stdout and exits 0, and the launcher falls back to `settings.local.json` alone, which is exactly the
 // session it launched before this verb existed. A misread allowlist trims NOTHING rather than falling back to the default list: guessing which plugins
 // a person meant to keep is how a run loses one it needed. Each failure leaves one stderr line, which the launcher sends to `logs/<id>.headless.err`.
-// The one non-zero exit is the linked-worktree refusal every verb but `init` shares (exit 1) — the launcher reads it like an empty answer.
+// The one non-zero exit is the linked-worktree refusal every verb that walks up from cwd shares (exit 1) — the launcher reads it like an empty answer.
 //
 // Synchronous throughout (`spawnSync`, `fs.*Sync`), so the `process.exitCode = main(...)` rule at the bottom of this file still holds.
 
@@ -9064,7 +9077,7 @@ commands:
 //      Nothing is written. Distinct from `1`, which means "this call was
 //      wrong": a `9` means the call was right and the other side would not do
 //      it, so the reaction is a park rather than a fix. Refusals a command CAN
-//      absorb never reach it — a `claim` 409 naming another run is exit `0`
+//      absorb never reach it — a `claim` 409 naming another holder is exit `0`
 //      and a `skipped` item, because a refusal is information.
 //      `reopen-merged` (#1022) is the one exception to "nothing is written": it
 //      asks per item, keeps what was reopened, records the rest in `attention`,

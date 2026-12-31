@@ -736,8 +736,8 @@ describe('WatchdogMonitor', () => {
  * one. What a rendering case cannot catch is the OTHER way this goes wrong: a
  * component that read the constant once, at module scope, into a string —
  * green against a suite that reads the same constant, and wrong the day the
- * constant moves, which is precisely the failure §8.4.2 describes ("the label
- * lies while the meter behind it is still right").
+ * constant moves, which is precisely the failure the meter's own comment
+ * describes: the label lies while the meter behind it is still right.
  *
  * The obvious way to prove that is to move the constant and re-render, and it
  * does not work here: swapping `shared/types` needs `jest.resetModules`, which

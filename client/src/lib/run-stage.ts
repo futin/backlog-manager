@@ -287,8 +287,8 @@ export function runStatusChip(
  * base rule paints `--ink3`, and that quiet grey is the honest answer for
  * every run that has FINISHED. `done`, `aborted` and `failed` deliberately
  * share it, because §8.4.1's own argument for printing the status word beside
- * the dot is that "a dot alone cannot tell the first three apart, and three
- * colours of the same dot is the encoding §5 rules out". The word carries
+ * the dot is that "a dot alone cannot tell done from aborted
+ * from failed (§5)". The word carries
  * which ending it was; the dot carries only whether the run is still a going
  * concern.
  *

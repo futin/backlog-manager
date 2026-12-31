@@ -5,7 +5,7 @@ import { runMjs } from '../helpers/mjs-twin';
  * encoded segment. A skill's tools import nothing from another skill's, so `skills/backlog-execute/tools/carry.mjs` and
  * `skills/backlog-resolve/tools/resolve-lib.mjs` each hold a copy of `orchHome` and `projectDir`. A copy that drifted would read an empty directory: every
  * parked item would look like one no run had ever recorded. Each answer is stated by hand, so a drift in the original goes red too. A red case means the copies
- * disagree: change EVERY copy.
+ * disagree: change EVERY copy. Retro's `lib/paths.mjs` and `tick-lib.mjs` hold the rule too and are not run here: change them by hand.
  */
 const COPIES = ['skills/backlog-orchestrate/tools/orchestrate.mjs', 'skills/backlog-execute/tools/carry.mjs', 'skills/backlog-resolve/tools/resolve-lib.mjs'];
 

@@ -312,8 +312,9 @@ export class ItemsWriteController {
   }
 
   /**
-   * The tenth route (the execute pr-mode spec, decision 9): add or remove the `in-review` label that guards an item while its PR is open. Execute in `pr`
-   * mode adds it after a successful push; a person removes it (`backlog.mjs review <id> off`) when the PR closes unmerged.
+   * The tenth route (the execute pr-mode spec, decision 9): add or remove the `in-review` label that guards an item while its PR is open. Execute adds it in
+   * `pr` mode after its §8 push, PR opened or not (`backlog-execute`'s `references/pr-mode.md`), and in `in-place` mode before it releases the claim; a person
+   * removes it (`backlog.mjs review <id> off`) when the PR closes unmerged.
    *
    * `inReview` must be a literal boolean, a 400 otherwise, for `queue`'s reason: coercing `'false'` to truthy would add the guard somebody was trying to
    * lift, and a stuck guard hides a ready item from every gate.

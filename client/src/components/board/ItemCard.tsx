@@ -21,9 +21,8 @@ export const REFACTOR_KINDS: readonly string[] = ['chore', 'debt'];
 
 /**
  * The board's card, redrawn at the design's scale (DESIGN.md §8.3, "The card"):
- * `--strip`, 12 px radius, no stroke and no shadow, hover changing the cursor
- * and nothing else — a card is a button by role (§5), and this design marks
- * nothing by hover. Face padding 14/16/12 with a 10 px internal gap, a title
+ * `--strip`, 12 px radius, no stroke and no shadow; a card is a button by role (§5), and hover only
+ * changes its fill (`--card-hover`). Face padding 14/16/12 with a 10 px internal gap, a title
  * that wraps, a foot of project dot + name against `id · date`, and a marker
  * row whose right end is the dispatch chip.
  *
@@ -160,10 +159,8 @@ export function ItemCard({
 
   /* The marker row's own contents, built before the JSX rather than inside it,
      because whether the row exists at all is a question about this list's
-     length and about the dispatch control beside it — and the row's rule
-     (DESIGN.md §8.3) is "whenever a marker applies OR dispatch is available",
-     which cannot be written as a chain of `&&`s in the markup without stating
-     each marker's condition twice.
+     length and about the dispatch control beside it — the row is drawn whenever a marker applies OR dispatch is available (DESIGN.md §8.3 keeps the chip
+     drawn), which cannot be written as a chain of `&&`s in the markup without stating each marker's condition twice.
 
      The points lead every other word: a score is compared card against card down a column, so it has to start at the same x whatever else a card carries. It is
      drawn wherever the item has one and says nothing where it has none — `pointsText` would word a missing score as `not scored`, and nearly every open item is
@@ -327,8 +324,8 @@ export function ItemCard({
             ))}
             {/* Always drawn once the environment allows dispatch at all, never
                 hover-revealed: a disabled control a user can click to re-ask
-                its status (bug-13) has to be visible to be clicked, and this
-                design marks nothing by hover. `dispatchable` above is the same
+                its status (bug-13) has to be visible to be clicked, so nothing
+                here is hidden behind hover. `dispatchable` above is the same
                 predicate the control itself returns null on, so the row and the
                 chip can never disagree about whether there is one. */}
             {onDispatch && (

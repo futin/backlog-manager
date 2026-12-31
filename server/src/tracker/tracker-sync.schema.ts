@@ -11,9 +11,9 @@ export interface TrackerSyncDoc {
 }
 
 /**
- * The `trackerSync` collection: one document per repo, unique on `repo` (the import's and `write`'s upserts rely on it). Keys match by exact string, as the file's
- * keys did — `Futin/X` is not `futin/x`. `interval` is validated by the reader (`isSyncInterval`), not by an enum here, so a hand-edited bad value costs only its
- * own repo its setting instead of failing the whole read.
+ * The `trackerSync` collection: one document per repo, unique on `repo` (the import's and `write`'s upserts rely on it), so each write touches one repo alone
+ * and none can reset another's (#270). Keys match by exact string, as the file's keys did — `Futin/X` is not `futin/x`. `interval` is validated by the reader
+ * (`isSyncInterval`), not by an enum here, so a hand-edited bad value costs only its own repo its setting instead of failing the whole read.
  */
 export const trackerSyncSchema = new Schema<TrackerSyncDoc>(
   {

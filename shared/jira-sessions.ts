@@ -40,14 +40,16 @@ export type RunBlockPhrase = 'not seen by the dashboard' | 'waiting on you' | 's
 
 /**
  * The quiet-only Run gate (spec 2026-11-17-jira-quiet-run-gate-design.md, Design → One predicate): `null` when this link would let the next Run on its key
- * start, else the reason it will not, first match wins.
+ * start, else the reason it will not, first match wins. The gate opens before the link has ended because a link ends only after two minutes of quiet
+ * (`JIRA_QUIET_MS`), and waiting that out, or pressing Stop, to start the next Run on the ticket is a wait the user asked to lose.
  *
  * A link yields only when ALL of: the reconciler has marked it quiet (`quietSince` — set on the first tick that reads a row neither `working` nor
  * `question`, at any age; only an ABSENT row waits out the 2-minute grace), the dashboard's latest good read carries a row for it, and `sessionState` reads that row as Quiet. The row requirement is what makes "every
  * unknown blocks" true. `quietSince` is persisted while the rows are memory only, so straight after a restart a link can carry `quietSince` with no row at all;
  * `sessionState` reads a null row as `quiet` (its totality rule, above) because for a BADGE "unknown" must never raise an alarm — but for a GATE it is the
  * opposite: a link the server knows nothing current about may be mid-turn, so it blocks. The same holds for a row that fell off a full 50-row list, which
- * leaves `quietSince` standing (the reconciler proves nothing from an absent row in a full list). An unreachable dashboard is `lost`, which blocks too.
+ * leaves `quietSince` standing (the reconciler proves nothing from an absent row in a full list). An unreachable dashboard is `lost`, which blocks too. A wrong
+ * yield would put two sessions to work in one checkout, which is what the gate exists to prevent.
  *
  * The states that want a person (`plan`, `permission`, `reply`, `answer`) block as `waiting on you`: a second Run there would start beside a session that is
  * only paused for an answer. `quiet` without `quietSince` yet — idle for less than one reconcile tick, or no row inside the grace — is `not quiet yet`.

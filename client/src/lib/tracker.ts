@@ -204,7 +204,8 @@ export function trackerLine(project: ProjectSummary, now: number): string | null
 /**
  * What the card says about an `orchestrator:queued` label (the orchestrator:queued spec, §4.2): `'live'` while a live run holds the item's project, `'stale'`
  * when none does, `null` when there is no label. The fourth tracker reading on the card, and a reading only — the label is advisory, so nothing on the board
- * gates on this, and a `'stale'` badge is a prompt to clear the label, not a block.
+ * gates on this, and a `'stale'` badge is a prompt to clear the label, not a block. Drawn rather than hidden: GitHub's own issue list still shows the label, and
+ * removing it, or stopping the crashed run, is what a reader can do about it.
  *
  * `runs` is the caller's concatenation of this machine's runs and `remote.map(remoteAsLive)`. A remote run carries THIS machine's registry paths for its
  * repo (`RemoteRunsService.list`), so one `runIsOf` match covers both kinds and a second checkout's items (#1028), and a run on another machine that died without its Stop reads stale here

@@ -252,9 +252,9 @@ export function RunDetail({
           in from what used to sit here: the status chip, the mode badge and
           the elapsed/cost lines are all facts about the run rather than
           identity, so they are in the facts strip below.
-            This is also the ONE place any run state offers a Resume — crashed
-          and paused alike (§8.4.1's moved-rules table). `RunControls` decides
-          which control that is from the entry alone. */}
+            Resume is `RunControls` here and on the Watchdog page's crashed
+          rows (§8.4.1's moved rules), which decides which control it is from
+          the entry alone. */}
       <SheetHead
         title={
           <span className="run-detail-proj">
@@ -307,7 +307,7 @@ export function RunDetail({
         }
       />
 
-      {/* The facts strip (§8.4.1's body item 1) — label over value on a
+      {/* The facts strip (§8.4.1) — label over value on a
           wrapping grid, replacing the row of loose spans this sheet's head
           used to carry. Each fact renders only when it has something to say:
           a run with a corrupt `startedAt` still reports its cost, a
@@ -381,7 +381,7 @@ export function RunDetail({
       </div>
 
       {crashed && (
-        // §8.4.1 lists this sentence as the `status` fact's own second
+        // This sentence is the `status` fact's own second
         // reading; it is drawn here, immediately under the strip and boxed,
         // for the reason bug-29 gave it that box in the first place — a reader
         // who skims past it goes on to read every stage below as current, and
@@ -415,7 +415,7 @@ export function RunDetail({
       )}
 
       {/* The mode and question notes as ONE 12 px line under the strip
-          (§8.4.1's body item 2), joined rather than stacked: both qualify the
+          (§8.4.1), joined rather than stacked: both qualify the
           run's own configuration, and two separate lines would read as two
           unrelated alerts.
             `mergeModeNote` verbatim, not paraphrased — matching RunDrawer's
@@ -534,7 +534,7 @@ export function RunDetail({
         </>
       )}
 
-      {/* Body item 5, above the list it is about: the one thing on this sheet that still wants a person, once the run is over. */}
+      {/* Above the list it is about: the one thing on this sheet that still wants a person, once the run is over. */}
       {parked !== null && <ResolveParkedBlock run={parked.run} gate={gate} onResolve={parked.onResolve} />}
 
       <div className="run-detail-heading">Items</div>

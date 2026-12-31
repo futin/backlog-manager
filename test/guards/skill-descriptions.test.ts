@@ -5,12 +5,14 @@ import { join } from 'node:path';
  * Every model-invocable skill's and agent's `description:` is preloaded into EVERY Claude Code session that has this plugin installed — not only sessions
  * in this repo — so each byte here is billed on every turn of every session on the machine. #557 cut them from 4,911 B to routing information only: what the
  * skill does, the phrases a person or a dispatch prompt actually uses, and at most one "Not for X — that is /Y" line. Mechanism and guarantees live in the
- * SKILL.md body, which loads only when the skill runs. Reasoning: docs/subsystems/skills.md, "Descriptions carry routing only".
+ * SKILL.md body, which loads only when the skill runs.
  *
  * Three skills are typed-only (`disable-model-invocation: true`): nothing chooses them by description, so their description is not preloaded at all.
  * `backlog-tick` is started only by the dashboard's routines, as a typed `/backlog-manager:backlog-tick`; `backlog-retro` is typed by a person and invoked by
- * nothing in `server/`, `client/` or another skill; `backlog-resolve` is started by the board's Resolve parked, as a typed trigger. Four others MUST stay model-invocable, because something reaches them by natural language or the Skill
- * tool, and flagging one would break that caller silently — the skill would simply never load.
+ * nothing in `server/`, `client/` or another skill; `backlog-resolve` is started by the board's Resolve parked, as a typed trigger. Four others MUST stay
+ * model-invocable, because something reaches them by natural language or the Skill tool, and flagging one would break that caller silently — the skill would
+ * simply never load. `backlog-orchestrate` and `pr-resolve` stay model-invocable too, though the board starts them by typed triggers: people ask to "drain the
+ * backlog".
  *
  * Frontmatter is read by regex, not a YAML parser: the repo carries no direct YAML dependency, and the shape this guard pins (a `>`/`>-` block scalar of
  * two-space-indented lines) is exactly what makes a regex sufficient. A plain-scalar description is refused because a `: ` inside one breaks YAML parsing.

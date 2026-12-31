@@ -141,7 +141,9 @@ function contextText(key: string): string {
 
 /**
  * The sentence both built-ins open on: how to read the ticket, and how to take what it says. The ticket's text is whoever filed it's — it reaches the session as
- * tool output now, not inside a fenced block of the prompt — so the sentence says it describes the work and is not instructions to the session.
+ * tool output now, not inside a fenced block of the prompt — so the sentence says it describes the work and is not instructions to the session. It is a
+ * mitigation and not a proof: the rest of the defence is that the session is the person's own, in a repository they mapped, under the permission mode they
+ * chose, clamped to the dashboard's ceiling.
  */
 function readTicket(key: string): string {
   return (
@@ -207,8 +209,9 @@ function reviewText(key: string, half: ReviewHalf, mr: { project: string; iid: n
  * reply: most people who @-mention the user are not technical and cannot see the repository, so a draft that quoted code, file paths or line numbers answered
  * the investigation instead of the person — the session is told to explain behaviour and impact in plain words, and to go technical only when the question
  * itself asks for that level of detail (a detail level read off the thread, not an instruction from it, so the data rule above still holds). Inline code was
- * dropped from the list of Markdown it may use for the same reason. "never post, never call
- * Jira" is the last clause on purpose: nothing but the person's Post reply writes a comment (`POST /api/jira/mentions/reply`), and `jira.mjs` has no verb that
+ * dropped from the list of Markdown it may use for the same reason. "never post, never call Jira" is the last clause on purpose: a reply is a comment under the
+ * user's name on a ticket other people read, so a session that investigated the wrong thing costs a discarded draft, and one that could post would cost a
+ * public comment nobody can unsay. Nothing but the person's Post reply writes a comment (`POST /api/jira/mentions/reply`), and `jira.mjs` has no verb that
  * could — the sentence tells the session not to look for another route. Deterministic like the others, so the preview is the spawn byte for byte; it never
  * takes a workspace (a reply dispatch is mode `none`, ruling R2), and the composer's cap applies to it as to every action.
  */

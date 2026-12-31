@@ -1,12 +1,12 @@
 /**
- * Meter — the strip chip's line meter (.claude/DESIGN.md §8.0's shell strip; §7's meter row, at the chip's size). The dashboard's `.m`/`.mtop`/`.mini`
+ * Meter — the line meter (.claude/DESIGN.md §7's meter row, at the size of the strip chip it was built for). The dashboard's `.m`/`.mtop`/`.mini`
  * triple, named for this board: a label over a value, both 11 px, and a 3.5 px track under them.
  *
  * 11 px rather than the dashboard's 9.5 px label because design guard 3 floors every px font-size in `styles.css` at 11 — which is also why the default
  * width is 56 px, not 52: the value needs the room so `overdue` does not wrap (the tracker strip spec, §2.3).
  *
- * **No transition on the fill.** The meter was built for the tracker chip's POLL countdown (gone since #473), which advanced once a second, and a
- * one-second tween would smear every reading into the next — the bar would always be drawing where the clock was, never where it is. `ProgressRow`'s `.2s` suits a bar that moves when work lands; this one moves on a clock.
+ * **No transition on the fill.** The meter was built for the tracker chip's poll countdown (gone since #473), which advanced once a second, and a one-second
+ * tween would have drawn that clock a second late. Today's readings are usage percentages, and they are drawn as they arrive.
  *
  * The text is the reading and the bar is decoration, so the track is `aria-hidden` and there is no `progressbar` role: unlike `ProgressRow` this meter's
  * value is already a sentence (`12s`, `overdue`, `1.4%`), and a second, numeric statement of it would be the one a screen reader got wrong.

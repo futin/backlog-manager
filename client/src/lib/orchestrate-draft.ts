@@ -134,6 +134,9 @@ export interface PointsSplit {
  *
  * A row nobody scored is hidden by every limit. The two reasons a row is hidden are counted apart because they call for different
  * acts — raise the limit, or score the item.
+ *
+ * The score filtered on is the working copy's (`BacklogItem.points`), while a run records the one committed on its base, so an uncommitted score filters here
+ * and is not the one the run writes.
  */
 export function splitByPoints(queue: QueueRow[], max: Points | null): PointsSplit {
   if (max === null) return { visible: queue, above: 0, unscored: 0 };

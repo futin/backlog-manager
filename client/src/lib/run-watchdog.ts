@@ -304,5 +304,8 @@ export const WATCHDOG_KIND_TONE: Record<WatchdogEventKind, WatchdogKindTone> = {
   idle: 'muted'
 };
 
-/** The feed's kind cell is a `Pill` (§4.7); its five readings map one to one onto the pill's tones, `muted` being the pill's `neutral`. */
+/**
+ * The feed's kind cell is a `Pill` (§4.7): a coloured word in a ledger reads as text, and a pill reads as a state.
+ * Its five readings map one to one onto the pill's tones, `muted` being the pill's `neutral`.
+ */
 export const WATCHDOG_KIND_PILL: Record<WatchdogKindTone, PillTone> = { live: 'live', done: 'done', bad: 'bad', warn: 'warn', muted: 'neutral' };

@@ -81,13 +81,14 @@ const SKILLS = 'jiraSkills';
 /**
  * The Jira configuration (boards, repo mappings, per-path defaults, skills, built-in model pairs) in five collections instead of `settings/jira.json`, plus the `jira-extra` settings
  * document for the file's keys this code does not know. The file is only the first-boot import source (spec "First-boot import"): a file that does not parse is
- * REFUSED rather than recorded empty, because its writers always refused one they could not read (#270).
+ * REFUSED rather than recorded empty: a page drawn empty over an unreadable file invites a person to create a board, and that one write would have erased every
+ * board, query and mapping (#270).
  *
  * Every method throws `DatabaseUnavailableError` while Mongo or the import is not ready — a refusing store answers with the import-refusal copy. Which call
  * site degrades (no boards, no repos) and which gates (503) is decided at each site, never here.
  *
  * Each document is one entry, so a write touches only the entry it targets: a malformed neighbour (or a key this code does not know on an entry) is never
- * rewritten or dropped, which is the file writers' "keep everything else" rule by construction. Validity stays `readBoard` / `readSkill` / `readRepos` /
+ * rewritten or dropped, by construction. Validity stays `readBoard` / `readSkill` / `readRepos` /
  * `readRepoDefaults` — a document edited into something invalid is skipped on every read, with one warning naming the collection and the id when the fault
  * appears, not one per read (`logNewFaults`).
  */

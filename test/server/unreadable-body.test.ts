@@ -8,6 +8,7 @@ import { GithubClient } from '../../server/src/tracker/github.client';
  * replaced by an empty list. Each client answers the rule once, where it reads the body — `status: 0`, the transport failure every caller already handles.
  * An EMPTY body is not unreadable to a client: it is a success with no data, except on a GitHub list, which has to be an array. The GitLab poller then fails
  * its detail and discussions reads over one itself (`requireData`; test/gitlab/gitlab-poller.test.ts).
+ * A Jira search or a GitLab MR list answered that way, or with JSON of another shape, still reads as an answer with nothing in it; none has been seen.
  *
  * The table is held to the CLASSES: every own method of each client must be named below, as a read, an exception or a method that answers no response, so a read
  * added later fails the first case until it is listed here — and, once listed, is run over an unreadable body like the rest.

@@ -43,8 +43,9 @@ const isMergeRow = (row: MergeMenuRow): boolean => row.id === 'merge' || row.id.
  *
  * **The main half is `nextMove`'s answer** (`lib/pr-track.ts`), the one derivation every layout shares: `Merging…`, `Resolving…` and `Updating…` while
  * something is already moving the PR, `Auto-merge on` once armed, `Update` on a behind PR, `Resolve` on a conflicting one a session could fix, `Blocked` when
- * GitHub would refuse or checks fail, `Auto-merge` while checks run, and otherwise `Merge`. The visible word is always the move's label and the accessible name is
- * `<label> #n`, so the half says what a press does. It is ink only when the move says so (`Merge` on a PR whose Merge cell is `go`) and outline otherwise.
+ * GitHub would refuse or checks fail, `Auto-merge` while checks run, and otherwise `Merge`. The visible word is always the move's label and the accessible name
+ * is `<label> #n`, so the half says what a press does. It is ink only when the move says so (`Merge` on a PR whose Merge cell is `go`) and outline otherwise,
+ * so a PR with a problem has no bright key and the eye lands on its cells.
  *
  * **A busy move disables the whole split.** `Merging…`, `Resolving…` and `Updating…` are moves already under way, and the mock draws them as the split's
  * off state (`.split.off`): `disabled` on both halves, the wrapper dimmed (`data-busy`), the menu closed. A press could only start a second write against a

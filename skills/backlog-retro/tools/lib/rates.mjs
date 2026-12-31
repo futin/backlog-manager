@@ -15,7 +15,7 @@
 // says so in `caveats` rather than pretending to.
 //
 // Everything priced this way is marked `estimated: true` in JSON and `est.`
-// in text, every time it is printed (spec 3.6).
+// in text, every time it is printed (spec 3.6): a reader who cannot tell the fitted part of the bill from the billed part is misled by the report.
 
 // The regressors, in a FIXED order. Every matrix index below depends on it,
 // so it is stated once here and never re-spelled.

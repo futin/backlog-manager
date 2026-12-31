@@ -221,7 +221,8 @@ export function JiraBoardView({
       ended: endedByKey(sessions.data)
     };
   }, [lanes, list.issues, applied, me, sessions.data, live, deliveryIndex, now, site]);
-  // A typed search opens every lane and locks the chevrons (spec §3.6) — exactly when `matchesBoardFilters` reads `search` as a filter at all.
+  // A typed search opens every lane and locks the chevrons (spec §3.6), because a match inside a folded lane would read as no match; the panel filters do not,
+  // since they persist and would pin every lane open for good. On exactly when `matchesBoardFilters` reads `search` as a filter at all.
   const searching = filters.search.trim() !== '';
   // The folds and the off-board read are the page's, not a view's (see "The List is the same page's other view" above), and are called before the early
   // return below so the hook order never changes. The folds are handed the UNFILTERED lanes, so a toggle under a filter never prunes an override for a lane

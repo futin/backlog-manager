@@ -21,7 +21,7 @@ import type { RemoteRun, SyncInterval } from '../../../shared/types';
  * CACHED comments, and concatenate.
  *
  * Makes no network request and keeps no cache of its own. Every call
- * re-derives from the poller's cache, which is one of the three caches in this
+ * re-derives from the poller's cache, which is one of the five caches in this
  * server whose age is rendered — a second copy here would be a second age
  * nobody renders. A repo that never synced has no comments and so no remote
  * runs, which is the same "says nothing" a never-synced repo's board shows.
@@ -30,7 +30,8 @@ import type { RemoteRun, SyncInterval } from '../../../shared/types';
  * BYTES — 1.09 MB per 5 s poll per tab, 873 KB of it `remote`, 504 KB of that verification tails — which `lastTailOnly` (`remote-runs.util.ts`) now trims to
  * the one tail the client draws, where a claim carries tails at all: a current driver publishes none (#1030). A memo of `deriveRemoteRuns` was declined: its
  * result depends on `nowMs` (`fresh` and staleness), so a memo needs a time key
- * as well as the comment cache's version, and the rule is that this service keeps no cache of its own — all to save part of ~65 ms.
+ * as well as the comment cache's version, and the rule is that this service keeps no cache of its own — all to save part of ~65 ms. Measured again on 2026-12-17
+ * (#826): 45–61 ms and 730 KB, so nothing has reopened that.
  *
  * `OrchestratorService` is not taught any of this. It stays the run-state
  * directory's one reader, and what it contributes is the set of run ids this
