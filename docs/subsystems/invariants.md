@@ -1924,24 +1924,26 @@ existing `scripts/*.test.mjs` glob.
 
 `deriveAction` (`shared/agent.ts`) is the one derivation: the board labels its button with it, and `POST /api/agents/dispatch` reads the item again and answers
 409 when the request's action disagrees, so a button cannot promise what the API refuses, and the groomed rule is enforced by the side that reads the file. A
-Jira ticket has no state to derive from, so its action is a pick from a closed set (`parseJiraAction`), and a skill id is proved against the stored settings
-(`resolveJiraActionOrThrow`). The launch sheet's prompt is the one client text a dispatch takes as written, because editing it is the point of the sheet; an
-execute's or a groom's finish clause is appended by the server.
+Jira issue has no file whose state says what comes next, so its action is a pick from a closed set (`parseJiraAction`), and a skill id is proved against the
+stored settings (`resolveJiraActionOrThrow`). Apart from the flags the server owns, the launch sheet's prompt is the one client text a dispatch takes as
+written, because editing it is the point of the sheet (a Jira `reply` refuses one); an execute's or a groom's finish clause is appended by the server.
 
 ## One run per project, checked twice
 
 `orchestrate.mjs init` is the lock: it refuses, with exit `4`, on a run file that says `running`, fresh or stale, because a stale one is a run that crashed
 mid-item, and starting over it would bury the crash. A launch from the board reaches the dashboard's spawn before any `init` runs, so
 `AgentsService.orchestrate()` checks first. For home it answers 409 on a fresh run, a `starting` mark, a crashed run or a run file `init` would refuse (#1027),
-and it holds a reservation added with no `await` after those checks until the mark exists (#719). A launch to another machine has its own two locks. A reader
-tells "a run is alive or starting" from another 409 by its `code`, never by its prose (`RUN_IN_PROGRESS_CODE`, `shared/types.ts`).
+and it adds a reservation with no `await` after those checks (#719). The reservation is released on every exit; after a launch that may have started a run, the
+mark takes over. A launch to another machine has a reservation and two locks of its own. On home's locks a reader tells "a run is alive or starting" from
+another 409 by its `code`, never by its prose (`RUN_IN_PROGRESS_CODE`, `shared/types.ts`); the remote locks and an item's refusal carry none.
 
 ## A board-started run is visible before its run file exists
 
 `GET /api/orchestrator/runs` sees run files, and `orchestrate.mjs init` writes one minutes after the spawn, so a click that failed looked like one that worked.
 The server keeps a mark in memory (`StartingRunsService`), never on disk, and does not call `init` itself, because the spawned session would then meet exit `4`.
-The payload carries the marks as `starting`, beside `runs` and never in it. Until the run file lands the mark is what says there is a run, so an item's
-launch is refused under it as under a run file (`runClaimBlock`, bug-21). When a mark dies is stated in `starting-runs.service.ts`.
+The payload carries the marks as `starting`, beside `runs` and never in it. Until the run file lands the mark is what says there is a run, so under it every
+item of the project is refused a launch, where a run file refuses only the items it has claimed (`runClaimBlock`, bug-21). When a mark dies is stated in
+`starting-runs.service.ts`.
 
 ## A launch sent to another machine rides in `remoteStarting`, never in `starting`
 

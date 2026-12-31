@@ -19,7 +19,10 @@ export const SPAWN_UNKNOWN_SUFFIX = ' — a session may have started; look for i
 /** The machine a launch was judged for, as much of it as a starting entry records: never its `cfg`, which holds the token. */
 export type LaunchedOn = Pick<Machine, 'id' | 'label' | 'host' | 'home'>;
 
-/** A spawn that failed without saying whether a session started. Still the 502 `{ error }` such a failure has always been. */
+/**
+ * A spawn that failed without saying whether a session started. Still the 502 `{ error }` such a failure has always been. It is a class and not a phrase in the
+ * message because every launch path decides on it, and a reworded sentence must not change what they decide.
+ */
 export class SpawnOutcomeUnknown extends HttpException {
   /** What `spawnOutcomeUnknown` reads: a property rather than `instanceof`, for the realm boundary `dashboardError`'s comment describes. */
   readonly spawnOutcomeUnknown = true;

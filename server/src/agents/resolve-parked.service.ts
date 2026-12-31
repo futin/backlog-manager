@@ -157,8 +157,8 @@ export class ResolveParkedService {
   /**
    * This server's own entry for a project, if its session is still going; one that is over is dropped here. The session's end is the lock it removed with
    * `finish`, beside a progress file it wrote: a lock that was never there is a session still starting, and the file alone says nothing, being there from the
-   * session's first minute. A spawn that never answered has no id, so it is taken from
-   * a lock younger than the reservation, which only the session that got the project can hold.
+   * session's first minute. A spawn that never answered has no id, so it is taken from a lock younger than the reservation, which only the session that got the
+   * project can hold.
    */
   private async entryOf(project: string, now: number, cfg: AgentsConfig): Promise<Entry | null> {
     const entry = this.live.get(project);

@@ -5,10 +5,10 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
 # Rules scoped to these paths: what to do and the file that enforces it — the reason is at that code, or in docs/subsystems/invariants.md for a linked rule
 
 - **A board-started run is visible before its run file exists, from server memory that is never written to disk.** Hold the marks in memory, never call `init`
-  from the server, and send them as `starting`, never inside `runs`. An item's launch treats a mark as a run file (`runClaimBlock`; `runHoldsItem` does not).
-  `AgentsController` marks after the awaited spawn, an unknown outcome included; `resume` marks nothing. The only run that retires a mark is a LOCAL one, never
-  a remote one (bug-57; `starting-runs.service.ts`). Draw marks with no client-side filter, controls or selection. Why:
-  [invariants.md](docs/subsystems/invariants.md#a-board-started-run-is-visible-before-its-run-file-exists)
+  from the server, and send them as `starting`, never inside `runs`. A mark refuses every item of the project a launch, a run file only the items it has claimed
+  (`runClaimBlock`; `runHoldsItem` takes no mark). `AgentsController` marks after the awaited spawn, an unknown outcome included; `resume` marks nothing. The
+  only run that retires a mark is a LOCAL one, never a remote one (bug-57; `starting-runs.service.ts`). Draw marks with no client-side filter, controls or
+  selection. Why: [invariants.md](docs/subsystems/invariants.md#a-board-started-run-is-visible-before-its-run-file-exists)
 - **Dispatch derives the action; it never accepts one.** Never take an action from the request: `deriveAction` (`shared/agent.ts`) serves board and server, and
   dispatch 409s on disagreement. Never compare `action` by hand (`isAgentAction`) or derive from `source`. Only the prompt is taken outright, except the finish
   clause the server appends. Unknown `model`/`effort` drop, never reject. Add a new body field in `AgentsController` too. A Jira dispatch takes a pick and a
@@ -23,13 +23,16 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   except a `pr-open` or `closed` newer than the sync, and an open recorded pull request (`outcomeOf`). `resolve-parked.util.ts` copies `resolve-lib.mjs`: change
   both.
 - **A groom group is a plan in memory, never a claim.** Never write it to disk, a label or an item. The body names a project and ids, never an action or a
-  prompt. One refused item refuses the group, except in a finish, which drops it. Of this server's groups only a LIVE one blocks a launch; a claim elsewhere
-  also blocks (`groomElsewhereReason`). A files project takes one at a time. Liveness is `sessionProcessLive`; a failed read changes nothing.
+  prompt. One refused item refuses the group, except in a finish, which drops it. Of this server's groups only a LIVE one blocks a launch; a list on another
+  session's claim also blocks (`groomElsewhereReason`). A files project takes one at a time.
+- **A `running` groom group ends by its session's row, an `unsure` one by age with nothing in progress.** Read the row with `sessionProcessLive` and judge the
+  age with `groomLive`; a failed read changes nothing. Stop is a 409 on an `ended` or `unsure` group (`groom-groups.service.ts`).
 - **`isItemId` accepts three shapes, and `#` is the one metacharacter among them.** Never widen it to whitespace, a newline, a quote, `;` or `$`. `#` is safe
   only while the orchestrate prompt carries bare digits (`resolveTrackerIds`): re-check that first when changing either (`shared/agent.ts`).
 - **The orchestrate and Jira spawn prompts are composed server-side.** Never read a prompt from the orchestrate body. Append only what `orchestrate()` proves or
   prints itself, ids first, each default nothing (`agents.service.ts`). A Jira prompt is `composeJiraPrompt`'s, with no ticket text, unless the sheet sends an
-  edited one, which a `trigger` refuses (`server/src/jira/prompt.util.ts`). A finish clause is `finishClause`'s, never the textarea's.
+  edited one, which a `trigger` and a `reply` refuse (`server/src/jira/prompt.util.ts`). An item execute's or groom's finish clause is `finishClause`'s, never
+  the textarea's.
 - **`agents/` reads the GitLab poller's cache and calls GitLab never.** Never call GitLab from `agents/`: read `GitlabPollerService.findMr` / `reposFor`
   (`gitlab.module.ts`). The import runs agents → gitlab, never back.
 - **The browser never talks to the dashboard.** Every call goes board → this API → dashboard. `BM_AGENTS_URL` is env-only. `BM_AGENTS` is off unless set, and
@@ -40,7 +43,7 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
 - **One run per project, checked twice.** `orchestrate.mjs init` refuses any `running` run file (exit `4`; recover with `--resume`/`--abort`, never overwrite).
   `AgentsService.orchestrate()` checks before it spawns, and adds its reservation with no `await` after the locks, released in a `finally` (#719); home's lives
   in `StartingRunsService`, so the sync switch and every item launch but a capture read it too. An item reserves in `itemSpawning`, which a capture neither
-  takes nor reads. Never list or count the 409s that carry a code (`RUN_IN_PROGRESS_CODE`, `shared/types.ts`). Why:
+  takes nor reads. Never list which 409s carry a code, and never count the route's 409 reasons (`RUN_IN_PROGRESS_CODE`, `shared/types.ts`). Why:
   [invariants.md](docs/subsystems/invariants.md#one-run-per-project-checked-twice)
 - **A resume is serialized at three layers, and only the third one can refuse a resume this app never asked for** (bug-19). The board's mark ends on `running`
   **and `fresh`**. `AgentsService.resume()` takes `resumeSpawnAt` before its next `await`, holds it `RUN_STALE_MS`, clears it only when nothing started, and
@@ -50,11 +53,13 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   `driver: { sessionId, at } | null` from `CLAUDE_CODE_SESSION_ID`; absent means unclaimed. `claim` refuses only a run that is `running`, fresh and led by
   another session.
 - **Every home launch names the picked account, and a resume names its run's own.** `launchInProject`, `orchestrate` and `stop` send `Machine.accountId`; a
-  resume sends its driver's, or the pick when the driver is placed nowhere (`resumeAccount`). Never retry a refused account without it. An unavailable store is
-  a 503, save for `stop`, which then sends no `account` (`agents.service.ts`).
-- **A spawn whose outcome is unknown keeps the reservation its launch took; only one that started nothing drops it.** After a failed spawn, drop a reservation
-  only when nothing started; an item's also goes once the launch shows (`launchLanded`). `launch()` alone decides (`spawn-outcome.util.ts`); read
-  `spawnOutcomeUnknown`, never the text, and hold at most `RUN_STALE_MS`. A new launch path joins `test/agents/spawn-outcome.test.ts`.
+  resume sends its driver's, or the pick when the driver is placed nowhere; an unreadable driver row refuses (`resumeAccount`). Never retry a refused account
+  without it. A launch that needs the pick is a 503 when the store is unavailable, save for `stop`, which then sends no `account` (`agents.service.ts`).
+- **A spawn whose outcome is unknown keeps the reservation its launch took; only one that started nothing drops it.** After a failed spawn, drop one only when
+  nothing started or another record holds the work (orchestrate's `starting`/`remoteStarting` mark, a groom's `unsure` group); an item's also goes once the
+  launch shows (`launchLanded`). Hold at most `RUN_STALE_MS`, an `unsure` group longer while an item is in progress (`groomLive`).
+- **Read an unknown spawn outcome by `spawnOutcomeUnknown`, never by its text.** `launch()` and `headless()` decide it (`spawn-outcome.util.ts`). A new launch
+  path joins `test/agents/spawn-outcome.test.ts`.
 - **The sweeper's prune keeps `paused` runs, because an entry is no longer only its bookkeeping.** `resumeSpawnAt` lives for `RUN_STALE_MS`, not "while the
   sweeper is interested"; build the keep set in `sweep()`, never inside `prune()` (`watchdog.service.ts`, `test/watchdog/watchdog-sweep.test.ts`).
 - **The watchdog spawns; it never writes the run file.** `runs()` stays the one reader, and `WatchdogService` only ever calls `AgentsService.resume()`.

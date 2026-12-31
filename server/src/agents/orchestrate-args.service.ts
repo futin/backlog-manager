@@ -39,7 +39,7 @@ export class OrchestrateArgsService {
    * the caller's answer, and there is no partial success worth reporting.
    *
    * This is what lets a caller influence a prompt at all without weakening
-   * the "the orchestrate spawn prompt is a server-side constant" invariant.
+   * the rule that the orchestrate spawn prompt is composed server-side.
    * Two independent checks stand between a request body and that string:
    *
    *   1. `isItemId` (shared/agent.ts) — shape. What survives is a bare
