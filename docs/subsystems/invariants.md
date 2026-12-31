@@ -1940,7 +1940,7 @@ tells "a run is alive or starting" from another 409 by its `code`, never by its 
 
 `GET /api/orchestrator/runs` sees run files, and `orchestrate.mjs init` writes one minutes after the spawn, so a click that failed looked like one that worked.
 The server keeps a mark in memory (`StartingRunsService`), never on disk, and does not call `init` itself, because the spawned session would then meet exit `4`.
-The payload carries the marks as `starting`, beside `runs` and never in it. Until the run file lands the mark is the only evidence of the run, so an item's
+The payload carries the marks as `starting`, beside `runs` and never in it. Until the run file lands the mark is what says there is a run, so an item's
 launch is refused under it as under a run file (`runClaimBlock`, bug-21). When a mark dies is stated in `starting-runs.service.ts`.
 
 ## A launch sent to another machine rides in `remoteStarting`, never in `starting`
