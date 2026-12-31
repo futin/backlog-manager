@@ -8383,9 +8383,9 @@ function cmdAbort() {
   // #427: the one write the teardown makes, onto a fresh read, of only what it decided. Everything else on the file survives — a `verification` array a
   // `verify` beside this wrote, a heartbeat. A session id fills an empty field and never replaces one, the rule `resolveItemSessionId` applied to the older
   // read: the file's value is the newer fact. `mutateRun`'s `assertDriver` can refuse here, where the old bare write could not: a live driver's unlocked write
-  // (`usage`, `merge-mode` or `merge-check`, read before the takeover) that puts its lease back during the teardown makes this exit `7` with the run still
-  // `running` and these entries dropped. That driver's next `watch` exits `10` and aborts again, re-deriving them; if it died in that window, a person runs
-  // `abort`.
+  // (`usage`, `inspect`, `merge-mode` or `merge-check`, read before the takeover) that puts its lease back during the teardown makes this exit `7` with the run
+  // still `running` and these entries dropped. That driver's next `watch` exits `10` and aborts again, re-deriving them; if it died in that window, a person
+  // runs `abort`.
   const ended = mutateRun(dir, (fresh) => {
     for (const entry of attention) fresh.attention.push(entry);
     for (const item of fresh.queue) {
