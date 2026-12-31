@@ -259,12 +259,12 @@ branch](#pr-mode-drains-onto-a-run-branch-and-opens-one-pr-per-run)).
 
 **Execute's `pr` mode is the same argument applied to a tree execute owns.** `--finish pr --base <ref>` (the sheet's Finish picker, or typed) makes
 `.worktrees/execute-<id>` on `execute/<id>` from local `<base>` (`--continue-from` takes the fetched `origin/<base>` instead, never local `<base>`), a name that
-never collides with the orchestrator's, or reuses a clean linked worktree on a named branch that is neither `<base>` nor a `backlog/…` one, with no commits
-beyond `<base>`. In it execute commits, has `backlog-reviewer` review the diff, pushes `-u` (a tracker project pushes after each commit, before the review) and
-runs `gh pr create --base <base>`; never to `<base>`, never forced, never a merge into a base, and never under an `[orchestrator-run` marker. The mode is a
-trigger flag chosen per run, not a committed file: a project-wide setting made every hand run a PR run until someone edited the file back, and what a person
-wants from one launch is not a fact about the project. The procedure, with what a tracker project pushes early and what a takeover must prove, is
-[pr-mode.md](../../skills/backlog-execute/references/pr-mode.md).
+never collides with the orchestrator's, or reuses the linked worktree it starts in, when that is clean, on a named branch that is neither `<base>` nor a
+`backlog/…` one, with no commits beyond `<base>`. In it execute commits, has `backlog-reviewer` review the diff, pushes `-u` (a tracker project pushes after
+each commit, before the review) and runs `gh pr create --base <base>`; never to `<base>`, never forced, never a merge into a base, and never under an
+`[orchestrator-run` marker. The mode is a trigger flag chosen per run, not a committed file: a project-wide setting made every hand run a PR run until someone
+edited the file back, and what a person wants from one launch is not a fact about the project. The procedure, with what a tracker project pushes early and what
+a takeover must prove, is [pr-mode.md](../../skills/backlog-execute/references/pr-mode.md).
 
 **Groom's `pr` mode is the same argument applied to a third tree.** A groom on disk reached a base only when a person committed it, and a tracker plan had
 nothing to review. `--finish pr --base <ref>` makes `.worktrees/groom-<id>` on `groom/<id>` (`<id>` with no `#`), writes the groom there, commits once, pushes
@@ -381,10 +381,10 @@ sessions cannot open two. When there is still no PR, each merged item's issue is
 not planned is refused, and a failed reopen is an `attention` entry and exit `9`), and the stage stays `merged`: work done twice is visible, work lost behind a
 closed issue is not. An item that `stage merged` stamped `landedAt` but which never read `merged` counts too.
 
-**The driver opens the PR; the tool composes and records it** (`pr-draft`, then `gh pr create`, then `pr --url`). The tool makes no GitHub call, so a refused
-`gh` is seen in the driver's own Bash call. A failed or denied `gh pr create` is not a park and does not change the finish status. No PR opens on `paused`,
-because the run resumes onto the same branch. A `pr` run that merged nothing leaves no run branch behind, unless it is paused, the branch holds commits, a tree
-has it checked out or git cannot read, count or delete it.
+**The driver opens the PR when some item is `merged` or stamped `landedAt`; the tool composes and records it** (`pr-draft`, then `gh pr create`, then
+`pr --url`). The tool makes no GitHub call, so a refused `gh` is seen in the driver's own Bash call. A failed or denied `gh pr create` is not a park and does not
+change the finish status. No PR opens on `paused`, because the run resumes onto the same branch. A `pr` run that merged nothing leaves no run branch behind,
+unless it is paused, the branch holds commits, a tree has it checked out or git cannot read, count or delete it.
 
 ## Question mode is run-scoped, and it only ever takes effect in a headless run
 

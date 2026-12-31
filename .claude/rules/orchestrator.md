@@ -40,11 +40,11 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   was started on, pushed only as `server/src/jira/prompt.util.ts` says) also commit, and neither merges into a base; `backlog-resolve`'s clean-up and `jira.mjs
   worktree` write git without a commit. An in-place execute or groom, and a capture, commit only because a board prompt ends in `COMMIT_RULE`
   (`shared/agent.ts`), and never push. By their own rules execute and groom commit only when their trigger says `--finish pr`: each commits, pushes `-u` and
-  runs `gh pr create` only in a tree that holds that one item's work alone (`.worktrees/execute-<id>`, or for execute a clean reused linked worktree on a named
-  branch that is neither `<base>` nor a `backlog/…` one, with no commits beyond `<base>`; `.worktrees/groom-<id>`), never to `<base>`, never with force, execute
-  never under an `[orchestrator-run` marker and groom never under a `[backlog-tick]` one, and neither merges into a base. With `--auto-merge` either may then
-  arm GitHub auto-merge on the PR it opened, and an execute with `--low-risk-auto-merge` and no `--auto-merge` may too, only after `low-risk.mjs` calls its diff
-  low-risk; never a `gh pr merge` without `--auto`, and GitHub performs the merge behind its own branch protection
+  runs `gh pr create` only in a tree that holds that one item's work alone (`.worktrees/execute-<id>`, or for execute the linked worktree it starts in, when
+  clean, on a named branch that is neither `<base>` nor a `backlog/…` one, with no commits beyond `<base>`; `.worktrees/groom-<id>`), never to `<base>`, never
+  with force, execute never under an `[orchestrator-run` marker and groom never under a `[backlog-tick]` one, and neither merges into a base. With
+  `--auto-merge` either may then arm GitHub auto-merge on the PR it opened, and an execute with `--low-risk-auto-merge` and no `--auto-merge` may too, only
+  after `low-risk.mjs` calls its diff low-risk; never a `gh pr merge` without `--auto`, and GitHub performs the merge behind its own branch protection
   (`skills/backlog-execute/references/auto-merge.md`). The orchestrator's push half is task-47's and is exactly three commands, none of them ever run for a
   files project: `pull --ff-only origin refs/heads/<base>` in the base tree before each item's worktree (and once at `init`), `push origin refs/heads/<base>`
   after each merge and before `stage <n> merged`, and `push -u origin backlog/<n>` from the item worktree under branch mode. **A rejected or classifier-denied
@@ -90,11 +90,11 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
 - **PR mode drains onto a run branch and opens one PR per run.** Tracker projects only (400 from `resolveMergeMode`, exit `1` from `init`). `init` mints
   `backlog/run-<local date>-<n>` as its last git write, after every refusal, and records it as `base`, the target in `prTarget`; `prTarget` and `prUrl` are
   REQUIRED on `OrchestratorRun`, `null` under `merge`/`branch`. The issue closes at the merge into the run branch; the per-item pull is skipped on the REQUESTED
-  `mergeMode`. The driver opens the PR at a `done`/`failed` finish, and after an `abort` in the session whose `abort` ended the run, with something `merged` (a
-  degraded `pr` run included), never on `paused`; a failed or denied `gh` is not a park. An ended run left with no PR gives its issues back (`reopen-merged`,
-  #1022), an item stamped `landedAt` counting with the `merged` ones. Neither `reopen-merged` nor a `pr --url` on an ended run moves `updatedAt`. `finish`
-  deletes the empty run branch of a `pr` run that merged nothing, never on `paused`, never one a tree has checked out, and never by `branch -d`. The steps:
-  `skills/backlog-orchestrate/references/tracker.md`. Why:
+  `mergeMode`. The driver opens the PR at a `done`/`failed` finish, and after an `abort` in the session whose `abort` ended the run, with something `merged` or
+  stamped `landedAt` (a degraded `pr` run included), never on `paused`; a failed or denied `gh` is not a park. An ended run left with no PR gives the issues of
+  those same items back (`reopen-merged`, #1022), and a `merged` stage stays `merged`. Neither `reopen-merged` nor a `pr --url` on an ended run moves
+  `updatedAt`. `finish` deletes the empty run branch of a `pr` run that merged nothing, never on `paused`, never one a tree has checked out, and never by
+  `branch -d`. The steps: `skills/backlog-orchestrate/references/tracker.md`. Why:
   [invariants.md](docs/subsystems/invariants.md#pr-mode-drains-onto-a-run-branch-and-opens-one-pr-per-run)
 - **`merged` is not the only success exit.** `branched` is its branch-mode sibling and a true exit: out of `RUN_CLAIMED_STAGES`, `ATTENTION_RUN_STAGES`
   and `MACHINE_STAGES`, in `RECONCILE_TERMINAL_STAGES`, counted as completed by `aggregateRuns`; `test/agents/agents-shared.test.ts`'s `Record<RunStage, true>` literal
