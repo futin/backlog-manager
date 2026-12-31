@@ -38,7 +38,7 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `[orchestrator-run` marker, nor groom's under a `[backlog-tick]` one; neither pushes to `<base>` or with force, nor runs `gh pr merge` without `--auto`. A run
   pushes for a tracker project only, by the section's three commands; a rejected or denied push PARKS, never degrades. Why:
   [invariants.md](docs/subsystems/invariants.md#backlog-orchestrate-is-the-only-skill-that-merges-into-a-base-execute-and-groom-commit-and-push-only-in-pr-mode-and-may-arm-github-auto-merge)
-- **On a tracker project the DRIVER owns each item's claim, and the execute session never touches the issue** The dispatched session runs none of
+- **On a tracker project the DRIVER owns each item's claim, and the execute session never touches the issue**. The dispatched session runs none of
   `start`/`stop`/`heartbeat`/`move`/`comment` and writes its `## Outcome` to the path the run marker names. The driver claims at `preflight`, and at a
   `parked`/`needs-answers` stop it holds no claim for; it releases at a terminal stage, never at `needs-answers`, and `finish` releases the rest on every status
   but `paused` (#240). A command that changes a published field publishes the claim's `state` after the local write. A failed heartbeat or release is one stderr
