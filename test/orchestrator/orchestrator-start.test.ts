@@ -778,9 +778,8 @@ describe('POST /api/agents/orchestrate', () => {
   // Every case here asserts against the spawn body's `prompt`, because that
   // is the whole surface of the feature on this side: the ids never reach
   // the dashboard as a field of their own, they are composed into the one
-  // prompt string the spawned session is started with. The invariant being
-  // defended is "the orchestrate spawn prompt is a server-side constant"
-  // (`.claude/rules/dispatch-watchdog.md`) in its post-selector wording — the prompt is COMPOSED
+  // prompt string the spawned session is started with. The rule being
+  // defended is in `.claude/rules/dispatch-watchdog.md`: the orchestrate spawn prompt is COMPOSED
   // server-side, and the only caller influence on it is a list of validated
   // ids naming this project's own open bugs and tasks. `prompt: 'rm -rf'`
   // is still dropped on the floor, which the "constant prompt" case above

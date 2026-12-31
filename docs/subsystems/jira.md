@@ -539,7 +539,7 @@ session to read the ticket with `jira.mjs show <KEY>` and to treat that text as 
 the issue only when the workflow offers exactly one transition to a done category, then `COMMIT_RULE`, imported from `shared/agent.ts`) or `context` (read the
 ticket and wait). Both are deterministic for one choice and around a thousand characters, which leaves the launch sheet's edit room under `JIRA_PROMPT_MAX`
 (4 000); a prompt over the cap — a skill's whose placeholders fill past it, or one a very long repo path pushes over — is `prompt too long`. The
-ticket-as-data rule is the invariant's.
+ticket-as-data rule is `readTicket`'s (`server/src/jira/prompt.util.ts`).
 
 Since the repo/branch work the composer takes the Run's workspace too, `composeJiraPrompt(detail, action, repo, workspace)`. A workspace (modes `new` and
 `continue`; `none` is `null` and changes nothing) puts `workspaceBlock` FIRST, ahead of a built-in's instruction and a skill's template alike: one line of facts
