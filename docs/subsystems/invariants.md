@@ -1985,7 +1985,7 @@ marker is committed rather than a per-machine setting because source is a proper
 **`unsupported` never falls back to `files`.** A project connected to a tracker still has its old item files in every clone, so a build that cannot honour the
 marker would draw them as ghosts beside the real items on another machine's board. Such a project contributes no items, one error prefixed with the marker's
 path, and a `/api/projects` row reading `unsupported` with zero counts and `missing: false`. A `github` marker with no valid `repo` reads the same (#400), while
-`isTrackerProject` and `writerFor` still answer tracker and writer for it, so the write refusal is what names the bad repo.
+`isTrackerProject` still answers true and `writerFor` still hands out its writer, so the write refusal is what names the bad repo.
 
 ## The Orchestrate sheet's uncommitted flag is read from git per request and memoised nowhere
 
@@ -1994,7 +1994,7 @@ files differ from the run's base, and which of those the base does not hold at a
 2026-09-06 sweep counted five items in three projects skipped that way, after the person had walked away.
 
 - **Never memoised, and never shared in flight.** An edit moves nothing `lastCommitDates`' memo is keyed on, so a memo would answer "clean" forever.
-- **Compared with the base, never with `HEAD`.** An item committed on a branch the base lacks reads clean to `git status`.
+- **Compared with the base, never with `HEAD`.** With that branch checked out, an item the base lacks reads clean to `git status`.
 - **A surface that states a consequence splits the two fates.** An absent item is skipped; one edited since is executed from the base's copy.
 - **The default selection is not changed.** Excluding flagged rows would send an explicit `ids` list and freeze the queue
   (`client/src/hooks/useOrchestrateDraft.ts`).
@@ -2379,11 +2379,11 @@ with no usable identity goes raw to `importUnplaced` — kept, read by nothing. 
 
 ## A store read that gates a write, a spawn or an outbound call fails closed, and one that only decorates a display degrades
 
-A read that gates an action answers from the store or answers 503 `database unavailable` with nothing done. Reading an unreachable store as a missing value
-would turn an outage into a decision: a repo whose sync is `off` would read as the default and take a write its owner switched off. A read that only decorates
-(a sweep's interval, a ticket's `session` field, `db` on `GET /api/health`) degrades instead. Which half a read is on is what happens next: `intervals()` reads
-`trackerSync` to pace a sweep and degrades, while `syncOffBlocks` reads the same collection to gate a tracker write and throws. A decorating value a route starts
-to branch on moves to the throwing call.
+A read that gates an action answers from the store or stops the action with nothing done; a route then answers 503 `database unavailable`. Reading an
+unreachable store as a missing value would turn an outage into a decision: a repo whose sync is `off` would read as the default and take a write its owner
+switched off. A read that only decorates (a sweep's interval, a ticket's `session` field, `db` on `GET /api/health`) degrades instead. Which half a read is on
+is what happens next: `intervals()` reads `trackerSync` to pace a sweep and degrades, while `syncOffBlocks` reads the same collection to gate a tracker write
+and throws. A decorating value a route starts to branch on moves to the throwing call.
 
 ## A repo whose sync is off refuses every write path, and cannot be switched off under a live or paused run
 
@@ -2982,8 +2982,9 @@ An issue is not a file, and three surfaces differ for it:
 - An issue with no `type:*` label lands in `ideas` as `untyped`, a badge no predicate reads (`server/src/tracker/map-issue.ts`).
 
 **Dispatch is not one of them** (task-46): `deriveAction` asks nothing about the source. Its per-item block is the live claim, which unlike a files stamp has a
-heartbeat to age, so a stale one does not block unless a run or a session this server dispatched holds it (#227; `progressBlock`, `itemClaimBlock`). An
-orchestrate request's ids are proved against `ItemsService` and reach the prompt as bare digits (`resolveTrackerIds`).
+heartbeat to age, so a stale one does not block unless a run or a session this server dispatched holds it, or the dashboard still reports its holder working
+on this machine (#227; `progressBlock`, `itemClaimBlock`, `staleClaimProbe`). An orchestrate request's ids are proved against `ItemsService` and reach the
+prompt as bare digits (`resolveTrackerIds`).
 
 ## A review is read as facts, and its state is derived where it is drawn
 
