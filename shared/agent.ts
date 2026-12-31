@@ -1092,6 +1092,9 @@ export function watchdogFailing(consecutiveFailures: number, maxAttempts: number
  * predicate exists to make unreachable — and it would do it by omission, which
  * is the failure mode no reviewer catches. Widening it instead breaks every
  * call site that has not been considered, which is the intent.
+ *
+ * A usage-limit hold is deliberately not an input: the sweeper defers its spawn under one rather than standing down, so a hold by itself never brings a Resume
+ * up.
  */
 export function watchdogStoodDown(w: { enabled: boolean; exhausted: boolean; failing: boolean }): boolean {
   return w.exhausted || w.failing || !w.enabled;

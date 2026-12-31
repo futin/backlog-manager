@@ -137,6 +137,9 @@ const BAND_SUB: Record<SettingsScope, string> = {
 /**
  * The General page: one readable column (spec §4.10) — Sources first (the machine's project list), then this browser's Display, Board and Dispatch cards,
  * then the machine's Time zone and Reviewer. The run cards are on Runs › Settings. A fragment-free column so the order above is the order drawn.
+ *
+ * A setting about one product lives on that product's own section (Runs › Settings, Jira › Setup, GitHub › Settings), one tree entry from the board it
+ * changes; this page holds only what is about no one product.
  */
 function GeneralPage({
   onOpenFilesPage,

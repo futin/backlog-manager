@@ -398,8 +398,9 @@ export class AgentsService {
   /**
    * REMOTE orchestrates between their locks and their spawn's answer (#719), matched on (machine, repo), the key
    * `remoteStarting.projectBlock` uses, so each remote's reservations are as independent as their starting records. Home's half, which every local entry
-   * shares, lives in `StartingRunsService` (#877), beside the starting entries it hands over to, because `POST /api/trackers/sync` has to read
-   * it and `orchestrator/` cannot import this module. Memory only, like `starting`: a restart mid-spawn loses nothing worth keeping, since the request that
+   * shares (they all run on this machine, so one reservation each would let clicks on two cards start two runs of one project), lives in
+   * `StartingRunsService` (#877), beside the starting entries it hands over to, because `POST /api/trackers/sync` has to read it and `orchestrator/` cannot
+   * import this module. Memory only, like `starting`: a restart mid-spawn loses nothing worth keeping, since the request that
    * held it dies with the process. See `orchestrate()` for why the add and the check never straddle an `await`.
    */
   private readonly remoteOrchestrateSpawning = new Set<RemoteOrchestrateSpawning>();
@@ -556,9 +557,11 @@ export class AgentsService {
       project: item.project,
       allowedModes: modesUpTo(status.spawnMaxPermission),
       // auto, not the ceiling: a dispatched session runs unattended, and often
-      // with nobody at the terminal the permission prompt would appear on — a
-      // mode that stops on the first tool call it cannot self-approve is a
-      // session that silently does nothing. `bypassPermissions`, the rung
+      // with nobody at the terminal the permission prompt would appear on. A
+      // lower rung does not stop there: a refused call returns `is_error`, the
+      // session works around it and still exits 0 with `subtype: "success"`
+      // (measured on CLI 2.1.250), and only `permission_denials` in the
+      // transcript records it. `bypassPermissions`, the rung
       // above, is still refused as a default: asking for the most a host allows
       // is how a convenience becomes an incident. The select is right there if
       // more is wanted, and the ceiling clamps this down on hosts that cap
@@ -1678,9 +1681,9 @@ export class AgentsService {
       // untouched and floors there exactly as it does today.
       //
       // `auto` and not the ceiling — the same trade plan() spells out for a
-      // dispatched session (see its `defaultMode`): a session that stops on
-      // the first tool call it cannot self-approve does nothing, while asking
-      // for the most a host allows is how a convenience becomes an incident.
+      // dispatched session (see its `defaultMode`): a lower rung refuses calls
+      // that the session then works around while still reporting success, and
+      // asking for the most a host allows is how a convenience becomes an incident.
       // The ceiling still clamps this down on a stricter dashboard, so this
       // can never widen what a host permits.
       permissionMode: clampMode(req.permissionMode === undefined || req.permissionMode === '' ? 'auto' : req.permissionMode, status.spawnMaxPermission),
@@ -1963,10 +1966,10 @@ export class AgentsService {
       prompt: RESUME_PROMPT,
       name: resumeSessionName(project, origin),
       // 'auto', clamped to the ceiling — the identical trade orchestrate()
-      // and plan() both document for an unattended session: asking for the
-      // most a host allows is how a convenience becomes an incident, and a
-      // session that stops on the first tool call it cannot self-approve
-      // does nothing at all. No effort/remoteControl: a resume is not a new
+      // and plan() both document for an unattended session (see plan()'s
+      // `defaultMode`): a lower rung refuses calls that the session then works
+      // around while still reporting success, and asking for the most a host
+      // allows is how a convenience becomes an incident. No effort/remoteControl: a resume is not a new
       // choice about how to run the queue, it is the SAME run picking up where
       // its own heartbeat stopped, so there is no new preference to express
       // here — and the request body's `model` is still never read.
@@ -2230,9 +2233,10 @@ export class AgentsService {
 
   /**
    * The account a resume goes out on: the one the run's driver session is on, whatever is picked now — a new pick is for new sessions, and moving a run
-   * mid-drain would spend a second account's limit on work the first one started. Only a run whose driver cannot be placed takes the pick, and only that case
-   * reads the store, so a placed run resumes with the database down. A row that cannot be READ is a refusal, not a fallback: the driver may well be on another
-   * account, and the next attempt can ask again. Thrown inside `resume()`'s try, so the lock is free for that attempt.
+   * mid-drain would spend a second account's limit on work the first one started. Only a run whose driver cannot be placed takes the pick (Home's, never
+   * another local entry's: the run file does not say which card launched it), and only that case reads the store, so a placed run resumes with the database
+   * down. A row that cannot be READ is a refusal, not a fallback: the driver may well be on another account, and the next attempt can ask again. Thrown inside
+   * `resume()`'s try, so the lock is free for that attempt.
    */
   private async resumeAccount(cfg: AgentsConfig, run: Pick<OrchestratorRun, 'driver'>, known?: DriverAccount): Promise<string | null> {
     const driver = known === undefined || known.kind === 'failed' ? await readDriverAccount(cfg, run.driver?.sessionId ?? null) : known;
@@ -2280,9 +2284,9 @@ export class AgentsService {
         project: dirName,
         prompt: STOP_PROMPT,
         name: stopSessionName(project),
-        // 'auto', clamped — the same trade every unattended session in this
-        // file makes. An abort removes worktrees and branches, so a session
-        // that cannot self-approve its own git calls would do nothing at all.
+        // 'auto', clamped — the trade plan()'s `defaultMode` spells out. An
+        // abort removes worktrees and branches, and a lower rung refuses calls
+        // the session works around while still reporting success.
         permissionMode: clampMode('auto', status.spawnMaxPermission),
         // Never omitted (#640): no `--model` means the host CLI's default — see DEFAULT_MODEL's comment in shared/agent.ts.
         model: DEFAULT_MODEL,

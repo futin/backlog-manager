@@ -528,7 +528,8 @@ describe('the Sessions page', () => {
 
     it('says why once a read has failed', async () => {
       await renderUnread('the link store is not loaded');
-      expect(screen.getByText('Jira sessions cannot be read — the link store is not loaded')).toBeInTheDocument();
+      // The page says `loading…` until the board read lands, which can be after the region the helper waits for.
+      expect(await screen.findByText('Jira sessions cannot be read — the link store is not loaded')).toBeInTheDocument();
       claimsNothing();
     });
 

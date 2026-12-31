@@ -1,8 +1,8 @@
 import { HEADLESS_ALWAYS_KEPT_PLUGIN, HEADLESS_PLUGINS_MAX, HEADLESS_PLUGIN_SHAPE } from '../../../shared/agent';
 
 /**
- * headless-plugins.ts — the Settings card's derivations over the plugin allowlist (#625), kept out of the component so they have one home (board.md: every
- * derivation lives in `lib/`).
+ * headless-plugins.ts — the Settings card's derivations over the plugin allowlist (#625), kept out of the component so they have one home: every
+ * derivation lives in `lib/`.
  */
 
 /**

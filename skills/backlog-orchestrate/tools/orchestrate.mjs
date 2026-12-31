@@ -6383,6 +6383,8 @@ export function readPermissionDenials(file) {
 //
 // The START of the text only: hook and classifier messages quote commands, so the same phrase further in proves nothing.
 //
+// Never move a wording to the harmless side because it is common — only because it says nothing about the call being dangerous.
+//
 // The permission check words one refusal two ways: "part requires", and "parts require" as soon as two parts of the command need approval (#967).
 const PERMISSION_CHECK_OPENING = /^This Bash command contains multiple operations\. The following (?:part requires|parts require) approval: /;
 const REFUSAL_KINDS = [

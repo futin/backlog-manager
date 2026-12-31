@@ -3,11 +3,11 @@
  * `useJira` and `useJiraMentions` — the three hooks that chase a server cache's own clock rather than a fixed interval — lifted out of the three hand
  * copies they each carried (a timer ref, a sequence counter, a clear, an arm and the #758 deadline). `hooks/useNewestReadPoll.ts` is the React shell.
  *
- * Why this is not `lib/coalesced-poll.ts`. That module prevents overlap: a trigger that lands mid-flight folds into one follow-up. These three hooks allow
- * it instead, because their reads are cheap cache reads and what matters is that the screen shows the answer to the LATEST question — a focus refetch, the
- * timer's read and a save's reload can all be out together and settle in any order. So every `reload` takes a sequence number, and a read that settles
- * after a newer one started does nothing at all: no answer, no failure, no timer. That counter is the only supersession rule; a superseded read is never
- * aborted.
+ * Why this is not `lib/coalesced-poll.ts`. That module prevents overlap: a trigger that lands mid-flight folds into one follow-up. These three hooks allow it
+ * instead, because what matters is that the screen shows the answer to the LATEST question — a focus refetch, the timer's read and a save's reload can all be
+ * out together and settle in any order. An overlap costs `useJira` and `useJiraMentions` a cache read; for `useTrackers` it costs one git call per files
+ * project (`tracker.controller.ts`). So every `reload` takes a sequence number, and a read that settles after a newer one started does nothing at all: no
+ * answer, no failure, no timer. That counter is the only supersession rule; a superseded read is never aborted.
  *
  * Why the caller computes the delay. Each hook aims its timer at a different clock — the GitHub sweep, the soonest Jira board, the mentions cache — so the
  * delay is the hook's: `onAnswer` hands back how long to wait before asking again, `onFailure` the retry floor, and `null` from either means no timer at

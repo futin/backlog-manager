@@ -141,10 +141,8 @@ export function SettingsNotSaved({ error, plural = false }: { error: SaveError; 
  * string this took until task-39, and the split is the point rather than
  * formatting: the scope half answers a different question from the name half —
  * whether changing this setting affects anybody but the person changing it —
- * and §7's title+subtitle pair is where that answer belongs. Every one of the
- * five scopes is deliberately distinct (`this device`, `this machine`, `this
- * server`), so collapsing them back into the title would put three different
- * claims in the same 19/500 line as the name.
+ * and §7's title+subtitle pair is where that answer belongs. A scope names whose setting it is (`this browser` or `this machine`, drawn as a `pill` or a
+ * `scope` line), so folding it back into the title would put two different claims in the same 19/500 line as the name.
  *
  * `as="section"` so the card is still a landmark-eligible element, which the
  * `<section>` this replaced already was. `.set-group` rides beside `Sheet`'s own
@@ -166,7 +164,10 @@ export function SettingsGroup({
   title: string;
   /** The sub-line. Optional since Task 8: a card that states its scope with `pill` has nothing more to say under the title. */
   scope?: string;
-  /** Where the card saves, as a neutral `Pill` beside the title (spec §4.10): `this browser` is localStorage, `this machine` is the API host. */
+  /**
+   * Where the card saves, as a neutral `Pill` beside the title (spec §4.10): `this browser` is localStorage, `this machine` is the API host. No card holds both
+   * kinds, because its pill would be untrue about half its rows. `neutral` because the other tones each name a reading; the word carries the difference.
+   */
   pill?: 'this browser' | 'this machine';
   right?: ReactNode;
   children: ReactNode;

@@ -66,6 +66,7 @@ export function LaunchSheet({ item, onClose }: { item: BacklogItem; onClose: () 
   const planError =
     fetchedPlan.status === 'failed' ? (fetchedPlan.error instanceof Error ? fetchedPlan.error.message : String(fetchedPlan.error)) : null;
   const [prompt, setPrompt] = useState('');
+  // Permission mode has no stored default here: it comes from `plan.defaultMode` and is clamped to a ceiling, and a remembered mode would fight that ladder.
   const [pickedMode, setMode] = useState<PermissionMode>('plan');
   // '' is the "default" option: no flag, so the CLI's own default stands.
   //

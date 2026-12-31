@@ -101,7 +101,8 @@ export const PREVIEW_SETTLE_MS = 350;
  * when the chosen repository is that session's and its refs still list the branch (`useBranchState`'s `preferredApplied`). The link is the server's Jira link store, read
  * through the shell's `useJiraSessionsContext()` — no storage of this sheet's own, so a phone opens the same sheet a laptop does — and it is frozen the first
  * render that payload is known, so a later sessions poll can never move a field under the reader. Model, effort, permissions and the execute finish are NOT
- * taken from it: those stay "never the last launch" (`docs/subsystems/invariants.md` says why per-ticket reuse is not that hazard). A review sheet takes
+ * taken from it: those stay "never the last launch". Reusing the other three is not that hazard: they are this ticket's own, each is checked against live state
+ * first, and they decide only where the work happens, while those four spend or widen. A review sheet takes
  * nothing from it — the MR fixes its repository and branch and its own rule seeds Desktop. One `.sheet-note` says the sheet was prefilled, only when a field
  * was actually taken.
  *

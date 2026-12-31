@@ -31,11 +31,6 @@ docs:
     budget: 1000
     budget-reason: issue 828 took out what restated code; what is left is contracts, decisions and operational facts (routes, stores, env keys)
     note: The API
-  - path: docs/subsystems/board.md
-    kind: subsystem
-    budget: 900
-    budget-reason: issue 828 took out what restated code; what is left is contracts, decisions and operational facts (each view, its settings)
-    note: The board (client)
   - path: docs/subsystems/skills.md
     kind: subsystem
     budget: 700

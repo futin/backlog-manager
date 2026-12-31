@@ -358,16 +358,14 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   full page ↗`, the Mentions page's `Open ticket page`, or a Cmd-, Ctrl- or middle-click on a card, lane header title, list row, Sessions title, children-tree
   row or a mention's key opens it, by `pushState` with the origin in
   `history.state`, so the
-  browser's Back returns to the page it was opened from. The rule and its reasons are
-  [invariants.md](invariants.md#the-jira-sections-five-pages-are-switched-by-the-rails-tree-and-the-section-is-drawn-only-when-configured).
+  browser's Back returns to the page it was opened from. The rule is in [the rule file](../../.claude/rules/board.md).
 - **The provider and the hooks.** `JiraProvider` (`hooks/JiraContext.tsx`) holds the shell's ONE `useJira`, beside `TrackersProvider`, so the rail, the chip,
   both pages and the Sources card's Jira row read one answer on one clock. `useJira` (`hooks/useJira.ts`) is `useTrackers`' shape: one read on mount and focus,
   a timer aimed at the sooner of the soonest syncing board's `polledAt + interval + TRACKER_FETCH_SLACK_MS` and the mentions deadline (`mentions.polledAt +
   JIRA_MENTIONS_POLL_MS + slack`) with a `JIRA_STATUS_FLOOR_MS` (15 s) floor, no timer while
   unconfigured or with neither a syncing board nor a mentions summary, only the newest read allowed to write, a hidden tab parking the timer, and the last
   payload kept through a failed read, its scheduling `hooks/useNewestReadPoll.ts`'s since #822 — it is the second
-  deliberate exception to the `useCoalescedFetch` rule
-  ([invariants.md](invariants.md#a-client-poller-built-on-usecoalescedfetch-never-has-two-of-its-own-requests-in-flight)). `useJiraBoard(id, interval, nudge)`
+  deliberate exception to the `useCoalescedFetch` rule (`lib/newest-read-poll.ts` says why). `useJiraBoard(id, interval, nudge)`
   (`hooks/useJiraBoard.ts`) IS on `useCoalescedFetch`: it polls `boards/:id/issues` every `BOARD_TRACKER_POLL_MS` while the board syncs, and for an `off` one
   only until a read succeeds (#880), then only on `reload`; and only an answer for the current id may write. It and `JiraBoardSheet`'s roots read that route through one parser,
   `parseJiraBoardIssues` (`lib/jira-api.ts`): a body with no `issues` array is `null`, a failed poll to the hook and a silent no-op to the sheet, and a row without a
@@ -402,7 +400,7 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   Board's only write path besides the modal's — no new route. The card is held in its landing status by `useJiraMoves` (applied before the filters and `laneViews`,
   so a filter that hides the landing status hides the card at once) until a poll shows it there, the write fails, or `MOVE_SETTLE_MS` (30 s) after the write landed;
   a refusal restores the card and keeps the server's sentence under it for `MOVE_FAILURE_MS`. One write per card: a card still moving is not draggable. Escape
-  cancels the drag and nothing under it through `JiraDragEscape`, the Board's entry on the Escape stack ([invariants.md](invariants.md#escape-has-one-owner-and-the-topmost-dialog-is-the-only-one-that-closes)).
+  cancels the drag and nothing under it through `JiraDragEscape`, the Board's entry on the Escape stack.
 - **Jira › Sessions** (`components/jira/JiraSessionsView.tsx`, `JiraBandSub.tsx`). The session table, `JiraSessionList`, on a page of its own: the shared board pick and
   load (`usePickedJiraBoard`), its own `Search sessions` text, no FilterBar and no view switch. The table's bar is drawn in every state and `All tickets` on is scoped
   to every linked ticket whatever the board is doing, so the rail badge's click (page `sessions`, filters `{ chip: 'needs-you', allTickets: true }`) never waits on a
@@ -452,7 +450,7 @@ The look is [`.claude/DESIGN.md`](../../.claude/DESIGN.md) §8.9; this is the me
   `origin/` itself, so a stored prefix would make every Start exit 4.
   Settings that are loading or unread draw one row in Boards, Repositories and Skills alike (`JiraConfigRow`), with no list and no form. Once Repositories
   and Skills have read theirs, a store that goes down draws that row above the list they last read and disables every write there, so an open editor keeps its
-  text ([invariants.md](invariants.md#a-jira-surface-reads-the-stored-settings-as-one-of-three-states-never-as-empty), #1025).
+  text (#1025, `useLastReadConfig`).
   `JiraConnectionGroup` is a read-only report. Every landed write reloads the shell's status, even if
   the page has gone.
 - **`POST /api/jira/sweep` is site-wide only** — it takes no `{ boardId }` (a deviation from spec §5/§8): the per-board `now` already exists as `boards/sweep`, which
@@ -727,12 +725,12 @@ Setup maps a repo; an unreadable list (`markUnreachable`) or agents off leaves t
 
 The review sheet: `DeliveryPane.onReview` is threaded through `JiraDetail` into `JiraView`'s launch state, and `JiraLaunchSheet` takes a `review` prop — one
 pressed action tile, a locked `continue` branch (`useBranchState`'s `locked` argument) and the candidate repos only. `JiraRunMenu` never offers `review`; its
-label (`JIRA_BUILTIN_LABELS.review`, `Review the MR`) exists for the sessions list. The row itself is `ReviewRow`, under the track of the lead MR only
-(DESIGN.md §8.9.6).
+label (`JIRA_BUILTIN_LABELS.review`, `Review the MR`) exists for the sessions list. The split (`ReviewSplit`, in `ReviewRow.tsx`) is drawn by `NextRow` under an
+expanded target whose open lead MR's next step is a review, where one can start (DESIGN.md §8.9.6).
 
-The look is DESIGN.md §8.9.1 (`Run ▾` and the strip), §8.9.2 (the modal's row), §8.9.3 (Skills) and §8.9.5 (the launch sheet). The rules are
-[invariants.md](invariants.md#run--on-a-jira-card-is-never-hidden-for-the-dashboards-sake) (`Run ▾` is never hidden for the dashboard's sake) and the Escape
-section (ten dialogs). The browser still never talks to Jira or the dashboard: every request below is to this server.
+The look is DESIGN.md §8.9.1 (`Run ▾` and the strip), §8.9.2 (the modal's row), §8.9.3 (Skills) and §8.9.5 (the launch sheet). `Run ▾` is never hidden
+for the dashboard's sake (`JiraRunMenu`'s header), and `useDialogEscape`'s header says which dialogs share the Escape stack. The browser still never talks
+to Jira or the dashboard: every request below is to this server.
 
 - **`Run ▾`** (`components/jira/JiraRunMenu.tsx`) is one component for the card's marker row and the Detail dialog's agent column. It decides nothing:
   `runChipState(issue, status, sessions)` (`lib/jira-actions.ts`) answers `no-repo` (a dashed chip that opens nothing, its title naming `Jira › Setup ›

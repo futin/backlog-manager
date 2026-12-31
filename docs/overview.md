@@ -18,7 +18,6 @@ are GitHub issues rather than files: there the skills still decide every write, 
 | [subsystems/api.md](subsystems/api.md)               | the Nest side: what each module owns, which reads are cached and which must never be                                    |
 | [subsystems/jira.md](subsystems/jira.md)             | the Jira integration's server half: the client, the board poller and its caches, the `/api/jira` read routes            |
 | [subsystems/gitlab.md](subsystems/gitlab.md)         | the read-only GitLab connection: the MR poller and its cache, `/api/gitlab`, and the Jira view's delivery surfaces       |
-| [subsystems/board.md](subsystems/board.md)           | the client: the five sections, and what the browser derives rather than fetches                                         |
 | [subsystems/releases.md](subsystems/releases.md)     | the board's own versions: `GET /api/releases` from the checkout's tags, the rail's version chip and the What's new drawer |
 | [.claude/DESIGN.md](../.claude/DESIGN.md)            | the client's visual language: the reference design (§1–7, copied from the dashboard) and how this board applies it (§8) |
 | [subsystems/skills.md](subsystems/skills.md)         | the eleven skills, the CLIs beneath them, and the two agents                                                               |
@@ -102,8 +101,7 @@ caches in this server render their age: tracker issues, Jira boards, PRs (60 s T
   [GitLab connection](superpowers/specs/2026-11-12-gitlab-connection-design.md); [full doc](subsystems/gitlab.md).
 - **`hub/`** serves four read-only Lookout widgets at `/api/hub/widgets` through the `lookout-widgets` package (#249). No actions, so no write path; it reads runs
   through the pure service read, so a hub poll never arms the watchdog, though the PRs widget reads through the PR cache's `list()` and can re-read GitHub. The
-  widgets open the client's deep links, read by one reader (`client/src/lib/deep-link.ts`) that also honours `settings=general|dashboards` beside
-  `section=settings` and `ticket=<KEY>` beside `section=jira`.
+  widgets open the client's [deep links](#the-client).
 - **`tick/`** reads the tick home `tick.mjs` writes (`state.json`, `lock`, `last-decide.json` per project) and never writes under it; the two guarded POSTs write `tick.json`.
 - **`releases/`** — `GET /api/releases`, this checkout's own `vX.Y.Z` tags, git only, every call through `runGit`; [full doc](subsystems/releases.md).
 - **`database/`** — one global module connecting to MongoDB (`BM_MONGO_URL`, a one-member replica set), 503 `database unavailable` while it is down; the server
@@ -115,7 +113,7 @@ caches in this server render their age: tracker issues, Jira boards, PRs (60 s T
   the inline theme script by hash; and every route, read or write, is gated by a `Host` allowlist, which is what a page that rebinds DNS onto loopback cannot
   pass.
 
-### The client — [full doc](subsystems/board.md)
+### The client
 
 A React SPA, five sections behind a side rail ([`App.tsx`](../client/src/App.tsx)) — Files and GitHub (each drawn only while a registered project has that
 source, with Board and Archive under each and GitHub's own Settings page), Jira (drawn only when configured), Runs, Settings — and each page its own lazy chunk.
@@ -123,6 +121,21 @@ The server returns whole corpora, so most of what you see is decided in the brow
 how long an item's work took, what a run's cost was. Those derivations live in `client/src/lib/` as one implementation each, precisely
 so two surfaces cannot disagree about the same item; the ones the server needs too live in [`shared/`](../shared/agent.ts) beside the wire types. The
 rail ends in a version chip that opens a What's new drawer of every release, read from the checkout's own tags ([releases](subsystems/releases.md)).
+`shared/` never imports from `client/`. The look is [`.claude/DESIGN.md`](../.claude/DESIGN.md); what a change to the client must obey is
+[`.claude/rules/board.md`](../.claude/rules/board.md).
+
+**Addresses other programs open.** `client/src/lib/deep-link.ts` reads `section`, `runs=history|watchdog|settings` (beside `section=runs`),
+`settings=general|dashboards` (beside `section=settings`; `local` and `shared` still read as `general`), `github=board|prs|archive|settings` (beside
+`section=github`) and `ticket=<KEY>` (beside `section=jira`). The ticket pair is the ticket page's address, so it stays in the address bar (#580); beside a
+valid `section`, the others are applied once and stripped. Lookout's Orchestrator and Open PRs tiles open `/?section=runs&runs=history` and
+`/?section=github&github=prs`. Going out, a session link is `<dashboard link base>/?session=<id>`, the agents dashboard's own deep link (`sessionUrl`,
+`client/src/lib/agents.ts`).
+
+**Which settings are per device.** This browser's `localStorage` holds every field of `Settings` (`client/src/lib/settings.ts`: theme, density, text scale,
+content width, landing page, dashboard link base, Archive age, and the launch and run defaults), and beside it what the reader left open, picked or folded away,
+such as each section's page, the board's project, status and sort, and the pull requests layout. The time zone, reviewer, watchdog, tick, headless plugins, sync
+intervals, Dashboards list, the Jira boards, repositories and skills and table column widths live on the API host, so every browser that opens the board reads
+the same ones.
 
 ### The skills — [full doc](subsystems/skills.md)
 
@@ -152,6 +165,8 @@ the reasoning. If the tiers ever disagree, the code and its tests decide — but
     - server/src/app.module.ts
     - server/src/static.ts
     - client/src/App.tsx
+    - client/src/lib/deep-link.ts
+    - client/src/lib/settings.ts
     - client/src/components/SideRail.tsx
     - shared/types.ts
     - shared/agent.ts
