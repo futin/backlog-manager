@@ -5,7 +5,7 @@
  * **The token never leaves the server.** No route returns it, no payload
  * carries it, the client never sees it and the browser never talks to GitHub
  * at all — every call is board → this API → api.github.com. That is the exact
- * shape of CLAUDE.md's "The browser never talks to the dashboard", stated
+ * shape of the rule "The browser never talks to the dashboard", stated
  * again for the credential rather than assumed to be covered by it: the
  * dashboard rule is about an ORIGIN the browser must not reach, and this one
  * is about a SECRET that must not reach the browser. Neither implies the

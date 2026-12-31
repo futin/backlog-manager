@@ -34,7 +34,9 @@ import { GitlabPollerService } from './poller.service';
       inject: [GitlabClient, JiraLiveService, GitlabSyncRepository, JiraConfigRepository]
     }
   ],
-  // Review dispatch (`agents/`) reads the poller's cache through `findMr` / `reposFor` and never makes a GitLab call of its own.
+  // Review dispatch (`agents/`) reads the poller's cache through `findMr` / `reposFor` and never makes a GitLab call of its own. That would be a second GitLab
+  // client: a second place the token is sent, a second redirect policy, requests the 429 window does not count, and a read the board never drew its button
+  // from.
   exports: [GitlabPollerService]
 })
 export class GitlabModule {}

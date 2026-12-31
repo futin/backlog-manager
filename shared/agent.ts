@@ -422,6 +422,12 @@ export function environmentBlock(status: AgentsStatus): string | null {
  * copies of the fifth line is the same failure shape one level up: one
  * implementation, three callers, one reason string, so a wording change can
  * never land in one copy and not the other two.
+ *
+ * The block itself is accepted, not worked around. The dashboard's `POST /api/spawn` takes a `dirName` it resolves against the projects active inside its
+ * `LOOKBACK_HOURS`, so a quiet repo has no key to send, and teaching that app to take an absolute path would widen the widest write surface it has. So never
+ * derive a `dirName` from a path. The compare is a raw string compare and not a realpath one, because the board runs this in a browser, which has no
+ * filesystem to resolve a symlink with, and the two sides must not answer differently. The price: a registered project whose path reaches its git root
+ * through a symlink can stay disabled with a live session in it, if the dashboard's recorded path and the registry's do not match byte for byte.
  */
 export function projectDispatchGate(status: AgentsStatus, projectPath: string): DispatchGate {
   const blocked = environmentBlock(status);
@@ -514,10 +520,16 @@ export function dispatchBlock(item: BacklogItem, status: AgentsStatus): string |
 /**
  * Why an orchestrator run forbids dispatching this item right now, or null when none does. The fourth kind of dispatch block, and the only one reading
  * something other than an item file and a dashboard status — a run works each item in its own worktree, so the copy of that item on `main` looks untouched and
- * the claim exists only in the run payload. Why that is, why the project/id/freshness lookup is one function rather than a helper each caller calls after its
- * own lookup, and why it filters on `fresh` rather than `status === 'running'` are all in
- * docs/subsystems/invariants.md#why-runclaimblock-has-to-exist-at-all-and-why-it-is-one-function; the `starting` half, the required-third-parameter rule and
- * the coarseness of the project-wide block are in the section above it, #a-starting-entry-blocks-what-a-run-file-blocks-bug-21.
+ * the claim exists only in the run payload. The project, id and freshness lookup is done here rather than in each caller, because those few lines are exactly
+ * what a second copy gets subtly wrong.
+ *
+ * It filters on `fresh`, not on `status === 'running'`. A crashed run may still hold a worktree, but recovering it is `--resume`'s and `--abort`'s job, and
+ * cards dead until someone runs one of those are a worse failure than the double dispatch this prevents. The rule is per question: a claim about one item is
+ * freshness-gated, a count of what the runs are doing is not (the Runs page still draws a crashed run).
+ *
+ * `starting` is required, with no `[]` default, so that the compile error at each call site makes the next caller decide (bug-21: every caller was blind to
+ * it in the same way). Its block is project-wide on purpose: a `StartingRun` names no items, and even the launch's `ids` would not help, since what the run
+ * queues is decided minutes later inside the spawned session. A wrong allow costs a second execution; a wrong block costs a wait until the run file lands.
  *
  * `runs` is the payload shape `GET /api/orchestrator/runs` answers with, which is what both callers already hold: the board from `useOrchestratorRuns`, the
  * server from `OrchestratorService.runs()`. `starting` is the second half of that same payload, which is why this takes two lists rather than one.
@@ -539,6 +551,9 @@ export function runClaimBlock(item: BacklogItem, runs: OrchestratorRunsPayload['
  * Why this item cannot be launched because a groom group started from THIS board has not reached it yet, or null. Between the group's start and the session's
  * first claim nothing on GitHub names its items, and on a files project nothing ever does, so without this a second launch would work one twice. A groom
  * started anywhere else is `groomElsewhereReason`'s.
+ *
+ * The board's launches alone ask it, and it is no claim: no label is written and `backlog.mjs start` does not read it, so a session typed at a terminal wins
+ * the item as it always did, and the group's session skips it.
  *
  * The caller passes LIVE groups only: a group whose session is gone holds nothing, and what it did not reach can be launched at once. Only `queued` counts. An
  * item in progress is refused by its own claim or stamp, one that is done has another next step, and one that was left is free. By project path and id, the
@@ -867,7 +882,10 @@ export function isNotRun(stage: RunStage): boolean {
  * lives in exactly one place, the run payload, and every surface that needs it
  * has to be handed it explicitly.
  *
- * `fresh`, for the reason `runClaimBlock` gives at length: a run that has
+ * It takes no `starting` list: the caller asks whether a run holds THIS item, which a starting entry naming no items cannot answer, and that window is
+ * minutes against a staleness threshold in days.
+ *
+ * `fresh`, for the reason `runClaimBlock` gives: a run that has
  * stopped heartbeating is not working anything, and recovering it is
  * `--resume`/`--abort`'s job. An item held by a crashed run goes back to being
  * as stale as its file says it is, which is the honest answer.

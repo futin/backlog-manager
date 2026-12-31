@@ -50,6 +50,9 @@ import { HomeAccountsService } from './home-accounts.service';
  * names; `null` is the dashboard's own default, and a remote's is always `null` because its label is free text. A LOCAL entry — a row whose url is Home's own
  * (`isThisMachine`) — is this machine again: `home: true` with its own id, label and `accountId`, Home's `cfg` (url and token), and no `host` or `bmUrl`, so
  * every `m.home` branch launches, budgets and stops it as Home; only the places that need "the one Home entry" look at `id`. `models` / `efforts` are what that account can run, the whole list when the entry does not narrow it.
+ *
+ * The pick is stored here and not set on the dashboard, so that picking one never changes the default the dashboard's own sessions and the scheduled ticks run
+ * on.
  */
 export interface Machine {
   id: string;
