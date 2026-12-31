@@ -3773,9 +3773,9 @@ test('pr-mode §3 takes over a pushed execute branch', () => {
   assert.ok(!section.includes('%(trailers:'), 'pr-mode §3 checks Execute-Base by trailer parsing, which an attribution paragraph after it defeats')
 })
 
-// #838 review F5: the `review` write-route paragraph said the label goes on "right after a successful push, PR or not". Since #834 a tracker branch is
-// pushed at §6 and after every fix round while the claim is still held, and the label goes on only after §8's push — a session reading the old sentence
-// would label an early push and block the takeover the push exists for.
+// #838 review F5: invariants.md once said the label goes on "right after a successful push, PR or not". Since #834 a tracker branch is pushed at §6 and
+// after every fix round while the claim is still held, and the label goes on only after §8's push (the claim protocol section says so) — a session reading
+// the old sentence would label an early push and block the takeover the push exists for.
 test('invariants.md puts the in-review label after the PR push, not any push', () => {
   const doc = fs.readFileSync(fileURLToPath(new URL('../../../docs/subsystems/invariants.md', import.meta.url)), 'utf8')
   assert.ok(!doc.includes('right after a successful push, PR or not'), 'invariants.md still labels every push in-review')

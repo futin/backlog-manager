@@ -25,7 +25,7 @@
 // Claude Code session with write permission in another repo. A 0.0.0.0 bind
 // offered all of that to every network this laptop ever joins. With the publish
 // scoped to 127.0.0.1, tailscaled is the only route in and the tailnet is the
-// boundary — see the BM_BIND invariant in CLAUDE.md, which this script is the
+// boundary — see `BIND` in server/src/main.ts, a rule this script is the
 // sanctioned way around rather than an exception to.
 //
 // Plain HTTP is deliberate. The listener is tailnet-only (never Funnel), and

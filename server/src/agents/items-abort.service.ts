@@ -19,7 +19,7 @@ import type { ItemAbortResult } from '../../../shared/types';
  *
  * ## Why this is in `agents/`, when the route is under `/api/items`
  *
- * Because it calls the dashboard, and `agents/`, `tracker/` and `jira/` are this server's only three outbound-calling modules (and the dashboard is `agents/`'s
+ * Because it calls the dashboard, and `agents/`, `tracker/`, `jira/` and `gitlab/` are this server's only outbound-calling modules (and the dashboard is `agents/`'s
  * alone). `ItemsModule` knows nothing about the dashboard and must not start to. The release itself still goes through the `ItemWriter` seam like every other
  * item write — `writable` (`items/write-gate.util.ts`) and `answer` (`items/write-answer.util.ts`) are the same two functions the item write routes gate
  * and map with, imported rather than copied — so "what can write to an issue" is still answered by reading `github.source.ts`.
