@@ -1,8 +1,15 @@
 /**
  * The ONE rule for "which object describes this run right now" — `live ?? fetched ?? archive`, in decreasing order of freshness. Both `RunsView.tsx` (the list
  * row) and `RunDetail.tsx` (the pane beside it) call it rather than hand-rolling a `??` chain each, because a whole-branch review found their two hand-rolled
- * chains disagreeing. What each tier is, why `live` is passed here even when it is not `fresh` (bug-29), and why the list rows legitimately omit the middle
- * argument are all in docs/subsystems/invariants.md#which-object-describes-a-run-right-now--the-three-tiers-behind-pickauthority.
+ * chains disagreeing.
+ *
+ * The tiers: `live`, this run's entry in `useOrchestratorRuns`' 5 s poll, which the route re-reads from `run.json` per request, so it exists as long as that
+ * file is the project's current run; `fetched`, the full run file `RunDetail` asks for when a run is selected, the only one that can correct a run whose live
+ * entry has gone; `archive`, `useOrchestratorArchive`'s snapshot, read on mount and window focus alone, so minutes old for a run that is still moving.
+ *
+ * `live` is passed even when it is not `fresh` (bug-29): this asks what the newest read of the file says, not whether the process is still heard from. A
+ * healthy run can pass `RUN_STALE_MS` between two heartbeats, and gating on `fresh` froze the view on the archive snapshot, which never polls. The list rows
+ * omit `fetched`, since fetching every run's full file to paint a list is too much to poll; `live ?? archive` is the same function, not a second rule.
  *
  * Two type parameters, not one shared `T`: the tiers are not the same TypeScript shape. `OrchestratorRun` (live/fetched) and `OrchestratorArchiveRun` (archive)
  * diverge on their queue items' `verification` field — full `RunVerification` with a `tail` vs. the tail-stripped `VerificationSummary` — so neither is a
