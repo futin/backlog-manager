@@ -19,7 +19,7 @@ is how the skills' tools call. In front of every route is the Host allowlist (`s
 | `GET /api/projects` | another board (`agents/dashboards/remote-board.util.ts`), matching by repo | none | 200 `ProjectSummary[]`; 503 when the registry cannot be read |
 | `GET /api/items` | `backlog.mjs`, `orchestrate.mjs`, `tick.mjs` | none | 200 `ItemsIndex`; 503 as above |
 | `GET /api/items/body` | the same three tools | `?path=` — an item file under a registered `backlog/`, or a `gh:<owner>/<repo>#<n>` URN | 200 `text/plain` Markdown with `x-bm-body-hash`, the sha256 of that text; 404 when there is none to serve. A URN is served from the poller's cache only, so it is 404 until the repo's first poll after a restart |
-| `GET /api/items/claim` | `backlog.mjs`, `orchestrate.mjs` | `?project=&id=` | 200 the lowest live claim, else the newest one (released or expired: read `record`), else `null`; from the poller's cache, or from one fresh read of the comments when the cache holds no claim. 400 blank parameter; 404 an unregistered or files project, a source this build cannot write to, or an `id` that names no issue there; 502, 503 and 429 as the writes |
+| `GET /api/items/claim` | `backlog.mjs`, `orchestrate.mjs` | `?project=&id=` | 200 the lowest live claim, else the newest one (released or expired: read `record`; one that lost its race is passed over), else `null`; from the poller's cache, or from one fresh read of the comments when the cache holds no claim. 400 blank parameter; 404 an unregistered or files project, a source this build cannot write to, or an `id` that names no issue there; 502, 503 and 429 as the writes |
 | `GET /api/health` (`health/`) | `tick.mjs`, which tells a restarted API by `bootedAt` | none | always 200 `{ ok: true, bootedAt, db: 'connected' \| 'unavailable' }` |
 
 A scan that cannot read something reports it in `ItemsIndex.errors` and lists the rest.
@@ -50,7 +50,7 @@ each one adds.
 
 - **Before GitHub is asked anything, so nothing is written:** a malformed body 400; an unregistered project 404; a files project 400
   `this project's items are files — the skills write them directly`; a source this build cannot write to 400 with the reason; a marker that names no valid repo
-  502 with `status: 0`; no token 503; an `id` that names no issue in the repo 404; sync off for the repo 409.
+  502 with `status: 0`; no token 503; an `id` that is neither a number nor a URN of that repo 404; sync off for the repo 409.
 - **After GitHub was asked:** not found 404; conflict 409 `{ error, holder, updatedAt }`; rate limited 429 `{ error, resetAt }`; anything else 502
   `{ error, status }`. One of these does not always mean that nothing was written: `create` (`out-of-scope`), `state` (with an `outcome`), `claim`, `body` (with
   `planReview`) and `points` write more than once, and an earlier write stays when a later one fails.
@@ -60,9 +60,10 @@ Writes to one item run one at a time in this process; `create` has no item yet a
 ### `tracker/`
 
 `GET /api/trackers` — `orchestrate.mjs` and `tick.mjs`. 200 `TrackersPayload`: `platforms` (`hasToken`, `login`, the rate limit; never the token) and one row
-per registered project with its `source`, `repo`, `polledAt`, `access`, `detail` and sync `interval`; 503 when the registry cannot be read. `tick.mjs` stays idle until
-the project's row has `access: 'ok'` and a `polledAt`, and `GET /api/items` lists at least one item for it: the cache is in memory and a restart empties it
-(#332). `orchestrate.mjs` does not check that: it uses `polledAt` to time its one re-read and to say how old the queue is, and `login` for the `@mention`.
+per registered project with its `source`, `repo`, `polledAt`, `access`, `detail` and sync `interval`; 503 when the registry cannot be read. `tick.mjs` stays
+idle until the project's row has `access: 'ok'` and a `polledAt`, and `GET /api/items` lists at least one item for it: the cache is in memory and a restart
+empties it (#332). `orchestrate.mjs` does not check that: it uses `polledAt` to time its one re-read and to say how old the queue is, and `login` for the
+`@mention`.
 
 `GET /api/github/calls` — a person with `curl`. 200 `{ rest, graphql }`, each `{ current, previous }`: what this server sent GitHub in that rate window, in
 memory. `total` beside `limit − remaining` says whether this server or another `gh` spent the budget. A spent REST window also logs
@@ -130,7 +131,8 @@ board refuses to overwrite such a file. A missing file means the default plugins
 
 `~/.backlog-manager/settings/tick.json` (`$BM_TICK_FILE`) holds the breaker's limits (`haltAfter`), the machine's caps (`maxPlans`, `maxPrs`, `maxUsage`,
 `maxPoints`), `lowRiskAutoMerge` (lets a tick arm a merge) and each project's reset time. The server writes it and `tick.mjs` reads it. A missing file means
-the defaults; with one that cannot be read `tick.mjs` starts nothing, and the server's writes are refused with a 409 and never replace it. The tick home (`~/.backlog-manager/tick/`, `$BM_TICK_HOME`) goes the other way: `tick.mjs` writes it and the server only reads.
+the defaults; with one that cannot be read `tick.mjs` starts nothing, and the server's writes are refused with a 409 and never replace it. The tick home
+(`~/.backlog-manager/tick/`, `$BM_TICK_HOME`) goes the other way: `tick.mjs` writes it and the server only reads.
 
 ### `database/` — the state store
 
@@ -164,8 +166,8 @@ MongoDB behind it (`database/write-through.ts`), except the Jira mention dismiss
 fails, and a reply's `uncertain` mark, which is saved before the reply is sent.
 
 Among the files that stay outside MongoDB: `registry.json` (written by `backlog.mjs`); each project's `backlog/` (written by the skills);
-`orchestrator/` (run state, written by `orchestrate.mjs`, read by the server); `settings/orchestrator-control/` (a pause or stop request, written by the server, read by
-`orchestrate.mjs`); `review.json`, `headless.json`, `tick.json` and the tick home (above).
+`orchestrator/` (run state, written by `orchestrate.mjs`, read by the server); `settings/orchestrator-control/` (a pause or stop request, written by the server,
+read by `orchestrate.mjs`); `review.json`, `headless.json`, `tick.json` and the tick home (above).
 
 ## Interfaces
 

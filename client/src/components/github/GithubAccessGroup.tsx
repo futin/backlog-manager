@@ -11,9 +11,9 @@ import { splitReach } from '../../lib/pr-layouts';
  *
  * **Two lists, two pills, one fix note.** `Not readable` (a `bad` pill, `N without access`) is the repo the page hides; `Checks not readable` (a `warn` pill,
  * `N without checks`) is a repo the page draws with every PR's checks `unknown` — a fine-grained token without `Actions` and `Commit statuses` reads a private
- * repo's PRs in full but not their checks; until 2026-11-02 the server took the refused checks field for a refusal of the repo. Warn and not bad because the PRs are
- * there and the merge still works; a row, because a person reading `checks unknown` on every card needs to find the sentence and the permission in one place.
- * The fix note names all four permissions once, since one token setting serves both lists.
+ * repo's PRs in full but not their checks; until 2026-11-02 the server took the refused checks field for a refusal of the repo. Warn and not bad because the
+ * PRs are there and the merge still works; a row, because a person reading `checks unknown` on every card needs to find the sentence and the permission in one
+ * place. The fix note names all four permissions once, since one token setting serves both lists.
  *
  * **Drawn only when there is something to say.** It renders nothing before the first answer, with no token (then every repo is simply unread, and the Sources
  * card already says so) or when every repo reads in full — a card that said `0 without access` would be a report about nothing. A listed repo comes back on

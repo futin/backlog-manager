@@ -787,10 +787,10 @@ export interface PullRequestRow {
   mergeState: string;
   /** `reviewDecision`; `null` when the repo requires no review. */
   review: 'approved' | 'changes-requested' | 'review-required' | null;
-  /** The head commit's `statusCheckRollup.state`; `none` when the commit has no checks at all; `unknown` when the server could not read them. GitHub refuses that
-   *  field to every fine-grained token on a private repo while delivering the rest of the PR, and the server then reads the Actions runs and commit statuses
-   *  instead, which takes `Actions: Read-only` and `Commit statuses: Read-only` (`PrRepoView.checksDetail` carries the sentence). Not `none`: the commit may
-   *  well have checks, so the page claims nothing either way. */
+  /** The head commit's `statusCheckRollup.state`; `none` when the commit has no checks at all; `unknown` when the server could not read them. GitHub refuses
+   *  that field to every fine-grained token on a private repo while delivering the rest of the PR, and the server then reads the Actions runs and commit
+   *  statuses instead, which takes `Actions: Read-only` and `Commit statuses: Read-only` (`PrRepoView.checksDetail` carries the sentence). Not `none`: the
+   *  commit may well have checks, so the page claims nothing either way. */
   checks: 'success' | 'failure' | 'pending' | 'none' | 'unknown';
   /** How many checks the head commit has, and how many of them fail or still run — GitHub's per-state tallies of check runs and status contexts summed
    *  (`checkCounts` in `pulls.query.ts`). `null` whenever `checks` is `none` or `unknown`, and when GitHub sent no tallies: the page then says the bare word.
@@ -800,9 +800,10 @@ export interface PullRequestRow {
   autoMerge: { method: MergeMethod; enabledAt: string } | null;
   /** GitHub's own `viewerCanUpdateBranch`: false when the head is already up to date with its base OR this token may not update it. */
   canUpdateBranch: boolean;
-  /** The session stamp a skill wrote into the PR body, parsed (`parseOriginStamp`), or `null`. Only this goes on the wire: a PR body is public text, can be long, and is not the page's to draw.
-   *  The tracker resolves no machine and builds no link: `AgentsModule` imports `TrackerModule`, so the tracker cannot inject `DashboardsService`, and the client
-   *  joins the row with `GET /api/dashboards`. */
+  /** The session stamp a skill wrote into the PR body, parsed (`parseOriginStamp`), or `null`. Only this goes on the wire: a PR body is public text, can be
+   *  long, and is not the page's to draw.
+   *  The tracker resolves no machine and builds no link: `AgentsModule` imports `TrackerModule`, so the tracker cannot inject `DashboardsService`, and the
+   *  client joins the row with `GET /api/dashboards`. */
   origin: PrOrigin | null;
 }
 
