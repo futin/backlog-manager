@@ -168,10 +168,10 @@ Outline icons, ~1.5 px stroke, 20 px box in nav and 20–22 px in tiles, rounded
 ### 8.0 Shell and rail
 
 **The rail keeps the width of the dashboard's shipped rail,** because the two apps sit in neighbouring tabs. Rejected: this board's own wider rail, which read
-as a bug on the first side by side (2026-10-01). Its rows and sub-nav follow the restyle's Shell mock (spec §4.9).
+as a bug on the first side by side (2026-10-01). Its rows and sub-nav follow the restyle's Shell mock.
 
-**The rail and the shell strip are one `--frame` surface,** and the page well is the lighter sheet set into it. Rejected: a white strip over a grey rail
-(decision 63), where the well's corner read as a notch between two greys (2026-11-06).
+**The rail and the shell strip are one `--frame` surface,** and the page well is the lighter sheet set into it. Rejected: a white strip over a grey rail,
+where the well's corner read as a notch between two greys (2026-11-06).
 
 **The open row is a `--strip` card** on the frame (white on daylight), never a colour change in the label alone (§5). Hover changes the label only, so a hovered
 row and a selected one never read as one fill.
@@ -181,8 +181,8 @@ While that answer is still unknown, such a row is drawn only if its section is t
 on the answer would flicker.
 
 **A section's pages are a tree under its row,** drawn by one `RailTree`, and that tree is the section's page switch. Rejected: an in-page segmented control,
-which the Runs tree replaced at every width. Settings draws a second switch in its page's own band (§8.6; spec §3). Below 700 px the rail is a top bar whose
-menu stands every tree open, not an accordion.
+which the Runs tree replaced at every width. Settings draws a second switch in its page's own band (§8.6). Below 700 px the rail is a top bar whose menu
+stands every tree open, not an accordion.
 
 **The counts.** A page with something pending carries one `Pill` on its sub-row, and the section's row carries their sum; `lib/rail-counts.ts` is their one home
 (rail pending-counts spec). Rejected: the single Needs-you disc of Jira sessions spec §7.4 (C4). A pill is amber when its count includes something waiting on
@@ -193,7 +193,8 @@ drawn only while its service is set up. It keeps its height when empty, so the w
 
 **The status pills** say alive or not and, at desktop width, how long ago the newest repo or board was polled. Each repo's or board's own age and GitHub's API
 budget are things you look up, not things you glance at, so they are in the pill's popover (`Popover`, §8.7). Rejected: the popover as "a reading with no links
-and no buttons", which spec §3 overrides: it carries the sync buttons and one link, and the link goes through the shell, never a switch of the popover's own.
+and no buttons", since the user asked for the sync button there: it carries the sync buttons and one link, and the link goes through the shell, never a switch
+of the popover's own.
 
 **One disclosure mark:** `ui/Chevron`, not a text triangle; `test/guards/chevrons.test.ts` fails a triangle in a component or in a `content:` rule.
 
@@ -260,8 +261,8 @@ as one object.
 
 **A project's hue is a dot,** applied by class and never a `style` attribute, so a theme swap recolours it; the project's name is never set in the hue.
 
-**A pattern more than one surface draws has one home:** one component in `client/src/components/ui/` owning one class family (design spec §12.1; design guard
-7).
+**A pattern more than one surface draws has one home:** one component in `client/src/components/ui/` owning one class family (guard 7 of
+`test/guards/design-guards.test.ts`).
 
 ### 8.3 Board
 
@@ -334,8 +335,7 @@ finished, not when it has stopped reporting. Parked items show as text under the
 not read as one. In the body the attention entries come **last** (the user's call, 2026-09-17, reversing task-38): the list is usually empty, the chip above
 already counts it, and it is only worth the screen when it is not.
 
-**Rules that moved here** from the Board's deleted strips: a crashed run is a Live card, never nothing; Resume is `RunControls`, in the detail head and on
-Watchdog; a launch is visible as a starting row before its run file exists.
+**A crashed or starting run is never missing:** a crashed run is a Live card, and a launch is visible as a starting row before its run file exists.
 
 #### 8.4.2 Watchdog
 
@@ -380,7 +380,7 @@ switch", because a switch inside the page is one tap fewer than the phone's menu
 The card is the scope, so a card never mixes backends. Every `SettingsGroup` card on General, Dashboards and Runs › Settings names it in a pill (`this browser`,
 `this machine`), not one in the band: whether a change affects anybody else differs card by card. GitHub › Settings and Jira › Setup name it in the card's
 sub-line instead, and GitHub's band has a pill as well. The pill is the neutral `Pill`, the word carrying the distinction. Rejected: a tone of its own, since
-each of `PillTone`'s members names a reading, and a second pill look in the settings block (§12.1).
+each of `PillTone`'s members names a reading, and a second pill look in the settings block, which would give one pattern two homes (§8.2).
 
 General is one column at every width. Rejected: two hand-balanced columns folding at 1100 px, since a row is a label, a line and a control and reads the same
 down one column on any screen. Two columns stay where two cards read side by side: GitHub › Settings, Jira › Setup, Runs › Settings.
@@ -526,8 +526,8 @@ never writes git.
 #### 8.9.3 Setup
 
 Jira › Setup (`Setup.html`, `BoardsTen.html`) is §8.6's Settings page applied to the boards this machine follows: a `Band`, the connection banner, then cards
-in Settings' own two hand-balanced columns. Rejected: boards as tiles with the query editor at the bottom of the page, and Setup as a rail entry of its own
-beside Jira.
+in two hand-balanced columns, as GitHub › Settings has. Rejected: boards as tiles with the query editor at the bottom of the page, and Setup as a rail entry of
+its own beside Jira.
 
 **Connection** (`JiraConnectionGroup`) is a banner above both columns and not a card in one. It reports the server's `.env` and sets nothing, because a control
 here could only lie.
@@ -537,7 +537,7 @@ wins). A row is drawn in the Run menu's own shape. Reorder is `↑` / `↓` and 
 Dashboards chose arrows: keyboard-reachable, no library, testable. `Edit` swaps the row in place for its fields, rather than the mock's sheet. The template is
 the row's title and not a clamped sub-line, which hid the part a person was checking. There is no default mark, because there is no default action.
 
-**The board sheet** (`JiraBoardSheet`; `BoardSheet.html`, `NewBoard.html`) is `FormSheet`'s third composer (§8.7), one sheet for new and edit. Its interval is
+**The board sheet** (`JiraBoardSheet`; `BoardSheet.html`, `NewBoard.html`) is a `FormSheet` (§8.7), one sheet for new and edit. Its interval is
 the control GitHub › Settings' `Sync` card draws, so the two read alike.
 
 **Repositories** (`JiraReposGroup`). Base, branch pattern and worktrees belong to a path and not to a project, so they sit under the path's first row only. The
@@ -555,7 +555,7 @@ picker here would be a second writer of one setting.
 
 #### 8.9.5 Launch sheet
 
-`JiraLaunchSheet` is `FormSheet`'s fourth composer (§8.7) and the board's `LaunchSheet` read for a ticket: dispatch edits code in another repository with
+`JiraLaunchSheet` is a `FormSheet` (§8.7) and the board's `LaunchSheet` read for a ticket: dispatch edits code in another repository with
 nobody at a terminal, so this is where the prompt is read before it is sent. The foot line says where the session lands, so the last click is not a guess.
 
 **Action** is three picture tiles rather than a select, so what Claude will do is seen before it is chosen. There is no default action: the sheet is seeded from
@@ -633,7 +633,7 @@ it is lost in the other.
 state, so hue is never the only carrier.
 
 **The key strip.** One split next-move and an icon to GitHub, replacing four equal outlined chips (`Merge`, `Auto-merge`, `Update`, `Open ↗`), the same
-too-default problem as `Run ▾` (§11): one action is what a row is for. Merge merges at once, with no Confirm.
+too-default problem as `Run ▾`: one action is what a row is for. Merge merges at once, with no Confirm.
 
 **Actions and their reasons.** A blocked key stays focusable and says why; only a move already under way is disabled outright. The run warning warns and does
 not block: merge, auto-merge and update keep the state they would have had, and only Resolve conflicts reads it as a reason.
