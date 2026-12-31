@@ -229,13 +229,9 @@ export interface BacklogItem {
    * literal in `test/` has to name its source and the compiler is the
    * checklist, the same reason `SectionCounts` spells out every section.
    *
-   * Two readers on the client since task-45, and they are the two worth
-   * knowing about: `deriveAction` (`shared/agent.ts`) answers `null` for any
-   * row that is not `'files'`, which is what hides the dispatch control on a
-   * tracker project, and `lib/tracker.ts` reads `ProjectSummary.source` (not
-   * this one) to decide which projects get a tracker reading. Nothing else
-   * branches on it — the board draws a tracker row exactly as it draws a file
-   * row.
+   * `deriveAction` (`shared/agent.ts`) asks nothing about it, so dispatch is
+   * offered on a tracker row too. The client components that do treat the two
+   * kinds differently read it where they do (`git grep 'item.source'`).
    */
   source: SourceKind;
   /**

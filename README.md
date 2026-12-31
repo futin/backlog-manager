@@ -438,9 +438,10 @@ Paths the tools and the server keep their state in, or read another tool's state
 Ports: API `4322`, Vite `5177`. Only the host side moves, via `BM_API_PORT` / `BM_WEB_PORT` in `.env` — inside the compose stack they are fixed. In a project
 connected to a tracker, `BM_API_PORT` is also what the skills dial, so the stack has to be up for any `backlog.mjs` command there. On the host both processes
 bind `127.0.0.1`, and under compose both ports publish on `127.0.0.1` — nothing here has auth in front of it, so loopback is the access control. `BM_BIND` moves
-the bind if you really need to; to reach the board from another device, put a `tailscale serve` in front of the loopback port instead — `pnpm run tailnet` is
-that command, see [Read it from your phone](#8-optional-read-it-from-your-phone). `vite.settings.ts` also reads `API_HOST` and `WEB_PORT`; compose sets them
-(`server`, `5177`), and nobody needs to set them by hand.
+the bind if you really need to (read [What binds where](docs/workflows/development.md#what-binds-where) first); to reach the board from another device, put a
+`tailscale serve` in front of the loopback port instead — `pnpm run tailnet` is that command, see [Read it from your
+phone](#8-optional-read-it-from-your-phone). `vite.settings.ts` also reads `API_HOST` and `WEB_PORT`; compose sets them (`server`, `5177`), and nobody needs to
+set them by hand.
 
 ## Development
 

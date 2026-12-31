@@ -73,7 +73,7 @@ export class ItemsController {
   }
 
   /**
-   * Who holds one item, or `null` — the eighth item route (task-46) and the
+   * Who holds one item, or `null` — an item route (task-46) and the
    * only READ among the claim protocol's.
    *
    * A GET, and therefore in THIS controller rather than beside the eight

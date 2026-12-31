@@ -27,7 +27,8 @@ import { join } from 'node:path';
  * that renders the other four and reports the fifth.
  */
 
-/** The one spelling of the marker's file name, relative to `backlog/`. */
+/** The one spelling of the marker's file name, relative to `backlog/`: under the store, not the repo root, so `backlog.mjs root`, the `missing` check and every
+ *  "where is this project's backlog" answer keep one home. */
 export const SOURCE_MARKER = 'source.json';
 
 /**

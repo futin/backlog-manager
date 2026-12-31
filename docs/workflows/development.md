@@ -77,7 +77,8 @@ skills to reach it.
 Both processes bind `127.0.0.1` unless `BM_BIND` says otherwise ([`server/src/main.ts`](../../server/src/main.ts), and the same default and override in
 `vite.settings.ts`). Nothing here has auth in front of it and `/api/items/body` reads registered projects' files straight off disk, so the bind is the access
 control. Compose sets `BM_BIND=0.0.0.0` in both services for the opposite reason: there the `127.0.0.1:<port>:<port>` publish is the boundary, and a
-container-loopback bind would only make the published port unreachable.
+container-loopback bind would only make the published port unreachable. Before widening it: with `BM_AGENTS` on, the bind also fronts a POST that starts a
+session with file-write permission, and the [Host allowlist](../../server/src/allowed-hosts.ts) admits every IP address.
 
 Reaching the board from another device is a separate, deliberate step: `pnpm run tailnet` ([`scripts/tailnet.mjs`](../../scripts/tailnet.mjs)) puts a `tailscale
 serve` in front of the loopback port, reading `BM_WEB_PORT` the way compose reads it, because a hand-typed `tailscale serve` stores a second copy of the port
