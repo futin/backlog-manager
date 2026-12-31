@@ -34,7 +34,7 @@ inside the compose stack they are fixed. `pnpm run tailnet` reads `BM_WEB_PORT` 
 
 ## Layout
 
-One line per seam; the mechanism is in the subsystem docs linked there, and the reasoning behind the rules below in
+One line per seam, with its subsystem doc where it has one. A rule's mechanism is in the code; its reason is at the enforcing code or in
 [docs/subsystems/invariants.md](docs/subsystems/invariants.md).
 
 - `server/src/` — Nest, every route under `/api`, one module per directory: `health/`, `database/`, `items/`, `agents/`, `tracker/`, `jira/`, `gitlab/`, `orchestrator/`,
@@ -47,7 +47,7 @@ One line per seam; the mechanism is in the subsystem docs linked there, and the 
 - `skills/` — the eleven skills this repo publishes, one directory each, with their CLIs under `tools/`.
   → [docs/subsystems/skills.md](docs/subsystems/skills.md)
 - `agents/` — the plugin's own agents, one file each: `backlog-reviewer.md` and `backlog-finding-checker.md`.
-- `.claude/rules/` — the path-scoped mechanism files, listed in the next section.
+- `.claude/rules/` — the path-scoped rule files, listed in the next section.
 - `backlog/` — this repo's own backlog, self-registered and tracker-backed: its items are GitHub issues.
 - `scripts/` — `sync-plugin.mjs`, `test-all.mjs`, `jest-rerun.mjs`, `test-tmpdir.mjs`, `tailnet.mjs`, `ci-scope.mjs`. → [docs/workflows/](docs/workflows/development.md)
 - `docs/` — the reference docs; `docs/superpowers/` holds the design specs code comments cite, decision logs and in-flight plans — a merged plan leaves at the next prune
@@ -55,9 +55,9 @@ One line per seam; the mechanism is in the subsystem docs linked there, and the 
 
 ## Rule files
 
-Each file holds the full rule — mechanism and `Why:` link — for every rule scoped to its `paths:`, and is injected the moment a session `Read`s a file under
-them. **Before editing a file under one of these globs by any route that does not `Read` it — `codegraph_explore`, `Write`, `Grep`, `Glob`, a subagent's
-brief — read that rule file.**
+Each file says what to obey for every rule scoped to its `paths:`, and is injected the moment a session `Read`s a file under them; the code holds the mechanism,
+and the reason is at the enforcing code or in `docs/subsystems/invariants.md`. **Before editing a file under one of these globs by any route that does not
+`Read` it — `codegraph_explore`, `Write`, `Grep`, `Glob`, a subagent's brief — read that rule file.**
 
 | Rule file (in `.claude/rules/`) | paths |
 | --------- | ----- |
@@ -78,9 +78,9 @@ brief — read that rule file.**
 ## Invariants
 
 Only the rules that matter whichever file is touched live here: process rules, rules that govern code beyond any one rule file's `paths:`, and the
-vocabulary skills, server and client all speak. Every other rule lives only in its rule file above. A linked entry is a HEADLINE — its mechanism is in the
-rule file that fences the code it governs, its `Why:` link the reasoning. Read both before changing any of these — most encode a failure that already
-happened.
+vocabulary skills, server and client all speak. Every other rule lives only in its rule file above. A linked entry is a HEADLINE — the rule file that fences
+the code it governs says what to obey, the code holds the mechanism, and the `Why:` link gives the reason. Read the rule file and the link before changing any
+of these — most encode a failure that already happened.
 
 - **`skills/` is the plugin skill root**; never duplicate it under `.claude/skills/` — that loads the same skills twice and drifts.
 - **`~/.backlog-manager/registry.json` has exactly one writer**
@@ -146,7 +146,7 @@ happened.
   Why: [invariants.md](docs/subsystems/invariants.md#a-sessions-cost-is-recorded-per-transcript-and-a-transcripts-identity-is-its-file-name)
 - **A store read that gates a write, a spawn or an outbound call fails closed, and one that only decorates a display degrades.**
   Why: [invariants.md](docs/subsystems/invariants.md#a-store-read-that-gates-a-write-a-spawn-or-an-outbound-call-fails-closed-and-one-that-only-decorates-a-display-degrades)
-- **Every `.claude/rules/` file carries `paths:` and is the one home of its rules' mechanism — never the reasoning.**
+- **Every `.claude/rules/` file carries `paths:` and says what to obey; the mechanism's home is the code.**
   Why: [invariants.md](docs/subsystems/invariants.md#path-scoped-clauderules-reach-a-headless-run-in-a-linked-worktree-task-35)
 - **`agents/`, `tracker/`, `jira/` and `gitlab/` are the server's only outbound-calling modules**; `agents/dashboards/` is part of `agents/`, not a fifth, and
   `releases/` and `tick/` call out to nothing.

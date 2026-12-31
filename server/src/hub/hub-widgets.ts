@@ -6,7 +6,7 @@ import type { OrchestratorRunsPayload, PrRepoView, ProjectSummary, PullRequestsP
 
 /**
  * hub-widgets.ts — this board's four Lookout hub tiles, served as widget catalog contract v1 under `/api/hub/widgets` through the `lookout-widgets`
- * package (#249, docs/subsystems/api.md "Hub widgets").
+ * package (#249, docs/subsystems/api.md#hub--hub-widgets).
  *
  * **Read-only, and that is the point, not a v1 shortcut.** The package does no authentication, and Lookout's POST is server-to-server with no `Origin`
  * header, so an action route here could not pass the guard every other POST in this server carries (`SameOriginPostGuard`) — it would have to be a write
@@ -18,7 +18,7 @@ import type { OrchestratorRunsPayload, PrRepoView, ProjectSummary, PullRequestsP
  *
  * **The `prs` tile goes through `PullRequestsService.list()`, so a hub poll can READ GitHub**: `list()` re-reads every repo older than `PR_TTL_MS`. That
  * makes the hub the PR cache's second on-demand reader beside the shell's `PullRequestsProvider` — accepted, because a cache peek would leave the tile empty
- * whenever no board tab is open, which is the normal case when looking from the phone (docs/subsystems/api.md, "Hub widgets").
+ * whenever no board tab is open, which is the normal case when looking from the phone (docs/subsystems/api.md#hub--hub-widgets).
  * The TTL and the shared in-flight read keep a board tab plus the hub at one query per repo per minute.
  *
  * The client has no URL routing, so a tile opens `/` unless the one deep-link reader (`client/src/lib/deep-link.ts`) has a page for it: `run` opens
