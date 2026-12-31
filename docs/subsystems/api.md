@@ -40,7 +40,7 @@ Twelve POST routes under `/api/items/`, in `items-write.controller.ts`, for trac
 | `body`      | `project, id, body, ifUpdatedAt, runnerFix?, planReview?, session?`    | one fresh `GET`, then `PATCH` only if the stamp matches, or the body the cache recorded at exactly that stamp equals the fresh body (a claim's own label/comment writes move the stamp — bug #220; the per-stamp record survives a poll — bug #234); `runnerFix` adds/removes the `runner-fix` label AFTER the patch, and ABSENT leaves it alone. `session` (#341) is the caller's own session id: when it holds a LIVE claim on the issue, the claim comment gains `pin` — `bodyHash` of the body GitHub's PATCH answered — inside the same per-URN chain; no session, or no live claim held by it, pins nothing and the write still lands. A pin that was due and failed is `pinWarning`, never a refusal | 201 `{ id, updatedAt, pinWarning? }` / 409 `{ updatedAt }`  |
 | `comment`   | `project, id, body`                                       | appends a comment; a body with the claim marker on line 1 is a 400, since a claim is taken through `claim` (#914)                                  | 201 `{ commentId, url }`                       |
 | `queue`     | `project, id, queued`                                     | adds (`true`) or removes (`false`) `orchestrator:queued` (task-52); `queued` must be a literal boolean or a 400, and a removal's GitHub 404 is SUCCESS — every `false` caller is a sweep | 201 `{ id, queued }`                           |
-| `review`    | `project, id, inReview`                                   | adds (`true`) or removes (`false`) `in-review` (execute `pr` mode); `queue`'s twin — a literal boolean or a 400, a removal's 404 is SUCCESS | 201 `{ id, inReview }` |
+| `review`    | `project, id, inReview`                                   | adds (`true`) or removes (`false`) `in-review` (`backlog-execute` adds it, in both finish modes); `queue`'s twin — a literal boolean or a 400, a removal's 404 is SUCCESS | 201 `{ id, inReview }` |
 | `plan-review` | `project, id, planReview, ifBodyHash?`                  | adds (`true`) or removes (`false`) `plan-review` (backlog-tick); `review`'s twin — a literal boolean or a 400, a removal's 404 is SUCCESS. `create` takes the same mark as an optional `planReview`, in the same write as the plan; `body` takes it too, as a second write: the label goes on before the body and comes off after it, so a failed removal is refused though the body is written. `ifBodyHash` (#884) is the hash of the body the caller read (`GET /api/items/body`'s `x-bm-body-hash`): the issue is read fresh first, and another body is a 409 with no label touched; absent checks nothing (the CLI's request; the board always sends it), blank or a non-string is a 400 | 201 `{ id, planReview }` / 409 `{ updatedAt }` |
 | `points`    | `project, id, points`                                     | sets (`1, 2, 3, 5, 8, 13`) or clears (`null`) the item's story points: reads the issue fresh, adds the `points:<n>` label, then removes any other one, in that order, so a call that half lands leaves two scores (read as the higher, and reported) and never none. Any other value, an absent key included, is a 400; setting one on an item that is not a bug or a task is a 409. `create` takes an optional `points` in the same vocabulary | 201 `{ id, points }` |
 | `unhold`    | `project, id, commentId, session?`                        | ends the hold a run's stop put on the item, by stamping `cleared` on the claim comment `commentId` names; no label moves. Decided over a fresh read: a repeat writes nothing and succeeds, an item a run is on again, one stopped again since (`#<n> was stopped again since — reload and read the new reason`) and one that is not on hold are 409s. `commentId` is a positive integer or a 400 | 201 `{ id }` / 409, with a `holder` when a run is on the item again |
@@ -202,11 +202,12 @@ Environment keys the server reads. Path overrides (`*_FILE`, `*_HOME`, `BM_RELEA
 
 ## Invariants
 
-The rules that bind more than one program are in [invariants.md](invariants.md). The rest are in the comments of the modules they govern.
+The rules that bind more than one program are in [invariants.md](invariants.md), or, where two programs keep a copy of the same code, in the
+`test/guards/*-twin.test.ts` suite that holds the copies together. The rest are in the comments of the modules they govern.
 
 <!-- docs-sync:
   sources:
     - server/src
   kind: subsystem
-  verified: 15710a5146fcb6b6662b7fc6095232445cb5910f
+  verified: 336aaafea17d20daf3bc1f8eef3b6bb1ef5cd490
 -->

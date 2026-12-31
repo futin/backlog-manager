@@ -92,7 +92,7 @@ Every direct push to `main` is refused, and in this repo that is more than habit
   is the third value of the merge mode, picked in the Orchestrate sheet or defaulted from Settings.
 - **[publishing.md](publishing.md)'s steps commit on a branch and open a PR** rather than pushing `main`; `pnpm run plugin:sync` still installs from the
   pushed `main`, so it runs after the squash-merge, not after the branch push.
-- `git-sync`'s trunk push is gated per repo by the dashboard's Phase B; until then it fails here like any other direct push.
+- `git-sync` never pushes a trunk whose rules require a pull request (`pr-only`): it offers to carry the local commits onto a PR instead.
 
 ## Releases
 
@@ -150,5 +150,5 @@ A dispatch `sha` must be a commit on `main`; any other commit fails with `target
     - .github/pull_request_template.md
     - scripts/ci-scope.mjs
   kind: workflow
-  verified: 15710a5146fcb6b6662b7fc6095232445cb5910f
+  verified: 336aaafea17d20daf3bc1f8eef3b6bb1ef5cd490
 -->

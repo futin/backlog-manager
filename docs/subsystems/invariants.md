@@ -1,6 +1,6 @@
 # Invariant rationale
 
-The rules live in [CLAUDE.md](../../CLAUDE.md); this file keeps the full reasoning behind the ones whose "why" runs longer than the rule. Most of these encode a
+The rules live in [CLAUDE.md](../../CLAUDE.md) and the files under `.claude/rules/`; this file keeps the full reasoning behind the ones whose "why" runs longer than the rule. Most of these encode a
 failure that already happened or an attack that was closed deliberately — read the relevant section before changing one.
 
 It stays one document: a reader follows an anchor to one section, and its rules cut across server, client and CLIs, so no split by subsystem fits.
@@ -119,8 +119,9 @@ and is executable at once. With low-risk auto-merge on, such a plan and its PR c
 keeps the mark. Unmarked plans never count toward the plan cap, so own issues are groomed only while execute is not capped.
 
 **A tick never** merges, commits a groom, promotes an idea, rejects, asks a question or leaves anything running, except an auto-merge an execute arms on its
-own PR under `--low-risk-auto-merge`. A failed item is skipped until its content changes, so one impossible item cannot take every night's slot. A failure
-during which the API restarted is stored `released` and not `failed`, at most once in a row. The usage-limit hold and the `maxUsage` cap answer `idle`, record
+own PR under `--low-risk-auto-merge`. A failed item is skipped until its content changes, so one impossible item cannot take every night's slot. A tracker
+failure during which the API was down or had restarted is stored `released` and not `failed`, at most once in a row. The usage-limit hold and the `maxUsage`
+cap answer `idle`, record
 nothing and never count toward the breaker.
 
 ## `tick.json` has exactly one writer, the server, and a file that cannot be read is never replaced
@@ -253,7 +254,7 @@ may be reused, what a tracker project pushes early and what a takeover must prov
 
 **Groom's `pr` mode is the same argument applied to a third tree.** A groom on disk reached a base only when a person committed it, and a tracker plan had
 nothing to review. `--finish pr --base <ref>` makes `.worktrees/groom-<id>` on `groom/<id>` (`<id>` with no `#`), writes the groom there, commits once, pushes
-and opens one PR; no `backlog-reviewer` runs, because a plan is read as the PR, and it never merges. A tick never passes a finish, and `tick.mjs` reads that
+and opens one PR; no `backlog-reviewer` runs, because a plan is read as the PR, and it never merges. A tick's groom carries no finish, and `tick.mjs` reads that
 tree and branch name as "this item's groom is taken" ([groom's pr-mode.md](../../skills/backlog-groom/references/pr-mode.md)).
 
 **Arming GitHub auto-merge is not the skill merging, which is why the headline says "into a base".** With `--auto-merge` (asked for by a person, accepted only
@@ -891,8 +892,8 @@ protocol's](#the-claim-protocol-lowest-live-comment-id-wins). For a run it comes
 - A claim with no `run` is not one a run may take over as its own, and a comment that is gone does not prove its session lost a race (#866).
 
 **When something fails.** A heartbeat or release that fails is one stderr line: `run.json` is the journal of record and the claim a published copy. An API that
-is down for fifteen minutes therefore lets a claim go stale, and that is accepted over failing every command that cannot publish. A close that fails at
-`stage <id> merged` is exit `9` with the stage unwritten and no release, because nothing else records that the item is done.
+is down for fifteen minutes therefore lets a claim go stale, and that is accepted over failing every command that cannot publish. With the API up, a close
+that fails at `stage <id> merged` is exit `9` with the stage unwritten and no release, because nothing else records that the item is done.
 
 Inside a run a tracker item is its bare issue number (`31`, not `#31`), because `#` opens a shell comment; `queueItemIs` (`shared/agent.ts`) reconciles the two.
 
@@ -935,7 +936,8 @@ the run before any write, never skips. The comments at the command (`skills/back
 mark are written.
 
 Three things are lost on purpose: a body over the cap keeps its first whole sections and a link to the file at HEAD; `tags:` survive in the footer alone,
-because the tracker's label set is closed; and an item's git history stays in the repository.
+because the tracker's label set is closed; and an item's git history stays in the repository. The frontmatter keys the issue already says or that are only
+history are dropped too, each with its reason in `IMPORT_KEYS` (`skills/backlog/tools/import-lib.mjs`).
 
 ## The server never spawns git synchronously in a request path
 
@@ -967,5 +969,5 @@ it does not own. So a branch list is as of the last fetch (`server/src/jira/refs
     - test
     - docker-compose.yml
   kind: subsystem
-  verified: 15710a5146fcb6b6662b7fc6095232445cb5910f
+  verified: 336aaafea17d20daf3bc1f8eef3b6bb1ef5cd490
 -->
