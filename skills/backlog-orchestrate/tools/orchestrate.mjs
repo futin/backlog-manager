@@ -890,7 +890,7 @@ function refuseLinkedWorktree(info) {
 // dispatches run backlog.mjs INSIDE a worktree on purpose — the item file
 // they read and stamp is the worktree's own copy.
 //
-// Every command but `init` uses this — not a `--project` flag — to decide
+// Every command but `init`, `plan` and `denials` uses this — not a `--project` flag — to decide
 // which project's run.json it means. That asymmetry is deliberate, not an
 // oversight: `init` is the one command that can plausibly run from
 // somewhere other than the project itself (a server endpoint spawning the
@@ -2997,10 +2997,11 @@ function trackerRelease(run, item, reason, counters = undefined) {
  *
  * Advisory, and so best-effort in the strongest sense this file has (§3.2):
  * the label is not state the run ever reads back — no gate, queue builder or
- * claim looks at it, and it is not the assignee, which says who last worked the
- * issue and would make a planned item look like a worked one — so a write that did not land costs a reader one wrong
- * hint, where failing or parking over it would trade real work for that
- * hint. This function never throws and never changes a command's exit code.
+ * claim looks at it, and it is not the assignee, which says who last worked
+ * the issue and would make a planned item look like a worked one — so a write
+ * that did not land costs a reader one wrong hint, where failing or parking
+ * over it would trade real work for that hint. This function never throws and
+ * never changes a command's exit code.
  *
  * Four shapes of failure, reported differently on purpose:
  *
@@ -3903,7 +3904,7 @@ function cmdInit(argv) {
 
   // The same worktree refusal resolveProjectRoot applies to a cwd-derived
   // root, applied here to the `--project`-derived one — bug-2's second
-  // entry point. init is the one command that never walks up from cwd, so
+  // entry point. init never walks up from cwd, so
   // without this a worktree path handed straight to `--project` would key a
   // run under a directory nothing else ever reads, and every subsequent
   // command (correctly resolving the real project root) would report exit 3
@@ -4611,7 +4612,7 @@ function cmdStage(argv, out = console.log) {
       console.error(`${itemId} is staged '${stage}' ${consequence}: ${e.message}`);
     }
     if (claimed !== null && !claimed.won) {
-      /* Another run holds it. The item is SKIPPED and the loop moves on, exit
+      /* Another holder has it. The item is SKIPPED and the loop moves on, exit
          `0` — a refusal here is information about the world, not a failure of
          this call. This is the one place a `stage` command writes a stage
          other than the one it was given, and it says so in the note. An item
@@ -7734,7 +7735,7 @@ const RECONCILE_TERMINAL_STAGES = new Set(['merged', 'branched', 'failed', 'skip
 // a retry the limit never earned. Below the worktree rungs, because a
 // continuation runs INSIDE the worktree and there is none to run in.
 export function suggestReconcileAction({ worktreeExists, itemBranchExists, marker, sessionId, claim, limit = null }) {
-  // task-48: another run's LIVE claim outranks everything the worktree says —
+  // task-48: another holder's LIVE claim outranks everything the worktree says —
   // whatever is on disk here, the item is somebody else's now, and the one
   // thing this run must not do is resume or re-dispatch it. `references/
   // recovery.md` maps `skip` to `stage <n> skipped --note "claimed elsewhere …"`.
@@ -8772,7 +8773,7 @@ function cmdReopenMerged(argv) {
 // disable, the write refused — prints nothing on stdout and exits 0, and the launcher falls back to `settings.local.json` alone, which is exactly the
 // session it launched before this verb existed. A misread allowlist trims NOTHING rather than falling back to the default list: guessing which plugins
 // a person meant to keep is how a run loses one it needed. Each failure leaves one stderr line, which the launcher sends to `logs/<id>.headless.err`.
-// The one non-zero exit is the linked-worktree refusal every verb but `init` shares (exit 1) — the launcher reads it like an empty answer.
+// The one non-zero exit is the linked-worktree refusal every verb that walks up from cwd shares (exit 1) — the launcher reads it like an empty answer.
 //
 // Synchronous throughout (`spawnSync`, `fs.*Sync`), so the `process.exitCode = main(...)` rule at the bottom of this file still holds.
 
@@ -9077,7 +9078,7 @@ commands:
 //      Nothing is written. Distinct from `1`, which means "this call was
 //      wrong": a `9` means the call was right and the other side would not do
 //      it, so the reaction is a park rather than a fix. Refusals a command CAN
-//      absorb never reach it — a `claim` 409 naming another run is exit `0`
+//      absorb never reach it — a `claim` 409 naming another holder is exit `0`
 //      and a `skipped` item, because a refusal is information.
 //      `reopen-merged` (#1022) is the one exception to "nothing is written": it
 //      asks per item, keeps what was reopened, records the rest in `attention`,

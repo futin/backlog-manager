@@ -2165,13 +2165,12 @@ export class AgentsService {
    * take `orchestrator:queued` off every queue item the run never claimed, and
    * answer the ids whose removal was refused.
    *
-   * **Why the server does it, and not only the driver.** The driver reads a
-   * stop only at its dispatch gates, so a stop pressed at the start of a long
-   * execute session would leave the queue labelled for that whole session —
-   * and a dead driver reads nothing at all. The server holds the token and the
-   * run file's queue, so it can answer "the plan is off" within one request.
-   * The spawned `--abort` repeats the sweep, which is what makes a partial
-   * failure here a warning rather than a fault.
+   * **Why the server does it, and not only the driver.** A dead driver reads
+   * nothing at all, and a live one sweeps only once it reaches its own
+   * `--abort`, so until then the queue would stay labelled. The server holds
+   * the token and the run file's queue, so it can answer "the plan is off"
+   * within one request. The spawned `--abort` repeats the sweep, which is what
+   * makes a partial failure here a warning rather than a fault.
    *
    * **Never-claimed is `claim === undefined`.** An item with a claim has had
    * its label swapped for `in-progress` by the claim itself (§3.3), and one

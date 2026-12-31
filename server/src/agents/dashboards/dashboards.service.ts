@@ -270,8 +270,8 @@ export class DashboardsService {
    *
    * A rename also moves what this server remembers of launches sent there (#1027): both maps name the machine by its id, and a record left under the old one
    * made Stop & release answer "no longer configured" for a dashboard that still is. After the write and only then — a refused or failed save renamed nothing —
-   * and outside the mutate, which must stay pure. A delete is not a rename: there is no new name for its records to follow,
-   * and they stay on purpose, because the work is still on that machine and a refusal naming it is true.
+   * and outside the mutate, which must stay pure, and before the view is read back, so a failed read cannot skip it. A delete is not a rename: there is no new
+   * name for its records to follow, and they stay on purpose, because the work is still on that machine and a refusal naming it is true.
    */
   async upsertEntry(body: unknown): Promise<DashboardsView> {
     if (!isPlainObject(body)) throw bad('bad body');

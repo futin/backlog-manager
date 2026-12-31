@@ -4532,8 +4532,10 @@ export interface ClaimRun {
  * (`server/src/tracker/claim-state.ts`), which reads it tolerantly — field by
  * field, dropping any that is mis-shaped. Task-48's cross-machine run assembly
  * only DRAWS a remote run from it. `hold.ts` also decides from it, on `stage`
- * alone: that is what says a run stopped the item for a person, so a build that
- * renames a stage or stops publishing one frees every held item. It is declared here rather
+ * or, for a `parked` item, on the release reason: that is what says a run
+ * stopped the item for a person, so a build that renames a stage frees every
+ * item held at it, and one that stops publishing `stage` frees the
+ * `needs-answers` ones. It is declared here rather
  * than inside the tool because the tool cannot export a type at all (a plugin
  * skill's `tools/` is plain `.mjs`), and a shape whose whole purpose is to be
  * read by a second program needs one written-down home.
