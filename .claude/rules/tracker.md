@@ -14,16 +14,16 @@ paths: ["server/src/tracker/**"]
   in both tools. The mapper never expires a claim. `next` is a plan, never a claim: `tracker/groom-queue.ts`. Why:
   [invariants.md](docs/subsystems/invariants.md#the-claim-protocol-lowest-live-comment-id-wins)
 - **A `bm:` comment marker is read through one reader, and it counts only on line 1 of a repo writer's comment.** Parse through `readMarked`
-  (`server/src/tracker/marker.util.ts`), never test a marker by hand (`test/guards/marker-readers.test.ts`); `hasMarkerLine` alone only where the author is not
-  the question. `POST /api/items/comment` refuses a claim marker on line 1, `/state` any `bm:` marker, before it writes. `keepsBody` stays a plain `includes`.
-  `bm:groomed-at` and `bm:imported` are body footers, not records. Why:
+  (`server/src/tracker/marker.util.ts`), never test a marker by hand (`test/guards/marker-readers.test.ts`); `hasMarkerLine` alone only where the question is
+  not 'is this a record': whose permission to ask GitHub about, and what a write route refuses. `POST /api/items/comment` refuses a claim marker on line 1,
+  `/state` any `bm:` marker, before it writes. `keepsBody` stays a plain `includes`. `bm:groomed-at` and `bm:imported` are body footers, not records. Why:
   [invariants.md](docs/subsystems/invariants.md#a-bm-comment-marker-counts-only-on-line-1-of-a-repo-writers-comment)
 - **An outsider's tracker issue is executable only while its body matches a pin a groom of ours wrote.** Judge every issue and comment author with
   `trustedAssociation` (`server/src/tracker/trust.util.ts`): `OWNER` or absent on their say-so, `MEMBER`/`COLLABORATOR` only on a confirmed write permission,
-  failing closed (#595). The claim routes refuse while a claimant is unresolved. `unvetted` applies to bugs and tasks only, is separate from `groomed`, and sits
-  above `planReview`; every execute gate refuses it (`UNVETTED_REASON`, hand copy in `orchestrate.mjs`). Only `pinBody`, from the `body` route into the writing
-  session's live claim, writes a pin; a failure after the PATCH is a `pinWarning`, never a refusal. `filedByUs` is the authorship fact alone, set by `mapIssue`,
-  changed by no pin. Why:
+  failing closed (#595). `claim`, `release`, `heartbeat` and `unhold` refuse while a claimant is unresolved. `unvetted` applies to bugs and tasks only, is
+  separate from `groomed`, and sits above `planReview`; every execute gate refuses it (`UNVETTED_REASON`, hand copy in `orchestrate.mjs`). Only `pinBody`, from
+  the `body` route into the writing session's live claim, writes a pin; a claim read or edit that fails after the PATCH is a `pinWarning`, never a refusal.
+  `filedByUs` is the authorship fact alone, set by `mapIssue`, changed by no pin. Why:
   [invariants.md](docs/subsystems/invariants.md#an-outsiders-tracker-issue-is-executable-only-while-its-body-matches-a-pin-a-groom-of-ours-wrote)
 - **An item a run stopped for a person is held until the user clears it.** `deriveHold` (`server/src/tracker/hold.ts`) derives it from the run's claim comment;
   add no label. Only `GithubSource.unhold` writes `cleared`, after `clearVerdict` over a fresh read; `mapIssue` alone sets `hold`, on open issues. Every execute

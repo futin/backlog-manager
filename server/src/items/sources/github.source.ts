@@ -221,6 +221,9 @@ export class GithubSource implements ItemSource, ItemWriter {
    * service keeps its one registry read per request — and so that a repo which
    * is merely IN THE CACHE (connected a minute ago, disconnected since) is not
    * readable through a stale in-memory copy of who is connected.
+   *
+   * Never a fresh read: `unvetted` is derived from this same cached copy, so the route serves no edit that the flag has not seen, and a session cannot be
+   * handed a stranger's rewrite of a body the flag still reads as vetted.
    */
   async body(ref: string, registry: Registry): Promise<string | null> {
     const issue = this.cachedIssueFor(ref, registry);

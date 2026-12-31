@@ -960,66 +960,77 @@ reach the prompt as bare digits (`resolveTrackerIds`).
 
 ## The claim protocol: lowest live comment id wins
 
-A claim is one issue comment per session per issue: `<!-- bm:claim -->` on line 1, the record as a fenced JSON block, and under it a sentence for a person who
-knows nothing of the protocol (`session <s> on <host> holds this issue …`, without `on <host>` when none was recorded). It is a comment because every machine
-can read it, it can be edited in place, comments are ordered, and a person on GitHub sees it. `server/src/tracker/claim.ts` says what a claim is and
-`GithubSource.claim` takes one. Which comments count at all is [the marker rule](#a-bm-comment-marker-counts-only-on-line-1-of-a-repo-writers-comment).
+A claim is one issue comment, posted by `claim` and rewritten in place from then on: `<!-- bm:claim -->` on line 1, the record as a fenced JSON block, and under
+it a sentence for a person who knows nothing of the protocol (`session <s> on <host> holds this issue …`, without `on <host>` when none was recorded). It is a
+comment because every machine can read it, it can be edited in place, comments are ordered, and a person on GitHub sees it. `server/src/tracker/claim.ts` says
+what a claim is and `GithubSource.claim` takes one. Which comments count at all is [the marker
+rule](#a-bm-comment-marker-counts-only-on-line-1-of-a-repo-writers-comment).
 
 **The record** (`ClaimRecord`, `shared/types.ts`) is `v: 1`, `session`, `host`, `phase`, `at`, `heartbeat`, `counters`, `released: { at, reason, by }`, `run`,
 `state`, `finished`, `cleared`, `pin` and `next`. A reader treats another `v` as no claim, carries a key it does not know, and never refuses a claim over
 `state`, `cleared`, `pin`, `next` or `run.queueTotal`. A record without the shape its writers give the other fields is not a claim. A heartbeat more than
 `CLAIM_HEARTBEAT_SKEW_MS` past the comment's own `updated_at` is read as that bound (#266).
 
-**The LOWEST live comment id wins.** GitHub assigns comment ids in order, so lowest means posted first, and every reader of one comment list reaches the same
-verdict with no lock, lease server or shared clock. Last writer wins would not converge: a third claimant would change the answer for everyone who had already
-decided. `GET /api/items/claim` answers by the same rule, and with nothing live, the newest claim (bug-58).
+**The LOWEST live comment id wins.** GitHub assigns comment ids in order, so lowest means posted first, and readers that see the same live claims name the same
+winner with no lock or lease server. Last writer wins would not converge: a third claimant would change the answer for everyone who had already decided. `GET
+/api/items/claim` answers by the same rule, and with nothing live, the newest claim that is not `lost` (bug-58).
 
 **Taking one is list, post, settle one second, list, and the UNION of both lists decides.** GitHub's comment listing is eventually consistent, so the second
-list alone could let both racers believe they won. A closed issue is refused before anything is written.
+list alone could let both racers believe they won. A closed issue is refused before anything is written, judged from the cached issue when there is one, so up
+to one poll behind.
 
 **Released, live, stale.** A claim with `released` is over for good. An unreleased one is live while its `heartbeat` is younger than `CLAIM_STALE_MS`, 15
 minutes; an unreadable heartbeat is not live. Nothing beats a hand claim by itself, so the skills ask for `heartbeat` between long steps. Stale is unreleased
 and not live. A live claim refuses a later `claim` from anybody but its own run, naming the holder's session and host, and a stale one is retired by whoever
-claims next, a run included. The launch controls are stricter: the board's buttons and a run's queue treat an item whose claim is held by a run, or by a session
-the board started, as blocked at any age, while a silent hand claim blocks nothing there (#227).
+claims next, a run included. The launch controls are stricter (#227). A run's claim blocks the board's buttons and a run's queue at any age, and so does the
+claim of a session the board started, but only on the server that started it and only while it remembers it. A silent hand claim passes the queue, and passes a
+dispatch unless `staleClaimProbe` finds its session still working on this machine.
 
 **Winning** sets the assignee to the server token's login when it can be read, replacing what was there, adds `in-progress`, removes `orchestrator:queued`, and
-releases every other unreleased stale claim as `stale`. A claim carrying the caller's own `run.runId` is no rival: the run takes its item back and the old claim
-is released as `resumed`.
+releases every other unreleased stale claim as `stale`. A LIVE claim carrying the caller's own `run.runId` is no rival: the run takes its item back and that
+claim is released as `resumed`; a stale one is retired as `stale` like any other.
 
 **Only the call that posted a claim may delete it; every other claim is released, never deleted**, because it is the record of work done and carries the
 counters. A loser deletes its own comment, and when that fails the comment is released as `lost` instead (#807). A claimant whose second list fails does not
 know whether it won: it releases its own comment as `lost`, deletes it if that edit fails, and reports the failure (#866). When GitHub takes neither, the claim
-stays live until it goes stale, and the refusal names the comment, the session and that time. No retry is kept: a rate limit can outlast the stale window. An
-unreadable comment list is not an empty one, so it fails the claim (`test/guards/unread-list.test.ts`).
+stays live until it goes stale; the claimant whose second list failed is told the comment, the session and that time. No retry is kept: a rate limit can outlast
+the stale window. An unreadable comment list is not an empty one, so it fails the claim (`test/guards/unread-list.test.ts`).
 
-**Who may release a live claim:** its holder; the RUN that owns it (`runId`); a caller on the holder's HOST (`host`); the board (`authority: 'board'`, which no
-HTTP body can set); and anyone at all once the claim is dead, so a crashed session cannot wedge an issue. A released claim refuses. The run clause is bug-42's:
-a force stop spawns a fresh `--abort` session, which is a stranger to every claim of the run it is closing. A request with no `runId` or `host` never matches a
-claim that has none, so a run can never take a hand claim from the person holding it.
+**Who may release a claim:** its holder; the RUN that owns it (`runId`); a caller on the holder's HOST (`host`); the board (`authority: 'board'`, which no HTTP
+body can set); and anyone at all once the claim is dead, so a crashed session cannot wedge an issue. A released claim refuses. The run clause is bug-42's: a
+force stop spawns a fresh `--abort` session, which is a stranger to every claim of the run it is closing. A request with no `runId` or `host` never matches a
+claim that has none, so a run can never release a live hand claim.
 
 The host clause (bug-48) is for a hand session killed mid-item, which releases nothing and leaves a live claim. The server compares the two names and nothing
-else; the proof that the holder is gone belongs to `backlog.mjs abort <id>`, the only sender of `host`, because the server cannot see that machine's processes,
-and names alone would let a second session on one machine take an item from the person holding it. `abort` refuses unless the claim names this machine, is
-unreleased and live (a dead one needs no abort), and Claude Code's process registry shows no running process for the holder; a registry it cannot read or
-understand refuses too. Absent from the registry means "no process now", not "stopped": a board-dispatched `claude -p` session waiting for a reply has none
-either, so nothing automatic may release on that signal (bug-49). There is no `--force` and no remote path. All of this guards against mistakes, not against a
-determined caller, who could always send the holder's session id.
+else; the proof that the holder is gone belongs to `backlog.mjs abort <id>`, the only sender of `host` on a release, because the server cannot see that
+machine's processes, and names alone would let a second session on one machine take an item from the person holding it. `abort` needs no proof for a dead claim:
+it exits `0` and sends nothing, because the next `start` retires it. A live one it releases only when the claim names this machine and Claude Code's process
+registry shows no running process for the holder; a registry it cannot read or understand refuses too. Absent from the registry means "no process now", not
+"stopped": a board-dispatched `claude -p` session waiting for a reply has none either, so nothing automatic may release on that signal (bug-49). A grace period
+does not repair that: none shorter than the stale window covers an unbounded reply wait, and one that long adds nothing. `abort` has no `--force` and no remote
+path. All of this guards against mistakes, not against a determined caller, who could always send the holder's session id.
 
-**Release reasons.** The release route removes `in-progress` whatever the reason. Winning a claim also wrote the assignee, so the route clears it for `aborted`
-and `stale`, where it would record no work and still read as ownership; every other reason keeps it as the record of who did the work. The claim step's own
-edits (`stale`, `resumed`, `lost`) touch neither.
+**Release reasons.** A release through the route (`GithubSource.release`, the board's included) removes `in-progress`, whatever the reason. Winning a claim also
+wrote the assignee, so the route clears it for `aborted` and `stale`, where it would record no work and still read as ownership; every other release keeps it as
+the record of who did the work. The claim step's own edits (`stale`, `resumed`, `lost`) touch neither label nor assignee.
 
-| Reason | Written by | Also |
+The release stages are `merged`, `branched`, `failed`, `skipped`, `parked` and `ungroomed` (`CLAIM_RELEASE_STAGES`): one of them, as the reason, is read as the
+item's stage, and after any other reason the stage last published stays. The hold is read off that stage, so `parked` puts the item [on
+hold](#an-item-a-run-stopped-for-a-person-is-held-until-the-user-clears-it), and a published `needs-answers` still holds after an `aborted` or `finished`
+release. A release that sends no counters leaves the claim's totals as they were, and so does a driver's release when it could not read them. A `lost` claim
+counts for neither the counters nor the hold.
+
+| Reason | Written by | Sends counters |
 | --- | --- | --- |
-| `stopped`, `abandoned` | `backlog.mjs stop`, `stop --abandon` | `abandoned` sends no counters |
-| `aborted` | `backlog.mjs abort`, the board, `orchestrate.mjs finish --status aborted` | assignee cleared by the route |
-| `stale` | the claim step for a silent claim, the board | assignee cleared only through the route |
-| a run stage (`merged`, `parked`, …) | the driver at a terminal stage | read as the item's stage, so `parked` puts it [on hold](#an-item-a-run-stopped-for-a-person-is-held-until-the-user-clears-it) |
-| `finished` | `orchestrate.mjs finish` on any other status | the last stage published stays |
-| `resumed` | a run taking its own item back | |
-| `lost` | a claimant that did not win, or could not tell | ignored for the counters and the hold |
-| `imported` | `backlog.mjs import` | |
+| `stopped` | `backlog.mjs stop` | yes |
+| `abandoned` | `backlog.mjs stop --abandon` | no |
+| `aborted` | `backlog.mjs abort`, the board, `orchestrate.mjs finish --status aborted` | only from `finish` |
+| `stale` | the claim step for a silent claim, the board | no |
+| a release stage | the driver, when it has finished with the item | yes |
+| `finished` | `orchestrate.mjs finish` on `done` or `failed`; `paused` releases nothing | yes |
+| `resumed` | the claim step, over the run's own live claim | no |
+| `lost` | a claimant that did not win, or could not tell | no |
+| `imported` | `backlog.mjs import` | yes |
 
 **Only the holder or its run may heartbeat (bug-45)**: the request names its `session`, and `runId` is the same assertion `release` takes. Not the host, not the
 board and not anyone once the claim is dead. A rival's beats would hold a claim live forever, and a session once read an accepted beat as proof that another
@@ -1027,13 +1038,13 @@ machine's claim was its own. The check comes before the released case: a release
 
 **A claim says where its holder is (bug-46)**, because a session id resolves on one machine only, and "no such session here" was read as proof of death. `host`
 is `<user>@<host>`, or `BM_MACHINE_NAME` when set (a blank one is unset), since a claim on a public repository publishes it. Both CLIs read that variable, and
-the server compares the two strings raw. Absent means not recorded, never local, and a refusal whose holder has no host names neither machine. The CLI sends it;
-the server never derives it (in compose its hostname is a container id). It is not folded into `session`, which several checks compare raw across builds. So
-that a session can tell whether a claim is its own without a network call, a lost `start` and a refused `heartbeat` print `this session is <id>`, and `show`
-prints `claim-session:`, `claim-host:`, `this-session:` and `this-host:`, empty rather than absent.
+the server compares the two strings raw. Absent means not recorded, never local, and the CLI's refusal for a holder with no host names neither machine. The CLI
+sends it; the server never derives it (in compose its hostname is a container id). It is not folded into `session`, which several checks compare raw across
+builds. So that a session can tell whether a claim is its own without a network call, a lost `start` and a refused `heartbeat` print `this session is <id>`, and
+`show` prints `this-session:` and `this-host:` beside `claim-session:` and `claim-host:`, the last two empty rather than absent.
 
-**The counters live in the claim**, never in the issue body, where a web edit would reset them. The server seeds a new claim from the newest earlier one and the
-CLI bills on release; sending no `counters` keeps the seeded totals, where zeros would erase them.
+**The counters live in the claim**, never in the issue body, where a web edit would reset them. The server seeds a new claim from the newest earlier one that is
+not `lost` and the CLI bills on release; sending no `counters` keeps the seeded totals, where zeros would erase them.
 
 **The mapper reads liveness nowhere.** `started` and `phase` come from the lowest-id unreleased claim, fresh or stale, and the board ages it by its own clock
 (#227); the counters come from the newest claim, released or not, a `lost` one excepted.
@@ -1041,38 +1052,42 @@ CLI bills on release; sending no `counters` keeps the seeded totals, where zeros
 ## A `bm:` comment marker counts only on line 1 of a repo writer's comment
 
 A claim, a tick outcome and an attention entry are ordinary issue comments told apart by an HTML marker. Every parser reads one through `readMarked`: the author
-must be a repo writer and the marker must be the whole of line 1 (a trailing `\r` aside, since GitHub's web editor saves CRLF), with the JSON block, where there
-is one, straight under it. The author alone is not enough, because our own comments carry text we did not write (#914): a claim record quoted under one sentence
-in an Outcome would be a valid claim by a trusted author, pin included. The two routes that post free text refuse such a body rather than rewrite what its
-author wrote: `POST /api/items/comment` a claim marker on line 1 (tick outcomes and attention entries go through it), `POST /api/items/state` any `bm:` marker.
+must be a repo writer and the marker must be the whole of line 1 (a trailing `\r` aside, since GitHub's web editor saves CRLF), with nothing but blank lines
+between it and the JSON block, where there is one. No rule is looser than that, since every writer of ours puts the marker there. The author alone is not
+enough, because our own comments carry text we did not write (#914): a claim record quoted under one sentence in an Outcome would be a valid claim by a trusted
+author, pin included. The two routes that post free text refuse such a body rather than rewrite what its author wrote: `POST /api/items/comment` a claim marker
+on line 1 (tick outcomes and attention entries go through it), `POST /api/items/state` any `bm:` marker. `hasMarkerLine`, the line check alone, is for where the
+question is not "is this a record": whose permission to ask GitHub about (`claimantLogins`), and what those two routes refuse.
 
 ## An outsider's tracker issue is executable only while its body matches a pin a groom of ours wrote
 
 A tracker project may be public, where anyone can file a Task with a filled `## Plan`, and an unattended run would execute it, shelling out its `## Done when`
 (#341). On GitHub only the author and accounts with write access can edit a body, so the gate is on the author: a `bugs` or `tasks` issue by an untrusted author
-reads `unvetted` unless the newest `pin` in its claim comments, released ones included, equals the hash of the body as it is now. Any later edit breaks it.
-Ideas, refactors, out-of-scope and files items never carry the flag.
+reads `unvetted` unless the newest `pin` in its claim comments, released ones included, equals the hash of the body as it is now. A body changed since the pin
+no longer matches it. Ideas, refactors, out-of-scope and files items never carry the flag.
 
 **Who is trusted** is one rule, `trustedAssociation`, for issue authors and `bm:` comment authors alike: `OWNER` and an absent association; `MEMBER` and
-`COLLABORATOR` only once GitHub confirms they can write, since both may be read-only (#595). Anything not yet known is untrusted. A claim is the exception that
-cannot simply be dropped: a rival writer's unresolved claim would be invisible and two sessions would both win, so the claim routes refuse while a `MEMBER` or
-`COLLABORATOR` claimant is still unresolved.
+`COLLABORATOR` only once GitHub confirms they can write, since both may be read-only (#595). A permission not yet known reads as untrusted. A claim is the
+exception that cannot simply be dropped: a rival writer's unresolved claim would be invisible and two sessions would both win, so while a `MEMBER` or
+`COLLABORATOR` claimant is still unresolved, `claim`, `release`, `heartbeat` and `unhold` refuse, and so does `GET /api/items/claim` when the cache holds no
+claim to answer with.
 
 **Who writes the pin, and what it covers.** Only the `body` write route, hashing the body GitHub's PATCH answered, into the live claim held by the `session` the
 request names. It is in the claim comment because an outsider can neither write nor forge one there, and it is written at `body` rather than `stop`, which would
 capture whatever edit came between. No session or no such claim writes no pin and the body still lands; a claim read or edit that fails answers 201 with
-`pinWarning`. A malformed `pin` is ignored, not held against the claim. Every failure leaves the item unvetted.
+`pinWarning`. A malformed `pin` is ignored, not held against the claim. No failure here vets an item.
 
 **What a reader does.** `groomed` keeps meaning headings only, since folding vetting into it would draw a filled-in bug as ungroomed, which is false; `unvetted`
-is a separate rung, ABOVE `planReview`, since approving a plan does not vet it, and removing `plan-review` pins nothing. Every execute gate refuses the item
-with `filed from outside the repo — groom it to vet the plan`; vetting it is a groom that holds the claim.
+is a separate rung, ABOVE `planReview`, since approving a plan does not vet it, and removing `plan-review` pins nothing. Every execute gate refuses the item,
+and all but the tick, which passes over it in silence, say `filed from outside the repo — groom it to vet the plan`; vetting it is a groom that holds the claim.
+`GET /api/items/body` answers from the cache the flag is derived from, never a fresh read, so it serves no edit that the flag has not seen.
 
 ## An item a run stopped for a person is held until the user clears it
 
 A run stops an item for a person two ways, `parked` (a conflict, a dirty worktree, fix loops used up) and `needs-answers`. Once the run was over, the next run
 or tick took the item again and stopped on the same thing (futin/claude-agents-dashboard#955). It is now **on hold**: `BacklogItem.hold` says which kind, since
-when, on which machine and why, the board marks it, and every run, tick and single execute refuses it with `a run stopped this item for a person — clear the
-hold first` (`HOLD_REASON`) until it is cleared.
+when, on which machine and why, the board marks it, and every run, tick and single execute refuses it while it is held. All but the tick, which passes over it,
+say `a run stopped this item for a person — clear the hold first` (`HOLD_REASON`).
 
 **It is derived from the run's claim, not a label**, which would be a second copy of that fact written by a request that can fail on its own. `deriveHold`
 (`server/src/tracker/hold.ts`) decides it:
@@ -1082,18 +1097,18 @@ hold first` (`HOLD_REASON`) until it is cleared.
   the item and then died does not free it.
 - Its stage must be `parked` or `needs-answers`.
 - `cleared: { at, by }` on that comment ends it. Half a `cleared` reads as not cleared.
-- A `needs-answers` hold is also lifted by a later groom that left a `pin`, so it rewrote the plan, and was not released `lost`, `stale`, `abandoned` or
-  `aborted`. A `parked` one waits on something no plan holds, so no groom lifts it.
+- A `needs-answers` hold is also lifted by a later groom that was released, for any reason but `lost`, `stale`, `abandoned` or `aborted`, and left a `pin`, so
+  it rewrote the plan. A groom still running lifts nothing. A `parked` one waits on something no plan holds, so no groom lifts it.
 
 **Clearing** goes through `POST /api/items/unhold` (the board's `Clear hold`, `backlog.mjs unhold`). It names the comment it read, and the server decides again
 over a fresh read, so nobody clears a newer stop they have not seen. It is refused while a run is on the item, not while a person is. The button and the gates
 refuse a groomed item; an ungroomed one stays open to grooming. A run's gate also refuses every held item its other gates would pass, because it grooms nothing.
 `backlog-execute` started with `--fix-rounds` was sent to finish such an item and goes on; the hold stays until it is cleared or a run claims the item again.
 
-**What the driver owes the hold.** A stage can be read only off a claim, so a stop claims first, and `finish` publishes a `needs-answers` stage once more before
-it releases ([the driver's claim](#the-driver-owns-a-tracker-items-claim-for-the-whole-item)). If every publish fails, the item is not held and the cost is one
-more run that stops on it. A resumed run does not claim again a `needs-answers` item whose claim was released or is another's, which would publish a stop
-somebody has since answered as a new one.
+**What the driver owes the hold.** A stage can be read only off a claim, so a stop of an item the run holds no claim for claims it first, and `finish` publishes
+a `needs-answers` stage once more before it releases ([the driver's claim](#the-driver-owns-a-tracker-items-claim-for-the-whole-item)). If every publish fails,
+the item is not held and the cost is one more run that stops on it. A resumed run does not claim again a `needs-answers` item whose claim was released or is
+another's, which would publish a stop somebody has since answered as a new one.
 
 **No comments read is not "no hold".** Comments arrive after issues, and a member's or collaborator's claim counts only once their permission is known. Until
 both, an open item says `commentsUnread`, the whole repo's in the first case and that issue's in the second, and every execute gate refuses a groomed one. The
