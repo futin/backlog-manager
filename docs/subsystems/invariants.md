@@ -1187,7 +1187,7 @@ restart. A directory that has to reach an install is listed twice: in `PUBLISHED
 Each runner finds its suites by a glob and nothing else: jest's `testMatch` is `test/**/*.test.ts(x)`, and `test:skills` is `node scripts/test-tmpdir.mjs
 skills/*/tools/*.test.mjs scripts/*.test.mjs` (a `node --test` launcher, #243). A file that matches none is not skipped in any way a gate can see: no runner
 opens it, so it is green by absence (`test:skills` once named a bare directory and ran no tests at all, `e1f58e4`). Jest's glob descends, so where a jest suite
-sits is a convention: one level down, in `test/<feature>/` or `test/guards/`, because a flat `test/` of some 300 suites could not be navigated and a deeper
+sits is a convention: one level down, in `test/<feature>/` or `test/guards/`, because a flat `test/` could not be navigated and a deeper
 suite breaks the `../../` paths all the others share. The node globs do not descend, so a node suite sits beside its tool, at the `tools/` level or in
 `scripts/`: `tools/lib/x.test.mjs` would never run. A new orchestrate case goes into the `orchestrate*.test.mjs` file for its topic; a file that grows past ~60
 s on an idle run is split again rather than grown, because `node --test` runs a file's tests one after another (#390).

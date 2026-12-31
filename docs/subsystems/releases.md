@@ -1,8 +1,9 @@
 # Releases
 
-The board shows its own release history: a version chip at the foot of the side rail opens a **What's new** drawer of every release, newest first. The record is
-the checkout's annotated `vX.Y.Z` tags, which the release workflow cuts ([ci](../workflows/ci.md) §Releases). The route is `server/src/releases/`; the chip and
-the drawer are `ui-kit`'s.
+The board shows its own release history: a version chip at the foot of the side rail opens a **What's new** drawer of every release, newest first; there is no
+chip while the route's `current` is null. The record is the checkout's annotated `vX.Y.Z` tags, which the release workflow cuts nightly or on a manual dispatch;
+a merge alone releases nothing ([ci](../workflows/ci.md) §Releases). The route is `server/src/releases/`; the chip and the drawer are `ui-kit`'s, wrapped and
+themed by the client.
 
 ## `GET /api/releases`
 

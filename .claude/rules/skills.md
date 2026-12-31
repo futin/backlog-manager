@@ -58,9 +58,9 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   treats every other non-zero exit as a check that did not run, so a stack that is down never reads as a thin plan. The verb writes nothing, in either kind of
   project. `planGaps` (`plan-check-lib.mjs`) takes `deriveGroomed` as a parameter: `backlog.mjs` imports the lib, never the other way round.
 - **No skill tool starts a program or sends a request without a limit, and a call that hit its limit is "no answer", never "no".** Start programs only through
-  the file's `runBounded` (copied, never imported; `drift-lib.mjs`'s twins stay identical); give every `fetch` a `signal`. `jira.mjs` keeps an exit code that
-  came with a timeout; `abort` tears nothing down while a live pid has no name. A 300 s verb's prose asks `timeout: 600000`. One exception, `runVerifyCommand`
-  (`test/guards/skill-spawn-bound.test.ts`).
+  the file's `runBounded` (copied, never imported; `drift-lib.mjs`'s twins stay identical; one exception, `runVerifyCommand`;
+  `test/guards/skill-spawn-bound.test.ts`); give every `fetch` a `signal`. `jira.mjs` keeps an exit code that came with a timeout; `abort` leaves an item's
+  worktree and branch while its pid is alive and unnamed. A 300 s verb's prose asks `timeout: 600000`.
 - **A skill or agent `description:` carries routing only, as a `>-` block scalar with no `Trigger:` trailer; only `backlog-tick`, `backlog-retro` and
   `backlog-resolve` are typed-only.** Guarantees go in the SKILL.md body; `test/guards/skill-descriptions.test.ts` pins the shape and a byte ratchet.
 - **Editing `skills/` changes nothing until it is committed, pushed, and `pnpm run plugin:sync` runs.** An install is a copy of the pushed HEAD, never the

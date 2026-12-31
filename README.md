@@ -67,8 +67,9 @@ tasks. Items that were decided against are not on the board at all: out-of-scope
 
 ### The skills
 
-Each skill's trigger, what it refuses and the CLI beneath it (`backlog.mjs`, `orchestrate.mjs`, `tick.mjs`, `retro.mjs`, `review.mjs`, `jira.mjs`,
-`pr-resolve.mjs`, `resolve.mjs`) are in [the skills doc](docs/subsystems/skills.md#the-eleven).
+What each skill does and may write, and the CLI beneath it (`backlog.mjs`, `orchestrate.mjs`, `tick.mjs`, `retro.mjs`, `review.mjs`, `jira.mjs`,
+`pr-resolve.mjs`, `resolve.mjs`) with its exit codes, are in [the skills doc](docs/subsystems/skills.md#the-eleven); each skill's trigger and refusals are in
+its `SKILL.md`.
 
 The plugin also ships two agents, `backlog-manager:backlog-reviewer` and `backlog-manager:backlog-finding-checker`, both read-only ([the
 agents](docs/subsystems/skills.md#agents)). Every review — the orchestrator's before a merge, `/backlog-execute`'s before a `pr`-mode pull request, a Jira Execute Run's
@@ -202,7 +203,8 @@ started for its default `mongodb://127.0.0.1:27018/...` (`BM_MONGO_URL` override
 
 Set `BM_GITHUB_TOKEN` in `.env` (the scopes it needs are in [Configuration](#github)), restart the stack, then in the project run `backlog.mjs connect github
 <owner>/<repo>` for an empty store or `backlog.mjs import github` to move an existing one. From then on the project's items are issues, its claims are issue
-comments, and GitHub › PRs lists its open pull requests. The commands and what each refuses are in [the skills doc](docs/subsystems/skills.md).
+comments, and GitHub › PRs lists its open pull requests. The commands are `backlog.mjs`'s, and its usage text says what each takes; [the skills
+doc](docs/subsystems/skills.md#the-clis) has its two modes.
 
 Tracker behaviour worth knowing: a claim is one issue comment per session, and the lowest live comment id wins; an issue filed by someone without write
 access to the repo — a read-only org member included (#595) — cannot be executed until a groom of ours pins its body; and an `in-review` item becomes ready
@@ -484,7 +486,7 @@ Releases are nightly rollups: `.github/workflows/release.yml` runs at 04:17 UTC 
 - [**The skills**](docs/subsystems/skills.md) — the eleven published skills, their CLIs and the two agents.
 - [**Jira**](docs/subsystems/jira.md) — the Jira Cloud integration, its read and write routes, the Run half and the `jira` skill.
 - [**GitLab**](docs/subsystems/gitlab.md) — the read-only GitLab connection behind the Jira views' merge requests and CodeRabbit review.
-- [**Releases**](docs/subsystems/releases.md) — the rail's version chip and its What's new drawer.
+- [**Releases**](docs/subsystems/releases.md) — the release tags and the route behind the rail's version chip and its What's new drawer.
 - [**Invariant rationale**](docs/subsystems/invariants.md) — the rules the others are held to, and the failure each one encodes.
 
 Four workflow docs cover the procedures: [running the app](docs/workflows/development.md), [publishing a skill edit](docs/workflows/publishing.md),

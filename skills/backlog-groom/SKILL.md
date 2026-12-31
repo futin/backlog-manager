@@ -89,7 +89,8 @@ headings and content; there's no tool command that prints the body, and none is 
 For a trigger that names several ids or a whole section. Under `[backlog-tick]` it never applies. Under `--finish pr` a groom is one item, one tree and one PR:
 stop, and say that a `pr` groom takes one item per session.
 
-- **Work the items here, in sequence, and never hand them to subagents.** Each subagent pays the whole start-up context again, and it is no faster.
+- **Work the items here, in sequence, and never hand them to subagents.** Each subagent pays the whole start-up context again, and it is no faster (82 sessions
+  to 2026-12-25: 37–72k billable tokens an item in sequence, about 107k in a session of its own, 153k in the one run that used subagents).
 - **List the ids and their order first**, from one `board`. Leave out an item that is already groomed or that another session holds, and say which. Put items
   that cite the same files next to each other, so the second uses what the first one read.
 - **One claim at a time.** `start` an item when its turn comes, and finish it — its verdict written and its marker released, as its own section below says —
