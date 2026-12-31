@@ -601,10 +601,10 @@ export const IN_REVIEW_NO_PR_REASON = 'in review, but no open PR references this
 
 /**
  * Why this item cannot be dispatched because a PR for it is open, or null. A tracker issue carries `inReview` while its `in-review` label is on: execute in
- * `pr` mode adds the label after its §8 push (never an earlier one, `references/pr-mode.md`), in `in-place` mode before releasing, and the issue then sits open
- * and UNCLAIMED until the PR merges and `Closes #<n>` shuts it. A `Refs #<n>` merge closes nothing, so the mapper drops the flag itself once such a PR has
- * landed on the default branch (#411) — this rung never sees a stale label. Without this rung that open, unclaimed issue reads ready to every gate, and a click
- * would start a second execution of work already waiting on a reviewer.
+ * `pr` mode adds the label after its §8 push (never an earlier one, `references/pr-mode.md`), in `in-place` mode before releasing. The issue then sits open
+ * and UNCLAIMED until `Closes #<n>` reaches the default branch, with the PR's merge or with the push of the in-place work, and shuts it. A `Refs #<n>` merge
+ * closes nothing, so the mapper drops the flag itself once such a PR has landed on the default branch (#411) — this rung never sees a stale label. Without this
+ * rung that open, unclaimed issue reads ready to every gate, and a click would start a second execution of work already waiting on a reviewer.
  *
  * Null on anything not open: a closed issue is never executed, but nothing takes its label off, and a rejected one still derives `capture`, which files a NEW
  * item and repeats no work. Blocking that left the Archive card's capture disabled with no way out, since Lift is drawn on an open item only. It is also why

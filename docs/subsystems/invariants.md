@@ -1988,8 +1988,9 @@ reading `unsupported` with zero counts and `missing: false`. A `github` marker w
 project's path, while `isTrackerProject` still answers true and `writerFor` still hands out its writer, so the write refusal is what names the bad repo.
 
 The skills read the marker too. No marker means `files`. For one that is unreadable or unsupported, `backlog.mjs` (every command that acts on an item) and
-`orchestrate.mjs` exit 1, the tick answers idle with `unsupported backlog source`, and `resolve.mjs` refuses every project not marked `kind: "github"`.
-`test/guards/source-marker-twin.test.ts` holds `resolveSource`, `backlog.mjs`, `orchestrate.mjs` and the tick to one verdict.
+`orchestrate.mjs` (`init` and every command that reads the marker) exit 1, the tick answers idle with `unsupported backlog source`, and `resolve.mjs` refuses
+every project not marked `kind: "github"`. `test/guards/source-marker-twin.test.ts` holds `resolveSource`, `backlog.mjs`, `orchestrate.mjs` and the tick to one
+verdict.
 
 ## The Orchestrate sheet's uncommitted flag is read from git per request and memoised nowhere
 
@@ -2385,12 +2386,12 @@ with no usable identity goes raw to `importUnplaced` — kept, read by nothing. 
 ## A store read that gates a write, a spawn or an outbound call fails closed, and one that only decorates a display degrades
 
 A read that gates an action answers from the store or stops the action: a route answers 503 `database unavailable` (a refused or failing import, with its own
-copy), a sweep does nothing, and where a caller asks to carry on without the remote machines (Stop, release, a run's abort launch) the machine list reads as
-home alone. Reading an unreachable store as a missing value would turn an outage into a decision: a repo whose sync is `off` would read as the default and take
-a write its owner switched off. A read that only decorates (a sweep's interval, a ticket's `session` field, `db` on `GET /api/health`) degrades instead: it
-changes no outcome, so failing it would turn a store outage into a board outage. Which half a read is on is what happens next: `intervals()` reads `trackerSync`
-to pace a sweep and degrades, while `syncOffBlocks` reads the same collection to gate a tracker write and throws. A decorating value a route starts to branch on
-moves to the throwing call.
+copy; the launch sheet blocks its one item instead), a sweep skips what the read gates, and where a caller can do without the remote machines (Stop, release, a
+run's abort launch, a read of home or of a label) the machine list reads as home alone. Reading an unreachable store as a missing value would turn an outage
+into a decision: a repo whose sync is `off` would read as the default and take a write its owner switched off. A read that only decorates (a sweep's interval, a
+ticket's `session` field, `db` on `GET /api/health`) degrades instead, because failing it would turn a store outage into a board outage. Which half a read is on
+is what happens next: `intervals()` reads `trackerSync` to pace a sweep and degrades to 15 s for every repo, an `off` one included, while `syncOffBlocks` reads
+the same collection to gate a tracker write and throws. A decorating value a route starts to branch on moves to the throwing call.
 
 ## A repo whose sync is off refuses every write path, and cannot be switched off under a live or paused run
 
