@@ -2608,9 +2608,9 @@ round: `test/tracker/tracker-labels.test.ts` reads the skill's source as text an
 
 ## The Jira settings have exactly one writer, the server, and a file that cannot be imported is never replaced
 
-The boards, saved queries, repository map, path defaults, skills and built-in pairs of the Jira integration live in MongoDB, one document per entry, and the
-server is their one writer (`JiraConfigRepository`, through `/api/jira`'s config routes). A hand edit is a `mongosh` edit, and the readers survive it: a bad
-entry costs itself and is warned about once, not on every poll (#1049).
+The boards (their saved queries inside them), repository map, path defaults, skills and built-in pairs of the Jira integration live in MongoDB, one document per
+entry, and the server is their one writer (`JiraConfigRepository`, through `/api/jira`'s config routes). A hand edit is a `mongosh` edit, and the readers
+survive it: a bad entry costs itself and is warned about once, not on every poll (#1049).
 
 A store that cannot be read is reported, never treated as empty, and `~/.backlog-manager/settings/jira.json`, now only the first-boot import's source, is never
 replaced when it does not parse. The failure behind it is #270: a board drawn empty over an unreadable file invites a person to create one, and that write

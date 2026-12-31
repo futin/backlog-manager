@@ -603,6 +603,7 @@ export class GitlabPollerService implements OnApplicationBootstrap, OnApplicatio
           await this.listFailed(run, target.path, prev, res);
           return;
         }
+        // Unlike the detail and discussions reads, not held to `requireData`: a 2xx that is no array reads as no MRs and replaces the cached ones.
         const list = Array.isArray(res.data) ? res.data : [];
         rows.push(...list);
         if (list.length < GITLAB_PER_PAGE) break;

@@ -40,7 +40,8 @@ export type RunBlockPhrase = 'not seen by the dashboard' | 'waiting on you' | 's
 
 /**
  * The quiet-only Run gate (spec 2026-11-17-jira-quiet-run-gate-design.md, Design → One predicate): `null` when this link would let the next Run on its key
- * start, else the reason it will not, first match wins.
+ * start, else the reason it will not, first match wins. The gate opens before the link has ended because the dashboard holds a finished session for about ten
+ * minutes, and waiting that out, or pressing Stop, to start the next Run on the ticket is a wait the user asked to lose.
  *
  * A link yields only when ALL of: the reconciler has marked it quiet (`quietSince` — set on the first tick that reads a row neither `working` nor
  * `question`, at any age; only an ABSENT row waits out the 2-minute grace), the dashboard's latest good read carries a row for it, and `sessionState` reads that row as Quiet. The row requirement is what makes "every

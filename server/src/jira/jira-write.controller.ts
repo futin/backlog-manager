@@ -39,7 +39,7 @@ import { jiraWriteOrThrow } from './unwrap.util';
  * sweep, and ten write routes, eight of them config writes (Jira phase 2, spec §5 and §8; the two skill routes, `POST /skills` and
  * `POST /skills/delete`, are phase 5's, `POST /repo-defaults` the repo/branch work's, and `POST /skills/order` the 2026-11-17 skill-order spec's, `POST /builtin-models` the 2026-12-11 skill-model-effort spec's),
  * `POST /boards`, `POST /boards/delete`, `POST /repos`, `POST /repo-defaults`, `POST /skills`, `POST /skills/delete`, `POST /skills/order` and `POST /builtin-models`, the only callers of the
- * writers in `config.util.ts`, and two of them writes to JIRA itself (phase 3), `POST /issue/assign` and
+ * writers in `JiraConfigRepository`, and two of them writes to JIRA itself (phase 3), `POST /issue/assign` and
  * `POST /issue/transition`, the first calls this server makes that change anything outside `~/.backlog-manager`. They are POSTs (the app has no PUT or DELETE route anywhere) and each carries `SameOriginPostGuard`, the one guard every other
  * state-changing route here carries: `application/json` and a same-origin `Origin`, 403 otherwise. The Host allowlist is global and has already answered
  * before a handler runs.

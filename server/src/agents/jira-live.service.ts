@@ -42,7 +42,8 @@ export const JIRA_DETECT_READS_PER_TICK = 5;
  */
 export const JIRA_DETECT_RETRY_MS = 5 * 60_000;
 
-/** The two statuses that mean a session is still doing something — the test `ItemsAbortService` case B already makes, and for the same reason. */
+/** The two statuses that mean a session is still doing something (`ItemsAbortService` case B makes the same test). Only these keep a link live: the dashboard
+ *  keeps an exited session as `idle` for its whole lookback, so a row being present proves nothing and only "not busy" reads as ended. */
 const ACTIVE = new Set(['working', 'question']);
 
 /**

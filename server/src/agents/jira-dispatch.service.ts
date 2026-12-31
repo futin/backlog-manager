@@ -107,11 +107,12 @@ interface ReviewChecked {
  *     nothing, transitioned nothing and spawned nothing, and leaves the live map exactly as it found it. Refs the server cannot read (`available: false`) make
  *     no refusal; `jira.mjs worktree` re-checks both on the host. The resolved workspace is what the composition carries, so the spawned prompt names the
  *     same worktree the preview did.
- *  4. `live.reserve` — the per-ticket Run gate, synchronous, so of two Starts that both cleared step 3 exactly one passes it. A Run passes beside live Runs
- *     on the key that are all quiet (`yieldToQuiet`, spec 2026-11-17-jira-quiet-run-gate-design.md); a review — the bot's or a skill's — reserves in
- *     `review` mode: refused by a starting reservation, by any live review on the key, and by any live Run on the key that no fresh row places (spec
- *     2026-11-30-review-gate-mr-changes §3) — a located Run is left to 4b, which compares where it is with the MR's branch. A refusal here reserved nothing
- *     and so releases nothing: releasing would drop the OTHER request's starting entry.
+ *  4. `live.reserve` — the per-ticket Run gate, synchronous, so of two Starts that both cleared step 3 exactly one passes it. It comes before any write, or
+ *     two Starts would each assign and transition the ticket before one learned it had lost. A Run passes beside live Runs on the key that are all quiet
+ *     (`yieldToQuiet`, spec 2026-11-17-jira-quiet-run-gate-design.md); a review — the bot's or a skill's — reserves in `review` mode: refused by a starting
+ *     reservation, by any live review on the key, and by any live Run on the key that no fresh row places (spec 2026-11-30-review-gate-mr-changes §3) — a
+ *     located Run is left to 4b, which compares where it is with the MR's branch. A refusal here reserved nothing and so releases nothing: releasing would drop
+ *     the OTHER request's starting entry.
  *  4b. a REVIEW (bot or skill) only: the live-session branch gate (`branchBusy`, synchronous too), then the branch hold. Another dispatch's hold is 409 `a
  *     review is already starting on <branch>`; a session on the branch is 409 `a session is live on <branch>` for `fix` and skills, the same sentence with
  *     ` — the sheet now offers trigger-only` and `half: 'trigger'` for `request`, and no refusal at all for `trigger` — it is what made it one; a `trigger`
@@ -700,7 +701,8 @@ export class JiraDispatchService {
    *
    * - no entry at all: a map whose every slot is a starting entry, which `reserve` will not evict — `too many Jira sessions are starting …`;
    * - a reservation still waiting on the dashboard — `<KEY> is starting`;
-   * - a review (`strict`), which does not take the quiet gate: any live Run refuses it — `<KEY> already has a session`, today's words;
+   * - a review (`strict`), which does not take the quiet gate: another live review, or a live Run that cannot be placed, holds the key — `<KEY> already has a
+   *   session`, today's words;
    * - a Run held by a live Run that does not yield — `<KEY> has a Run <phrase>`, the phrase `runBlock`'s (the shared `runBlockPhrase` of the newest such
    *   link), so the 409 and the disabled chip's title name the same state in the same words;
    * - else the cap sentence again, defensively: with a confirmed link live the cap evicts instead of refusing, so a Run refused with every live Run yielding

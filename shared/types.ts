@@ -1001,7 +1001,8 @@ export interface GitlabMr {
   headSha: string | null;
   pipeline: GitlabPipeline | null;
   keys: string[];
-  /** The CodeRabbit review's facts; `null` is NOT READ (merged, closed, not read yet, never read successfully) and never means "no review" (spec 4.2). */
+  /** The CodeRabbit review's facts; `null` is NOT READ (merged, closed, not read yet, never read successfully) and never means "no review" (spec 4.2). A merged
+   *  or closed MR is not read because it is not worth the three requests. */
   review: GitlabReview | null;
   /**
    * How many files the MR changes, from the detail read's `changes_count` (spec 2026-11-30 §1). `capped` is GitLab's `"1000+"`: the count is a floor. `null`
@@ -1214,7 +1215,8 @@ export interface JiraBoard {
 }
 
 /** Which menu a skill belongs to: a `run` skill starts from a ticket's Run ▾, a `review` skill runs against one open MR from its Review ▾. A field on one list
- *  and not a second list: one id space, one order the card slices per group, and a group change keeps the skill's id and position. */
+ *  and not a second list: one id space, one order the card slices per group, and a group change keeps the skill's id and position. The cost is that one id can
+ *  be offered in the wrong menu, which is why every surface that starts a skill filters by group. */
 export type JiraSkillGroup = 'run' | 'review';
 
 /** A prompt template the Start sheet offers beside `execute` and `context`. `prompt` is the template itself, not a rendered prompt. */
@@ -1602,7 +1604,8 @@ export interface JiraLink {
   skillAtSpawn: { name: string; group: JiraSkillGroup } | null;
   /**
    * A `review` link that only asked CodeRabbit to review (the `trigger` half) and so changes no code: it holds the key against another review but never a
-   * branch. Written only as `true`; absent for every other link and for a link from before the field (spec 2026-11-30-review-gate-mr-changes §5).
+   * branch, and it is not the ticket's live review on the client (`JiraTicketBody`). Written only as `true`; absent for every other link and for a link from
+   * before the field (spec 2026-11-30-review-gate-mr-changes §5).
    */
   triggerOnly?: boolean;
 }
