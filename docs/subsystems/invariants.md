@@ -225,9 +225,10 @@ and staging there could sweep up unrelated work. `orchestrate.mjs worktree <id>`
 item's work and nothing else, so `add -A` is safe there in a way it never is in the main tree.
 
 **The merge target is derived, not fixed:** `git merge --no-ff` of `backlog/<id>` into the run's recorded base (`main` unless `--base` said otherwise), in
-whichever tree holds that base ([the merge happens in whichever tree holds the base](#the-merge-happens-in-whichever-tree-holds-the-base-and-the-run-removes-only-the-tree-it-made)),
-refused and parked unless that tree is verified to be on `refs/heads/<base>`. A run never checks out a branch in a tree it does not own, no other branch is a
-merge target, and there is no force-push and no history rewrite.
+whichever tree holds that base ([the merge happens in whichever tree holds the
+base](#the-merge-happens-in-whichever-tree-holds-the-base-and-the-run-removes-only-the-tree-it-made)), refused and parked unless that tree is verified to be on
+`refs/heads/<base>`. A run never checks out a branch in a tree it does not own, no other branch is a merge target, and there is no force-push and no history
+rewrite.
 
 **For a tracker project, and only for one, the run pushes,** because the project is shared by definition: a merge that stayed on one laptop would be a run
 reporting `merged` for work nobody else can see. It is three commands: `pull --ff-only origin refs/heads/<base>` before each item's worktree,
@@ -236,9 +237,9 @@ reporting `merged` for work nobody else can see. It is three commands: `pull --f
 and never degrades:** a denied MERGE degrades the run to branch mode because nothing landed
 ([merge-failures.md](../../skills/backlog-orchestrate/references/merge-failures.md)), but a push follows a merge that has, and `branched` would be false.
 
-**PR mode adds no fourth git command.** Its base is the run branch, so the same push publishes that branch and the per-item pull is skipped. Its one extra remote
-write is the finish's `gh pr create`, run by the driver in a Bash call of its own; a person merges the PR
-([PR mode drains onto a run branch](#pr-mode-drains-onto-a-run-branch-and-opens-one-pr-per-run)).
+**PR mode adds no fourth git command.** Its base is the run branch, so the same push publishes that branch and the per-item pull is skipped. Its one extra
+remote write is the finish's `gh pr create`, run by the driver in a Bash call of its own; a person merges the PR ([PR mode drains onto a run
+branch](#pr-mode-drains-onto-a-run-branch-and-opens-one-pr-per-run)).
 
 **Execute's `pr` mode is the same argument applied to a tree execute owns.** `--finish pr --base <ref>` (the sheet's Finish picker, or typed) makes
 `.worktrees/execute-<id>` on `execute/<id>` from local `<base>`, a name that never collides with the orchestrator's, or reuses a clean linked worktree with no
@@ -250,26 +251,26 @@ with what a tracker project pushes early and what a takeover must prove, is
 
 **Groom's `pr` mode is the same argument applied to a third tree.** A groom on disk reached a base only when a person committed it, and a tracker plan had
 nothing to review. `--finish pr --base <ref>` makes `.worktrees/groom-<id>` on `groom/<id>` (`<id>` with no `#`), writes the groom there, commits once, pushes
-and opens one PR; no `backlog-reviewer` runs, because a plan is read as the PR, and it never merges. A tick never passes a finish, and `tick.mjs` reads that tree
-and branch name as "this item's groom is taken" ([groom's pr-mode.md](../../skills/backlog-groom/references/pr-mode.md)).
+and opens one PR; no `backlog-reviewer` runs, because a plan is read as the PR, and it never merges. A tick never passes a finish, and `tick.mjs` reads that
+tree and branch name as "this item's groom is taken" ([groom's pr-mode.md](../../skills/backlog-groom/references/pr-mode.md)).
 
-**Arming GitHub auto-merge is not the skill merging, which is why the headline says "into a base".** With `--auto-merge` (ticked by a person, accepted only with
-finish `pr`; `--fix` only beside it) either skill, once its PR is open and any claim released, runs `gh pr merge <pr> --auto --<method>` and waits, bounded, for
-GitHub to land it behind the repository's own branch protection. What stays forbidden is `gh pr merge` without `--auto`, a `git merge` into a base, a force-push
-and an admin override; the `--fix` loop's `git merge origin/<base>` merges the base into the PR's own branch. When to arm, and the bounds, are in
+**Arming GitHub auto-merge is not the skill merging, which is why the headline says "into a base".** With `--auto-merge` (asked for by a person, accepted only
+with finish `pr`; `--fix` only beside it) either skill, once its PR is open and any claim released, runs `gh pr merge <pr> --auto --<method>` and waits,
+bounded, for GitHub to land it behind the repository's own branch protection. What stays forbidden is `gh pr merge` without `--auto`, a `git merge` into a base,
+a force-push and an admin override; the `--fix` loop's `git merge origin/<base>` merges the base into the PR's own branch. When to arm, and the bounds, are in
 [auto-merge.md](../../skills/backlog-execute/references/auto-merge.md), one file both skills read. Execute's `--low-risk-auto-merge` is a gate in front of the
 same procedure: only a diff that `tools/low-risk.mjs` calls low-risk arms, and every other outcome arms nothing.
 
 **Continuing parked work keeps every limit above and loosens three habits, each only on its own flag** (`backlog-resolve`'s): `--continue-from` starts from the
-parked `backlog/<id>` or an earlier `execute/<id>`, `--fix-rounds` moves the fix limit and `--open-with-findings` opens a PR its own review rejects. What execute
-may do to git does not grow ([continue-from.md](../../skills/backlog-execute/references/continue-from.md)). Three choices there are not obvious:
+parked `backlog/<id>` or an earlier `execute/<id>`, `--fix-rounds` moves the fix limit and `--open-with-findings` opens a PR its own review rejects. What
+execute may do to git does not grow ([continue-from.md](../../skills/backlog-execute/references/continue-from.md)). Three choices there are not obvious:
 
 - **The parked change arrives as one commit, not as its history.** The parked branch was cut from a run branch, so its history carries other items' commits, and
   none has the `Execute-Base:` line a takeover on another machine demands.
 - **A later press merges instead of squashing**, because the branch may be on the remote by then and rewriting it would need a force-push. It may resolve a
   mechanical conflict where a takeover may not: a person asked for this item to be finished, while a takeover happens unasked.
-- **A red check counts as a fix round**, because that is how the orchestrator counted when it parked the item, and the number picked on **Resolve parked** has to
-  mean the same in both places.
+- **A red check counts as a fix round**, because that is how the orchestrator counted when it parked the item, and the number picked on **Resolve parked** has
+  to mean the same in both places.
 
 ## The merge happens in whichever tree holds the base, and the run removes only the tree it made
 
@@ -289,10 +290,11 @@ second tree's HEAD moves under the first, and an unattended run cannot know what
 **The run removes a base worktree only if it created it** (`baseTree.created`). A tree a person made is theirs and may hold uncommitted work.
 
 **"The main tree" and "the tree holding `main`" are not synonyms.** The main tree is the project's original checkout; the base tree is wherever `<base>` is now.
-Both merge preconditions, and **every cleanup command that follows a merge**, run in the base tree. `git branch -d` and `git diff HEAD^1 HEAD` contain no tree
-but are wholly HEAD-relative, and run from the project root on a `--base` run they read `main`: `branch -d` refused a merged branch, and the driver was told
-that proved the merge had not happened (bug-38). A refusal is evidence of a missing merge only from the base tree. The line is whether a command *depends on* the
-HEAD of the tree it runs in, never whether it names it; `orchestrate-prompts.test.mjs` holds the driver's project-root `git` commands to a closed allowlist.
+Both merge preconditions, and **every cleanup command that follows a merge** and depends on a HEAD, run in the base tree. `git branch -d` and `git diff HEAD^1
+HEAD` contain no tree but are wholly HEAD-relative, and run from the project root on a `--base` run they read `main`: `branch -d` refused a merged branch, and
+the driver was told that proved the merge had not happened (bug-38). A refusal is evidence of a missing merge only from the base tree. The line is whether a
+command *depends on* the HEAD of the tree it runs in, never whether it names it; `orchestrate-prompts.test.mjs` holds the driver's project-root `git` commands
+to a closed allowlist.
 
 **The base must be an existing local branch, spelled in a shell-inert shape**, checked at the endpoint (`resolveBase`), so a bad request spawns nothing, and
 again at `init` (`assertUsableBase`), because a terminal is not the endpoint. A run merges into its base and only a local branch can move, so a tag, a SHA, a
@@ -356,12 +358,13 @@ stays `merged`: work done twice is visible, work lost behind a closed issue is n
 
 **The driver opens the PR; the tool composes and records it** (`pr-draft`, then `gh pr create`, then `pr --url`). The tool makes no GitHub call, so a refused
 `gh` is seen in the driver's own Bash call. A failed or denied `gh pr create` is not a park and does not change the finish status. No PR opens on `paused`,
-because the run resumes onto the same branch. A `pr` run that merged nothing leaves no run branch behind, unless it holds commits or a tree has it checked out.
+because the run resumes onto the same branch. A `pr` run that merged nothing leaves no run branch behind, unless it is paused, the branch holds commits or a
+tree has it checked out.
 
 ## Question mode is run-scoped, and it only ever takes effect in a headless run
 
-`QuestionMode` is `decide | park`. It travels merge mode's route: the `orchestrateDefaultQuestionMode` setting (default `park`), the sheet, the spawn prompt's
-` --question-mode decide`, `init`, one `run.json` field. It is one field, not three, because nothing moves it mid-run. `park` is the default and appends nothing;
+`QuestionMode` is `decide | park`. It travels merge mode's route: the `orchestrateDefaultQuestionMode` setting (default `park`), the sheet, the spawn prompt's `
+--question-mode decide`, `init`, one `run.json` field. It is one field, not three, because nothing moves it mid-run. `park` is the default and appends nothing;
 an absent value means `park` and an unusable one is a 400, never clamped, because the value is read out of the archive months later.
 
 **The two modes are identical whenever `AskUserQuestion` is reachable**: the run asks once in both, and the mode governs only the unanswered branch. Want
