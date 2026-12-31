@@ -433,9 +433,10 @@ cd <tree> && node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" comme
 cd <tree> && node "${CLAUDE_PLUGIN_ROOT}/skills/backlog/tools/backlog.mjs" stop <id> --keep-started
 ```
 
-The claim covered the work and the review; the `in-review` label takes over the moment pushed work exists, so no gate — an orchestrator run on any machine,
-the board's Run — executes the item again while its PR is open. `--keep-started` is inert in tracker mode; it is the archive spelling. **A failed label write
-undoes nothing** — the comment and the release still run — and the final message says the guard is missing, with the `review <id> on` command.
+The claim covered the work, the review and every earlier push (§6's and each fix round's); the `in-review` label takes over after this last push, so no gate —
+an orchestrator run on any machine, the board's Run — executes the item again while its PR is open. `--keep-started` is inert in tracker mode; it is the
+archive spelling. **A failed label write undoes nothing** — the comment and the release still run — and the final message says the guard is missing, with the
+`review <id> on` command.
 
 ### When a step is refused
 

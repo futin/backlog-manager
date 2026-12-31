@@ -15,10 +15,10 @@ import type { RegistryService } from '../../server/src/registry/registry.service
 /**
  * #411 — the `in-review` label is lifted by derivation once the work it guards has landed on the default branch.
  *
- * The label is put on by execute's `pr` mode after a push, and nothing took it off when the PR merged with `Refs #<n>` rather than `Closes #<n>` (#266 after
- * PR #362): the issue stayed open, every gate read `inReview`, and the card said "a PR is open for this item" with no PR open. The fix reads the PRs the
- * issues endpoint already returns, so these cases drive the poller through a fake `fetch` exactly as `tracker-poll.test.ts` does, and read the answer through
- * `reviewLifted` and, end to end, through `GithubSource.list` and the one gate every surface shares.
+ * Execute's `pr` mode puts `in-review` on after its last push (§8), and nothing took it off when the PR merged with `Refs #<n>` rather than `Closes #<n>`
+ * (#266 after PR #362): the issue stayed open, every gate read `inReview`, and the card said "a PR is open for this item" with no PR open. The fix
+ * reads the PRs the issues endpoint already returns, so these cases drive the poller through a fake `fetch` exactly as `tracker-poll.test.ts` does, and read
+ * the answer through `reviewLifted` and, end to end, through `GithubSource.list` and the one gate every surface shares.
  */
 
 const dirs: string[] = [];

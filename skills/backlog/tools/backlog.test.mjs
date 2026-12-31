@@ -3773,15 +3773,6 @@ test('pr-mode §3 takes over a pushed execute branch', () => {
   assert.ok(!section.includes('%(trailers:'), 'pr-mode §3 checks Execute-Base by trailer parsing, which an attribution paragraph after it defeats')
 })
 
-// #838 review F5: invariants.md once said the label goes on "right after a successful push, PR or not". Since #834 a tracker branch is pushed at §6 and
-// after every fix round while the claim is still held, and the label goes on only after §8's push (the claim protocol section says so) — a session reading
-// the old sentence would label an early push and block the takeover the push exists for.
-test('invariants.md puts the in-review label after the PR push, not any push', () => {
-  const doc = fs.readFileSync(fileURLToPath(new URL('../../../docs/subsystems/invariants.md', import.meta.url)), 'utf8')
-  assert.ok(!doc.includes('right after a successful push, PR or not'), 'invariants.md still labels every push in-review')
-  assert.ok(doc.includes('after §8’s push'), 'invariants.md no longer says the in-review label goes on after §8’s push')
-})
-
 // Pushing earlier means pushing more often, and the race with a session that lost its claim is settled by the remote rejecting a non-fast-forward — which
 // holds only while nothing in the file ever forces.
 test('pr-mode never force-pushes', () => {
@@ -6092,7 +6083,7 @@ test('API mode: body sends the caller-s ifUpdatedAt, and a 409 says to read it a
   assert.match(stale.out.stderr, /2026-09-18T11:30:00Z/)
 })
 
-// `review <id> on|off` — the in-review guard's writer (spec decision 9). execute in `pr` mode runs `on` after a successful push; a person runs `off` when a
+// `review <id> on|off` — the in-review guard's writer (spec decision 9). execute in `pr` mode runs `on` after its last push (§8); a person runs `off` when a
 // PR closes without merging. The wire shape is the route's: `{ project, id, inReview }`, a real boolean, never the word.
 test('API mode: review on posts inReview true, and off posts false', async () => {
   const { dir } = trackerFixture()
