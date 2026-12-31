@@ -2,7 +2,7 @@
 paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/agent.ts", "skills/backlog-retro/tools/lib/paths.mjs", "skills/backlog-retro/tools/lib/reviews.mjs", "server/src/agents/agents.*.ts", "server/src/agents/orchestrate-args.service.ts", "server/src/tracker/map-issue.ts", "client/src/lib/remote-starting.ts", "client/src/components/RunControls.tsx", "server/src/agents/watchdog.service.ts"]
 ---
 
-# Rules scoped to these paths, mechanism included — CLAUDE.md repeats only the cross-cutting ones' headlines; the reasoning is in docs/subsystems/invariants.md
+# Rules scoped to these paths — CLAUDE.md repeats only the cross-cutting ones' headlines; a reason is at the enforcing code or in docs/subsystems/invariants.md
 
 - **The orchestrator's run file has exactly one writer, one reader — the same relationship the registry has.**
   `skills/backlog-orchestrate/tools/orchestrate.mjs` writes `run.json` (under `$BM_ORCH_HOME`, else `~/.backlog-manager/orchestrator/`);
@@ -10,34 +10,17 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   it; only an archived run file's parse is memoed. Only directories under `orchHome()` are project dirs. A command that can run beside another one of the same
   run must write through `mutateRun`, with no subprocess or network call under the lock. Why:
   [invariants.md](docs/subsystems/invariants.md#the-orchestrators-run-file-has-exactly-one-writer-one-reader--the-same-relationship-the-registry-has)
-- **Remote runs ride beside `runs`, never in it** (task-48). `OrchestratorRunsPayload.remote` is other machines' runs on a tracker project, derived by
-  `RemoteRunsService` from the poller's cached claim comments — never from a file, no cache or request of its own. `OrchestratorService.runs()` fills `[]` and
-  the controller overwrites it, so the `RUN_IN_PROGRESS_CODE` lock, `runClaimBlock` and the watchdog stay local-only and two machines never block each other.
-  A derived run whose `runId` any local run file carries (current or archived, by name through `archivedRunFiles`) is DROPPED, never merged; `project` is this
-  machine's registry path, the first of `projects`, which holds every checkout of the repo registered here: ask `runIsOf(run, project)`
-  (`shared/agent.ts`), never `run.project ===` (#1028, `test/guards/remote-run-project.test.ts`);
-  status is the newest `finished` stamp unless ANOTHER claim heartbeated after it, else `running` — a crashed remote run stays
-  crashed. A remote item keeps every verification entry's `cmd` and `ok` but a `tail` on its LAST entry only, every earlier one `''` (`lastTailOnly`, #761);
-  a current driver publishes `''` for that one too (#1030, next to `claimStateOf`), and the sheet says `output is on <host>` under a red row without one.
-  Its `queue` is only what the run has CLAIMED, so count it over `RemoteRun.queueTotal` (`queueTotalOf`, `client/src/lib/remote-run.ts`), the length its claims
-  publish in `ClaimRun.queueTotal`; `null` is an older driver, drawn `N of M claimed`. A remote row is read-only: no `RunControls`, no `archive/run` fetch. Why:
+- **Remote runs ride beside `runs`, never in it** (task-48). `OrchestratorRunsPayload.remote` is other machines' runs on a tracker project, derived from the
+  poller's cached claim comments (`remote-runs.util.ts`): never from a file, no cache or request of its own. `OrchestratorService.runs()` fills `[]` and only
+  the controller overwrites it, so the `RUN_IN_PROGRESS_CODE` lock, `runClaimBlock` and the watchdog stay local-only. Drop, never merge, a derived run that any
+  local run file carries, current or archived. Status is the newest `finished` stamp's unless another claim heartbeated after it, else `running`. `project` is
+  this machine's registry path; ask `runIsOf(run, project)` (`shared/agent.ts`), never `run.project ===` (#1028). Count a remote queue with `queueTotalOf`,
+  never `queue.length` (`null` is an older driver, drawn `N of M claimed`). Send a verification `tail` on an item's last entry only (#761), and publish none
+  (#1030). A remote row is read-only: no `RunControls`, no `archive/run` fetch. Why:
   [invariants.md](docs/subsystems/invariants.md#remote-runs-ride-beside-runs-never-in-it)
-- **A launch sent to another machine rides in `remoteStarting`, never in `starting`, and blocks only the item or machine it names.**
-  `RemoteStartingService` (`server/src/orchestrator/remote-starting.service.ts`) is a SEPARATE memory-only map, never a second kind of entry in
-  `StartingRunsService`'s `starting`, because `runClaimBlock` and the local expiry (bug-21, bug-57) read `starting` and would let a launch on another machine
-  block home's own Orchestrate. It rides in the runs payload's `remoteStarting` beside `starting`, as `remote` rides beside `runs`, and is lost on restart; the
-  remote session's claim is the durable trace. Two keys: a card dispatch is (project, item) — `markItem`/`itemBlock`, `kind: 'dispatch'` — and blocks a second
-  launch of THAT ITEM to any machine, home included; a remote orchestrate is (repo, machine) — `markProject`/`projectBlock`, `kind: 'orchestrate'`, keyed by
-  `orchestrateScope` so that a second checkout is the same drain (#1028) — and
-  blocks only a second remote orchestrate of that repo to that machine, never home and never another machine. So a remote launch never blocks a local RUN; it
-  does block one ITEM until its claim shows. A launch whose spawn outcome is unknown is marked too (#877). Each entry copies the machine's claim `host` at mark
-  time, and an item entry the highest claim comment id on the issue then (its floor); a capture marks none. It dies on the first of: a claim by that host on the
-  item, live or released, above the floor and made since the launch was sent (less `CLAIM_HEARTBEAT_SKEW_MS`: the stamp is that machine's clock); a remote run
-  of that repo on that host started at or after `requestedAt`; or `RUN_STALE_MS`. Only `list` applies
-  the second and deletes what all three retire; `itemBlock` applies the first and age, `projectBlock` age alone. A dashboard's rename moves its marks and its
-  dispatch records to the new name (`renameMachine`, called by `upsertEntry` after the write, #1027), and a launch in flight across one records the
-  new name (`renameMark` before the machine is read, `nameSince` at every write or check by name). Why:
-  [invariants.md](docs/subsystems/invariants.md#a-launch-sent-to-another-machine-rides-in-remotestarting-never-in-starting)
+- **A launch sent to another machine rides in `remoteStarting`, never in `starting`, and blocks only the item or machine it names.** Memory only. A card
+  dispatch blocks that item on every machine, home included; a remote orchestrate blocks only another remote orchestrate of that repo, from any checkout
+  (#1028), to that machine. An unknown spawn outcome is marked too (#877), a capture never. `remote-starting.service.ts`'s class comment says when entries die.
 - **A run's sidecars are archived beside its run file, under a name derived from the archive path and stored nowhere.** `init` takes both names from one
   `archiveStem`; the mover is a denylist (`run.json`, `runs/`, `stale-plans.json`), never an allowlist; sidecars move first, `run.json` renames last; nothing is
   overwritten, a failed move never fails `init`, and orphans stay. It then prunes to 20 sidecar directories, never a run file. In the server only
@@ -67,33 +50,18 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   already landed, so `branched` would be false. PR mode pushes its run branch through that same push and adds no fourth git command; its one extra remote
   write is the finish's `gh pr create`, run by the driver in a Bash call of its own, never by the tool. Why:
   [invariants.md](docs/subsystems/invariants.md#backlog-orchestrate-is-the-only-skill-that-merges-into-a-base-execute-and-groom-commit-and-push-only-in-pr-mode-and-may-arm-github-auto-merge)
-- **On a tracker project the DRIVER owns each item's claim, and the execute session never touches the issue** (task-47). The run claims at
-  `stage <n> preflight` — before the worktree exists — and again on a `stage` out of `parked` to a non-release stage (#250), and at a `parked` or
-  `needs-answers` stop of an item it never claimed or whose claim was handed over, since the hold is read off that claim (lost to another holder → `skipped`;
-  any other refusal → the stop is written, one stderr line), and at a `stage` out of a `needs-answers` whose claim was handed over to a non-release stage — with `phase: 'execute'` and a
-  `ClaimRun` naming the run; it publishes the queue item as `ClaimState`
-  through `heartbeat` from every command that changes one (`stage`, `usage`, `verify`, `assume`, `watch`'s tick); and it releases at a terminal stage
-  (`merged`, `branched`, `failed`, `skipped`, `parked`, `ungroomed` — never `needs-answers`), billing `executeElapsed`/`executeTokens` on top of the counters
-  it reads first — less `claimBilled`, the usage a re-claim's seed already carries (#267), so a park and re-claim bill the pre-park spend once. **`abort` releases too, with the reason `aborted`** (bug-40): a torn-down run passes through no terminal stage, and an unreleased claim is
-  not repaired by going stale — the mapper reads `started`/`phase` off any unreleased claim, fresh or stale, so the item's dispatch control stays disabled on
-  every machine until a person intervenes. Since #240 that loop lives in `finish`, which `abort` ends with: every status but `paused` releases what the
-  run still holds — a `needs-answers` item's claim on an ordinary `done`/`failed` finish — with the reason `finished`, or `aborted` on an abort. The released set is the one `heartbeat` already uses ("still holds": `claim` set and the stage not one that
-  released it), the reason is deliberately NOT a `RunStage`, and the release runs before `finish` stamps `finished` on one of the same claims. **A failed heartbeat or release is one stderr line and never fails the command** — `run.json` is the journal of record and the claim is a
-  published copy — while a failed CLOSE is exit `9` with nothing written (a `pr` run's `landedAt` aside), because it is the only record anywhere that the item is done. A 409 naming ANOTHER
-  run skips the item (exit `0`, `claimed elsewhere`); a resumed driver re-claims its own run's items and the SERVER makes that a takeover, by `run.runId`.
-  The exception is a `needs-answers` item whose claim ended since the stop (`stopHandedOver`): it is not claimed, and its `claim` stays marked `handedOver`, so
-  nothing beats or releases it while `finished` can still be stamped on it.
-  The takeover's new claim has no stage, so `claim` heartbeats every item it took, and `finish` heartbeats a `needs-answers` one right before its release: the
-  hold is read off that stage.
-  The dispatched `backlog-execute` session runs none of `start`/`stop`/`heartbeat`/`move`/`comment`: it writes its `## Outcome` to the path the
-  `[orchestrator-run … outcome <path>]` marker names, and `orchestrate.mjs snapshot <n>` turns that plus the issue body into the one file the reviewer and
-  `verify` read. Inside a run a tracker item's id is its **bare issue number**. Task-48 added three publishes, all best-effort: `finish` stamps
-  `finished` on the last-touched claimed item, `attention` posts a `<!-- bm:attention kind=… run=… -->` comment with an `@mention` (its marker and the
-  server's `ATTENTION_LINE` agree through a source-reading guard, never an import), and `heartbeat`, like every beat of `keepalive`, heartbeats every claim the
-  run still holds. **What is published is readable by anybody on a public repo (#1030):** `claimStateOf` sends each verification row's `cmd` and `ok` with
-  `tail: ''` and paths relative to the project root, and a park the tool words itself goes through `parkWithTexts(itemId, local, published)` — the run file
-  gets the local text, the issue the published one, which holds no path, file name or line git printed. `reconcile`
-  reads each item's claim and suggests `skip` for another run's live one; a files run's output is byte-identical. Why:
+- **On a tracker project the DRIVER owns each item's claim, and the execute session never touches the issue** (task-47). The dispatched session runs none of
+  `start`/`stop`/`heartbeat`/`move`/`comment`: it writes its `## Outcome` to the path the run marker names, and `snapshot` joins that to the issue body for the
+  reviewer and `verify`. The driver claims at `preflight`; again when work leaves `parked`, or a `needs-answers` it holds no claim for, for a non-release stage
+  (#250); and at a `parked`/`needs-answers` stop holding none. A claim another holder has skips the item (exit `0`); at a stop, any other refusal writes the
+  stop with one stderr line. Release at a terminal stage, never at `needs-answers`; `finish` releases what is still held on every status but `paused` (#240),
+  before it stamps `finished`, and `abort` through it, after it takes the lease (bug-40, bug-42). The reason, `finished` or `aborted`, is never a `RunStage`.
+  Every beat reaches every held claim. A `needs-answers` claim that ended since the stop is not claimed again: it stays marked `handedOver`, unbeaten and
+  unreleased, and `finished` can still be stamped on it. A takeover by `run.runId` is the server's; its new claim has no stage, so `claim` beats it at once. A
+  failed heartbeat or release is one stderr line and never fails the command; a failed close is exit `9` with nothing written but a `pr` run's `landedAt`. A
+  release bills only what the claim's seed does not already carry (#267). Publish nothing the public may not read: `claimStateOf` and `parkWithTexts` (#1030).
+  The `attention` marker and the server's `ATTENTION_LINE` agree through a guard, never an import. Inside a run a tracker item is its bare issue number.
+  `reconcile` suggests `skip` for another run's live claim. Why:
   [invariants.md](docs/subsystems/invariants.md#the-driver-owns-a-tracker-items-claim-for-the-whole-item)
 - **The merge happens in whichever tree holds the base, and the run removes only the tree it made.** git refuses one branch in two trees and `--force` is not
   the way round it, so `orchestrate.mjs merge-check <id>` resolves the site per merge (and runs both preconditions, and records `baseTree: { path, created }`):
@@ -155,20 +123,16 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   `mutateRun`.** A reattached branch leaves it as it was, since its tip holds the item's work. `null` or absent means unknown, never the base; a failed read is
   one stderr line, exit `0`. No claim carries it. Its one reader is `backlog-resolve`.
 - **`orchestrate.mjs` is always invoked from the project root, never from inside a per-item worktree.** Every command but `init` walks up from its cwd and
-  **refuses** a linked worktree (exit `1`, naming the worktree and the project root); `init` runs the same refusal over `--project`. The discriminator is a
-  `commondir` entry in the `gitdir:` target, not "`.git` is a file". Worktree-scoped flags (`stage --worktree`/`--branch`, `verify --cwd`) are exempt. Why:
-  [invariants.md](docs/subsystems/invariants.md#orchestratemjs-is-always-invoked-from-the-project-root-never-from-inside-a-per-item-worktree)
-- **Story points gate only where a person sets a limit, and a run records the score each item had when it started.** `init` writes `RunQueueItem.points` for
-  every item (`null`
-  for none) from the text the gate itself reads — `<base>`'s committed file, the working copy where there is no git view, the tracker's row — so a score that is
-  not committed yet filters the Orchestrate sheet and is recorded as `null`. `plan --json` rows carry it too. No verdict, order, hoist or `--max` count reads
-  it, here or in `shared/agent.ts` and the server's ladders; `tick.mjs` reads an item's own score, and only under a limit a person set (`maxPoints`). The
-  recorded score's one reader is the retro's `totals.byPoints`. Why:
-  [invariants.md](docs/subsystems/invariants.md#story-points-gate-only-where-a-person-sets-a-limit-and-they-are-relative-to-one-project)
-- **A `runner-fix:` item is hoisted to the front of the queue, and the marker is read at `<base>`.** A human's judgement written during grooming, never a path
-  heuristic; presence hoists, only `false` opts out; `parseItemForGate` reads it; the partition is stable, outranks bugs-then-tasks and runs before `--max`;
-  `--ids` is hoisted too, a hand order included. SKILL.md §9: after a merged runner fix, follow the repo's SKILL.md **and** `orchestrate.mjs` — both or neither.
-  Inert for the _next_ run until push + `pnpm run plugin:sync`. Why:
+  refuses a linked worktree (exit `1`, naming the worktree and the project root); `init` refuses the same over `--project`. The test is a `commondir` entry in the
+  `gitdir:` target, not "`.git` is a file". Worktree-scoped flags (`stage --worktree`/`--branch`, `verify --cwd`) are exempt.
+- **Story points gate only where a person sets a limit, and a run records the score each item had when it started.** No verdict, order, hoist or `--max` count
+  reads one; `tick.mjs` does only under a set `maxPoints`. Build in no default limit. `init` writes `RunQueueItem.points` (`null` for none, never `0`) from the
+  text the gate reads (`<base>`'s file, the working copy where git has no view, the tracker's row), so an uncommitted score is `null`. Only `totals.byPoints`
+  reads it.
+- **A `runner-fix:` item is hoisted to the front of the queue, and the marker is read at `<base>`.** A person marks it at grooming, never a path heuristic;
+  presence hoists and only `false` opts out (`parseItemForGate`; a tracker item's label). The partition is stable, outranks bugs-then-tasks, covers `--ids` and a
+  hand order, runs before `--max` and leaves the gate alone. After a merged runner fix follow the repo's `SKILL.md` **and** `orchestrate.mjs`, both or neither;
+  it reaches the next run only after push and `pnpm run plugin:sync`. Why:
   [invariants.md](docs/subsystems/invariants.md#a-runner-fix-item-is-hoisted-to-the-front-of-the-queue-and-the-marker-is-read-at-base)
 - **A pause request lives in a server-owned file the tool reads at its two dispatch gates; `paused` is a fifth run status and `unpause` its only way back to
   `running`.** `server/src/orchestrator/pause-control.util.ts` writes it, never `run.json`, and `POST /api/agents/pause` is origin-guarded and independent of
@@ -188,14 +152,11 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   never one summed figure; identity is `kind` + `loop`, both from the file name, never `sessionId`. Absence is a value: no result event writes no entry, a
   renamed numeric field reads `null` never `0`, and `usage` stays optional so an older run renders nothing rather than `$0.00`. Why:
   [invariants.md](docs/subsystems/invariants.md#a-sessions-cost-is-recorded-per-transcript-and-a-transcripts-identity-is-its-file-name)
-- **`orchestrator:queued` is a plan, never a claim: the driver adds it, the claim and the Stop remove it, and no reader treats it as exclusion.** Adds:
-  `orchestrate.mjs init` on a tracker project, to every queue item as built (already cut to `--max`), through `POST /api/items/queue` — the driver's only way to
-  the label. Removes: `GithubSource.claim` on a WON claim, in the same step that adds `in-progress` (a lost claim removes nothing); the driver on a skip (an item
-  reaching a release stage it never claimed); `finish` and `cmdAbort`, over `unclaimedQueueItems`; and `AgentsService.stop`, which sweeps the run file's
-  never-claimed items through the item writer BEFORE the abort spawns, reports what it could not clear in `StopResult.unqueueFailed`, and never fails the stop.
-  A pause removes nothing. Every driver write goes through `trackerQueueLabel`, which never throws and never moves an exit code: one stderr line per refused
-  item, ONE line for the whole batch, ending it, when the API is down or stalls (#806). No gate, queue builder, preflight or claim reads the label; the mapper
-  sets `BacklogItem.queued` and only the card reads it, as `queuedReading`'s `'live' | 'stale' | null`. A `files` project makes no label call on any path. Why:
+- **`orchestrator:queued` is a plan, never a claim: the driver adds it, the claim and the Stop remove it, and no reader treats it as exclusion.** Add it at
+  `init` only, to the queue as built (already cut to `--max`), through `POST /api/items/queue`. A won claim removes it (`GithubSource.claim`, never a lost one),
+  the driver on a skip, `finish` on every status but `paused` (so `abort` too), and `AgentsService.stop` before the abort spawns, which never fails the stop and
+  reports what it could not clear in `StopResult.unqueueFailed`. A pause removes nothing. No gate, queue builder, preflight or claim reads it; only the card
+  does. Every driver write goes through `trackerQueueLabel`, which never throws or changes an exit code. A `files` project makes no label call. Why:
   [invariants.md](docs/subsystems/invariants.md#orchestratorqueued-is-a-plan-never-a-claim)
 - **The server's `orchestrator/` module is a read-only view of the run-state directory**, save the one file it writes there (`pause-control.util.ts`) and, in the database, the watchdog config and the tracker sync intervals `POST /api/trackers/sync` (`tracker-sync.controller.ts`) writes.
 - **An item a session is grooming or executing is gated `ungroomed`, its reason first.** `inProgressGate` is the outermost gate of both sources. Its rule,

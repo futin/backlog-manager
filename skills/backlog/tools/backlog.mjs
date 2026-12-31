@@ -1351,7 +1351,8 @@ const itemNumberOf = (item) => Number(/\d+$/.exec(item.id)?.[0] ?? 0)
 //
 // Execute tokens never choose here (#1006), because the counter is a bill, not a size, and what it covers differs from item to item: a hand-run or ticked execute
 // counts its own subagents, reviewers included; an orchestrated one does not, since the driver dispatches the reviewers; and a killed session is counted by
-// nobody. Nothing on the item says which of the three it was, so two such numbers do not compare.
+// nobody. Nothing on the item says which of the three it was, so two such numbers do not compare: two items with the same score once read 189,021 and
+// 4,005,905 tokens.
 export function pickPointsRefs(finished) {
   const newerFirst = (a, b) => (a.created === b.created ? itemNumberOf(b) - itemNumberOf(a) : a.created < b.created ? 1 : -1)
   return POINTS.flatMap((points) => {

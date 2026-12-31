@@ -2240,6 +2240,9 @@ function applyStaleMarks(gated, marks) {
 // — nobody chose the order it arrives in, and exempting `--ids` would defeat
 // the hoist on the one surface CLAUDE.md tells you to start runs from.
 //
+// An order a person did arrange on that sheet is hoisted over too: executing a marked item repairs machinery the rest of the run depends on, whoever arranged
+// the queue.
+//
 // The gate itself is untouched: membership and verdicts are decided before
 // this function is reached, and this only reorders. An ungroomed marked item
 // therefore hoists too and appears first in the preview labelled `ungroomed` —
@@ -2994,7 +2997,8 @@ function trackerRelease(run, item, reason, counters = undefined) {
  *
  * Advisory, and so best-effort in the strongest sense this file has (§3.2):
  * the label is not state the run ever reads back — no gate, queue builder or
- * claim looks at it — so a write that did not land costs a reader one wrong
+ * claim looks at it, and it is not the assignee, which says who last worked the
+ * issue and would make a planned item look like a worked one — so a write that did not land costs a reader one wrong
  * hint, where failing or parking over it would trade real work for that
  * hint. This function never throws and never changes a command's exit code.
  *
@@ -4849,7 +4853,9 @@ function trackerLogin() {
  * entry, and it is the journal of record, so a failure is one stderr line and
  * never a failure of the command. The comment is what turns the board's strip
  * badge into a phone notification, through the `@mention` — omitted, rather
- * than guessed, when no login is known.
+ * than guessed, when no login is known. Known risk: the token is the user's own,
+ * and GitHub may not notify a user of their own mention; the fix for that is a
+ * GitHub App identity, not a workaround here.
  */
 function trackerAttention(run, itemId, kind, detail) {
   try {

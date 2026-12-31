@@ -418,6 +418,9 @@ export interface BacklogItem {
    * nothing on a card, and never read as `0`, because an item nobody has scored is not a small one. No dispatch or orchestrator gate reads it. Three limits a
    * person sets do: the Board's `Max points` filter, the Orchestrate sheet's points filter, and a tick's `maxPoints` (`TickConfig`), which leaves an item above
    * it, or one nobody has scored, unexecuted.
+   *
+   * No limit is built in, because a score is a guess made before the work: a gate nobody chose would turn a wrong guess into an item that never runs, or push a
+   * groom to write the number that gets its item through, and the number would stop meaning anything.
    */
   points?: Points;
   /**
@@ -3499,7 +3502,7 @@ export type RemoteRun = OrchestratorRun & {
   /**
    * Every registered path of the repo on this machine, in registry order, `project` first (#1028). A claim names a repo, not a checkout, so the run is each
    * checkout's alike: a reader that compared `project` answered "no run here" for the second one, and the launch lock let a second driver into the repo.
-   * One entry in the common case; never empty.
+   * One entry in the common case; never empty. One row per checkout was the other option, and would have counted one run twice in every list and total.
    */
   projects: string[];
   /**
