@@ -542,7 +542,10 @@ export function archiveStem(archiveDir, runId) {
 
 // Moves a finished run's SIDECAR artefacts out of the flat, project-scoped
 // state directory and into `destDir` (`runs/<stem>/`, the sibling of that
-// run's archived `<stem>.json`). Everything under `<dir>` moves EXCEPT three
+// run's archived `<stem>.json`). Sidecars are keyed by item id, so left flat a
+// later run's dispatch of the same item overwrites the first attempt's
+// transcript, reviewer report and verify output without a word; that has lost
+// all but the last log of an item three runs took. Everything under `<dir>` moves EXCEPT three
 // names: `run.json`, which cmdInit renames itself moments later, `runs`, the
 // archive folder this would otherwise bury inside its own newest entry, and
 // `stale-plans.json` (#322), which is not a run's sidecar at all but
@@ -693,8 +696,10 @@ export function pruneArchivedSidecars(archiveDir, keep) {
 //
 // Keyed by the PLAN's hash rather than cleared by anybody, and that is the
 // whole of how a mark goes away: a re-groom rewrites `## Plan`, the hash moves,
-// and the entry — still on disk — simply stops matching. There is no "clear"
-// verb and no second writer for one to need. The next `--plan-stale` for the
+// and the entry — still on disk — simply stops matching. The hash leaves out the
+// line endings and the `bm:groomed-at` footer, so re-stamping or rewriting the
+// same plan clears nothing. There is no "clear" verb, which would be a second
+// way to dispatch the same stale plan, and no second writer for one to need. The next `--plan-stale` for the
 // same id replaces the entry, which is the prune.
 //
 // Project-level state rather than a run's sidecar, so `archiveSidecars` leaves
@@ -4131,7 +4136,7 @@ function cmdInit(argv) {
   // meaning for every later command, "the branch this run merges into", and the target moves to `prTarget`.
   const runBranch = mergeMode === 'pr' ? mintRunBranch(project, base) : null;
 
-  // A non-running existing run (done/aborted/failed) is archived rather
+  // A non-running existing run (done/aborted/failed/paused) is archived rather
   // than discarded: `runs/<stem>.json` is the only place a finished run's
   // full history survives once run.json itself is about to be replaced, and
   // `runs/<stem>/` beside it is the only place that run's SIDECARS survive
@@ -4143,7 +4148,10 @@ function cmdInit(argv) {
   // their own. By the time execution reaches here, `queue` above has
   // already been built and validated successfully — so none of this can run
   // only to be followed by a throw that leaves the project without any
-  // run.json at all.
+  // run.json at all. With no run.json there is no run to name, so flat
+  // sidecars left by a run that never wrote one are not moved, a deliberate
+  // non-goal: `runs/orphan-<new runId>/` would file them under a run that
+  // never produced them.
   if (existing) {
     const archiveDir = runsArchiveDir(dir);
     fs.mkdirSync(archiveDir, { recursive: true });

@@ -283,7 +283,7 @@ const RUN_ID_RE = /^run-\d{8}-\d{6}(-\d+)?$/;
  * `runs/` is a mixed listing, and every non-`.json` entry in it is one run's
  * archived evidence — never a run of its own. Do not "simplify" this filter
  * away: without it every archived run is counted twice by `countPastRuns`
- * (the number RunDrawer prints as "<n> past runs") and read twice by
+ * (the `pastRuns` number on the live payload) and read twice by
  * `archive()`, whose second read hands a directory to `readFileSync` and
  * logs an EISDIR warning per archived run per request.
  *

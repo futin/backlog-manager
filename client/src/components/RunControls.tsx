@@ -18,12 +18,12 @@ import type { OrchestratorRun, RunQueueItem, RunWatchdog } from '../../../shared
  * pane (`runs/RunDetail.tsx`). task-37 deleted the first — the run's detail is
  * the Runs page's own sheet now, never a second copy on the Board — and
  * task-38 collapsed the board's remaining Resume affordances (the crashed
- * strip's and the paused strip's) into this one component, drawn in the Runs
- * detail sheet's HEAD. So there is one host, and it is the only place any run
- * state offers a Resume: **exactly one Resume per run state, never two to keep
- * in agreement.** The component nevertheless stays at the top level rather
- * than moving under `runs/` — it is read from a lazy chunk, and
- * `lib/view-keys.ts` sits at the top level for the same reason.
+ * strip's and the paused strip's) into this one component. It has two hosts,
+ * the Runs detail sheet's HEAD (`runs/RunDetail.tsx`) and a crashed row on the
+ * Watchdog page (`runs/WatchdogMonitor.tsx`), and both take the same gate. The
+ * component stays at the top level rather than moving under `runs/` — it is
+ * read from a lazy chunk, and `lib/view-keys.ts` sits at the top level for the
+ * same reason.
  * A copy per host would be two hand-written renderings of one table, which
  * is precisely the failure `watchdogStoodDown`'s own doc comment records: a
  * rule that lived as two expressions that merely agreed survived a whole
@@ -49,7 +49,7 @@ import type { OrchestratorRun, RunQueueItem, RunWatchdog } from '../../../shared
  * after each). A second, branch-local state variable would be a synchronous guard that does not cover every branch, which is no guard at all.
  *
  * Everything below is decided from the `run` entry alone. The host passes no
- * hint about which controls to show, so a second host could not disagree.
+ * hint about which controls to show, so the two hosts cannot disagree.
  */
 
 /** The only fields of a runs-payload entry this component reads — a `Pick`

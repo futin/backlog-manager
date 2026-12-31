@@ -20,197 +20,43 @@ is left as it is, copied to `registry.json.corrupt-<ts>`, with the registration 
 
 ## The orchestrator's run file has exactly one writer, one reader — the same relationship the registry has
 
-The run file (`run.json`) is `orchestrate.mjs`'s entire state model for one project's queue — the queue itself, each item's stage, the attention list,
-timestamps — and every other consumer treats it as strictly read-only. `server/src/orchestrator/orchestrator.service.ts` re-derives `orchHome()` with its own
-copy of the same function rather than importing the `.mjs` tool (a Nest service cannot import one), so the two implementations are pinned to resolve identically
-by a comment on each side, not by the type system — the risk that comment names directly: a mismatch would have the board watching an empty directory while the
-CLI writes real runs a few characters away. `OrchestratorService.runs()` calls `orchHome()` fresh on every request and never caches — echoing RegistryService's
-own reason for the same choice (a skill can act on its file at any moment; a cache would show something stale) but for an even more time-sensitive case: a
-running `orchestrate.mjs` re-stamps `run.json` on every heartbeat, and the entire point of `GET /api/orchestrator/runs` is to let the board watch that happen
-live — a cache would show a run frozen at whatever moment the server last happened to read it. Neither the server nor the client ever writes a byte of it;
-`orchestrate.mjs`'s own "Hard limits" section states the rule for the skill side too — never hand-edit the run file, never `rm` it to get past an exit code `4`,
-never write it from the server or the client.
+`run.json` is `orchestrate.mjs`'s whole state for one project's queue: the queue, each item's stage, the attention list and the timestamps. It lives in
+`$BM_ORCH_HOME/<encodeURIComponent(project)>/`, else `~/.backlog-manager/orchestrator/…`, and only that tool writes it. The server, the client through the
+server, and the other skills' tools that open it (the tick, `backlog-execute`, `backlog-resolve`, `backlog-retro`) only read. Nobody edits it by hand or removes
+it to get past an exit `4`. The server holds its own copy of `orchHome()`, because a Nest service cannot import the `.mjs` tool, and `run-home-twin.test.ts`
+covers the skills' copies, not this one, so change both: a drifted one leaves the board watching an empty directory. The server reads `run.json` fresh on every
+request, because a live run re-stamps it on every heartbeat.
 
-One writer is not one writer PROCESS: `verify` runs detached beside the driver's `watch`, and each used to do a blind read-modify-write of the same file, so a
-heartbeat that read before verify's write and wrote after it put the item's old `verification` array back (#349). Both go through `mutateRun`, which
-holds `<dir>/run.json.lock` (created `wx`, stamped with the pid) across the re-read and the write; a lock whose pid is dead or whose stamp is older than 30 s
-is broken, and a waiter past `BM_RUN_LOCK_TIMEOUT_MS` (default 5000) exits `1` naming the lock with nothing written. `writeRunAtomic` alone is atomic per
-write, never serialised across writes — a further writer that can run concurrently with these goes through `mutateRun` too. The reader never takes the lock.
+One writer is not one writer process. `verify` runs detached beside the driver's `watch`, and blind read-modify-writes there lost a `verification` array (#349),
+so a command that can run beside another writes through `mutateRun` (`run.json.lock`), and `abort` takes the same lock around its takeover and applies what its
+teardown collected to a fresh read (#427). The reader never takes the lock.
 
-`abort` and `finish` are that case (#427). `abort` runs beside a live driver's `watch` by design (bug-54) and a hand-run one beside a `verify`, and it used to
-read once, spend its whole teardown in subprocesses, and write that read back — so whatever landed in between, a `verification` array or a heartbeat, was lost.
-`mutateRun` forbids a subprocess under the lock, so abort does not hold one across the teardown: its opening read, both bug-54 refusals and `takeOverRun` are one
-`withRunLock` section, the teardown runs outside it and only COLLECTS (attention entries, each item's session id and signalled pid), and one `mutateRun` at the end
-applies those to a fresh read. A session id fills an empty field and never replaces one, because the file's value is the newer fact. `finish` is a plain
-`mutateRun`, with its branch removal and tracker publishes outside it. A lock past its deadline is exit `1` before abort signals or removes anything.
+`RunQueueItem.cutCommit` is the sha a new item branch was cut at, for a later session that has to tell the item's own commits from the ones its base already
+held (#251). `null`, or no field, means unknown, never the base.
 
-**The run file says where each item was cut from** (#251). `RunQueueItem.cutCommit` is the full sha of the base at the moment `worktree <id>` made the item's
-branch. A session that continues a parked item later has to tell the item's own commits from the ones its base already held, and nothing else says that
-reliably: a `pr` run's branch is deleted once its pull request is merged, a squash merge leaves none of its commits on the target, and the run branch's name
-may be used again. It is read inside the new tree right after the add, not at `init`, because the base moves while a run works. A reattached branch is never
-recorded: its tip already holds the item's work, so recording it would make that work look like the base's. `null`, and the field's absence in an older file,
-both mean unknown, and a failed read leaves `null` with one stderr line, because nothing in the run itself depends on it.
-
-`stage`, `attention`, `assume` and `heartbeat` joined them with `keepalive` (#951), the helper that stamps the run while a review holds the driver's
-foreground. Until then the driver was their only caller and nothing ran beside them; now a beat can land between any one's read and its write, and either blind
-write loses the other's — a `stage` put back to `reviewing`, a `fixLoops` count undone, an attention entry gone. Each still validates, spawns and calls the API
-outside the lock and applies only its own change to the read it takes under it. `keepalive` decides under the same lock whether to beat at all, so it can never
-stamp an item that has just left `reviewing`.
-
-The same one reader now also covers `runs/`, the archive directory `cmdInit` writes to when a new run supersedes a finished one (`archiveStem`,
-`orchestrate.mjs`) — before this feature nothing ever read it back, so a project's whole run history sat on disk with no surface showing it beyond the drawer's
-own `pastRuns` count. `OrchestratorService.archive()` walks every project directory under `orchHome()`, reading both `run.json` and every `runs/*.json` sibling
-through the same skip-and-warn parse `runs()` already used for the current file alone (`readOneRunAsync`, the `readOneRun` twin whose file read yields the event loop,
-#751 — 288 archived files read synchronously held every other request, the 5 s runs poll included), and returns them flattened across all projects with
-`current: boolean` marking which entry is the active `run.json` — a run file's own contents say nothing about where it lives (`runId`/`status`/`startedAt` are
-identical in shape whether the file is `run.json` or `runs/<runId>.json`), so the flag is the only way a client can tell "the run still being superseded" from
-"one of however many came before it." Verification tails are stripped to `{cmd, ok}` (`VerificationSummary`, `shared/types.ts`) before the payload leaves the
-service, because a tail is roughly 90% of a run file's bytes — a real 19KB file is mostly test output — and `archive()` has to hold every run a project has ever
-produced in one response rather than just its current one; `archivedRun(project, runId)` exists for the one run a reader actually opens, and serves that file
-in full, tail included, repaired by `sanitizeRun`.
-Two guards run before either caller-supplied value reaches the filesystem: `RUN_ID_RE` (`^run-\d{8}-\d{6}(-\d+)?$`) rejects anything
-not shaped like a run id, closing off traversal before the first `path.join`, and `encodeURIComponent(project)` is then checked for string equality against an
-entry `projectDirNames(orchHome())` actually returned — the same allowlist-by-listing shape `server/src/items/allow.util.ts` uses for item bodies, so an
-unregistered project path is never joined into a probe, only compared against names the filesystem already listed. Every failure this can produce — a malformed
-runId, an unknown project, no archived file and no matching `run.json` either — collapses to the same `null`, and the controller turns all of them into the same
-404: `GET /api/items/body`'s own stance, that the caller has no business learning which check failed. Both new methods call `orchHome()` fresh per request
-exactly as `runs()` does — the single-writer rule above is untouched by any of this; `orchestrate.mjs` remains the only process that ever writes a byte under
-`orchHome()`, this service only reads more of what was already there.
-
-**`archive()` memoes each archived file's parse, and only that** (#761). The archive grows with every run and nothing prunes run files, so re-reading and
-re-parsing all of them on every request cost about 118 ms at 57 files on 2026-12-10, and would cost several times that at the 288 one machine holds. The
-"never cached" reason above is about `run.json`, which changes under a live run on every heartbeat; an archived `runs/<stem>.json` is written once, by
-`cmdInit`'s rename, and nothing writes it again. So `OrchestratorService.archiveMemo` keeps each archived file's tail-stripped entry keyed by path, valid
-while its `(mtimeMs, size)` match a `stat` taken on every request — a file replaced anyway is re-read. A failed read or parse is never memoed and drops any
-earlier entry for that path, so a corrupt file is read again on every request; every path the latest call did not list is pruned at its end, so a deleted
-file or project leaves the memo and the map never outgrows the archive on disk. `run.json` never enters it, and neither `archivedRun()` (one file, in full,
-fresh) nor `localRunIds()` (names only) reads it.
-
-**Only directories under `orchHome()` are project dirs** (#761). Since #628 the usage holds (`usage-hold*.json` and, for a moment, a temp file) live in
-`orchHome()` too, and listing it as a project made `runs()` warn about an unreadable `run.json` on every 5 s poll. `projectDirNames` lists with
-`withFileTypes` and keeps directories, never filtering by name, because a name filter would miss the next file put beside them. A directory with no `run.json`
-still warns: that is a real oddity in a project dir.
-
-**A bad run file is one warning, not one per read** (#934). The board polls `runs()` every 5 s, so one corrupt `run.json` used to be a log line per poll until
-somebody repaired it. `RunFileWarnings`, one per `OrchestratorService`, remembers the last message per file and logs a new or changed one only; a file that
-reads well, or a project directory that is gone, is forgotten, so the same fault coming back is logged again. `runs()`, `archive()` and `archivedRun()` share
-it. What they return did not change: a bad file is still skipped on every read.
-
-### A run's sidecars are archived beside its run file (task-31)
-
-Until task-31, `cmdInit` archived `run.json` and nothing else. Everything else a run produced — `<dir>/logs/`, `<dir>/reviews/`, `<dir>/verify/`,
-`<dir>/questions/`, and `<dir>/prompts/`, at the time a directory one driver had invented for itself — stayed flat and project-scoped, keyed by **item id**. An
-item dispatched again in a later run therefore overwrote its own first attempt's transcript, reviewer report and verify output, silently. That is not
-hypothetical: bug-2 in this repo ran in three runs and task-9 in claude-agents-dashboard in two, and only the last log of each survives.
-
-`init` now moves that run's sidecars into `runs/<stem>/` at the same moment it moves its run file to `runs/<stem>.json`. Both names come from one `archiveStem`
-call, which is why nothing in the run file records where the evidence went: the two artefacts are siblings minted from one stem, so the location is derived from
-the archive path exactly the way "Groomed" and "Board-versus-Archive" are derived rather than stored. A `sidecarDir` field would be a second copy of a fact the
-path already carries, and the run file has one writer precisely so there is one authority per fact.
-
-**A denylist of three, not an allowlist of five.** The mover skips `run.json` (renamed by `cmdInit` itself moments later), `runs` (which it would otherwise bury
-inside its own newest entry) and `stale-plans.json` (#322 — project-level state that outlives every run, not a run's sidecar: archiving it with the run that
-filed it would unmark every item at the very next `init`), and moves everything else. The sidecar directories are created by _drivers following SKILL.md prose_
-(`mkdir -p "<dir>/logs"`), never by the tool, so the set of names is open by construction — `prompts/` first existed on exactly one project on this machine
-because one driver invented it unprompted, and bug-31 then made it prescribed — SKILL.md §5 and §7 now name `prompts/<id>-retry-1.txt` and
-`prompts/<id>-fix-<n>.txt` as the way a run-composed prompt reaches a resumed session at all. The denylist carried that change without an edit, which is the
-property it was chosen for. An allowlist minted today would silently drop whatever the next prose edit names, which is the very evidence loss this exists to
-close. Excluding `runs/` enforces a rule SKILL.md §2 already states ("stay out of `<dir>/runs/`") rather than inventing one.
-
-**Sidecars move first, `run.json` renames last, and the order is the design.** A crash between the two leaves the sidecars under `runs/<stem>/` with `run.json`
-still flat and still `done` — so the next `init` resolves the _same_ stem (`archiveStem` checks `<stem>.json` alone, which is still free), merges whatever
-sidecars remain into the directory already there, and completes the rename. Self-repairing. The other order is not: renaming the run file first and crashing
-leaves `existing === null` on the next init, so the whole archive block never runs again and the sidecars are overwritten by the very run that was supposed to
-preserve them. This is also why the collision check is deliberately _not_ widened to "`<stem>.json` **or** `<stem>/` is free" — that would split one run's
-evidence across `<stem>/` and `<stem>-2.json` permanently, turning the repair into the failure. A name already present in the destination is skipped with a
-stderr warning and never overwritten; `renameSync` onto an existing name is an error on some platforms and a silent replace on others, and neither is a thing to
-do to archived evidence.
-
-**Best-effort, never fatal.** Each move is its own `try`; a failure warns and the archive continues. `init`'s contract is that a bad call writes nothing and a
-good call ends with a valid `run.json`, and failing a real run over evidence bookkeeping would trade the run for a filing error.
-
-**The newest 20 sidecar directories are kept; every run file is kept** (#710). The mover was built without its pruning half, while SKILL.md, `recovery.md`
-and a test comment all said the logs are pruned long before the run history is — so `runs/` grew until the disk filled: 143 MB for 20 runs on one machine
-on 2026-12-07, 111 MB of it a single driver's `<dir>/tmp` scratch the denylist carried along. `init` now calls `pruneArchivedSidecars` right after the run
-file's rename, never between the two moves, so the interrupted-archive repair above is never pruned mid-repair. It considers only directories named like a
-stem (`run-YYYYMMDD-HHMMSS[-n]`), orders them by timestamp and then by the suffix as a number (`-10` after `-9`), and removes everything past the newest
-`ARCHIVED_SIDECARS_KEPT`, warning and continuing on any failure. Run files stay because they are what the server reads (`archivedRunFiles`) and about 20 KB
-each; sidecars are the bulk, and backlog-retro's `sidecarRoots` already tolerates a missing root. A count, not an age, so a rarely run project keeps its last
-runs' evidence however old.
-
-**Why moving a live child's pid file is safe.** `logs/<id>.pid` and `verify/<id>.pid` can name a process that is still running when a run dies. They are safe to
-move for one reason only: `init` refuses any run whose status still reads `running` — fresh or stale — with exit `4`, and `init` is the only command that
-archives anything. A crashed run stays `running` until a `--resume` or `--abort` deals with it, so no later run can sweep a resume's paths out from under it.
-`references/recovery.md` says this at the point a resume reads those flat paths, because that is where a reader needs it.
-
-**Orphaned sidecars are a deliberate non-goal.** Archiving happens inside `if (existing)`; with no `run.json` there is no run to name, so flat sidecars left by
-a run that never wrote a run file are not moved and can still be overwritten. Inventing `runs/orphan-<newRunId>/` would file evidence under a run id that never
-produced it, and a run that left no record of itself has no better name to offer.
-
-**One filter, two readers, server side.** `runs/` is a mixed listing of files and directories for the first time, and both readers of it were wrong the moment
-it became one: `countPastRuns` returned `readdirSync(...).length`, so the drawer would print "4 past runs" for two, and `archive()` handed every entry to
-`readOneRun`, whose `readFileSync` throws `EISDIR` on a directory and logs a skip warning per archived run per request — on a route the Runs view fetches on
-mount and on every window focus. `archivedRunFiles` is the single implementation of "which entries under `runs/` are run files", read by both, for the reason
-`isStale`/`leavesBoard` are one function: two expressions that merely agree are two chances to disagree later. `archivedRun()` needs no filter at all, because
-it probes the exact path `runs/<runId>.json`, which a sibling directory named `<runId>` can never answer to.
-
-## A stale-plan mark is keyed by the plan's hash, so a re-groom clears it and nothing else does
-
-#322. An execute session that finds its plan contradicted by the code writes an Outcome whose first line is `Plan no longer holds: …`; `inspect` reports that
-line as `planStale`, the driver stages the item `ungroomed --plan-stale`, and that stage files a mark in `stale-plans.json` in the project's run-state
-directory. The stage takes no `--note`: it re-reads the line from the Outcome `inspect` read, through the same function, because the line is the session's prose
-and prose a run did not compose never rides a command line (bug-31) — one apostrophe in it would break the driver's shell call. `orchestrate.mjs` is the file's
-only writer and its only reader — the gate in `buildGatedQueue`, shared by `plan` and `init`, on both the files and the tracker path — the same relationship the
-tool already has with everything else under that directory; the server's run-state reader never opens it.
-
-The key is the sha256 of the plan's own text (`## Plan` for a task, `## Fix` for a bug), trimmed, CRLF normalised and with the `bm:groomed-at` footer stripped,
-read from the bytes the gate reads: at `<base>` in a files project, from the API in a tracker one. A mark whose hash still matches turns a `ready` or
-`needs-answers` verdict `ungroomed` with the reason `plan no longer holds (run <runId>, <date>): <detail> — re-groom it`; a mark whose hash does not match is
-ignored. That is the whole clearing mechanism, deliberately: a re-groom changes the plan's words and so the hash, while a re-stamp of the anchor, a line-ending
-rewrite or a heartbeat changes nothing a person decided. A "clear" verb would be a second way to dispatch the same stale plan, which is the failure this exists
-to stop — before it, the next run's gate read the item `ready` and dispatched it again.
-
-The mark is filed after the run file is written, and its hash is computed before either write, so a refused stage leaves neither. `plan` reads the file without
-ever creating the run-state directory, and an absent, empty or malformed file reads as no marks: failing open costs at most one session, because execute's own
-`drift` re-check is the backstop. `archiveSidecars` names the file in its denylist (above), and nothing in this task removes the worktree or branch an item
-staged this way keeps — `cleanup` still refuses every stage but `merged`/`branched`.
+A superseded run is archived under `runs/` as `<stem>.json`, written once, and `init` moves that run's sidecars into the directory `<stem>/` beside it. No run
+file records where the evidence went: the location is derived from the archive path. So a reader takes only the `.json` entries of `runs/` as runs, and must
+cope with a run that has no sidecar directory, never made or since pruned (`init` keeps only the newest ones, #710). Only directories under `orchHome()` are
+project directories, because other files live there too (#761). `GET /api/orchestrator/runs` and the archive routes skip a run file that does not read or parse,
+and an orchestrate launch refuses over a damaged `run.json` (#1027).
 
 ## The Claude usage-limit hold has one writer, and a hold counts against nothing
 
-#628. A session cut off by the account's Claude usage limit exits like a crash: no `## Outcome`, an empty final message, a transcript ending in an error
-result. Read as a failure it cost a retry, a park or a `fixLoops` round, and every item behind it in the queue hit the same limit within seconds and parked the
-same way — a whole run burnt in a minute and a morning of work for a person to unwind, while the board's watchdog spent its attempts resuming a driver that
-would only be cut off again. The limit is the one failure that fixes itself on a known clock, so the answer is to wait for the reset and continue the same
-session where it stopped, and to start no other agent work on that account until then.
+A session cut off by the account's Claude usage limit looks like a crash. Read as one, it burnt a whole run in a minute: every item behind it hit the same limit
+and parked (#628). So the wait for the reset is a record on disk, and until it passes the driver, the watchdog and the tick start no new work on that account.
 
-`<orchHome>/usage-hold-<accountUuid>.json` is the record of that wait, one file per Claude account, and `orchestrate.mjs` (`writeUsageHold`) is the files' one
-writer — called by `watch` and
-`inspect` when a transcript ends on the limit, the same relationship the tool has with `run.json`. `until` is the reset the transcript announced, clamped to a
-plausible window and marked `resetKnown: false` when clamped or absent, because a precise-looking clock on a guess is a promise nothing can keep. A write never
-shortens a later hold still in the future: another session may have hit the weekly window while this one only knows its five-hour reset. `detectedAt` is the
-transcript's mtime, never the clock, so a driver that resumes hours later and re-reads the old transcript derives the same hold — already past — and continues
-the item instead of waiting again.
+`<orchHome>/usage-hold-<accountUuid>.json` holds `{ until, resetKnown, detectedAt, rateLimitType, message, source: { project, runId, itemId, transcript } }`,
+one file per Claude account, because two accounts on one machine have two limits. Only `orchestrate.mjs` writes it, from `watch` and `inspect`. `usage-hold.json`
+is the file for a writer that cannot tell its own account, and the one an older installed skill writes, so every reader counts it for every account and the later
+`until` wins. A reader that cannot tell which account it asks for counts every file. A missing, corrupt or past file is no hold, and nothing clears one but a
+person deleting it. A server older than the per-account files does not see them, so the stack is rebuilt before `pnpm run plugin:sync`.
 
-**One file per account, because two accounts on one machine have two limits.** With a single file the later reset of one account stopped the other's work. The
-writer files a hold under the login it runs on itself (`ownAccountUuid`: `oauthAccount.accountUuid` in `$CLAUDE_CONFIG_DIR/.claude.json`, else the home's). A
-config folder that is set but has no usable login is "cannot tell", never the home's login, which is another account. `usage-hold.json` is the file for "cannot
-tell", and the one an older installed skill writes, so every reader counts it for every account and the later `until` wins. A reader that cannot tell which
-account it asks for counts every file: starting on a spent account loses a session, waiting costs minutes. A server older than the per-account files does not
-see them, so the stack is rebuilt before `pnpm run plugin:sync`.
+The server and the tick each read the files through their own copy of the tool's rule, because a skill's tools and the server import nothing from each other
+(`test/guards/usage-hold-twin.test.ts`). The server also counts the home dashboard's usage meter as a hold, read by the watchdog's sweep alone.
 
-Every reader is a twin (`readHoldFiles` in the server, `readUsageHoldTwin` in the tick's `tick-hold.mjs`, run side by side by
-`test/guards/usage-hold-twin.test.ts`), because a skill's tools import nothing from `server/` and the server imports nothing from a skill, and every
-reader treats a missing, corrupt or past file as no hold: failing open costs at
-most one cut-off session, which writes the hold again. Nothing clears a file but a person deleting it, and nothing needs to — a past `until` is no hold.
-
-A hold counts against nothing. `watch`'s exit `12` is its own, and a limited item is staged nowhere, records no attention entry and moves no retry slot or
-`fixLoops`; its continuation is `--resume`d under a `limit-<n>` transcript name so its cost is recorded under its own slot. The watchdog logs one `held` event
-per outage and spawns nothing while the hold is on, and the first resume after it is not counted against `attempts`, so a run that hits the limit twice still
-reads zero attempts spent on it — counting would exhaust the watchdog on a run that was never failing. A tick answers `idle` while the hold is on, which moves
-no breaker streak. The server's second source, the home dashboard's usage meter, is read only by the watchdog's sweep (one read per account per sweep, only
-while spawning
-is enabled and a run is running, behind `BM_AGENTS` and the health answer) and stored for `USAGE_FRESH_MS` for the runs route, which reads no meter itself: the
-route is polled every five seconds by every open board, and a meter read per poll would be an outbound call per poll.
+A hold counts against nothing. A limited item is staged nowhere, records no attention entry and moves no retry slot or `fixLoops` (`watch` answers exit `12`);
+the watchdog resumes nothing on a held account and does not count the first resume after the hold against `attempts`; a tick answers `idle` and moves no breaker
+streak.
 
 ## `~/.backlog-manager/retro/` has exactly one writer, and the retro never writes run state
 
@@ -303,30 +149,11 @@ that nothing in the server has to write the tick home.
 
 ## A pause request is a file the server writes and the tool reads
 
-**task-17.** Most of `~/.backlog-manager/` travels tool → server: `backlog.mjs` writes `registry.json`, `orchestrate.mjs` writes `run.json`, and
-this server reads both and writes neither. The pause request travels the other way, as three files under `settings/` do that the server writes and a skill's
-tool reads: `tick.json` (`tick-breaker.mjs`), `review.json` (`review.mjs`) and `headless.json` (`orchestrate.mjs`). Those are standing settings; a pause request
-is addressed to one run and is read where that run would dispatch — the server writes
-`~/.backlog-manager/settings/orchestrator-control/<encodeURIComponent(project)>.json` (`{ runId, requestedAt, kind }` since bug-39 — see "A stop is the
-control file's second kind" below; atomically, `$BM_ORCH_CONTROL_HOME` to override), and `skills/backlog-orchestrate/tools/orchestrate.mjs` reads it at its
-two dispatch gates.
+A pause starts in a browser and has to reach a headless session that may be minutes into a `claude -p` child. It cannot be a field on `run.json`, which has one
+writer, so the server writes `~/.backlog-manager/settings/orchestrator-control/<encodeURIComponent(project)>.json` (`$BM_ORCH_CONTROL_HOME` to override) as
+`{ runId, requestedAt, kind }` and `orchestrate.mjs` reads it. `kind` is `'pause'` or `'stop'` (next section), and **absent means `'pause'`**.
 
-`POST /api/agents/pause` (`{ project, cancel? }`, origin-guarded, **independent of `BM_AGENTS`** and never calling the dashboard — a pause is a fact on this
-machine's disk, and gating it on that switch would mean a run started while agents were on could never be stopped after they were turned off) writes
-`~/.backlog-manager/settings/orchestrator-control/<encodeURIComponent(project)>.json` — `{ runId, requestedAt, kind: 'pause' }`, `$BM_ORCH_CONTROL_HOME` to
-override. The `kind` key is bug-39's; **absent means `'pause'`**, so every file written before it existed goes on meaning what it always meant.
-
-**Why `settings/`, when it is not a setting.** That subdirectory is already the read-write nested mount inside an otherwise read-only `~/.backlog-manager` (see
-"The watchdog spawns; it never writes the run file" below) — it is the only ground this process can write in the container. A control directory anywhere else
-would either be unwritable there or need a second nested mount for one small file, and a second mount is a deployment fact a future reader has to discover the
-hard way. The directory is chosen for writability; the name overstates what it holds, and `pause-control.util.ts`'s own header says so out loud.
-
-**Why a file and not a field on `run.json`.** That file has exactly one writer. A pause request starts in a browser, reaches this server, and has to arrive at a
-headless session that may be minutes into a `claude -p` child; the filesystem is the only channel between those two processes. A second writer on `run.json`
-would trade a well-understood single-writer guarantee — the thing the orchestrator's whole crash recovery rests on — for a lost-update race against a run
-re-stamping its own heartbeat every few turns.
-
-**The effectiveness predicate is derived on both sides, never stored:**
+A pause is in effect, on both sides and stored on neither, when
 
 ```
 control.runId === run.runId &&
@@ -334,223 +161,50 @@ Date.parse(control.requestedAt) > Date.parse(run.unpausedAt ?? run.startedAt) &&
 control.kind !== 'stop'
 ```
 
-(The third clause is bug-39's, and it is what makes the two predicates DISJOINT rather than nested — `stopRequestEffective` is the same first two clauses plus
-`kind === 'stop'`.)
+A missing or unparseable file, `runId`, `requestedAt` or date means not in effect, without throwing. `runId` keeps a request from pausing the project's next
+run, and the date clause is what retires it: `unpause` stamps `unpausedAt` past it, so a resumed run does not depend on the file being deleted. `cancel: true`
+withdraws a pause by deleting it.
 
-Missing file, unparseable file, missing or non-string field, unparseable date → not effective, on both sides, without throwing. The `runId` clause stops a
-request that outlived its run from pausing the NEXT run of the same project. The timestamp clause is what RETIRES a request: `unpause` stamps `unpausedAt`, the
-request falls behind it, and a resumed run does not pause itself again at its first dispatch gate — forever, which is what a delete-only retirement would have
-risked, since `resume()`'s own `clearPauseRequest` is tidiness and a spawn that never reaches the session leaves the file behind. Derived rather than stored for
-the reason the watchdog's `exhausted` flag is: a stored verdict whose inputs all move underneath it is the bug class, not just that one bug. And a hand-typed
-`/backlog-orchestrate --resume` never passes through this server at all, so a verdict this server computed once could not be updated for it.
-
-**The gates live in the tool, and cover exactly two stages.** SKILL.md is re-read on every one of a run's several hundred turns and prose drifts across them; an
-exit code does not — the same division of labour the branch-mode `stage <id> merged` refusal already keeps. `preflight` and `dispatched` are the two calls that
-START work on an item: the first creates the worktree, the second spawns the child. Every stage past them describes an item already in flight, and refusing one
-would strand half-finished work in a worktree nobody is coming back to. "Stop at the next item boundary" is precisely the boundary those two calls sit on, and
-§4's own ordering (record the dispatch, then spawn) is what makes the second gate land before a child exists.
-
-**Only on a TRANSITION.** `item.stage !== stage` is part of the gate. A re-stamp of a stage the item already occupies — `stage <id> dispatched --session s1`
-after the child exists, which is exactly how §4 records a session id — must never be refused, or there would be a live `claude -p` process the run file has no
-id for. Strictly worse than letting the item run to its own end, which is what the run does before it finishes `paused`.
-
-**Exit `6`, not `1`.** A `1` means "this call was wrong, fix it and retry". A `6` means "this call was right and the run is being asked to stop": the reaction
-is a different command entirely, `finish --status paused`. Nothing is written on a `6`.
-
-**`unpause` is its own command.** `heartbeat` is a pure `updatedAt` re-stamp a run makes hundreds of times, and it must never change a status — folding "and
-un-pause if paused" into it would give every routine heartbeat the power to resurrect a run somebody deliberately stopped thirty seconds ago. `unpause` writes
-`status: 'running'`, `unpausedAt` and `updatedAt` from ONE clock reading: the first is what the predicate compares a request against and the second is what
-freshness is measured from, and two readings would open a window in which a request landing between them is judged against the wrong one.
-
-**The watchdog needs no change, and two tests say so.** The sweeper walks `running` runs; a paused run is not one. That is the whole reason `paused` is a fifth
-STATUS rather than a flag beside `running` — everything that already branches on "is this run still going" (the sweeper, `init`'s archive rule, `runClaimBlock`)
-gets the right answer for free. `test/watchdog/watchdog-sweep.test.ts` pins both halves: a paused run stands the sweeper down with one `idle` event, and a CRASHED run
-with a pause request waiting for it is still resumed — a request is not a pause, and a run that crashed before reaching a gate never saw it.
-
-**`init` archives a `paused` run like a `done` one.** It refuses only a file that still says `running`, so a person who gives up on resuming can start fresh
-without any special case.
-
-**The controls are one component on two surfaces, behind one gate.** `client/src/components/RunControls.tsx` was hosted by the board's run drawer and the Runs
-view's detail pane — two lazy chunks that may not import from each other, which is why it sits at the top level of `components/` like `lib/view-keys.ts` does.
-task-37 deleted the run drawer (the redesign's §8.3: the run's detail is the Runs page's own sheet, never a second copy on the Board), and the
-top-level placement is what let its two hosts of today compose it without moving it: the Runs detail head (`runs/RunDetail.tsx`) and a crashed row on the
-Watchdog page (`runs/WatchdogMonitor.tsx`). `resumeGate` (`shared/agent.ts`)
-is the single environment-half gate both hosts call, hoisted out of `BoardView`'s own three inline lines: two expressions that merely agree is the failure
-`watchdogStoodDown` already records.
-
-**Resume for a CRASHED run is behind `watchdogStoodDown`, wherever it is drawn,** because the watchdog may be about to spawn one itself. A paused run was never
-a watchdog subject. So `RunControls` draws Resume for a crashed run only once `watchdogStoodDown(run.watchdog)` is true, with Stop beside it either way, and
-the paused control carries no watchdog clause and no watchdog condition on its button. Do not "align" the two.
-
-It lived on `RunStrip`'s crashed strip until task-37, which deleted the strip; the redesign's §8.4.1 moves it to the Runs detail sheet's head, alongside the
-paused Resume that is already there, so neither state has two Resumes to keep in agreement.
-
-**`noteResume` keeps the poll alive for three minutes, and closes one gap without closing another.** `RESUME_POLL_GRACE_MS`
-(`client/src/hooks/useOrchestratorRuns.ts`) exists because a paused run is neither fresh nor running, so nothing else would poll it after a Resume click — and a
-resumed session takes ninety seconds to several minutes to reach its first heartbeat. It expires on its own so a resume that never started cannot pin a tab to
-polling. What it did NOT close, until bug-19: two browser tabs could both click Resume on the same run, since the `resuming` placeholder is per-tab state and
-`resume()` refused a _fresh_ run rather than a second resume of a stopped one. `AgentsService.resume()`'s lock (`resumeSpawnAt`) is what closes that; the mark's
-own job is unchanged.
-
-**The mark ends on `running` AND `fresh`, not on `running` alone** (bug-19). A crashed run _is_ `status: 'running'` with a stale heartbeat — that pair is
-`isCrashed` — so the original end condition was already satisfied the instant the mark was written on the one surface that most needed it. The crashed strip's
-Resume button came back on the very next payload, ~90s before the resumed session could possibly have heartbeated, and a person looking at an unchanged strip
-clicked again: that is occurrence 1 of bug-19, three spawns inside ten seconds. Freshness costs the paused case nothing, because `unpause` writes `status`,
-`unpausedAt` and `updatedAt` from one clock reading, so a just-unpaused run is fresh by construction.
+- The tool refuses `stage <id> preflight` and `stage <id> dispatched`, the two calls that start work on an item, with exit `6` and nothing written; the driver
+  then runs `finish --status paused`. Only a change of stage is refused, so a live child can still have its session id recorded.
+- `paused` is a run status of its own, not a flag beside `running`, so code that looks for `running` runs, the sweeper among them, passes it by.
+- `unpause` is the only way a paused run gets back to `running`. It writes `status`, `unpausedAt` and `updatedAt` from one clock reading; `heartbeat` never
+  changes a status.
+- `POST /api/agents/pause` (`{ project, cancel? }`) takes only a `running` run. It does not depend on `BM_AGENTS`, or a run started with agents on could not be
+  paused once they were off.
 
 ## A stop is the control file's second kind, and nothing resumes a stopped run
 
-**bug-39.** A pause is a cooperative request read at two dispatch gates; it stops a run at the next item boundary and it deliberately cannot strand
-half-finished work. It is therefore invisible to exactly the run a person most wants to stop — a session that is dead, or forty minutes into a build, reaches
-no boundary. The filing's own shape: a driver was killed by hand, `orchestrate.mjs abort` exited `7` ("is alive … and driven by session …") because the run
-FILE was still fresh, and the watchdog resumed the run before the heartbeat could age out. Three mechanisms, and none of them a stop.
+A pause acts only at the two dispatch gates, so it never reaches the run a person most wants to end: a dead session, or one forty minutes into a build. In
+bug-39 a driver was killed by hand, `abort` was refused because the run file still looked fresh, and the watchdog resumed the run. A stop is the recorded fact
+that a person ended this run, in the pause's file.
 
-The missing thing was a per-run fact meaning **a person ended this run** — not on the wire, not in the control file, not in the run file, not in the
-sweeper's inputs. This is that fact, in the one channel that already carries a word from the server to a single run.
+**The file.** `kind: 'stop'`, in effect by the pause's `runId` and date clauses, so the two predicates are disjoint: a stop is not a stronger pause, which would
+send it down the cooperative path it exists to avoid. A stop is final (#1027): it overwrites a pause, and the server refuses a pause or its `cancel` over an
+effective stop (409) or over a control file it cannot read (503). An earlier run's stop blocks nothing. An unrecognised `kind` reads as a pause.
 
-**`PauseRequest.kind` is `'pause' | 'stop'`, and absent means `'pause'`.** Every control file written before bug-39 lacks the key and means exactly what it
-has always meant. One control fact per project stays ONE FILE: a stop overwrites a pause, and nothing overwrites or deletes a stop its run must still act on
-(#1027). A pause and a pause's `cancel` are both a 409 there, `a stop cannot be withdrawn — the run is already being ended`, and the refusal sits in the two
-functions that write and clear the file (`EffectiveStopError`), so a resume's clean-up is held to it too. A control file that is there and
-cannot be read may hold a stop, so both functions refuse over it as well and the route answers a 503: a gate that fails closed. It was last write wins in
-both directions until then, and a second tab's Pause turned a stop into a pause the run then honoured by parking at a boundary. A stop left by an EARLIER run is not effective and blocks
-nothing. Two files would be two facts to reconcile and the reconciliation would be a third rule nobody reads. An unrecognised `kind` is
-DROPPED rather than refusing the file, which makes it read as a pause — the safe direction, since the worst a misread stop can then do is stop at a boundary
-instead of immediately.
+**The server.** `POST /api/agents/stop` takes a `running` run, fresh or stale, or a `paused` one (#305), and does not depend on `BM_AGENTS`. It records the
+stop, then tries one `/backlog-orchestrate --abort` spawn, for a run that looks alive too, which evicts a live driver through the run's lease. Only the record
+is guaranteed: once it is on file the answer is a 200 `{ stopRequested, abortSession, abortRefused, unqueueFailed? }`. A stop cannot be withdrawn, so `cancel:
+true` is a 409 and the board asks before it sends the stop (bug-53). The server refuses to resume a stopped run.
 
-**The two predicates are disjoint, on both sides of the boundary, and duplicated rather than shared** (a skill's `tools/` may never import from the server —
-the same reason `pauseRequestEffective` was already duplicated). `stopRequestEffective` is the pause predicate's two clauses — `runId` pins the run,
-`requestedAt` post-dates `unpausedAt ?? startedAt` — plus `kind === 'stop'`. A stop is NOT a stronger pause: if the pause predicate also answered `true`, the
-run would take the cooperative path (`finish --status paused`) for a request whose whole point is that the cooperative path is not reaching it.
+**The payload.** `stopRequested` rides the runs payload, from the same read of the control file as `pauseRequested`. The sweeper and the client both read that
+one field. It is not an input to `watchdogStoodDown`, whose being true is what offers a crashed run's Resume: under a stop the board offers no Resume and the
+sweeper spawns none.
 
-**`POST /api/agents/stop`** is `pause`'s sibling — `SameOriginPostGuard`, `@HttpCode(200)`, body rebuilt field by field, independent of `BM_AGENTS` (recording the fact must work on a machine whose launcher is off), and refused unless the project has a `running` run,
-**fresh or stale alike**, because a stale `running` run is the case this bug is about — **or a `paused` one** (#305). A paused run's driver has exited, but
-the run still holds claims, `orchestrator:queued` labels and parked worktrees that only an abort clears, and refusing it left two exits: a Resume spent only
-so that a Stop could follow it, or a hand-typed `--abort`. Admitting it puts a stop on file for a run nobody is driving, which the board's Resume already
-refused — so `orchestrate.mjs unpause` refuses an effective stop too, with exit `10` and nothing written, because an unpause stamps `unpausedAt` past the
-stop's `requestedAt` and would retire it without a word. Where it differs: it then attempts ONE spawn, through the gate
-`resume()` uses, of `/backlog-orchestrate --abort`.
+**The tool.**
 
-**Recording the fact and ending the run are two outcomes, and only the first is guaranteed.** The response is
-`{ stopRequested, abortSession, abortRefused }`, and a gate refusal or a spawn failure is not an error — the request is on disk, the sweeper is already
-standing down on it and `abort` will already take the lease on the strength of it, so the refusal rides back in `abortRefused` naming the one command a person
-can run instead. A 5xx here would tell a caller the stop did not land when the half that matters did. The tracker queue sweep that runs between the two
-halves (the orchestrator:queued spec, §3.1) is a third outcome held to the same rule: a refused label removal — or one not confirmed within the sweep's
-5 s budget — adds its id to an optional `unqueueFailed` and the stop proceeds, because the label is advisory and the `--abort` session repeats the sweep. When
-that session was refused nothing repeats it, so the board names the ids still carrying the label under the refusal (#883).
+- `stage` refuses every change and every re-stamp with exit `10`, nothing written. `10` means "stop now and run `--abort`", where the pause's `6` means "stop at
+  the next item boundary and finish". `unpause` refuses with it too, or it would retire the stop unnoticed.
+- `watch` signals the child by the pid it was given, records a session id it just read, and returns `10`.
+- With a stop on file, `abort` takes the lease even from a driver that still looks alive; `claim` never does. A live driver runs its own `--abort` beside the
+  spawned one, so the lease an abort takes is marked `driver.aborting` and another session's abort exits `7` on a fresh mark (bug-54). A hand-run terminal is
+  let through.
+- A force stop must reach a child whose driver is dead, so `abort` reads each unfinished item's pid from `<dir>/logs/<id>.pid`, which SKILL.md's launcher
+  writes, and only then from `RunQueueItem.pid` (bug-43). It signals only a live `claude` process.
 
-**A stop cannot be withdrawn, so it asks first (bug-53).** The route's `cancel: true` was copied from pause's along with the rest of its shape, and the board
-drew it as a `Cancel stop` chip — but a pause is a REQUEST the run honours at the next boundary, so withdrawing it genuinely returns the run to where it was,
-while a stop is an ACT that completes inside the request recording it: `stop()` awaits the `--abort` spawn before it returns, so by the time any withdrawal
-could arrive the child is signalled and the worktree is going. Deleting the control file then restored nothing and read as an undo. So `cancel: true` is a
-409, refused before the run is looked up, rather than dropped from the body — an old client still sends it, and a route that ignored the flag would read that
-click as a second stop, a second `--abort` into a run already ending. The protection moved to the only place it can work, BEFORE the request: the Stop chip
-opens `ui/Confirm`, which names the item it abandons and says the run cannot be resumed, and only its accept sends the POST.
-
-**The spawn is unconditional, not "only for a stale run", and that IS the force stop.** If the real driver is alive, the abort session's `takeOverRun` write
-evicts it: its next command hits `assertDriver`, exits `7`, and stops immediately. That is the lease working as designed rather than being worked around,
-which is also why this route needs no pid for the driver and no kill channel to one.
-
-**So one stop reaches a live run twice, and the TOOL — not this route — is where the two are reconciled** (bug-54). A live driver's `watch` returns `10` and
-the driver runs its own `--abort`, while the spawned session runs another; before bug-54 nothing told them apart, `--abort` being exempt from the lease on
-purpose, and on 2026-09-22 the spawned session read the driver's teardown in progress (`git status`: 51 deletions, no additions) as evidence about the
-child's work. Gating the spawn here on a live-looking `driver.at` was rejected: the client draws no second Stop once `stopRequested` is true, so a driver
-that dies between the skipped spawn and its next `watch` tick would leave a `running` run with a stop on file that no surface can end, and closing that needs
-a re-stop control and a stale-stop respawn rule — three layers to save one redundant session. Instead `abort` marks the lease it takes
-(`driver.aborting`, equal to its `at`), and a second abort from another identified session refuses with exit `7` on a mark fresher than `RUN_STALE_MS`, before
-writing anything; one on a run already `aborted` is a one-line no-op `0`. A stop's `force` overrides a driver's lease and never an abort's, because a stop is
-on file for both aborts. The same session, a hand-run terminal and a stale mark are the three exemptions: finishing your own interrupted abort, the person at
-the keyboard being the authority, and an abort that died mid-way not locking the run for longer than any other lease does. There is no lock under the
-read-modify-write; the two aborts arrive ~25s apart and a doubled abort stays safe, so a lock is not bought. `test/agents/agents-stop.test.ts` pins the spawn
-staying unconditional for a fresh run with a named driver, so a server-side liveness gate cannot come back without the re-stop control it needs.
-
-**`stopRequested: boolean` joins `pauseRequested` on the runs payload** — mandatory, derived per request from the SAME single control-file read (which is what
-makes the two mutually exclusive rather than merely usually so), stored nowhere, and `false` for a remote row. **Both sides read that one field; neither
-re-derives it, and it is deliberately NOT a third input to `watchdogStoodDown`.** That predicate answers "will the sweeper spawn", and the board renders its
-hand Resume on the same answer being TRUE — so folding a stop into it would offer a Resume on precisely the runs a person just stopped. One boolean on the
-wire, read verbatim by two readers, is stronger than two expressions that agree.
-
-**The coupling's biconditional narrows to an implication, and that is deliberate.** "The board offers a hand resume exactly when the sweeper will not spawn
-one" holds whenever no stop is on file; under a stop, neither side acts. The set of runs offering a Resume is now a SUBSET of the set the sweeper declines to
-spawn for, never a superset — which is the safe direction, and the only direction, since the hazard the coupling exists for is a second spawn.
-`test/watchdog/watchdog-coupling.test.tsx` and `test/watchdog/watchdog-sweep.test.ts` each sweep `COUPLING_ROWS` a second time under a stop rather than growing a
-`stopRequested` column: the answer does not vary by row, so a column would be one rule written out once per row.
-
-**Three readers in the tool, three different refusals.**
-
-- `stage` refuses **every** transition with exit `10`, nothing written — wider than the pause gate in both dimensions (every stage, and not only a
-  transition). A stop is allowed to abandon a half-finished worktree; that is the whole difference between it and a pause, and `abort`'s existing
-  marker-preservation rule (a worktree still carrying an in-progress `phase:` marker — in a tracker project, an item still staged `dispatched` (#265) — is LEFT
-  IN PLACE with an `attention` entry) is what keeps that safe. The
-  re-stamp exemption does not apply either: the pause gate exempts re-stamps so a live child always has its session id recorded, and under a stop the refused
-  `--pid` call costs the kill nothing, because `cmdAbort` reads that child's pid from `<dir>/logs/<id>.pid` instead (bug-43 — the child is NOT already dead
-  or about to be, which is what this sentence used to claim). Narrowing the gate to exempt a same-stage `--pid` re-stamp was weighed there and declined: a
-  second pid source leaves the gate's one rule — every transition, no exceptions — intact.
-- `watch` kills the child **by the pid it was given** and returns `10`. This is the one place in the system that holds a live child's pid, which is why the
-  kill belongs here and nowhere else; it is never a pattern, and the signal is `SIGTERM` because the child owns a transcript `usage`/`denials` still read.
-  The check runs BEFORE the tick's heartbeat write, so a run being stopped does not have its `updatedAt` pushed forward by the very tick that noticed.
-  **What that early return must not take with it is the session id** (bug-50, the sibling of bug-43's null pid): the same tick may have just read the child's
-  `system`/`init` event, and there is no later tick to read it again — `stage --session` never runs again and the run is ending (bug-52's abort harvest
-  fills an empty field, but only from the first dispatch's `logs/<id>.jsonl`, never a retry's). So the
-  stop path persists a freshly-discovered id in a write of its own, skipping the `updatedAt` bump rather than the whole write. The distinction is what the
-  ordering was protecting: freshness is read by `takeOverRun` to decide whether an abort from elsewhere is refused, and a session id is read by nothing that
-  branches, so recording it costs that protection nothing. The write is best-effort, like the `SIGTERM` above it — a run file that cannot be written is not a
-  reason to withhold exit `10` from a caller whose child has already been signalled.
-- `abort` may TAKE the lease. `takeOverRun(dir, run, force)` gained a **required third parameter, no default** — `runClaimBlock`'s rule for `starting`
-  (bug-21), for the identical reason: a default would let a future caller silently opt out. `cmdAbort` passes the stop's verdict, `cmdClaim` passes `false`
-  unchanged, so a resume can still never steal a live run. A recorded control-file request is evidence of a human act that passed the origin guard, which is
-  exactly the evidence the tool has no other way to get — and deliberately not a `--force` flag, which every automated caller could reach for. It also
-  un-strands the hand-run terminal: the refusal's condition is `driver.sessionId !== me` and a person typing the command has `me === null`. bug-54 added a
-  **required fourth, `aborting`**, for the same no-default reason: `cmdAbort` passes `true` and its lease carries `driver.aborting`, `cmdClaim` passes `false`
-  and its lease never does.
-
-**Exit `10` is `6`'s sibling and not `6` itself.** A `6` means "stop at the next item boundary, then `finish --status paused`"; a `10` means "stop now and go
-to `--abort`". Different commands, different endings, and a run that collapsed them would finish the very item a person asked it to abandon.
-
-**`RunQueueItem.pid` exists because a stop whose driver is already dead must still be able to reach an orphaned executor.** `run.driver` is
-`{ sessionId, at }` and a session id is not a process, so until this nothing anywhere held an address for the child. Written by
-`stage <id> dispatched --pid <p>` through the same `applyQueueItemFields` path `--session` uses, from the pid SKILL.md §4 already writes to
-`<dir>/logs/<id>.pid`. **Since bug-43 that file is the FIRST source and the field is the second** (`resolveItemPid`, beside `pidAlive`): the file is written
-by the same Bash invocation that backgrounds the child, so it is the freshest address that exists, and the run file's copy is made one command later — a
-command the stop gate refuses, which is precisely how a force stop's own run ends up with `pid: null` and a live `claude -p` child. Every failure of the file
-(missing, unreadable, empty, whitespace-only, non-numeric, zero, negative, fractional) falls through to the field and none of them throws, because this runs
-inside a teardown that must reach its worktree removals whatever it finds; the field is kept for the run whose `logs/` a person has cleared by hand. Reading
-a PREVIOUS run's file is impossible: `archiveSidecars` moves the whole of `logs/` into `runs/<stem>/` at the next `init`, and `init` refuses any run still
-reading `running`. The gate was deliberately NOT narrowed to let the `--pid` re-stamp through instead — that helps only the driver alive enough to make the
-call, which is the less dangerous half, and costs a hole in a rule stated in one sentence. A pid that passes all three guards and is signalled is written
-back to `item.pid` before `cmdAbort`'s single `writeRunAtomic`, so `signalledIds` stays reconcilable from `run.json` alone; one that FAILS them is never
-written, since a wrong address is worse than none. `cmdAbort` signals it only when the item is non-terminal,
-`pidAlive(pid)` holds, and `ps -o args= -p <pid>` names a `claude` process: the cheap guard against the pid-reuse TOCTOU `pidAlive`'s own comment documents.
-That last guard's bias is the OPPOSITE of `pidAlive`'s, deliberately — a `ps` that fails or names something else is a decision NOT to signal, because the cost
-of not killing is a stray process a person can find and the cost of killing wrongly is somebody else's work. Not signalling is not tearing down, though: while
-the pid is alive and `ps` gave no name at all, the item's worktree and branch stay
-(#913). Mandatory in the TYPE (the compiler is the
-fixture checklist) and absent from every run file written before bug-39, which do not contradict: the one reader guards with `Number.isInteger` before it goes
-anywhere near a signal.
-
-**`abort` harvests the session id from `<dir>/logs/<id>.jsonl` the way it harvests the pid from the file beside it (bug-52).** The stop that lands inside §4's
-dispatch block refuses the second `stage --pid` with `10`, so the driver goes straight to recovery and `watch` — until this, the only reader of the child's
-`system`/`init` event — never runs. Every such run ended `sessionId: null` with the id sitting unread in a file the launcher had already written, and
-`retro.mjs`, which resolves cost and transcript by that id, had nothing to resolve. `resolveItemSessionId` reverses `resolveItemPid`'s precedence, and the
-reversal is the design: a pid file is rewritten by a relaunch so its copy is freshest, while a recorded session id was itself read out of a transcript this run
-dispatched and cannot be superseded by the first dispatch's log — so the field wins whenever it is set, and the file is read only when it is empty. It runs
-over the WHOLE queue, terminal items included, because an id is a record rather than an address to act on. Every failure of the file is "no answer", never a
-throw, for the teardown reason above. `finish --status paused` was weighed and deliberately left out: a park is decided from `watch`'s own exits, so the
-parked item's tick has normally already read the id, and one harvest at the exit that needs it beats a second copy on an exit that usually would not.
-
-**The sweeper's own branch is an early return placed AFTER `fresh` and BEFORE the stand-down branch.** After `fresh`, because a stopped run still heartbeating
-is a run whose driver has not noticed yet — it will, within one `watch` tick. Before the stand-down branch, because a stop is a stronger refusal than either
-of those two: `off` and `exhausted` both mean "not right now, and a person may hand-resume", while a stop means "not at all, by that person's own request",
-and reporting the weaker reason would invite exactly the click it is there to prevent. `'stopped'` is an eighth `WatchdogEventKind`, logged once per condition
-behind `entry.stoppedLogged` — the ring buffer cannot answer "did I already say this". `AgentsService.resume()` refuses a stopped run with an **uncoded** 409
-for the same reason the resume lock's does not carry `RUN_IN_PROGRESS_CODE`: that code is treated as a silent success by both callers, and this one needs a
-person to read that the run is over. A stop cannot be cancelled (bug-53, above), so what is left to them is to let it end and start a new run.
-
-**What was rejected, and why.** A sixth `RunStatus` (`stopped`): `aborted` already means "a person ended this run", and a second spelling would reach every
-exhaustiveness site for no fact anyone could act on differently — the same reasoning that keeps `crashed` from being one. The server writing `run.json`:
-flatly out, one writer. `abort --force`: available to every automated caller, including a confused `--resume` session, and it would reduce the lease to a
-suggestion. The server killing the driver process: it has no pid and no kill channel, and it must never pattern-kill. Making `pause` bite mid-item: that is
-what the two-gate placement deliberately rules out, and widening it would make every pause abandon a half-finished worktree.
+**Rejected:** a `stopped` run status (`aborted` already means a person ended the run), the server writing `run.json` or killing the driver (it has no pid for
+it), `abort --force` (any confused `--resume` session could pass it), and a pause that bites mid-item.
 
 ## `backlog-orchestrate` is the only skill that merges into a base; execute and groom commit and push only in `pr` mode, and may arm GitHub auto-merge
 
