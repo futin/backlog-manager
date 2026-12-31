@@ -16,8 +16,8 @@ are GitHub issues rather than files: there the skills still decide every write, 
 | [README.md](../README.md)                            | the human front door — what this is, quick start, the surfaces                                                          |
 | [CLAUDE.md](../CLAUDE.md)                            | the floor every session pays: commands, one line per seam, the rule-file map, the cross-cutting rules                   |
 | [subsystems/api.md](subsystems/api.md)               | the Nest side: the routes other programs call, the stores, the environment and outbound modules                                  |
-| [subsystems/jira.md](subsystems/jira.md)             | the Jira integration's server half: the client, the board poller and its caches, the `/api/jira` read routes            |
-| [subsystems/gitlab.md](subsystems/gitlab.md)         | the read-only GitLab connection: the MR poller and its cache, `/api/gitlab`, and the Jira view's delivery surfaces       |
+| [subsystems/jira.md](subsystems/jira.md)             | the Jira integration: credentials, the calls to Jira, stored shapes, routes, the `jira` CLI and the rules of a session   |
+| [subsystems/gitlab.md](subsystems/gitlab.md)         | the read-only GitLab connection: the MR poller and its cache, `/api/gitlab` and the CodeRabbit review facts              |
 | [subsystems/releases.md](subsystems/releases.md)     | the board's own versions: `GET /api/releases` from the checkout's tags, the rail's version chip and the What's new drawer |
 | [.claude/DESIGN.md](../.claude/DESIGN.md)            | the client's visual language: the reference design (§1–7, copied from the dashboard) and how this board applies it (§8) |
 | [subsystems/skills.md](subsystems/skills.md)         | the eleven skills, the CLIs beneath them, and the two agents                                                               |

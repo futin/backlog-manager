@@ -96,6 +96,9 @@ export const PREVIEW_SETTLE_MS = 350;
  * control does not (the dashboard forces it off), so its Switch is disabled and reads Off. The session still has an id and a live entry, so the started state
  * links to it like any other.
  *
+ * **No machine picker.** Start stays Home-only under multi-dashboard and `dispatch-jira` takes no `machine`: the mapped repository is a path in this machine's
+ * Jira settings and means nothing on another.
+ *
  * **A ticket that already had a session opens from that session's setup** (#503): Open in, the repository and the branch (Continue on its branch), each
  * resolved on its own against live state — the repository only when the project still maps it, Open in only while the control is drawn, the branch only
  * when the chosen repository is that session's and its refs still list the branch (`useBranchState`'s `preferredApplied`). The link is the server's Jira link store, read
