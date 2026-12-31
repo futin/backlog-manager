@@ -56,8 +56,7 @@ shows even when no repo is mapped; a 401 inside a sweep forces a re-read, and an
 
 **State**, in precedence: `unconfigured`; `checking` (identity not answered for this pair); `rejected` (401/403 on `/user`); `unreachable` (no answer, a
 5xx, a refused redirect or a 2xx that could not be read, from the identity or the last sweep — for `/user` also a 200 with no `username` and any other
-status); then `idle`
-with zero mapped projects, else `connected`.
+status but a 429, which leaves the verdict as it was); then `idle` with zero mapped projects, else `connected`.
 
 ## CodeRabbit review state
 

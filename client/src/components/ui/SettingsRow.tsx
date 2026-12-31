@@ -141,8 +141,9 @@ export function SettingsNotSaved({ error, plural = false }: { error: SaveError; 
  * string this took until task-39, and the split is the point rather than
  * formatting: the scope half answers a different question from the name half —
  * whether changing this setting affects anybody but the person changing it —
- * and §7's title+subtitle pair is where that answer belongs. A `pill` (`this browser`, `this machine`) names whose setting it is, and the `scope` line says
- * what it applies to, so folding it back into the title would put two different claims in the same 19/500 line as the name.
+ * and §7's title+subtitle pair is where that answer belongs. The card names whose setting it is (`this browser` or `this machine`) in a `pill` or at the start
+ * of the `scope` line, and beside a pill the line may say something else, so folding it back into the title would put two different claims in the same 19/500
+ * line as the name.
  *
  * `as="section"` so the card is still a landmark-eligible element, which the
  * `<section>` this replaced already was. `.set-group` rides beside `Sheet`'s own

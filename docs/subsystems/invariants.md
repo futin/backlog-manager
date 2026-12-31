@@ -302,7 +302,7 @@ closed allowlist.
 **The base must be an existing local branch, spelled in a shell-inert shape**, checked at the endpoint (`resolveBase`), so a bad request spawns nothing (an
 absent, empty or `main` base is taken there without asking git), and again at `init` (`assertUsableBase`), because a terminal is not the endpoint. A run merges
 into its base and only a local branch can move, so a tag, a SHA, a remote-tracking ref and a missing branch are refused, and nothing is created; `init` makes
-one exception, the branch `HEAD` names in a repository without a commit. The shape (`BASE_BRANCH_SHAPE`, with its hand copies) is an allowlist because git
+one exception, the branch `HEAD` names while it has no commit yet. The shape (`BASE_BRANCH_SHAPE`, with its hand copies) is an allowlist because git
 accepts a branch named `feat$(cmd)` and the driver pastes `<base>` unquoted into a shell (#343). The launch sheet's picker filters by it too.
 
 ## Undoing an already-completed orchestrator merge is `git revert -m 1`, never `git reset --hard`
