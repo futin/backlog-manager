@@ -50,8 +50,8 @@ release is cleared by hand (`backlog.mjs start <n>`, then `stop <n> --abandon`).
 
 **Groom** takes `--finish in-place|pr` too, with `--base <ref>`, `--auto-merge` beside `pr` and `--fix` beside `--auto-merge`. Under `pr` it works in
 `.worktrees/groom-<id>` on `groom/<id>`, stages only the item's own files, commits, pushes and opens one PR, to which `--fix` rounds add commits. A groom with
-nothing to commit (on a tracker project a Reject or a plan with no spec, anywhere one that reached no verdict) opens none. `pr` is never used under a
-`[backlog-tick]` marker. In place is the default: no push, and no commit unless the prompt asks for one, as a board prompt does. On a files project an item
+nothing to commit opens none: on a tracker project a Reject or a plan with no spec, and on any project a groom that reached no verdict. `pr` is never used under
+a `[backlog-tick]` marker. In place is the default: no push, and no commit unless the prompt asks for one, as a board prompt does. On a files project an item
 therefore has to be committed before an orchestrator run can read it. A groom also writes `## Verify`, which execute answers line by line, and, on a bug, a
 `Sibling search:` line, which execute and the reviewer run again; neither is part of groomed-ness. A groom that writes a plan gives it story points, one of `1,
 2, 3, 5, 8, 13`, which gate only where a person sets a limit
