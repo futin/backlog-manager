@@ -6,10 +6,12 @@ paths: ["server/src/tracker/**"]
 
 - **The claim protocol is one comment per session per issue, and the LOWEST live comment id wins.** `GithubSource.claim` takes one: list · post · settle · list,
   the UNION deciding. Never read an unreadable comment list as empty. Only the call that posted a claim may delete it (#807, #866); every other claim is
-  released, never deleted. The section lists who may release and who may heartbeat; a claim with no `run` or `host` matches none. Every release through the
-  route removes `in-progress`; `aborted` and `stale` also clear the assignee. `host` comes from the CLI, never the server, `BM_MACHINE_NAME` first in both
-  tools. The mapper never expires a claim. `next` is a plan, never a claim (`tracker/groom-queue.ts`). Why:
+  released, never deleted. Every release through the route removes `in-progress`; `aborted` and `stale` also clear the assignee. `host` comes from the CLI,
+  never the server, `BM_MACHINE_NAME` first in both tools. The mapper never expires a claim. `next` is a plan, never a claim (`tracker/groom-queue.ts`). Why:
   [invariants.md](docs/subsystems/invariants.md#the-claim-protocol-lowest-live-comment-id-wins)
+- **Only these may release or heartbeat a claim.** Release: its holder, its run (`runId`), a caller on its holder's host (`host`, which only `backlog.mjs abort`
+  sends, after proving the holder gone), the board (`authority`, never read from a body), or anyone once the claim is dead. Heartbeat: its holder or its run,
+  dead claims included, and nobody else. A `runId` or `host` never matches a claim that has none. A released claim refuses both, save the `finished` stamp.
 - **A `bm:` comment marker is read through one reader, and it counts only on line 1 of a repo writer's comment.** Parse through `readMarked`
   (`server/src/tracker/marker.util.ts`), never test a marker by hand (`test/guards/marker-readers.test.ts`); `hasMarkerLine` alone only where the question is
   not 'is this a record': whose permission to ask GitHub about, and what a write route refuses. `POST /api/items/comment` refuses a claim marker on line 1,

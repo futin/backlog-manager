@@ -83,8 +83,8 @@ paths: ["server/src/agents/**", "shared/agent.ts", "server/src/jira/prompt.util.
   `BM_AGENTS` and a reachable health answer (`watchdog.service.ts`).
 - **The dashboards setting is one `settings` document, written only by the server, and a file that cannot be imported is never replaced.** Write only through
   `DashboardsRepository.update`, behind `SameOriginPostGuard`. Edit the raw object, keeping every row and key a POST did not change; a delete, update or rename
-  also drops every other raw row of the old name, in any case, valid or not (#420). An unavailable store throws, save for a caller that passes
-  `homeAloneWhileDown`. Enforced in `dashboards.repository.ts`, `dashboards.service.ts`.
-- **A machine answer carries no token, and a launch skips an off entry.** Build the answer field by field: a `Machine`'s `cfg` holds the token. Stop and release
-  still reach an off entry. A remote launch takes a GitHub tracker project; an execute or a run there ends in `pr` only (`dashboards.service.ts`,
-  `offers.service.ts`).
+  also drops every other raw row of the old name, in any case, valid or not (#420). An unavailable store is a 503, unless the caller passes `homeAloneWhileDown`
+  or catches it (`dashboards.repository.ts`, `dashboards.service.ts`).
+- **A machine answer carries no token, and a launch that names an off entry is a 409.** Build the answer field by field: a `Machine`'s `cfg` holds the token.
+  Offers and health skip an off entry (`offers.service.ts`, `machines.service.ts`); Stop and release still reach it. A remote launch takes a GitHub tracker
+  project; an execute or a run there ends in `pr` only. The launch refusals are in `agents.service.ts`.
