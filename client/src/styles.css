@@ -4487,7 +4487,7 @@ button.rail-count { cursor: pointer }
 }
 
 /* ── ui primitives ────────────────────────────────────────────────────────────
-   The `ui-*` and `.chev` families. The design spec's §12.1 rule, restated where
+   The `ui-*`, `.chev` and `.item-body-*` families. The design spec's §12.1 rule, restated where
    it is enforced: each pattern §12.2's table names is ONE component in
    client/src/components/ui/ owning ONE family declared ONCE, here. Page CSS
    lays a primitive out — grid, gap, width — and never restates its look; a
