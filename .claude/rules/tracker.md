@@ -2,119 +2,34 @@
 paths: ["server/src/tracker/**"]
 ---
 
-# Rules scoped to these paths, mechanism included — CLAUDE.md repeats only the cross-cutting ones' headlines; the reasoning is in docs/subsystems/invariants.md
+# Rules scoped to these paths — CLAUDE.md repeats only the cross-cutting ones' headlines; a reason is at the enforcing code or in docs/subsystems/invariants.md
 
-- **The claim protocol is one comment per session per issue, and the LOWEST live comment id wins.** `server/src/tracker/claim.ts` is the one implementation of
-  what a claim IS (render, parse, `claimsFor`, `isLive`, `newestClaim`, `newestExecuteClaim`, `winner`, `currentClaim`, `heldClaim`, `pinOf`);
-  `GithubSource.claim` is the one implementation of taking one. **`parseClaim` trusts no comment on its say-so** (#266): a comment `trustedAssociation`
-  refuses is not a claim — anything but `OWNER`, or a `MEMBER`/`COLLABORATOR` GitHub has confirmed can write (#595; absent is trusted — only a hand-built
-  comment lacks it) — nor is a record whose fields lack the shape
-  their writers give them (`run` and `finished` held to the write routes' vocabularies), and a heartbeat past the comment's `updated_at` plus
-  `CLAIM_HEARTBEAT_SKEW_MS` is clamped to that bound; `RemoteRunsService.list` also skips, with a `console.warn`, any one repo whose derivation throws. The sequence
-  is list · post · settle (`settleMs`, 1 s) · list · UNION, and the union is what decides — never the second list alone, because GitHub's comment listing is
-  eventually consistent. A LOSER deletes its own comment — or, when the DELETE answers neither 2xx nor 404, releases it as `lost`,
-  which `newestClaim` skips (#807); a claimant whose SECOND list failed releases its own as `lost` too — deletes it when that
-  edit fails — and answers the failure, whose sentence names the comment, its session and its stale time when GitHub
-  took neither (#866); a claim that merely went STALE is released (`released: { reason: 'stale' }`), never deleted, because
-  it is the permanent record of work somebody did and carries the counters to prove it. **Who may release is a quadruple: the holder always, the RUN that owns
-  the claim, the HOST that holds the claim once it can show the session is gone, ANYONE once the claim is dead** (bug-42, bug-48) — the second clause is task-47
-  §7.6's same-run takeover, which `claim` enforced and `release` did not, so a board force stop's spawned `--abort` could not release the dead driver's claims.
-  `ItemReleaseRequest.runId` is the assertion, a 400 on anything but a non-empty string, sent by `trackerRelease` on EVERY release and never by `backlog.mjs
-  stop`; the test is guarded with `typeof`/`length` so a claim with no `run` is never same-run with anything, and `isLive` reaches the dead clause first. **The
-  THIRD clause is bug-48's, and it is split across the two processes**: the server checks `sameHost` and nothing else — `ItemReleaseRequest.host`, validated by
-  `optional()` like `claim`'s, guarded with the same `typeof`/`length` so a claim with no `host` is never same-host with anything — while the PROOF that the
-  holder is gone belongs to `backlog.mjs abort <id>`, the only sender of that field, because the server can see neither the caller's filesystem nor its process
-  table. `abort` releases with `reason: 'aborted'` (bug-40's word, the same event) and NO `counters` key, and refuses unless all three hold: the claim's `host`
-  is non-empty and equals `hostIdentity()` (a hostless claim is refused, never assumed local); the claim is unreleased and live (a dead one exits 0 saying the
-  next `start` retires it, and makes no request); and `holdingSessionEvidence` answers `gone` — Claude Code's registry `<configDir>/sessions/*.json` was read,
-  understood, and holds no entry naming the holder whose pid is running (and whose `procStart` matches `/proc/<pid>/stat` field 22 where `/proc` exists) — a
-  check that is meaningful ONLY because the host refusal already ran, since on a foreign machine an absent entry is bug-46's false negative. It answers
-  `unknown`, and `abort` refuses, when the directory is unreadable, any entry lacks a string `sessionId` or integer `pid`, or the aborting session cannot find
-  its own running entry (bug-49; a transcript mtime was the evidence before, and every killed session's transcript post-dates its last beat). `gone` is "no
-  process now": a board-dispatched `claude -p` session between turns has no entry either, so nothing automatic may release on this signal. In files mode
-  `abort` is exit 1 naming `stop <id> --abandon`. The split is billing's, for billing's reason (the CLI holds the clock, the transcripts and the process table), and the boundary it draws is a MISTAKE one, not a security one: `stop` has always sent a caller-supplied `session`.
-  `CLAIM_STALE_MS` is a named alias of `RUN_STALE_MS`, not a second number. **Every release removes `in-progress`; exactly one reason also clears the
-  ASSIGNEE, and it is `aborted`** — the claim SETS the assignee when it wins, so after a session torn down mid-item that field records no work while still
-  reading as ownership, which is the same false signal the label is removed for arriving through the other field the protocol writes. `stopped`, `merged` and
-  `imported` keep it, because there it is a true record of who did the work. The `updateIssue(assignees: [])` result is ignored exactly as `removeLabel`'s is
-  (the comment is already edited, so the release HAS happened) and the cache absorbs the issue when it succeeds. **A heartbeat names its author too, and the rule there is the holder or the claim's
-  own run, and nobody else** (bug-45): `ItemHeartbeatRequest.session` is required (a 400 without it, like `release`'s), `runId` is the same optional same-run
-  assertion with the same `typeof`/`length` guards, and the check runs BEFORE the
-  released branch, `finished` included — but a DEAD claim does not open to anyone, because reviving one is the harm (a rival's beats hold a claim live forever,
-  so the staleness repair never fires). Retiring a dead claim stays `claim`'s business. And **"is this claim mine?" is answerable from printed output**:
-  `start`'s lost-race line and `heartbeat`'s refusal both carry `— this session is <id>` — on `start` the rule bug-47 appended follows it rather than ending
-  the line — `show` prints `claim-session:` (empty, never absent, when unheld) and `this-session:`, and `show --json` carries `session`. **A claim also says WHERE its holder is** (bug-46): `ClaimRecord.host` is `<user>@<host>`, optional
-  because every stored claim predates it, absent meaning "the machine was not recorded" and NEVER "local". It is sent by whichever CLI took the claim
-  (`hostIdentity()` in `backlog.mjs` and again in `orchestrate.mjs` — a skill's `tools/` may never import another's) — **`BM_MACHINE_NAME` overrides it in
-  BOTH tools, and a blank one reads as unset**, because a claim comment on a public repository publishes whatever this returns and the default spells out the
-  OS username and the real hostname; the two copies must read the same variable, since the server's `sameHost` clause compares the strings for equality and a
-  machine answering two names could not release its own driver's claim — and never derived server-side, because
-  the server may be in the compose stack where `os.hostname()` is a container id (#225's abort reads `BM_MACHINE_NAME` through compose only to COMPARE a
-  claim's `host`, with no `<user>@<host>` default — unset refuses); `session` is NOT widened to carry it, since three checks compare `session`
-  raw. `renderClaim` says `session <s> on <host> holds this issue …` when one is present and today's sentence byte-for-byte when it is not, the `holder` of
-  all three 409s carries `host`, and `show` prints `claim-host:`/`this-host:`. A refusal that has no holder host degrades WHOLE — it names neither machine —
-  because naming ours beside their blank invites the reading that a claim nothing local accounts for is litter. The four counters live in the claim (§6.4: never in the body), are SEEDED by the server from the
-  newest prior claim and are BILLED by the CLI on
-  release — `--abandon` sends no `counters` key at all, which is not the same as zeros. The mapper reads `started`/`phase` from the LOWEST-id UNRELEASED claim (`heldClaim`, #348) without
-  consulting its heartbeat ("any stamp, fresh or stale") and the counters from the newest claim regardless of release, a `lost` one excepted. **`ClaimRecord.next`
-  is a plan the claim carries, never part of who holds what**: a groom's issue numbers still to come, whose one reader is `groomQueueByIssue`
-  (`tracker/groom-queue.ts`). It takes each session's newest groom claim, counts it until `RUN_STALE_MS` past the heartbeat, or past `released.at` for a
-  `stopped` or `abandoned` release, and ignores a malformed list without refusing the claim. `GithubSource` puts the answer on open, ungroomed items as
-  `queuedGroom`, empty until the repo's comments were read to the end. Why:
+- **The claim protocol is one comment per session per issue, and the LOWEST live comment id wins.** `server/src/tracker/claim.ts` says what a claim is,
+  `GithubSource.claim` takes one: list · post · settle · list, the UNION deciding. Trust no comment on its say-so: author and shape are checked and a future
+  heartbeat clamped (#266). Only the call that posted a claim may delete it: a loser does, releasing it as `lost` if that fails; a claimant whose second list
+  failed releases as `lost`, deleting if that fails (#807, #866). Every other claim is released, never deleted. Never read an unreadable comment list as empty.
+  Release only for the holder, the claim's run (`runId`), the holder's host (`host`, proved by `backlog.mjs abort`), the board (`authority`, never from a body),
+  or anyone once the claim is dead; a claim with no `run` or `host` matches none. Heartbeat only for the holder or its run, dead claims included. Every release
+  through the route removes `in-progress`; `aborted` and `stale` also clear the assignee. `host` comes from the CLI, never the server, `BM_MACHINE_NAME` first
+  in both tools. The mapper never expires a claim. `next` is a plan, never a claim: `tracker/groom-queue.ts`. Why:
   [invariants.md](docs/subsystems/invariants.md#the-claim-protocol-lowest-live-comment-id-wins)
-- **A `bm:` comment marker is read through one reader, and it counts only on line 1 of a repo writer's comment.** `readMarked(comment, writers, marker)`
-  (`server/src/tracker/marker.util.ts`) makes both checks for `parseClaim`, `parseTickOutcome` and `parseAttention`: `trustedAssociation` on the author, and the
-  marker — a fixed line, or a pattern — covering the WHOLE of line 1, with no blank line or space before it and one trailing `\r` ignored. `openingJson` hands the
-  two JSON records their block, which must be the first thing under the marker, blank lines aside. `hasMarkerLine` is the position half alone, for
-  `claimantLogins` and `unresolvedClaimants` (who still has to be asked about) and for the two routes that post free text: `POST /api/items/comment` answers 400
-  to a body with `CLAIM_MARKER` on line 1 — tick outcomes and attention entries go through that route and pass — and `POST /api/items/state` answers 400 to an
-  outcome with ANY `bm:` marker on line 1, before it posts or closes anything. `keepsBody` stays a plain `includes`: it picks what the cache keeps, never what a
-  comment means. `bm:groomed-at` and `bm:imported` are issue-body footers, not comment records, so neither check above is made for them. The server still reads
-  the first through `hasMarkerLine`: `sectionText` (`server/src/items/parse.util.ts`) asks it once per line of a section and drops the `bm:groomed-at` line, so
-  a narrower `hasMarkerLine` also makes an empty last `## Plan` or `## Fix` read as groomed on the board (#1045). A skill's tool cannot import it, so
-  `tick-lib.mjs`, both `drift-lib.mjs` files and `import-lib.mjs` run their own copy of that pattern. Only `bm:imported` stays outside the reader altogether.
-  `test/guards/marker-readers.test.ts` holds
-  the table of every file that names a marker and fails on an unlisted one, a stale entry, or a test by hand. Why:
+- **A `bm:` comment marker is read through one reader, and it counts only on line 1 of a repo writer's comment.** Parse through `readMarked`
+  (`server/src/tracker/marker.util.ts`), never test a marker by hand (`test/guards/marker-readers.test.ts`); `hasMarkerLine` alone only where the author is not
+  the question. `POST /api/items/comment` refuses a claim marker on line 1, `/state` any `bm:` marker, before it writes. `keepsBody` stays a plain `includes`.
+  `bm:groomed-at` and `bm:imported` are body footers, not records. Why:
   [invariants.md](docs/subsystems/invariants.md#a-bm-comment-marker-counts-only-on-line-1-of-a-repo-writers-comment)
-- **An outsider's tracker issue is executable only while its body matches a pin a groom of ours wrote.** `trustedAssociation(assoc, login, writers)`
-  (`server/src/tracker/trust.util.ts`) is the ONE trust rule over an `author_association`, for an issue and for every comment a `bm:` marker is read from —
-  absent or `OWNER` on their say-so; `MEMBER`/`COLLABORATOR` only when `writers(login)` answers `true` (#595), failing closed on `false`, `undefined` or no
-  login — and `readMarked` (the marker reader, below), `isUnvetted` and `mapIssue`'s `filedByUs` call it. `BacklogItem.filedByUs: true` (spread-absent
-  otherwise, one writer) is the bare authorship fact, set in EVERY section when the issue's author is trusted, changed by no pin, and read by `tick.mjs decide`
-  — a groom of an item carrying it skips the `plan-review` mark — and by a resumed `backlog.mjs import`, which refuses a `bm:imported` footer without it
-  (#870). `writers` is `TrackerPollerService.writerLookup(repo)`, a synchronous read of the
-  per-repo cache `resolveWriters` fills from `GET /repos/{repo}/collaborators/{login}/permission` (`admin`/`maintain`/`write` true, other or `404` false, a
-  failure nothing and a retry held off `WRITER_RETRY_MS`, repo-wide on a non-limit `403`), one request per `writerLogins` login per `WRITER_TTL_MS`;
-  `syncRepo` resolves before `reconcileClaimedIssues` and stops on a limit, and
-  `GithubSource.allClaims` resolves the claimants (`claimantLogins`) of the comments it read before deciding a claim, `fresh` — past both hold-offs — and
-  refuses (`upstream`, a 502) while `unresolvedClaimants` names a claimant still unresolved. `GithubIssue.author_association` is read off every issue. `mapIssue` sets `BacklogItem.unvetted: true`
-  (spread-absent otherwise, `planReview`'s rule, one writer) through `isUnvetted` exactly when the section is `bugs` or `tasks`, the issue's author is
-  untrusted, and the newest PARSED claim whose `pin` is 64 lowercase hex (`pinOf`, `claim.ts`) — released claims included,
-  an outsider's claim comment already dropped
-  by `parseClaim` — does not equal `bodyHash(issue.body)` (`poller.service.ts`, the one body hasher), or no such claim exists. `groomed` is untouched: still
-  headings only. The pin is `ClaimRecord.pin`, written only by `GithubSource.pinBody` from `patchBody`, inside the same per-URN `writeChain`, straight after the
-  PATCH lands and before either label move: when the request's `session` holds a LIVE claim (`liveClaims`, read fresh via `allClaims`), that claim comment is
-  re-rendered with `pin = bodyHash(<body GitHub's PATCH answered>)`; no `session`, or no live claim held by it, writes nothing and the body still lands; a
-  failed claim read or edit after the PATCH answers 201 with `pinWarning` (`ItemBodyResult`), never a refusal. `wellFormed` does NOT refuse a bad `pin` — the
-  mapper ignores it, which reads unvetted — and `release`/`heartbeat` spread the record, so the pin survives both. The rung is `unvettedBlock`
-  (`shared/agent.ts`, `UNVETTED_REASON` = `filed from outside the repo — groom it to vet the plan`), AFTER `inReviewBlock` and BEFORE `planReviewBlock` in
-  `DispatchButton` (which then draws no `Review plan`) and both `AgentsService` ladders (`plan`'s `blocked`, `dispatch`'s uncoded 409); `orchestrate.mjs` keeps
-  a hand copy and `unvettedGate` in `trackerCandidates` (over `planReviewGate`, under `inReviewGate`), `tick.mjs`'s `trackerExecuteCandidate` skips `unvetted`,
-  and `backlog-execute` refuses it. Removing `plan-review` does not vet; only a trusted session's `body` write under its own live claim does. Why:
+- **An outsider's tracker issue is executable only while its body matches a pin a groom of ours wrote.** Judge every issue and comment author with
+  `trustedAssociation` (`server/src/tracker/trust.util.ts`): `OWNER` or absent on their say-so, `MEMBER`/`COLLABORATOR` only on a confirmed write permission,
+  failing closed (#595). The claim routes refuse while a claimant is unresolved. `unvetted` applies to bugs and tasks only, is separate from `groomed`, and sits
+  above `planReview`; every execute gate refuses it (`UNVETTED_REASON`, hand copy in `orchestrate.mjs`). Only `pinBody`, from the `body` route into the writing
+  session's live claim, writes a pin; a failure after the PATCH is a `pinWarning`, never a refusal. `filedByUs` is the authorship fact alone, set by `mapIssue`,
+  changed by no pin. Why:
   [invariants.md](docs/subsystems/invariants.md#an-outsiders-tracker-issue-is-executable-only-while-its-body-matches-a-pin-a-groom-of-ours-wrote)
-- **An item a run stopped for a person is held until the user clears it.** `deriveHold` (`server/src/tracker/hold.ts`) decides it; `mapIssue` alone sets
-  `BacklogItem.hold` from it, for an open issue, over the cached comments. In this order: the deciding claim is the newest by COMMENT ID among `execute` claims
-  that name a `run` and were not `lost`; while it is unreleased → none, and a hand or groom claim on the item, live or stale, leaves the hold standing; its
-  stage (`stageOf`) must be `parked` or `needs-answers`; `cleared` (`isCleared`, a half-written one reads as not cleared) → none; a `needs-answers` one is also
-  lifted by a finished groom with a higher id AND a `pin` (it wrote the body), a `parked` one never. `reason` is the run's newest matching attention comment
-  and never decides anything. `ClaimRecord.cleared` has one writer, `GithubSource.unhold`, inside the per-URN `writeChain` over a fresh read, by
-  `clearVerdict`: closed issue → `none`, the deciding run claim unreleased → `held`, this comment already cleared → `already` (no write), no hold → `none`,
-  another comment decides → `newer`, else `clear`. `GithubSource.markUnread` sets `BacklogItem.commentsUnread` on every open item of a repo whose comments this
-  process has not read to the end once (`TrackerPollerService.commentsRead`),
-  and on one open issue with a claim comment by a login that has no write verdict yet
-  (`issuesWithUnresolvedClaimant`, `claim.ts`; released claims count, a verdict of `false` does not). Every execute gate refuses a groomed one: an absent `hold`
-  then means "not known". No label exists for a hold and none may be added. Why:
-  [invariants.md](docs/subsystems/invariants.md#an-item-a-run-stopped-for-a-person-is-held-until-the-user-clears-it)
+- **An item a run stopped for a person is held until the user clears it.** `deriveHold` (`server/src/tracker/hold.ts`) derives it from the run's claim comment;
+  add no label. Only `GithubSource.unhold` writes `cleared`, after `clearVerdict` over a fresh read; `mapIssue` alone sets `hold`, on open issues. Every execute
+  gate refuses a held item that is groomed, a run's gate also an ungroomed one it would otherwise take; a `--fix-rounds` execute passes. Until the comments and
+  the claimant's permission are read, an open item says `commentsUnread` (`GithubSource.markUnread`) and every execute gate refuses a groomed one: an absent
+  `hold` then means not known. Why: [invariants.md](docs/subsystems/invariants.md#an-item-a-run-stopped-for-a-person-is-held-until-the-user-clears-it)
 - **The GitHub token never leaves the server, and the poller is armed only while something is connected.** `BM_GITHUB_TOKEN` is read by `githubToken()`
   (`server/src/tracker/token.util.ts`) per call and cached nowhere; no route returns it and the browser never talks to `api.github.com` — the credential's
   sibling of "the browser never talks to the dashboard", stated separately because one is about an origin and the other about a secret. `docker-compose.yml`

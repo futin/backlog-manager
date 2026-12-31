@@ -1028,6 +1028,7 @@ function sessionIdentity(env = process.env) {
 // string to everybody, and the default spells out the OS username and the machine's real hostname — which on this author's laptop is a router-assigned UUID
 // that says nothing to a person and plenty to a stranger. A name the owner of the box chose reads better to the next person AND discloses only what they
 // picked. Hashing would hide the same thing and cost the readability bug-46 added the field for; a digest is a word no reader can act on.
+// It would hide little too: a bare digest is brute-forced from a handful of names, and an HMAC needs a secret every machine shares, for a lock that needs none.
 //
 // Blank reads as unset, deliberately: `ClaimRecord.host` says absence means "the machine was not recorded", so an empty setting has to degrade to the default
 // rather than put a claim on the board held by the empty string.
