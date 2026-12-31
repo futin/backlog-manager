@@ -20,9 +20,13 @@ import {
  * auto-merge, update-branch, nothing else. Every one is a GitHub API call made by `PullRequestsService` through the one `GithubClient`; none runs git, so "the server
  * never writes git" holds.
  *
+ * The count is the rule. A token that can merge into somebody's main is the sharpest thing this server holds, so what it may do with it stays countable: close,
+ * reopen, approve, comment, edit, label or branch delete would be a new rule, never another route that fits the pattern.
+ *
  * `GET /api/prs` is unguarded, like every read here. The four POSTs each carry `SameOriginPostGuard` per route — `application/json` and a same-origin
  * `Origin`, 403 otherwise — the guard every other state-changing route carries; the Host allowlist is global and has answered before any handler runs, so a
- * tailnet host it admits may merge exactly as loopback may.
+ * tailnet host it admits may merge exactly as loopback may. There is no loopback-only rule for these: the person on the tailnet is the same person, and a write
+ * the board offers on one host and refuses on another would be a board that lies about what its buttons do.
  *
  * The order is the contract: guard → validate (`400`, here, naming the field) → the service's ladder (`404` repo not registered, `503` no token, then inside
  * the per-PR chain `409` sync off and `429` asleep) → GitHub. A malformed body is wrong whatever the environment, so it never reads as an environment fact.

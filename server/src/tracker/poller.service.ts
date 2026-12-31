@@ -61,8 +61,7 @@ import { PollChain } from '../poll-chain.util';
  * ## The cache, and why this one is allowed to exist
  *
  * **In memory, per repo, lost on restart, rebuilt by the first sync.** This is
- * one of the three caches in the server whose AGE IS A RENDERED VALUE (the Jira
- * board caches in `jira/poller.service.ts` and the PR cache in `pulls.service.ts` are the others): `polledAt` travels
+ * one of the five caches in the server whose AGE IS A RENDERED VALUE (CLAUDE.md names them): `polledAt` travels
  * in `ProjectSummary` and the board draws it (spec §5.5). It exists because
  * GitHub's hourly rate limit makes a per-request fetch impossible — one board
  * render would be one request per project — and its age being visible on the
@@ -499,7 +498,7 @@ interface RepoState {
    */
   issueWrites: Map<number, number>;
   commentWrites: Map<number, number>;
-  /** The newest `updated_at` the repo-wide LIST read of issues has returned, pull request rows included (#876), sent (through `sinceFor`) as the next ISSUES poll's `since`. `null` before the first
+  /** The newest `updated_at` the repo-wide LIST read of issues has returned, pull request rows included (#876: they come back in this list, and a hundred of them newer than the newest issue would otherwise make every tick read the same full page again), sent (through `sinceFor`) as the next ISSUES poll's `since`. `null` before the first
    *  sync, which is what makes that sync a full one. It means "everything up to here has been read from the list", which only that read can prove, so only
    *  `absorbIssues` moves it: a write that moved it cold made the first sync skip almost the whole backlog until the next restart (#852). A list read that
    *  failed part-way leaves it at the last row it returned, which is right as it is — the list is oldest first, so the retry goes on from there. */
@@ -1250,8 +1249,8 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
 
   /**
    * The refusal for a project whose repo's sync is `off` (#17, spec §8), or `null` — a files, unsupported or store-less project, or a repo at any other
-   * interval. The ONE home of that sentence on the server: the write routes, dispatch, orchestrate, resume and abort all call this and none of them composes the
-   * words (the client's `syncOffReason` pins the same literal from its side). Resolved the way `connectedRepos` resolves a project, per call, so a marker
+   * interval. The ONE home of that sentence on the server: every refusal of an `off` repo calls this or `syncOffBlocks` and none composes the words (the client's
+   * `syncOffReason` pins the same literal from its side). Resolved the way `connectedRepos` resolves a project, per call, so a marker
    * committed or removed a second ago answers correctly.
    *
    * Why `off` refuses writes at all: the cache is frozen, so a write would be judged against a picture of the issue that may be hours old — a claim race
@@ -1612,7 +1611,9 @@ export class TrackerPollerService implements OnApplicationBootstrap, OnApplicati
    * each reader. A reader-side "ignore a claim with a lower live rival" was
    * weighed and rejected: once the winner releases, the ghost is the lowest
    * unreleased claim and is drawn as the holder again — and the cache itself
-   * would still be wrong.
+   * would still be wrong. A periodic full resync was rejected too: a ghost would
+   * live a whole resync period, at a cost that scales with the repo's comment
+   * count rather than with what is held.
    *
    * **Cost.** Only issues with an unreleased claim are asked about, so a repo
    * with nothing running costs zero extra requests, and each re-check is

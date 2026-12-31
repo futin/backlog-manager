@@ -42,7 +42,7 @@ import {
  *
  * ## Its age is rendered, and a failure keeps the last answer
  *
- * This is the third of the caches whose age is a rendered value (CLAUDE.md; the tracker's issue cache and the Jira board caches are the other two):
+ * This is one of the five caches whose age is a rendered value (CLAUDE.md names them):
  * `polledAt` rides on every repo's view and the page draws it. It moves on a SUCCESSFUL read only. A failure keeps the previous rows and their `polledAt`,
  * and sets `access`/`detail` from `failureVerdict` — the poller's one failure rule, applied unchanged, so a GraphQL rate limit reads exactly as a REST one
  * does on the board. A page that blanked its list on a 502 would trade a stale-but-labelled answer for no answer, which is never the better one.
@@ -385,7 +385,7 @@ export class PullRequestsService {
   }
 
   /**
-   * `POST /api/prs/update-branch`. GitHub's `202` is `update-requested`: the update runs asynchronously on GitHub, so the immediate re-read may still show the
+   * `POST /api/prs/update-branch`, GitHub's own update (the base merged into the head, never a rebase). Its `202` is `update-requested`: the update runs asynchronously on GitHub, so the immediate re-read may still show the
    * old head — the page shows `updating…` until a read shows a new one, or `PR_UPDATING_MS` pass and it re-reads once. That re-read must reach GitHub, so
    * the repo's entry is made due at the same moment (`dueAt`). A `422` (head moved, a fork that does not allow edits) is a `409` with GitHub's text.
    */
@@ -498,7 +498,7 @@ export class PullRequestsService {
    * A failed GitHub answer → the write's refusal. A limit (`failureVerdict`'s rule, the poller's one, unchanged) is `429` and puts `pool` — the one the
    * failed call spent — to sleep through `noteSleep` — ruling R4: the PR-cache entry, created empty when none exists, and the poller's repo too for a
    * secondary limit — so the next request from that pool makes none until it ends. A `401`/`403` that is not a limit is a token without the permission this write needs: a fine-grained token's
-   * write permissions cannot be read back, so this is where a person learns it, from GitHub's own message. GitHub refusing the write on its merits — REST's
+   * write permissions cannot be read back, so this is where a person learns it, from GitHub's own message, and the page disables no button on a guess. GitHub refusing the write on its merits — REST's
    * `405`/`409`/`422`, or a typed GraphQL error on a `200` — is `409` with GitHub's text. Anything else (a 5xx, a transport failure, a 404) is `502`.
    */
   private refusal(repo: string, res: GithubResponse<unknown>, now: number, pool: PrPool): PrWriteRefusal {
@@ -516,7 +516,8 @@ export class PullRequestsService {
   }
 
   /**
-   * The write's own single-PR read, spliced into the cache — the PR's row when it is open, its removal when it is merged or closed. `null` when the read
+   * The write's own single-PR read, spliced into the cache — the PR's row when it is open, its removal when it is merged or closed. Read, not patched from what the
+   * person asked for: a merge queue, a required check or GitHub's own `mergeable` recomputation can make the PR something else. `null` when the read
    * failed, which no write turns into an error (the write has landed or been refused already; the answer says `reread: false`). A limit met here still
    * sleeps the repo's `graphql` pool, the one the read spent.
    */

@@ -44,6 +44,8 @@ import { DatabaseUnavailableError } from '../database/database-unavailable.error
  * reads `JiraConfigRepository.read().repos` per sweep and hears a repos save through `JiraLiveService.onReposChanged`, the callback list that exists so `jira/` names
  * nobody who listens.
  *
+ * It is a cache because a read per request would be a GitLab request per ticket per render.
+ *
  * **Failure keeps the last good answer.** A project whose list read fails keeps its MRs and its `polledAt` as they were and records the failure beside them;
  * a detail read that fails keeps that MR's last good pipeline. The Jira poller's reasoning: a list that empties on a blip makes every chip on the board
  * vanish and flash back on the next sweep, which reads as the work disappearing — while a `polledAt` that stops moving is the honest way to say "this is
