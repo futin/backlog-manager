@@ -7,8 +7,8 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
 - **The orchestrator's run file has exactly one writer, one reader — the same relationship the registry has.**
   `skills/backlog-orchestrate/tools/orchestrate.mjs` writes `run.json` (under `$BM_ORCH_HOME`, else `~/.backlog-manager/orchestrator/`);
   `server/src/orchestrator/` reads it through its own copy of `orchHome()` and never writes. The server reads `run.json` fresh on every request and never caches
-  it; only an archived run file's parse is memoed. Only directories under `orchHome()` are project dirs. A command that can run beside another one of the same
-  run must write through `mutateRun`, with no subprocess or network call under the lock. Why:
+  it; only an archived run file's parse is memoed. Only directories under `orchHome()` are project dirs. Every write of `run.json` happens
+  under the run lock: write through `mutateRun`, since `writeRunAtomic` refuses an unlocked write, and run no subprocess or network call under the lock. Why:
   [invariants.md](docs/subsystems/invariants.md#the-orchestrators-run-file-has-exactly-one-writer-one-reader--the-same-relationship-the-registry-has)
 - **Remote runs ride beside `runs`, never in it** (task-48). `OrchestratorRunsPayload.remote` is other machines' runs on a tracker project, derived from the
   poller's cached claim comments (`remote-runs.util.ts`): never from a file, no cache or request of its own. `OrchestratorService.runs()` fills `[]` and only

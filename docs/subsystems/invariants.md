@@ -28,9 +28,12 @@ it to get past an exit `4`. The server holds its own copy of `orchHome()`, becau
 the retro's (`lib/paths.mjs`) are kept by hand, so change every copy: a drifted one reads an empty directory, and the board shows no run or a tick can start
 under a live one. The server reads `run.json` fresh on every request, because a live run re-stamps it on every heartbeat.
 
-One writer is not one writer process. `verify` runs detached beside the driver's `watch`, and blind read-modify-writes there lost a `verification` array (#349),
-so a command that can run beside another must write through `mutateRun` (`run.json.lock`), and `abort` takes the same lock around its takeover and applies what
-its teardown collected to a fresh read (#427). The reader never takes the lock.
+One writer is not one writer process. `verify` runs detached beside the driver's `watch`, and blind read-modify-writes there lost a `verification` array (#349).
+A board Stop starts `--abort` beside a live driver at any moment, so any command that driver runs can overlap it. While the rule covered only the pairs known to
+overlap, the same defect came back for the next pair (#427, #951). So every write of `run.json` happens under the run lock (`run.json.lock`), `writeRunAtomic`
+refuses one that does not (#1119), and no subprocess or network call runs under the lock. A command writes through `mutateRun`; `claim`, `abort` and `unpause`
+take the lease rather than assert it, so they lock their own read, check and write. Work that is slow or outside the process (`abort`'s teardown, `claim`'s
+requests) runs unlocked, and its result is applied to a fresh read. The reader never takes the lock.
 
 `RunQueueItem.cutCommit` is the sha a new item branch was cut at, for a later session that has to tell the item's own commits from the ones its base already
 held (#251). `null`, or no field, means unknown, never the base.

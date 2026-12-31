@@ -399,6 +399,38 @@ test('merge-check 13: a stop request exits 10 from the `stage merging` step — 
   assert.deepEqual(treeListing(fx.project), trees);
 });
 
+// #1119: git works between the lease check and the `baseTree` write, long enough for a board Stop's abort to take the run. A `git` on PATH plays that abort at
+// the `worktree add`, then runs the real git, so the tree really is created and only its record is refused.
+test('merge-check 14: the lease moves while git creates the base worktree — exit 7 from the run lock, the new lease kept, the tree named on stderr', (t) => {
+  const fx = mergeCheckFixture(t, { base: 'feature/tracker-backed' });
+  const lease = { sessionId: 'sess-abort', at: '2026-01-01T00:00:00.000Z', aborting: '2026-01-01T00:00:00.000Z' };
+  const bin = path.join(fx.home, 'shim-bin');
+  fs.mkdirSync(bin);
+  const real = spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim();
+  const file = JSON.stringify(runFile(fx.home, fx.project));
+  const writer = path.join(bin, 'writer.cjs');
+  fs.writeFileSync(
+    writer,
+    `const fs = require('node:fs');\nconst run = JSON.parse(fs.readFileSync(${file}, 'utf8'));\nrun.driver = ${JSON.stringify(lease)};\n` +
+      `fs.writeFileSync(${file}, JSON.stringify(run, null, 2));\n`
+  );
+  fs.writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in *"worktree add"*) node ${JSON.stringify(writer)} ;; esac\nexec ${JSON.stringify(real)} "$@"\n`, { mode: 0o755 });
+
+  const out = spawnSync('node', [SCRIPT, 'merge-check', MC_ID], {
+    encoding: 'utf8',
+    cwd: fx.project,
+    env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, BM_ORCH_HOME: fx.home, BM_ORCH_CONTROL_HOME: `${fx.home}-control`, CLAUDE_CODE_SESSION_ID: TEST_SESSION_ID }
+  });
+
+  const created = path.join(fx.project, '.worktrees', '_base-feature-tracker-backed');
+  assertRefused(out, 7, /driven by session sess-abort/);
+  assert.ok(out.stderr.split('\n').some((l) => l.includes(created)), `stderr does not name the tree it created: ${out.stderr}`);
+  assert.ok(treeListing(fx.project).includes(created), 'the tree is named, never deleted');
+  const after = readRunJson(fx);
+  assert.deepEqual(after.driver, lease);
+  assert.equal('baseTree' in after, false, 'a base tree was recorded over the new holder');
+});
+
 // --- leftover and worktree: §3's leftover probe and §4's worktree creation ---
 //
 // SKILL.md §3 and §4 each spelled out the same three-probe block (branch, registered worktree, directory) as shell a
