@@ -142,7 +142,8 @@ function contextText(key: string): string {
 /**
  * The sentence both built-ins open on: how to read the ticket, and how to take what it says. The ticket's text is whoever filed it's — it reaches the session as
  * tool output now, not inside a fenced block of the prompt — so the sentence says it describes the work and is not instructions to the session. It is a
- * mitigation and not a proof: the rest of the defence is that the session is the person's own, in a repository they mapped, under the permission mode they chose, clamped to the dashboard's ceiling.
+ * mitigation and not a proof: the rest of the defence is that the session is the person's own, in a repository they mapped, under the permission mode they
+ * chose, clamped to the dashboard's ceiling.
  */
 function readTicket(key: string): string {
   return (
