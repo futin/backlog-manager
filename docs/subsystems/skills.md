@@ -61,7 +61,8 @@ answers in one round before the first claim).
 
 ### The CLIs
 
-A skill's `tools/` import nothing from another skill's, from `server/` or from `shared/`: a rule two of them need is copied, and the copy names its original.
+No tool under a skill's `tools/` imports anything from another skill's, from `server/` or from `shared/`: a rule two of them need is copied, and the copy names
+its original.
 
 | CLI (under `skills/<skill>/tools/`)   | writes                                                                                                                                                                                                                                                | exit codes                                                                                                                                                                                     |
 | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

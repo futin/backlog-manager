@@ -1030,7 +1030,7 @@ export function isItemId(value: unknown): value is string {
  * flag whose inputs are re-read every tick is a second copy of the answer,
  * and it is the copy that goes stale. This repo already answers that with
  * derivation everywhere it matters — "Groomed is derived … never stored",
- * "Board-versus-Archive is derived … never stored" (CLAUDE.md) — and this is
+ * "Board-versus-Archive is derived … never stored" (`CLAUDE.md`, `.claude/rules/board.md`) — and this is
  * the same rule applied to the same shape of mistake.
  *
  * Both numbers ride the same `RunWatchdog` record and are read from the same

@@ -342,7 +342,7 @@ export class WatchdogStateService {
    * so the day those two drifted the board would offer a hand resume against
    * a sweeper that was still spawning — exactly the hazard the derived
    * `exhausted` closes on the other half. This is `isAgentAction`'s argument
-   * (CLAUDE.md) applied to a second vocabulary: a hand-written copy of a
+   * (`shared/agent.ts`) applied to a second vocabulary: a hand-written copy of a
    * decision is the copy that goes stale.
    *
    * `config` is a required parameter — the read is asynchronous now (Mongo), so this

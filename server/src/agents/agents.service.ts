@@ -1419,8 +1419,8 @@ export class AgentsService {
           // which refusals carry the code. This line used to carry both, and
           // bug-21 falsified both at a stroke by adding a lock below and
           // giving it this SAME code. A hand-maintained count of a list that
-          // lives elsewhere is the drift class CLAUDE.md's origin-guard
-          // invariant already records going stale once inside a single
+          // lives elsewhere goes stale, as the list of origin-guarded
+          // routes once did inside a single
           // branch — so the count is gone rather than incremented, and the
           // one place that describes where this code appears is the
           // constant's own doc comment.

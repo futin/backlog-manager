@@ -69,9 +69,9 @@ unconfigured, then ask the poller — so a malformed request never reads as an e
 | `POST /api/jira/mentions/draft` `{ key, sessionId, text }` | the mentions payload; behind `SameOriginPostGuard`; one draft per key, a later one replacing it. Refusals in order: 400 `invalid issue key`, 400 `invalid session id`, 400 `text must be a non-empty string` or `text too long`, 503 not configured, 503 `database unavailable`, 409 `no reply session for <KEY>` unless a live `reply` link has this key and session |
 | `GET /api/jira/sessions?open=1`   | `JiraSessionsPayload` — every link, live and ended, with its derived `state`, the dashboard's `row` (`null` for an ended link or a live one the dashboard does not list), `stateSince` and `folders` (the folders a live link's session counts for, by its `repo` and by its row's path; `null` for an ended one), plus `reachable`, `rowsAt` and `saveError` (the link store's latest failed save, `null` once one lands; the List draws it as an amber line above the rows); no outbound call — memory, plus each live link's `.git` files for `folders` — and answered while unconfigured; 503 `database unavailable` until the link store has loaded. `?open=1` marks a Jira page open, which quickens the reconciler |
 
-Every route but the first, `/sessions` and the mentions pair answers 503 `Jira is not configured` while unconfigured; `GET /mentions` answers 200 `{ configured: false,
-detail }` and `POST /mentions/sweep` answers 409 (the dismiss, restore, draft, discard and reply writes and `GET /issue/:key/thread` stay 503, after their 400s). `GET /api/jira` fills `live` from the link store in the
-controller (the poller
+Every route but the first, `/sessions`, `POST /sweep` and the mentions pair answers 503 `Jira is not configured` while unconfigured; `GET /mentions` answers 200
+`{ configured: false, detail }`, and `POST /sweep` and `POST /mentions/sweep` answer 409 (the dismiss, restore, draft, discard and reply writes and `GET
+/issue/:key/thread` stay 503, after their 400s). `GET /api/jira` fills `live` from the link store in the controller (the poller
 never sees it; an unconfigured server keeps `{}`; only the live `run` links are in it), and `GET /api/jira/issue/:key` fills `session` the same way. A failed
 Jira call is mapped
 once, by `jiraHttpError`, to a body `{ error, access?, retryAt? }`:
@@ -107,7 +107,7 @@ a save while the credential is rejected or the site `unsupported` touches only t
 | ------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `POST /api/jira/boards`         | `{ id?, name, interval, roots, queries }` | the board as stored, ids server-minted; waits for `boardSaved`; 404 for an `id` the store does not hold |
 | `POST /api/jira/boards/delete`  | `{ id }`                                | `{ ok: true }`; drops the board's cache at once (`boardDeleted`) and re-`arm()`s; 404 for an unknown id, a second delete included |
-| `POST /api/jira/sweep`          | none read                               | the `GET /api/jira` payload, `live` filled; the popover head's site-wide `Sync now`: forces every non-`off` board and sweeps once, joins a sweep in flight, answers `done` with no call inside `SWEEP_FLOOR_MS` (5 s) of the last one; 409 `{ error: 'Jira is not being polled' }` when nothing is armed, 429 `{ error: 'rate limited', retryAt }` inside a stored window (the only Jira sweep that refuses there); a 401/5xx is a 200 carrying `access` |
+| `POST /api/jira/sweep`          | none read                               | the `GET /api/jira` payload, `live` filled; the popover head's site-wide `Sync now`: forces every non-`off` board and sweeps once, joins a sweep in flight, answers `done` with no call inside `SWEEP_FLOOR_MS` (5 s) of the last one; 409 `{ error: 'Jira is not being polled' }` when nothing is armed, 429 `{ error: 'rate limited', retryAt }` inside a stored window, as `/mentions/sweep` does and `/boards/sweep` does not; a 401/5xx is a 200 carrying `access` |
 | `POST /api/jira/boards/sweep`   | `{ id }`                                | `{ ok: true }`; writes NOTHING — one board's `now`, from the chip popover's per-board icon or the Jira › Board band's `Sync now`: awaits `boardSaved(id)`, a save's own sweep, so a 429 window or an unanswered boot leaves the board owed rather than refusing; 503 `database unavailable` while the store cannot be read, 404 `unknown board` |
 | `POST /api/jira/repos`          | `{ project, paths }`                    | `{ project, paths }` as stored, normalised and deduplicated; `[]` removes the project's key; re-aims no Jira poller; arms the session reconciler and the GitLab poller |
 | `POST /api/jira/repo-defaults`  | `{ path, base, namePattern }`           | `{ path, base, namePattern }` as stored, `null` for unset; both `null` deletes the path's entry; a base failing Table A or a pattern failing `patternProblem` is a 400 naming the field; after the 503s, 400 `<path> is not mapped` unless SOME project maps it; re-aims nothing |
@@ -131,8 +131,8 @@ Two more POSTs in the same controller, the first calls this server makes that ch
 `POST /api/jira/issue/transition` `{ key, transitionId }`. The key travels in the body, not the path. They are the board's two writes to an issue's own
 fields; its third Jira write is the mention reply (`POST /api/jira/mentions/reply`), and a fourth is a new rule, not another route
 (`jira-write.controller.ts`). The order is the config writes'
-(guard → validate → configured → the poller), and the controller maps what comes back through `unwrapJira` (§8's table above, `retryAt` verbatim) plus its two
-own sentences.
+(guard → validate → configured → the poller), and the controller maps what comes back through `unwrapJira` (the failure table under [Routes](#routes), `retryAt`
+verbatim) plus its two own sentences.
 
 | route                             | body                      | what the poller does                                                                                                                            |
 | --------------------------------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -195,10 +195,11 @@ The check rides the poller's tick, every `JIRA_MENTIONS_POLL_MS`, and shares the
 refusals and why: the payload, `/mentions/sweep`, dismiss and restore, the thread read, and the reply's draft, discard and post.
 
 **The reply.** `Draft a reply` starts a read-only session on the `reply` action (`dispatch-jira` with mode `none`; the repo may be mapped to any project, and the
-key needs an open mention, else 400 `<KEY> has no open mention`). Its link is `how: 'reply'`, which never blocks, or is blocked by, a Run on the key; a second live
-reply is a 409 `a reply is already being drafted for <KEY>`, and `jira-unlink` refuses it (409). The session reads with `jira.mjs show` and `jira.mjs thread` and hands its text over with `jira.mjs draft`; nothing reaches Jira
-until a person presses Post. `POST /mentions/reply` is the one route that posts, threaded under the mention with `parentId` and retried once as a plain comment on
-a 400. A post Jira never answered may have landed, so the next one on that key reads the thread first. Posting needs `write:comment:jira`.
+key needs an open mention, else 400 `<KEY> has no open mention`). Its link is `how: 'reply'`, which never blocks, or is blocked by, a Run on the key; a second
+live reply is a 409 `a reply is already being drafted for <KEY>`, and `jira-unlink` refuses it (409). The session reads with `jira.mjs show` and `jira.mjs
+thread` and hands its text over with `jira.mjs draft`; nothing reaches Jira until a person presses Post. `POST /mentions/reply` is the one route that posts,
+threaded under the mention with `parentId` and retried once as a plain comment on a 400. A post Jira never answered may have landed, so the next one on that key
+reads the thread first. Posting needs `write:comment:jira`.
 
 ## The skill (phase 4)
 
@@ -262,8 +263,8 @@ What the session is held to:
   mismatch.
 - With `openMr`, `Do not push.` becomes "push the branch and open one merge request" into the target, else the base, else the repository's default.
 - With `review` (`execute` with a branch only, [design](../superpowers/specs/2026-11-13-jira-review-gate-design.md)) the session commits, reviews that commit with
-  the `backlog-manager:jira` skill's `references/review.md`, and only on approval moves the issue and applies the closing rule. Without that file it stops: no transition, no push,
-  no merge request.
+  the `backlog-manager:jira` skill's `references/review.md`, and only on approval moves the issue and applies the closing rule. Without that file it stops: no
+  transition, no push, no merge request.
 
 **The two routes check the repo mapping differently:** `dispatch-jira` checks the key's prefix before any Jira read, `/prompt` checks the read issue's
 `project.key`; they differ only for an issue Jira has moved. A reply takes a repo mapped to any project, on both routes.
@@ -305,7 +306,7 @@ nothing.
 | 409 | `the desktop app is not available on this machine's dashboard — launch on Dashboard instead`; `<branch> exists — switch to Continue`; `<branch> is checked out in the mapped checkout <repo>`; the dashboard gate's reason; `<KEY> is starting`; `<KEY> has a Run <phrase>` (`not seen by the dashboard`, `waiting on you`, `still working` or `not quiet yet` — a Run beside a live Run on the key that is not quiet); for a review, `<KEY> already has a session`; `too many Jira sessions are starting — try again in a moment`; for a review, `a session is live on <branch>` (for `request`, with ` — the sheet now offers trigger-only` and `half: 'trigger'`), `a review is already starting on <branch>`, `!<iid> has no changes yet`, `no review state for !<iid> yet`, `nothing to review on !<iid>`, `!<iid> has too many threads to read`, `the review on !<iid> moved on — reopen the sheet`; `!<iid> changed since the sheet opened — reopen the sheet` (a review skill) |
 | 400 | `unknown skill <id>`; `<repo> is not mapped to <PROJECT>`; `<repo> is not mapped to any Jira project` (a reply); `transition not offered`; `prompt too long`; for a review (or a review skill), `!<iid> is not an open merge request of <KEY>`, `<repo> is not a review candidate for !<iid>`, `a review continues <branch>` |
 | 502 | dispatch is on and the dashboard is unreachable (the gate's reason); a spawn the dashboard refused |
-| as §8 | the issue read, the assign and the transition, through `unwrapJira` / `jiraWriteOrThrow` — `retryAt` verbatim; an assign or transition failure is prefixed `assign: ` / `transition: ` |
+| the failure table | the issue read, the assign and the transition, through `unwrapJira` / `jiraWriteOrThrow` — `retryAt` verbatim; an assign or transition failure is prefixed `assign: ` / `transition: ` |
 
 A reply's `<KEY> has no open mention` and `a reply is already being drafted for <KEY>` are under [Mentions](#mentions-jira-mentions-phase-1-spec).
 
@@ -378,7 +379,7 @@ full and proves nothing about an absent session. Its comment holds the rules.
 
 ## The probe facts the code encodes
 
-Spec §14's phase-0 probe, run read-only on 2026-10-16 against a real Cloud site with a scoped token (no write was probed), and where each one landed:
+A probe run read-only on 2026-10-16 against a real Cloud site with a scoped token (no write was probed), and where each one landed:
 
 - **P1** — a scoped token is 401 at `https://<site>` and 200 on the gateway → every authenticated call goes through `api.atlassian.com/ex/jira/<cloudId>`, bar
   the one `myself` at the site that tells `tokenKind`.
@@ -389,7 +390,7 @@ Spec §14's phase-0 probe, run read-only on 2026-10-16 against a real Cloud site
 - **P5** — `statusCategory.key` can be `undefined` → `categoryOf` maps it, and anything unknown, to `new`.
 - **P6** — `transitions[]` carries `to.statusCategory` → the detail read maps each to `{ id, name, to: { name, category } }`.
 - **P7** — assign was not probed (a write; `write:jira-work` covers it) → phase 1 depended on nothing here; phase 3 sends `PUT issue/{key}/assignee { accountId }`
-  as §8 states it and expects a 204.
+  and expects a 204.
 - **P8** — `jql/parse?validation=strict` passes unbounded JQL and `approximate-count` refuses it → the check route asks both, in that order.
 - **P9** — no 429 was met → `Retry-After` is read and 60 s is the default.
 - **P10** — the ADF node inventory, `taskList` included → `adf.ts`'s table; everything else is a placeholder or its text.

@@ -14,7 +14,7 @@ paths: ["server/src/tracker/**"]
   dead claims included, and nobody else. A `runId` or `host` never matches a claim that has none. A released claim refuses both, save the `finished` stamp.
 - **A `bm:` comment marker is read through one reader, and it counts only on line 1 of a repo writer's comment.** Parse through `readMarked`
   (`server/src/tracker/marker.util.ts`), never test a marker by hand (`test/guards/marker-readers.test.ts`); `hasMarkerLine` alone only where the question is
-  not 'is this a record': whose permission to ask GitHub about, and what a write route refuses. `POST /api/items/comment` refuses a claim marker on line 1,
+  not 'is this a record', and its comment names those callers. `POST /api/items/comment` refuses a claim marker on line 1,
   `/state` any `bm:` marker, before it writes. `keepsBody` stays a plain `includes`. `bm:groomed-at` and `bm:imported` are body footers, not records. Why:
   [invariants.md](docs/subsystems/invariants.md#a-bm-comment-marker-counts-only-on-line-1-of-a-repo-writers-comment)
 - **An outsider's tracker issue is executable only while its body matches a pin a groom of ours wrote.** Judge every issue and comment author with

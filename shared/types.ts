@@ -2503,8 +2503,8 @@ export interface StopResult {
  *
  * So no site in this repo enumerates where it appears or counts a route's
  * 409 reasons. That tally has now gone stale in five files across two
- * branches, which is the same failure CLAUDE.md's origin-guard invariant
- * already records for its own route list. What a caller may rely on is the
+ * branches, which is the same failure the list of origin-guarded routes
+ * once had. What a caller may rely on is the
  * MEANING above and nothing narrower; what a caller must never do is guess
  * from the `error` prose, which is the fragility this replaced
  * (OrchestrateSheet.tsx's own history: a message-substring match broke

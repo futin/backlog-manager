@@ -21,8 +21,8 @@
 // tools/backlog.mjs, even though a couple of things below (the git-root
 // walk, an ISO timestamp helper) are close cousins of functions already
 // written there. Plugin skill directories are installed as independent
-// copies of whatever shipped at sync time, and CLAUDE.md's own invariants
-// call out that a later prune of one skill's tools/ must never break
+// copies of whatever shipped at sync time, and a later prune of one
+// skill's tools/ must never break
 // another's — so the two tools duplicate a few small helpers on purpose
 // rather than share a module neither can safely assume the other has.
 // Anywhere this file re-derives something backlog.mjs already has, the

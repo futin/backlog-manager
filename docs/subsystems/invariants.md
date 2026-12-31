@@ -301,9 +301,9 @@ closed allowlist.
 
 **The base must be an existing local branch, spelled in a shell-inert shape**, checked at the endpoint (`resolveBase`), so a bad request spawns nothing (an
 absent, empty or `main` base is taken there without asking git), and again at `init` (`assertUsableBase`), because a terminal is not the endpoint. A run merges
-into its base and only a local branch can move, so a tag, a SHA, a remote-tracking ref and a missing branch are refused, and nothing is created. The shape
-(`BASE_BRANCH_SHAPE`, with its hand copies) is an allowlist because git accepts a branch named `feat$(cmd)` and the driver pastes `<base>` unquoted into a shell
-(#343). The launch sheet's picker filters by it too.
+into its base and only a local branch can move, so a tag, a SHA, a remote-tracking ref and a missing branch are refused, and nothing is created; `init` makes
+one exception, the branch `HEAD` names in a repository without a commit. The shape (`BASE_BRANCH_SHAPE`, with its hand copies) is an allowlist because git
+accepts a branch named `feat$(cmd)` and the driver pastes `<base>` unquoted into a shell (#343). The launch sheet's picker filters by it too.
 
 ## Undoing an already-completed orchestrator merge is `git revert -m 1`, never `git reset --hard`
 
@@ -431,9 +431,9 @@ somebody is on the item now, and `phase:` says which activity holds that marker,
 removes it, and `stop --keep-started` (the archive path) leaves `started:` behind as the record of when the work began. So "in progress" is `started` set and
 status open, decided in the client.
 
-`start` and `stop` are the only commands that re-render an existing item's frontmatter. Both keep unknown keys and the body byte for byte and both stamp
-`updated:`; `move` renames and never opens the file, so a skill calls `stop` before it moves an item. `start --as groom` and `start --as execute` bracket one
-session each, and a session that walks away calls `stop` so no marker is left that nothing will clear.
+`start` and `stop` are the only commands that re-render an existing item's frontmatter; `points` edits its one line in place. The two keep unknown keys and the
+body byte for byte and both stamp `updated:`; `move` renames and never opens the file, so a skill calls `stop` before it moves an item. `start --as groom` and
+`start --as execute` bracket one session each, and a session that walks away calls `stop` so no marker is left that nothing will clear.
 
 `groom-elapsed:`, `execute-elapsed:`, `groom-tokens:` and `execute-tokens:` are permanent counters that only accumulate, behind one gate: a recognized `phase:`
 and a full timestamp in `started:`. A bare date, the older shape, is still on disk and stays billable for nothing and aged in days only, since UTC midnight is
@@ -781,7 +781,8 @@ between it and the JSON block, where there is one. No rule is looser than that, 
 enough, because our own comments carry text we did not write (#914): a claim record quoted under one sentence in an Outcome would be a valid claim by a trusted
 author, pin included. The two routes that post free text refuse such a body rather than rewrite what its author wrote: `POST /api/items/comment` a claim marker
 on line 1 (tick outcomes and attention entries go through it), `POST /api/items/state` any `bm:` marker. `hasMarkerLine`, the line check alone, is for where the
-question is not "is this a record": whose permission to ask GitHub about (`claimantLogins`), and what those two routes refuse.
+question is not "is this a record": whose permission to ask GitHub about (`claimantLogins`), what those two routes refuse, and which line of a `## Plan` or
+`## Fix` is only the groom anchor (`sectionText`), so a change to it changes what counts as groomed (#1045).
 
 ## An outsider's tracker issue is executable only while its body matches a pin a groom of ours wrote
 

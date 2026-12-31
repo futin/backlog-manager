@@ -177,7 +177,7 @@ export function RunControls({
    * hides the control outright (the dashboard cannot spawn for anyone, and a
    * disabled button explaining that on every resumable run is noise), the
    * project-visibility block keeps its button `aria-disabled` with the reason
-   * as its title (CLAUDE.md's disable-don't-hide rule — that is the one answer
+   * as its title (`.claude/rules/board.md`'s disable-don't-hide rule — that is the one answer
    * a tab can hold while it is already wrong), `aria-disabled` is never the
    * native attribute (a genuinely disabled button leaves the tab order, and
    * the whole point of keeping this one is that a keyboard user can reach it

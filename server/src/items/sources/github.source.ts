@@ -1415,7 +1415,7 @@ export class GithubSource implements ItemSource, ItemWriter {
   }
 
   /* ---------------------------------------------------------------------
-   * The shared machinery the eight share.
+   * What the writes share.
    * ------------------------------------------------------------------- */
 
   /**

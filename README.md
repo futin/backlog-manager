@@ -314,13 +314,14 @@ Five sections behind a side rail, each loaded on first visit. A source's section
   repo's sync interval.
 - **Jira** — drawn only while the three `BM_JIRA_*` credentials are set. Board shows the synced Jira boards, with assign and transition (drag a card onto one drop zone per allowed transition, or lift it with Space); Setup holds the boards,
   the repositories each project maps to, the skills a Run or a merge request's review can start (each with an optional model and effort the launch sheet preselects), and the launch default (permission).
-  A card's Run ▾ opens a menu of skills, and a pick starts a session in the ticket's worktree, or copies its prompt. The Board draws one column per status and one lane per parent. A ticket opens in tabs (Ticket, Delivery, Agent,
-  Children & comments), in a modal or on a full ticket page whose address you can reload or share.
-  Board's view switch draws the same tickets as a List, Sessions lists the agent sessions linked to tickets, and an Execute Run's **Review before
-  finishing** switch (on by default) reviews its commit against the ticket before it moves the ticket and pushes. Mentions lists the unanswered @-mentions
-  of you: dismiss one, or draft a reply with a read-only session, edit it and post it. With GitLab connected, a ticket's Delivery tab draws one row per
-  target branch, each with its merge requests and the Pushed → MR open → Review → Pipeline → Merged track, and a **Request review** or **Fix review** button
-  that opens the launch sheet for a session on the merge request's CodeRabbit review; `Review ▾` on an open MR offers your review skills instead.
+  A card's Run ▾ opens a menu of skills, and a pick starts a session in the ticket's worktree, or copies its prompt. The Board draws three columns, one per
+  status category, and one lane per parent. A ticket opens in tabs (Ticket, Delivery, Agent, Children & comments), in a modal or on a full ticket page whose
+  address you can reload or share. Board's view switch draws the same tickets as a List, Sessions lists the agent sessions linked to tickets, and an Execute
+  Run's **Review before finishing** switch (on by default) reviews its commit against the ticket before it moves the ticket and pushes. Mentions lists the
+  unanswered @-mentions of you: dismiss one, or draft a reply with a read-only session, edit it and post it. With GitLab connected, a ticket's Delivery tab
+  draws one row per target branch, each with its merge requests and the Pushed → MR open → Review → Pipeline → Merged track, and a **Request review** or **Fix
+  review** button that opens the launch sheet for a session on the merge request's CodeRabbit review; `Review ▾` on an open MR offers your review skills
+  instead.
 - **Runs** — History (live and finished orchestrator runs, their cost, time and rework, with pause, resume and stop), Watchdog (the sweeper that resumes a
   crashed run), Ticks (each project's tick record, its halt, and its Reset) and Settings (the orchestrator's launch defaults, the watchdog policy, the backlog
   tick's caps and the plugins an orchestrator run's sessions keep). While the Claude usage limit is hit, orchestrator runs, the watchdog and

@@ -2559,7 +2559,7 @@ const IMPORT_USAGE = `usage: backlog.mjs import github [owner/repo] [--no-forms]
 moves every item file under backlog/ onto GitHub issues through the local API, which must be running.
 the item files are deleted only after every issue exists and every cross-reference has been rewritten, and nothing is committed for you.`
 
-// The three verbs that exist only in a tracker project. Each names the routes it needs, which is why they are not in files mode: there is no item file to
+// Verbs that exist only in a tracker project. Each names the routes it needs, which is why they are not in files mode: there is no item file to
 // heartbeat, no timeline to comment on, and a files body is edited by whoever is holding the file.
 const HEARTBEAT_USAGE = `usage: backlog.mjs heartbeat <id>`
 // `abort`'s only argument is the item, deliberately: there is no `--force`, and no flag naming the holder. Everything this verb is allowed to assert it

@@ -75,7 +75,7 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
 - **Question mode is run-scoped, and it only ever takes effect in a headless run.** `QuestionMode` (`shared/types.ts`) is `decide | park`; the default `park`
   appends nothing. Absent means `park`; present-but-invalid is a 400, never a clamp; one field, not three. `orchestrate.mjs assume <id> --json <file>` is the
   one writer of `RunQueueItem.assumptions` and is refused under `park` (exit `1`); `attention --kind needs-answers` stays legal under `decide`. No fourth
-  `ATTENTION_KIND`. Why: [invariants.md](docs/subsystems/invariants.md#question-mode-is-run-scoped-and-it-only-ever-takes-effect-in-a-headless-run)
+  entry in `ATTENTION_KINDS`. Why: [invariants.md](docs/subsystems/invariants.md#question-mode-is-run-scoped-and-it-only-ever-takes-effect-in-a-headless-run)
 - **The fix-loop limit is run-scoped, and read from the run file.** `run.json`'s `fixLoopLimit` is a whole number 1 to 6 (`isFixLoopLimit`), written once by
   `init --fix-loops <n>` and moved by nothing. Absent means 2 at every hop (resolved once in `sanitizeMergeFields`) and the default appends nothing to the
   prompt; present-but-invalid is a 400 (`resolveFixLoopLimit`) or `init`'s exit `1`, never a clamp. Review findings and red checks share one counter,
