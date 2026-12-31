@@ -986,22 +986,20 @@ export function readRun(dir) {
 // racing inside the same process across two commands run back to back in a
 // test, where the pid alone is constant.
 //
-// Atomic per write is not serialised across writes: every caller is a
-// read-modify-write, and two processes that each read, mutate and write
-// leave whichever wrote last (#349). The driver protocol sequences almost
-// every writer — one command at a time, from one session — so a plain
-// `readRun` → mutate → `writeRunAtomic` is safe for them. Three pairings run
-// CONCURRENTLY by design: `verify` with `watch` heartbeating the same run file
-// beside it (SKILL.md §8), `abort` beside a live driver's `watch` or a
-// hand-run `verify` (bug-54, and `finish` is the write abort ends with), and
-// `keepalive` beside whatever the driver runs during a review — `stage`,
-// `attention`, `assume`, `heartbeat` (#951, SKILL.md §7) — and all of them go
-// through `mutateRun` below, abort's opening through `withRunLock` (#427). The
-// commands left on the plain shape never overlap a beat: `keepalive` writes
-// only while its item reads `reviewing`, and what moves the item on is a
-// `stage`. A future writer that can run alongside another must use `mutateRun`
-// too, never a bare read and write.
-function writeRunAtomic(dir, run) {
+// Atomic per write is not serialised across writes: two processes that each
+// read, mutate and write leave whichever wrote last (#349). So every write
+// happens under the run lock below, and this function refuses one that does
+// not (#1119). The rule used to be a list, kept here, of the commands known to
+// overlap, with every other one called safe on a bare read and write; the same
+// defect then came back for the next pair three times (#349, #427, #951),
+// because a board Stop starts `--abort` beside a live driver at any moment and
+// so overlaps anything that driver runs. A new writer uses `mutateRun`. The few
+// functions that write any other way, each with its reason, are the list in
+// `orchestrate-control.test.mjs`. The throw is a plain `Error`, not an
+// `OrchestrateError`: no call a person can make causes it, only a missing lock
+// in this file. Exported for its suite only.
+export function writeRunAtomic(dir, run) {
+  if (lockedDir !== dir) throw new Error(`run.json in ${dir} was about to be written without its run lock — write it through mutateRun`);
   fs.mkdirSync(dir, { recursive: true });
   const file = runFilePath(dir);
   const tmp = path.join(dir, `.run.json.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`);
@@ -1104,6 +1102,10 @@ export function breakRunLock(file, judged) {
   }
 }
 
+// The directory whose run lock this process holds right now, or `null`: what `writeRunAtomic` checks. One variable and not a set, because the lock is not
+// re-entrant. Nothing called from inside a `withRunLock` or `mutateRun` callback may take it again: it would wait on its own live pid until the deadline.
+let lockedDir = null;
+
 function withRunLock(dir, fn) {
   fs.mkdirSync(dir, { recursive: true });
   const file = runLockPath(dir);
@@ -1133,8 +1135,10 @@ function withRunLock(dir, fn) {
     fs.rmSync(stamp, { force: true });
   }
   try {
+    lockedDir = dir;
     return fn();
   } finally {
+    lockedDir = null;
     // Unlink only our own lock: if this one was broken as stale and taken by
     // another process, deleting it would release THEIR critical section.
     try {
@@ -1163,12 +1167,12 @@ function mutateRun(dir, mutate) {
 //
 // `--resume` is not a command. It is a prose flow in references/recovery.md
 // that a session carries out with the ordinary commands below, and `init` —
-// the one command that takes a lock at all — is deliberately never part of it,
-// since exit 4 is what `init` answers for the very run file a resume exists to
-// take over. Everything downstream is a blind read-modify-write:
-// `writeRunAtomic` is atomic per write, so no reader ever sees a torn file,
-// and last-writer-wins across processes, so two drivers each read a copy,
-// mutate their own and write over each other. `run.json`'s single-writer
+// the one command that refuses a run already going — is deliberately never part
+// of it, since exit 4 is what `init` answers for the very run file a resume exists to
+// take over. The run lock does not settle this: it orders two processes' writes,
+// so neither is lost, and says nothing about which of two drivers may write at
+// all. Each would go on staging and merging over the other's decisions, one
+// well-ordered write at a time. `run.json`'s single-writer
 // guarantee is a statement about which PROGRAM writes it, which two instances
 // of that program satisfy while destroying each other's state.
 //
@@ -1364,6 +1368,9 @@ const CLAIM_USAGE = 'usage: orchestrate.mjs claim';
 // "another session is driving it", which `force` cannot: a stop is on file in
 // both. `cmdAbort` reads the mark before calling here; this function only
 // writes it, and a `claim` lease never carries one.
+//
+// It does not take the run lock itself: both callers call it inside their own
+// `withRunLock` section, with the read it judges taken in that same section.
 function takeOverRun(dir, run, force, aborting) {
   const me = sessionIdentity();
   const driver = runDriver(run);
@@ -1389,7 +1396,6 @@ function takeOverRun(dir, run, force, aborting) {
   if (me === null) {
     console.error('warning: CLAUDE_CODE_SESSION_ID is not set — this run is now unclaimed, and the lease cannot be enforced');
   }
-  return at;
 }
 
 function cmdClaim(argv) {
@@ -1397,12 +1403,14 @@ function cmdClaim(argv) {
     throw new OrchestrateError(CLAIM_USAGE, 1);
   }
   const dir = projectDir(orchHome(), resolveProjectRoot());
-  const run = readRun(dir);
-
   // `false`, never a stop's verdict: a resume must never be able to take a
   // live run over. See `takeOverRun`'s own comment for why only `abort` gets
   // the escape hatch.
-  const at = takeOverRun(dir, run, false, false);
+  let run = withRunLock(dir, () => {
+    const read = readRun(dir);
+    takeOverRun(dir, read, false, false);
+    return read;
+  });
 
   /* task-47, and only for a tracker project: taking the RUN over is not the
      same as taking its ITEMS over. Each in-flight item's issue carries a claim
@@ -1425,27 +1433,42 @@ function cmdClaim(argv) {
      deleting work on the strength of somebody else's claim. */
   const reclaimed = [];
   if (projectSource(run.project) === 'github') {
-    for (const item of run.queue) {
+    /* #1119: the requests run outside the run lock, and each answer goes onto a fresh read by a write of its own. One write per item rather than one at the
+       end, so a claim id is on file as soon as it exists, and a lease lost during a request (exit `7`) stops the loop before the next item is claimed. A
+       claim comment posted just before that is left as it is: it goes stale like any claim nobody beats. `run` is always the run as last written. */
+    const answered = (id, apply) => {
+      run = mutateRun(dir, (current) => {
+        apply(findQueueItem(current, id));
+        current.updatedAt = nowISO();
+      });
+      return findQueueItem(run, id);
+    };
+    for (const { id } of run.queue) {
+      const item = findQueueItem(run, id);
       if (!holdsClaim(item)) continue;
       if (item.stage === 'needs-answers' && stopHandedOver(run, item)) {
         // Marked and not deleted: the comment is still this run's, and `trackerFinish` stamps `finished` on it. With the id gone, a run whose only claimed item
         // this is would never be seen to end on another machine.
-        item.claim = { ...item.claim, handedOver: true };
-        console.error(`${item.id} is not claimed again: its claim was released since this run stopped it, so what holds it now is for the issue to say`);
+        answered(id, (fresh) => {
+          fresh.claim = { ...fresh.claim, handedOver: true };
+        });
+        console.error(`${id} is not claimed again: its claim was released since this run stopped it, so what holds it now is for the issue to say`);
         continue;
       }
       const taken = trackerClaim(run, item);
       if (taken.won) {
-        item.claim = { commentId: taken.commentId };
-        reclaimed.push({ id: item.id, stage: item.stage });
+        const won = answered(id, (fresh) => {
+          fresh.claim = { commentId: taken.commentId };
+        });
+        reclaimed.push({ id, stage: won.stage });
         continue;
       }
-      const where = item.worktree === null ? '' : ` — worktree ${item.worktree} left in place`;
-      applyQueueItemFields(item, { stage: 'skipped', note: `${taken.note}${where}` });
-      reclaimed.push({ id: item.id, stage: 'skipped', note: item.note });
+      const lost = answered(id, (fresh) => {
+        const where = fresh.worktree === null ? '' : ` — worktree ${fresh.worktree} left in place`;
+        applyQueueItemFields(fresh, { stage: 'skipped', note: `${taken.note}${where}` });
+      });
+      reclaimed.push({ id, stage: 'skipped', note: lost.note });
     }
-    run.updatedAt = nowISO();
-    writeRunAtomic(dir, run);
     // The takeover posted a new comment per item, and a new claim carries no stage. A `needs-answers` item may never be touched again by this run, so its stop
     // would stay on the retired comment and the item would read as free once the run ends: `deriveHold` reads the newest claim's stage and no other.
     heartbeatHeldClaims(run);
@@ -1453,7 +1476,7 @@ function cmdClaim(argv) {
     return 0;
   }
 
-  console.log(JSON.stringify({ runId: run.runId, driver: run.driver, updatedAt: at }));
+  console.log(JSON.stringify({ runId: run.runId, driver: run.driver, updatedAt: run.updatedAt }));
   return 0;
 }
 
@@ -4245,7 +4268,10 @@ function cmdInit(argv) {
     driver: initDriver === null ? null : { sessionId: initDriver, at: stamp }
   };
 
-  writeRunAtomic(dir, newRun);
+  // A new file rather than a change to one, so there is no read here to go stale; the lock is what lets `writeRunAtomic` hold with no exception. When a run was
+  // just archived its lock file moved with its sidecars, so nothing is left here to wait for. An `--abort` of the `paused` run this replaces can still lose to
+  // it: `init` decided on that run long before this line, and git and the archive moves in between may not run under the lock.
+  withRunLock(dir, () => writeRunAtomic(dir, newRun));
   // The plan, published: every item this run will attempt — the queue as
   // built, already cut to `--max` — gets `orchestrator:queued`. AFTER the run
   // file is written, so a label never appears for a run that failed to start,
@@ -4792,20 +4818,18 @@ function cmdMergeMode(argv) {
   }
 
   const dir = projectDir(orchHome(), resolveProjectRoot());
-  const run = readRun(dir);
-  assertDriver(run);
+  const run = mutateRun(dir, (current) => {
+    if (!((current.mergeModeEffective === 'merge' || current.mergeModeEffective === 'pr') && target === 'branch')) {
+      throw new OrchestrateError(
+        `merge mode cannot move from '${current.mergeModeEffective}' to '${target}' — the only move this command ever allows is merge or pr -> branch, and only once per run`,
+        1
+      );
+    }
 
-  if (!((run.mergeModeEffective === 'merge' || run.mergeModeEffective === 'pr') && target === 'branch')) {
-    throw new OrchestrateError(
-      `merge mode cannot move from '${run.mergeModeEffective}' to '${target}' — the only move this command ever allows is merge or pr -> branch, and only once per run`,
-      1
-    );
-  }
-
-  run.mergeModeEffective = target;
-  run.mergeModeNote = note;
-  run.updatedAt = nowISO();
-  writeRunAtomic(dir, run);
+    current.mergeModeEffective = target;
+    current.mergeModeNote = note;
+    current.updatedAt = nowISO();
+  });
   console.log(JSON.stringify({ mergeModeEffective: run.mergeModeEffective, mergeModeNote: run.mergeModeNote }));
   return 0;
 }
@@ -5065,6 +5089,7 @@ function cmdMergeCheck(argv) {
     );
   }
   let created;
+  let createdNow = false;
   if (tree !== null) {
     // Outcome 1 — a tree already holds the base. A worktree the person made is theirs, so `created` is only ever
     // carried forward for the very path this run made.
@@ -5120,12 +5145,20 @@ function cmdMergeCheck(argv) {
     }
     tree = target;
     created = true;
+    createdNow = true;
   }
 
-  const fresh = readRun(dir);
-  fresh.baseTree = { path: tree, created };
-  fresh.updatedAt = nowISO();
-  writeRunAtomic(dir, fresh);
+  try {
+    mutateRun(dir, (current) => {
+      current.baseTree = { path: tree, created };
+      current.updatedAt = nowISO();
+    });
+  } catch (e) {
+    // The lease moved while git was working (exit `7`), or the lock could not be had. A tree this call just made is then on no record, so its path is said here.
+    // Never removed: a run removes a base tree on the strength of the run file, and that file now belongs to another session.
+    if (createdNow) console.error(`merge-check ${itemId}: created the base worktree ${tree} but could not record it — the run file does not name it`);
+    throw e;
+  }
 
   const failedPrecondition = baseTreePrecondition(tree, base, itemId);
   if (failedPrecondition !== null) return park(failedPrecondition.detail, failedPrecondition.published, tree, created);
@@ -5692,10 +5725,10 @@ function cmdInspect(argv) {
     cmdStage([itemId, 'inspecting'], () => {});
   }
 
-  // `stage` wrote the run file, so the usage entry is applied to a fresh read of it, never to `first`.
+  if (parsed !== null) applyUsageEntry(dir, itemId, slot, parsed);
+  // Read after both writes above, never `first`: the rest of this command reports the run as it now is.
   const run = readRun(dir);
   const item = findQueueItem(run, itemId);
-  if (parsed !== null) applyUsageEntry(dir, run, item, slot, parsed);
 
   const result = {
     id: itemId,
@@ -6060,37 +6093,47 @@ function trackerFinish(run, status) {
 // `unpause`; the first succeeds and the second exits `1` ("this run is running,
 // not paused"), which is a message, not a divergence — nothing is staged,
 // dispatched or merged on the strength of an unpause. The one that got through
-// holds the lease until the other's `claim` takes it, and then last-writer-wins
+// holds the lease until the other's `claim` takes it, and then the later claim
 // settles it exactly as it does for two resumers of a crashed run.
+//
+// The read, both checks and the write are ONE run-lock section (#1119): a write
+// from a read that said `paused` would set a run back to `running` after an
+// abort had ended it. `withRunLock` and not `mutateRun`, because this command
+// takes the lease and does not assert it.
 function cmdUnpause() {
   const dir = projectDir(orchHome(), resolveProjectRoot());
-  const run = readRun(dir);
-
-  if (run.status !== 'paused') {
-    throw new OrchestrateError(`this run is ${run.status}, not paused — nothing to unpause`, 1);
-  }
-  // A stop on file fences the unpause (#305). The board can stop a PAUSED run, whose driver has already exited, and the stop is retired by exactly the
-  // stamp this command is about to write: `unpausedAt` past the request's `requestedAt` makes it untimely, so an unpause that went through would cancel a
-  // person's stop without a word. The server already refuses the board's Resume on it; this is the terminal's `--resume`. Exit `10`, the stop code, and
-  // not `1`: the call is not wrong and must not be retried — the reaction is `--abort` (references/stopping.md).
-  if (stopRequestEffective(readPauseRequest(run.project), run)) {
-    throw new OrchestrateError(`run ${run.runId} has a stop request on file — nothing resumes a stopped run; run \`abort\` instead`, 10);
-  }
-
-  const at = nowISO();
   const me = sessionIdentity();
-  run.status = 'running';
-  run.unpausedAt = at;
-  run.updatedAt = at;
-  // Same single clock reading as the two stamps above, and the same rule
-  // `takeOverRun` follows for an unidentified caller: no id, no lease, rather
-  // than a made-up one that would lock out the session that comes next.
-  run.driver = me === null ? null : { sessionId: me, at };
-  writeRunAtomic(dir, run);
+  const run = withRunLock(dir, () => {
+    // Read BEFORE the control file: a stop requested after the check below is then later than `unpausedAt`, so it stays effective instead of being retired by
+    // a stamp that never saw it.
+    const at = nowISO();
+    const read = readRun(dir);
+
+    if (read.status !== 'paused') {
+      throw new OrchestrateError(`this run is ${read.status}, not paused — nothing to unpause`, 1);
+    }
+    // A stop on file fences the unpause (#305). The board can stop a PAUSED run, whose driver has already exited, and the stop is retired by exactly the
+    // stamp this command is about to write: `unpausedAt` past the request's `requestedAt` makes it untimely, so an unpause that went through would cancel a
+    // person's stop without a word. The server already refuses the board's Resume on it; this is the terminal's `--resume`. Exit `10`, the stop code, and
+    // not `1`: the call is not wrong and must not be retried — the reaction is `--abort` (references/stopping.md).
+    if (stopRequestEffective(readPauseRequest(read.project), read)) {
+      throw new OrchestrateError(`run ${read.runId} has a stop request on file — nothing resumes a stopped run; run \`abort\` instead`, 10);
+    }
+
+    read.status = 'running';
+    read.unpausedAt = at;
+    read.updatedAt = at;
+    // Same single clock reading as the two stamps above, and the same rule
+    // `takeOverRun` follows for an unidentified caller: no id, no lease, rather
+    // than a made-up one that would lock out the session that comes next.
+    read.driver = me === null ? null : { sessionId: me, at };
+    writeRunAtomic(dir, read);
+    return read;
+  });
   if (me === null) {
     console.error('warning: CLAUDE_CODE_SESSION_ID is not set — this run is now unclaimed, and the lease cannot be enforced');
   }
-  console.log(JSON.stringify({ status: 'running', unpausedAt: at, driver: run.driver }));
+  console.log(JSON.stringify({ status: 'running', unpausedAt: run.unpausedAt, driver: run.driver }));
   return 0;
 }
 
@@ -6859,28 +6902,29 @@ function transcriptSlotOrThrow(itemId, jsonlFile) {
   return slot;
 }
 
-// The write half of `usage`, shared with `inspect`. `run` and `item` are the caller's own reads of the run file, so a caller that has
-// written it in between (`inspect` stages `inspecting` first) re-reads before calling rather than clobbering that write. Returns the entry.
-function applyUsageEntry(dir, run, item, slot, parsed) {
+// The write half of `usage`, shared with `inspect`. It takes the item's id and never a caller's read of the run, so the entry always lands on the read
+// `mutateRun` takes under the lock. Returns the entry.
+function applyUsageEntry(dir, itemId, slot, parsed) {
   const entry = { ...parsed, kind: slot.kind, endedAt: nowISO() };
   if (slot.loop !== undefined) entry.loop = slot.loop;
-
-  // `?? []` covers a queue item written before this field existed, which a
-  // `--resume` against an older run file genuinely produces. Replace-by-slot
-  // rather than append-always, so a resumed driver re-running this over a
-  // transcript it already recorded (references/recovery.md) leaves one entry
-  // rather than two; every OTHER slot is copied through untouched, which is
-  // what keeps a fix loop's entry beside the first session's.
-  const existing = item.usage ?? [];
   const key = usageSlotKey(entry);
-  const replaced = existing.some((e) => usageSlotKey(e) === key);
-  item.usage = replaced ? existing.map((e) => (usageSlotKey(e) === key ? entry : e)) : [...existing, entry];
 
-  run.updatedAt = nowISO();
-  writeRunAtomic(dir, run);
+  const run = mutateRun(dir, (current) => {
+    const item = findQueueItem(current, itemId);
+    // `?? []` covers a queue item written before this field existed, which a
+    // `--resume` against an older run file genuinely produces. Replace-by-slot
+    // rather than append-always, so a resumed driver re-running this over a
+    // transcript it already recorded (references/recovery.md) leaves one entry
+    // rather than two; every OTHER slot is copied through untouched, which is
+    // what keeps a fix loop's entry beside the first session's.
+    const existing = item.usage ?? [];
+    const replaced = existing.some((e) => usageSlotKey(e) === key);
+    item.usage = replaced ? existing.map((e) => (usageSlotKey(e) === key ? entry : e)) : [...existing, entry];
+    current.updatedAt = nowISO();
+  });
   // task-47: a command that changed the item's fields publishes them. After
-  // the write, best-effort, and a no-op for a files project.
-  if (projectSource(run.project) === 'github') trackerHeartbeat(run, item);
+  // the write and outside the lock, best-effort, and a no-op for a files project.
+  if (projectSource(run.project) === 'github') trackerHeartbeat(run, findQueueItem(run, itemId));
   return entry;
 }
 
@@ -6915,9 +6959,10 @@ function cmdUsage(argv) {
   const slot = transcriptSlotOrThrow(itemId, jsonlFile);
 
   const dir = projectDir(orchHome(), resolveProjectRoot());
-  const run = readRun(dir);
-  assertDriver(run);
-  const item = findQueueItem(run, itemId);
+  // Refusals only, so a bad call is refused before the transcript is read. The write takes its own read.
+  const seen = readRun(dir);
+  assertDriver(seen);
+  findQueueItem(seen, itemId);
 
   let parsed;
   try {
@@ -6940,7 +6985,7 @@ function cmdUsage(argv) {
     return 0;
   }
 
-  const entry = applyUsageEntry(dir, run, item, slot, parsed);
+  const entry = applyUsageEntry(dir, itemId, slot, parsed);
   console.log(JSON.stringify({ id: itemId, usage: entry }));
   return 0;
 }
@@ -8382,10 +8427,9 @@ function cmdAbort() {
 
   // #427: the one write the teardown makes, onto a fresh read, of only what it decided. Everything else on the file survives — a `verification` array a
   // `verify` beside this wrote, a heartbeat. A session id fills an empty field and never replaces one, the rule `resolveItemSessionId` applied to the older
-  // read: the file's value is the newer fact. `mutateRun`'s `assertDriver` can refuse here, where the old bare write could not: a live driver's unlocked write
-  // (`usage`, `inspect`, `merge-mode` or `merge-check`, read before the takeover) that puts its lease back during the teardown makes this exit `7` with the run
-  // still `running` and these entries dropped. That driver's next `watch` exits `10` and aborts again, re-deriving them; if it died in that window, a person
-  // runs `abort`.
+  // read: the file's value is the newer fact. `mutateRun`'s `assertDriver` can still refuse here, when a teardown outlasted this lease's freshness window and another
+  // session took the run over meanwhile. That is exit `7` with the run still `running` and these entries dropped, and ending the run is then that session's. A
+  // live driver's own command cannot cause it: every write is under the lock, so one that comes after the takeover reads this lease and is refused (#1119).
   const ended = mutateRun(dir, (fresh) => {
     for (const entry of attention) fresh.attention.push(entry);
     for (const item of fresh.queue) {
@@ -8958,16 +9002,15 @@ function cmdPr(argv) {
   }
 
   const dir = projectDir(orchHome(), resolveProjectRoot());
-  const run = readRun(dir);
-  assertDriver(run);
-  if (run.mergeMode !== 'pr') {
-    throw new OrchestrateError(`pr --url is for a pr-mode run — this one's merge mode is '${run.mergeMode}'. Nothing was written.`, 1);
-  }
+  const run = mutateRun(dir, (current) => {
+    if (current.mergeMode !== 'pr') {
+      throw new OrchestrateError(`pr --url is for a pr-mode run — this one's merge mode is '${current.mergeMode}'. Nothing was written.`, 1);
+    }
 
-  run.prUrl = url;
-  // Only while the run is live: the board reads `updatedAt` as the time an ended run finished, and the PR of an aborted one is recorded after that (#1022).
-  if (run.status === 'running') run.updatedAt = nowISO();
-  writeRunAtomic(dir, run);
+    current.prUrl = url;
+    // Only while the run is live: the board reads `updatedAt` as the time an ended run finished, and the PR of an aborted one is recorded after that (#1022).
+    if (current.status === 'running') current.updatedAt = nowISO();
+  });
   console.log(JSON.stringify({ prUrl: run.prUrl }));
   return 0;
 }

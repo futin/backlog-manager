@@ -20,6 +20,7 @@ import {
   LOGIN_B,
   SCRIPT,
   STREAM_INIT,
+  STREAM_USAGE,
   TEST_SESSION_ID,
   assertRefused,
   branchList,
@@ -38,6 +39,7 @@ import {
   runFile,
   seedReadyTask,
   trackerFixture,
+  transcriptAs,
   withApi,
   writeControl
 } from './orchestrate-test-lib.mjs';
@@ -2051,6 +2053,142 @@ test('stage, attention, assume and heartbeat apply their change to a read taken 
     check(after);
     if (args[0] === 'stage') assert.equal(JSON.parse(out.stdout).fixLoops, 5, 'stage printed a count it did not write');
   }
+});
+
+// --- #1119: every write of run.json happens under the run lock ------------------------------------------------------------------------------------------
+// A board Stop starts `--abort` beside a live driver at any moment, so no command may write a read it took before it had the lock. Staged like the case above:
+// the lock is held until the command asks for it, run.json (or the control file) changes meanwhile, and the command must judge and write the new state.
+
+const itemOf = (r, id) => r.queue.find((q) => q.id === id);
+
+/** Runs `args` against a lock this test holds, calls `change` once the command is waiting for it, releases the lock and answers how the command ended. */
+async function whileLocked(t, fx, args, change) {
+  const lock = runLockFile(fx.home, fx.project);
+  fs.writeFileSync(lock, `${process.pid}\n${new Date().toISOString()}\n`);
+  const cli = startCli(t, fx, { BM_RUN_LOCK_TIMEOUT_MS: '20000' }, ...args);
+  await until(() => cli.proc.exitCode !== null || fs.existsSync(`${lock}.${cli.proc.pid}`), `${args[0]} never asked for the lock`);
+  assert.equal(cli.proc.exitCode, null, `${args[0]} ended without waiting for the lock: ${cli.stderr}`);
+  change();
+  fs.rmSync(lock);
+  return cli.done;
+}
+
+/** Rewrites run.json through `edit` and answers the exact text it left there. */
+function editRunFile(fx, edit) {
+  const body = readRunFile(fx);
+  edit(body);
+  const text = `${JSON.stringify(body, null, 2)}\n`;
+  fs.writeFileSync(runFile(fx.home, fx.project), text);
+  return text;
+}
+
+const runText = (fx) => fs.readFileSync(runFile(fx.home, fx.project), 'utf8');
+
+const PR_URL = 'https://github.com/futin/x/pull/7';
+
+/** Each command that used to write outside the lock: the run it needs, its argv, and what its own change looks like on file. */
+const LOCKED_WRITERS = [
+  { name: 'merge-mode', args: () => ['merge-mode', 'branch', '--note', 'x'], own: (r) => assert.deepEqual([r.mergeModeEffective, r.mergeModeNote], ['branch', 'x']) },
+  {
+    name: 'usage',
+    args: (t) => ['usage', 'task-9', '--jsonl', transcriptAs(t, STREAM_USAGE, 'task-9.jsonl')],
+    own: (r) => assert.deepEqual(itemOf(r, 'task-9').usage.map((u) => u.kind), ['execute'])
+  },
+  { name: 'pr --url', seed: (r) => (r.mergeMode = 'pr'), args: () => ['pr', '--url', PR_URL], own: (r) => assert.equal(r.prUrl, PR_URL) },
+  { name: 'claim', args: () => ['claim'], own: (r) => assert.notEqual(r.updatedAt, '2020-01-01T00:00:00.000Z') },
+  { name: 'unpause', seed: (r) => (r.status = 'paused'), args: () => ['unpause'], own: (r) => assert.deepEqual([r.status, r.unpausedAt], ['running', r.updatedAt]) }
+];
+
+for (const { name, seed, args, own } of LOCKED_WRITERS) {
+  test(`${name} applies its change to a read taken under the run lock`, async (t) => {
+    const fx = reviewingFixture(t);
+    if (seed) editRunFile(fx, seed);
+
+    const out = await whileLocked(t, fx, args(t), () =>
+      editRunFile(fx, (r) => {
+        itemOf(r, 'task-1').note = 'written meanwhile';
+        r.updatedAt = '2020-01-01T00:00:00.000Z';
+      })
+    );
+
+    assert.equal(out.status, 0, out.stderr);
+    const after = readRunFile(fx);
+    assert.equal(itemOf(after, 'task-1').note, 'written meanwhile', `${name} wrote its first read back`);
+    own(after);
+  });
+}
+
+for (const { name, args } of LOCKED_WRITERS.filter((w) => w.name === 'usage' || w.name === 'merge-mode')) {
+  test(`${name} exits 7 and writes nothing when the lease moves while it waits for the run lock`, async (t) => {
+    const fx = reviewingFixture(t);
+    let theirs;
+
+    const out = await whileLocked(t, fx, args(t), () => {
+      theirs = editRunFile(fx, (r) => (r.driver = { sessionId: 'sess-abort', at: '2026-01-01T00:00:00.000Z', aborting: '2026-01-01T00:00:00.000Z' }));
+    });
+
+    assertRefused(out, 7, /driven by session sess-abort/);
+    assert.equal(runText(fx), theirs);
+  });
+}
+
+test('merge-mode judges its one-way rule on the read it takes under the run lock', async (t) => {
+  const fx = reviewingFixture(t);
+  let theirs;
+
+  const out = await whileLocked(t, fx, ['merge-mode', 'branch', '--note', 'second'], () => {
+    theirs = editRunFile(fx, (r) => Object.assign(r, { mergeModeEffective: 'branch', mergeModeNote: 'first' }));
+  });
+
+  assertRefused(out, 1, /merge mode cannot move from 'branch' to 'branch'/);
+  assert.equal(runText(fx), theirs);
+});
+
+test('unpause refuses a run that was aborted while it waited for the run lock', async (t) => {
+  const fx = reviewingFixture(t);
+  editRunFile(fx, (r) => (r.status = 'paused'));
+  let theirs;
+
+  const out = await whileLocked(t, fx, ['unpause'], () => {
+    theirs = editRunFile(fx, (r) => (r.status = 'aborted'));
+  });
+
+  assertRefused(out, 1, /this run is aborted, not paused/);
+  assert.equal(runText(fx), theirs);
+});
+
+test('unpause refuses a stop put on file while it waited for the run lock', async (t) => {
+  const fx = reviewingFixture(t);
+  const paused = editRunFile(fx, (r) => (r.status = 'paused'));
+
+  const out = await whileLocked(t, fx, ['unpause'], () => effectiveStop(fx.home, fx.project));
+
+  assertRefused(out, 10, /stop request on file/);
+  assert.equal(runText(fx), paused);
+});
+
+test('usage exits 1 naming the run lock when a live holder keeps it past the deadline, leaving run.json byte-identical', (t) => {
+  const fx = reviewingFixture(t);
+  const before = runText(fx);
+  fs.writeFileSync(runLockFile(fx.home, fx.project), `${process.pid}\n${new Date().toISOString()}\n`);
+
+  const out = spawnSync('node', [SCRIPT, 'usage', 'task-9', '--jsonl', transcriptAs(t, STREAM_USAGE, 'task-9.jsonl')], {
+    encoding: 'utf8',
+    cwd: fx.project,
+    env: { ...process.env, BM_ORCH_HOME: fx.home, CLAUDE_CODE_SESSION_ID: TEST_SESSION_ID, BM_RUN_LOCK_TIMEOUT_MS: '100' }
+  });
+
+  assertRefused(out, 1, /run\.json\.lock: held by another process past 100 ms/);
+  assert.equal(runText(fx), before);
+});
+
+test('writeRunAtomic refuses a write outside the run lock, naming mutateRun, before it touches the disk', (t) => {
+  const { home } = orchFixture(t);
+  const dir = path.join(home, 'some-project');
+
+  assert.throws(() => orch.writeRunAtomic(dir, { runId: 'r' }), /mutateRun/);
+
+  assert.equal(fs.existsSync(dir), false);
 });
 
 test('stage and attention beside a fast keepalive lose no stage, no fix loop and no attention entry', async (t) => {

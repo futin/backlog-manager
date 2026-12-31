@@ -351,11 +351,10 @@ test('pauseRequestEffective refuses every malformed shape rather than throwing',
 // The layer BOTH resume shapes reach, and therefore the only one that can
 // refuse a resume this app never asked for. `--resume` is not a command: it is
 // a prose flow in references/recovery.md carried out with the ordinary
-// commands, and every one of those is a blind read-modify-write. `init` is the
-// only command that takes a lock at all, and a resume never calls it. So two
-// drivers each read a copy of run.json, mutate their own and write over each
-// other — last-writer-wins across processes, with `writeRunAtomic`'s atomicity
-// guaranteeing only that neither ever reads a torn file.
+// commands. `init` is the only command that refuses a run already going, and a
+// resume never calls it. The run lock orders two drivers' writes, so neither is
+// lost, and says nothing about which of them may write: each would stage and
+// merge over the other's decisions.
 //
 // The lease makes the survivor deterministic without any cross-process locking
 // primitive: on a crashed run both resumers may claim, the later write wins,
@@ -1490,8 +1489,8 @@ test("aborting a later item harvests its id and leaves an earlier item's recorde
 });
 
 // --- #427: abort takes the run lock for every write, and never across a subprocess ---
-// `abort` runs beside a live driver's `watch` by design (bug-54), and a hand-run one beside a `verify`, so every read-modify-write it makes is the concurrent
-// kind `writeRunAtomic`'s header reserves for `mutateRun`. The teardown is all subprocesses, which `mutateRun` forbids under the lock, so abort locks each
+// `abort` runs beside a live driver's `watch` by design (bug-54), and a hand-run one beside a `verify`, so every write it makes has to be under the run lock.
+// The teardown is all subprocesses, which `mutateRun` forbids under the lock, so abort locks each
 // write and applies only what the teardown decided onto a fresh read at the end.
 
 function lockFileOf(home, project) {
@@ -1623,4 +1622,28 @@ test("#427: a session id set on disk during the teardown keeps its value, and an
   assert.equal(after.queue.find((q) => q.id === 'task-26').sessionId, 'set-during-teardown');
   assert.equal(after.queue.find((q) => q.id === 'task-28').sessionId, 'task-28-from-the-log');
   assert.equal(after.queue.find((q) => q.id === 'task-27').sessionId, null, 'no log and no recorded id reads as no answer');
+});
+
+// #1119: the rule used to live in a comment, and the same defect came back after #349, #427 and #951. Every function that may write run.json is named here with
+// the reason it is safe; a new caller belongs in `mutateRun`, not in this map. The throw in the writer itself covers what this text cannot see: a caller of
+// `takeOverRun` that forgot the lock.
+const RUN_FILE_WRITERS = {
+  mutateRun: 'it is the lock',
+  takeOverRun: "called only under its caller's lock, and it takes the lease rather than asserting it",
+  cmdUnpause: 'takes the lease, so it cannot assert it; its whole read-check-write is one locked section',
+  cmdInit: 'writes a new file under the lock, with no read to go stale'
+};
+
+test('every write of run.json goes through a function known to hold the run lock', () => {
+  const lines = fs.readFileSync(SCRIPT, 'utf8').split('\n');
+  const found = new Set();
+  let enclosing = null;
+  lines.forEach((line, i) => {
+    const declared = /^(?:export )?(?:async )?function (\w+)/.exec(line);
+    if (declared) enclosing = declared[1];
+    if (!line.includes('writeRunAtomic(') || enclosing === 'writeRunAtomic') return;
+    assert.ok(Object.hasOwn(RUN_FILE_WRITERS, enclosing), `orchestrate.mjs:${i + 1}: ${enclosing} writes run.json itself — use mutateRun`);
+    found.add(enclosing);
+  });
+  assert.deepEqual([...found].sort(), Object.keys(RUN_FILE_WRITERS).sort(), 'a listed function no longer writes run.json: take it off the list');
 });

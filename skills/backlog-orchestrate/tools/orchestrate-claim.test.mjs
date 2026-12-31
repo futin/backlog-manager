@@ -661,6 +661,61 @@ test('a resumed driver whose second re-claim the API refuses exits 9, skips and 
   assert.deepEqual(written.queue.map((q) => q.claim), [{ commentId: 505 }, { commentId: 506 }]);
 });
 
+// #1119: a re-claim is one or two requests per item, and a board Stop's abort can write run.json during any of them. The requests stay outside the run lock, and
+// each answer goes onto a fresh read. `during` runs inside the API's answer to the resume's FIRST re-claim, on the run file as it is at that moment.
+async function reclaimRacing(t, during) {
+  const { home, project } = trackerFixture(t);
+  const file = runFile(home, project);
+  const gate = gateRoutes([3, 4, 5].map((n) => apiItem(project, n)), { 3: GROOMED_TASK_BODY, 4: GROOMED_TASK_BODY, 5: GROOMED_TASK_BODY });
+  let posted = 0;
+  // Posts 1 and 2 are the two preflights, 3 and 4 the resume's re-claims. Item 5 stays pending and is never claimed.
+  const racing = {
+    ...gate,
+    '/api/items/claim': (_body, _url, method) => {
+      if (method === 'GET') return { body: null };
+      posted += 1;
+      if (posted === 3) {
+        const body = JSON.parse(fs.readFileSync(file, 'utf8'));
+        during(body);
+        fs.writeFileSync(file, `${JSON.stringify(body, null, 2)}\n`);
+      }
+      return { status: 201, body: { commentId: 500 + posted, record: { v: 1 } } };
+    },
+  };
+  let out;
+  const { requests } = await withApi(claimRoutes(project, racing), async (port) => {
+    assert.equal((await runApi(project, home, port, 'init', '--project', project)).status, 0);
+    assert.equal((await runApi(project, home, port, 'stage', '3', 'preflight')).status, 0);
+    assert.equal((await runApi(project, home, port, 'stage', '4', 'preflight')).status, 0);
+    out = await runApi(project, home, port, 'claim');
+  });
+  return { out, reclaims: posts(requests, 'claim').slice(2).map((r) => r.body.id), after: JSON.parse(fs.readFileSync(file, 'utf8')) };
+}
+
+test('a resumed driver writes each re-claim under the run lock, onto a fresh read that keeps what landed during the request', async (t) => {
+  const { out, after } = await reclaimRacing(t, (body) => {
+    body.attention.push({ id: '5', kind: 'parked', detail: 'theirs' });
+    body.queue[2].note = 'written meanwhile';
+  });
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.deepEqual(after.attention.map((a) => a.detail), ['theirs']);
+  assert.equal(after.queue[2].note, 'written meanwhile');
+  assert.deepEqual(after.queue.slice(0, 2).map((q) => q.claim), [{ commentId: 503 }, { commentId: 504 }]);
+  assert.equal(JSON.parse(out.stdout).updatedAt, after.updatedAt, 'the command prints the run it wrote last');
+});
+
+test('a resumed driver that loses the lease during a re-claim exits 7 under the run lock and claims no further item', async (t) => {
+  const lease = { sessionId: 'sess-abort', at: '2026-01-01T00:00:00.000Z', aborting: '2026-01-01T00:00:00.000Z' };
+
+  const { out, reclaims, after } = await reclaimRacing(t, (body) => (body.driver = lease));
+
+  assertRefused(out, 7, /driven by session sess-abort/);
+  assert.deepEqual(after.driver, lease);
+  assert.deepEqual(after.queue.slice(0, 2).map((q) => q.claim), [{ commentId: 501 }, { commentId: 502 }], 'nothing was written after the lease moved');
+  assert.deepEqual(reclaims, ['#3']);
+});
+
 // A release bills the item's running totals, which it reads off the claim first. A read that FAILED is not four zeros: the route takes an absent `counters` as
 // "nothing to bill" and leaves the claim's totals alone, where zeros would overwrite every earlier session's work on the item.
 test('a release whose counter read failed sends no counters key at all', async (t) => {
