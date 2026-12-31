@@ -12,7 +12,8 @@ export interface AgentsConfig {
   /**
    * The dashboard's *API* origin — its PORT (4173 by default), not its Vite
    * port. Env-only, never client-supplied: there is deliberately no request
-   * shape in which a browser names the host this server will call.
+   * shape in which a browser names the host this server will call. A browser never calls the dashboard itself: the token below must not be in a page, and
+   * the CSP's `connect-src 'self'` forbids the call, so every one goes board → this API → dashboard.
    */
   url: string;
   /** Sent as `Authorization: Bearer …` when set. Never leaves this process. */

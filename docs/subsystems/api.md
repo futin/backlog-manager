@@ -407,7 +407,7 @@ A route lives in `agents/` when it calls a dashboard — spawn, stop, health, us
   launch is reserved in memory (#736: home's by project in `StartingRunsService`, a remote's by (machine, repo) in
   `remoteOrchestrateSpawning`, #1028), so a second orchestrate in
   that window meets the same refusal a starting entry gives; the reservation is released on every exit, and the controller's starting entry takes over from it —
-  after a spawn whose outcome is unknown too ([invariants.md](invariants.md#a-spawn-whose-outcome-is-unknown-keeps-its-reservation)). The sync setting is read
+  after a spawn whose outcome is unknown too (`spawn-outcome.util.ts`). The sync setting is read
   again once the reservation stands, since `POST /api/trackers/sync` looks at it.
 - `POST /api/agents/resume` — re-spawns a run that crashed or was paused.
 - `POST /api/agents/pause` — writes the pause request a live run reads back at its dispatch gates; `cancel: true` removes it. Either is a 409 once a stop of

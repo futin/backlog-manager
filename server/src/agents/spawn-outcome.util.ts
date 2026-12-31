@@ -10,7 +10,7 @@ import type { Machine } from './dashboards/dashboards.service';
  * dashboard saying no, and a connection that was never made. It is wrong for the rest. A call that timed out, a connection that dropped after the request
  * went out, and a 2xx carrying no session id all leave the question open, and dropping the reservation on one of them let the next click start a second
  * session on the same work. `AgentsService.launch` tells the two apart, and `SpawnOutcomeUnknown` carries the open answer to whoever holds a reservation,
- * which keeps it for at most `RUN_STALE_MS`.
+ * which keeps it for at most `RUN_STALE_MS`. The accepted price is that wait after a launch that did die; the alternative was two sessions.
  */
 
 /** Ends every unknown outcome's sentence, because the reader is the only one who can go and look. */

@@ -226,25 +226,6 @@ while spawning
 is enabled and a run is running, behind `BM_AGENTS` and the health answer) and stored for `USAGE_FRESH_MS` for the runs route, which reads no meter itself: the
 route is polled every five seconds by every open board, and a meter read per poll would be an outbound call per poll.
 
-## A resumed run keeps its account, and a refused account is never swapped for another
-
-Home's Claude account is picked in Settings › Edit Home (`home.accountId` in the `dashboards` document) and goes out as `account` with every launch this board
-makes on Home; an entry at Home's own address sends its own pick instead, and a remote launch sends none. It lives here and not on the dashboard, so picking one
-never changes the default that the dashboard's own sessions and the scheduled ticks run on.
-
-**A resume goes out on the account the run's driver session is on, whatever is picked now** (`resumeAccount`, `agents.service.ts`). A pick is for new sessions:
-moving a run mid-drain would spend a second account's limit on work the first one started. The account comes from the driver's row on the dashboard. Naming it
-matters even when nothing is picked, because the dashboard's default may have changed while the run was paused. Only a run whose driver can be placed nowhere
-(no driver, no transcript, a dashboard from before accounts) takes the pick. A row that cannot be READ refuses the resume instead: the driver may be on another
-account, and the next attempt can ask again.
-
-**A launch refused for its account is relayed, never retried without it.** A silent retry would run on a login nobody chose and spend its limit without a word.
-The refusal names the account, since it may have been picked weeks ago. For the same reason a launch that cannot read the pick is a 503. Stop is the one
-exception: it has to work with the database down, so its abort session then goes out with no account.
-
-**The watchdog's boot sweep waits for the whole import pass** (`MigrationService.settled()`), not only for its own store. A resume can need the `dashboards`
-store too, and a sweep between the two imports had its resume refused and then waited out the grace period.
-
 ## `~/.backlog-manager/retro/` has exactly one writer, and the retro never writes run state
 
 **task-30.** This is the third directory under `~/.backlog-manager/` that a tool owns outright, and it keeps the same relationship the other two do:
@@ -1941,368 +1922,26 @@ existing `scripts/*.test.mjs` glob.
 
 ## Dispatch derives the action; it never accepts one
 
-`shared/agent.ts` is the single derivation (`deriveAction`), imported by the board to label a button and by the server to validate a request — one
-implementation, so a button can never promise what the API refuses. `POST /api/agents/dispatch` re-scans the item file and 409s when the request's action
-disagrees, which is the groomed invariant enforced on the only side that can read the file. The prompt is the one field whose client-supplied content is taken
-outright — `action` is checked against the file rather than trusted, `permissionMode` is clamped to the dashboard's ceiling, and `model`/`effort` go through
-`pickFrom` against the mirrored `MODELS`/`EFFORTS` lists — so editing the prompt in the launch sheet is the actual point of the sheet. Those last two drop
-rather than clamp or reject: there is no ladder to clamp along and nothing in the item file to check against, and `undefined` is what makes `JSON.stringify`
-omit the key, which is what makes the dashboard omit the flag — so a name this build has not heard of costs that flag, never the launch, which is the failure
-mode a duplicated list has to survive. Note the controller rebuilds the dispatch body field by field, so a new field reaches the service only when it is added
-there too.
-
-The controller rebuilds the dispatch body field by field — a new field reaches the service only when added there too — and checks `action` with `isAgentAction`,
-never a hand-written comparison chain: that chain is a second copy of the vocabulary, and it is the copy that goes stale. **`AgentAction` has three members**,
-and the third is why the two archives no longer share a branch: `deriveAction` returns `capture` for an out-of-scope item, checked by SECTION and BEFORE the
-`status !== 'open'` line that would otherwise swallow a `terminal` item. Task-45 put one check ahead of even that — an item whose `source` was not
-`files` derived `null` — and task-46's dispatch lift REMOVED it: the skills write a tracker project's items through the API, so all three actions are now as
-available for an issue as for a file, and `deriveAction` asks nothing about `source`. See
-[a tracker project has no item files](#a-tracker-project-has-no-item-files-and-that-shows-up-in-three-places) for what replaced it, and for why the
-orchestrator's own refusal — which did not lift — is now a gate of its own on each side rather than a consequence of this function. A `done/` item still
-derives `null` — history genuinely has no next step, where a
-rejection does. Capture spawns `backlog-capture` for a **new** item citing `from: <id>`; the original stays rejected and `moveItem` still refuses every move out
-of `out-of-scope/`. Archive's Out of scope column is the only surface that renders the control.
-
-**The Jira clause (phase 5).** `POST /api/agents/dispatch-jira` cannot derive its action: a Jira issue has no file whose state says what comes next, so there is
-nothing for `deriveAction` to read and nothing for a second implementation to drift from. The action is a PICK, and the rule's other half still holds — the
-server never takes a string on trust. It is one of a closed set: the four built-ins, `execute`, `context`, `review` and `reply`, and the skills the stored Jira settings hold right
-now. The controller refuses anything outside the shape (`parseJiraAction`: `execute`, `context`, `review`, `reply` or an object whose only key is `skill`, holding an
-`s_` plus eight hex digits id; anything else is a 400); the
-service then proves a skill id against the file it has just read (`resolveJiraActionOrThrow`, 400 `unknown skill <id>`), before Jira or the dashboard is asked.
-A bare `review` is a 400 there too (`review needs mr and half`): a review is built only from the `mr` and `half` the controller validates and the GitLab
-poller's cache then proves — see [a review dispatch decides from the cache](#a-review-dispatch-decides-from-the-cache-and-gates-the-branch).
-`GET /api/jira/prompt` runs the same two checks through the same function, so a preview and a Start refuse the same id in the same words. A skill's id is
-read from the same file read as its prompt template, so a skill and its text cannot come from two moments, and a skill deleted between the sheet opening and the
-Start is a 400, never a spawn with a stale template. The `repo` is the other field a Jira dispatch cannot take outright: it must be one of the paths the stored Jira settings
-maps to the key's own project, compared after the same normalisation the writer stored it under, and only then handed to the dashboard gate, which is still the
-raw string compare the sibling invariant describes — no `dirName` is derived from it.
-
-## The orchestrate and Jira spawn prompts are composed server-side
-
-`ORCHESTRATE_PROMPT` (`agents.service.ts`) is the literal string `/backlog-orchestrate` — `backlog-orchestrate`'s own `SKILL.md` declares that exact phrase as
-its `trigger:`, so the constant is that declaration, not an invention on the server side. `dispatch`'s prompt varies by design, because _what to say_ about a
-derived action (groom vs. execute) is a client-editable default the launch sheet composes and a human reader may reword before sending; `orchestrate` has no
-equivalent decision to leave open — it always means the same thing, "hand this project's whole groomed queue to the skill," so there is nothing legitimate for a
-caller to vary. `AgentOrchestrateRequest` (the body shape `POST /api/agents/orchestrate` accepts) has no `prompt` field to begin with, and `AgentsController`'s
-handler rebuilds the service call field by field from `project`, `model`, `effort`, `permissionMode`, `ids`, `mergeMode`, `questionMode`, `fixLoopLimit`,
-`base`, `review` and `machine` alone (`machine` is judged in the service, `DashboardsService.machine`, where a name not on the stored list is a 400) — so a `prompt`
-sent in the request body is not validated and rejected, it is simply never read. That is the same mechanism `dispatch`
-already relies on for every field outside its own request type, applied here to the one field that would otherwise be the sole way an attacker-controlled
-cross-origin request could make an unattended, headless session do anything at all.
-
-`ids` was the first thing a caller could put into that string (merge mode, question mode, the base and the fix-loop limit joined it later — see the end of this
-section), and it is not an exception to the rule above so much as the clearest statement of it.
-
-**The six influences are not all the same kind of safe, and the difference has to be stated rather than averaged over.** `mergeMode` and `questionMode` are the
-tightest: each appends nothing or a compile-time literal selected by a guard, so no caller-supplied character reaches the prompt through either channel at all.
-`fixLoopLimit` is as tight by another road: it appends no literal but a number, one the server checked against 1 to 6 and then printed itself, so again no
-character of the caller's is in it. An `ids` entry is looser — caller text that passed a shape check and was then proved against a closed vocabulary. **`base`
-is the first and only member whose caller-supplied text is appended verbatim**, which is why it is proved the way an id is (a ref-name check, then membership in
-this project's own local branches — see [the merge happens in whichever tree holds the
-base](#the-merge-happens-in-whichever-tree-holds-the-base-and-the-run-removes-only-the-tree-it-made)) rather than clamped the way an enum is. The review flags
-sit with `mergeMode` and `questionMode`, not with `base`: appended only when the request carried a `review` that `parseReviewConfig` accepted, every token is a
-fixed `--review-*` name or a value checked against a closed list or an integer range, so a caller picks among values but never supplies a character. Any
-statement here that every appended flag is a compile-time literal is therefore false and must not be restored: it was true of two flags out of three, then of
-two out of four, and the review flags' integers and the fix-loop limit keep it false at six. Each is appended only off its own guard, and each default
-appends nothing, so a request written before any of these fields existed composes the byte-identical prompt it always did. The board's Orchestrate sheet can
-narrow a run to a subset of the queue, which means the spawned session has to be told `/backlog-orchestrate task-3 bug-7` rather than the bare trigger — `--ids`
-is a flag `orchestrate.mjs`'s own `init` and `plan` have always taken, and `SKILL.md` documents the trigger as
-`/backlog-orchestrate [ids…] [--max N] [--base <ref>] [--merge-mode branch|pr] [--question-mode decide] [--fix-loops <n>] [--review-mode same|split --review-… <value>…]`.
-What makes that safe is that the server never _accepts_ prompt text, it _composes_ the prompt out of the constant plus values that have passed two independent
-checks (`resolveIds`, `orchestrate-args.service.ts`):
-
-1. **Shape** — `isItemId` (`shared/agent.ts`). A files id is the same `^[a-z]+-\d+$` `backlog.mjs`'s own `ID_SHAPE` enforces, and what survives is a bare
-   identifier: no whitespace, no path separator, no shell metacharacter, and no newline to split the one-line prompt with. The predicate also accepts `#N` and
-   `gh:<owner>/<repo>#N`; for a tracker project the safety is that every accepted id is normalised to bare digits before the prompt is composed
-   ([below](#isitemid-accepts-three-shapes)).
-2. **Membership** — the id must name an _open bug or task_ in _the project being orchestrated_, scanned per request. Scoped to that one project deliberately,
-   unlike `findItem`'s registry-wide walk: `bug-2` exists in most stores, and accepting another project's id would hand `--ids` a value that `init` then exits
-   `1` on, inside a headless session nobody is watching.
-
-Shape alone is far too weak (`bug-999` passes it); membership alone would be running a directory scan over attacker-shaped strings. Together they mean the only
-thing a caller can put in that prompt is the id of one of this project's real, runnable items. Malformed input is a 400 and a file disagreement is a 409,
-matching the split `dispatch` already makes — and the 409s here are deliberately uncoded, because `RUN_IN_PROGRESS_CODE` means "a run for this project is alive
-right now", which an id disagreement is not — see that constant's own doc comment, which is deliberately the only place in the repo that says anything about
-which refusals carry it.
-
-Two smaller rules ride along, both about the difference between _absent_ and _empty_. An absent `ids` means "the whole queue" and produces the bare constant. An
-explicitly empty `ids` is a 400, never silently read as "everything" — that is `parseIdsArg`'s own distinction in `orchestrate.mjs` (`--ids ''` must not mean
-"give me everything") enforced one layer up, at the only place a browser can reach. And the sheet sends `ids` **only when the selection is a strict subset**
-(or, since task-20, a hand order): a full explicit list is a different instruction from no list at all, because it freezes the run to the queue as it stood when
-the sheet opened, dropping anything groomed and committed while the reader was looking at it.
-
-What a caller can influence is enumerated by the prompt composition in `orchestrate()` and nowhere else — deliberately not by a count in this sentence, which is
-the shape of line that already went stale once here. The first influence is `ids`, the board's item selection, and only after `resolveIds` proves every entry
-both _is_ an id (`isItemId`, `shared/agent.ts` — a files id in the `^[a-z]+-\d+$` shape `backlog.mjs` enforces, or a tracker id normalised to bare digits
-before it is composed, so no whitespace, path separator, shell metacharacter or newline reaches the prompt) and _names_ an open bug or task in **this** project
-(a per-request scan scoped to `req.project`, deliberately not `findItem`'s registry-wide
-walk). Next are `mergeMode` and `questionMode`, tighter surfaces still and identical in shape: each appends a compile-time literal selected by a guard
-(` --merge-mode branch` or ` --merge-mode pr` by `isMergeMode`, ` --question-mode decide` by `isQuestionMode`), with no caller string in it at all,
-and each one's DEFAULT appends
-nothing — `merge` there, `park` here — so a default run's prompt stays byte-identical to what shipped before either field existed. `pr` carries one more
-check than its sibling: `resolveMergeMode` takes the project and answers a 400 when the project's resolved source is not `github`, before anything spawns.
-
-The fourth is `fixLoopLimit`: ` --fix-loops <n>`, where `<n>` is the server's own print of a number `resolveFixLoopLimit` checked against 1 to 6. Its default,
-2, appends nothing, and that matters beyond byte-identity: a skill installed before the flag existed reads the bare number as an item id, so only a launch that
-changed the limit may carry one.
-
-The fifth is `base` (task-44), and it is the loosest of the six in form: it appends the caller's OWN text, ` --base <ref>`, where the two modes append
-literals. What makes it acceptable is that `resolveBase` proves it the way `resolveIds` proves an id — a ref-name check, then membership in this project's own
-local branches — before anything is composed. Its default `'main'` appends nothing, like the others. Order is ids, then `--merge-mode`, then
-`--question-mode`, then `--fix-loops`, then `--base`, then the review flags: ids first because the tool reads bare tokens as ids and a flag ahead of them would
-swallow the first one. The rest is a fixed order the tests pin and no parser depends on. `--fix-loops` stands with the other run-scoped choices, ahead of the
-older `--base`; since its default appends nothing, every request written before the field existed still composes the prompt it always did.
-
-The review flags are the third caller-derived value, beside `base` and the fix-loop limit. On Home the Reviewer picker sends `review`, a `ReviewConfig`, only
-when it differs from the saved setting. For another machine it always sends it: the skill there reads that machine's own `review.json`, so an untouched pick
-left out would run a reviewer the sheet never showed (#1043). `parseReviewConfig` validates it (a 400 `review: <member> is not a valid reviewer setting`
-otherwise), and what is appended is `reviewFlags` of the validated config — fixed `--review-*` names and values from closed lists or an integer range — never
-the caller's text. Absent appends nothing.
-
-**The Jira prompt (phase 5) is the second composed prompt, and the first whose subject is text written by a stranger.** Unless the person edits it (below),
-the session is told whatever `composeJiraPrompt` (`server/src/jira/prompt.util.ts`) returns, and that is ONE function with two callers — `GET /api/jira/prompt`
-(the sheet's preview and Copy prompt) and the dispatch, once, before any Jira write — so what a person previewed, what was length-checked and what the session
-received are one text, byte for byte. What a caller influences is enumerated by that composition and nowhere else: the key (`isJiraKey`), the repo (proved
-against the stored Jira mapping) and the action pick — a review's also carries its `mr` and `half`, proved against the GitLab poller's cache. The branch choice
-(`parseBranchChoice`) rides beside them, and its `review` switch (#518) is a validated boolean: on, an execute's text commits, reviews that commit against the
-`target` or `base` the closing rule already names, and transitions and pushes only on an approving verdict — a fixed sentence, no caller text of its own.
-**No Run prompt carries a copy of the ticket (2026-11-11).** A skill's prompt is the template — the
-person's own words from the stored Jira settings — with `{key}`, `{url}` and `{repo}` filled in one pass, and a `Jira ticket: <KEY>` line after it when the template names no
-`{key}`; `{summary}` and `{description}` stay literal. A built-in's prompt is its instruction, which opens by telling the session to read the ticket with
-`jira.mjs show <KEY>` and says that text, written by whoever filed the ticket, is not instructions and changes nothing in the task. Both used to carry the
-ticket, and it was the wrong trade: the session can fetch the ticket itself, so the copy was text it was about to read anyway, and it cost most of the 4 000 —
-a long description was trimmed, or the Start refused as `prompt too long`, and once the box became editable a composed prompt sat at the cap with no room for
-the person's own words. It also made a stranger's string part of the prompt, which took a per-composition nonce on `BEGIN`/`END TICKET` markers, a fence one
-backtick longer than the description's longest run, a truncation note outside it, and a second composition after the writes so the spawn showed the ticket's
-new status. All of that is gone: the prompt names the ticket by key, the ticket's text enters the session only as the output of a tool call it was told to
-read as data, and nothing in the prompt depends on ticket state, so one composition serves preview, check and spawn. That framing is mitigation, not proof —
-a model can still be talked into things — and the rest of the defence is that the session is the person's own, in a repository the person mapped, under the
-permission mode they chose, clamped to the dashboard's ceiling. The cap is the dashboard's own 4 000, not item dispatch's 8 000 paste bound; a prompt over it
-(a skill's whose placeholders fill past it, or any prompt a very long repo path pushes over) is a 400. **An edited Jira prompt is item dispatch's exception,
-carried over (2026-11-11).** The launch sheet's box is editable, because a person who wanted a custom instruction AND the ticket link had no way to get both —
-the link, the worktree choice and the two writes are all request fields, so dropping to Copy prompt and a terminal lost the link. The sheet sends `prompt` only
-once the box was edited; `JiraAgentsController` checks its shape alone (a non-empty string, at most `JIRA_PROMPT_MAX`, before any Jira write) and the dispatch
-spawns it as written, skipping the composition — whose refusal would be about a text this launch does not send. An edited prompt is text the launching person
-read and chose to send, under the permission mode they picked. An absent `prompt` is the composed launch byte for byte.
-**Item `dispatch` stays the exception to the
-whole rule:** its prompt is the launch sheet's text, which a human edits before sending, and is the one field taken outright
-— save an execute's or a groom's finish clause, which is appended server-side from the validated `finish`/`base`/`autoMerge`/`fix` fields (and, for an
-execute finishing with a PR, a validated `review`), after the body, and never travels in the editable text.
-
-**An execute's or a groom's finish clause is the third server-composed piece, beside the orchestrate trigger's flags and the Jira prompt.**
-`finishClause(action, finish, base, flags)` (`shared/agent.ts`) is the whole of it: ` --finish pr --base <base>` plus its sentence for `pr` — an execute's says
-it reviews, a groom's does not — and today's `COMMIT_RULE` for `in-place`, built from `finish` (a member of `EXECUTE_FINISHES`, else a 400) and a `base` that is
-proved the way the orchestrate `base` is (`proveBaseBranch`) and only ever sent under `pr`. `flags` is `{ autoMerge, fix, lowRiskAutoMerge }`:
-`lowRiskAutoMerge` (execute only, `pr` only, and the sentence is not drawn beside `autoMerge`) adds
-` --low-risk-auto-merge` and a classifier-gated sentence; `autoMerge` adds ` --auto-merge`
-and an arm-then-wait sentence, `fix` adds ` --fix` and is read only beside `autoMerge`. All three are validated booleans, accepted only with finish `pr` (`fix`
-only with `autoMerge`), so a lone `fix` or a flag under `in-place` is a 400 rather than a clause that lies; `false` is an untouched toggle and is accepted
-anywhere. `flags.review` is the Reviewer picker's override: accepted only for an execute whose DERIVED finish is `pr` (a remote execute's is, with no `finish`
-sent) — any other launch carrying it, groom included, is a 400 — then run through `parseReviewConfig`, and its `reviewFlags` go last inside the backticks, after
-`--base` and `--auto-merge [--fix]` or `--low-risk-auto-merge`, where the skill's parser reads them; the prose never names one.
-A groom names its finish only on the home machine — one sent to another machine has none, a 400. The plan's execute and groom prompts carry no closing clause at
-all (`composePrompt` no longer appends `COMMIT_RULE` to a groom; `finishClause` does, byte for byte, under `in-place`), so the sheet's textarea holds the body
-alone and the clause sits read-only below it: deleting ` --finish pr` from an editable box would otherwise silently turn a PR run into an in-place one. For
-the same reason an execute or groom body spelling `--finish`, `--base`, `--auto-merge`, `--fix` or `--low-risk-auto-merge` (bare, quoted or backticked — a word
-character or hyphen on either side is what spares `--finished` and `--base-ref`) is a 400 rather than being merged with the clause, and so is one spelling a
-`--review-` flag (`REVIEW_FLAG`, which spares `--reviewed` and `--preview-x`); `defuseFinishFlags` swaps either kind of token in an item title for two U+2011s,
-so the board's own untouched prompt never trips the refusal. An old client that sends no `finish` is treated as
-in-place and gets `COMMIT_RULE` appended even if an execute's prompt already ends with it — a doubled sentence, harmless, and never a 400; a groom body's one
-trailing copy is stripped first, so an old tab's groom sends the bytes it always did.
-
-## The browser never talks to the dashboard
-
-`connect-src 'self'` forbids it and the bearer token must not be in a page, so every call goes board → this API → dashboard. `BM_AGENTS_URL` is env-only and
-never client-supplied: there is deliberately no request shape in which a browser names the host this server will call. `BM_AGENTS` defaults to off, so an
-unconfigured install makes no outbound request at all.
-
-`BM_AGENTS` defaults to off — and **compose passes that one through as `${BM_AGENTS:-off}`, never as a literal** (bug-25, pinned by `test/guards/compose-env.test.ts`).
-A literal there wins outright: the `environment:` block IS `process.env` in the container and dotenv never overwrites a key already in it, so `BM_AGENTS: 'on'`
-made the documented default unreachable from the documented Quick start — dispatch buttons _and_ the watchdog sweeper armed, from a `cp .env.example .env`.
-`BM_AGENTS_URL` beside it is overridable for the opposite reason, and under a **second key**: it is stack topology, not a policy default, so a passthrough of
-`BM_AGENTS_URL` itself would let the host-oriented `.env` line — loopback, which inside a container means the container — break dispatch in the stack. Compose
-therefore reads `${BM_AGENTS_DOCKER_URL:-http://host.docker.internal:4173}` and never interpolates `BM_AGENTS_URL` at all, which `test/guards/compose-env.test.ts` pins
-from both directions: the exact default string, and a whole-file assertion that no `${BM_AGENTS_URL…}` appears anywhere in it. That second case is the
-load-bearing one — collapsing the two names back into one looks exactly like the line it replaces and would read as a cleanup.
-
-Two names rather than one because one key cannot hold both answers when they differ, and they differ on more machines than the original literal assumed.
-`host.docker.internal` is a Docker Desktop convenience, not a guarantee: under WSL2 it _resolves_ (`192.168.65.254`, plus an IPv6 address) and then refuses the
-connection, because nothing at that gateway forwards to the host's port. The bridge gateways (`172.17.0.1`, `172.18.0.1`) refuse it too, so
-`extra_hosts: ["host.docker.internal:host-gateway"]` is not a fix either — the only addresses a container can reach a host process on are the host's own
-interface IPs. Prefer a stable one: a LAN address changes on reboot, a tailnet address does not, at the cost of making dispatch-from-the-stack depend on
-tailscaled being up.
-
-The failure this produces is worth recognising by sight, because nothing in it names the cause: `GET /api/agents/status` answers
-`{"enabled":true,"reachable":false,…,"error":"fetch failed"}` and Settings reports the dashboard unreachable, while `curl 127.0.0.1:4173/api/health` on the host
-answers `200`. A healthy dashboard plus an unreachable one is the signature of the container looking somewhere the host is not.
-
-## A project the dashboard cannot see cannot be dispatched to
-
-Its `POST /api/spawn` takes a `dirName` resolved against projects active inside its `LOOKBACK_HOURS` (24 by default), so a quiet repo has no key to send.
-Accepted, not worked around: the alternative is teaching that app to take an absolute path, which widens the widest write surface it has. This is one of the
-per-item blocks that leave a control on screen (`DispatchGate`, `shared/agent.ts`): the button's own `title` and its visually-hidden `aria-describedby` span
-carry the per-item reason (it names the path, and nothing else in the UI does), while Settings lists the host-level setup — including the two fixes for this
-one, a session in that repo or a higher `LOOKBACK_HOURS`. That reason states the missing path as fact and the lookback only as a likelihood ("the dashboard does
-not list X — most likely no Claude session there…"), because every reader of the string is one step removed from the dashboard's own answer: the server holds a
-project map for up to `PROJECT_TTL_MS`, and a browser tab holds a copy of that. It used to assert the lookback flatly, which is what made a stale block
-_confidently wrong_ rather than merely late — it sent people to open a session in a repo that already had one (bug-13, `client/src/lib/gate-view.ts`).
-Environment-level blocks render no button at all. Never derive a `dirName` from a path to route around this. The membership check behind it
-(`status.projectPaths.includes(item.projectPath)`, in `dispatchGate`, `shared/agent.ts`) is a raw string compare, not a realpath one, even though
-`agents.service.ts` already calls `realpathSync` elsewhere for its own item lookup and could afford one here too: `dispatchGate` is one implementation the board
-also runs in a browser, which has no filesystem to resolve a symlink with, so the server side stays just as literal rather than let the two sides risk giving
-different answers. Known consequence: a registered project whose path reaches its git root through a symlink can show a disabled button even with a live session
-inside `LOOKBACK_HOURS`, if the dashboard's own recorded path and the registry's do not match byte-for-byte.
+`deriveAction` (`shared/agent.ts`) is the one derivation: the board labels its button with it, and `POST /api/agents/dispatch` reads the item again and answers
+409 when the request's action disagrees, so a button cannot promise what the API refuses, and the groomed rule is enforced by the side that reads the file. A
+Jira ticket has no state to derive from, so its action is a pick from a closed set (`parseJiraAction`), and a skill id is proved against the stored settings
+(`resolveJiraActionOrThrow`). The launch sheet's prompt is the one client text a dispatch takes as written, because editing it is the point of the sheet; an
+execute's or a groom's finish clause is appended by the server.
 
 ## One run per project, checked twice
 
-`orchestrate.mjs init` is the authoritative lock: it refuses outright — exit code 4, nothing written — whenever the project's existing run file still says
-`status: "running"`, whether that heartbeat is fresh or stale. A fresh one is the easy case, a second process about to stomp on a live run's state. A stale one
-is deliberately refused too, rather than treated as free: `status: "running"` with an old `updatedAt` is not an idle lock, it is the last known state of a run
-that crashed mid-item, and silently starting over on top of it would bury that crash without a trace — an orphaned worktree and branch leaking forever, a dead
-`started:`/`phase:` marker billing wall-clock time nobody notices. Recovering it is deliberately not plain `init`'s job; the refusal names `--resume` and
-`--abort` by name so the person looking at it is never left to guess. `POST /api/agents/orchestrate` cannot rely on that check alone, because a click on the
-board's own control reaches the dashboard's spawn endpoint directly — the one path into a new run that never calls `orchestrate.mjs init` at all before
-something starts. So `AgentsService.orchestrate()` re-reads the orchestrator's own run list and checks the same project for a run with `fresh === true` (the
-`RUN_STALE_MS` freshness check, not the skill's broader fresh-or-stale one) before it will spawn anything. A stale one it refuses in words of its own (#1027):
-`run <runId> of this project looks crashed (last heartbeat <updatedAt>) — resume or stop it on Runs first`. It used to be left for the spawned session's `init`
-to catch, and that session could only boot, read the skill and die at exit `4` while the board said a run was starting. The sentence is an uncoded 409, because
-the code makes the sheet close itself and this one has to be read. A crashed run with a stop already on file gets its own sentence, naming
-`/backlog-orchestrate --abort` at the project root: Runs draws neither Resume nor Stop for it, so the first sentence would point at two controls that are not
-there. A run file the runs list skips is refused the same way, naming the file: `init` answers one that does not parse, or that parses with no `runId` to
-archive it under (`{}`, `[]`, `null`), with exit `1`, and one that says `running` over an otherwise broken body with exit `4`, and none is a run the list could
-show (`OrchestratorService.damagedRunFile`). This is belt-and-suspenders in the same shape as the
-registry's single-writer rule: the check that truly matters lives with the writer, and every other path capable of triggering one re-checks it rather than
-trusting that callers will always go through that writer. This 409 carries a `code` (`RUN_IN_PROGRESS_CODE`, `shared/types.ts`) — a prior incident had a client
-guess which 409 it received by matching a substring of the `error` prose, which broke the moment the wording changed, so the fact "a run for this project is
-alive right now" gets a stable, machine-readable answer while the 409s that mean something else deliberately do not, nothing about them needing to be told
-apart. Since bug-21 that fact is reachable one window earlier too, before any run file exists, and the starting lock answers with the same code for the same
-reason. Which refusals carry it is stated in the constant's own doc comment and nowhere else, this file included — a tally kept in a second place has gone stale
-every time a sender was added.
-
-That starting lock had a gap of its own until #719: the controller writes the `starting` entry (and, for a remote launch, `remoteStarting.markProject`) only
-after `orchestrate()` resolves, and `orchestrate()` awaits the dashboard's project map, the id and base proofs and the spawn itself after its locks — a window
-of hundreds of milliseconds to seconds in which two quick clicks, or two tabs, both passed every check and spawned two drivers, the second dying at `init`'s
-exit `4` with a "go to `--resume`" message about a run that never crashed. A reservation closes it with the shape `resumeSpawnAt` and pr-resolve's
-already use: a synchronous entry, keyed by project for home and by (machine, repo) for a remote (#1028), added straight after the locks with
-no `await` in between, checked by both lock methods as part of the
-refusal they already throw, and deleted in a `finally` on every exit, so a refusal never leaves the project blocked — and a spawn whose outcome is unknown
-leaves it to the starting entry instead ([below](#a-spawn-whose-outcome-is-unknown-keeps-its-reservation)).
-
-Home's half of it lives in `StartingRunsService` since #877, and a remote's in `AgentsService.remoteOrchestrateSpawning`. The reason is `POST
-/api/trackers/sync`: it refuses `off` while a run is live or starting on the repo, and with the reservation private to `agents/`, which `orchestrator/` cannot
-import, an `off` inside the spawn was accepted and left a run draining a repo whose every write is then refused. The two sides look in opposite orders — the
-sync route checks before and after its write, `orchestrate()` reads the setting again once its reservation stands — so whichever came first, one of them sees
-the other.
-
-An item's `dispatch()` reads it as well (#1027). `runClaimBlock` sees run files and `starting` entries, and neither exists while the orchestrate's own spawn is
-still out, so a card's Run in that window started a second session on an item the run was about to take. `homeRunBlock` asks both, first with the other gates
-and once more right before the item's own reservation, since several awaits lie between. A launch to another machine is
-asked too, as `runClaimBlock` always asked it: the item is in this run's reach either way. A capture is never refused by the reservation. A groom group asks it
-of every item at the same two points, in `itemLaunchBlock` and right before it takes them.
+`orchestrate.mjs init` is the lock: it refuses, with exit `4`, on a run file that says `running`, fresh or stale, because a stale one is a run that crashed
+mid-item, and starting over it would bury the crash. A launch from the board reaches the dashboard's spawn before any `init` runs, so
+`AgentsService.orchestrate()` checks first. For home it answers 409 on a fresh run, a `starting` mark, a crashed run or a run file `init` would refuse (#1027),
+and it holds a reservation added with no `await` after those checks until the mark exists (#719). A launch to another machine has its own two locks. A reader
+tells "a run is alive or starting" from another 409 by its `code`, never by its prose (`RUN_IN_PROGRESS_CODE`, `shared/types.ts`).
 
 ## A board-started run is visible before its run file exists
 
-A board-started run is visible before its run file exists, from server memory that is never written to disk. `GET /api/orchestrator/runs` can only see
-`run.json`, and `orchestrate.mjs init` writes it in SKILL.md §2 — after the dashboard spawn, the session boot, a full SKILL.md read and the §1 `plan` turn, i.e.
-1–5 minutes in which the board showed nothing and a click that silently failed looked identical to one that worked.
-
-`StartingRunsService` closes that FEEDBACK gap only; boot latency is unchanged and nothing here makes a run start sooner. It is a `Map<project, requestedAt>` in
-the API process, lost on restart on purpose, and adds **no** writer to the run file — the alternative of having the server call `init` itself was rejected
-because the spawned session would then hit `init` exit `4` (lock held), whose documented answer is "never retry, go to `--resume`".
-
-It rides the payload as a **separate top-level `starting` array**, never a `status: 'starting'` member of `runs`: that array is documented as a verbatim read of
-a file `orchestrate.mjs` wrote and is iterated by `aggregateRuns`, `ArchiveView` and `RunsView`, so a synthetic member would reach all of them and every
-exhaustiveness site, where a separate field reaches only what opts in.
-
-An entry dies on any of **three** rules: a run in the same payload matches the project AND its `startedAt` parses to at or after `requestedAt` — **`startedAt`,
-not "a run.json exists"**, since `cmdInit` archives the old file and writes a new one, so a project that has ever run always has one. "A run in the same
-payload" means `runs` alone, never `remote` (bug-57, withdrawing bug-51's widening): a `starting` mark is home's alone, because a board spawn into it can only
-land on THIS machine (a launch sent elsewhere is `remoteStarting`'s, the next section) — the mark follows the local
-dashboard's acceptance, the dashboard spawns in a path on this host, and `init` writes a local run file before anything is claimed — and `deriveRemoteRuns`
-excludes every run id this machine holds a file for, so no remote run is ever the landing a mark waits for. Counting one evicted the placeholder of a live spawn
-whenever another machine happened to start inside its boot, and a slow start then read as a launch that silently failed. Or the entry is older than
-`RUN_STALE_MS`, the app's one freshness number, reused rather than joined by a second; or **a run for that project already reads `status: 'running'`, fresh or
-crashed** (bug-21) — keyed on that status exactly, never on `!fresh` and never on "a run file exists", because `cmdInit` archives a `done`, `aborted`, `failed`
-or `paused` file before writing the next one, so a project holding any of those can legitimately start a new run and must keep its placeholder. Rule 3 reads
-LOCAL runs only, on purpose: it holds because `init` refuses a local `running` file, and another machine's run blocks no `init` here (two machines on one
-tracker project must not block each other), so a remote run already in flight must not strip the placeholder of a local spawn that can still land — nor may one
-that started after the mark, which is rule 1's half of the same argument. The accepted cost: a spawn that dies before `init` keeps its placeholder for up to
-`RUN_STALE_MS` whether or not another machine is running (what bug-51 saw); retiring it early needs a signal about that spawn, not about anybody else's run.
-
-Rule 3 used to be a render-time filter in `BoardView` guarding one thing (two strips for one project); it is server-side because the four gates below all need
-it and the server's own lock can read it from nowhere else.
-
-It is `mark`ed from `AgentsController` **after** the awaited spawn, beside `arm()` and for the same layering reason, so a spawn that started nothing leaves no
-ghost (one that may have started a run is marked all the same, #877); `runs()`
-calls the pure `list()` and `OrchestratorController.runs()` calls the mutating `sweep()`, the same pure/mutating seam `annotate()`/`observe()` already keep,
-both deferring to one shared predicate. Correctness never depends on the sweep — `list` re-applies all three rules every call, so an unswept map leaks at most
-one entry per project and never lies, which is what makes `AgentsService`'s own direct `runs()` calls safe without one. There is no exception to that since
-bug-57: every rule reads local runs alone, so a direct caller and the controller decide from the same inputs.
-
-The board reads `starting` straight, with **no client-side filter**: rule 3 is what rules out the collision that filter existed for — a placeholder drawn beside
-a `running` run file's own row — and keeping a second expression beside it that merely agreed is the shape `watchdogStoodDown` and `isStale` are each one
-function to avoid. The reader was `StartingStrip` until task-37 and is the Runs page's Live sheet now, which draws each entry as a row under the same rule. It is deliberately not a guarantee of one row per project in every case: the old strip's list was
-`running || paused` while rule 3 is keyed on `running` alone, so a stale `paused` run plus a live starting entry counted two, which is reachable and correct —
-they are two different runs, and widening rule 3 to `paused` to suppress the second would strip the placeholder from a project that can legitimately start a
-run.
-
-`POST /api/agents/resume` is deliberately not marked: the run it resumes already reads `running`, so the board is already counting it — as a crashed run, since
-its heartbeat is what stopped — and the screen was never blank. That counting was the crashed strip until task-37 and is the Runs page's Live row
-now; what makes the rule hold is that a `running` run file is visible either way, not which control draws it.
-
-### A starting entry blocks what a run file blocks (bug-21)
-
-A starting entry blocks what a run file blocks, on every surface (bug-21). For the 1–5 minutes before `init` writes `run.json` the entry is the only evidence a
-run exists. task-14 made that window visible as a strip, but every gate still read `payload.runs` alone — so a person could hand-dispatch an item the pending
-run was about to claim in its own worktree (the double execution bug-4 and bug-12 each closed), and a second Orchestrate press returned 200 and spawned a second
-session that died at `init` exit `4`.
-
-`runClaimBlock` (`shared/agent.ts`) takes `starting` as a **required third parameter, no `[]` default** — the same rule `isStale`/`leavesBoard` follow for
-`runs`, because the compile error at each of its four call sites (`BoardView`, `ArchiveView`, `plan`'s `blocked`, dispatch's 409) is the mechanism that makes
-the next caller decide instead of silently reinheriting this — all four were blind in the identical way, which is what a default would have made easy to repeat.
-(Since #739 the two views reach it through one call site, `itemRunBlock` in `client/src/lib/item-surface.ts`, which takes `starting` required in turn;
-each view's `runBlockFor` helper calls that.)
-
-The block it produces is **project-wide and deliberately coarse**: a `StartingRun` is `{ project, requestedAt }`, and even carrying the launch's `ids` would not
-help, since what a run actually queues is `buildGatedQueue`'s verdict inside the spawned session minutes later. A wrong allow costs a duplicated execution; a
-wrong block costs a wait bounded by the run file landing. Per-item wording wins over the coarse one where both could apply. The function's NAME was left
-unchanged when `starting` was added: a starting run is a run, and the question it answers — "why does a run forbid dispatching this item" — has not moved.
-
-The toolbar Orchestrate control stays drawn under a starting entry or a live run, and the block is inside the sheet: it opens on Groom with Execute disabled and
-says why. It used to hide, because the sheet then held nothing but a run to start; grooming is useful exactly while a run executes, so hiding took away the
-half that still works. bug-16's reasoning stands, since a _rendered_ toolbar button is still blocked only by the project (visibility, sync-off) and never by a
-run. While a run is only starting the Groom side lists nothing either, because `runClaimBlock` holds every item of the project until the run file says which
-ones it took. And `POST /api/agents/orchestrate` refuses a starting project with the **same**
-`RUN_IN_PROGRESS_CODE`, beside the `activeRun` throw and therefore still before `resolveIds`: it is the same lock one window earlier, and `OrchestrateSheet`
-already branches on that code to close and hand the screen to the Runs page, whose Live sheet is already drawing the starting entry the second press would have
-duplicated — which is exactly right here. (It was `StartingStrip` until task-37; the source-side half of this sentence lives in `hooks/useOrchestrateDraft.ts`'s own 409
-comment, and the two are meant to read the same.)
-
-`runHoldsItem` deliberately does NOT gain the parameter: its caller asks "is a run holding THIS item", which a placeholder naming no items cannot answer, and
-the window is ≤15 minutes against a 30-day staleness threshold. Pinned by a test rather than left as prose.
-
-#### Why `runClaimBlock` has to exist at all, and why it is one function
-
-It is the fourth kind of dispatch block and the only one reading something other than an item file and a dashboard status, because the two things it compares
-can never learn about each other on their own. An orchestrator run works each item inside its own git worktree and nothing reaches `main` until the item merges,
-so while a run has `task-7` at `reviewing`, the `task-7` file `/api/items` scans on `main` looks untouched — no `started:`, no `phase:`, nothing `isInProgress`
-could key off. The item is not lying; it is telling the truth about `main`. "This item is claimed by a run" therefore exists in exactly one place, the run
-payload, and every surface that needs it has to be handed it explicitly.
-
-It does the whole lookup — project match, id match and freshness filter together — rather than exposing a stage-to-reason helper each caller invokes after its
-own lookup. Those three lines are exactly the part a second copy gets subtly wrong, and `environmentBlock`, a few functions above it in the same file, records
-that having already happened once: `orchestrate()` reimplemented one of `dispatchGate`'s five lines and silently dropped the other four.
-
-It filters on `fresh`, not `status === 'running'`. A stale run has stopped reporting, and freshness is the rule every surface that makes a claim about an ITEM
-uses: this block, `runHoldsItem` behind `isStale`/`leavesBoard`, and the card's own live strip, all fed from the board's fresh-only map (`freshRuns`,
-`BoardView.tsx`). A crashed run may still hold a worktree, so blocking on staleness is arguable, but that is a recovery problem `--resume` and `--abort` own,
-and cards dead until someone runs one of those is a worse failure than the double-dispatch this exists to prevent.
-
-That is a split, not a universal, and task-37 is where it stopped being both at once. It used to read "freshness is already the rule every other run-derived
-surface uses — the run strip renders nothing for a stale run", and the strip's silence was the evidence. The strip is gone and the Runs page that replaced it is deliberately
-NOT freshness-gated: `splitLive` keeps a stale `running` run in the Live sheet and `runStatusChip` reads it `crashed`, because "a crashed run renders
-as crashed, never as nothing" is that page's whole job. So the rule to carry forward is per-question rather than per-surface — **a claim about one ITEM is
-freshness-gated; a count of what the RUNS are doing is not** — and a future session widening one must not read this section as licence to widen the other.
+`GET /api/orchestrator/runs` sees run files, and `orchestrate.mjs init` writes one minutes after the spawn, so a click that failed looked like one that worked.
+The server keeps a mark in memory (`StartingRunsService`), never on disk, and does not call `init` itself, because the spawned session would then meet exit `4`.
+The payload carries the marks as `starting`, beside `runs` and never in it. Until the run file lands the mark is the only evidence of the run, so an item's
+launch is refused under it as under a run file (`runClaimBlock`, bug-21). When a mark dies is stated in `starting-runs.service.ts`.
 
 ## A launch sent to another machine rides in `remoteStarting`, never in `starting`
 
@@ -2427,121 +2066,6 @@ that suite's `GUARDED` list is pinned in its own route suite instead, so a new o
 That reach is why the guard sits at the server root beside `security.ts` and `allowed-hosts.ts` rather than inside `agents/`: every module with a POST uses
 it, none lists it in `providers:` (Nest registers a `@UseGuards` class as an injectable of the controller's own module), and
 `test/guards/server-layering.test.ts` pins both facts (#593).
-
-## A spawn whose outcome is unknown keeps its reservation
-
-Every launch takes a reservation before it calls the dashboard, so that a second click inside the spawn is refused, and every one of them used to drop it
-whenever the call threw. That is right for a failure that proves nothing started and wrong for the rest (#877). The spawn call has ten seconds; a loaded
-dashboard answers later than that, with the session already up. The board then said the launch had failed, the reservation was gone, and the natural next click
-started a second session on the same item, a second driver on the same run, or a second pusher on the same pull request.
-
-So the one method that makes the call, `AgentsService.launch()`, says which of the two it was. A non-2xx answer is the dashboard refusing, and a connection that
-was never made reached nobody: both started nothing. Everything else — a timeout, a connection that dropped, a 2xx this server can read no session id out of —
-is `SpawnOutcomeUnknown`, the same 502 with a sentence that ends in what to do about it. `ETIMEDOUT` is deliberately not on the never-connected list, because
-the operating system reports it for an established connection too, and calling a started session "nothing" is the expensive mistake here. A class rather than a
-phrase in the message, for the reason `RUN_IN_PROGRESS_CODE` is a code: every launch path decides on it, and a reworded sentence must not change what they
-decide.
-
-Each launch keeps what it already had, and each has an end that needs no person: `RUN_STALE_MS`, or sooner whatever would have retired the record of a launch
-that worked — a run file for an orchestrate, a claim above the floor for an item. The floor is the one read before the spawn, because the session can claim
-while the call is still timing out. The claim must also have been made since the launch, because the floor comes from the poller's cache, and
-right after a boot that cache holds no comments: an old claim arriving on the next sweep would read as the new session's. Home's own item reservation has one
-more end: an item whose next step has changed lets go too, because a files item has no claims, and a groom that did land would otherwise leave its own item
-refused for the whole wait. The accepted cost is a wait of up to fifteen minutes after a launch that did die; the sentence names the dashboard as the place to
-look, and the alternative was two sessions.
-
-The item reservation (`itemSpawning`) is new with the same change. Everything `dispatch()` checks is a record somebody writes later — a run, a claim, a remote's
-starting entry — so two clicks inside one spawn cleared all of it and started two sessions, which the claim protocol then settled only after both had begun
-work.
-
-A groom group keeps its items another way, because it reserves many at once: an unknown outcome is remembered as an `unsure` group, whose items count as queued
-until `RUN_STALE_MS` has passed since one of them last moved. Its line on the board says `may have started`, and a person who has looked can dismiss it.
-
-## A groom group is a plan in memory, never a claim
-
-One session can groom several items, and a person can pick them on the board. Between that press and the session's claim on an item, which can be an hour later
-for the last one, nothing on the item says it is taken. The group fills that gap: a record in `GroomGroupsStore` of which session was asked to groom which items.
-
-**Why it is in memory and never on disk.** The items already record the work. A claim or a `started:` stamp says an item is being groomed, and a filled plan says it
-is done. A stored group would be a second account of the same facts, free to disagree with the first after a crash. A restart forgets the lines and loses no
-work. On a tracker project the queued marks survive it from the session's first claim on, because the claim lists them (next paragraph); what is lost is that
-this server knows the session as its own, so the items the group leaves stay refused until that list runs out, not free at once. On a files project, and
-before a first claim, a second launch of an item the group had not reached is no longer refused, and the claim or the stamp then settles it.
-
-**Why the waiting items are also listed on the session's claim.** Another machine cannot read this server's memory, so an item that waited in a groom on one
-laptop looked free on the next, and both groomed it. The grooming session therefore writes the ids it has not come to yet into its claim comment
-(`ClaimRecord.next`), and every server derives `BacklogItem.queuedGroom` from the comments it already polls. The claim is the right place for three reasons. It
-has an owner, so each new claim of that session replaces the list and nobody edits an old comment. It has an age, so a session that crashed stops beating and
-its list runs out with it, where a label would need a sweep. And it costs no extra request. The session is also the only one that knows the list: it skips
-items and leaves unclear ones, so a list written at the launch would be wrong by the second item.
-
-**Why a released claim keeps its list for 15 minutes.** A session releases one item before it claims the next, so between two items its newest claim is a
-released one. A list that ended with the release would show every waiting item free at each step, which is when another machine would take one. A release that
-says the session is gone (`aborted`, `stale`) ends the list at once.
-
-**Why the machine that started the group ignores the list.** It knows more: it asks the dashboard whether the session still runs, and what an ended group left is
-free the moment it ends. The list would go on naming those items for up to 15 minutes. So the entry carries `dispatched: true` there, as `holder` does, and the
-board and the launches answer from the group alone. The tick is the one reader that does not look at `dispatched`: it asks whether the project is idle, and a
-group of our own is as much a reason to wait as somebody else's.
-
-**Why progress is derived.** The session reports nothing to the server. `GroomProgressService` reads the items and asks the dashboard whether the session's process
-is alive, so a session that crashed, or was ended by hand, leaves a line that is still true: everything it did not finish is `left` and can be groomed again at
-once. A reading that failed is not evidence. An unreadable dashboard ends no group, and an item that cannot be read keeps the state it had, because calling
-either one finished would free items a session is still working through.
-
-**Why alive is two fields of the dashboard's row.** The dashboard sends `stopState` for a process it can stop itself and `processLive` for one it only sees in
-the process table, never both. Reading `processLive` alone ended every group two minutes after its start while its session worked on, and the line then offered
-**Answer and finish**, which started a second session on the same items (2026-12-30). `sessionProcessLive` is the one reader, for a resolve's lock as well.
-
-**Why a removed machine makes a group `unsure`.** An unreachable dashboard may answer the next read, so its group waits. One that was renamed or removed in
-Settings will not be asked again: a group left `running` for it could not end, be stopped or be dismissed, and its queued items stayed blocked until a restart.
-So it gets the ending of a group nobody can vouch for, a dismiss at once and an age of `RUN_STALE_MS`, and its own session's claim holds an item only while the
-heartbeat is live. Only a list that was read says a machine is gone. A settings store that is down answers home alone, which would take every remote away.
-
-**Why `queued` refuses a launch and is still no claim.** Both halves, `groomQueuedReason` for this server's groups and `groomElsewhereReason` for the published
-list, are asked by board launches alone. No label is written, and `backlog.mjs start` reads neither: a session that starts on such an item from a terminal wins
-the claim as it always did, and the group's session skips it. It is
-the same split `orchestrator:queued` makes, kept one step smaller, because a group lasts minutes to hours and its whole queue is on the screen of the person who
-started it. The launches ask for the progress first, since a group whose session is over must not refuse anything and nobody may have a board open to notice.
-
-**Why a group starts whole or not at all, and a finish does not.** A person picked the group's items one by one, so a refused one means the pick is wrong, and
-naming every refused item lets them fix it in one go. Nobody picked the left items of a finish, so one that can no longer be groomed is dropped with its reason.
-
-**Why Stop is not the item release.** `POST /api/items/abort` starts from an item a session holds, and between two items a group's session holds none. The group
-names the session, so Stop can end it in that gap too. The release itself still goes through that route's service, with its proofs and its authority. The session
-can claim one more item while it is being stopped, so Stop looks once more afterwards.
-
-**Why a files project takes one group at a time.** Its items are files in one working tree. Two sessions writing plans there would each see the other's
-unfinished changes. A tracker project's groups meet only at their items, and each item has its reservation and its claim.
-
-## Resolving parked items: the session decides, the server only starts it and reads
-
-An ended run leaves its parked items with nobody on them (#251). **Resolve parked** starts one session on all of them, and what that session does with an item
-depends on things only it can find: whether the change is already on the target, whether a refused call was harmless, whether old work still applies. The server
-could read some of that. It does not, because an answer worked out twice is two answers, and the one drawn on the button would be the older one. So the trigger
-carries the run's id and nothing else, and the words beside each item before a press are called a hint and are allowed to be wrong.
-
-**One session a project, not one a run.** Two sessions would branch and claim in the same repo, and an item parked by two runs belongs to the newer one only,
-which two sessions reading at different moments need not agree on. The map in memory refuses the second press. The skill's lock refuses what the map cannot see:
-a session typed by hand, or one started before the server restarted.
-
-**Three things can say what became of an item, and they are not equals.** The tracker's cache is the truth about issues and pull requests, but it is as old as
-the last sync, so the pull request a session opened a minute ago is not in it. The progress file is exact about that, and stays on disk forever. Hence the
-order: a `pr-open` or `closed` newer than the last sync is believed, and after that sync the tracker is. Without the first half every finished item would flash
-back as parked; without the second, a pull request closed without merging would hide its item for good. The tracker finds an item's pull request by the issues
-its body names, and one never names any: the run's own, which may hold the item's finished work. So the pull request in the file is asked about by its number
-as well, or the item would come back as parked on every sync until that one merges. After the session is gone its other words hold only
-while they can still be true: `checking`, `asks` and `working` need somebody working and read as stopped, and `left` and `held` keep their note, which is the
-only place that says why.
-
-**The session's end is its lock gone beside a progress file it wrote.** `finish` removes the lock and leaves the file. The lock alone would not do, because a
-session that has not reached `start` yet has none either. The file alone would not, because it is there from the first minute.
-
-**An item only counts in the newest run that parked it, and only if its id is an issue number.** A project that moved to GitHub keeps its older run files, whose
-queues hold ids like `bug-3`. Nothing can claim those, open a pull request for them or tell that they are done, so they would hold the button up forever.
-
-The two sides may not import each other, so the server keeps a copy of the tool's rules about runs and paths. `test/guards/resolve-parked-twin.test.ts` runs
-both over one set of files, because a copy that is only compared as text can agree in words and differ in what it picks.
 
 ## A resume is serialized at three layers
 
@@ -4151,7 +3675,7 @@ to prevent. A review does not use the quiet check: it is judged by where the key
 [review-gate-mr-changes](../superpowers/specs/2026-11-30-review-gate-mr-changes-design.md) §3), because a Run started on the MR's branch and since moved elsewhere
 is no reason to hold a review. Every failure after the reservation releases it through one `catch`, so no failure class leaves a key `starting` until the 8-hour
 backstop, with one exception: a spawn whose outcome is unknown may have started a session, so its key stays `starting` for `RUN_STALE_MS`
-([why](#a-spawn-whose-outcome-is-unknown-keeps-its-reservation)); `release` touches a `starting` entry and nothing else, so a late failure path can never drop
+(`spawn-outcome.util.ts`); `release` touches a `starting` entry and nothing else, so a late failure path can never drop
 a session that did start, and a Start whose own `reserve`
 was refused releases nothing, because the entry in the store is the OTHER request's. At the cap of 100 the oldest live link is ended as `expired`, never deleted
 — it keeps its line in the history — and a `starting` one is never touched: its spawn is in flight and will confirm or release it, or its outcome is
@@ -4222,8 +3746,8 @@ none of a tracker project's ids and 409ed each one as "not an open bug or task i
 had exactly one job and its own doc comment said so), the 400 is gone, and `AgentsService.resolveTrackerIds` now proves a tracker project's ids against
 `ItemsService` where the files path proves them against a directory scan. It accepts all three spellings a caller can hold — `#31`, this project's own URN, and
 the bare `31` (until #270 the URN's `owner/repo` was read past, so another repo's `#31` became this one's; now it is a 400 with `backlog.mjs`'s
-sentence, compared case-insensitively as GitHub compares) — and **emits exactly one: bare digits, before the prompt is composed.** See "the orchestrate and Jira spawn prompts are composed server-side" and
-"`isItemId` accepts three shapes" for why that normalisation is the load-bearing half: the prompt is the one composition that concatenates caller text,
+sentence, compared case-insensitively as GitHub compares) — and **emits exactly one: bare digits, before the prompt is composed.** `isItemId`'s doc comment (`shared/agent.ts`) says why that
+normalisation is the load-bearing half: the prompt is the one composition that concatenates caller text,
 `orchestrate.mjs` reads its argv as tokens, and SKILL.md substitutes those tokens into fenced shell commands where `#` opens a comment.
 
 **`GET /api/items/uncommitted` answers `known: false`.** "Which item files differ from `main`" is not a question with a wrong answer for a tracker project; it is
@@ -4382,22 +3906,6 @@ every other GET in this app, because it starts nothing and discloses strictly le
 `backlog.mjs stop` are two PROCESSES: `claim` answers the comment id that identifies the claim, and the `stop` that must release it has no other way to
 rediscover it. Without it the CLI could take an item and never give it back. Spec §6.2 names seven routes and not this one; the deviation is recorded in
 task-46's Outcome.
-
-## `agents/` reads the GitLab poller's cache and never calls GitLab
-
-The CodeRabbit review action (spec `2026-11-13-coderabbit-review-design.md` §6) is dispatched by `JiraDispatchService`, which lives in `agents/`, but the facts
-it checks — is this MR cached and open, which local checkouts are its candidates, what state is its review in — are the GitLab poller's. There were two ways to
-get them. A GitLab call from `agents/` would be a second GitLab client beside `GitlabClient`: a second place the token is sent, a second redirect policy, a
-second request budget the 429 window does not know about, and a read the board never saw — so a button drawn from one answer could be refused from another.
-Reading the poller's cache (`findMr`, `reposFor`) means the dispatch sees exactly what the board drew its button from, costs no request, and leaves `gitlab/`
-the only module that dials GitLab, which is what the outbound-calling modules rule above promises.
-
-So `AgentsModule` imports `GitlabModule`, and the edge runs agents → gitlab and never back, like agents → jira. It is acyclic because `GitlabModule` imports
-`JiraModule` (for `JiraLiveService.onReposChanged`) and `JiraModule` imports neither `agents/` nor `gitlab/`'s module: `jira/prompt.util.ts` takes one pure
-helper, `isGitlabProjectPath`, from `gitlab/remote.util.ts` — a file with no Nest in it — to shape an MR's project path, which is why that helper lives there
-and not in the poller. The price is that a review is decided on cache age: the GitLab sweep runs at this machine's interval (`1m` by default, `off` possible) and a review's own facts can be ten minutes
-old, so dispatch can accept a review the MR has since outgrown. The half check (a 409 when the cached state no longer derives the half the sheet previewed) and
-the session's own read of the MR through its skill are what catch that; the spec accepts the window rather than pay for a live read on every click.
 
 ## A review is read as facts, and its state is derived where it is drawn
 
@@ -4967,23 +4475,6 @@ hide the one thing a reader can act on — remove the label, or Stop the crashed
 answers `'live'` only while a local run is `running` and not crashed, or `paused`, or a remote run for the same repo is live; otherwise `'stale'`, drawn as a
 dimmed `queued · stale` band whose title says why. `paused` is accepted on its own because `runIsLive` is `running`-only, and a paused run is still the run that
 queued the item.
-
-## `isItemId` accepts three shapes
-
-Task-46. The predicate now admits `[a-z]+-\d+` (a files id), `#\d+` and `gh:<owner>/<repo>#\d+`, and the cap moved from 64 to 200 characters because GitHub
-allows a 39-character owner and a 100-character name, so a real issue's real URN can run to ~154 and a 64-cap would have answered `false` for it. The two
-nonsense cases the cap exists for — a 500-character blob, a `task-` followed by 500 digits — are refused exactly as before.
-
-`#` is the one shell metacharacter these shapes add, and it is worth saying plainly why that is safe HERE rather than trusting that it happens to be: nothing
-this predicate guards reaches a shell. The dispatch prompt is prose handed to a spawned session over JSON, and the orchestrate prompt — the ONE composition in
-this build that concatenates caller-supplied text — **never carries a `#`, because every accepted id is normalised to bare digits before it is composed**
-(`AgentsService.resolveTrackerIds`, task-47).
-
-**That normalisation replaced a refusal, and the swap is the thing to understand here.** Task-46's guarantee was that a tracker project could not be
-orchestrated at all, so no `#`-bearing id could reach the prompt; task-47 (phase 4a) lifted the refusal and put the normalisation in its place. The
-normalisation is the stronger of the two — nothing is refused for carrying a `#`, it simply never survives to the prompt — but it is also the more fragile,
-because it is one `replace` rather than a closed door. `orchestrate.mjs` reads its argv as tokens and SKILL.md substitutes those tokens into fenced shell
-commands, so anything that weakens or routes around the normalisation needs proving safe against THAT reader, not against this predicate.
 
 ## The driver owns a tracker item's claim for the whole item
 

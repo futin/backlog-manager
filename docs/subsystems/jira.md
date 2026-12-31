@@ -526,9 +526,8 @@ killed after 60 s by default (a `fetch failed: git fetch timed out after 60 s` n
 ## Run (phase 5a)
 
 The server half of the Run action: a Jira ticket becomes a Claude session in a mapped repository. The mechanism's rules are
-[the link-store invariant](invariants.md#a-jira-session-is-a-persisted-link-and-stop-a-quiet-dashboard-or-the-8-hour-backstop-each-end-it), the Jira clause of
-[dispatch derives the action](invariants.md#dispatch-derives-the-action-it-never-accepts-one) and
-[the spawn prompts are composed server-side](invariants.md#the-orchestrate-and-jira-spawn-prompts-are-composed-server-side); this is the map of it.
+[the link-store invariant](invariants.md#a-jira-session-is-a-persisted-link-and-stop-a-quiet-dashboard-or-the-8-hour-backstop-each-end-it) and, for the action,
+[dispatch derives the action](invariants.md#dispatch-derives-the-action-it-never-accepts-one); this is the map of it.
 
 ### The prompt composer
 

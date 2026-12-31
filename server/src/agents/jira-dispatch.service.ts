@@ -255,8 +255,10 @@ export class JiraDispatchService {
 
   /**
    * Step 3a: a review's checks, all against the GitLab poller's cache and the request (spec §5.5, §6) — no GitLab call, so the dispatch sees exactly what the
-   * board drew the button from. The 400s come before the 409s because a malformed pick is wrong whatever the review's state; within each group the order is
-   * the spec's, and the first failure wins.
+   * board drew the button from. The price is that a review is decided on cache age (the sweep runs at this machine's interval, and may be `off`), so dispatch
+   * can accept a review the MR has since outgrown; the half check and the session's own read of the MR catch that, rather than a live read on every click. The
+   * 400s come before the 409s because a malformed pick is wrong whatever the review's state; within each group the order is the spec's, and the first failure
+   * wins.
    *
    * - The MR: cached under the project path exactly as sent (`findMr` does not fold case) and `opened`. A merged or closed MR is "not an open merge request",
    *   the same sentence as one the cache never held — the reader's next move is the same.

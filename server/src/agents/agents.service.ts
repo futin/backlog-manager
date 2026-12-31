@@ -1273,14 +1273,8 @@ export class AgentsService {
       throw new HttpException({ error: gate.reason }, !status.reachable ? 502 : 409);
     }
     if (gate.control === 'disabled') {
-      // Still the same raw string compare against `status.projectPaths`,
-      // deliberately not realpath, and deliberately not a dirName derived
-      // from the path to route around the dashboard's own membership check
-      // — see the "A project the dashboard cannot see cannot be dispatched
-      // to" invariant in CLAUDE.md, which this exists to uphold a second
-      // time for a route dispatchGate itself never sees. `gate.reason` is
-      // `projectDispatchGate`'s own wording, identical to what this line
-      // built by hand before the hoist.
+      // Still `projectDispatchGate`'s raw string compare against `status.projectPaths`, and no dirName derived from the path to get round the dashboard's own
+      // membership check: its doc comment says why. `gate.reason` is that function's own wording, identical to what this line built by hand before the hoist.
       throw new HttpException({ error: gate.reason }, 409);
     }
 
@@ -2235,7 +2229,8 @@ export class AgentsService {
    * The account a resume goes out on: the one the run's driver session is on, whatever is picked now — a new pick is for new sessions, and moving a run
    * mid-drain would spend a second account's limit on work the first one started. Only a run whose driver cannot be placed takes the pick (Home's, never
    * another local entry's: the run file does not say which card launched it), and only that case reads the store, so a placed run resumes with the database
-   * down. A row that cannot be READ is a refusal, not a fallback: the driver may well be on another account, and the next attempt can ask again. Thrown inside
+   * down. A placed run's account is named even when nothing is picked, because the dashboard's default may have changed while the run was paused. A row that
+   * cannot be READ is a refusal, not a fallback: the driver may well be on another account, and the next attempt can ask again. Thrown inside
    * `resume()`'s try, so the lock is free for that attempt.
    */
   private async resumeAccount(cfg: AgentsConfig, run: Pick<OrchestratorRun, 'driver'>, known?: DriverAccount): Promise<string | null> {
