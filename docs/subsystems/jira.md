@@ -373,8 +373,8 @@ hand-over. Jira is never called and the link store is not touched.
 
 ### The reconciler
 
-`JiraLiveReconciler` (`agents/jira-live.service.ts`) reads the dashboard's session list to end and re-attach links and to detect a session by its branch, every 15 s while a Jira page is open and
-every 60 s otherwise; a list of 50 rows is full and proves nothing about an absent session. Its comment holds the rules.
+`JiraLiveReconciler` (`agents/jira-live.service.ts`) reads the dashboard's session list to end and re-attach links and to detect a session by its branch. It reads only while a link is live or
+Setup maps a repo: every 15 s while a Jira page is open, every 60 s otherwise; a list of 50 rows is full and proves nothing about an absent session. Its comment holds the rules.
 
 ## The probe facts the code encodes
 
