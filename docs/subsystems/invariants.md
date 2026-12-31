@@ -61,18 +61,6 @@ A hold counts against nothing. A limited item is staged nowhere, records no atte
 the watchdog resumes nothing on a held account and does not count the first resume after the hold against `attempts`; a tick answers `idle` and moves no breaker
 streak.
 
-## `~/.backlog-manager/retro/` has exactly one writer, and the retro never writes run state
-
-`~/.backlog-manager/retro/` (`$BM_RETRO_HOME`) has exactly one writer, `retro.mjs record`. `record` refuses to overwrite a record (exit `2`): a record that
-can be edited afterwards is a summary and not evidence, and the fix for a wrong one is the next sweep.
-
-`sweep` reads four homes, each env-overridable, and writes none of them: the run state (`$BM_ORCH_HOME`), the retro home for the previous record at its own
-scope, the registry for project names, and one driver transcript per run, found by the session id the run file recorded and never by searching transcript
-content. Nothing under the run-state directory is ever written: `run.json` keeps its single writer.
-
-The judgement is the session's and the arithmetic the tool's. The labels are a closed set that `record` enforces, because the next sweep counts the recorded
-strings, and a dollar figure the CLI did not bill is marked as an estimate wherever it is printed.
-
 ## `~/.backlog-manager/tick/` has exactly one writer, and the tick never writes run state
 
 `~/.backlog-manager/tick/<project-key>/` (`$BM_TICK_HOME`) has exactly one writer, `tick.mjs` (through `tick-state.mjs`). It holds `lock`, `state.json` and
@@ -239,11 +227,10 @@ Most other skills only edit item files. The ones that write git do it as follows
 a tree it does not own, and staging there could sweep up unrelated work. `orchestrate.mjs worktree <id>` cuts `.worktrees/<id>` on `backlog/<id>` from the run's
 base, holding one item's work and nothing else, so `add -A` is safe there in a way it never is in the main tree.
 
-**The merge target is derived, not fixed:** `git merge --no-ff` of `backlog/<id>` into the run's recorded base (`main`, or `--base <ref>`; under `pr` mode the
-run branch, and `--base` names the PR's target), in whichever tree holds that base ([the merge happens in whichever tree holds the
-base](#the-merge-happens-in-whichever-tree-holds-the-base-and-the-run-removes-only-the-tree-it-made)), refused and parked unless that tree is verified to be on
-`refs/heads/<base>`. A run never checks out a branch in a tree it does not own, no item is ever merged into another branch (a moved base is merged into the
-item's own branch first, to be verified there), and there is no force-push and no history rewrite.
+**The merge target is derived, not fixed:** `git merge --no-ff` of `backlog/<id>` into the run's recorded base, in whichever tree holds it ([the merge happens
+in whichever tree holds the base](#the-merge-happens-in-whichever-tree-holds-the-base-and-the-run-removes-only-the-tree-it-made)), refused and parked unless
+that tree is verified to be on `refs/heads/<base>`. A run never checks out a branch in a tree it does not own, no item is ever merged into another branch (a
+moved base is merged into the item's own branch first, to be verified there), and there is no force-push and no history rewrite.
 
 **For a tracker project, and only for one, the run pushes,** because the project is shared by definition: a merge that stayed on one laptop would be a run
 reporting `merged` for work nobody else can see. It is three commands: `pull --ff-only origin refs/heads/<base>` once at `init` and before each item's
@@ -254,17 +241,15 @@ and never degrades:** a denied MERGE degrades the run to branch mode because not
 false.
 
 **PR mode adds no fourth git command.** Its base is the run branch, so the same push publishes that branch and the per-item pull is skipped. Its one extra
-remote write is the finish's `gh pr create`, run by the driver in a Bash call of its own; a person merges the PR ([PR mode drains onto a run
-branch](#pr-mode-drains-onto-a-run-branch-and-opens-one-pr-per-run)).
+remote write is the finish's `gh pr create` ([PR mode drains onto a run branch](#pr-mode-drains-onto-a-run-branch-and-opens-one-pr-per-run)).
 
 **Execute's `pr` mode is the same argument applied to a tree execute owns.** `--finish pr --base <ref>` (the sheet's Finish picker, or typed) makes
 `.worktrees/execute-<id>` on `execute/<id>` from local `<base>` (`--continue-from` takes the fetched `origin/<base>` instead, never local `<base>`), a name that
-never collides with the orchestrator's, or reuses the linked worktree it starts in, when that is clean, on a named branch that is neither `<base>` nor a
-`backlog/…` one, with no commits beyond `<base>`. In it execute commits, has `backlog-reviewer` review the diff, pushes `-u` (a tracker project pushes after
-each commit, before the review) and runs `gh pr create --base <base>`; never to `<base>`, never forced, never a merge into a base, and never under an
-`[orchestrator-run` marker. The mode is a trigger flag chosen per run, not a committed file: a project-wide setting made every hand run a PR run until someone
-edited the file back, and what a person wants from one launch is not a fact about the project. The procedure, with what a tracker project pushes early and what
-a takeover must prove, is [pr-mode.md](../../skills/backlog-execute/references/pr-mode.md).
+never collides with the orchestrator's, or reuses the clean linked worktree it starts in. In it execute commits, has `backlog-reviewer` review the diff, pushes
+`-u` (a tracker project pushes after each commit, before the review) and runs `gh pr create --base <base>`; never to `<base>`, never forced, never a merge into
+a base, and never under an `[orchestrator-run` marker. The mode is a trigger flag chosen per run, not a committed file: a project-wide setting made every hand
+run a PR run until someone edited the file back, and what a person wants from one launch is not a fact about the project. The procedure, with when a worktree
+may be reused, what a tracker project pushes early and what a takeover must prove, is [pr-mode.md](../../skills/backlog-execute/references/pr-mode.md).
 
 **Groom's `pr` mode is the same argument applied to a third tree.** A groom on disk reached a base only when a person committed it, and a tracker plan had
 nothing to review. `--finish pr --base <ref>` makes `.worktrees/groom-<id>` on `groom/<id>` (`<id>` with no `#`), writes the groom there, commits once, pushes
@@ -457,10 +442,10 @@ and its subagents inside the window, without cache reads, which are the re-read 
 as being about one item, so treat the number as a rough complexity signal and add no heuristic to narrow it. The mechanism is in
 `skills/backlog/tools/backlog.mjs`.
 
-Three other keys a tool writes are not lifecycle keys. `plan-review:` is a gate on execute, read by presence, any value but `false` counting: a tick's groom
-writes it in the same write as the plan (not for an issue a repo writer filed), a person approves by deleting the line, and on a tracker project it is the
-`plan-review` label. `groomed-at:` (#322) is the commit a plan was written against: `new` writes it for a bug or a task, a groom's `stop` re-stamps it and
-`import` carries it over, as a `bm:groomed-at` line in the issue's body on a tracker project. `drift` derives staleness from it without storing it
+Three other keys a tool writes are not lifecycle keys. `plan-review:` is a gate on execute, read by presence, any value but `false` counting ([a
+tick](#a-tick-does-one-unit-only-when-idle-and-never-executes-a-plan-that-awaits-review) says who writes and who removes it). `groomed-at:` (#322) is the commit
+a plan was written against: `new` writes it for a bug or a task, a groom's `stop` re-stamps it and `import` carries it over, as a `bm:groomed-at` line in the
+issue's body on a tracker project. `drift` derives staleness from it without storing it
 ([drift](skills.md#groom-drift-the-anchor-drift-the-marker-and-the-mark-322)). `points:` gates nothing by itself: only a limit a person sets holds an item back
 by it, and setting it leaves `updated:` alone, so a score never brings an old item back from Archive.
 
@@ -512,21 +497,6 @@ The server keeps a mark in memory (`StartingRunsService`), never on disk, and do
 The payload carries the marks as `starting`, beside `runs` and never in it. Until the run file lands the mark is what says there is a run, so under it every
 item of the project is refused a launch, where a run file refuses only the items it has claimed (`runClaimBlock`, bug-21). When a mark dies is stated in
 `starting-runs.service.ts`.
-
-## The dashboards setting has exactly one writer, the server, and a file that cannot be imported is never replaced
-
-The `dashboards` document of the `settings` collection lists the dashboards a launch may be sent to, this machine's ("home", the one `BM_AGENTS_URL` names) and
-the remote ones, with the person's presentation of them. `~/.backlog-manager/settings/dashboards.json` is only the first-boot import's source. Only this server
-writes it (`DashboardsRepository.update`, behind the five `POST /api/dashboards/*` routes) and no skill or tool reads it. It decides where this server sends a
-prompt that starts a Claude Code session, so those POSTs are guarded like every other agents POST.
-
-**A file that cannot be imported is never replaced.** It stays where it is, each boot retries the import, and until it is fixed the store is unavailable: the
-Settings and machines reads, the offers, the launches and the writes answer 503; Stop, release and a resume whose driver's account is known carry on. Importing
-it as empty would turn a stray comma into "no remotes" with nothing left to recover the entries from, and falling back to a last good read would send a launch
-somewhere the stored value no longer says.
-
-**Tokens are env-only, and no response carries one.** Home's is `BM_AGENTS_TOKEN` and a remote's is `BM_AGENTS_TOKEN_<NAME uppercased>`. What a person saves
-here is plain text they may paste into a bug report; the variable is what a process manager already keeps out of one.
 
 ## The watchdog spawns; it never writes the run file
 
@@ -694,18 +664,6 @@ no item at all is an idle tick, never an empty backlog. Who wins a claim is deci
 asks GitHub only on a miss, because a miss means this process has not seen the claim, never that nobody holds the item. Another machine's runs reach this board
 from the same cached comments, so they are as old as the last comments read that succeeded, which can be older than `polledAt`.
 
-## The Jira settings have exactly one writer, the server, and a file that cannot be imported is never replaced
-
-The boards (their saved queries inside them), repository map, path defaults, skills and built-in pairs of the Jira integration live in MongoDB, one document per
-entry, and the server is their one writer (`JiraConfigRepository`, through `/api/jira`'s config routes). A hand edit is a `mongosh` edit, and the readers
-survive it: a bad entry costs itself and is warned about once, not on every poll (#1049).
-
-A store that cannot be read is reported, never treated as empty, and `~/.backlog-manager/settings/jira.json`, now only the first-boot import's source, is never
-replaced when it does not parse. The failure behind it is #270: a board drawn empty over an unreadable file invites a person to create one, and that write
-would have erased every board, query and mapping.
-
-<a id="a-jira-session-is-remembered-in-server-memory-only-and-stop-is-the-one-hand-that-clears-it-early"></a>
-
 ## A tracker project has no item files, and that shows up in three places
 
 An issue is not a file, and three surfaces differ for it:
@@ -715,10 +673,9 @@ An issue is not a file, and three surfaces differ for it:
   Nothing the caller asserts picks the adapter, and the adapter answers only for a repo a registered project is connected to.
 - An issue with no `type:*` label lands in `ideas` as `untyped`, a badge no predicate reads (`server/src/tracker/map-issue.ts`).
 
-**Dispatch is not one of them** (task-46): `deriveAction` asks nothing about the source. Its claim block is the live claim, which unlike a files stamp has a
-heartbeat to age, so a stale one does not block unless a run or a session this server dispatched holds it, or the dashboard reports its holder `working` or
-`question` on this machine (#227; `progressBlock`, `itemClaimBlock`, `staleClaimProbe`). An orchestrate request's ids are proved against `ItemsService` and
-reach the prompt as bare digits (`resolveTrackerIds`).
+**Dispatch is not one of them** (task-46): `deriveAction` asks nothing about the source. The dispatch's claim block reads the claim, which unlike a files stamp
+has a heartbeat to age by, so a stale one can pass (`progressBlock`, `itemClaimBlock`; [which claim blocks](#the-claim-protocol-lowest-live-comment-id-wins)).
+An orchestrate request's ids are proved against `ItemsService` and reach the prompt as bare digits (`resolveTrackerIds`).
 
 ## The claim protocol: lowest live comment id wins
 
@@ -746,7 +703,7 @@ minutes; an unreadable heartbeat is not live. Nothing beats a hand claim by itse
 and not live. A live claim refuses a later `claim` from anybody but its own run, naming the holder's session and host, and a stale one is retired by whoever
 claims next, a run included. The launch controls are stricter (#227). A run's claim blocks the board's buttons and a run's queue at any age, and so does the
 claim of a session the board started, but only on the server that started it and only while it remembers it. A silent hand claim passes the queue, and passes a
-dispatch unless `staleClaimProbe` finds its session still working on this machine.
+dispatch unless the dashboard reports its session `working` or `question` on this machine (`staleClaimProbe`).
 
 **Winning** sets the assignee to the server token's login when it can be read, replacing what was there, adds `in-progress`, removes `orchestrator:queued`, and
 releases every other unreleased stale claim as `stale`. A LIVE claim carrying the caller's own `run.runId` is no rival: the run takes its item back and that
@@ -924,19 +881,13 @@ hold is read off the release reason and a `needs-answers` one off `state.stage`:
 `state.stage` frees the `needs-answers` ones. The comment is public on a public repository, so it says less than the run file: no verification output, and paths
 relative to the project root (#1030). A park the tool words itself publishes a text of its own in the attention comment.
 
-**What a reader concludes.**
+**What a reader concludes.** Which claim blocks whom, who takes one over, and who may release or beat one is [the claim
+protocol's](#the-claim-protocol-lowest-live-comment-id-wins). For a run it comes to this:
 
-- A live claim means somebody is on the item: a contesting claim is refused, naming the holder's session and host. A run skips such an item, and `reconcile`
-  suggests `skip` for another holder's live claim, a hand `start`'s included.
-- A silent claim, past `CLAIM_STALE_MS` with no heartbeat, blocks according to who holds it. `progressBlock` lets a silent hand claim pass, and whoever claims
-  next retires it, a run included (#227). A run's claim keeps blocking the gates at any age (`progressBlock`, bug-40), and so does a board session's while the
-  server that started it remembers it. So an ended run's leftover keeps its item blocked until that run's `--resume` or `--abort`, or a person's
-  `backlog.mjs start <n>` then `stop <n> --abandon`. A run that is already `aborted` leaves only the second way: another `--abort` does nothing.
-- A claim of the reader's own run, after a crash, is no rival: `claim` with the same `runId` takes over, and releases the old one as `resumed` if it was still
-  live; a silent one is retired as `stale`. A resume leaves alone a `needs-answers` claim that ended since the stop. A claim with no `run` is not one a run may
-  take over as its own.
-- A live claim is released only by its holder, its own run, a caller on the holder's host or the board, and heartbeaten only by its holder or its own run. A
-  comment that is gone does not prove its session lost a race (#866).
+- A run skips an item whose live claim is another holder's, a hand `start`'s included, and `reconcile` suggests `skip` for it.
+- A run's claim blocks at any age (`progressBlock`, bug-40), so an ended run's leftover keeps its item blocked until that run's `--resume` or `--abort`, or a
+  person's `backlog.mjs start <n>` then `stop <n> --abandon`. A run that is already `aborted` leaves only the second way: another `--abort` does nothing.
+- A claim with no `run` is not one a run may take over as its own, and a comment that is gone does not prove its session lost a race (#866).
 
 **When something fails.** A heartbeat or release that fails is one stderr line: `run.json` is the journal of record and the claim a published copy. An API that
 is down for fifteen minutes therefore lets a claim go stale, and that is accepted over failing every command that cannot publish. A close that fails at
@@ -969,9 +920,7 @@ to files: that would write item files, on one machine, into a project whose item
 second source of truth that no other machine sees. A stack that is down is exit `5`, apart from `1`, because its fix is always the same. One that takes a
 request and never answers is exit `6`, and the sentence says whether a write may have landed.
 
-`jira.mjs` needs the stack for every command, having no local store and no token, except `worktree`, which is git only and makes no request. That command judges
-a failed `git worktree add` by what is in the repository rather than by the exit code (#886): git makes the branch before the checkout, and a failing
-`post-checkout` hook reports failure over a complete tree. An add killed at its limit is never taken for a success (#913): that hook was stopped half way.
+`jira.mjs` needs the stack for every command, having no local store and no token, except `worktree`, which is git only and makes no request.
 
 ## `import` writes the marker first and deletes the files last
 
@@ -980,10 +929,9 @@ write for a project that is not yet tracker-backed. The files are deleted last, 
 item, so a failure deletes nothing and a re-run resumes. The command never commits or pushes; the marker and the deletions are committed together by a person.
 
 A re-run knows what is already imported from the `<!-- bm:imported from=<id> … -->` footer of each issue, which is on the tracker, where a crash cannot lose it.
-A footer is believed only on an issue somebody with confirmed write access filed (`filedByUs`, #870): on a public repository anyone can plant one for an item
-that was never created, whose file the resume would then delete. A footer of this import that cannot be believed stops the run before any write, never skips.
-Counters ride a claim that is released at once, before the issue is closed, because a closed issue takes no claim (#219); a resume bills the ones a killed run
-missed (#806). The `plan-review` mark rides the `create` itself, so no execute gate sees an unread plan (#1023).
+A footer is believed only on an issue somebody with confirmed write access filed (`filedByUs`, #870), and a footer of this import that cannot be believed stops
+the run before any write, never skips. The comments at the command (`skills/backlog/tools/backlog.mjs`) say why, and when the counters and the `plan-review`
+mark are written.
 
 Three things are lost on purpose: a body over the cap keeps its first whole sections and a link to the file at HEAD; `tags:` survive in the footer alone,
 because the tracker's label set is closed; and an item's git history stays in the repository.

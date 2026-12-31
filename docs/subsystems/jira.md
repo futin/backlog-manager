@@ -123,7 +123,7 @@ update a query keeps its id only when the stored board holds it, and every other
 The refusals are mapped once: an unreadable store (`DatabaseUnavailableError`, or an import the server refused) is a 503 through the global filter,
 `JiraSkillOrderStaleError` a 409, `JiraUnknownIdError` a 404 `unknown board` or `unknown skill` by the entry kind it carries. Each writer touches one document,
 never the whole store, except `writeSkillOrder`, which moves every skill in one transaction (`jira-config.repository.ts` says why), and the server is their only
-caller ([invariants](invariants.md#the-jira-settings-have-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced)).
+caller.
 
 ### The issue writes (phase 3)
 

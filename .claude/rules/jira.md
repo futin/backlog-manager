@@ -5,11 +5,9 @@ paths: ["server/src/jira/**", "server/src/agents/jira-*.ts", "skills/jira/**", "
 # Rules scoped to these paths: what to do and the file that enforces it — the reason is at that code, or in docs/subsystems/invariants.md for a linked rule
 
 - **The Jira settings live in MongoDB, written only by the server, and a file that cannot be imported is never replaced.** Write only through
-  `JiraConfigRepository`'s writers, one document each, except `writeSkillOrder`, which moves every skill in one transaction. Never treat an unreadable store or
-  an unparsable import file as empty: the next write would erase what it held. A bad entry, or a bad path default's one value, costs only itself. Config writes
-  stay open under `access: unauthorized`, since they touch only the database. Enforced in `jira-config.repository.ts`, `config.util.ts`,
-  `jira-write.controller.ts`. Why:
-  [invariants.md](docs/subsystems/invariants.md#the-jira-settings-have-exactly-one-writer-the-server-and-a-file-that-cannot-be-imported-is-never-replaced)
+  `JiraConfigRepository`'s writers, one document each (`writeSkillOrder`: one transaction). Never treat an unreadable store or unparsable import file as empty:
+  the next write would erase what it held. A bad entry, or a bad path default's one value, costs only itself. Config writes stay open under `access:
+  unauthorized`: they touch only the database. Enforced in `jira-config.repository.ts`, `config.util.ts`.
 - **The Jira token never leaves the server: the browser and `jira.mjs` both go through the server's own routes (`/api/jira`, `/api/jira/mentions/draft` for
   `draft`, and `/api/agents/jira-link|jira-unlink` for `link` and `unlink`), and the poller is armed while the site is configured and not `unsupported`.** No
   route, payload, log or URL carries the email or token. `jira.mjs` reads no Jira credential and sends no `authorization`: a ticket's text could ask its session

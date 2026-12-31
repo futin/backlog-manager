@@ -9,8 +9,7 @@ paths: ["skills/**", "agents/**", "server/src/tick/tick.service.ts", "server/src
   (`ENOENT`) starts fresh. Why:
   [invariants.md](docs/subsystems/invariants.md#registryjson-has-exactly-one-writer-and-a-linked-worktree-registers-its-main-tree)
 - **`~/.backlog-manager/retro/` has exactly one writer, `retro.mjs record`, and `backlog-retro` never writes under the run-state directory** — `record` never
-  overwrites a record, and `sweep` writes nothing (`skills/backlog-retro/tools/retro.mjs`). Why:
-  [invariants.md](docs/subsystems/invariants.md#backlog-managerretro-has-exactly-one-writer-and-the-retro-never-writes-run-state)
+  overwrites a record, and `sweep` writes nothing. Enforced in `skills/backlog-retro/tools/retro.mjs`, `lib/paths.mjs`.
 - **`~/.backlog-manager/tick/` has exactly one writer, `tick.mjs`, and `backlog-tick` never writes the orchestrator's run-state directory.** Write only through
   `tick-state.mjs`: state by temp file plus rename, the lock by an exclusive link. Import nothing from another skill, `server/` or `shared/`, nor shell out to
   another skill's CLI: change a twin with its original, a reader of an item's `## ` sections too (#1045). Write no git. Its one write outside its home is the
