@@ -311,6 +311,8 @@ export class AgentsController {
    * `AgentsService` ⇄ `WatchdogService` cycle that injecting `WatchdogService`
    * into the service would create, fire-and-forget with no accompanying
    * `tick()` because the run this just resumed is fresh again, not crashed.
+   *
+   * No starting mark, unlike `orchestrate`: a resumed run already has a run file, so the board lists it and was never blank.
    */
   @UseGuards(SameOriginPostGuard)
   @Post('resume')
