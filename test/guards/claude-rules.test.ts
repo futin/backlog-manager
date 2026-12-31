@@ -8,6 +8,7 @@ import {
   freeProse,
   headlineOf,
   joinWrapped,
+  LINKED_WORD_CAP,
   pathTableOf,
   ruleBulletOffenders,
   splitBullets,
@@ -354,6 +355,16 @@ describe('rule-tiers helpers', () => {
       ].join('\n')
     );
     expect(ruleBulletOffenders(bullets)).toEqual([`3: ${UNLINKED_WORD_CAP + 1} words, no anchor`, '4: Twice cites 2 anchors']);
+  });
+
+  // The link is part of what a session loads, so its two tokens (`Why:` and the link itself) count like any other word of the bullet.
+  it('ruleBulletOffenders allows a linked bullet up to its own word cap, the Why: link counted', () => {
+    const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`).join(' ');
+    const why = `Why: [invariants.md](${INVARIANTS_REL}#a)`;
+    const bullets = tierTwo([`- **${words(LINKED_WORD_CAP - 2)}** ${why}`, `- **${words(LINKED_WORD_CAP - 1)}** ${why}`].join('\n'));
+    expect(LINKED_WORD_CAP).toBe(120);
+    expect(bullets.map((b) => b.words)).toEqual([120, 121]);
+    expect(ruleBulletOffenders(bullets)).toEqual(['2: 121 words, one anchor']);
   });
 });
 
