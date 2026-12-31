@@ -1940,8 +1940,8 @@ old or older; the server looks for no process. So the driver must stamp the run 
 
 **Any attempt starts the grace clock; only a success counts against the cap.** A failed spawn waits out grace like a successful one, or a dashboard that is down
 would be asked again on every tick. It does not spend the cap, or a day's outage would exhaust every crashed run before one resume had started. A refusal is
-counted apart, against the same number (bug-35), because one that can never clear would otherwise repeat for as long as the run stayed crashed. The attempts, the
-refusals and the event log live in this server's memory alone: a durable record beside `run.json` would be a second writer in that directory, so a restart
+counted apart, against the same number (bug-35), because one that can never clear would otherwise repeat for as long as the run stayed crashed. The attempts,
+the refusals and the event log live in this server's memory alone: a durable record beside `run.json` would be a second writer in that directory, so a restart
 forgets them and a crashed run can get up to `maxAttempts` more spawns.
 
 **`~/.backlog-manager/settings` is mounted read-write, as a directory.** `docker-compose.yml` mounts the rest of `~/.backlog-manager` read-only. A directory and

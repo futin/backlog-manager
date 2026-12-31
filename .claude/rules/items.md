@@ -11,8 +11,8 @@ paths: ["server/src/items/**", "server/src/git-run.util.ts", "server/src/release
 - **A project's source is a committed marker, resolved per request, and an `unsupported` one never falls back to `files`.** `resolveSource`
   (`server/src/items/sources/resolve.util.ts`) reads `backlog/source.json` per request and caches nothing; no marker means `files`, and an explicit
   `{"kind":"files"}` is honoured. An unsupported marker contributes no items and one error. A `github` marker with no valid `repo` resolves `tracker` and lists
-  as `unsupported`, while `isTrackerProject` stays true and `writerFor` still hands out its writer. `ItemsService` throws at boot on two adapters of one kind. `SourceKind`
-  widens only with its adapter. Why:
+  as `unsupported`, while `isTrackerProject` stays true and `writerFor` still hands out its writer. `ItemsService` throws at boot on two adapters of one kind.
+  `SourceKind` widens only with its adapter. Why:
   [invariants.md](docs/subsystems/invariants.md#a-projects-source-is-a-committed-marker-resolved-per-request-and-an-unsupported-one-never-falls-back-to-files)
 - **A tracker project has no item files, and that shows up in three places — and dispatch is NOT one of them.** `GET /api/items/uncommitted` answers
   `known: false`; `ItemsService.body` and `find` dispatch on the ref's shape, there and nowhere else; `untyped` is a badge nothing derived reads. Dispatch asks
