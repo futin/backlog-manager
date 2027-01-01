@@ -46,8 +46,8 @@ const REFERENCES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..',
 // re-reads its own prose on every one of several hundred turns and prose
 // drifts across them, while a non-zero exit code does not. These cases are
 // what pin that refusal to the two stages that actually START work on an
-// item — and, just as importantly, pin that it never fires on a re-stamp of
-// a stage the item is already at, which would strand a run that had already
+// item — and, just as importantly, pin that it never fires on an item already
+// in flight, a re-stamp or a retry, which would strand a run that had already
 // spawned a child.
 
 // A pause request that satisfies the predicate against the run just created:
@@ -119,6 +119,49 @@ test('a pause request never blocks a stage past dispatched', (t) => {
   effectiveControl(home, project);
 
   assert.equal(run(project, home, 'stage', 'task-5', 'inspecting').status, 0);
+});
+
+// #1121: `inspect` stages the item `inspecting` before a retry is offered, and a fix loop or a resume can leave it at any stage up to `merging`, so the
+// retry's `dispatched --pid` is a change of stage on an item already in flight. Refusing it left a live child the run file had no pid for, and the
+// refusal's own advice then ended the run over it.
+test("a retry's dispatched stamp is let through under a pause request", (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-5', 'Some task');
+  seedReadyTask(project, 'task-6', 'Still pending');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  assert.equal(run(project, home, 'stage', 'task-5', 'preflight').status, 0);
+  assert.equal(run(project, home, 'stage', 'task-5', 'dispatched', '--worktree', '/w', '--branch', 'b').status, 0);
+  effectiveControl(home, project);
+
+  for (const [i, from] of ['inspecting', 'reviewing', 'fixing', 'verifying', 'merging'].entries()) {
+    assert.equal(run(project, home, 'stage', 'task-5', from).status, 0, from);
+
+    const out = run(project, home, 'stage', 'task-5', 'dispatched', '--pid', String(4242 + i));
+
+    assert.equal(out.status, 0, `from ${from}: ${out.stderr}`);
+    const item = JSON.parse(fs.readFileSync(runFile(home, project), 'utf8')).queue.find((q) => q.id === 'task-5');
+    assert.equal(item.stage, 'dispatched', from);
+    assert.equal(item.pid, 4242 + i, from);
+  }
+
+  // The retry is let through, not the pause forgotten: the next item is the boundary the run stops at.
+  assertRefused(run(project, home, 'stage', 'task-6', 'preflight'), 6, /finish --status paused/, 'the next item');
+});
+
+// The other half of the same rule: from every stage that is not in flight, `dispatched` starts work, a pid on the call or not.
+test('a pause still refuses dispatched for an item that is not in flight', (t) => {
+  const { home, project } = orchFixture(t);
+  const stages = ['pending', 'preflight', 'parked', 'needs-answers', 'failed', 'skipped', 'ungroomed', 'merged', 'branched'];
+  stages.forEach((stage, i) => seedReadyTask(project, `task-${i + 1}`, `At ${stage}`));
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  stages.forEach((stage, i) => assert.equal(run(project, home, 'stage', `task-${i + 1}`, stage).status, 0, stage));
+  effectiveControl(home, project);
+  const before = fs.readFileSync(runFile(home, project));
+
+  stages.forEach((stage, i) => {
+    assertRefused(run(project, home, 'stage', `task-${i + 1}`, 'dispatched', '--pid', '4242'), 6, /pause was requested/, `from ${stage}`);
+    assert.ok(before.equals(fs.readFileSync(runFile(home, project))), `run.json was modified by the refused stage from ${stage}`);
+  });
 });
 
 test('a pause request pinned to another runId is not effective', (t) => {
@@ -675,6 +718,22 @@ test('a stop refuses EVERY stage transition with exit 10, writing nothing — wh
   }
 });
 
+// What a pause lets through for a retry (#1121), a stop does not: it ends the item in flight, and `abort` reaches the child by its pid file.
+test("a stop still refuses a retry's dispatched stamp", (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-5', 'Some task');
+  assert.equal(run(project, home, 'init', '--project', project).status, 0);
+  assert.equal(run(project, home, 'stage', 'task-5', 'preflight').status, 0);
+  assert.equal(run(project, home, 'stage', 'task-5', 'dispatched', '--worktree', '/w', '--branch', 'b').status, 0);
+  assert.equal(run(project, home, 'stage', 'task-5', 'inspecting').status, 0);
+  effectiveStop(home, project);
+  const before = fs.readFileSync(runFile(home, project));
+
+  assertRefused(run(project, home, 'stage', 'task-5', 'dispatched', '--pid', '4242'), 10, /stop was requested/);
+
+  assert.ok(before.equals(fs.readFileSync(runFile(home, project))), 'run.json was modified by a refused stage');
+});
+
 test('under a PAUSE, stage still exits 6 at the two gates and 0 everywhere else — bug-39 changed nothing here', (t) => {
   const { home, project } = orchFixture(t);
   seedReadyTask(project, 'task-5', 'Some task');
@@ -685,7 +744,7 @@ test('under a PAUSE, stage still exits 6 at the two gates and 0 everywhere else 
 
   // Past `dispatched`: a pause never blocks an item already in flight.
   assert.equal(run(project, home, 'stage', 'task-5', 'inspecting').status, 0);
-  // And the gate itself, on a transition into one of the two stages.
+  // And the gate itself, on a call that starts work.
   assert.equal(run(project, home, 'stage', 'task-5', 'pending').status, 0);
   const gated = run(project, home, 'stage', 'task-5', 'preflight');
   assert.equal(gated.status, 6, gated.stderr);

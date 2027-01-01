@@ -55,7 +55,8 @@ import { originStamp } from './origin-stamp.mjs';
 // identically), 5 `verify` found nothing resolvable to prove itself with
 // (that command's own "cannot verify" exit, never used anywhere else), 6
 // `stage <id> preflight`/`dispatched` refused because a pause request is
-// effective for this run (nothing written; the run finishes `paused`). One
+// effective for this run and the call would start work on an item (nothing
+// written; the run finishes `paused`; a retry is never refused with it). One
 // number is deliberately overloaded: `watch` also exits 3 when its own
 // budget elapses with the child still alive — see cmdWatch's own comment
 // for why reusing "3" there (rather than minting a new code) is
@@ -1508,6 +1509,10 @@ const RUN_STAGES = [
   'ungroomed',
   'parked'
 ];
+
+// The stages of an item whose work has started and not ended: `cmdStage`'s pause gate lets `dispatched` through from these alone, because there it is a
+// retry and not a start (#1121). A list of what is let through, so a stage added to RUN_STAGES later is refused under a pause until somebody decides.
+const IN_FLIGHT_STAGES = new Set(['dispatched', 'inspecting', 'reviewing', 'fixing', 'verifying', 'merging']);
 
 // The MergeMode vocabulary, verbatim from shared/types.ts's own MergeMode
 // union and its MERGE_MODES const — duplicated for the exact same
@@ -4512,7 +4517,7 @@ function cmdStage(argv, out = console.log) {
   // run's several hundred turns and prose drifts across them; an exit code
   // does not.
   //
-  // Exactly two stages, and exactly on a TRANSITION into one of them:
+  // Exactly two stages, and exactly when the call STARTS work on an item:
   //
   //   - `preflight` and `dispatched` are the two calls that START work on an
   //     item — the first creates the worktree, the second spawns the child.
@@ -4520,12 +4525,16 @@ function cmdStage(argv, out = console.log) {
   //     refusing one of those would strand half-finished work in a worktree
   //     nobody is coming back to. "Stop at the next item boundary" is
   //     precisely the boundary these two calls sit on.
-  //   - `item.stage !== stage` is what makes it a transition. A RE-STAMP of a
-  //     stage the item already occupies (`stage <id> dispatched --session s1`
-  //     after the child exists, which is exactly how §4 records a session id)
-  //     must never be refused: there would then be a live `claude -p` process
-  //     the run file has no id for — strictly worse than letting the item run
-  //     to its own end, which is what the run does before it finishes paused.
+  //   - The item's CURRENT stage says whether the call starts anything.
+  //     `preflight` does from every stage but itself. `dispatched` does from
+  //     every stage outside `IN_FLIGHT_STAGES`: at `dispatched` the call
+  //     records a session id or a pid (§4), and from `inspecting` on it is a
+  //     §5 retry (#1121). Neither may be refused: there would then be a live
+  //     `claude -p` process the run file has no id for — strictly worse than
+  //     letting the item run to its own end, which is what the run does
+  //     before it finishes paused. Not keyed on `--pid`, because a retry with
+  //     no session to resume stages `dispatched --worktree` before its child
+  //     exists.
   //
   // Placed after `findQueueItem` (the gate needs the item's current stage)
   // and before `applyQueueItemFields`, so a refusal leaves run.json
@@ -4536,14 +4545,14 @@ function cmdStage(argv, out = console.log) {
   const control = readPauseRequest(seen.project);
 
   // The STOP gate, and it is deliberately wider than the pause gate below in
-  // both dimensions: every stage, and every call rather than only a
-  // transition. A stop is allowed to abandon a half-finished worktree —
+  // both dimensions: every stage, and every call rather than only one that
+  // starts work. A stop is allowed to abandon a half-finished worktree —
   // that is the whole difference between it and a pause — and `abort`'s
   // existing marker-preservation rule is what keeps that safe: an item whose
   // worktree still carries an in-progress `phase:` marker is LEFT IN PLACE
   // with an `attention` entry naming it, rather than force-removed.
   //
-  // It is not restricted to a transition either, and bug-43 replaced the
+  // It exempts no item in flight either, and bug-43 replaced the
   // reason rather than narrowing the gate. The original reason was that under
   // a stop the child "is about to be killed by `watch` (or is already gone)"
   // — false, and the falsification is the whole of bug-43: `watch` kills the
@@ -4564,7 +4573,8 @@ function cmdStage(argv, out = console.log) {
     );
   }
 
-  if ((stage === 'preflight' || stage === 'dispatched') && seenItem.stage !== stage && pauseRequestEffective(control, seen)) {
+  const startsWork = stage === 'preflight' ? seenItem.stage !== 'preflight' : stage === 'dispatched' && !IN_FLIGHT_STAGES.has(seenItem.stage);
+  if (startsWork && pauseRequestEffective(control, seen)) {
     throw new OrchestrateError(
       `a pause was requested for this run — ${itemId} is not being staged '${stage}'. Nothing was written. Finish the run with \`finish --status paused\` (\`references/stopping.md\`, "Pausing").`,
       6
@@ -4596,9 +4606,9 @@ function cmdStage(argv, out = console.log) {
 
   /* **`preflight` is where a tracker run takes the issue**, before the
      worktree exists and before anything is spent on the item. On a TRANSITION
-     only, exactly like the pause gate above and for the same reason: a
-     re-stamp of a stage the item already occupies must not post a second
-     claim comment on an issue this run already holds. */
+     only, as the pause gate above treats `preflight`: a re-stamp of a stage
+     the item already occupies must not post a second claim comment on an
+     issue this run already holds. */
   /* **Leaving `parked` re-claims** (#250), because parking RELEASED the
      claim — `parked` is in `CLAIM_RELEASE_STAGES` — and a parked item is
      carried forward by hand once its cause is fixed, often after the run has
@@ -9102,12 +9112,13 @@ commands:
 //   5  `verify` found nothing it could resolve to prove the item works —
 //      that command's own exit alone; no other command ever returns it.
 //   6  `stage <id> preflight` and `stage <id> dispatched` alone: a pause
-//      request is effective for this run and the call is a transition into
-//      one of those two stages (see cmdStage's own comment for why exactly
-//      those, and why a re-stamp is exempt). Nothing is written. It is not a
-//      `1` because a `1` means "fix this call and retry" and this one must
-//      never be retried: the reaction is a DIFFERENT command entirely,
-//      `finish --status paused` — `references/stopping.md`, "Pausing".
+//      request is effective for this run and the call would start work on an
+//      item (see cmdStage's own comment for why exactly those two, and why an
+//      item already in flight, a retry included, is exempt). Nothing is
+//      written. It is not a `1` because a `1` means "fix this call and
+//      retry" and this one must never be retried: the reaction is a
+//      DIFFERENT command entirely, `finish --status paused` —
+//      `references/stopping.md`, "Pausing".
 //   7  another session holds this run's driver lease (bug-19): every mutating
 //      command refuses it, and `claim`/`abort` refuse to take over a run that
 //      is `running`, FRESH and already led. The refused write writes nothing;
