@@ -346,15 +346,16 @@ on it, and drop the image at `docs/board.png`._
 Everything lives in `.env`, and `.env.example` documents each key — except the rows marked "Not in `.env.example`" below (`BM_ORCH_HOME`,
 `BM_ORCH_CONTROL_HOME`, `BM_TRACKER_SYNC_FILE`, `BM_GITLAB_SYNC_FILE`, `BM_JIRA_FILE`, `BM_TICK_FILE`, `BM_TICK_HOME`, `BM_DASHBOARDS_FILE`, `BM_TIMEZONE_FILE`,
 `BM_TABLE_COLUMNS_FILE`, `BM_JIRA_LINKS_FILE`, `BM_JIRA_MENTIONS_FILE`, `BM_REVIEW_FILE`, `BM_REVIEW_HOME`, `BM_HEADLESS_FILE`, `BM_PR_RESOLVE_HOME`,
-`BM_RESOLVE_PARKED_HOME`, `BM_GITLAB_REVIEW_BOT`, `BM_RETRO_HOME`, `BM_CLAUDE_PROJECTS` and `BM_AGENTS_TOKEN_<NAME>`), which are read straight from the process environment. The two that
+`BM_RESOLVE_PARKED_HOME`, `BM_PR_MERGE_FILE`, `BM_PR_MERGE_HOME`, `BM_GITLAB_REVIEW_BOT`, `BM_RETRO_HOME`, `BM_CLAUDE_PROJECTS` and `BM_AGENTS_TOKEN_<NAME>`),
+which are read straight from the process environment. The two that
 only `retro.mjs` reads, `BM_RETRO_HOME` and `BM_CLAUDE_PROJECTS`, come from the shell that runs it, not from `.env`. So does `BM_REVIEW_HOME`, which only
 `review.mjs` reads; `BM_REVIEW_FILE` moves the file only for the process it is set in, so the server and the skill's shell each need it, and the same holds
-for `BM_HEADLESS_FILE`, which the server and `orchestrate.mjs` both read. The tables leave
-out, on purpose,
+for `BM_HEADLESS_FILE`, which the server and `orchestrate.mjs` both read. `BM_PR_MERGE_FILE` is the same case: the server and the shell of the job that runs
+`pr-merge.mjs` both need it, or `Allow merging` turned off on the board does not stop that job. The tables leave out, on purpose,
 `BM_IMPORT_PACE_MS` (the pace of `backlog.mjs import`, default 1000 ms, documented in `skills/backlog/SKILL.md`) and the seams that exist for the test suites:
 `BM_RELEASES_ROOT`, `BM_ENV_FILE`, `BM_NODETEST_TMP_ROOT`, `BM_NODETEST_TIMEOUT_MS`, `BM_RUN_LOCK_TIMEOUT_MS`, `BM_VERIFY_TIMEOUT_MS`, `BM_JIRA_FETCH_RETRY_MS`,
 `BM_JIRA_FETCH_TIMEOUT_MS`, `BM_API_TIMEOUT_MS`, `BM_API_CALL_TIMEOUT_MS`, `BM_GH_TIMEOUT_MS`, `BM_HEADLESS_LIST_TIMEOUT_MS`, `BM_SPAWN_TIMEOUT_MS`,
-`BM_WORKTREE_TIMEOUT_MS`, `BM_ABORT_BUDGET_MS` and `BM_CLEANUP_BUDGET_MS`.
+`BM_WORKTREE_TIMEOUT_MS`, `BM_ABORT_BUDGET_MS`, `BM_CLEANUP_BUDGET_MS`, `BM_PR_MERGE_CALL_MS`, `BM_PR_MERGE_BUDGET_MS` and `BM_PR_MERGE_PAUSE_MS`.
 
 ### Core
 
@@ -434,6 +435,8 @@ Paths the tools and the server keep their state in, or read another tool's state
 | `BM_HEADLESS_FILE`     | `~/.backlog-manager/settings/headless.json`         | Which plugins an orchestrator run's per-item sessions keep (Runs › Settings › Orchestrator plugins; `backlog-manager` and `superpowers` when absent). The server is its one writer, through `POST /api/settings/headless`, and refuses to replace a file that exists but is not a valid config; `orchestrate.mjs headless-settings` reads the same path, honouring the same variable, and trims nothing when it cannot use it. Not in `.env.example` |
 | `BM_PR_RESOLVE_HOME`   | `~/.backlog-manager/pr-resolve/`                    | One outcome file and one lock per pull request a `pr-resolve` session worked. `pr-resolve.mjs` is its one writer; the server only reads it, to answer the board and derive a dispatch (`server/src/agents/pr-resolve.util.ts`). Comes from the shell that runs the skill as well as the server's process. Not in `.env.example` |
 | `BM_RESOLVE_PARKED_HOME` | `~/.backlog-manager/resolve-parked/`              | One progress file per run and one lock per project a `backlog-resolve` session worked. `resolve.mjs` is its one writer; the server only reads it, to answer the board and derive a dispatch (`server/src/agents/resolve-parked.util.ts`). Comes from the shell that runs the skill as well as the server's process. Not in `.env.example` |
+| `BM_PR_MERGE_FILE`     | `~/.backlog-manager/settings/pr-merge.json`         | The rules of unattended PR merging (GitHub › Settings › PR merge rules). The server is its one writer, through `POST /api/pr-merge/config`; `pr-merge.mjs` reads the same path, honouring the same variable, before a run and before every write, so the server and the job's shell both need it. No file means merging is off. Not in `.env.example` |
+| `BM_PR_MERGE_HOME`     | `~/.backlog-manager/pr-merge/`                      | Where `pr-merge.mjs` keeps its state, its log and its lock. It is their one writer; the server only reads them, for the merge log. Comes from the job's shell as well as the server's process: set in one alone, the board reads another home than the job writes. Not in `.env.example` |
 
 </details>
 

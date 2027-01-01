@@ -40,24 +40,26 @@ check covers it, so read it as a record of the day it was made, 2026-10-23.
 
 ### The data plane
 
-MongoDB holds the server's settings and Jira state (api.md's Database section); nine file artefacts hold everything else, and the single-writer column is the load-bearing part:
+MongoDB holds the server's settings and Jira state (api.md's Database section); ten file artefacts hold everything else, and the single-writer column is the
+load-bearing part:
 
 | artefact                                             | one writer                                         | read by                                                                                                     |
 | ---------------------------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `~/.backlog-manager/registry.json`                   | `skills/backlog/tools/backlog.mjs`                 | the server, per request, never cached                                                                       |
 | each project's `backlog/**/*.md`                     | the skills                                         | the server's scan; the client renders it                                                                    |
 | `~/.backlog-manager/orchestrator/<project>/run.json` | `skills/backlog-orchestrate/tools/orchestrate.mjs` | `server/src/orchestrator/`, fresh per request                                                               |
-| `~/.backlog-manager/settings/`                       | the server                                         | `orchestrate.mjs` (the control file and `headless.json`), `tick.mjs` (`tick.json`) and `review.mjs` (`review.json`) |
+| `~/.backlog-manager/settings/`                       | the server                                         | `orchestrate.mjs` (the control file and `headless.json`), `tick.mjs` (`tick.json`), `review.mjs` (`review.json`) and `pr-merge.mjs` (`pr-merge.json`) |
 | `~/.backlog-manager/retro/`                          | `skills/backlog-retro/tools/retro.mjs record`      | `retro.mjs sweep`, read-only, for the deltas against the newest record of the same scope                    |
 | `~/.backlog-manager/tick/`                           | `skills/backlog-tick/tools/tick.mjs`               | the server's `tick/` module, read-only, for `GET /api/ticks`                                                |
 | `~/.backlog-manager/reviews/`                        | `skills/backlog-review/tools/review.mjs`           | `review.mjs` alone, the next `scope` on the same branch, for an incremental re-review                      |
 | `~/.backlog-manager/pr-resolve/`                     | `skills/pr-resolve/tools/pr-resolve.mjs`           | the server's `agents/` module, read-only, for `GET /api/agents/pr-resolve`                                   |
 | `~/.backlog-manager/resolve-parked/`                 | `skills/backlog-resolve/tools/resolve.mjs`         | the server's `agents/` module, read-only, for `GET /api/agents/resolve-parked`                               |
+| `~/.backlog-manager/pr-merge/`                       | `skills/pr-resolve/tools/pr-merge.mjs`             | the server's `pr-merge/` module, read-only, for `GET /api/pr-merge` and `/api/pr-merge/log`                  |
 
 `settings/` is the one row that flows the other way: the server writes it, through guarded routes, for a tool to read. It holds the control file, one per project,
-with a pause or a stop request, and [`tick.json`](subsystems/api.md#tick--the-tick-breakers-board), [`review.json`](subsystems/api.md#settings--the-reviewer) and
-[`headless.json`](subsystems/api.md#settings--the-orchestrators-plugin-allowlist). Everything else the server owns is in MongoDB, which no skill ever talks to:
-[the state store](subsystems/api.md#database--the-state-store) lists what is there.
+with a pause or a stop request, [`tick.json`](subsystems/api.md#tick--the-tick-breakers-board), [`review.json`](subsystems/api.md#settings--the-reviewer),
+[`headless.json`](subsystems/api.md#settings--the-orchestrators-plugin-allowlist) and `pr-merge.json`, the rules of unattended PR merging. Everything else the
+server owns is in MongoDB, which no skill ever talks to: [the state store](subsystems/api.md#database--the-state-store) lists what is there.
 
 ### The API
 
@@ -70,6 +72,10 @@ most of what you see is decided in the browser: whether an item belongs on the B
 those derivations is one implementation in `client/src/lib/`, or in [`shared/`](../shared/agent.ts) when the server needs it too, precisely so two surfaces cannot
 disagree about the same item; `shared/` never imports from `client/`. The look is [`.claude/DESIGN.md`](../.claude/DESIGN.md); what a change to the client must
 obey is [`.claude/rules/board.md`](../.claude/rules/board.md).
+
+**The merge log.** While merging is allowed, GitHub › PRs has a `Merge log` button beside Refresh
+([`MergeLogModal.tsx`](../client/src/components/github/MergeLogModal.tsx)): what unattended merging merged, updated or left for a person, filtered by outcome
+and repo. The board only reads it. The whole log is requested only while it is open, and the button's count of new entries is remembered per device.
 
 **Addresses other programs open.** `client/src/lib/deep-link.ts` reads `section`, `runs=history|watchdog|settings` (beside `section=runs`),
 `settings=general|dashboards` (beside `section=settings`; `local` and `shared` still read as `general`), `github=board|prs|archive|settings` (beside

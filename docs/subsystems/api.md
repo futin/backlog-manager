@@ -7,10 +7,11 @@ response types from `shared/types.ts`; why a module behaves as it does is in the
 ## Modules
 
 One directory each under `server/src/`: `health/`, `database/`, `items/`, `agents/`, `tracker/`, `jira/`, `gitlab/`, `orchestrator/`, `hub/`, `releases/`,
-`tick/`, `settings/` and `registry/`. Only `agents/`, `tracker/`, `jira/` and `gitlab/` make outbound calls (`agents/dashboards/` is part of `agents/`;
-`database/` connects to MongoDB). `registry/` reads `~/.backlog-manager/registry.json` and never writes it. Every POST that does something carries the origin
-guard (`server/src/origin.guard.ts`): `403` for a body that is not `application/json` or for another origin's request. A request with no `Origin` passes, which
-is how the skills' tools call. In front of every route is the Host allowlist (`server/src/allowed-hosts.ts`): `403 { error: 'unrecognised Host header' }`.
+`tick/`, `pr-merge/`, `settings/` and `registry/`. Only `agents/`, `tracker/`, `jira/` and `gitlab/` make outbound calls (`agents/dashboards/` is part of
+`agents/`; `database/` connects to MongoDB). `registry/` reads `~/.backlog-manager/registry.json` and never writes it. Every POST that does something carries
+the origin guard (`server/src/origin.guard.ts`): `403` for a body that is not `application/json` or for another origin's request. A request with no `Origin`
+passes, which is how the skills' tools call. In front of every route is the Host allowlist (`server/src/allowed-hosts.ts`): `403 { error: 'unrecognised Host
+header' }`.
 
 ### `items/`
 
@@ -134,6 +135,14 @@ board refuses to overwrite such a file. A missing file means the default plugins
 the defaults; with one that cannot be read `tick.mjs` starts nothing, and the server's writes are refused with a 409 and never replace it. The tick home
 (`~/.backlog-manager/tick/`, `$BM_TICK_HOME`) goes the other way: `tick.mjs` writes it and the server only reads.
 
+### `pr-merge/` — the PR merge rules and log
+
+`~/.backlog-manager/settings/pr-merge.json` (`$BM_PR_MERGE_FILE`) holds what a `pr-merge.mjs` run may do. The server writes it (`POST /api/pr-merge/config`)
+and the script reads it, at the start of a run and again before every write to GitHub, so the switch stops a run that is going. A missing file means off; one
+that cannot be read merges nothing, and the server's writes are refused with a 409 and never replace it.
+The home (`~/.backlog-manager/pr-merge/`, `$BM_PR_MERGE_HOME`) goes the other way: `pr-merge.mjs` writes `state.json` and `log.jsonl` and the server only
+reads. No route starts a run. `GET /api/pr-merge/repos` is apart from the status read because it runs git once per files project.
+
 ### `database/` — the state store
 
 One MongoDB, a one-member replica set (the first-boot import and the Jira skill reorder run in a transaction, which a standalone `mongod` refuses), holds the
@@ -167,7 +176,7 @@ fails, and a reply's `uncertain` mark, which is saved before the reply is sent.
 
 Among the files that stay outside MongoDB: `registry.json` (written by `backlog.mjs`); each project's `backlog/` (written by the skills);
 `orchestrator/` (run state, written by `orchestrate.mjs`, read by the server); `settings/orchestrator-control/` (a pause or stop request, written by the server,
-read by `orchestrate.mjs`); `review.json`, `headless.json`, `tick.json` and the tick home (above).
+read by `orchestrate.mjs`); `review.json`, `headless.json`, `tick.json`, `pr-merge.json` and the tick and PR merge homes (above).
 
 ## Interfaces
 

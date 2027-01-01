@@ -4202,6 +4202,93 @@ export interface TicksPayload {
 }
 
 /**
+ * `~/.backlog-manager/settings/pr-merge.json`: what a `pr-merge.mjs` run may do. This server writes it and the script reads it; no file means
+ * `PR_MERGE_DEFAULTS`, which are off. `repos` holds `owner/name` strings, and the script goes by that list alone, whether or not a project of it is still
+ * registered. The script's own reader and the server's are held together by `test/guards/pr-merge-twin.test.ts`.
+ */
+export interface PrMergeConfig {
+  enabled: boolean;
+  repos: string[];
+  mergeUnstarted: boolean;
+  quietMinutes: number;
+  limit: number;
+  stuckHours: number;
+}
+
+/** The keys `POST /api/pr-merge/config` sets, in the order its 400s check them. */
+export const PR_MERGE_CONFIG_KEYS = ['enabled', 'repos', 'mergeUnstarted', 'quietMinutes', 'limit', 'stuckHours'] as const;
+export type PrMergeConfigKey = (typeof PR_MERGE_CONFIG_KEYS)[number];
+export const PR_MERGE_DEFAULTS: Readonly<PrMergeConfig> = { enabled: false, repos: [], mergeUnstarted: false, quietMinutes: 30, limit: 3, stuckHours: 24 };
+/** The values the two steppers step through, and the range of the third. */
+export const PR_MERGE_QUIET: readonly number[] = [15, 30, 60, 120];
+export const PR_MERGE_STUCK: readonly number[] = [6, 12, 24, 48];
+export const PR_MERGE_LIMIT = { min: 1, max: 10 } as const;
+/** `POST /api/pr-merge/config`'s body: any non-empty subset of the keys. */
+export type PrMergeConfigPatch = Partial<PrMergeConfig>;
+
+/** The settings as the board shows them. `unreadable` carries the defaults, which are off, and `<file>: <reason>` in `error`; the file is never replaced
+ *  while it is in that state. */
+export type PrMergeSettings = PrMergeConfig & { source: 'default' | 'file' | 'unreadable'; error?: string };
+
+export type PrMergeOutcome = 'merged' | 'updated' | 'needs you' | 'not read';
+
+/** One line of the merge log. `seq` only grows. `number` is `null` for `not read`, which is about a repo and not a PR. */
+export interface PrMergeLogEntry {
+  seq: number;
+  at: string;
+  outcome: PrMergeOutcome;
+  repo: string;
+  number: number | null;
+  title: string;
+  reason: string;
+}
+
+/** A PR that needs a person now, as of the last run. `since` is when it started to. */
+export interface PrMergeNeed {
+  repo: string;
+  number: number;
+  title: string;
+  reason: string;
+  since: string;
+}
+
+/** The last run, and how many repos it could read. */
+export interface PrMergeLastRun {
+  at: string;
+  repos: number;
+}
+
+/** The last run a scheduler made (`--every`), and how often it said it calls. The page decides `not running` from these by its own clock. */
+export interface PrMergeScheduled {
+  at: string;
+  everyMinutes: number;
+}
+
+/** `GET /api/pr-merge?since=<seq>`, and what a config POST answers (with no `since`, so its `unseen` counts nothing). `error` is about the script's state or
+ *  log file, and while it is set the rest of the answer is that of a job that never ran; the settings file's own fault is `config.error`. */
+export interface PrMergePayload {
+  config: PrMergeSettings;
+  lastRun: PrMergeLastRun | null;
+  scheduled: PrMergeScheduled | null;
+  newest: number | null;
+  unseen: { total: number; needsPerson: number };
+  error: string | null;
+}
+
+/** `GET /api/pr-merge/log`. `entries` are newest first. */
+export interface PrMergeLogPayload {
+  entries: PrMergeLogEntry[];
+  needs: PrMergeNeed[];
+  lastRun: PrMergeLastRun | null;
+  error: string | null;
+}
+
+/** `GET /api/pr-merge/repos`: the GitHub repos of the registered projects, sorted, each once. */
+export interface PrMergeReposPayload {
+  repos: string[];
+}
+
+/**
  * `RunVerification` with `tail` removed. `tail` is the last few lines of a
  * verify command's own output — useful for diagnosing one run in the live
  * drawer, but it is also ~90% of a run file's bytes (a real 19KB file is

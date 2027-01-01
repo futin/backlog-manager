@@ -227,6 +227,15 @@ Most other skills only edit item files. The ones that write git do it as follows
   That push is the spawned session following its prompt in a foreign repository the board only maps, so it is no skill of this repo pushing, and the server
   writes no git at all ([the server never writes git](#the-server-never-writes-git)).
 
+**One tool under `skills/` merges and is no skill's: `skills/pr-resolve/tools/pr-merge.mjs`.** No skill runs it and no session may; a schedule or a person
+starts it. It squash-merges pull requests on GitHub, through `gh` with the user's sign-in, under the rules the user set in Settings, and it touches no checkout
+and runs no git. It reads those rules again before every write, so turning the switch off stops a run that is going. The headline stays true of skills: a skill
+that merged by this route would take a decision that is the user's alone, which PRs may land unread. Its home, `~/.backlog-manager/pr-merge/`
+(`$BM_PR_MERGE_HOME`), has this one writer. A repo's Sync `off` does not stop this script: [that
+rule](#a-repo-whose-sync-is-off-refuses-every-write-path-and-cannot-be-switched-off-under-a-live-or-paused-run) is about writes asked of this server, which are
+chosen from a cache `off` has frozen. This script asks the server nothing, reads GitHub afresh before each write, and takes its own list of repos, which is the
+user's word per repo.
+
 **The orchestrator may merge because its worktree is its own.** Outside `--finish pr`, `backlog-execute` never commits or pushes on its own, because it runs in
 a tree it does not own, and staging there could sweep up unrelated work. `orchestrate.mjs worktree <id>` cuts `.worktrees/<id>` on `backlog/<id>` from the run's
 base, holding one item's work and nothing else, so `add -A` is safe there in a way it never is in the main tree.
@@ -522,8 +531,9 @@ forgets them and a crashed run can get up to `maxAttempts` more spawns.
 **`~/.backlog-manager/settings` is mounted read-write, as a directory.** `docker-compose.yml` mounts the rest of `~/.backlog-manager` read-only. A directory and
 not a file, because bind-mounting a path that does not yet exist on the host creates a directory of that name. `test/guards/server-write-paths.test.ts` fails a
 server writer whose default path no read-write mount covers (#461). Under it only the server writes, and skills' tools read the pause requests in
-`orchestrator-control/`, `tick.json` (`backlog-tick`), `review.json` (`backlog-review`) and `headless.json` (`backlog-orchestrate`). No skill opens the
-database: what the server keeps in MongoDB, the watchdog's own settings among them, a skill gets through the API or not at all.
+`orchestrator-control/`, `tick.json` (`backlog-tick`), `review.json` (`backlog-review`), `headless.json` (`backlog-orchestrate`) and `pr-merge.json`
+(`pr-merge.mjs`). No skill opens the database: what the server keeps in MongoDB, the watchdog's own settings among them, a skill gets through the API or not at
+all.
 
 ## A session's cost is recorded per transcript, and a transcript's identity is its file name
 
@@ -597,9 +607,9 @@ honoured.
 ## The state store is MongoDB and the server boots without it
 
 The server's own state (its settings, the Jira link store, and the mention dismissals, drafts and marks) lives in MongoDB. What stays a file is what a skill
-reads or writes: `registry.json`, each project's `backlog/`, `run.json`, `review.json`, `tick.json`, `headless.json`, `orchestrator-control/`, `pr-resolve/` and
-`resolve-parked/`. No skill or skill tool talks to Mongo; one that needs a server value asks the server's route. The move was not about scale: each JSON file
-had its own atomic-write, unreadable-file and lost-update rules, and the later of two writes won.
+reads or writes: `registry.json`, each project's `backlog/`, `run.json`, `review.json`, `tick.json`, `headless.json`, `pr-merge.json`,
+`orchestrator-control/`, `pr-resolve/`, `resolve-parked/` and `pr-merge/`. No skill or skill tool talks to Mongo; one that needs a server value asks the
+server's route. The move was not about scale: each JSON file had its own atomic-write, unreadable-file and lost-update rules, and the later of two writes won.
 
 **The server never waits for it.** A stopped or silent Mongo is a state the board shows (`GET /api/health` answers `db: 'unavailable'`, `ok` stays true), never
 a failed boot, and every wait on it is bounded (#879). A read that gates a write, a spawn or an outbound call fails closed with 503 `database unavailable`, and

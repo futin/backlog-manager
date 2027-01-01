@@ -4,6 +4,7 @@ import { hasTracker } from '../lib/tracker';
 import type { PrResolveState, PullRequestsPayload } from '../../../shared/types';
 import { useTrackersContext } from './TrackersContext';
 import { usePullRequests } from './usePullRequests';
+import type { PrMergeStatus } from './usePrMergeStatus';
 
 export interface PullRequestsContextValue {
   data: PullRequestsPayload | null;
@@ -14,6 +15,8 @@ export interface PullRequestsContextValue {
    * the first resolves read answers. It is not judged by `error`: a failed resolves read keeps the last answer (`usePullRequests`).
    */
   resolves: PrResolveState[];
+  /** The merge job's status, read on the same tick (`usePrMergeStatus`); no answer while disabled. */
+  merge: PrMergeStatus;
   /** Force a read of one repo (`null` = all) through the shell's one coalesced request (`usePullRequests`); resolves `null` while disabled, asking nothing. */
   press: (repo: string | null) => Promise<PullRequestsPayload | null>;
   /** The press parked or in flight; `repo: null` is every repo. */
@@ -24,13 +27,14 @@ export interface PullRequestsContextValue {
 
 const PullRequestsContext = createContext<PullRequestsContextValue | null>(null);
 
-type Read = Pick<PullRequestsContextValue, 'data' | 'error' | 'refresh' | 'resolves' | 'press' | 'pressing'>;
+type Read = Pick<PullRequestsContextValue, 'data' | 'error' | 'refresh' | 'resolves' | 'merge' | 'press' | 'pressing'>;
 
 const DISABLED: PullRequestsContextValue = {
   data: null,
   error: null,
   refresh: () => Promise.resolve(null),
   resolves: [],
+  merge: { payload: null, seen: null, markSeen: () => {} },
   press: () => Promise.resolve(null),
   pressing: null,
   enabled: false
@@ -39,8 +43,8 @@ const DISABLED: PullRequestsContextValue = {
 /** The one mounted `usePullRequests()`: it renders nothing and reports its answer up, so toggling `enabled` never remounts the tree under the provider. */
 function PullRequestsReader({ onRead }: { onRead: (read: Read) => void }) {
   const read = usePullRequests();
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `read` is these six parts
-  useEffect(() => onRead(read), [onRead, read.data, read.error, read.refresh, read.resolves, read.press, read.pressing]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `read` is these seven parts
+  useEffect(() => onRead(read), [onRead, read.data, read.error, read.refresh, read.resolves, read.merge, read.press, read.pressing]);
   return null;
 }
 

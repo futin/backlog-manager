@@ -163,4 +163,21 @@ describe('Segmented', () => {
     const rule = css.match(new RegExp(`\\.ui-seg-${skin} button\\.on:hover:not\\(:disabled\\)[^{}]*\\{([^}]*)\\}`));
     expect(rule?.[1]).toContain('background: var(--strip)');
   });
+
+  it('reserves a count the digits of `countMax`, and leaves a count without one as it was', () => {
+    render(
+      <Segmented
+        value="a"
+        options={[
+          { value: 'a', label: 'Reserved', count: 3, countMax: 283 },
+          { value: 'b', label: 'Plain', count: 3 }
+        ]}
+        onChange={jest.fn()}
+      />
+    );
+    const count = (name: string): HTMLElement => screen.getByRole('button', { name }).querySelector('.ui-seg-count') as HTMLElement;
+    expect(count('Reserved 3').style.minWidth).toBe('3ch');
+    expect(count('Reserved 3').style.display).toBe('inline-block');
+    expect(count('Plain 3').getAttribute('style')).toBeNull();
+  });
 });

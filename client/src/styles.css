@@ -4300,15 +4300,70 @@ button.rail-count { cursor: pointer }
    and the band's Refresh chip and the layout switch ride the band's trailing slot, wrapped in `.prs-switch` so this page owns its width — the `Segmented`'s
    `.ui-*` look is never restyled here (design guard 7), only laid out through `[role='group']`. On a phone the slot wraps under the title (`.prs-band`'s last
    child is `.ui-band-right`, reached positionally because guard 7 forbids naming the primitive's class) and the switch takes the rest of the width beside
-   the chip, its two buttons sharing it, so both layouts are reachable without sideways scroll. */
+   the chip, its two buttons sharing it, so both layouts are reachable without sideways scroll. With a `Merge log` chip (`.prs-log`) there are two chips, which
+   take the line above the switch; without one the phone is as before. The chip's gap holds its pill off the words. */
 .prs-band-sub { display: inline-flex; align-items: center; gap: 6px }
 .prs-band-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--green-solid) }
 .prs-switch { display: flex; align-items: center; gap: 8px; min-width: 0 }
+.prs-log { display: inline-flex }
+.prs-log > button { gap: 8px }
 @media (max-width: 700px) {
   .prs-band:has(.prs-switch) > :last-child { flex: 1 0 100%; margin-left: 0 }
   .prs-switch { flex: 1 1 auto }
   .prs-switch [role='group'] { display: flex; flex: 1 1 auto; min-width: 0 }
   .prs-switch [role='group'] button { flex: 1 1 0; min-width: 0 }
+  .prs-switch:has(.prs-log) { flex-wrap: wrap }
+  .prs-switch:has(.prs-log) [role='group'] { flex: 1 0 100% }
+}
+
+/* GitHub › PRs, the merge log (.claude/DESIGN.md §8.11), inside `ui/Modal`'s `tall` single shape. A filter change moves nothing but the rows: the repo picker
+   comes first, so no count beside it can move it, the columns are fixed, and each figure's line reserves its lines (two, three on a phone) whatever it names.
+   The card and the table are this page's classes; a `.ui-*` primitive is never restyled from here (guard 7). */
+.mlog-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 0 0 16px }
+.mlog-figs { margin-bottom: 16px }
+/* A native select is as wide as its longest option: one long repo name would push the outcome switch onto its own line. */
+.mlog-bar > select { max-width: 240px }
+.mlog-fig-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; min-height: 2lh }
+/* The `needs you` line: the name on the first of the two reserved lines and the number on the second, so the number costs the name no width. At 375 px a figure
+   holds too little to share one line between them. The name is cut only when it does not fit a line of its own; on a phone, two lines of it (below). */
+.mlog-fig-need { display: block }
+.mlog-fig-repo { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.mlog-fig-num { display: block }
+/* Two classes, to beat `.prs p`'s margin reset: the modal is drawn inside the page. */
+.mlog .mlog-note { margin: 0 0 12px }
+.mlog-none { margin: 0; font-size: 14px; color: var(--ink2) }
+.mlog table { width: 100% }
+.watchdog-table .mlog-div th { position: static; padding: 14px 0 6px; font-size: 12px; font-weight: 600; color: var(--ink2); border-bottom: 0 }
+.watchdog-table .mlog-div:first-child th { padding-top: 0 }
+.mlog-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--green-solid) }
+.mlog-why { display: block; font-size: 12px; color: var(--ink2) }
+.mlog td.mlog-r { overflow: hidden; text-overflow: ellipsis }
+.mlog-more { display: flex; align-items: center; gap: 12px }
+.mlog-more:not(:empty) { padding-top: 12px; border-top: 1px solid var(--hairline) }
+@media (min-width: 701px) {
+  .mlog-bar { position: sticky; top: 0; z-index: 2; padding-top: 20px; background: var(--board) }
+  .mlog-content:first-child { padding-top: 20px }
+  .mlog table { table-layout: fixed }
+  .mlog col.t { width: 108px }
+  .mlog col.o { width: 92px }
+  .mlog col.r { width: 184px }
+  .mlog col.n { width: 60px }
+}
+/* On a phone a row stacks instead of scrolling sideways, and the outcome switch always takes its own line, so a short repo name cannot pull it up. */
+@media (max-width: 700px) {
+  .mlog-bar .prs-list-show { flex: 1 0 100%; scrollbar-width: none }
+  /* A third of a phone is too narrow for a repo name on one line, and a `title` cannot be read there: two lines, cut only past them, then the number's own.
+     Every figure's line reserves all three, so a pick never moves what is under the strip. */
+  .mlog-fig-repo { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal }
+  .mlog-fig-line { min-height: 3lh }
+  .mlog .mlog-card { padding: 16px }
+  .mlog table, .mlog tbody { display: block }
+  .mlog tr.mlog-div { display: block }
+  .mlog .mlog-div th { display: block }
+  .mlog tr:not(.mlog-div) { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; padding: 10px 0; border-top: 1px solid var(--hairline) }
+  .mlog tr:not(.mlog-div) td { min-width: 0; padding: 0; border: 0 }
+  .mlog tr:not(.mlog-div) td.mlog-d { grid-column: 1 / -1 }
+  .mlog tr:not(.mlog-div) td.mlog-r { white-space: nowrap }
 }
 
 /* GitHub › PRs toolbar (.claude/DESIGN.md §8.11): only the notes now — `N repos hidden — no access`, Cards' `N repos with no open PRs` — and the row is not
@@ -4534,6 +4589,12 @@ button.rail-count { cursor: pointer }
 .ui-figure-strip-3 { grid-template-columns: repeat(3, minmax(0, 1fr)) }
 @media (max-width: 1100px) { .ui-figure-strip { grid-template-columns: repeat(3, minmax(0, 1fr)) } }
 @media (max-width: 700px) { .ui-figure-strip, .ui-figure-strip-3 { grid-template-columns: repeat(2, minmax(0, 1fr)) } }
+/* `compact` (Figure.tsx): after the fold above, which it ties on specificity, so three stay side by side on a phone. */
+@media (max-width: 700px) {
+  .ui-figure-strip-compact { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  .ui-figure-strip-compact .ui-figure { padding: 12px }
+  .ui-figure-strip-compact .ui-figure-unit { display: block; margin-left: 0 }
+}
 
 /* Chip — §7's filter chip and this board's 32 px control. `text-decoration: none` is for `as="a"`: a button and a label draw no underline of their own,
    but an anchor takes the browser's default one, and nothing global resets it — so the link chip would be the one chip with a line under its label. */
@@ -4547,6 +4608,9 @@ button.rail-count { cursor: pointer }
   transition: background .15s, border-color .15s, color .15s;
 }
 .ui-chip-28 { height: 28px; padding: 0 10px }
+/* `clip`: a label with no bound of its own (a repo's name can be 100 characters) is cut at the width of its row instead of widening the page. */
+.ui-chip-clip { max-width: 100%; min-width: 0 }
+.ui-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis }
 .ui-chip-icon { display: inline-flex; align-items: center; font-size: 11px; line-height: 1 }
 .ui-chip:hover:not(:disabled) { background: var(--hover-fill) }
 .ui-chip:disabled { cursor: default; opacity: .45 }
@@ -5001,6 +5065,8 @@ button.rail-count { cursor: pointer }
   padding: 18px 56px 18px 24px;
   background: var(--strip); border-bottom: 1px solid var(--hairline);
 }
+/* A `SheetHead` as a modal's head (the merge log's): the band's own padding is the space under it, not the sheet head's margin. */
+.ui-modal-head > .ui-sheet-head { margin-bottom: 0 }
 .ui-modal-split .ui-modal-close { top: 18px; right: 18px }
 .ui-modal-split .ui-modal-facts { border-right: none; padding: 20px 10px 24px 24px }
 .ui-modal-split .ui-modal-body { padding: 20px 24px 24px 10px }
@@ -5027,6 +5093,11 @@ button.rail-count { cursor: pointer }
 .ui-modal-single.ui-modal-narrow { width: calc(100vw / var(--font-scale, 1)) }
 .ui-modal-single.ui-modal-narrow .ui-modal-head { padding: 16px 52px 16px 16px }
 .ui-modal-single.ui-modal-narrow .ui-modal-body { padding: 16px }
+/* `tall` (Modal's header): one height however much the body holds, so a filtered list cannot move the panel, and the gutter reserved so a short list is as
+   wide as a long one. The narrow shape is already the screen. */
+.ui-modal-tall:not(.ui-modal-narrow) { height: min(820px, calc(100dvh / var(--font-scale, 1) - 48px)) }
+.ui-modal-tall .ui-modal-body { scrollbar-gutter: stable }
+.ui-modal-tall:not(.ui-modal-narrow) .ui-modal-body { padding-top: 0 }
 /* `foot` (Modal's header): a full-width band under both columns. It adds an `auto` ROW after the clamped `minmax(0, 1fr)` content row rather than
    replacing it — the content row keeps the clamp the `.ui-modal` comment explains, so the columns still scroll and the band stays in view below them.
    One rule per shape, after every shape's own row template, so each wins by order at equal specificity; the folded split has no row template (one

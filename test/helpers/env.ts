@@ -189,6 +189,13 @@ process.env.BM_TICK_FILE = join(mkdtempSync(join(tmpdir(), 'bm-tick-file-')), 't
 process.env.BM_TICK_HOME = join(mkdtempSync(join(tmpdir(), 'bm-tick-home-')), 'tick');
 
 /**
+ * `BM_PR_MERGE_FILE`, `BM_PR_MERGE_HOME` — the PR merge rules, which the server WRITES (`POST /api/pr-merge/config`), and the home `pr-merge.mjs` keeps its
+ * state and log in, which the server only reads. A write to the untouched default would change what the developer's scheduled merge job does.
+ */
+process.env.BM_PR_MERGE_FILE = join(mkdtempSync(join(tmpdir(), 'bm-pr-merge-file-')), 'pr-merge.json');
+process.env.BM_PR_MERGE_HOME = join(mkdtempSync(join(tmpdir(), 'bm-pr-merge-home-')), 'pr-merge');
+
+/**
  * `BM_REGISTRY_FILE`, `BM_ORCH_HOME`, `BM_PR_RESOLVE_HOME`, `BM_RESOLVE_PARKED_HOME` — what the skills write and the server only reads: the project list, the
  * run files, the PR resolve outcomes and the parked-items progress. Nothing is damaged when a suite reads the developer's own, but its answer then depends on
  * which projects and runs that machine happens to have. A path under a fresh temp directory that does not exist yet reads as none of any. `=`, not `||=`, as

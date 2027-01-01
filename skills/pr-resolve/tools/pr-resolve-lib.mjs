@@ -51,7 +51,7 @@ function readRaw(file) {
 
 // A lock is stale when it is older than the ttl by its own `at` (an unparseable one by the file's mtime — a crash can leave half a write), or when the
 // caller is resuming exactly the session that holds it (`reclaim`, a non-null id: a null `sessionId` never matches, or every unset-env lock would be free).
-function isStale(file, raw, now, reclaim) {
+function isStale(file, raw, now, reclaim, ttlMs) {
   let lock = null;
   try {
     lock = JSON.parse(raw);
@@ -61,9 +61,9 @@ function isStale(file, raw, now, reclaim) {
   const object = lock !== null && typeof lock === 'object' && !Array.isArray(lock);
   if (object && reclaim !== null && reclaim !== undefined && lock.sessionId === reclaim) return true;
   const at = object && typeof lock.at === 'string' ? Date.parse(lock.at) : Number.NaN;
-  if (!Number.isNaN(at)) return now - at > LOCK_TTL_MS;
+  if (!Number.isNaN(at)) return now - at > ttlMs;
   try {
-    return now - fs.statSync(file).mtimeMs > LOCK_TTL_MS;
+    return now - fs.statSync(file).mtimeMs > ttlMs;
   } catch {
     return false;
   }
@@ -81,11 +81,12 @@ function wxWrite(file, sessionId, now) {
 
 // Exclusive create. A reader that lands between `wx` creating the name and the bytes arriving sees an unparseable file and judges it by mtime — fresh — so the
 // worst outcome of that gap is a refusal, never a stolen lock.
-export function takeLock(lockFile, { sessionId, now, reclaim }) {
+// `ttlMs` is for a holder whose runs are bounded far below a resolve's: the merge job's (`pr-merge.mjs`) is minutes long and fires again soon.
+export function takeLock(lockFile, { sessionId, now, reclaim, ttlMs = LOCK_TTL_MS }) {
   fs.mkdirSync(path.dirname(lockFile), { recursive: true });
   if (wxWrite(lockFile, sessionId, now)) return { taken: true, recovered: false };
   const raw = readRaw(lockFile);
-  if (raw === null || !isStale(lockFile, raw, now, reclaim)) return { taken: false };
+  if (raw === null || !isStale(lockFile, raw, now, reclaim, ttlMs)) return { taken: false };
   const claimed = claimStale(lockFile, raw);
   if (claimed === null) return { taken: false };
   fs.rmSync(claimed, { force: true });
@@ -172,17 +173,23 @@ function pruneOutcomes(outcomeFile, now) {
   }
 }
 
-// Temp file in the same directory plus `rename`, so the server never reads half a record. A write that landed then prunes the home's month-old outcomes.
-export function writeOutcome(outcomeFile, { sessionId, outcome, reason, fromSha, headSha, now }) {
-  const dir = path.dirname(outcomeFile);
+// Temp file in the same directory plus `rename`: a writer killed half way leaves the old file whole, and a reader never sees half of one. The directory is
+// made if it is missing.
+export function writeAtomic(file, body) {
+  const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true });
-  const tmp = path.join(dir, `.${path.basename(outcomeFile)}.${process.pid}-${crypto.randomBytes(4).toString('hex')}.tmp`);
+  const tmp = path.join(dir, `.${path.basename(file)}.${process.pid}-${crypto.randomBytes(4).toString('hex')}.tmp`);
   try {
-    const record = { sessionId, outcome, reason, fromSha, headSha, at: new Date(now).toISOString() };
-    fs.writeFileSync(tmp, JSON.stringify(record, null, 2) + '\n');
-    fs.renameSync(tmp, outcomeFile);
+    fs.writeFileSync(tmp, body);
+    fs.renameSync(tmp, file);
   } finally {
     fs.rmSync(tmp, { force: true });
   }
+}
+
+// Written whole (`writeAtomic`), so the server never reads half a record. A write that landed then prunes the home's month-old outcomes.
+export function writeOutcome(outcomeFile, { sessionId, outcome, reason, fromSha, headSha, now }) {
+  const record = { sessionId, outcome, reason, fromSha, headSha, at: new Date(now).toISOString() };
+  writeAtomic(outcomeFile, JSON.stringify(record, null, 2) + '\n');
   pruneOutcomes(outcomeFile, now);
 }

@@ -380,15 +380,17 @@ switch", because a switch inside the page is one tap fewer than the phone's menu
 The card is the scope, so a card never mixes backends. Every `SettingsGroup` card on General, Dashboards and Runs › Settings names it in a pill (`this browser`,
 `this machine`), not one in the band: whether a change affects anybody else differs card by card. GitHub › Settings and Jira › Setup name it in the card's
 sub-line instead, and GitHub's band has a pill as well. The pill is the neutral `Pill`, the word carrying the distinction. Rejected: a tone of its own, since
-each of `PillTone`'s members names a reading, and a second pill look in the settings block, which would give one pattern two homes (§8.2).
+each of `PillTone`'s members names a reading, and a second pill look in the settings block, which would give one pattern two homes (§8.2). The one exception
+on those two pages is GitHub › Settings' `PR merge rules` card, which takes the pill: it has the shape of the tick card, rules an unattended run follows.
 
 General is one column at every width. Rejected: two hand-balanced columns folding at 1100 px, since a row is a label, a line and a control and reads the same
 down one column on any screen. Two columns stay where two cards read side by side: GitHub › Settings, Jira › Setup, Runs › Settings.
 
 Settings' `Segmented`s take the `pill` skin; a surface that wants another look asks through the `skin` prop, not a second class family. The watchdog's and the
 tick card's numbers are steppers over a fixed ladder, because the server clamps or refuses what it is sent and a free field would offer values it will not keep.
-The one exception among them is the tick card's `Five-hour usage cap`, a free 1–100 field beside an off switch: a percentage does not fit a ladder. The theme
-and the default merge mode are pictured cards, not rows.
+GitHub › Settings' `PR merge rules` card draws its three numbers the same way. Its `Repos` row is a stacked row of pressed chips, one per repo, and while its
+first switch is off that switch's row is the whole card. The one exception among the numbers is the tick card's `Five-hour usage cap`, a free 1–100 field beside
+an off switch: a percentage does not fit a ladder. The theme and the default merge mode are pictured cards, not rows.
 
 **Dashboards** is a page of its own, not a card in a column: the machine list, its selection and each machine's health and usage outgrew one. The Suggest card
 spans the top, under it a list beside the selected machine's detail; add and edit open a sheet (§8.7), Remove asks inline. A remote machine's on/off is a
@@ -401,9 +403,11 @@ Three shapes, all the dashboard's own. The modal and the sheet were chosen there
 dashboard's releases drawer (§8.10).
 
 **Sidecar modal.** `Modal`: the scrim, a `--strip` panel at 16 px radius with the one shell lift (§5), a 290 px facts column left of a body with a clean top
-edge, full-screen under 700 px with the facts folding above the body. The Jira surfaces pass a `head`, which splits it or draws one column (`Modal`'s header).
-It has four composers, the item, the Jira issue, a mention and the reply editor; a fifth is a design change, not a reuse. The item's facts column also carries
-its actions, the writes among them confirmed inline, in the chip's place, and the body draws code spans on `--steel`.
+edge, full-screen under 700 px with the facts folding above the body. The Jira surfaces and the merge log pass a `head`, which splits it or draws one column
+(`Modal`'s header). It has five composers, the item, the Jira issue, a mention, the reply editor and the merge log; a sixth is a design change, not a reuse. A
+panel is as tall as its content, except with `tall`, which holds it at 820 px or the screen less 48 px and reserves the scrollbar gutter, so a body that filters
+a list moves nothing but its rows. Only the merge log takes it. The item's facts column also carries its actions, the writes among them confirmed inline, in the
+chip's place, and the body draws code spans on `--steel`.
 
 There is no run modal. A run's reading is the detail sheet (§8.4.1), on the page with the list, and that sheet is what holds Pause and Resume for the length of
 a run: a modal a reader opens and closes has no standing place for them.
@@ -615,6 +619,19 @@ cells, keys and reasons say is derived in `client/src/lib/`, so the two layouts 
 **The band and the layout switch.** The title over a line of counts and age; `Refresh` and the `List | Cards` switch sit in its trailing slot, not on a row
 under it (user override, 2026-11-06). The switch takes the `track` skin, not §8.6's `pill`, because this page is a port of the dashboard's Management pages and
 its switch reads as theirs. Both layouts are offered at every width: the List stacks its rows rather than the layout vanishing or a table scrolling sideways.
+
+**Merge log.** A chip left of `Refresh`, drawn only while the merge job may act (`PR merge rules`, §8.6): the log is for checking what happened, so it opens
+from a button and is not a third layout. It carries one pill at most, and `not running` (amber) wins over a count, because a stopped schedule means no new
+entry will come. `N new` is red when one of them asks for a person and neutral otherwise. "Seen" is kept per device and behaves as the What's new marker does.
+On a phone the chip and `Refresh` take the line above the layout switch.
+
+**Merge log modal.** The single shape, `tall`. The head says when the job last ran and over how many repos, or `never run` with one line saying how a run
+starts; a log that has rows but no finished run draws them under `no finished run on record`. Under it the repo picker, then an outcome track: the picker comes
+first so that no count beside it can move it. `Not read` is offered only when the log holds one. Three figures follow the repo and never the outcome: PRs that
+need a person now, naming the one that has waited longest (red above zero), then merged and updated in the last 24 hours and the last 7 days. The list is one
+table with fixed column widths, 20 rows and then `Load more`. Rows that arrived since the reader last looked stand above an `Earlier` divider until the modal
+closes. On a desktop the filters stay in view while the list scrolls, and a filter change goes back to the top. On a phone the three figures stay side by side
+and a row stacks rather than scrolling sideways. Both filters start at `All` on every opening.
 
 **List**, the default: one table grouped by next move (Ready to merge, Needs you, Update, In motion, Parked) rather than by severity. It replaced ranked inbox
 cards beside a matrix table, two ways to read one fact. Inside a group, and inside a card, rows are oldest first, and repos are ordered by name, so an update

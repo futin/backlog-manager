@@ -504,7 +504,8 @@ const HEADING_READERS: Record<string, string> = {
   'skills/backlog-review/tools/review.mjs': 'reads reviewer reports, at any heading level, not items',
   'skills/backlog-tick/tools/tick-lib.mjs': 'holds headingLines',
   'skills/backlog/tools/drift-lib.mjs': 'holds headingLines',
-  'skills/backlog/tools/import-lib.mjs': 'holds headingLines, its stricter copy'
+  'skills/backlog/tools/import-lib.mjs': 'holds headingLines, its stricter copy',
+  'skills/pr-resolve/tools/pr-merge-lib.mjs': 'reads a PR body, not an item: one quoted in a fence only keeps that PR back for a person'
 };
 
 const COMPARES_HEADING = [/\bstartsWith\(\s*['"`]## /, /[/'"`]\^(?:\\s\*)?(?:##(?: |\\s)|#\{\d)/];

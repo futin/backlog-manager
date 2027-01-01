@@ -17,12 +17,13 @@ import { useNarrow } from '../../hooks/useNarrow';
  * to re-derive it from the spec, the same way `RunControls`' header states its own "why one component". There is no run modal and none is added: everything a
  * run modal would have drawn is the Runs page's own detail sheet (§8.4.1), always beside the list. That sheet, and not a modal, is where `RunControls` stands
  * for the length of a run: a Pause or a Resume has to have a standing place, which a surface a reader opens and closes does not offer. So `Modal` is composed
- * by exactly four surfaces, the
+ * by exactly five surfaces, the
  * backlog item (`board/ItemModal.tsx`), since Jira phase 2 the Jira
  * issue (`jira/JiraDetail.tsx`, §8.9.2), which is the item modal's twin
  * and has no run to show either, since Jira mentions the mention modal (`jira/JiraMentionModal.tsx`, §8.9.7) — a ticket's comment thread, with no run
- * either — and since the Markdown reply the reply editor (`jira/JiraReplyEditor.tsx`, §8.9.7), Write and Preview side by side over the mention modal. A
- * fifth composer is a design change, not a reuse.
+ * either — since the Markdown reply the reply editor (`jira/JiraReplyEditor.tsx`, §8.9.7), Write and Preview side by side over the mention modal, and since
+ * the merge job the merge log (`github/MergeLogModal.tsx`, §8.11), what unattended merging did, opened from GitHub › PRs. A sixth composer is a design
+ * change, not a reuse.
  *
  * **It owns the scrim, the exit and the Escape key, and its composers own none of them.** `useDialogEscape` is called HERE rather than by the item modal, which
  * is what keeps bug-23's rule — one owner, a LIFO stack, the topmost dialog closes — true of every surface that opens through this shell without each of them
@@ -42,11 +43,16 @@ import { useNarrow } from '../../hooks/useNarrow';
  * this one shell, not a second shell — scrim, exit, Escape and the 700 px fold are unchanged, and under 700 px the head, the facts and the body stack in
  * that order. The item modal passes none and keeps the sidecar exactly.
  *
- * **`head` with no `facts` is the single shape** (`.ui-modal-single`; Jira detail tabs spec §7.1, `B-Modal.html`), and Jira Detail is its one composer: the
- * ticket body brought its own strip and tabs, so a second column would only split one reading in two. The head band is the split shape's, drawn across the
- * one column; under it the body alone, on the board's ground and at the split shape's width (spec §7.1 keeps today's), scrolling under the head so the
- * head's exits stay in reach. Scrim, exit, Escape and the 700 px fold are the shell's here too — under 700 px the head and the body stack, the body the one
- * scroller. The mention modal and the reply editor pass `facts` and keep the split; nothing about `lead` changes.
+ * **`head` with no `facts` is the single shape** (`.ui-modal-single`; Jira detail tabs spec §7.1, `B-Modal.html`), with two composers: Jira Detail, whose
+ * ticket body brought its own strip and tabs, so a second column would only split one reading in two, and the merge log, one list under its filters. The head
+ * band is the split shape's, drawn across the one column; under it the body alone, on the board's ground and at the split shape's width (spec §7.1 keeps
+ * today's), scrolling under the head so the head's exits stay in reach. Scrim, exit, Escape and the 700 px fold are the shell's here too — under 700 px the
+ * head and the body stack, the body the one scroller. The mention modal and the reply editor pass `facts` and keep the split; nothing about `lead` changes.
+ *
+ * **`tall` holds the panel at one height** (`.ui-modal-tall`: 820 px, or the screen less 48 px), with the body's scrollbar gutter reserved. The shell centres
+ * a panel as tall as its content, so a body that filters a list would move the whole dialog, filters included, on every switch. The merge log is its one
+ * composer; every other keeps its content's height, Jira Detail included. With it the body draws no top padding on a desktop, so a bar stuck to the top of
+ * the scroll leaves no strip above it for rows to show through: the content brings its own.
  *
  * **`labelledBy` names the dialog by one element of its own** instead of `label`: Detail's body draws the ticket's title as its one `<h2>`, so the dialog
  * points at that heading rather than repeating its text in a string that could drift from it (or name the dialog twice). Exactly one of the two is passed.
@@ -72,6 +78,7 @@ export function Modal({
   facts,
   foot,
   over = false,
+  tall = false,
   children,
   onClose
 }: ({ label: string; labelledBy?: never } | { labelledBy: string; label?: never }) & {
@@ -85,6 +92,8 @@ export function Modal({
   foot?: ReactNode;
   /** Stack above another open modal (see the header). */
   over?: boolean;
+  /** One fixed height, whatever the body holds (see the header). */
+  tall?: boolean;
   children: ReactNode;
   onClose: () => void;
 }) {
@@ -99,6 +108,7 @@ export function Modal({
     split ? 'ui-modal-split' : null,
     split && lead ? 'ui-modal-lead' : null,
     single ? 'ui-modal-single' : null,
+    tall ? 'ui-modal-tall' : null,
     narrow ? 'ui-modal-narrow' : null,
     footed ? 'ui-modal-footed' : null,
     over ? 'ui-modal-over' : null
