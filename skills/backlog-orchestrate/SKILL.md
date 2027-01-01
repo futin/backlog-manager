@@ -1141,8 +1141,8 @@ the same name git merges the tag instead, prints `Already up to date.` and exits
 git -C "<base tree>" merge --no-ff -m "Merge backlog/<n>: <title>" -m "Fixes #<n>" -m "Reviewed: approve (reviews/<n>-<k>.md)" refs/heads/backlog/<n>
 ```
 
-`<k>` is the review that approved it — §7's count, `1` to `3`; the `Reviewed:` line is what shows the classifier the review (Tracker: `references/tracker.md` §9,
-_the merge's shape_).
+`<k>` is the number of the review that approved it, as §7 counts them, with no fixed top; the `Reviewed:` line is what shows the classifier the review (Tracker:
+`references/tracker.md` §9, _the merge's shape_).
 
 **The merge is one Bash call of its own: the driver never chains `git merge` with anything else** — not the push, not an `echo`, not the stage. There is one
 classifier verdict per Bash call, judged over the whole call, and the failure it produces decides which path the item takes: a denied merge degrades the run,
