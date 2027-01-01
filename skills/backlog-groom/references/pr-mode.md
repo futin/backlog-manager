@@ -204,10 +204,10 @@ cd <tree> && git commit -m "docs(groom): <item title>" -m "<id>: <verdict>"
    ```
 
    The first for Plan the fix (`<updatedAt>` from a fresh `show <id> --json`), the second for a promote; add `--runner-fix` exactly where SKILL.md says
-   to. A refused `body` is re-read and re-applied as SKILL.md says, with the claim still held. **Why the mark:** an issue body is live on every machine the
-   moment it is written, while its spec is still on an unmerged PR — the mark keeps every gate (the board's Run, the server's dispatch ladder, the
-   orchestrator, `tick.mjs`) from executing a plan nobody has approved. It comes off when the PR merges and this session saw it (§8), or when a person
-   approves it on the board.
+   to. A `body` refused with `changed since you read it` is re-read and re-applied as SKILL.md says, with the claim still held. **Why the mark:** an issue body
+   is live on every machine the moment it is written, while its spec is still on an unmerged PR — the mark keeps every gate (the board's Run, the server's
+   dispatch ladder, the orchestrator, `tick.mjs`) from executing a plan nobody has approved. It comes off when the PR merges and this session saw it (§8), or
+   when a person approves it on the board.
 3. **Then the rest of the verdict**, as SKILL.md orders it, only after the write exits `0`: `points <id> <n>` on the item that holds the plan (the new task on
    a promote), whose failure is reported and stops nothing; a plain `stop <id>`; on a promote, after it,
    `move <id> done --outcome <tmp>/promoted.md` naming the new task. `<issue>` is the new task's number (`new` printed it) on a promote, `<id>` on a bug.

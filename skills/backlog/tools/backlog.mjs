@@ -3566,8 +3566,10 @@ async function runCommand(argv) {
         return 0
       }
 
-      /* Groom's write, and the ONE route that rewrites a body (§6.4). A 409 means somebody edited the issue between the `show --json` this caller read and
-         this call — re-read and re-apply is the only safe answer, and the message says so rather than offering a force. */
+      /* Groom's write, and the ONE route that rewrites a body (§6.4). A 409 that carries an `updatedAt` means somebody edited the issue between the
+         `show --json` this caller read and this call — re-read and re-apply is the only safe answer, and the message says so rather than offering a force.
+         A 409 without one is another refusal, a repo whose sync is off (#1122): no re-read cures it, so the server's own sentence is printed as it came. The
+         payload tells the two apart, as `holder` does for the claim race. */
       try {
         /* The re-groom's anchor (#322): the footer is re-stamped with this tree's HEAD, replacing any the caller's copy carried. Only a bug or a task gets
            one, and the section is not on the command line, so it costs one index read — made only when there IS a sha to stamp, so a repo with no commits
@@ -3599,9 +3601,8 @@ async function runCommand(argv) {
            one `updatedAt` line a caller parses. */
         if (patched && typeof patched.pinWarning === 'string' && patched.pinWarning !== '') console.error(`warning: ${patched.pinWarning}`)
       } catch (e) {
-        if (e instanceof BacklogError && e.status === 409) {
-          const now = e.payload && typeof e.payload.updatedAt === 'string' ? e.payload.updatedAt : 'unknown'
-          console.error(`${wanted} changed since you read it (now ${now}) — show it again and re-apply`)
+        if (e instanceof BacklogError && e.status === 409 && e.payload && typeof e.payload.updatedAt === 'string') {
+          console.error(`${wanted} changed since you read it (now ${e.payload.updatedAt}) — show it again and re-apply`)
           return 1
         }
         throw e
