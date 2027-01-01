@@ -1458,8 +1458,9 @@ describe('itemLadderBlock', () => {
   });
 
   /* The next step of an ungroomed item is a groom, and a mark that gates an execute must not refuse the one action that answers it (#1124: two rungs did).
-     The rungs are read out of the ladder's own source, so one added later is held to this without anybody adding it here; a rung that has to refuse a groom
-     joins `REFUSES_A_GROOM` with its reason. */
+     The rungs are read out of the ladder's own source, so one added later is held to this without anybody adding it here: the groomed half fails for it until
+     `marks` carries its mark, and only then does the ungroomed half say anything about it. A rung that has to refuse a groom joins `REFUSES_A_GROOM` with its
+     reason. */
   describe('its rungs leave a groom alone', () => {
     const REFUSES_A_GROOM: Record<string, string> = {
       inReviewBlock: 'finished work waits on a PR, and a groom would rewrite the plan under that review'
@@ -1467,19 +1468,24 @@ describe('itemLadderBlock', () => {
     const source = readFileSync(join(__dirname, '..', '..', 'shared', 'agent.ts'), 'utf8');
     const body = /export function itemLadderBlock\([^)]*\)[^{]*\{([\s\S]*?)\n\}/.exec(source)?.[1] ?? '';
     const rungs = [...body.matchAll(/\b(\w+Block)\(item\)/g)].map((m) => m[1]);
-    const marked = fakeItem({ source: 'github', groomed: false, hold: HOLD, commentsUnread: true, unvetted: true, planReview: true, inReview: true });
-    const ask = (name: string): string | null => (agentModule as unknown as Record<string, (item: BacklogItem) => string | null>)[name](marked);
+    const marks: Partial<BacklogItem> = { hold: HOLD, commentsUnread: true, unvetted: true, planReview: true, inReview: true };
+    const ask = (name: string, groomed: boolean): string | null =>
+      (agentModule as unknown as Record<string, (item: BacklogItem) => string | null>)[name](fakeItem({ source: 'github', ...marks, groomed }));
 
     it('finds the rungs in the source, every exception among them', () => {
       expect(rungs).toEqual(expect.arrayContaining(['holdBlock', 'unvettedBlock', 'planReviewBlock', ...Object.keys(REFUSES_A_GROOM)]));
     });
 
+    it.each(rungs)('%s refuses a groomed item that carries every mark, so `marks` holds its own', (name) => {
+      expect(ask(name, true)).not.toBeNull();
+    });
+
     it.each(rungs.filter((name) => !(name in REFUSES_A_GROOM)))('%s is null for an ungroomed item that carries every mark', (name) => {
-      expect(ask(name)).toBeNull();
+      expect(ask(name, false)).toBeNull();
     });
 
     it.each(Object.entries(REFUSES_A_GROOM))('%s does refuse it: %s', (name) => {
-      expect(ask(name)).not.toBeNull();
+      expect(ask(name, false)).not.toBeNull();
     });
   });
 
