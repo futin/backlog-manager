@@ -666,7 +666,7 @@ describe('RunsView', () => {
     const bar = screen.getByTestId('runs-tile-runs').querySelector('.runs-status-bar') as HTMLElement;
     const segs = Array.from(bar.children) as HTMLElement[];
     expect(segs.map((seg) => seg.getAttribute('data-tone'))).toEqual(['grey', 'red']);
-    expect(segs.map((seg) => seg.style.width)).toEqual(['75.0%', '25.0%']);
+    expect(segs.map((seg) => seg.style.width)).toEqual(['75%', '25%']);
     expect(screen.getByTestId('runs-figure-runs-line')).toHaveTextContent('3 done');
     expect(screen.getByTestId('runs-figure-runs-line')).toHaveTextContent('1 failed');
   });

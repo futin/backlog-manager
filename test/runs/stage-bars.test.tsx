@@ -65,7 +65,7 @@ describe('StageBars', () => {
     render(<StageBars totals={{ dispatched: 3 * hour, fixing: hour }} testId="stage-bars" />);
 
     const segs = segments(screen.getByTestId('stage-bars'));
-    expect(segs.map((seg) => seg.style.width)).toEqual(['75.0%', '25.0%']);
+    expect(segs.map((seg) => seg.style.width)).toEqual(['75%', '25%']);
   });
 
   it('renders seven dashes and no segment for empty totals — the bar is still drawn', () => {
