@@ -446,6 +446,34 @@ describe('an item filed from outside the repo', () => {
       .expect(409);
     expect(res.body).toEqual({ error: 'filed from outside the repo — groom it to vet the plan' });
   });
+
+  /* #1124: the groom is the one action that vets the body, so the guard must leave it alone while it still refuses every execute. */
+  describe('with no fix yet', () => {
+    beforeEach(async () => {
+      gh.issues.get(31)!.body = '## Symptom\n\nx\n\n## Cause\n\nunknown\n\n## Fix\n\nunknown\n';
+      await app.get(TrackerPollerService).tick();
+    });
+    const send = (action: 'groom' | 'execute'): request.Test =>
+      request(app.getHttpServer())
+        .post('/api/agents/dispatch')
+        .send({ itemPath: `gh:${FAKE_REPO}#31`, action, prompt: 'x', permissionMode: 'acceptEdits' });
+
+    it('offers the groom in the plan, unblocked', async () => {
+      const res = await request(app.getHttpServer()).post('/api/agents/plan').send({ itemPath: `gh:${FAKE_REPO}#31` }).expect(201);
+      expect(res.body.action).toBe('groom');
+      expect(res.body.blocked ?? null).toBeNull();
+    });
+
+    it('dispatches the groom, once', async () => {
+      await send('groom').expect(201);
+      expect(spawned.filter((u) => u.endsWith('/api/spawn'))).toHaveLength(1);
+    });
+
+    it('409s an execute, and spawns nothing', async () => {
+      await send('execute').expect(409);
+      expect(spawned.some((u) => u.endsWith('/api/spawn'))).toBe(false);
+    });
+  });
 });
 
 /**

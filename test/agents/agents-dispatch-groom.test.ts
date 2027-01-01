@@ -183,6 +183,17 @@ describe('what a group starts', () => {
     expect(prompt.endsWith(COMMIT_RULE)).toBe(true);
   });
 
+  /* #1124: grooming it is what vets an outsider's issue, so a group may hold one. */
+  it('starts with an ungroomed issue filed from outside the repo among the items', async () => {
+    gh.issue({ number: 40, body: raw(), author_association: 'NONE' });
+    await sync();
+    const index = (await request(app.getHttpServer()).get('/api/items').expect(200)).body as { items: BacklogItem[] };
+    expect(index.items.find((i) => i.projectPath === tracker && i.id === '#40')).toMatchObject({ unvetted: true, groomed: false });
+    const res = await group(tracker, ['#41', '#40']);
+    expect({ status: res.status, body: res.body }).toEqual({ status: 201, body: { sessionId: 'sess-1' } });
+    expect(spawns).toHaveLength(1);
+  });
+
   it('puts the items that cite one file next to each other', async () => {
     await group(tracker, ['#41', '#40', '#39']).expect(201);
     expect(String(spawns[0].body.prompt)).toContain('#41 #39 #40');
