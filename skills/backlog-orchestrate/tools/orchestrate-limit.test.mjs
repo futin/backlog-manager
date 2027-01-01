@@ -318,13 +318,13 @@ test('writeUsageHold leaves no temp file behind', (t) => {
 
 // --- suggestReconcileAction's limit rung ----------------------------------
 //
-// The rung sits below the claim and both worktree rungs and above the marker: another run's live claim still means hands off, a continuation needs a
+// The rung sits below the claim and both worktree rungs and above the marker: another holder's live claim still means hands off, a continuation needs a
 // worktree to run in, and a session the limit cut off still carries its `phase:` marker, which must not send it to `resume-session`.
 
 const LIMIT = { transcript: '/l/task-9.jsonl', sessionId: 'sess-limit' };
 const ladder = (over) => suggestReconcileAction({ worktreeExists: true, itemBranchExists: true, marker: false, sessionId: null, claim: undefined, limit: LIMIT, ...over });
 
-test('suggestReconcileAction: another run\'s live claim outranks a limit', () => {
+test('suggestReconcileAction: another holder\'s live claim outranks a limit', () => {
   assert.equal(ladder({ claim: 'other' }), 'skip');
 });
 

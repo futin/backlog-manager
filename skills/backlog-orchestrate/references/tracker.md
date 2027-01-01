@@ -24,7 +24,7 @@ What differs is gathered here, and each item names the section it belongs to. A 
   status but `paused`, `abort` included (§10). A `parked` item carried forward by hand (`stage <n> inspecting` and on) claims again on that first
   `stage` out of `parked`, because the park released it (#250); a refusal there skips it, leaving its worktree and branch in place. The dispatched session
   never runs `start`, `stop`, `move` or `heartbeat` on the item — its SKILL.md says so.
-- **A claim refusal naming another run is a skip, not a failure** (§3). Another machine is draining the same project and got there first.
+- **A claim refusal naming another holder is a skip, not a failure** (§3). Another run, or a session that ran `start` by hand, got there first.
 - **The session's `## Outcome` goes to a file, and the file becomes the closing comment** (§4, §5, §9).
 - **The reviewer and `verify` read a snapshot** (§5, §7) — `orchestrate.mjs snapshot <n>`, which writes the issue's body plus that Outcome to one file.
 - **The run pushes** (§9). Pull before each item's worktree, push after each merge, close the issue only once the push succeeded.
@@ -103,8 +103,8 @@ it: only a person clears a hold, with `Clear hold` in the item on the board or `
 Three outcomes, and the tool prints which:
 
 - **`{"id":"<n>","stage":"preflight"}`** — the run holds it. Carry on.
-- **`{"id":"<n>","stage":"skipped","note":"claimed elsewhere …"}`**, exit `0` — another run holds it. **This is information, not a failure**: another machine is
-  draining the same project and reached this item first. Do not retry, do not create a worktree, do not park. Move to the next item.
+- **`{"id":"<n>","stage":"skipped","note":"claimed elsewhere …"}`**, exit `0` — another holder has it. **This is information, not a failure**: another run, or a
+  session that ran `start` by hand, reached this item first. Do not retry, do not create a worktree, do not park. Move to the next item.
 - **exit `9`** — the claim was refused for some other reason (no token, a 502 from GitHub). Nothing was written and the run cannot know whether it holds the
   item, so it must not proceed: `attention <n> --kind parked --detail "the claim for this item was refused — <what the API refused, your
   words>"`, `stage <n> parked`, and continue with the next item.

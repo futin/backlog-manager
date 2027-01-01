@@ -847,8 +847,8 @@ export const RUN_HELD_STAGES: readonly RunStage[] = [...RUN_CLAIMED_STAGES, ...A
 
 /**
  * The two stages a run's `not run` readings stand for: an item it let go of with nothing to show for it. Usually nobody worked it — `ungroomed` is the
- * preflight gate's refusal, `skipped` another run's claim — but the stage alone does not prove that: the driver also stages `ungroomed --plan-stale` after an
- * execute session found the plan out of date, and `skipped` for an item given up on after its session failed. Those read `not run` too, on every surface, so
+ * preflight gate's refusal, `skipped` another holder's claim — but the stage alone does not prove that: the driver also stages `ungroomed --plan-stale` after
+ * an execute session found the plan out of date, and `skipped` for an item given up on after its session failed. Those read `not run` too, on every surface, so
  * a caller that must know whether a session ran reads the item's `sessionId`, never this. The one list, for both sides: the hub tile's progress count, the
  * Runs detail's receded rows and the row time that is left blank all ask `isNotRun`.
  * `STAGE_TONE`'s `muted` tone (client/src/lib/run-stage.ts) is how the same two are drawn, and a test holds the two to each other.

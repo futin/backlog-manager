@@ -2111,10 +2111,10 @@ describe('OrchestrateSheet', () => {
   /* Both notes, and they are two different facts rather than one restated.
      The first is the consequence of §7.3 — an order reintroduces exactly the
      sheet-open snapshot the strict-subset rule exists to avoid, so the step
-     that causes it has to say so. The second is §7.4: a `runner-fix:` item
-     still hoists above the chosen order, and this screen deliberately cannot
-     name which one, because `BacklogItem` carries no `runnerFix` and the
-     marker's authority is the blob at `<base>`. */
+     that causes it has to say so. The second is §7.4: a `runner-fix` item
+     still hoists above the chosen order, and this screen does not mark which
+     ones, because only a tracker item carries `runnerFix`: a files marker
+     counts only as committed on `<base>`. */
   it('renders the pinning note and the runner-fix note on step 2', async () => {
     await renderSheet({ items: THREE });
     await toOrder();

@@ -785,6 +785,21 @@ test('a directory in no git repository at all still exits 1 with the original "n
   const out = run(orphan, home, 'heartbeat');
 
   assertRefused(out, 1, /no \.git found/);
+  // The whole set of commands that do not read the cwd, because the person reading this error is standing in the wrong directory and choosing what to run next.
+  assert.match(out.stderr, /for every command except init, plan and denials/);
+});
+
+// The other half of the refusal: these two take the project, or the file, from a flag, so the worktree they are called from means nothing to them.
+test('plan --project and denials --jsonl answer from inside a linked worktree, where heartbeat refuses', (t) => {
+  const { home, project } = orchFixture(t);
+  seedReadyTask(project, 'task-33', 'Some task');
+  const worktreePath = addWorktree(project, 'task-33', 'backlog/task-33');
+
+  const plan = run(worktreePath, home, 'plan', '--project', project);
+  assert.equal(plan.status, 0, plan.stderr);
+  const denials = run(worktreePath, home, 'denials', '--jsonl', STREAM_NO_RESULT);
+  assert.equal(denials.status, 0, denials.stderr);
+  assertRefused(run(worktreePath, home, 'heartbeat'), 1, /is a linked git worktree, not a project root/);
 });
 
 test('a submodule working tree resolves to itself and is never refused — commondir, not "\.git is a file", is the discriminator', (t) => {
@@ -1352,6 +1367,68 @@ test('no text a run reads fixes how many fix loops or reviews an item gets', () 
     for (const pattern of [...literalTwos, reviewRange]) {
       const hit = pattern.exec(text);
       assert.equal(hit, null, `${path.relative(root, file)} still fixes the count: "${hit && text.slice(Math.max(0, hit.index - 60), hit.index + 60)}"`);
+    }
+  }
+});
+
+// #1123: four sentences outlived the code they described. The two sets below are what they got wrong: which commands do not take the project from the cwd, and
+// who can hold a claim. The first is read from the code, so a command that joins it fails here before a text can go stale; the reasons stay at
+// `resolveProjectRoot` and `reconcileClaimOf`.
+const CWD_FREE_COMMANDS = ['cmdDenials', 'cmdInit', 'cmdPlan'];
+const CWD_RULE_TEXTS =
+  "orchestrate.mjs (the comment over resolveProjectRoot and its 'no .git found' error), orchestrate-test-lib.mjs, orchestrate's SKILL.md, execute's SKILL.md, " +
+  '.claude/rules/orchestrator.md and docs/subsystems/invariants.md';
+
+test('the commands that never take the project from the cwd are exactly init, plan and denials', () => {
+  const resolves = new Map();
+  let enclosing = null;
+  for (const line of fs.readFileSync(SCRIPT, 'utf8').split('\n')) {
+    const declared = /^(?:export )?(?:async )?function (\w+)/.exec(line);
+    if (declared) {
+      enclosing = declared[1];
+      if (/^cmd[A-Z]/.test(enclosing)) resolves.set(enclosing, false);
+    }
+    if (/^\s*(?:\/\/|\/?\*)/.test(line)) continue;
+    if (line.includes('resolveProjectRoot(') && resolves.has(enclosing)) resolves.set(enclosing, true);
+  }
+  assert.ok(resolves.size > CWD_FREE_COMMANDS.length, 'the walk found no cmd functions, so it proves nothing');
+  const free = [...resolves].filter(([, calls]) => !calls).map(([name]) => name);
+  assert.deepEqual(free.sort(), CWD_FREE_COMMANDS, `the set of commands that ignore the cwd changed — correct every text that names it: ${CWD_RULE_TEXTS}`);
+});
+
+test('no text names a smaller set of cwd-free commands, or says only another run can hold a claim', () => {
+  const root = path.join(REFERENCES, '..', '..', '..');
+  const executeDir = path.join(root, 'skills', 'backlog-execute');
+  const executeReferences = path.join(executeDir, 'references');
+  const files = [
+    SCRIPT,
+    path.join(path.dirname(SCRIPT), 'orchestrate-test-lib.mjs'),
+    SKILL_MD,
+    ...referenceFiles(),
+    path.join(executeDir, 'SKILL.md'),
+    ...fs
+      .readdirSync(executeReferences)
+      .filter((name) => name.endsWith('.md'))
+      .map((name) => path.join(executeReferences, name)),
+    path.join(root, '.claude', 'rules', 'orchestrator.md'),
+    path.join(root, 'docs', 'subsystems', 'invariants.md')
+  ];
+  // The closing backtick of `init` belongs to the lookahead: matched outside it, the engine gives it back and the full list reads as the short one.
+  const smallerSet = /every command (?:but|except) `?init\b(?!`?, `?plan`? and `?denials\b)/i;
+  const onlyARun = /another run (?:now )?holds|another run's live claim now holds|refusal naming another run/i;
+  for (const wrong of ['every command but `init` from inside', 'for every command except init, so', 'every command but `init` and `plan`']) assert.match(wrong, smallerSet);
+  for (const right of ['every command but `init`, `plan` and `denials`', 'every command except init, plan and denials']) assert.doesNotMatch(right, smallerSet);
+  for (const wrong of ['means another run holds it', "an item another run's live claim now holds"]) assert.match(wrong, onlyARun);
+  assert.doesNotMatch('another run or a session started by hand holds it', onlyARun);
+  for (const file of files) {
+    // A comment's own line markers go too, so a sentence wrapped across two comment lines still reads as one.
+    const text = fs
+      .readFileSync(file, 'utf8')
+      .replace(/^\s*(?:\/\/|\*(?= ))/gm, ' ')
+      .replace(/\s+/g, ' ');
+    for (const pattern of [smallerSet, onlyARun]) {
+      const hit = pattern.exec(text);
+      assert.equal(hit, null, `${path.relative(root, file)} is out of date: "${hit && text.slice(Math.max(0, hit.index - 60), hit.index + 80)}"`);
     }
   }
 });

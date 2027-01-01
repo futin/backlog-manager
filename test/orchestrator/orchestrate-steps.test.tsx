@@ -378,6 +378,22 @@ describe('OrderStep', () => {
     expect(screen.queryByText(/will drain whatever the gate finds/)).not.toBeInTheDocument();
   });
 
+  // A tracker item can carry `runnerFix`, a files item never does: one note has to be true of both, so it gives no reason that holds for only one of them.
+  it('draws one runner-fix note for a marked tracker item and for files items, and claims no file behind it', () => {
+    const runnerFixNote = () => {
+      const notes = [...screen.getByTestId('orchestrate-step-order').querySelectorAll('.sheet-note')].filter((n) => n.textContent?.includes('runner-fix'));
+      expect(notes).toHaveLength(1);
+      return notes[0].textContent;
+    };
+    const { unmount } = render(<OrderStep draft={makeDraft({ items: [{ ...scored(1, 3), source: 'github', runnerFix: true }, scored(2, 5)] })} />);
+    const tracker = runnerFixNote();
+    unmount();
+    render(<OrderStep draft={makeDraft()} />);
+    expect(runnerFixNote()).toBe(tracker);
+    expect(tracker).toContain('hoisted to the front, above this order');
+    expect(tracker).not.toMatch(/cannot tell|copy on disk|runner-fix:/);
+  });
+
   it('says nothing is groomed over a queue with nothing in it at all', () => {
     render(<OrderStep draft={makeDraft({ items: [] })} />);
     expect(screen.getByText('nothing groomed and open in this project')).toBeInTheDocument();
