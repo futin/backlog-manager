@@ -1320,8 +1320,9 @@ test('the body no longer carries the rare-path prose, and the four references ho
 });
 
 // The limit is the run's own number, 1 to 6, so a literal two left anywhere the driver or a reviewer reads is a rule that contradicts the run file: a driver
-// that meets both follows whichever it read last. Flattened first, because prose wrapping splits `two fix\nloops` across lines.
-test('no text a run reads still says an item gets two fix loops', () => {
+// that meets both follows whichever it read last. The same limit can be spelled as a count of reviews, one more than the loops, and that spelling has no right
+// number at all: a person who answers "keep fixing" takes an item past any limit. Flattened first, because prose wrapping splits `two fix\nloops` across lines.
+test('no text a run reads fixes how many fix loops or reviews an item gets', () => {
   const root = path.join(REFERENCES, '..', '..', '..');
   const files = [
     SKILL_MD,
@@ -1341,11 +1342,16 @@ test('no text a run reads still says an item gets two fix loops', () => {
     /parks a correct item after two/i,
     /gets two before it parks/i
   ];
+  // A range given to the review count. The stretch between the word and the first number stops at the end of a clause, so a review named in one clause and an
+  // unrelated range in the next do not read as one.
+  const reviewRange = /\b(?:count|reviews?)\b[^.;:()—]{0,40}?\b\d+`? (?:to|or) `?\d/i;
+  for (const fixed of ["§7's count, `1` to `3`", 'reviews 1 to 3']) assert.match(fixed, reviewRange);
+  assert.doesNotMatch("counting this item's reviews from `1`", reviewRange);
   for (const file of files) {
     const text = fs.readFileSync(file, 'utf8').replace(/\s+/g, ' ');
-    for (const pattern of literalTwos) {
+    for (const pattern of [...literalTwos, reviewRange]) {
       const hit = pattern.exec(text);
-      assert.equal(hit, null, `${path.relative(root, file)} still fixes the limit at two: "${hit && text.slice(Math.max(0, hit.index - 60), hit.index + 60)}"`);
+      assert.equal(hit, null, `${path.relative(root, file)} still fixes the count: "${hit && text.slice(Math.max(0, hit.index - 60), hit.index + 60)}"`);
     }
   }
 });
