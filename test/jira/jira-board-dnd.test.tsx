@@ -28,7 +28,7 @@ import { NoGitlab } from '../helpers/no-gitlab';
   The real page over a mocked `fetch`, as `jira-board.test.tsx` renders it. jsdom has no layout and dnd-kit resolves a drop by geometry, so the suite stubs
   `getBoundingClientRect`: every `[data-zone]` gets its own 200 × 80 box in a column at x = 1000 (assigned once per zone id, in the order zones are first
   measured), each lane card a box at the origin, and everything else an empty box at the origin — so a release anywhere a zone is not is a release over
-  nothing, which is what the lane head, a tile head and another lane are to the drag. jsdom 20 has no `PointerEvent` either, and dnd-kit's pointer sensor
+  nothing, which is what the lane head, a tile head and another lane are to the drag. jsdom 26 has no `PointerEvent` either, and dnd-kit's pointer sensor
   reads `isPrimary` and `button` off the native event, so a minimal one built on `MouseEvent` is installed for this file. Both stay in this suite on purpose
   (not `test/helpers/`): they model exactly what this suite's sensor and collision strategy read, and nothing else should come to depend on them.
 */
@@ -72,6 +72,13 @@ beforeAll(() => {
 afterAll(() => {
   Element.prototype.getBoundingClientRect = realRect;
   (window as { PointerEvent?: unknown }).PointerEvent = realPointer;
+});
+// After a drop, dnd-kit's pointer sensor keeps a click blocker on `document` for 50 ms (`detach()` in `@dnd-kit/core`). A case may end right after its drop and
+// the next one may start with a click, which the blocker would swallow, so every case waits it out: the real 50 ms, plus a margin.
+afterEach(async () => {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 60));
+  });
 });
 
 function issue(over: Partial<JiraIssue>): JiraIssue {

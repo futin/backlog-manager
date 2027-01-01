@@ -5,13 +5,17 @@
 #   mongodb-memory-server   deliberately `false`: listed so pnpm does not fail with ERR_PNPM_IGNORED_BUILDS, but not run. Its install script would download
 #             a `mongod` binary into the Docker image, which never runs jest; the binary downloads on the first jest run instead, into the
 #             MONGOMS_DOWNLOAD_DIR test/helpers/global-setup.ts pins.
+#
+#   @parcel/watcher   also deliberately `false`. jest 30's jest-haste-map brings it, for watch mode only. It ships its binaries prebuilt, one optional package
+#             per platform, and its install script compiles nothing unless npm_config_build_from_source is set, so there is nothing to run.
 allowBuilds:
   mongodb-memory-server: false
+  '@parcel/watcher': false
 
 # Security overrides for dev-only transitive packages whose parents pin or cap a vulnerable version. Each key matches only the vulnerable range, so an entry
 # goes quiet by itself once the parent moves past it; delete it then.
 #
-#   parse5            jsdom 20 (jest-environment-jsdom 29) caps it at 7.x, and jest 30's jsdom 26 is still on 7.x. parse5 8 is ESM only, so jsdom's
-#                     `require('parse5')` needs Node's require(esm), on by default from 22.12 — inside this repo's `engines` floor of 22.13.
+#   parse5            jsdom 26 (jest-environment-jsdom 30) caps it at 7.x. parse5 8 is ESM only, so jsdom's `require('parse5')` needs Node's
+#                     require(esm), on by default from 22.12 — inside this repo's `engines` floor of 22.13.
 overrides:
   'parse5@>=7.0.0 <8.1.1': '^8.1.1'
