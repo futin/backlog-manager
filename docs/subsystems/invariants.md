@@ -162,9 +162,9 @@ server does delete the request it read, after spawning that resume, which is onl
 pauses at the next dispatch gate it reaches. `cancel: true` withdraws a pause by deleting it.
 
 - The tool refuses `stage <id> preflight` and `stage <id> dispatched`, the two calls that start work on an item, with exit `6` and nothing written; the driver
-  then runs `finish --status paused`. An item already `dispatched` runs on: refusing a later stage would strand half-finished work in a worktree nobody is
-  coming back to. One still between `preflight` and `dispatched` does not, nor does one that needs a retry, whose `dispatched` stamp from a later stage is
-  refused too. Only a change of stage is refused, so a live child can still have its session id recorded.
+  then runs `finish --status paused`. An item already `dispatched` runs on to its own end, a retry included (#1121): refusing it would strand half-finished work
+  in a worktree nobody is coming back to, or leave a live child with no session id or pid on the run file. One still between `preflight` and `dispatched` is
+  held.
 - `paused` is a run status of its own, not a flag beside `running`, so code that looks for `running` runs, the sweeper among them, passes it by.
 - `unpause` is the only way a paused run gets back to `running`. It writes `status`, `unpausedAt` and `updatedAt` from one clock reading; `heartbeat` never
   changes a status.

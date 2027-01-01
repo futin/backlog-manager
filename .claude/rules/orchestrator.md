@@ -106,9 +106,10 @@ paths: ["skills/backlog-orchestrate/**", "server/src/orchestrator/**", "shared/a
   [invariants.md](docs/subsystems/invariants.md#a-runner-fix-item-is-hoisted-to-the-front-of-the-queue-and-the-marker-is-read-at-base)
 - **A pause request lives in a server-owned file the tool reads at its two dispatch gates; `paused` is a fifth run status and `unpause` its only way back to
   `running`.** `server/src/orchestrator/pause-control.util.ts` writes it, never `run.json`, and `POST /api/agents/pause` is origin-guarded and independent of
-  `BM_AGENTS`. Effectiveness is derived on both sides, never stored. `orchestrate.mjs` refuses only a change to `preflight` or `dispatched` (exit `6`);
-  `heartbeat` never touches a status. Resume for a crashed run stays behind `watchdogStoodDown` wherever `RunControls` draws it; the paused one has no watchdog
-  condition. Why: [invariants.md](docs/subsystems/invariants.md#a-pause-request-is-a-file-the-server-writes-and-the-tool-reads)
+  `BM_AGENTS`. Effectiveness is derived on both sides, never stored. `orchestrate.mjs` refuses only a `preflight` or `dispatched` that starts
+  work (exit `6`), never a retry's; `heartbeat` never touches a status. Resume for a crashed run stays behind `watchdogStoodDown` wherever `RunControls` draws
+  it; the paused one has no watchdog condition. Why:
+  [invariants.md](docs/subsystems/invariants.md#a-pause-request-is-a-file-the-server-writes-and-the-tool-reads)
 - **A stop is the control file's SECOND `kind`, and nothing resumes a stopped run** (bug-39). Absent `kind` means `'pause'`. No pause or clear goes over an
   effective stop, or over an unreadable file. `POST /api/agents/stop` is origin-guarded, independent of `BM_AGENTS`, refuses `cancel: true`, records first, then
   spawns `--abort` unconditionally; a refused spawn is still a 200. The sweeper and `RunControls` read `stopRequested`; it never feeds `watchdogStoodDown`. In

@@ -91,7 +91,7 @@ The tool's exit codes, which the rest of this file quotes constantly:
 | `3`  | no run exists for this project — and, for `watch` only, "budget elapsed, child still alive"                                                                                                                                                                                        |
 | `4`  | lock held: a `run.json` still marked `running` (fresh _or_ stale) refusing a plain `init`                                                                                                                                                                                          |
 | `5`  | `verify` only: nothing resolvable to verify with                                                                                                                                                                                                                                   |
-| `6`  | `stage <id> preflight` and `stage <id> dispatched` only: a pause was requested for this run — **nothing is written**; read `references/stopping.md`                                                                                                                                |
+| `6`  | `stage <id> preflight` and `stage <id> dispatched` only: a pause was requested for this run and the call would start work on an item, never on a retry — **nothing is written**; read `references/stopping.md`                                                                     |
 | `7`  | another session holds this run's driver lease — **nothing is written**; stop immediately, write nothing more, and exit. `unpause` and `abort` take the lease instead of checking it, so neither can be refused this way except on a run another session is _actively heartbeating_ — or, for `abort`, one another session is **already aborting**, which a stop does not override: inspect no worktree, end the turn |
 | `8`  | **tracker projects only** — the API is not running. **Nothing is written.** Start the stack and retry the same command (`references/tracker.md`)                                                                                                                      |
 | `9`  | **tracker projects only** — an API refusal this command could not absorb. **Nothing is written** — unless the sentence says `a write may have landed`, then re-read before acting; `reopen-merged` alone keeps what it did (§10), and `stage <id> merged` of a `pr` run its `landedAt`. Not a call to retry: park the item, `--detail "the API refused this step — <what the API refused, your words>"`; the server's sentence is read, never pasted (`references/tracker.md`) |
@@ -640,7 +640,7 @@ echo $! > "<dir>/logs/<id>.pid"
 node "${CLAUDE_PLUGIN_ROOT}/skills/backlog-orchestrate/tools/orchestrate.mjs" stage <id> dispatched --pid "$(cat '<dir>/logs/<id>.pid')"
 ```
 
-A re-stamp of the stage the item already occupies, exactly like the `--session` line further down, so the pause gate lets it through. It is the same number
+The item is already in flight — at `dispatched` here, at `inspecting` on a §5 retry — so a pause request lets this call through. It is the same number
 `watch --pid` reads, put where `status --json` and anyone reading the run can see it. Run it on the retry line in §5 too.
 
 If this call exits `10` a stop landed in the gap: do not retry it, do not work around it, read `references/stopping.md`. The `echo $!` line must write **exactly**
