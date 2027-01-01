@@ -72,7 +72,7 @@ Stop with **no verdict** and end the final message with one line that starts `fa
 - the bug's cause cannot be found with confidence — never write a guess into `## Cause` to have something to mark;
 - the item should be rejected or is out of scope (it is not yours to reject);
 - any refusal in SKILL.md fires: an unknown id, a `start` that exits `1` for anything but "already in progress", a tracker `body` that stays refused after the
-  re-read-and-reapply the tracker section describes;
+  re-read-and-reapply the tracker section describes, or is refused for anything but a concurrent edit;
 - `start` says "already in progress". On a **files** project never take over another session's `started:` marker — no `stop --abandon`, no `abort`, no asking —
   and print `failed: already in progress (started <stamp>)`. On a **tracker** project the protocol still retires a claim stale past 15 minutes for you when you
   `start`; a live claim, here or on another machine, is `failed: already claimed by <holder from the refusal>`, and `abort` is never reached for.

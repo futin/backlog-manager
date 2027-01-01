@@ -6083,6 +6083,25 @@ test('API mode: body sends the caller-s ifUpdatedAt, and a 409 says to read it a
   assert.match(stale.out.stderr, /2026-09-18T11:30:00Z/)
 })
 
+// #1122. The route answers 409 for two facts, and only the concurrent edit carries an `updatedAt`. A repo whose sync is off was reported as "changed since you
+// read it (now unknown)", which sent the caller into a re-read that can never help and hid the one sentence that names the repo and the fix.
+test('API mode: body prints a sync-off refusal as the server sent it', async () => {
+  const { dir } = trackerFixture()
+  const file = path.join(dir, 'b.md')
+  fs.writeFileSync(file, '# new body\n')
+  const sentence = 'sync is off for futin/x — turn it on in GitHub › Settings'
+
+  const { out } = await withApi({ '/api/items/body': { status: 409, body: { error: sentence } } }, async (port) =>
+    await runNode(dir, apiEnv(port), 'body', '31', '--body', file, '--if-updated-at', '2026-09-18T10:00:00Z'),
+  )
+
+  assert.equal(out.status, 1)
+  assert.ok(out.stderr.includes(sentence), out.stderr)
+  assert.doesNotMatch(out.stderr, /changed since you read it/)
+  assert.doesNotMatch(out.stderr, /show it again/)
+  assert.equal(out.stdout, '')
+})
+
 // `review <id> on|off` — the in-review guard's writer (spec decision 9). execute in `pr` mode runs `on` after its last push (§8); a person runs `off` when a
 // PR closes without merging. The wire shape is the route's: `{ project, id, inReview }`, a real boolean, never the word.
 test('API mode: review on posts inReview true, and off posts false', async () => {
