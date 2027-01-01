@@ -59,7 +59,8 @@ repo copy, with this repo's root.
 ## Where commands run, and why it is not negotiable
 
 **This session's cwd must be the project root every time `orchestrate.mjs` is called — whatever put it somewhere else.** Never a worktree this run created. A
-cwd inside a linked worktree (and a `--project` pointed at one) exits `1` with a message naming both the worktree and the project root to re-run from.
+cwd inside a linked worktree exits `1` with a message naming both the worktree and the project root to re-run from. Three commands do not look at the cwd:
+`init` makes the same check on its `--project` instead, and `plan` and `denials` never refuse a worktree.
 
 **The scope is wider than the `cd`s this file prescribes: _anything_ that leaves the shell inside a worktree arms it.** The refusal is loud, but a refusal
 mid-run is still a run that stopped. (What it used to do instead, and the stray command that first triggered it, are in `references/rationale.md` under "Where
@@ -421,8 +422,8 @@ gate call this session made, never from an earlier one. It is what lets `verify`
 when the issue changed since the gate read it, stderr says `the gate record for <id> was not written: …` and the stage still succeeds. Carry on: §8 then allows
 allowlisted commands only (`references/check-failures.md`, exit `11`).
 
-Tracker: that call also takes the issue's claim — `"stage":"skipped"` (exit `0`) means another run holds it, so move to the next item; exit `9` parks the item
-(`references/tracker.md` §3, _the claim_).
+Tracker: that call also takes the issue's claim — `"stage":"skipped"` (exit `0`) means another holder has it, another run or a session that ran `start` by hand,
+so move to the next item; exit `9` parks the item (`references/tracker.md` §3, _the claim_).
 
 ### Hunt for open questions
 
@@ -1345,7 +1346,8 @@ immediately, write nothing more, and exit. `references/recovery.md` has the mech
 Two rules stay here, because a reader who stops at this line still has to know them:
 
 - **`--resume` starts from what is on disk, not from what the run file hoped.** `orchestrate.mjs reconcile` is read-only and prints one of six suggestions per
-  item (`skip` only in a tracker project, for an item another run's live claim now holds); deciding what to do with each is this skill's job, not the tool's.
+  item (`skip` only in a tracker project, for an item another holder's live claim now covers: another run, or a session that ran `start` by
+  hand); deciding what to do with each is this skill's job, not the tool's.
 - **A resumed run takes its base from the run file, and re-resolves the base tree before its next merge.** The base itself is fixed — `status --json` carries
   it, and it is never re-derived from a flag the person resuming happened to type — but *which tree holds it* is a fact about right now, and the interruption is
   exactly the gap in which someone checks the base out somewhere else, removes the worktree that had it, or leaves a rebase half-finished in it. Run

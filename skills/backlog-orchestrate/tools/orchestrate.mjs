@@ -154,7 +154,7 @@ const EXIT_API_DOWN = 8;
 // issue, a 400 naming a field this tool composed wrong. Distinct from `1`,
 // which means "this call was wrong": a `9` means the call was right and the
 // other side would not do it, and the reaction is a park rather than a fix.
-// Commands that CAN absorb a refusal do — a `claim` 409 naming another run is
+// Commands that CAN absorb a refusal do — a `claim` 409 naming another holder is
 // exit `0` and a skipped item, because a refusal is information.
 const EXIT_API_REFUSED = 9;
 
@@ -934,7 +934,7 @@ export function resolveProjectRoot(startDir = process.cwd()) {
     const parent = path.dirname(dir);
     if (parent === dir) {
       throw new OrchestrateError(
-        `no .git found in ${resolvedStart} or any parent directory — orchestrate.mjs resolves "which project" from its own cwd for every command except init, so this must run from inside the project being orchestrated`,
+        `no .git found in ${resolvedStart} or any parent directory — orchestrate.mjs resolves "which project" from its own cwd for every command except init, plan and denials, so this must run from inside the project being orchestrated`,
         1
       );
     }
@@ -1425,9 +1425,9 @@ function cmdClaim(argv) {
      `runId` is a takeover rather than a contest (`GithubSource.claim`), which
      is why `run` rides every claim and not only the first.
 
-     A claim now held by a DIFFERENT run is the one case that is not
-     recoverable, and it is not an error either — another machine picked the
-     item up while this one was down. The item goes to `skipped`, and its
+     A claim now held by ANOTHER HOLDER is the one case that is not
+     recoverable, and it is not an error either — somebody else picked the
+     item up while this run was down. The item goes to `skipped`, and its
      worktree and branch are LEFT IN PLACE and named in the note: the run did
      not lose them, it lost the item, and whatever that session built is still
      on disk for a person to look at. Removing them here would be this run
@@ -3093,8 +3093,8 @@ function unclaimedQueueItems(run) {
  *
  *   * **Won** — `{ won: true, commentId }`. The caller stores it on the queue
  *     item and carries on.
- *   * **Held by another run** — `{ won: false, note }`. A refusal here is
- *     INFORMATION, not a failure: another machine is working this item, and
+ *   * **Another holder has it** — `{ won: false, note }`. A refusal here is
+ *     INFORMATION, not a failure: somebody else is working this item, and
  *     the right answer is to skip it and move to the next one. Exit `0`.
  *   * **Anything else** — a throw with exit `9`. A 503 with no token, a 502
  *     from GitHub: the run cannot know whether it holds the item, and

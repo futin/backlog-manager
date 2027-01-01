@@ -83,16 +83,10 @@ export function OrderStep({ draft }: StepProps) {
           the last ticked item can be picked up by a session. */}
       {arranged.length === 0 && <div className="drawer-empty">{refusal}</div>}
 
-      {/* §7.4. The note must NOT claim to know which item hoists:
-          this preview is client-side off `BacklogItem`, which carries
-          no `runnerFix` at all, and the marker's authority is the
-          blob at `<base>` rather than the working copy — so a derived
-          badge would be confidently wrong for an item marked but not
-          yet committed. Same posture as the preview disclaimer on
-          step 1: honest that this screen is an approximation. */}
+      {/* §7.4. The note names no item. A tracker item carries `runnerFix` and a files item never does, since a files marker counts only as committed on
+          `<base>`: a badge drawn off this queue would be right in one kind of project and silent in the other. One sentence serves both. */}
       <div className="sheet-note">
-        an item marked <code>runner-fix:</code> is still hoisted to the front, above this order. This screen cannot tell you which one — the marker is
-        read from the committed item, not the copy on disk.
+        an item marked <code>runner-fix</code> is still hoisted to the front, above this order. This screen does not mark which ones.
       </div>
     </div>
   );

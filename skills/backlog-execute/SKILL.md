@@ -26,8 +26,8 @@ long as that marker does:
   will do — "commit and push to main" is the sharp case: the run commits this worktree itself in its next step, and a session that commits first leaves that
   step nothing to stage, which parks the item and stalls every item queued behind it.
 - **The escalation channel is the final assistant message and the item's `## Outcome`** — those are what the run actually reads when the session exits. There is
-  no better one: `orchestrate.mjs` refuses every command but `init` from inside a linked worktree, so this session _cannot_ park or stage itself. Parking is the
-  orchestrator's decision, made from outside, on the evidence this session leaves behind.
+  no better one: `orchestrate.mjs` refuses every command but `init`, `plan` and `denials` from inside a linked worktree, and none of those three parks or stages
+  an item, so this session _cannot_ park or stage itself. Parking is the orchestrator's decision, made from outside, on the evidence this session leaves behind.
 - **Unchanged: never commits, never pushes.** The marker adds a prohibition and removes none.
 - **Never run anything in the background, and never end a turn with one still running or waiting on a notification.** Every test, typecheck and build runs in
   the foreground — no Bash `run_in_background: true`, no `&`, no polling a background task's output file. A suite too slow for the default raises the Bash
